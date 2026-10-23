@@ -1,0 +1,50 @@
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import DeliveryPhase, StageStatus
+from app.schemas.task_card import TaskCardRead
+
+
+class DeliveryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=300)
+    objective: str = ""
+
+
+class StageRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    phase: DeliveryPhase
+    status: StageStatus
+    content: str
+    artifacts: dict[str, Any]
+    updated_at: datetime
+
+
+class StageUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str | None = None
+    artifacts: dict[str, Any] | None = None
+
+
+class DeliverySummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    title: str
+    objective: str
+    phase: DeliveryPhase
+    created_at: datetime
+    updated_at: datetime
+
+
+class DeliveryRead(DeliverySummary):
+    stages: list[StageRead]
+    cards: list[TaskCardRead] = Field(default_factory=list)

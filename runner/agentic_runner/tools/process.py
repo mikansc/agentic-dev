@@ -1,0 +1,78 @@
+import asyncio
+import contextlib
+import os
+import signal
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
+
+OutputCallback = Callable[[str, str], Awaitable[None]]  # (stream, chunk)
+
+
+async def _pump(stream: asyncio.StreamReader, name: str, on_output: OutputCallback, sink: list[str] | None) -> None:
+    while True:
+        line = await stream.readline()
+        if not line:
+            return
+        text = line.decode(errors="replace")
+        if sink is not None:
+            sink.append(text)
+        await on_output(name, text)
+
+
+async def run_streaming(
+    command: str,
+    cwd: Path,
+    on_output: OutputCallback,
+    *,
+    env: Mapping[str, str] | None = None,
+    capture_stdout: list[str] | None = None,
+) -> int:
+    """Runs a shell command, streaming stdout/stderr line by line. Returns the exit code.
+
+    On cancellation the whole process group is terminated (then killed after 5s).
+    """
+    process = await asyncio.create_subprocess_shell(
+        command,
+        cwd=cwd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        stdin=asyncio.subprocess.DEVNULL,
+        env={**os.environ, **(env or {})},
+        start_new_session=True,
+    )
+    assert process.stdout is not None and process.stderr is not None
+    pumps = asyncio.gather(
+        _pump(process.stdout, "stdout", on_output, capture_stdout),
+        _pump(process.stderr, "stderr", on_output, None),
+    )
+    try:
+        await pumps
+        return await process.wait()
+    except asyncio.CancelledError:
+        await _terminate(process)
+        pumps.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await pumps
+        raise
+
+
+async def _terminate(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        await asyncio.wait_for(process.wait(), 5)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        await process.wait()
+
+
+async def run_capture(command: list[str], cwd: Path) -> tuple[int, str]:
+    """Runs a short command (no shell) and returns (exit code, combined output)."""
+    process = await asyncio.create_subprocess_exec(
+        *command, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+    )
+    out, _ = await process.communicate()
+    return process.returncode or 0, out.decode(errors="replace").strip()

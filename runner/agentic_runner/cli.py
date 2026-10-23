@@ -1,0 +1,83 @@
+import asyncio
+import logging
+import signal
+import socket
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.logging import RichHandler
+
+from agentic_runner import __version__
+from agentic_runner.client import AuthenticationError, RunnerClient
+from agentic_runner.executor import DEFAULT_AGENT_COMMAND, Executor
+
+app = typer.Typer(help="Agentic Dev Local Runner — executes agent jobs on this machine.", no_args_is_help=True)
+console = Console()
+
+
+@app.command()
+def start(
+    token: Annotated[str, typer.Option("--token", "-t", envvar="AGENTIC_RUNNER_TOKEN", help="Project runner token.")],
+    server_url: Annotated[
+        str, typer.Option("--server-url", "-s", envvar="AGENTIC_SERVER_URL", help="Cloud backend URL (ws/wss/http/https).")
+    ] = "ws://localhost:8000",
+    repo_path: Annotated[
+        Path, typer.Option("--repo", "-r", help="Local clone of the project's repository.", file_okay=False, exists=True)
+    ] = Path("."),
+    name: Annotated[str, typer.Option("--name", "-n", help="Runner name shown in the UI.")] = socket.gethostname(),
+    agent_command: Annotated[
+        str,
+        typer.Option(
+            "--agent-command",
+            envvar="AGENTIC_AGENT_COMMAND",
+            help="Shell template used to run an agent. Placeholders: {prompt} {model} {name} (already shell-quoted).",
+        ),
+    ] = DEFAULT_AGENT_COMMAND,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+) -> None:
+    """Connect to the control plane (outbound WebSocket only) and execute dispatched jobs."""
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(message)s",
+        handlers=[RichHandler(console=console, show_path=False)],
+    )
+    repo = repo_path.resolve()
+    console.print(f"[bold]agentic-runner[/] {__version__} · repo [cyan]{repo}[/] · name [cyan]{name}[/]")
+
+    def status(text: str) -> None:
+        console.log(f"[dim]status:[/] {text}")
+
+    async def emit_logs_locally(client: RunnerClient, message: dict[str, object]) -> None:
+        if message.get("type") == "LOG_STREAM" and verbose:
+            console.out(str(message.get("chunk", "")), end="")
+        await client.send(message)
+
+    def make_executor(client: RunnerClient) -> Executor:
+        return Executor(repo, lambda m: emit_logs_locally(client, m), agent_command=agent_command)
+
+    async def main() -> None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+        client = RunnerClient(server_url, token, name, make_executor, on_status=status)
+        await client.run_forever(stop)
+
+    try:
+        asyncio.run(main())
+    except AuthenticationError as exc:
+        console.print(f"[red]Authentication failed:[/] {exc}")
+        raise typer.Exit(code=2) from exc
+    console.print("Runner stopped.")
+
+
+@app.command()
+def version() -> None:
+    """Print the runner version."""
+    console.print(__version__)
+
+
+if __name__ == "__main__":
+    app()
