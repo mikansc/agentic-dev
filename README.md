@@ -46,7 +46,8 @@ os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores a
 ## Testes
 
 ```bash
-cd backend && uv run pytest && uv run mypy app
+cd backend && uv run pytest && uv run mypy app      # SQLite por padrão
+AGENTIC_TEST_DATABASE_URL=postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_test uv run pytest
 cd runner && uv run pytest && uv run mypy agentic_runner
 cd frontend && npm test && npm run typecheck
 ```

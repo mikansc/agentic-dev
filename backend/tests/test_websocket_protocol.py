@@ -296,3 +296,20 @@ def test_stage_pipeline_runs_on_runner_and_saves_draft(client: TestClient) -> No
         runner.receive_json()
     stage = client.get(base).json()["stages"][0]
     assert (stage["status"], stage["content"]) == ("draft", "## Requirements\n- Login")
+
+
+def test_runner_disconnect_fails_running_stage(client: TestClient) -> None:
+    project = make_project(client)
+    client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"phases": {"discovery": [{"name": "Analyst"}]}})
+    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
+    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        assert client.post(f"{base}/stages/discovery/run").status_code == 202
+        assert runner.receive_json()["type"] == "STAGE_DISPATCH"
+
+    def stage() -> dict[str, Any]:
+        return client.get(base).json()["stages"][0]
+
+    wait_for(lambda: stage()["status"] == "failed")
+    assert stage()["artifacts"]["error"] == "Runner disconnected"
