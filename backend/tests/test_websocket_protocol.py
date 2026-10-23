@@ -1,0 +1,298 @@
+import time
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketTestSession
+from starlette.websockets import WebSocketDisconnect
+
+from app.core.config import get_settings
+from tests.conftest import AGENT, make_project
+
+
+def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
+    ws.send_json({"type": "RUNNER_REGISTER", "token": token, "runner_name": name, "system_info": {"os": "darwin"}})
+    reply = ws.receive_json()
+    assert reply["type"] == "RUNNER_REGISTERED", reply
+    return reply
+
+
+def receive_until(ws: WebSocketTestSession, predicate: Callable[[dict[str, Any]], bool], limit: int = 20) -> dict[str, Any]:
+    for _ in range(limit):
+        msg = ws.receive_json()
+        if predicate(msg):
+            return msg
+    raise AssertionError("expected message not received")
+
+
+def card_event(status: str, column: str | None = None) -> Callable[[dict[str, Any]], bool]:
+    def check(msg: dict[str, Any]) -> bool:
+        return (
+            msg["type"] == "CARD_UPDATED"
+            and msg["card"]["status"] == status
+            and (column is None or msg["card"]["column"] == column)
+        )
+
+    return check
+
+
+def wait_for(check: Callable[[], bool], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not met in time")
+
+
+def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Project with the given column pipelines and one card in Backlog."""
+    project = make_project(client)
+    client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"columns": columns})
+    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
+    card = client.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": "Setup auth"}).json()
+    return project, card
+
+
+def test_invalid_token_is_rejected(client: TestClient) -> None:
+    make_project(client)
+    with client.websocket_connect("/ws/runners") as ws:
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x"})
+        assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+
+
+def test_first_message_must_be_register(client: TestClient) -> None:
+    with client.websocket_connect("/ws/runners") as ws:
+        ws.send_json({"type": "HEARTBEAT"})
+        assert ws.receive_json()["type"] == "ERROR"
+
+
+def test_revoked_token_is_rejected(client: TestClient) -> None:
+    project = make_project(client)
+    client.post(f"/api/v1/projects/{project['id']}/runner-token")
+    with client.websocket_connect("/ws/runners") as ws:
+        ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x"})
+        assert ws.receive_json()["detail"] == "Invalid runner token"
+
+
+def test_runner_registration_notifies_clients(client: TestClient) -> None:
+    project = make_project(client)
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        assert browser.receive_json() == {
+            "type": "RUNNER_STATUS",
+            "project_id": project["id"],
+            "online": False,
+            "runners": [],
+        }
+        with client.websocket_connect("/ws/runners") as runner:
+            reply = register(runner, project["runner_token"])
+            assert reply["project_id"] == project["id"]
+            status = browser.receive_json()
+            assert status["type"] == "RUNNER_STATUS" and status["online"] is True
+            assert status["runners"] == ["dev-laptop"]
+            assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is True
+            runner.send_json({"type": "HEARTBEAT"})
+            assert runner.receive_json() == {"type": "HEARTBEAT_ACK"}
+        assert browser.receive_json()["online"] is False
+
+
+def test_move_to_doing_dispatches_job_streams_logs_and_auto_advances(client: TestClient) -> None:
+    project, card = setup_board(
+        client,
+        {"doing": {"agents": [AGENT], "auto_advance": True}, "review": {"agents": [{"name": "Reviewer"}]}},
+    )
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        client.websocket_connect("/ws/runners") as runner,
+    ):
+        register(runner, project["runner_token"])
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()
+        assert moved["status"] == "running"
+        assert moved["branch_name"].startswith("feature/")
+
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "JOB_DISPATCH"
+        assert dispatch["task_id"] == card["id"]
+        assert dispatch["column"] == "doing"
+        assert dispatch["base_branch"] == "main"
+        assert [a["name"] for a in dispatch["agents"]] == ["Backend Senior Developer"]
+        job_id = dispatch["job_id"]
+
+        runner.send_json(
+            {"type": "LOG_STREAM", "task_id": card["id"], "job_id": job_id, "stream": "stdout", "chunk": "pytest ok\n"}
+        )
+        log = receive_until(browser, lambda m: m["type"] == "LOG_STREAM")
+        assert log["chunk"] == "pytest ok\n" and log["task_id"] == card["id"]
+
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "success", "commit_hash": "a1b2c3d4"}
+        )
+        # Auto-advance moves the card to Review, whose agents dispatch with the PR action.
+        review_dispatch = runner.receive_json()
+        assert review_dispatch["type"] == "JOB_DISPATCH"
+        assert review_dispatch["column"] == "review"
+        assert review_dispatch["actions"] == ["ensure_pull_request"]
+        assert review_dispatch["branch_name"] == moved["branch_name"]
+        receive_until(browser, card_event("running", "review"))
+
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["column"] == "review"
+    assert stored["commit_hash"] == "a1b2c3d4"
+    logs = client.get(f"/api/v1/cards/{card['id']}/logs").json()
+    assert [entry["chunk"] for entry in logs] == ["pytest ok\n"]
+
+
+def test_success_without_auto_advance_stays_ready_for_review(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT], "auto_advance": False}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        job = runner.receive_json()
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"})
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+
+
+def test_failed_job_does_not_advance(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT], "auto_advance": True}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        job = runner.receive_json()
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": card["id"],
+                "job_id": job["job_id"],
+                "status": "failed",
+                "error": "3 tests failed",
+            }
+        )
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+        stored = client.get(f"/api/v1/cards/{card['id']}").json()
+        assert (stored["column"], stored["status"], stored["last_error"]) == ("doing", "failed", "3 tests failed")
+
+        # Retry re-dispatches in the same column.
+        assert client.post(f"/api/v1/cards/{card['id']}/retry").json()["status"] == "running"
+        assert runner.receive_json()["type"] == "JOB_DISPATCH"
+
+
+def test_card_is_queued_until_runner_connects(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()["status"] == "queued"
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "JOB_DISPATCH" and dispatch["task_id"] == card["id"]
+
+
+def test_moving_running_card_requires_confirmation(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        job = runner.receive_json()
+
+        conflict = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "review"})
+        assert conflict.status_code == 409 and conflict.json()["code"] == "job_running"
+
+        forced = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "review", "force": True}).json()
+        assert forced["column"] == "review"
+        cancel = runner.receive_json()
+        assert cancel == {"type": "JOB_CANCEL", "task_id": card["id"], "job_id": job["job_id"]}
+
+        # A late result of the cancelled job must not affect the card.
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"})
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["column"] == "review"
+
+
+def test_runner_disconnect_marks_running_card(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        runner.receive_json()
+    wait_for(lambda: client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "runner_disconnected")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        assert client.post(f"/api/v1/cards/{card['id']}/retry").json()["status"] == "running"
+        assert runner.receive_json()["type"] == "JOB_DISPATCH"
+
+
+def test_heartbeat_timeout_marks_runner_disconnected(client: TestClient) -> None:
+    get_settings().heartbeat_timeout_seconds = 0.5
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        runner.receive_json()
+        wait_for(lambda: client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "runner_disconnected")
+        assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is False
+
+
+def test_production_archives_card(client: TestClient) -> None:
+    project, card = setup_board(client, {})
+    for column in ("todo", "doing", "review", "staging"):
+        assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": column}).status_code == 200
+    archived = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "production"}).json()
+    assert archived["is_archived"] is True and archived["archived_at"] is not None
+
+    assert client.get(f"/api/v1/projects/{project['id']}/board").json() == []
+    history = client.get(f"/api/v1/deliveries/{card['delivery_id']}/cards").json()
+    assert [c["id"] for c in history] == [card["id"]]
+    assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).status_code == 409
+
+
+def test_production_with_deploy_agent_archives_on_success(client: TestClient) -> None:
+    project, card = setup_board(client, {"production": {"agents": [{"name": "Deployer", "command": "make deploy"}]}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "production"}).json()
+        assert moved["is_archived"] is False
+        job = runner.receive_json()
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"})
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["is_archived"] is True
+
+
+def test_stage_pipeline_runs_on_runner_and_saves_draft(client: TestClient) -> None:
+    project = make_project(client)
+    client.put(
+        f"/api/v1/projects/{project['id']}/pipeline",
+        json={"phases": {"discovery": [{"name": "Analyst", "prompt": "List requirements"}]}},
+    )
+    delivery = client.post(
+        f"/api/v1/projects/{project['id']}/deliveries", json={"title": "Auth", "objective": "Login"}
+    ).json()
+    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        response = client.post(f"{base}/stages/discovery/run")
+        assert response.status_code == 202 and response.json()["status"] == "running"
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "STAGE_DISPATCH"
+        assert dispatch["phase"] == "discovery" and dispatch["objective"] == "Login"
+        runner.send_json(
+            {
+                "type": "STAGE_FINISHED",
+                "job_id": dispatch["job_id"],
+                "delivery_id": delivery["id"],
+                "phase": "discovery",
+                "status": "success",
+                "output": "## Requirements\n- Login",
+            }
+        )
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    stage = client.get(base).json()["stages"][0]
+    assert (stage["status"], stage["content"]) == ("draft", "## Requirements\n- Login")

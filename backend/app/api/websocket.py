@@ -1,0 +1,169 @@
+"""Reverse-connection hub.
+
+/ws/runners — Local Runners connect OUTBOUND here; the first message must be RUNNER_REGISTER
+              with the project token. Any later message (HEARTBEAT included) refreshes liveness.
+/ws/clients — browsers subscribe to one project's real-time events.
+"""
+
+import asyncio
+import json
+import logging
+import uuid
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+from pydantic import ValidationError
+
+from app.core.config import get_settings
+from app.core.database import db
+from app.models import Runner
+from app.models.mixins import utcnow
+from app.schemas.ws_messages import (
+    ErrorMsg,
+    Heartbeat,
+    JobFinished,
+    JobStarted,
+    LogStreamMsg,
+    RunnerRegister,
+    RunnerRegistered,
+    StageFinished,
+    runner_message_adapter,
+)
+from app.services import projects as project_service
+from app.services.connection_manager import RunnerConnection, manager
+from app.services.orchestrator import orchestrator
+from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+REGISTER_TIMEOUT_SECONDS = 10.0
+
+
+async def _authenticate(websocket: WebSocket) -> RunnerConnection | None:
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), REGISTER_TIMEOUT_SECONDS)
+        msg = runner_message_adapter.validate_json(raw)
+    except (TimeoutError, ValidationError):
+        msg = None
+    if not isinstance(msg, RunnerRegister):
+        await websocket.send_json(ErrorMsg(detail="First message must be RUNNER_REGISTER").model_dump(mode="json"))
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+
+    async with db.session() as session:
+        found = await project_service.find_project_by_token(session, msg.token)
+        if found is None:
+            await websocket.send_json(ErrorMsg(detail="Invalid runner token").model_dump(mode="json"))
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return None
+        project, token = found
+        token.last_used_at = utcnow()
+        runner = await session.scalar(
+            select(Runner).where(Runner.project_id == project.id, Runner.name == msg.runner_name)
+        )
+        if runner is None:
+            runner = Runner(project_id=project.id, name=msg.runner_name)
+            session.add(runner)
+        runner.system_info = msg.system_info
+        runner.online = True
+        runner.last_seen_at = utcnow()
+        await session.commit()
+        return RunnerConnection(socket=websocket, runner_id=runner.id, project_id=project.id, name=runner.name)
+
+
+async def disconnect_runner(conn: RunnerConnection) -> None:
+    if not await manager.remove_runner(conn):
+        return
+    async with db.session() as session:
+        runner = await session.get(Runner, conn.runner_id)
+        if runner is not None:
+            runner.online = False
+            runner.last_seen_at = utcnow()
+            await session.commit()
+    await orchestrator.on_runner_lost(conn)
+
+
+@router.websocket("/ws/runners")
+async def runners_endpoint(websocket: WebSocket) -> None:
+    await websocket.accept()
+    conn = await _authenticate(websocket)
+    if conn is None:
+        return
+    settings = get_settings()
+    await manager.add_runner(conn)
+    await websocket.send_json(
+        RunnerRegistered(
+            runner_id=conn.runner_id,
+            project_id=conn.project_id,
+            heartbeat_interval_seconds=max(1.0, settings.heartbeat_timeout_seconds / 3),
+        ).model_dump(mode="json")
+    )
+    logger.info("Runner %s online for project %s", conn.name, conn.project_id)
+    await orchestrator.on_runner_online(conn.project_id)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            conn.touch()
+            try:
+                msg = runner_message_adapter.validate_json(raw)
+            except ValidationError as exc:
+                await websocket.send_json(ErrorMsg(detail=f"Invalid message: {exc.errors()[:1]}").model_dump(mode="json"))
+                continue
+            match msg:
+                case Heartbeat():
+                    await websocket.send_json({"type": "HEARTBEAT_ACK"})
+                case LogStreamMsg():
+                    await orchestrator.handle_log(conn, msg)
+                case JobFinished():
+                    await orchestrator.handle_job_finished(conn, msg)
+                case StageFinished():
+                    await orchestrator.handle_stage_finished(conn, msg)
+                case JobStarted():
+                    pass
+                case RunnerRegister():
+                    await websocket.send_json(ErrorMsg(detail="Already registered").model_dump(mode="json"))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        # Shielded so a cancelled handler (server shutdown, abrupt close) still releases the jobs.
+        await asyncio.shield(disconnect_runner(conn))
+
+
+async def heartbeat_monitor() -> None:
+    """Drops runners silent for longer than the heartbeat timeout (default 30s)."""
+    settings = get_settings()
+    while True:
+        await asyncio.sleep(settings.heartbeat_check_interval_seconds)
+        for conn in manager.stale_runners(settings.heartbeat_timeout_seconds):
+            logger.warning("Runner %s missed heartbeats; marking disconnected", conn.name)
+            await disconnect_runner(conn)
+            try:
+                await conn.socket.close(code=status.WS_1001_GOING_AWAY)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+@router.websocket("/ws/clients")
+async def clients_endpoint(websocket: WebSocket, project_id: uuid.UUID) -> None:
+    await websocket.accept()
+    async with db.session() as session:
+        try:
+            await project_service.get_project(session, project_id)
+        except Exception:  # noqa: BLE001
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+    await manager.add_client(project_id, websocket)
+    runners = manager.runners_for(project_id)
+    await websocket.send_json(
+        {"type": "RUNNER_STATUS", "project_id": str(project_id), "online": bool(runners), "runners": [r.name for r in runners]}
+    )
+    try:
+        while True:
+            # Clients only listen; incoming text is treated as keepalive pings.
+            text = await websocket.receive_text()
+            if text == "ping" or json.loads(text or "{}").get("type") == "PING":
+                await websocket.send_json({"type": "PONG"})
+    except (WebSocketDisconnect, json.JSONDecodeError, AttributeError):
+        pass
+    finally:
+        await manager.remove_client(project_id, websocket)

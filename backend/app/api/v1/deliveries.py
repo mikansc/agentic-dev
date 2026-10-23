@@ -1,0 +1,78 @@
+import uuid
+
+from fastapi import APIRouter, status
+from sqlalchemy import select
+
+from app.api.deps import SessionDep
+from app.models import Delivery, DeliveryPhase
+from app.schemas.delivery import DeliveryCreate, DeliveryRead, DeliverySummary, StageRead, StageUpdate
+from app.services import deliveries as service
+from app.services import projects as project_service
+from app.services.errors import NotFoundError
+from app.services.orchestrator import orchestrator
+
+router = APIRouter(tags=["deliveries"])
+
+
+async def _get(session: SessionDep, project_id: uuid.UUID, delivery_id: uuid.UUID) -> Delivery:
+    delivery = await service.get_delivery(session, delivery_id, with_cards=True)
+    if delivery.project_id != project_id:
+        raise NotFoundError("Delivery not found")
+    return delivery
+
+
+@router.post(
+    "/projects/{project_id}/deliveries", response_model=DeliveryRead, status_code=status.HTTP_201_CREATED
+)
+async def create_delivery(project_id: uuid.UUID, data: DeliveryCreate, session: SessionDep) -> Delivery:
+    await project_service.get_project(session, project_id)
+    return await service.create_delivery(session, project_id, data)
+
+
+@router.get("/projects/{project_id}/deliveries", response_model=list[DeliverySummary])
+async def list_deliveries(project_id: uuid.UUID, session: SessionDep) -> list[Delivery]:
+    await project_service.get_project(session, project_id)
+    rows = await session.scalars(
+        select(Delivery).where(Delivery.project_id == project_id).order_by(Delivery.created_at.desc())
+    )
+    return list(rows.all())
+
+
+@router.get("/projects/{project_id}/deliveries/{delivery_id}", response_model=DeliveryRead)
+async def get_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> Delivery:
+    """Full delivery with every phase artifact and all cards, active and archived."""
+    return await _get(session, project_id, delivery_id)
+
+
+@router.put("/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}", response_model=StageRead)
+async def update_stage(
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, data: StageUpdate, session: SessionDep
+) -> object:
+    return await service.update_stage(session, await _get(session, project_id, delivery_id), phase, data)
+
+
+@router.post("/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}/approve", response_model=StageRead)
+async def approve_stage(
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, session: SessionDep
+) -> object:
+    return await service.approve_stage(session, await _get(session, project_id, delivery_id), phase)
+
+
+@router.post(
+    "/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}/run",
+    response_model=StageRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def run_stage(
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, session: SessionDep
+) -> object:
+    """Dispatches the phase's agent pipeline to the project's Local Runner."""
+    delivery = await _get(session, project_id, delivery_id)
+    stage = service.stage_of(delivery, phase)
+    await orchestrator.run_stage(session, delivery, stage)
+    return stage
+
+
+@router.post("/projects/{project_id}/deliveries/{delivery_id}/advance", response_model=DeliveryRead)
+async def advance_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> Delivery:
+    return await service.advance_delivery(session, await _get(session, project_id, delivery_id))

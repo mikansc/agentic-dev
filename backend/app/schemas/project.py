@@ -1,0 +1,66 @@
+import re
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+GITHUB_URL_RE = re.compile(
+    r"^(https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?(\.git)?/?$"
+)
+
+
+def _validate_repo_url(value: str) -> str:
+    value = value.strip()
+    if not GITHUB_URL_RE.match(value):
+        raise ValueError("repo_url must be a GitHub repository URL (https://github.com/<owner>/<repo>)")
+    return value
+
+
+class ProjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    repo_url: str
+    description: str | None = None
+    default_branch: str = Field(default="main", min_length=1, max_length=200)
+
+    _check_repo = field_validator("repo_url")(_validate_repo_url)
+
+
+class ProjectUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    repo_url: str | None = None
+    description: str | None = None
+    default_branch: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("repo_url")
+    @classmethod
+    def _check_repo(cls, value: str | None) -> str | None:
+        return None if value is None else _validate_repo_url(value)
+
+
+class ProjectRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    description: str | None
+    repo_url: str
+    default_branch: str
+    created_at: datetime
+    updated_at: datetime
+    runner_token_prefix: str | None = None
+    runner_online: bool = False
+    runners: list[str] = Field(default_factory=list)
+
+
+class ProjectCreated(ProjectRead):
+    # Plaintext token, returned only once.
+    runner_token: str
+
+
+class RunnerTokenIssued(BaseModel):
+    runner_token: str
+    runner_token_prefix: str

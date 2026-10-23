@@ -1,0 +1,408 @@
+"""Kanban / job orchestration: column triggers, dispatch to Local Runners, auto-advance and archiving.
+
+Every state change is committed first and then broadcast to the project's browser clients,
+so the UI never shows a state that is not persisted.
+"""
+
+import logging
+import re
+import uuid
+from collections import defaultdict
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import db
+from app.models import (
+    AgentRunLog,
+    CardStatus,
+    ColumnConfig,
+    Delivery,
+    DeliveryPhase,
+    DeliveryStageData,
+    KanbanColumn,
+    Project,
+    StageStatus,
+    TaskCard,
+)
+from app.models.mixins import utcnow
+from app.schemas.agents import AgentSpec
+from app.schemas.task_card import TaskCardRead
+from app.schemas.ws_messages import (
+    CardEvent,
+    CardLogEvent,
+    DeliveryEvent,
+    JobCancel,
+    JobDispatch,
+    JobFinished,
+    LogStreamMsg,
+    RunnerStatusEvent,
+    StageDispatch,
+    StageFinished,
+    StageLogEvent,
+)
+from app.services import projects as project_service
+from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
+from app.services.errors import ConflictError, JobRunningError, NoRunnerError, NotFoundError
+from app.services.task_parser import parse_tasks
+
+logger = logging.getLogger(__name__)
+
+# Column -> built-in runner actions executed before the column's agents.
+COLUMN_ACTIONS: dict[KanbanColumn, list[str]] = {
+    KanbanColumn.REVIEW: ["ensure_pull_request"],
+}
+
+RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
+
+
+def branch_name_for(card: TaskCard) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", card.title.lower()).strip("-")[:40].strip("-") or "task"
+    return f"feature/{str(card.id)[:8]}-{slug}"
+
+
+class Orchestrator:
+    def __init__(self, connections: ConnectionManager) -> None:
+        self.connections = connections
+        self._log_seq: dict[uuid.UUID, int] = defaultdict(int)
+
+    # ---------- broadcasting ----------
+
+    async def broadcast_card(self, card: TaskCard) -> None:
+        await self.connections.broadcast(
+            card.project_id, CardEvent(card=TaskCardRead.model_validate(card).model_dump(mode="json"))
+        )
+
+    async def broadcast_runner_status(self, project_id: uuid.UUID) -> None:
+        runners = self.connections.runners_for(project_id)
+        await self.connections.broadcast(
+            project_id,
+            RunnerStatusEvent(project_id=project_id, online=bool(runners), runners=[r.name for r in runners]),
+        )
+
+    # ---------- card transitions ----------
+
+    async def _next_position(self, session: AsyncSession, delivery_id: uuid.UUID, column: KanbanColumn) -> int:
+        current = await session.scalar(
+            select(func.max(TaskCard.position)).where(
+                TaskCard.delivery_id == delivery_id, TaskCard.column == column, TaskCard.is_archived.is_(False)
+            )
+        )
+        return 0 if current is None else current + 1
+
+    async def move_card(
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        column: KanbanColumn,
+        *,
+        position: int | None = None,
+        force: bool = False,
+    ) -> TaskCard:
+        if card.is_archived:
+            raise ConflictError("Archived cards cannot be moved")
+        if card.column == column:
+            if position is not None:
+                card.position = position
+                await session.commit()
+                await self.broadcast_card(card)
+            return card
+        if card.status == CardStatus.RUNNING:
+            if not force:
+                raise JobRunningError(
+                    "An agent job is running for this card; confirm to interrupt it before moving."
+                )
+            await self._cancel_job(card)
+        card.column = column
+        card.position = position if position is not None else await self._next_position(session, card.delivery_id, column)
+        card.status = CardStatus.IDLE
+        card.current_job_id = None
+        card.last_error = None
+        await session.commit()
+        await self.trigger_column(session, card)
+        return card
+
+    async def trigger_column(self, session: AsyncSession, card: TaskCard) -> None:
+        """Reacts to a card entering (or being retried in) its current column."""
+        cfg = await project_service.get_column_config(session, card.project_id, card.column)
+        if cfg.agents:
+            await self._dispatch_card_job(session, card, cfg)
+        elif card.column == KanbanColumn.PRODUCTION:
+            await self.archive_card(session, card)
+        else:
+            await session.commit()
+            await self.broadcast_card(card)
+
+    async def _dispatch_card_job(self, session: AsyncSession, card: TaskCard, cfg: ColumnConfig) -> None:
+        runner = self.connections.pick_runner(card.project_id)
+        if runner is None:
+            card.status = CardStatus.QUEUED
+            await session.commit()
+            await self.broadcast_card(card)
+            return
+        project = await session.get(Project, card.project_id)
+        assert project is not None
+        job_id = uuid.uuid4()
+        card.current_job_id = job_id
+        card.status = CardStatus.RUNNING
+        card.last_error = None
+        card.branch_name = card.branch_name or branch_name_for(card)
+        await session.commit()
+        message = JobDispatch(
+            task_id=card.id,
+            job_id=job_id,
+            delivery_id=card.delivery_id,
+            column=card.column,
+            branch_name=card.branch_name,
+            base_branch=project.default_branch,
+            title=card.title,
+            description=card.description,
+            agents=[AgentSpec.model_validate(a) for a in cfg.agents],
+            actions=COLUMN_ACTIONS.get(card.column, []),
+        )
+        runner.active_jobs[job_id] = card.id
+        if not await self.connections.send_to_runner(runner, message):
+            runner.active_jobs.pop(job_id, None)
+            card.status = CardStatus.RUNNER_DISCONNECTED
+            card.current_job_id = None
+            await session.commit()
+        await self.broadcast_card(card)
+
+    async def _cancel_job(self, card: TaskCard) -> None:
+        if card.current_job_id is None:
+            return
+        runner = self.connections.find_job(card.project_id, card.current_job_id)
+        if runner is not None:
+            runner.active_jobs.pop(card.current_job_id, None)
+            await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=card.current_job_id))
+
+    async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
+        if card.status != CardStatus.RUNNING:
+            raise ConflictError("No job is running for this card")
+        await self._cancel_job(card)
+        card.status = CardStatus.CANCELLED
+        card.current_job_id = None
+        await session.commit()
+        await self.broadcast_card(card)
+        return card
+
+    async def retry_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
+        if card.status not in RETRYABLE:
+            raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
+        await self.trigger_column(session, card)
+        return card
+
+    async def archive_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
+        card.is_archived = True
+        card.archived_at = utcnow()
+        if card.status not in (CardStatus.SUCCESS,):
+            card.status = CardStatus.SUCCESS
+        card.current_job_id = None
+        await session.commit()
+        await self.broadcast_card(card)
+        return card
+
+    # ---------- runner lifecycle ----------
+
+    async def on_runner_online(self, project_id: uuid.UUID) -> None:
+        await self.broadcast_runner_status(project_id)
+        async with db.session() as session:
+            queued = (
+                await session.scalars(
+                    select(TaskCard)
+                    .where(
+                        TaskCard.project_id == project_id,
+                        TaskCard.status == CardStatus.QUEUED,
+                        TaskCard.is_archived.is_(False),
+                    )
+                    .order_by(TaskCard.updated_at)
+                )
+            ).all()
+            for card in queued:
+                await self.trigger_column(session, card)
+
+    async def on_runner_lost(self, conn: RunnerConnection) -> None:
+        """Runner disconnected or missed heartbeats: its in-flight jobs can no longer complete."""
+        async with db.session() as session:
+            for job_id, task_id in list(conn.active_jobs.items()):
+                if task_id is not None:
+                    card = await session.get(TaskCard, task_id)
+                    if card is not None and card.current_job_id == job_id:
+                        card.status = CardStatus.RUNNER_DISCONNECTED
+                        card.current_job_id = None
+                        card.last_error = f"Runner '{conn.name}' disconnected during the job"
+                        await session.commit()
+                        await self.broadcast_card(card)
+                else:
+                    stage = await session.scalar(
+                        select(DeliveryStageData).where(DeliveryStageData.artifacts["job_id"].as_string() == str(job_id))
+                    )
+                    if stage is not None and stage.status == StageStatus.RUNNING:
+                        await self._finish_stage(session, stage, StageStatus.FAILED, None, "Runner disconnected")
+            conn.active_jobs.clear()
+        await self.broadcast_runner_status(conn.project_id)
+
+    # ---------- runner messages ----------
+
+    async def handle_log(self, conn: RunnerConnection, msg: LogStreamMsg) -> None:
+        if msg.task_id is not None:
+            async with db.session() as session:
+                card = await session.get(TaskCard, msg.task_id)
+                if card is None or card.project_id != conn.project_id:
+                    return
+                job_id = msg.job_id or card.current_job_id or uuid.UUID(int=0)
+                self._log_seq[job_id] += 1
+                session.add(
+                    AgentRunLog(
+                        card_id=card.id,
+                        job_id=job_id,
+                        column=card.column,
+                        seq=self._log_seq[job_id],
+                        stream=msg.stream,
+                        chunk=msg.chunk,
+                    )
+                )
+                await session.commit()
+            await self.connections.broadcast(
+                conn.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
+            )
+        elif msg.delivery_id is not None and msg.phase is not None:
+            await self.connections.broadcast(
+                conn.project_id,
+                StageLogEvent(delivery_id=msg.delivery_id, phase=msg.phase, stream=msg.stream, chunk=msg.chunk),
+            )
+
+    async def handle_job_finished(self, conn: RunnerConnection, msg: JobFinished) -> None:
+        if msg.job_id is not None:
+            conn.active_jobs.pop(msg.job_id, None)
+            self._log_seq.pop(msg.job_id, None)
+        async with db.session() as session:
+            card = await session.get(TaskCard, msg.task_id)
+            if card is None or card.project_id != conn.project_id:
+                return
+            if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
+                logger.info("Ignoring stale JOB_FINISHED for card %s", card.id)
+                return
+            card.current_job_id = None
+            card.commit_hash = msg.commit_hash or card.commit_hash
+            card.last_summary = msg.summary
+            if msg.status == "failed":
+                # Edge case: a failing agent never advances the card.
+                card.status = CardStatus.FAILED
+                card.last_error = msg.error or msg.summary or "Agent job failed"
+                await session.commit()
+                await self.broadcast_card(card)
+                return
+            if msg.status == "cancelled":
+                card.status = CardStatus.CANCELLED
+                await session.commit()
+                await self.broadcast_card(card)
+                return
+
+            card.status = CardStatus.SUCCESS
+            if card.column == KanbanColumn.PRODUCTION:
+                # Successful production pipeline == deploy confirmed.
+                await self.archive_card(session, card)
+                return
+            cfg = await project_service.get_column_config(session, card.project_id, card.column)
+            next_column = card.column.next()
+            if cfg.auto_advance and next_column is not None:
+                await self.move_card(session, card, next_column)
+            else:
+                card.status = CardStatus.READY_FOR_REVIEW
+                await session.commit()
+                await self.broadcast_card(card)
+
+    # ---------- delivery stage jobs ----------
+
+    async def run_stage(self, session: AsyncSession, delivery: Delivery, stage: DeliveryStageData) -> None:
+        if stage.status == StageStatus.RUNNING:
+            raise ConflictError("Stage agents are already running")
+        cfg = await project_service.get_stage_config(session, delivery.project_id, stage.phase)
+        if not cfg.agents:
+            raise ConflictError(f"No agents configured for phase '{stage.phase}'")
+        runner = self.connections.pick_runner(delivery.project_id)
+        if runner is None:
+            raise NoRunnerError("No Local Runner is online for this project")
+        job_id = uuid.uuid4()
+        context = {
+            s.phase.value: s.content
+            for s in delivery.stages
+            if s.status == StageStatus.APPROVED and s.phase != stage.phase
+        }
+        stage.status = StageStatus.RUNNING
+        stage.artifacts = {**stage.artifacts, "job_id": str(job_id), "error": None}
+        await session.commit()
+        runner.active_jobs[job_id] = None
+        sent = await self.connections.send_to_runner(
+            runner,
+            StageDispatch(
+                job_id=job_id,
+                delivery_id=delivery.id,
+                phase=stage.phase,
+                title=delivery.title,
+                objective=delivery.objective,
+                context=context,
+                agents=[AgentSpec.model_validate(a) for a in cfg.agents],
+            ),
+        )
+        if not sent:
+            runner.active_jobs.pop(job_id, None)
+            await self._finish_stage(session, stage, StageStatus.FAILED, None, "Failed to reach runner")
+            raise NoRunnerError("Failed to reach the Local Runner")
+        await self.connections.broadcast(delivery.project_id, DeliveryEvent(delivery_id=delivery.id, phase=delivery.phase))
+
+    async def _finish_stage(
+        self,
+        session: AsyncSession,
+        stage: DeliveryStageData,
+        status: StageStatus,
+        output: str | None,
+        error: str | None,
+    ) -> None:
+        artifacts: dict[str, Any] = {**stage.artifacts, "job_id": None, "error": error}
+        if output is not None:
+            stage.content = output
+            if stage.phase == DeliveryPhase.TASK_BREAKDOWN:
+                artifacts["tasks"] = list(parse_tasks(output))
+        stage.artifacts = artifacts
+        stage.status = status
+        await session.commit()
+        delivery = await session.get(Delivery, stage.delivery_id)
+        if delivery is not None:
+            await self.connections.broadcast(
+                delivery.project_id, DeliveryEvent(delivery_id=delivery.id, phase=delivery.phase)
+            )
+
+    async def handle_stage_finished(self, conn: RunnerConnection, msg: StageFinished) -> None:
+        if msg.job_id is not None:
+            conn.active_jobs.pop(msg.job_id, None)
+        async with db.session() as session:
+            stage = await session.scalar(
+                select(DeliveryStageData).where(
+                    DeliveryStageData.delivery_id == msg.delivery_id, DeliveryStageData.phase == msg.phase
+                )
+            )
+            if stage is None or stage.status != StageStatus.RUNNING:
+                return
+            if msg.job_id is not None and stage.artifacts.get("job_id") not in (None, str(msg.job_id)):
+                return
+            delivery = await session.get(Delivery, stage.delivery_id)
+            if delivery is None or delivery.project_id != conn.project_id:
+                return
+            if msg.status == "success":
+                # Output lands as a draft: the developer reviews / edits it and approves explicitly.
+                await self._finish_stage(session, stage, StageStatus.DRAFT, msg.output, None)
+            else:
+                await self._finish_stage(session, stage, StageStatus.FAILED, None, msg.error or msg.status)
+
+
+async def get_card(session: AsyncSession, card_id: uuid.UUID) -> TaskCard:
+    card = await session.get(TaskCard, card_id)
+    if card is None:
+        raise NotFoundError("Card not found")
+    return card
+
+
+orchestrator = Orchestrator(manager)

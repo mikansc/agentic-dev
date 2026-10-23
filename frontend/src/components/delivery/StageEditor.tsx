@@ -1,0 +1,116 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, Bot, CheckCircle2, Save } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { stageLogKey, useLiveLogs } from '../../hooks/logStore';
+import { queryKeys } from '../../hooks/useWebSocket';
+import { api, errorMessage } from '../../services/api';
+import { Button, ErrorText, Muted, Row, TextArea } from '../../styles/ui';
+import { PHASE_LABELS, type Delivery, type Stage } from '../../types/api';
+import { Terminal } from '../terminal/Terminal';
+
+const HINTS: Record<string, string> = {
+  discovery: 'Requisitos, escopo e critérios de aceite.',
+  technical_studies: 'Inspeção do código, viabilidade e spikes.',
+  technical_decisions: 'Registros de decisão (ADR) — revise e aprove o texto.',
+  task_breakdown: 'Uma tarefa por item: "- [ ] Título" com detalhes indentados abaixo. Cada item vira um card no Backlog.',
+};
+
+const STATUS_LABEL: Record<Stage['status'], string> = {
+  draft: 'Rascunho',
+  running: 'Agentes executando…',
+  approved: 'Aprovado',
+  failed: 'Falhou',
+};
+
+interface Props {
+  delivery: Delivery;
+  stage: Stage;
+  editable: boolean;
+}
+
+export function StageEditor({ delivery, stage, editable }: Props) {
+  const queryClient = useQueryClient();
+  const [content, setContent] = useState(stage.content);
+  const [error, setError] = useState<string | null>(null);
+  const liveLogs = useLiveLogs(stageLogKey(delivery.id, stage.phase));
+  const dirty = content !== stage.content;
+  const p = delivery.project_id;
+
+  // Adopt server-side content whenever it changes (agent output, saves from another tab).
+  useEffect(() => setContent(stage.content), [stage.content]);
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.delivery(p, delivery.id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.deliveries(p) });
+  };
+  const mutation = useMutation({
+    mutationFn: async (kind: 'save' | 'approve' | 'run' | 'advance') => {
+      if (kind === 'save') return api.updateStage(p, delivery.id, stage.phase, content);
+      if (kind === 'run') return api.runStage(p, delivery.id, stage.phase);
+      if (kind === 'approve') {
+        if (dirty) await api.updateStage(p, delivery.id, stage.phase, content);
+        return api.approveStage(p, delivery.id, stage.phase);
+      }
+      return api.advanceDelivery(p, delivery.id);
+    },
+    onSuccess: () => {
+      setError(null);
+      refresh();
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+
+  const running = stage.status === 'running';
+  const tasks = stage.artifacts.tasks ?? [];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Row $justify="space-between">
+        <div>
+          <strong>{PHASE_LABELS[stage.phase]}</strong> · <Muted>{STATUS_LABEL[stage.status]}</Muted>
+          <div>
+            <Muted>{HINTS[stage.phase]}</Muted>
+          </div>
+        </div>
+        {editable && (
+          <Button onClick={() => mutation.mutate('run')} disabled={running || mutation.isPending}>
+            <Bot size={14} /> Executar agentes
+          </Button>
+        )}
+      </Row>
+      {stage.artifacts.error && <ErrorText>Última execução: {String(stage.artifacts.error)}</ErrorText>}
+      <TextArea
+        aria-label={`Artefato ${PHASE_LABELS[stage.phase]}`}
+        rows={14}
+        value={content}
+        readOnly={!editable || running}
+        onChange={(e) => setContent(e.target.value)}
+      />
+      {stage.phase === 'task_breakdown' && tasks.length > 0 && !dirty && (
+        <Muted>{tasks.length} tarefa(s) detectada(s) — serão criadas no Backlog ao concluir o refinamento.</Muted>
+      )}
+      {(running || liveLogs.length > 0) && <Terminal lines={liveLogs} emptyText="Aguardando saída dos agentes…" />}
+      {error && <ErrorText role="alert">{error}</ErrorText>}
+      {editable && (
+        <Row $justify="flex-end">
+          <Button onClick={() => mutation.mutate('save')} disabled={!dirty || running || mutation.isPending}>
+            <Save size={14} /> Salvar
+          </Button>
+          <Button
+            onClick={() => mutation.mutate('approve')}
+            disabled={running || mutation.isPending || (stage.status === 'approved' && !dirty)}
+          >
+            <CheckCircle2 size={14} /> Aprovar
+          </Button>
+          <Button
+            $variant="primary"
+            onClick={() => mutation.mutate('advance')}
+            disabled={stage.status !== 'approved' || dirty || mutation.isPending}
+          >
+            {stage.phase === 'task_breakdown' ? 'Concluir refinamento' : 'Próxima fase'} <ArrowRight size={14} />
+          </Button>
+        </Row>
+      )}
+    </div>
+  );
+}

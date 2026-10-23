@@ -1,0 +1,111 @@
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { wsUrl } from '../services/api';
+import type { Delivery, Project, ServerEvent, TaskCard } from '../types/api';
+import { logStore, stageLogKey, taskLogKey } from './logStore';
+
+export const queryKeys = {
+  projects: ['projects'] as const,
+  project: (id: string) => ['project', id] as const,
+  pipeline: (id: string) => ['pipeline', id] as const,
+  board: (projectId: string, deliveryId?: string) => ['board', projectId, deliveryId ?? 'all'] as const,
+  deliveries: (projectId: string) => ['deliveries', projectId] as const,
+  delivery: (projectId: string, deliveryId: string) => ['delivery', projectId, deliveryId] as const,
+  deliveryCards: (deliveryId: string) => ['deliveryCards', deliveryId] as const,
+  cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
+};
+
+function upsert(cards: TaskCard[] | undefined, card: TaskCard, keep: boolean): TaskCard[] | undefined {
+  if (!cards) return cards;
+  const rest = cards.filter((c) => c.id !== card.id);
+  return keep ? [...rest, card] : rest;
+}
+
+/** Applies one server event to the React Query cache (and the live log store). */
+export function applyServerEvent(client: QueryClient, projectId: string, event: ServerEvent): void {
+  switch (event.type) {
+    case 'CARD_UPDATED': {
+      const { card } = event;
+      for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: ['board', projectId] })) {
+        const filter = key[2];
+        const visible = !card.is_archived && (filter === 'all' || filter === card.delivery_id);
+        client.setQueryData<TaskCard[]>(key, (old) => upsert(old, card, visible));
+      }
+      client.setQueryData<TaskCard[]>(queryKeys.deliveryCards(card.delivery_id), (old) => upsert(old, card, true));
+      client.setQueryData<Delivery>(queryKeys.delivery(projectId, card.delivery_id), (old) =>
+        old ? { ...old, cards: upsert(old.cards, card, true) ?? [] } : old,
+      );
+      break;
+    }
+    case 'LOG_STREAM':
+      logStore.append(taskLogKey(event.task_id), { stream: event.stream, chunk: event.chunk });
+      break;
+    case 'STAGE_LOG':
+      logStore.append(stageLogKey(event.delivery_id, event.phase), { stream: event.stream, chunk: event.chunk });
+      break;
+    case 'DELIVERY_UPDATED':
+      void client.invalidateQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
+      void client.invalidateQueries({ queryKey: ['board', projectId] });
+      break;
+    case 'RUNNER_STATUS': {
+      const patch = (p: Project): Project =>
+        p.id === projectId ? { ...p, runner_online: event.online, runners: event.runners } : p;
+      client.setQueryData<Project>(queryKeys.project(projectId), (old) => (old ? patch(old) : old));
+      client.setQueryData<Project[]>(queryKeys.projects, (old) => old?.map(patch));
+      break;
+    }
+    case 'PONG':
+      break;
+  }
+}
+
+/** Keeps a WebSocket open to /ws/clients for the project, reconnecting with backoff. */
+export function useWebSocket(projectId: string | undefined): { connected: boolean } {
+  const queryClient = useQueryClient();
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    if (!projectId) return undefined;
+    let socket: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let ping: ReturnType<typeof setInterval> | undefined;
+    let attempts = 0;
+    let disposed = false;
+
+    const open = () => {
+      socket = new WebSocket(wsUrl(`/ws/clients?project_id=${projectId}`));
+      socket.onopen = () => {
+        attempts = 0;
+        setConnected(true);
+        // Resync anything missed while disconnected.
+        void queryClient.invalidateQueries({ queryKey: ['board', projectId] });
+        ping = setInterval(() => socket?.readyState === WebSocket.OPEN && socket.send('ping'), 20_000);
+      };
+      socket.onmessage = (msg: MessageEvent<string>) => {
+        try {
+          applyServerEvent(queryClient, projectId, JSON.parse(msg.data) as ServerEvent);
+        } catch {
+          /* ignore malformed frames */
+        }
+      };
+      socket.onclose = () => {
+        setConnected(false);
+        clearInterval(ping);
+        if (disposed) return;
+        attempts += 1;
+        retry = setTimeout(open, Math.min(15_000, 500 * 2 ** attempts));
+      };
+    };
+    open();
+
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+      clearInterval(ping);
+      socket?.close();
+    };
+  }, [projectId, queryClient]);
+
+  return { connected };
+}

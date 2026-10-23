@@ -1,0 +1,82 @@
+import axios, { AxiosError } from 'axios';
+import type {
+  AgentRunLog,
+  Delivery,
+  DeliveryPhase,
+  DeliverySummary,
+  KanbanColumn,
+  Pipeline,
+  Project,
+  ProjectCreated,
+  Stage,
+  TaskCard,
+} from '../types/api';
+
+export const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+
+export const http = axios.create({ baseURL: `${API_BASE_URL}/api/v1` });
+
+export function wsUrl(path: string): string {
+  return API_BASE_URL.replace(/^http/, 'ws') + path;
+}
+
+export interface ApiErrorBody {
+  detail: string | { msg: string }[];
+  code?: string;
+}
+
+export function errorCode(error: unknown): string | undefined {
+  return error instanceof AxiosError ? (error.response?.data as ApiErrorBody | undefined)?.code : undefined;
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof AxiosError) {
+    const detail = (error.response?.data as ApiErrorBody | undefined)?.detail;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) return detail.map((d) => d.msg).join('; ');
+    return error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+const data = <T>(p: Promise<{ data: T }>): Promise<T> => p.then((r) => r.data);
+
+export const api = {
+  listProjects: () => data<Project[]>(http.get('/projects')),
+  getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
+  createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
+    data<ProjectCreated>(http.post('/projects', body)),
+  rotateToken: (id: string) =>
+    data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
+
+  getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
+  updatePipeline: (id: string, body: Partial<Pipeline>) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
+  setAutoAdvance: (id: string, column: KanbanColumn, autoAdvance: boolean) =>
+    data<Pipeline>(http.put(`/projects/${id}/columns/${column}/auto-advance`, { auto_advance: autoAdvance })),
+
+  listDeliveries: (projectId: string) => data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries`)),
+  getDelivery: (projectId: string, deliveryId: string) =>
+    data<Delivery>(http.get(`/projects/${projectId}/deliveries/${deliveryId}`)),
+  createDelivery: (projectId: string, body: { title: string; objective: string }) =>
+    data<Delivery>(http.post(`/projects/${projectId}/deliveries`, body)),
+  updateStage: (projectId: string, deliveryId: string, phase: DeliveryPhase, content: string) =>
+    data<Stage>(http.put(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}`, { content })),
+  approveStage: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
+    data<Stage>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/approve`)),
+  runStage: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
+    data<Stage>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/run`)),
+  advanceDelivery: (projectId: string, deliveryId: string) =>
+    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/advance`)),
+
+  getBoard: (projectId: string, deliveryId?: string) =>
+    data<TaskCard[]>(http.get(`/projects/${projectId}/board`, { params: deliveryId ? { delivery_id: deliveryId } : {} })),
+  listDeliveryCards: (deliveryId: string) => data<TaskCard[]>(http.get(`/deliveries/${deliveryId}/cards`)),
+  createCard: (deliveryId: string, body: { title: string; description: string }) =>
+    data<TaskCard>(http.post(`/deliveries/${deliveryId}/cards`, body)),
+  moveCard: (cardId: string, column: KanbanColumn, opts: { position?: number; force?: boolean } = {}) =>
+    data<TaskCard>(http.post(`/cards/${cardId}/move`, { column, ...opts })),
+  retryCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/retry`)),
+  cancelCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/cancel`)),
+  archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),
+  getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),
+};
