@@ -12,7 +12,9 @@ import type {
   TaskCard,
 } from '../types/api';
 
-export const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+// Production builds set VITE_API_URL="" and are served behind the same origin as the API.
+export const API_BASE_URL: string =
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8000' : window.location.origin);
 
 export const http = axios.create({ baseURL: `${API_BASE_URL}/api/v1` });
 

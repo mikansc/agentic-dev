@@ -75,3 +75,6 @@ postgres_data/
 .env.local
 .env.*.local
 !.env.example
+
+# Deployment
+deploy/backups/

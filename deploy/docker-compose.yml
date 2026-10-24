@@ -1,0 +1,53 @@
+# Production stack for a single VM (e.g. Oracle Cloud Always Free, Ampere A1).
+# Usage: cd deploy && ./setup.sh && docker compose up -d --build
+name: agentic-dev-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agentic
+      # Provided by deploy/.env (./setup.sh); Postgres refuses to initialize without it.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: agentic_dev
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentic -d agentic_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AGENTIC_DATABASE_URL: postgresql+asyncpg://agentic:${POSTGRES_PASSWORD}@postgres:5432/agentic_dev
+      AGENTIC_CORS_ORIGINS: '["${PUBLIC_URL:-http://localhost}"]'
+
+  web:
+    build: ../frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in deploy/.env}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?run ./setup.sh}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?run ./setup.sh}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
