@@ -157,9 +157,9 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T021 [P] Em `specs/003-write-agent-permissions/adr-0002-write-agent-permissions.md`, mudar o status para `Accepted` com a data. Em `specs/002-agent-catalog/adr-0001-agent-catalog-readonly-runs.md`, acrescentar ao lado da frase "O `--permission-mode` não foi necessário" a nota "(corrigido pelo ADR-0002, feature 003)".
-- [ ] T022 Rodar a suíte completa do [quickstart.md](quickstart.md#testes-automatizados): `cd runner && uv run pytest && uv run mypy agentic_runner`, `cd backend && uv run pytest && uv run mypy app` e `cd frontend && npm test && npm run typecheck`. Tudo precisa passar.
-- [ ] T023 Rodar os cenários manuais 1 a 4 do [quickstart.md](quickstart.md) com um runner local apontando para `/tmp/sandbox-repo` e registrar o resultado no PR.
+- [X] T021 [P] Em `specs/003-write-agent-permissions/adr-0002-write-agent-permissions.md`, mudar o status para `Accepted` com a data. Em `specs/002-agent-catalog/adr-0001-agent-catalog-readonly-runs.md`, acrescentar ao lado da frase "O `--permission-mode` não foi necessário" a nota "(corrigido pelo ADR-0002, feature 003)".
+- [X] T022 Rodar a suíte completa do [quickstart.md](quickstart.md#testes-automatizados): `cd runner && uv run pytest && uv run mypy agentic_runner`, `cd backend && uv run pytest && uv run mypy app` e `cd frontend && npm test && npm run typecheck`. Tudo precisa passar.
+- [X] T023 Rodar os cenários manuais 1 a 4 do [quickstart.md](quickstart.md) com um runner local apontando para `/tmp/sandbox-repo` e registrar o resultado no PR.
 - [ ] T024 Depois do merge e da atualização do runner na máquina do desenvolvedor, executar de novo a fase Technical Decisions da delivery "Autenticação via GitHub" em produção e confirmar que a spec foi criada no repositório (SC-001, cenário manual 5).
 
 ---

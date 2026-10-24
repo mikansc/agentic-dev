@@ -42,6 +42,6 @@ Os detalhes e as alternativas avaliadas estão em [research.md](research.md), se
 
 ## Notas de implementação (2026-10-24)
 
-- O comando padrão só adiciona `--disallowedTools "Edit,Write,NotebookEdit"`, pelo novo placeholder `{tool_flags}`. O `--permission-mode` não foi necessário.
+- O comando padrão só adiciona `--disallowedTools "Edit,Write,NotebookEdit"`, pelo novo placeholder `{tool_flags}`. O `--permission-mode` não foi necessário (corrigido pelo [ADR-0002](../003-write-agent-permissions/adr-0002-write-agent-permissions.md), feature 003: agentes com escrita precisam dele).
 - Um passo que referencia agente de fora do projeto é recusado com HTTP 422 no formato de `DomainError` do projeto: `{"detail", "code": "validation_error", "errors": [{"loc", "msg"}]}`. O `detail` em lista do FastAPI não é usado aqui.
 - O runner passou a ler a saída dos agentes com limite de 16 MiB por linha. O stream-json põe a resposta inteira numa linha só, o que estourava o limite padrão de 64 KiB do asyncio.

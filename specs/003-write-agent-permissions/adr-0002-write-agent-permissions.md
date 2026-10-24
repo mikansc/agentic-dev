@@ -1,6 +1,6 @@
 # ADR-0002: Modo de permissão para agentes com escrita
 
-**Status**: Proposed | **Date**: 2026-10-24 | **Feature**: [003-write-agent-permissions](spec.md) | **Corrige**: [ADR-0001](../002-agent-catalog/adr-0001-agent-catalog-readonly-runs.md), item "O `--permission-mode` não foi necessário"
+**Status**: Accepted | **Date**: 2026-10-24 (accepted 2026-10-24) | **Feature**: [003-write-agent-permissions](spec.md) | **Corrige**: [ADR-0001](../002-agent-catalog/adr-0001-agent-catalog-readonly-runs.md), item "O `--permission-mode` não foi necessário"
 
 ## Context
 
