@@ -80,3 +80,8 @@ postgres_data/
 # Private keys (e.g. SSH keys downloaded from a cloud console)
 *.key
 *.pem
+
+
+/graphify-out/*
+!/graphify-out/graph.json
+!/graphify-out/manifest.json
