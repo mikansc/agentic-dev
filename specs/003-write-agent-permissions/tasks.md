@@ -127,11 +127,11 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
 
 **Independent Test**: Cenário manual 3 de [quickstart.md](quickstart.md): `git status --porcelain` vazio e aviso `write_attempt`.
 
-- [ ] T016 [US3] Em `runner/tests/test_executor.py`, adicionar `test_read_only_agents_get_no_write_permissions`:
+- [X] T016 [US3] Em `runner/tests/test_executor.py`, adicionar `test_read_only_agents_get_no_write_permissions`:
   - fixar o literal `READ_ONLY_TOOL_FLAGS == '--disallowedTools "Edit,Write,NotebookEdit"'`;
   - para `can_write: False` com `DEFAULT_AGENT_COMMAND`, verificar que o comando não contém `--permission-mode`, `--allowedTools` nem `--setting-sources`;
   - para `can_write` ausente do step, verificar o mesmo comportamento.
-- [ ] T017 [US3] Rodar `cd runner && uv run pytest tests/test_workspace_guard.py tests/test_executor.py -k "read_only or reverted or writable_agent_keeps"` e confirmar que os testes do guard e de agentes sem escrita da 002 continuam passando sem alteração (SC-003). Se algum falhar, corrigir `runner/agentic_runner/executor.py` sem mudar os testes da 002.
+- [X] T017 [US3] Rodar `cd runner && uv run pytest tests/test_workspace_guard.py tests/test_executor.py -k "read_only or reverted or writable_agent_keeps"` e confirmar que os testes do guard e de agentes sem escrita da 002 continuam passando sem alteração (SC-003). Se algum falhar, corrigir `runner/agentic_runner/executor.py` sem mudar os testes da 002.
 
 **Checkpoint**: O comportamento dos agentes sem escrita está fixado por teste.
 
@@ -143,11 +143,11 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
 
 **Independent Test**: Cenário manual 4 de [quickstart.md](quickstart.md): um agente com escrita e comando `echo ok` executa exatamente `echo ok`.
 
-- [ ] T018 [P] [US4] Em `runner/tests/test_executor.py`, estender `test_render_prefers_explicit_command`:
+- [X] T018 [P] [US4] Em `runner/tests/test_executor.py`, estender `test_render_prefers_explicit_command`:
   - com `{"name": "a", "command": "make test", "can_write": True}`, o resultado é exatamente `"make test"`;
   - com o template `"mytool {prompt}"`, sem `{tool_flags}`, e `can_write: True`, o resultado é `"mytool p"`, sem flags.
-- [ ] T019 [P] [US4] Em `runner/agentic_runner/cli.py`, atualizar o texto de ajuda de `--agent-command`. `{tool_flags}` bloqueia as ferramentas de edição para agentes sem escrita. Para agentes com escrita, aceita edições dentro do repositório, libera uma lista fixa de comandos, nega publicação (`git push`, `* publish`) e ignora as configurações de usuário do Claude Code. A ajuda aponta o README para a lista completa.
-- [ ] T020 [P] [US4] Em `README.md`, no parágrafo do comando padrão (hoje "Por padrão cada agente é executado com…"), acrescentar o que cada tipo de agente recebe em `{tool_flags}`, a lista ALLOW/DENY de [contracts/runner-command.md](contracts/runner-command.md) e dois avisos:
+- [X] T019 [P] [US4] Em `runner/agentic_runner/cli.py`, atualizar o texto de ajuda de `--agent-command`. `{tool_flags}` bloqueia as ferramentas de edição para agentes sem escrita. Para agentes com escrita, aceita edições dentro do repositório, libera uma lista fixa de comandos, nega publicação (`git push`, `* publish`) e ignora as configurações de usuário do Claude Code. A ajuda aponta o README para a lista completa.
+- [X] T020 [P] [US4] Em `README.md`, no parágrafo do comando padrão (hoje "Por padrão cada agente é executado com…"), acrescentar o que cada tipo de agente recebe em `{tool_flags}`, a lista ALLOW/DENY de [contracts/runner-command.md](contracts/runner-command.md) e dois avisos:
   - uma ação negada faz um agente com escrita falhar;
   - quem depende de hooks ou permissões pessoais deve usar `--agent-command` sem `{tool_flags}`.
 

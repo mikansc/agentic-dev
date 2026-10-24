@@ -34,7 +34,10 @@ def start(
             envvar="AGENTIC_AGENT_COMMAND",
             help=(
                 "Shell template used to run an agent. Placeholders: {prompt} {model} {name} (already shell-quoted)"
-                " and {tool_flags} (blocks edit tools for agents without write access)."
+                " and {tool_flags}: for agents without write access it blocks the edit tools; for agents with"
+                " write access it accepts edits inside the repository, allows a fixed list of local commands"
+                " (git, package managers, tests), denies publishing (git push, * publish) and skips Claude Code"
+                " user settings. A denied action fails a write agent. Full list in the README."
             ),
         ),
     ] = DEFAULT_AGENT_COMMAND,

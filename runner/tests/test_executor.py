@@ -86,6 +86,16 @@ async def test_agent_command_template_quotes_prompt(repo: Path) -> None:
 
 def test_render_prefers_explicit_command() -> None:
     assert render_command("x {prompt}", {"name": "a", "command": "make test"}, "p") == "make test"
+    assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "command": "make test", "can_write": True}, "p") == "make test"
+    # A custom template without {tool_flags} gets no permission flags at all.
+    assert render_command("mytool {prompt}", {"name": "a", "can_write": True}, "p") == "mytool p"
+
+
+def test_read_only_agents_get_no_write_permissions() -> None:
+    assert READ_ONLY_TOOL_FLAGS == '--disallowedTools "Edit,Write,NotebookEdit"'
+    for step in ({"name": "a", "can_write": False}, {"name": "a"}):
+        command = render_command(DEFAULT_AGENT_COMMAND, step, "p")
+        assert not any(flag in command for flag in ("--permission-mode", "--allowedTools", "--setting-sources"))
 
 
 def test_read_only_agents_get_edit_tools_disabled() -> None:

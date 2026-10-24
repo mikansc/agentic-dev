@@ -51,7 +51,19 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 Por padrão cada agente é executado com
 `claude -p --output-format stream-json --verbose {tool_flags} -- <prompt>`; troque com `--agent-command`
 (placeholders `{prompt}`, `{model}`, `{name}` e `{tool_flags}`, já com escape de shell) ou defina um comando
-fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta. A coluna
+fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
+nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
+
+| Agente | Permissões |
+|--------|------------|
+| Sem escrita | Bloqueia `Edit`, `Write` e `NotebookEdit` (o guard desfaz o resto). |
+| Com escrita | Aceita edições dentro do repositório (`--permission-mode acceptEdits`) e libera só estes comandos: `ls`, `pwd`, `mkdir`; `git status/diff/log/show/add/commit/rm/mv/restore`; `uv`, `npm`, `pnpm`, `yarn`; `pytest`, `ruff`, `mypy`, `npx vitest/tsc/eslint`. `git push` e `* publish` são sempre negados. |
+
+Agentes com escrita rodam com `--setting-sources project,local`, ou seja, ignoram hooks, permissões e
+plugins das suas configurações de usuário do Claude Code (`~/.claude`). As do projeto continuam valendo.
+Toda ação negada aparece na execução como aviso; num agente **com** escrita ela também faz o passo
+falhar, para que a fase ou o card não avance sem o trabalho feito. Se você depende das suas configurações
+pessoais, use um `--agent-command` sem `{tool_flags}` e cuide das permissões nele. A coluna
 **Review** garante um Pull Request via `gh` antes dos agentes.
 
 ## Deploy
