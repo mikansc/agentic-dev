@@ -560,3 +560,19 @@ def test_archive_broadcasts_delivery_updated_with_archived_flag(client: TestClie
             "phase": "discovery",
             "archived": True,
         }
+
+
+def test_unarchive_and_delete_broadcast_to_clients(client: TestClient) -> None:
+    get_settings().admin_users = ["local"]
+    project = make_project(client)
+    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
+    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    client.post(f"{base}/archive", json={"reason": "Paused"})
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
+        assert client.post(f"{base}/unarchive").status_code == 200
+        updated = receive_until(ws, lambda m: m["type"] == "DELIVERY_UPDATED")
+        assert updated["archived"] is False
+
+        assert client.request("DELETE", base, json={"confirm_title": "D"}).status_code == 204
+        deleted = receive_until(ws, lambda m: m["type"] == "DELIVERY_DELETED")
+        assert deleted == {"type": "DELIVERY_DELETED", "delivery_id": delivery["id"]}

@@ -63,6 +63,14 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
       break;
+    case 'DELIVERY_DELETED':
+      client.removeQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
+      client.removeQueries({ queryKey: queryKeys.deliveryCards(event.delivery_id) });
+      client.removeQueries({ queryKey: queryKeys.deliveryReport(projectId, event.delivery_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
+      void client.invalidateQueries({ queryKey: ['board', projectId] });
+      break;
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;
       if (run.card_id) client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));

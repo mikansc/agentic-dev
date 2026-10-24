@@ -1,6 +1,6 @@
 """Archiving deliveries: read-only guard, active-work check, archive/unarchive and delete."""
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
@@ -11,13 +11,14 @@ from app.models import (
     Delivery,
     DeliveryArchiveAction,
     DeliveryArchiveEvent,
+    DeliveryDeletion,
     DeliveryStageData,
     StageStatus,
     TaskCard,
 )
 from app.models.mixins import utcnow
-from app.schemas.ws_messages import DeliveryEvent
-from app.services.errors import DeliveryArchivedError, DeliveryBusyError
+from app.schemas.ws_messages import DeliveryDeletedEvent, DeliveryEvent
+from app.services.errors import ConflictError, DeliveryArchivedError, DeliveryBusyError, ValidationFailed
 from app.services.orchestrator import orchestrator
 
 ACTIVE_CARD_STATUSES = (CardStatus.RUNNING, CardStatus.QUEUED)
@@ -93,3 +94,46 @@ async def archive_delivery(session: AsyncSession, delivery: Delivery, reason: st
     await session.commit()
     await session.refresh(delivery)
     await broadcast_delivery(delivery)
+
+
+async def unarchive_delivery(session: AsyncSession, delivery: Delivery, user: CurrentUser) -> None:
+    """Back to the list and the board exactly as it was archived (phase and cards never changed)."""
+    if delivery.archived_at is None:
+        raise ConflictError("Delivery is not archived")
+    delivery.archived_at = delivery.archived_by = delivery.archive_reason = None
+    session.add(
+        DeliveryArchiveEvent(
+            delivery_id=delivery.id,
+            action=DeliveryArchiveAction.UNARCHIVE,
+            reason=None,
+            actor=user.username,
+            phase=delivery.phase,
+        )
+    )
+    await session.commit()
+    await broadcast_delivery(delivery)
+
+
+async def delete_delivery(session: AsyncSession, delivery: Delivery, confirm_title: str, user: CurrentUser) -> None:
+    """Permanent removal of the delivery and everything under it, leaving only a DeliveryDeletion."""
+    if confirm_title.strip() != delivery.title.strip():
+        raise ValidationFailed(
+            "The confirmation does not match the delivery title",
+            errors=[{"loc": ["body", "confirm_title"], "msg": "must match the delivery title"}],
+        )
+    await _ensure_idle(session, delivery)
+    delivery_id, project_id = delivery.id, delivery.project_id
+    session.add(
+        DeliveryDeletion(delivery_id=delivery_id, project_id=project_id, title=delivery.title, deleted_by=user.username)
+    )
+    # AgentRun is not an ORM child of Delivery; delete its rows explicitly so the result does
+    # not depend on the database enforcing ON DELETE CASCADE (SQLite in tests does not).
+    card_ids = select(TaskCard.id).where(TaskCard.delivery_id == delivery_id)
+    await session.execute(
+        delete(AgentRun)
+        .where(or_(AgentRun.delivery_id == delivery_id, AgentRun.card_id.in_(card_ids)))
+        .execution_options(synchronize_session=False)
+    )
+    await session.delete(delivery)
+    await session.commit()
+    await orchestrator.connections.broadcast(project_id, DeliveryDeletedEvent(delivery_id=delivery_id))

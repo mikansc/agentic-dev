@@ -93,6 +93,12 @@ export const api = {
     data<DeliveryReport>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/report`)),
   archiveDelivery: (projectId: string, deliveryId: string, reason: string) =>
     data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/archive`, { reason })),
+  unarchiveDelivery: (projectId: string, deliveryId: string) =>
+    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/unarchive`)),
+  deleteDelivery: (projectId: string, deliveryId: string, confirmTitle: string) =>
+    http
+      .delete(`/projects/${projectId}/deliveries/${deliveryId}`, { data: { confirm_title: confirmTitle } })
+      .then(() => undefined),
   getDelivery: (projectId: string, deliveryId: string) =>
     data<Delivery>(http.get(`/projects/${projectId}/deliveries/${deliveryId}`)),
   createDelivery: (projectId: string, body: { title: string; objective: string }) =>

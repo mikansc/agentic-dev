@@ -192,6 +192,11 @@ class DeliveryEvent(_Msg):
     archived: bool = False
 
 
+class DeliveryDeletedEvent(_Msg):
+    type: Literal["DELIVERY_DELETED"] = "DELIVERY_DELETED"
+    delivery_id: uuid.UUID
+
+
 class JobStatusEvent(_Msg):
     type: Literal["JOB_STATUS"] = "JOB_STATUS"
     task_id: uuid.UUID

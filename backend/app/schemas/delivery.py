@@ -29,6 +29,13 @@ class ArchiveRequest(BaseModel):
         return value
 
 
+class DeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Must match the delivery title, so a direct API call cannot delete the wrong delivery.
+    confirm_title: str
+
+
 class StageRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

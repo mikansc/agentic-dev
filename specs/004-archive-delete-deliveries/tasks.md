@@ -249,24 +249,24 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 ### Tests for User Story 3
 
-- [ ] T041 [US3] Em `backend/tests/test_delivery_archive.py`, testes de desarquivamento:
+- [X] T041 [US3] Em `backend/tests/test_delivery_archive.py`, testes de desarquivamento:
   - sem permissão → 403 `forbidden`, e a entrega continua arquivada;
   - entrega ativa → 409 `conflict`;
   - admin, entrega em `execution` com cards em `doing` e `review` → 200; `archived_*` nulos; mesma `phase`; cards nas mesmas colunas; os cards voltam ao `GET /board`; mutações voltam a funcionar;
   - `archive_events` com `archive` e `unarchive`, este com `reason=None` e `actor` igual ao usuário;
   - a entrega pode ser arquivada de novo.
-- [ ] T042 [US3] Em `backend/tests/test_delivery_archive.py`, testes de exclusão:
+- [X] T042 [US3] Em `backend/tests/test_delivery_archive.py`, testes de exclusão:
   - sem permissão → 403, e nada é removido;
   - `confirm_title` diferente do título → 422;
   - trabalho ativo → 409 `delivery_busy`;
   - admin, entrega arquivada com etapas, 2 cards, `AgentRun` de etapa e de card, `AgentRunLog` e eventos de arquivamento → 204;
   - depois disso, a contagem é zero para a entrega em `deliveries`, `delivery_stage_data`, `task_cards`, `agent_runs`, `agent_run_logs` e `delivery_archive_events`, e existe exatamente uma `DeliveryDeletion` com título, projeto e `deleted_by` corretos;
   - excluir uma entrega ativa também funciona.
-- [ ] T043 [P] [US3] Em `backend/tests/test_websocket_protocol.py`, verificar que desarquivar emite `DELIVERY_UPDATED` com `archived: false` e que excluir emite `DELIVERY_DELETED` com o `delivery_id`.
+- [X] T043 [P] [US3] Em `backend/tests/test_websocket_protocol.py`, verificar que desarquivar emite `DELIVERY_UPDATED` com `archived: false` e que excluir emite `DELIVERY_DELETED` com o `delivery_id`.
 
 ### Implementation for User Story 3
 
-- [ ] T044 [US3] Em `backend/app/services/delivery_archive.py`, acrescentar:
+- [X] T044 [US3] Em `backend/app/services/delivery_archive.py`, acrescentar:
   - `async def unarchive_delivery(session, delivery, user) -> None`: `ConflictError("Delivery is not archived")` se ela estiver ativa; limpa os três campos; insere o evento `unarchive` com a `phase` atual; commit; broadcast;
   - `async def delete_delivery(session, delivery, confirm_title, user) -> None`. Em uma transação, seguindo [research.md](research.md) R7:
     1. `ValidationFailed` se `confirm_title.strip() != delivery.title.strip()`;
@@ -276,31 +276,31 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
     5. `session.delete(delivery)`, com o cascade do ORM;
     6. commit;
     7. só depois, broadcast de `DeliveryDeletedEvent`.
-- [ ] T045 [P] [US3] Em `backend/app/schemas/ws_messages.py`, acrescentar `DeliveryDeletedEvent` (`type: Literal["DELIVERY_DELETED"]`, `delivery_id`). Em `backend/app/schemas/delivery.py`, acrescentar `DeleteRequest` (`extra="forbid"`, `confirm_title: str`).
-- [ ] T046 [US3] Em `backend/app/api/v1/deliveries.py`, acrescentar:
+- [X] T045 [P] [US3] Em `backend/app/schemas/ws_messages.py`, acrescentar `DeliveryDeletedEvent` (`type: Literal["DELIVERY_DELETED"]`, `delivery_id`). Em `backend/app/schemas/delivery.py`, acrescentar `DeleteRequest` (`extra="forbid"`, `confirm_title: str`).
+- [X] T046 [US3] Em `backend/app/api/v1/deliveries.py`, acrescentar:
   - `POST /projects/{project_id}/deliveries/{delivery_id}/unarchive` → `DeliveryRead`, com `dependencies=[Depends(require(Permission.DELIVERY_UNARCHIVE))]`;
   - `DELETE /projects/{project_id}/deliveries/{delivery_id}` → 204 com corpo `DeleteRequest`, com `require(Permission.DELIVERY_DELETE)`.
 
   A permissão é checada antes de carregar a entrega, para que um não admin não descubra se ela existe. Os testes T041–T043 precisam passar.
-- [ ] T047 [P] [US3] Em `frontend/src/types/api.ts`, acrescentar o evento `DELIVERY_DELETED`. Em `frontend/src/services/api.ts`, acrescentar:
+- [X] T047 [P] [US3] Em `frontend/src/types/api.ts`, acrescentar o evento `DELIVERY_DELETED`. Em `frontend/src/services/api.ts`, acrescentar:
   - `unarchiveDelivery(projectId, deliveryId)`;
   - `deleteDelivery(projectId, deliveryId, confirmTitle)`, com `http.delete(url, { data: { confirm_title } })`.
-- [ ] T048 [US3] Em `frontend/src/hooks/useWebSocket.ts`, tratar `DELIVERY_DELETED`:
+- [X] T048 [US3] Em `frontend/src/hooks/useWebSocket.ts`, tratar `DELIVERY_DELETED`:
   - invalidar `deliveries`, `archivedDeliveries` e `board`;
   - `removeQueries` de `delivery(projectId, id)`, `deliveryCards(id)` e `deliveryReport(projectId, id)`.
 
   Em `frontend/src/components/delivery/DeliveriesView.tsx`, limpar a seleção quando a entrega selecionada deixar de existir em ambas as listas.
-- [ ] T049 [P] [US3] Criar `frontend/src/components/delivery/DeleteDialog.tsx`, usando `layout/Modal.tsx`:
+- [X] T049 [P] [US3] Criar `frontend/src/components/delivery/DeleteDialog.tsx`, usando `layout/Modal.tsx`:
   - texto de aviso de exclusão permanente;
   - um campo onde o usuário digita o título, e o botão "Excluir definitivamente" só habilita quando `input.trim() === title.trim()`;
   - a mensagem de `delivery_busy` é igual à da T025;
   - no sucesso, chama `onDeleted()`.
-- [ ] T050 [US3] Em `frontend/src/components/delivery/DeliveryActions.tsx`, acrescentar:
+- [X] T050 [US3] Em `frontend/src/components/delivery/DeliveryActions.tsx`, acrescentar:
   - "Desarquivar", só para entrega arquivada e `can('delivery.unarchive')`, com confirmação simples;
   - "Excluir", para entrega ativa ou arquivada e `can('delivery.delete')`, que abre o `DeleteDialog`.
 
   Renderizar `DeliveryActions` também no cabeçalho de `DeliveryReport.tsx`. Depois de desarquivar, trocar para a aba Ativas com a entrega selecionada. Depois de excluir, voltar para a lista da aba atual.
-- [ ] T051 [US3] Criar `frontend/src/components/delivery/DeleteDialog.test.tsx`: o botão fica desabilitado até o título exato, e a confirmação chama `api.deleteDelivery`. Criar `frontend/src/components/delivery/DeliveryActions.test.tsx`:
+- [X] T051 [US3] Criar `frontend/src/components/delivery/DeleteDialog.test.tsx`: o botão fica desabilitado até o título exato, e a confirmação chama `api.deleteDelivery`. Criar `frontend/src/components/delivery/DeliveryActions.test.tsx`:
   - sem permissões, só "Arquivar" aparece (ativa) ou nenhuma ação aparece (arquivada);
   - com as duas permissões, "Excluir" aparece nas duas e "Desarquivar" só na arquivada.
 

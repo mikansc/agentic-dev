@@ -200,7 +200,14 @@ export function DeliveriesView({ projectId, onOpenCard }: { projectId: string; o
         {tab === 'active' && <NewDelivery projectId={projectId} onCreated={setSelected} />}
       </Panel>
       {current && tab === 'archive' ? (
-        <DeliveryReport projectId={projectId} deliveryId={current.id} />
+        <DeliveryReport
+          projectId={projectId}
+          deliveryId={current.id}
+          onUnarchived={(id) => {
+            setTab('active');
+            setSelected(id);
+          }}
+        />
       ) : current ? (
         <DeliveryDetail projectId={projectId} deliveryId={current.id} onOpenCard={onOpenCard} />
       ) : (

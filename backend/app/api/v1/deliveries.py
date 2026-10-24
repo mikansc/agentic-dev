@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
@@ -8,8 +8,10 @@ from app.models import AgentRun, Delivery, DeliveryPhase, PipelineScope
 from app.schemas.agents import AgentRunRead
 from app.schemas.delivery_report import DeliveryReport
 from app.core.current_user import CurrentUserDep
+from app.core.permissions import Permission, require
 from app.schemas.delivery import (
     ArchiveRequest,
+    DeleteRequest,
     DeliveryCreate,
     DeliveryRead,
     DeliverySummary,
@@ -137,3 +139,32 @@ async def archive_delivery(
     delivery = await _get(session, project_id, delivery_id)
     await archive_service.archive_delivery(session, delivery, data.reason, user)
     return await _get(session, project_id, delivery_id)
+
+
+# The permission dependency runs before the delivery is loaded, so a user without it cannot
+# tell whether the delivery exists.
+@router.post(
+    "/projects/{project_id}/deliveries/{delivery_id}/unarchive",
+    response_model=DeliveryRead,
+    dependencies=[Depends(require(Permission.DELIVERY_UNARCHIVE))],
+)
+async def unarchive_delivery(
+    project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> Delivery:
+    delivery = await _get(session, project_id, delivery_id)
+    await archive_service.unarchive_delivery(session, delivery, user)
+    return await _get(session, project_id, delivery_id)
+
+
+@router.delete(
+    "/projects/{project_id}/deliveries/{delivery_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require(Permission.DELIVERY_DELETE))],
+)
+async def delete_delivery(
+    project_id: uuid.UUID, delivery_id: uuid.UUID, data: DeleteRequest, session: SessionDep, user: CurrentUserDep
+) -> Response:
+    """Permanent: removes the delivery, its stages, cards, runs and logs."""
+    delivery = await _get(session, project_id, delivery_id)
+    await archive_service.delete_delivery(session, delivery, data.confirm_title, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
