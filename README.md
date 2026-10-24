@@ -36,6 +36,11 @@ Por padrão cada agente é executado com `claude --print <prompt>`; troque com `
 (placeholders `{prompt}`, `{model}`, `{name}`, já com escape de shell) ou defina `command` no agente para
 rodar um comando fixo (ex.: `make test`). A coluna **Review** garante um Pull Request via `gh` antes dos agentes.
 
+## Deploy
+
+Produção numa VM (Oracle Cloud Always Free) com Docker Compose, HTTPS automático e login: veja
+[`deploy/README.md`](deploy/README.md).
+
 ## Protocolo do Runner
 
 O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token; nenhuma porta é aberta localmente.
