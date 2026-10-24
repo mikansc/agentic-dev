@@ -30,7 +30,8 @@ Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Log = Callable[[str, str], Awaitable[None]]
 PromptBuilder = Callable[[dict[str, Any], str | None], str]
 
-DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} {prompt}"
+# `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
+DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} -- {prompt}"
 # Added to the default command for agents without write access (the guard still reverts anything else).
 READ_ONLY_TOOL_FLAGS = '--disallowedTools "Edit,Write,NotebookEdit"'
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
