@@ -39,7 +39,9 @@ MAX_CHAIN_CHARS = 100_000
 
 
 class AgentFailed(Exception):
-    pass
+    def __init__(self, message: str, parser: AgentOutputParser | None = None) -> None:
+        super().__init__(message)
+        self.parser = parser  # set when the agent ran: its answer is still reported
 
 
 def _now() -> str:
@@ -156,9 +158,9 @@ class Executor:
         command = render_command(self.agent_command, step, prompt)
         code = await run_streaming(command, self.repo_path, on_output, env=env)
         if code != 0:
-            raise AgentFailed(f"Agent '{step['name']}' exited with code {code}")
+            raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
-            raise AgentFailed(f"Agent '{step['name']}' reported an error: {parser.output[:500]}")
+            raise AgentFailed(f"Agent '{step['name']}' reported an error: {parser.output[:500]}", parser)
         await log("system", f"✔ Agent '{step['name']}' finished\n")
         return parser
 
@@ -201,6 +203,8 @@ class Executor:
             result.update(status="cancelled", error="Job cancelled")
             raise
         except Exception as exc:
+            if isinstance(exc, AgentFailed) and exc.parser is not None:
+                result.update(output=exc.parser.output, skills_called=exc.parser.skills_called)
             result.update(status="failed", error=str(exc))
             raise
         finally:

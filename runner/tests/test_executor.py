@@ -227,3 +227,22 @@ async def test_stage_job_chains_agents_and_returns_last_output(repo: Path) -> No
     assert finished["output"] == "- [ ] Task A"
     assert all(m["phase"] == "task_breakdown" for m in rec.of("LOG_STREAM"))
     assert any(m["stream"] == "stderr" and m["chunk"].strip() == "1" for m in rec.of("LOG_STREAM"))
+
+
+def events_command(tmp_path: Path, *events: dict[str, object]) -> str:
+    """A custom command that prints the given stream-json events (stands in for `claude -p`)."""
+    script = tmp_path / "events.jsonl"
+    script.write_text("".join(json.dumps(e) + "\n" for e in events))
+    return f"cat {script}"
+
+
+async def test_failed_step_keeps_the_agent_answer_and_skills(repo: Path, tmp_path: Path) -> None:
+    command = events_command(
+        tmp_path,
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "review"}}]}},
+        {"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "partial answer"},
+    )
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(card_job([{"name": "A", "command": command}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["output"], run["skills_called"]) == ("failed", "partial answer", ["review"])

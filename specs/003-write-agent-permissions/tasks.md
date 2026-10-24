@@ -28,7 +28,7 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
 
 **Purpose**: Confirmar que o Claude Code instalado se comporta como o [research.md](research.md) descreve, antes de mexer no código.
 
-- [ ] T001 Rodar a seção "Verificação do CLI" de `specs/003-write-agent-permissions/quickstart.md` num diretório temporário e confirmar o resultado esperado: `notes/a.txt` e `other/` criados, commit `test` presente, e `permission_denials` com só o `git push` e o Write em `/tmp/outside.txt`. Se o resultado divergir, parar e atualizar `research.md` R2–R5 antes de seguir.
+- [X] T001 Rodar a seção "Verificação do CLI" de `specs/003-write-agent-permissions/quickstart.md` num diretório temporário e confirmar o resultado esperado: `notes/a.txt` e `other/` criados, commit `test` presente, e `permission_denials` com só o `git push` e o Write em `/tmp/outside.txt`. Se o resultado divergir, parar e atualizar `research.md` R2–R5 antes de seguir.
 
 ---
 
@@ -38,8 +38,8 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
 
 **⚠️ CRITICAL**: US1 e US2 dependem desta fase.
 
-- [ ] T002 Escrever um teste que falha em `runner/tests/test_executor.py`: um agente com comando `cat <events.jsonl>`, cujo evento `result` tem `"subtype": "error_during_execution", "is_error": true, "result": "partial answer"`, gera um `AGENT_RUN_FINISHED` com `status == "failed"`, `output == "partial answer"` e `skills_called` preenchido a partir de um `tool_use` de `Skill`. Seguir o padrão de `test_stream_json_answer_and_skills_are_collected`.
-- [ ] T003 Em `runner/agentic_runner/executor.py`, fazer `AgentFailed` carregar o `AgentOutputParser` (atributo opcional `parser`). `_run_agent` passa o parser nos dois `raise` (código de saída diferente de 0 e `is_error`). No `except Exception` de `_run_step`, se a exceção for `AgentFailed` com parser, preencher `output` e `skills_called` do `result` antes de `status="failed"`. O T002 deve passar, e os testes existentes também.
+- [X] T002 Escrever um teste que falha em `runner/tests/test_executor.py`: um agente com comando `cat <events.jsonl>`, cujo evento `result` tem `"subtype": "error_during_execution", "is_error": true, "result": "partial answer"`, gera um `AGENT_RUN_FINISHED` com `status == "failed"`, `output == "partial answer"` e `skills_called` preenchido a partir de um `tool_use` de `Skill`. Seguir o padrão de `test_stream_json_answer_and_skills_are_collected`.
+- [X] T003 Em `runner/agentic_runner/executor.py`, fazer `AgentFailed` carregar o `AgentOutputParser` (atributo opcional `parser`). `_run_agent` passa o parser nos dois `raise` (código de saída diferente de 0 e `is_error`). No `except Exception` de `_run_step`, se a exceção for `AgentFailed` com parser, preencher `output` e `skills_called` do `result` antes de `status="failed"`. O T002 deve passar, e os testes existentes também.
 
 **Checkpoint**: Um passo que falha depois de rodar o agente envia a resposta ao backend, que já grava `output` em qualquer status.
 
