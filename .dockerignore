@@ -1,4 +1,4 @@
-# Used by builds whose context is the repository root (deploy/render/Dockerfile).
+# Used by builds whose context is the repository root (deploy/Dockerfile).
 .git
 **/node_modules
 **/.venv

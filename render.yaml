@@ -1,13 +1,13 @@
 # Render Blueprint: one free web service (API + WebSocket hub + frontend).
 # PostgreSQL comes from Neon's free plan; paste its connection string as AGENTIC_DATABASE_URL.
-# Guide: deploy/render/README.md
+# Guide: deploy/README.md
 services:
   - type: web
     name: agentic-dev
     runtime: docker
     plan: free
     region: virginia
-    dockerfilePath: ./deploy/render/Dockerfile
+    dockerfilePath: ./deploy/Dockerfile
     dockerContext: .
     healthCheckPath: /health
     envVars:

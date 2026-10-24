@@ -39,7 +39,7 @@ rodar um comando fixo (ex.: `make test`). A coluna **Review** garante um Pull Re
 ## Deploy
 
 Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
-[`deploy/render/README.md`](deploy/render/README.md).
+[`deploy/README.md`](deploy/README.md).
 
 ## Protocolo do Runner
 
