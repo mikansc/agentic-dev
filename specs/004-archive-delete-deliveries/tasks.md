@@ -166,7 +166,7 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 ### Tests for User Story 2
 
-- [ ] T028 [US2] Criar `backend/tests/test_delivery_report.py` contra `GET /projects/{pid}/deliveries/{id}/report`, seguindo [contracts/rest-api.md](contracts/rest-api.md#get-report):
+- [X] T028 [US2] Criar `backend/tests/test_delivery_report.py` contra `GET /projects/{pid}/deliveries/{id}/report`, seguindo [contracts/rest-api.md](contracts/rest-api.md#get-report):
   - entrega nova → as 5 `stages` em ordem, só `discovery` com status real e as outras `not_started`; `run_summary == []`; `archive is None`;
   - um agente com 3 runs na fase `discovery` (failed, failed, success, com `started_at` e `finished_at`) → `run_summary` com `total=3, failed=2, success=1` e `duration_seconds` igual à soma; `stages[0].latest_runs` com uma única run, a de sucesso;
   - runs `pending` e `skipped` contam no resumo, mas nunca aparecem em `latest_runs`;
@@ -176,8 +176,8 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 ### Implementation for User Story 2
 
-- [ ] T029 [P] [US2] Criar `backend/app/schemas/delivery_report.py` com `RunResult`, `StageReport` (com `status: StageStatus | Literal["not_started"]`), `RunSummaryItem`, `CardReport`, `ArchiveEventRead`, `ProjectRef` e `DeliveryReport`, com os campos exatamente como em [contracts/rest-api.md](contracts/rest-api.md#get-report).
-- [ ] T030 [US2] Criar `backend/app/services/delivery_report.py` com `async def build_report(session, delivery_id) -> DeliveryReport`. São exatamente três consultas:
+- [X] T029 [P] [US2] Criar `backend/app/schemas/delivery_report.py` com `RunResult`, `StageReport` (com `status: StageStatus | Literal["not_started"]`), `RunSummaryItem`, `CardReport`, `ArchiveEventRead`, `ProjectRef` e `DeliveryReport`, com os campos exatamente como em [contracts/rest-api.md](contracts/rest-api.md#get-report).
+- [X] T030 [US2] Criar `backend/app/services/delivery_report.py` com `async def build_report(session, delivery_id) -> DeliveryReport`. São exatamente três consultas:
   1. a entrega, com `stages`, `archive_events` e `project`;
   2. os cards da entrega;
   3. todas as `AgentRun` com `delivery_id == id` ou `card_id IN (ids)`.
@@ -186,11 +186,11 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
   - resumo por `(scope, target)`;
   - `latest_runs` por etapa e por card: a chave do agente é `agent_id` ou `agent_snapshot["name"]`; considerar só `success/failed/cancelled`; a mais recente é o maior `started_at`, com `created_at` como desempate;
   - as fases sem `DeliveryStageData` viram `not_started`.
-- [ ] T031 [US2] Em `backend/app/api/v1/deliveries.py`, acrescentar `GET /projects/{project_id}/deliveries/{delivery_id}/report` → `DeliveryReport`, validando que a entrega pertence ao projeto, como em `_get`. O T028 precisa passar.
-- [ ] T032 [P] [US2] Em `frontend/src/types/api.ts`, acrescentar os tipos `DeliveryReport`, `RunResult`, `StageReport`, `RunSummaryItem`, `CardReport` e `ArchiveEvent`. Em `frontend/src/services/api.ts`, acrescentar `getDeliveryReport(projectId, deliveryId)`. Em `frontend/src/hooks/useWebSocket.ts`:
+- [X] T031 [US2] Em `backend/app/api/v1/deliveries.py`, acrescentar `GET /projects/{project_id}/deliveries/{delivery_id}/report` → `DeliveryReport`, validando que a entrega pertence ao projeto, como em `_get`. O T028 precisa passar.
+- [X] T032 [P] [US2] Em `frontend/src/types/api.ts`, acrescentar os tipos `DeliveryReport`, `RunResult`, `StageReport`, `RunSummaryItem`, `CardReport` e `ArchiveEvent`. Em `frontend/src/services/api.ts`, acrescentar `getDeliveryReport(projectId, deliveryId)`. Em `frontend/src/hooks/useWebSocket.ts`:
   - acrescentar `queryKeys.deliveryReport(projectId, deliveryId)`;
   - invalidar essa chave em `DELIVERY_UPDATED`.
-- [ ] T033 [US2] Criar `frontend/src/components/delivery/DeliveryReport.tsx`, uma página única somente leitura com Styled Components:
+- [X] T033 [US2] Criar `frontend/src/components/delivery/DeliveryReport.tsx`, uma página única somente leitura com Styled Components:
   - cabeçalho com título, objetivo, projeto, fase no arquivamento, criação, arquivamento, autor e motivo;
   - seção "Etapas", com status traduzido por `PHASE_LABELS`, conteúdo em bloco pré-formatado e `latest_runs`;
   - tabela "Resumo de execuções";
@@ -198,8 +198,8 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
   - histórico de arquivamento.
 
   Saídas com mais de 40 linhas aparecem recolhidas, com o botão "Mostrar tudo". Um botão "Imprimir" chama `window.print()`. Um bloco `@media print` esconde o shell, a lista lateral e os botões, e expande todas as saídas. Nenhum `Board`, `StageEditor` ou input editável.
-- [ ] T034 [US2] Em `frontend/src/components/delivery/DeliveriesView.tsx`, trocar o painel provisório da T026 por `<DeliveryReport projectId deliveryId />` quando a entrega selecionada estiver arquivada.
-- [ ] T035 [US2] Criar `frontend/src/components/delivery/DeliveryReport.test.tsx`, com um `DeliveryReport` fictício. Verificar:
+- [X] T034 [US2] Em `frontend/src/components/delivery/DeliveriesView.tsx`, trocar o painel provisório da T026 por `<DeliveryReport projectId deliveryId />` quando a entrega selecionada estiver arquivada.
+- [X] T035 [US2] Criar `frontend/src/components/delivery/DeliveryReport.test.tsx`, com um `DeliveryReport` fictício. Verificar:
   - todas as seções aparecem;
   - `not_started` aparece como "Não iniciada";
   - só os `latest_runs` são exibidos;

@@ -7,6 +7,7 @@ import type {
   AgentRunLog,
   Delivery,
   DeliveryPhase,
+  DeliveryReport,
   DeliverySummary,
   KanbanColumn,
   Pipeline,
@@ -86,6 +87,8 @@ export const api = {
   listDeliveries: (projectId: string) => data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries`)),
   listArchivedDeliveries: (projectId: string) =>
     data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries/archived`)),
+  getDeliveryReport: (projectId: string, deliveryId: string) =>
+    data<DeliveryReport>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/report`)),
   archiveDelivery: (projectId: string, deliveryId: string, reason: string) =>
     data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/archive`, { reason })),
   getDelivery: (projectId: string, deliveryId: string) =>

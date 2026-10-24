@@ -5,10 +5,11 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
-import { PHASE_LABELS, type DeliveryPhase, type DeliverySummary, type TaskCard } from '../../types/api';
+import { PHASE_LABELS, type DeliveryPhase, type TaskCard } from '../../types/api';
 import { Board } from '../kanban/Board';
 import { DeliveryActions } from './DeliveryActions';
 import { DeliveryHistory } from './DeliveryHistory';
+import { DeliveryReport } from './DeliveryReport';
 import { PhaseStepper } from './PhaseStepper';
 import { StageEditor } from './StageEditor';
 
@@ -150,25 +151,6 @@ function formatDate(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 }
 
-/** Read-only view of an archived delivery. */
-function ArchivedDelivery({ delivery }: { delivery: DeliverySummary }) {
-  return (
-    <Panel style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <Row $justify="space-between" style={{ alignItems: 'flex-start' }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{delivery.title}</h2>
-          {delivery.objective && <Muted>{delivery.objective}</Muted>}
-        </div>
-        <DeliveryActions delivery={delivery} />
-      </Row>
-      <Muted>
-        Arquivada em {formatDate(delivery.archived_at)} por {delivery.archived_by} · fase {PHASE_LABELS[delivery.phase]}
-      </Muted>
-      <p style={{ margin: 0 }}>{delivery.archive_reason}</p>
-    </Panel>
-  );
-}
-
 type ListTab = 'active' | 'archive';
 
 export function DeliveriesView({ projectId, onOpenCard }: { projectId: string; onOpenCard: (card: TaskCard) => void }) {
@@ -218,7 +200,7 @@ export function DeliveriesView({ projectId, onOpenCard }: { projectId: string; o
         {tab === 'active' && <NewDelivery projectId={projectId} onCreated={setSelected} />}
       </Panel>
       {current && tab === 'archive' ? (
-        <ArchivedDelivery delivery={current} />
+        <DeliveryReport projectId={projectId} deliveryId={current.id} />
       ) : current ? (
         <DeliveryDetail projectId={projectId} deliveryId={current.id} onOpenCard={onOpenCard} />
       ) : (

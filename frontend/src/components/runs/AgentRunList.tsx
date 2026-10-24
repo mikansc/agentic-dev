@@ -8,7 +8,7 @@ import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { AgentRun, AgentRunStatus, DeliveryPhase } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 
-const LABELS: Record<AgentRunStatus, string> = {
+export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   pending: 'Na fila',
   running: 'Executando',
   success: 'Concluído',
@@ -97,7 +97,7 @@ const Warning = styled.div`
   svg { flex-shrink: 0; margin-top: 1px; }
 `;
 
-const WARNING_TEXT: Record<string, string> = {
+export const WARNING_TEXT: Record<string, string> = {
   write_attempt: 'O agente tentou alterar o repositório sem permissão; as alterações foram desfeitas.',
   chain_input_truncated: 'A resposta do passo anterior era longa demais e foi truncada.',
   permission_denied: 'O agente teve ações negadas por falta de permissão.',
@@ -126,7 +126,7 @@ function RunStep({ run }: { run: AgentRun }) {
         <Muted>v{agent.version}</Muted>
         {agent.can_write && <CanWriteBadge />}
         <Status $status={run.status} data-status={run.status}>
-          {LABELS[run.status]}
+          {RUN_STATUS_LABELS[run.status]}
         </Status>
       </Row>
       {run.warnings.map((w, i) => (

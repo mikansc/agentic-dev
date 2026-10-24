@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.api.deps import SessionDep
 from app.models import AgentRun, Delivery, DeliveryPhase, PipelineScope
 from app.schemas.agents import AgentRunRead
+from app.schemas.delivery_report import DeliveryReport
 from app.core.current_user import CurrentUserDep
 from app.schemas.delivery import (
     ArchiveRequest,
@@ -18,6 +19,7 @@ from app.schemas.delivery import (
 from app.services import agents as agent_service
 from app.services import deliveries as service
 from app.services import delivery_archive as archive_service
+from app.services import delivery_report as report_service
 from app.services import projects as project_service
 from app.services.errors import NotFoundError
 from app.services.orchestrator import orchestrator
@@ -68,6 +70,13 @@ async def list_archived_deliveries(project_id: uuid.UUID, session: SessionDep) -
 async def get_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> Delivery:
     """Full delivery with every phase artifact and all cards, active and archived."""
     return await _get(session, project_id, delivery_id)
+
+
+@router.get("/projects/{project_id}/deliveries/{delivery_id}/report", response_model=DeliveryReport)
+async def delivery_report(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> DeliveryReport:
+    """Read-only one-page report: stages, run summary, latest result per agent and cards."""
+    await _get(session, project_id, delivery_id)
+    return await report_service.build_report(session, delivery_id)
 
 
 @router.put("/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}", response_model=StageRead)
