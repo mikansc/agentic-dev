@@ -1,12 +1,18 @@
 """Extracts an agent's final answer and the skills it called from its stdout.
 
 The default agent command runs Claude Code with `--output-format stream-json`: one JSON event
-per line, ending with a `result` event that carries the final answer. Any other output (custom
-commands, other CLIs) falls back to "the whole stdout is the answer".
+per line, ending with a `result` event that carries the final answer and the actions denied for
+lack of permission. Any other output (custom commands, other CLIs) falls back to "the whole stdout
+is the answer", with no denials.
 """
 
 import json
+from pathlib import Path
 from typing import Any
+
+# Bounds of the permission_denied warning: it lists what was denied without flooding the run history.
+MAX_DENIALS_LISTED = 20
+MAX_DENIAL_TARGET_CHARS = 200
 
 
 class AgentOutputParser:
@@ -14,6 +20,7 @@ class AgentOutputParser:
         self.mode: str | None = None  # "json" | "raw", decided by the first non-empty line
         self.skills_called: list[str] = []
         self.is_error = False
+        self.permission_denials: list[dict[str, Any]] = []
         self._raw: list[str] = []
         self._texts: list[str] = []
         self._result: str | None = None
@@ -59,8 +66,31 @@ class AgentOutputParser:
         if kind == "result":
             self._result = str(event.get("result") or "")
             self.is_error = bool(event.get("is_error")) or event.get("subtype", "success") != "success"
+            self.permission_denials = [d for d in event.get("permission_denials") or [] if isinstance(d, dict)]
             return None
         return None
+
+
+def format_denials(denials: list[dict[str, Any]], repo: Path) -> str:
+    """`Denied N action(s): Write specs/a.md; Bash git push …`, paths relative to the repository."""
+    items = [_denial_text(d, repo) for d in denials[:MAX_DENIALS_LISTED]]
+    if len(denials) > MAX_DENIALS_LISTED:
+        items.append(f"… (+{len(denials) - MAX_DENIALS_LISTED} more)")
+    return f"Denied {len(denials)} action(s): " + "; ".join(items)
+
+
+def _denial_text(denial: dict[str, Any], repo: Path) -> str:
+    tool_input = denial.get("tool_input") or {}
+    name = str(denial.get("tool_name") or "tool")
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if path:
+        target = Path(str(path))
+        if target.is_relative_to(repo):
+            target = target.relative_to(repo)
+        text = str(target)
+    else:
+        text = str(tool_input.get("command") or "")
+    return f"{name} {text[:MAX_DENIAL_TARGET_CHARS]}" if text else name
 
 
 def _event(line: str) -> dict[str, Any] | None:

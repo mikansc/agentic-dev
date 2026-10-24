@@ -1,7 +1,8 @@
 import json
+from pathlib import Path
 from typing import Any
 
-from agentic_runner.tools.agent_output import AgentOutputParser
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials
 
 
 def feed(parser: AgentOutputParser, *events: dict[str, Any] | str) -> list[str | None]:
@@ -56,3 +57,45 @@ def test_non_json_lines_in_json_mode_are_logged() -> None:
     parser = AgentOutputParser()
     shown = feed(parser, {"type": "system"}, "warning: something\n")
     assert shown == [None, "warning: something\n"]
+
+
+def denial(tool_name: str, **tool_input: Any) -> dict[str, Any]:
+    return {"tool_name": tool_name, "tool_use_id": "toolu_1", "tool_input": tool_input}
+
+
+def test_permission_denials_are_collected_from_the_result() -> None:
+    parser = AgentOutputParser()
+    denials = [denial("Write", file_path="/repo/a.md"), denial("Bash", command="git push"), "junk"]
+    feed(parser, {"type": "result", "subtype": "success", "result": "ok", "permission_denials": denials})
+    assert parser.permission_denials == denials[:2]
+    assert not parser.is_error
+
+
+def test_no_denials_without_the_field_or_without_stream_json() -> None:
+    parser = AgentOutputParser()
+    feed(parser, {"type": "result", "subtype": "success", "result": "ok"})
+    assert parser.permission_denials == []
+    raw = AgentOutputParser()
+    feed(raw, "plain output\n")
+    assert raw.permission_denials == []
+
+
+def test_denials_are_formatted_relative_to_the_repo(tmp_path: Path) -> None:
+    denials = [
+        denial("Write", file_path=str(tmp_path / "specs/x/spec.md")),
+        denial("Bash", command="git push origin main"),
+        denial("NotebookEdit", notebook_path=str(tmp_path / "nb.ipynb")),
+        denial("Write", file_path="/tmp/outside.txt"),
+        denial("WebFetch"),
+    ]
+    assert format_denials(denials, tmp_path) == (
+        "Denied 5 action(s): Write specs/x/spec.md; Bash git push origin main; NotebookEdit nb.ipynb; "
+        "Write /tmp/outside.txt; WebFetch"
+    )
+
+
+def test_denial_list_is_capped(tmp_path: Path) -> None:
+    assert format_denials([denial("Bash", command="x" * 300)], tmp_path) == f"Denied 1 action(s): Bash {'x' * 200}"
+    many = format_denials([denial("Bash", command=f"cmd{i}") for i in range(25)], tmp_path)
+    assert many.startswith("Denied 25 action(s): Bash cmd0; ")
+    assert many.endswith("; Bash cmd19; … (+5 more)")

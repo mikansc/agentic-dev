@@ -82,7 +82,7 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
 
 ### Tests for User Story 2
 
-- [ ] T008 [P] [US2] Em `runner/tests/test_agent_output.py`, adicionar estes testes:
+- [X] T008 [P] [US2] Em `runner/tests/test_agent_output.py`, adicionar estes testes:
   - um evento `result` com `permission_denials` de Write (`tool_input.file_path` absoluto dentro do repositório), Bash (`tool_input.command`) e NotebookEdit (`notebook_path`) preenche `parser.permission_denials`, na ordem;
   - `format_denials(denials, repo_path)` devolve `"Denied 3 action(s): Write specs/x/spec.md; Bash git push origin main; NotebookEdit nb.ipynb"`, com caminho relativo ao repositório;
   - um caminho fora do repositório fica absoluto;
@@ -90,16 +90,16 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
   - um alvo com mais de 200 caracteres é truncado em 200;
   - 25 negações geram 20 itens e o sufixo `; … (+5 more)`;
   - saída que não é stream-json e `result` sem o campo deixam `permission_denials == []`.
-- [ ] T009 [P] [US2] Em `runner/tests/test_executor.py`, adicionar testes com comando `cat <events.jsonl>`, cujo `result` é `success`, `is_error: false`, com uma negação Bash `git push origin main` e `result: "could not push"`:
+- [X] T009 [P] [US2] Em `runner/tests/test_executor.py`, adicionar testes com comando `cat <events.jsonl>`, cujo `result` é `success`, `is_error: false`, com uma negação Bash `git push origin main` e `result: "could not push"`:
   - com `can_write: True` e dois passos: o primeiro `AGENT_RUN_FINISHED` tem `status == "failed"`, `output == "could not push"`, `warnings == [{"code": "permission_denied", "detail": "Denied 1 action(s): Bash git push origin main"}]` e `error` igual a `"Agent '<name>' was denied 1 action(s); see the permission_denied warning"`. O segundo passo não roda, e `JOB_FINISHED.status == "failed"`;
   - com `can_write: False`, o passo fica `success`, com o mesmo aviso. Esse teste exige um repositório git, então usar a fixture `repo`;
   - sem `permission_denials`, a lista de avisos não muda (regressão).
-- [ ] T010 [P] [US2] Em `backend/tests/test_websocket_protocol.py`, seguir o padrão de `test_failed_step_skips_the_remaining_ones`: um `AGENT_RUN_FINISHED` com `status: "failed"`, `output` não vazio e o aviso `permission_denied` é gravado em `agent_runs`, com `output` e `warnings` intactos, e repassado ao browser. O passo seguinte fica `skipped`, e a fase não avança.
-- [ ] T011 [P] [US2] Em `frontend/src/components/runs/AgentRunList.test.tsx`, adicionar um caso: uma execução com `warnings: [{ code: 'permission_denied', detail: 'Denied 1 action(s): Bash git push origin main' }]` mostra o texto em português de `WARNING_TEXT.permission_denied` e o `detail`.
+- [X] T010 [P] [US2] Em `backend/tests/test_websocket_protocol.py`, seguir o padrão de `test_failed_step_skips_the_remaining_ones`: um `AGENT_RUN_FINISHED` com `status: "failed"`, `output` não vazio e o aviso `permission_denied` é gravado em `agent_runs`, com `output` e `warnings` intactos, e repassado ao browser. O passo seguinte fica `skipped`, e a fase não avança.
+- [X] T011 [P] [US2] Em `frontend/src/components/runs/AgentRunList.test.tsx`, adicionar um caso: uma execução com `warnings: [{ code: 'permission_denied', detail: 'Denied 1 action(s): Bash git push origin main' }]` mostra o texto em português de `WARNING_TEXT.permission_denied` e o `detail`.
 
 ### Implementation for User Story 2
 
-- [ ] T012 [US2] Em `runner/agentic_runner/tools/agent_output.py`:
+- [X] T012 [US2] Em `runner/agentic_runner/tools/agent_output.py`:
   - adicionar `self.permission_denials: list[dict[str, Any]] = []`, preenchido em `_handle` no ramo `result`, a partir de `event.get("permission_denials") or []`, aceitando só itens `dict`;
   - criar a função de módulo `format_denials(denials: list[dict[str, Any]], repo: Path) -> str`:
     - o alvo é `file_path`, depois `notebook_path`, depois `command`; se não houver nenhum, só o `tool_name`;
@@ -109,13 +109,13 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
   - atualizar o docstring do módulo.
 
   T008 deve passar.
-- [ ] T013 [US2] Em `runner/agentic_runner/executor.py`, `_run_step`, logo depois de `_run_agent` (e depois da restauração do guard, que está no `finally`):
+- [X] T013 [US2] Em `runner/agentic_runner/executor.py`, `_run_step`, logo depois de `_run_agent` (e depois da restauração do guard, que está no `finally`):
   - se `parser.permission_denials` não estiver vazio, acrescentar `{"code": "permission_denied", "detail": format_denials(...)}` a `warnings` e logar `system` `"⛔ Agent '<name>' was denied N action(s)\n"`;
   - se `step.get("can_write")`, lançar `AgentFailed(...)` com o parser (T003) e a mensagem de [contracts/runner-command.md](contracts/runner-command.md).
 
   T009 deve passar.
-- [ ] T014 [P] [US2] Em `backend/app/schemas/agents.py`, acrescentar `"permission_denied"` ao `Literal` de `RunWarning.code`. Em `backend/app/models/agent.py`, atualizar o comentário de `warnings`, que hoje cita `"write_attempt" | "chain_input_truncated"`. T010 deve passar.
-- [ ] T015 [P] [US2] Em `frontend/src/types/api.ts`, acrescentar `'permission_denied'` ao tipo de `RunWarning.code`. Em `frontend/src/components/runs/AgentRunList.tsx`, acrescentar a `WARNING_TEXT`: `permission_denied: 'O agente teve ações negadas por falta de permissão.'`. T011 deve passar.
+- [X] T014 [P] [US2] Em `backend/app/schemas/agents.py`, acrescentar `"permission_denied"` ao `Literal` de `RunWarning.code`. Em `backend/app/models/agent.py`, atualizar o comentário de `warnings`, que hoje cita `"write_attempt" | "chain_input_truncated"`. T010 deve passar.
+- [X] T015 [P] [US2] Em `frontend/src/types/api.ts`, acrescentar `'permission_denied'` ao tipo de `RunWarning.code`. Em `frontend/src/components/runs/AgentRunList.tsx`, acrescentar a `WARNING_TEXT`: `permission_denied: 'O agente teve ações negadas por falta de permissão.'`. T011 deve passar.
 
 **Checkpoint**: Execuções com negação aparecem como falha (agentes com escrita) ou com aviso (agentes sem escrita) no app, e nenhuma avança em silêncio (SC-002).
 

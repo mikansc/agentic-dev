@@ -261,3 +261,36 @@ async def test_failed_step_keeps_the_agent_answer_and_skills(repo: Path, tmp_pat
     await Executor(repo, rec).run_card_job(card_job([{"name": "A", "command": command}]))
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert (run["status"], run["output"], run["skills_called"]) == ("failed", "partial answer", ["review"])
+
+
+def push_denied(tmp_path: Path) -> str:
+    return events_command(
+        tmp_path,
+        {
+            "type": "result", "subtype": "success", "is_error": False, "result": "could not push",
+            "permission_denials": [{"tool_name": "Bash", "tool_use_id": "t", "tool_input": {"command": "git push origin main"}}],
+        },
+    )
+
+
+PUSH_DENIED_WARNING = {"code": "permission_denied", "detail": "Denied 1 action(s): Bash git push origin main"}
+
+
+async def test_writable_agent_with_denied_actions_fails(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        card_job([{"name": "Dev", "command": push_denied(tmp_path), "can_write": True}, {"name": "B", "command": "echo never"}])
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["output"], run["warnings"]) == ("failed", "could not push", [PUSH_DENIED_WARNING])
+    assert run["error"] == "Agent 'Dev' was denied 1 action(s); see the permission_denied warning"
+    assert len(rec.of("AGENT_RUN_FINISHED")) == 1 and "never" not in rec.output()
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
+
+
+async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_stage_job(stage_job([{"name": "Analyst", "command": push_denied(tmp_path)}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [PUSH_DENIED_WARNING])
+    assert rec.of("STAGE_FINISHED")[0]["status"] == "success"

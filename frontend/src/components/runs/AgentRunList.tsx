@@ -100,6 +100,7 @@ const Warning = styled.div`
 const WARNING_TEXT: Record<string, string> = {
   write_attempt: 'O agente tentou alterar o repositório sem permissão; as alterações foram desfeitas.',
   chain_input_truncated: 'A resposta do passo anterior era longa demais e foi truncada.',
+  permission_denied: 'O agente teve ações negadas por falta de permissão.',
 };
 
 function Collapsible({ label, children, initiallyOpen = false }: { label: string; children: React.ReactNode; initiallyOpen?: boolean }) {

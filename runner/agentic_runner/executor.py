@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.tools import git, github, workspace_guard
-from agentic_runner.tools.agent_output import AgentOutputParser
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials
 from agentic_runner.tools.process import run_streaming
 
 logger = logging.getLogger(__name__)
@@ -219,6 +219,15 @@ class Executor:
                     if reverted:
                         warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
                         await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
+            if denials := parser.permission_denials:
+                warnings.append({"code": "permission_denied", "detail": format_denials(denials, self.repo_path)})
+                await log("system", f"⛔ Agent '{step['name']}' was denied {len(denials)} action(s)\n")
+                if step.get("can_write"):
+                    # A write agent that was blocked did not finish its work: fail rather than auto-advance.
+                    raise AgentFailed(
+                        f"Agent '{step['name']}' was denied {len(denials)} action(s); see the permission_denied warning",
+                        parser,
+                    )
             result.update(status="success", output=parser.output, skills_called=parser.skills_called)
             return parser.output
         except asyncio.CancelledError:
