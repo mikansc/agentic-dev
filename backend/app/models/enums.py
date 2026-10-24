@@ -37,6 +37,11 @@ REFINEMENT_PHASES: tuple[DeliveryPhase, ...] = (
 )
 
 
+class DeliveryArchiveAction(StrEnum):
+    ARCHIVE = "archive"
+    UNARCHIVE = "unarchive"
+
+
 class StageStatus(StrEnum):
     DRAFT = "draft"
     RUNNING = "running"

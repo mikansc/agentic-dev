@@ -41,6 +41,9 @@ class DeliverySummary(BaseModel):
     title: str
     objective: str
     phase: DeliveryPhase
+    archived_at: datetime | None = None
+    archived_by: str | None = None
+    archive_reason: str | None = None
     created_at: datetime
     updated_at: datetime
 

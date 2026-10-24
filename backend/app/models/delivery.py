@@ -1,7 +1,8 @@
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -10,23 +11,39 @@ from app.models.mixins import Timestamps, UUIDPrimaryKey
 from app.models.types import JSONType, str_enum
 
 if TYPE_CHECKING:
+    from app.models.delivery_archive import DeliveryArchiveEvent
     from app.models.project import Project
     from app.models.task_card import TaskCard
 
 
 class Delivery(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "deliveries"
+    __table_args__ = (
+        CheckConstraint(
+            "(archived_at IS NULL AND archived_by IS NULL AND archive_reason IS NULL)"
+            " OR (archived_at IS NOT NULL AND archived_by IS NOT NULL AND archive_reason IS NOT NULL)",
+            name="archive_fields_together",
+        ),
+    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(300))
     objective: Mapped[str] = mapped_column(Text, default="")
     phase: Mapped[DeliveryPhase] = mapped_column(str_enum(DeliveryPhase), default=DeliveryPhase.DISCOVERY)
+    # Set while the delivery is archived (read-only, out of the list and the board). Not to be
+    # confused with TaskCard.is_archived, which marks cards that reached Production.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, index=True)
+    archived_by: Mapped[str | None] = mapped_column(String(200), default=None)
+    archive_reason: Mapped[str | None] = mapped_column(Text, default=None)
 
     project: Mapped["Project"] = relationship(back_populates="deliveries")
     stages: Mapped[list["DeliveryStageData"]] = relationship(
         back_populates="delivery", cascade="all, delete-orphan", order_by="DeliveryStageData.created_at"
     )
     cards: Mapped[list["TaskCard"]] = relationship(back_populates="delivery", cascade="all, delete-orphan")
+    archive_events: Mapped[list["DeliveryArchiveEvent"]] = relationship(
+        cascade="all, delete-orphan", order_by="DeliveryArchiveEvent.created_at"
+    )
 
 
 class DeliveryStageData(UUIDPrimaryKey, Timestamps, Base):

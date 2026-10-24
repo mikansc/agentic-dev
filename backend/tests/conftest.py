@@ -25,6 +25,7 @@ def database_url(tmp_path: Path) -> str:
 def client(database_url: str) -> Iterator[TestClient]:
     settings = get_settings()
     original = (settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds)
+    original_users = (settings.admin_users, settings.local_username)
     settings.heartbeat_timeout_seconds = 30.0
     settings.heartbeat_check_interval_seconds = 0.2
     # NullPool: the schema is created on a different event loop than the one TestClient runs the app on.
@@ -42,6 +43,7 @@ def client(database_url: str) -> Iterator[TestClient]:
     with TestClient(create_app()) as test_client:
         yield test_client
     settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds = original
+    settings.admin_users, settings.local_username = original_users
 
 
 def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:

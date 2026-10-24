@@ -28,7 +28,7 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 **Purpose**: Partir de uma base verde, para que qualquer falha depois seja desta feature.
 
-- [ ] T001 Rodar `cd backend && uv run pytest && uv run mypy app` e `cd frontend && npm test && npm run typecheck` na branch `004-archive-delete-deliveries`. Tudo precisa passar antes de começar. Se algo falhar, registrar a falha e parar.
+- [X] T001 Rodar `cd backend && uv run pytest && uv run mypy app` e `cd frontend && npm test && npm run typecheck` na branch `004-archive-delete-deliveries`. Tudo precisa passar antes de começar. Se algo falhar, registrar a falha e parar.
 
 ---
 
@@ -38,8 +38,8 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 **⚠️ CRITICAL**: Nenhuma história começa antes do fim desta fase.
 
-- [ ] T002 Em `backend/app/models/enums.py`, acrescentar `class DeliveryArchiveAction(StrEnum)` com `ARCHIVE = "archive"` e `UNARCHIVE = "unarchive"`.
-- [ ] T003 Em `backend/app/models/delivery.py`, acrescentar a `Delivery`:
+- [X] T002 Em `backend/app/models/enums.py`, acrescentar `class DeliveryArchiveAction(StrEnum)` com `ARCHIVE = "archive"` e `UNARCHIVE = "unarchive"`.
+- [X] T003 Em `backend/app/models/delivery.py`, acrescentar a `Delivery`:
   - `archived_at: Mapped[datetime | None]`, `DateTime(timezone=True)`, indexado, padrão `None`;
   - `archived_by: Mapped[str | None]`, `String(200)`;
   - `archive_reason: Mapped[str | None]`, `Text`;
@@ -47,34 +47,34 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
   - o relacionamento `archive_events: Mapped[list["DeliveryArchiveEvent"]]`, com `cascade="all, delete-orphan"` e `order_by="DeliveryArchiveEvent.created_at"`.
 
   Não usar o nome `is_archived`, que já existe em `task_cards` com outro sentido ([research.md](research.md) R1).
-- [ ] T004 [P] Criar `backend/app/models/delivery_archive.py` com os modelos abaixo, seguindo [data-model.md](data-model.md), e exportá-los em `backend/app/models/__init__.py`:
+- [X] T004 [P] Criar `backend/app/models/delivery_archive.py` com os modelos abaixo, seguindo [data-model.md](data-model.md), e exportá-los em `backend/app/models/__init__.py`:
   - `DeliveryArchiveEvent(UUIDPrimaryKey, Base)`: `delivery_id` FK `ON DELETE CASCADE` indexada, `action`, `reason` nullable, `actor`, `phase` e `created_at` com `default=utcnow`;
   - `DeliveryDeletion(UUIDPrimaryKey, Base)`: `delivery_id` sem FK, `project_id` FK para `projects.id` `ON DELETE CASCADE` indexada, `title`, `deleted_by` e `deleted_at`.
-- [ ] T005 Criar `backend/alembic/versions/0003_delivery_archive.py` (`revision = "0003"`, `down_revision = "0002"`). O upgrade:
+- [X] T005 Criar `backend/alembic/versions/0003_delivery_archive.py` (`revision = "0003"`, `down_revision = "0002"`). O upgrade:
   - acrescenta as 3 colunas e o índice de `archived_at` em `deliveries`, dentro de `op.batch_alter_table`, para o SQLite;
   - cria o `CheckConstraint`;
   - cria `delivery_archive_events` e `delivery_deletions`.
 
   O downgrade remove tudo na ordem inversa. O `backend/tests/test_migrations.py` existente (`command.check`) precisa passar sem alterações. Ele detecta divergência entre modelos e migração.
-- [ ] T006 [P] Em `backend/app/services/errors.py`, acrescentar:
+- [X] T006 [P] Em `backend/app/services/errors.py`, acrescentar:
   - `DeliveryArchivedError(ConflictError)`, com `code = "delivery_archived"`;
   - `DeliveryBusyError(ConflictError)`, com `code = "delivery_busy"`;
   - `PermissionDeniedError(DomainError)`, com `status_code = 403` e `code = "forbidden"`.
-- [ ] T007 [P] Em `backend/app/core/config.py`, acrescentar a `Settings`:
+- [X] T007 [P] Em `backend/app/core/config.py`, acrescentar a `Settings`:
   - `admin_users: list[str] = []`, com o comentário "Login names treated as administrators; empty means nobody is (FR-024).";
   - `local_username: str = "local"`, com o comentário "Current user name when basic auth is off.".
-- [ ] T008 Em `backend/app/core/basic_auth.py`, quando `_authorized` aceitar a requisição, gravar o login decodificado em `scope.setdefault("state", {})["username"]` antes de chamar `self.app`. Mudar `_authorized` para devolver o login (`str | None`) em vez de `bool`, mantendo as duas comparações em tempo constante.
-- [ ] T009 Criar `backend/app/core/current_user.py`:
+- [X] T008 Em `backend/app/core/basic_auth.py`, quando `_authorized` aceitar a requisição, gravar o login decodificado em `scope.setdefault("state", {})["username"]` antes de chamar `self.app`. Mudar `_authorized` para devolver o login (`str | None`) em vez de `bool`, mantendo as duas comparações em tempo constante.
+- [X] T009 Criar `backend/app/core/current_user.py`:
   - `@dataclass(frozen=True) class CurrentUser: username: str`;
   - `def current_user(request: Request) -> CurrentUser`, que lê `request.state.username` e, sem ele, usa `get_settings().local_username`;
   - `CurrentUserDep = Annotated[CurrentUser, Depends(current_user)]`.
-- [ ] T010 Criar `backend/tests/test_permissions.py` com os primeiros testes de identidade:
+- [X] T010 Criar `backend/tests/test_permissions.py` com os primeiros testes de identidade:
   - basic auth desligada → o usuário é `local_username`;
   - basic auth ligada (`settings.basic_auth_user`/`basic_auth_password` setados no teste, com app recriado) → o usuário é o login;
   - uma requisição sem credenciais continua 401.
 
   Usar uma rota de teste montada só no teste, porque `/me` só chega na US4.
-- [ ] T011 Em `backend/app/schemas/delivery.py`, acrescentar a `DeliverySummary` os campos `archived_at: datetime | None`, `archived_by: str | None` e `archive_reason: str | None`. Em `frontend/src/types/api.ts`, acrescentar os mesmos campos (`string | null`) a `DeliverySummary`, e atualizar a fábrica de teste em `frontend/src/test/utils.tsx`, se ela montar entregas.
+- [X] T011 Em `backend/app/schemas/delivery.py`, acrescentar a `DeliverySummary` os campos `archived_at: datetime | None`, `archived_by: str | None` e `archive_reason: str | None`. Em `frontend/src/types/api.ts`, acrescentar os mesmos campos (`string | null`) a `DeliverySummary`, e atualizar a fábrica de teste em `frontend/src/test/utils.tsx`, se ela montar entregas.
 
 **Checkpoint**: Migração aplicada, `test_migrations.py` verde, usuário atual resolvido em qualquer rota. Nenhum comportamento visível mudou.
 

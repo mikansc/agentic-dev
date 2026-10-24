@@ -147,6 +147,10 @@ export interface DeliverySummary {
   title: string;
   objective: string;
   phase: DeliveryPhase;
+  /** Set while the delivery is archived (read-only); all three are null otherwise. */
+  archived_at: string | null;
+  archived_by: string | null;
+  archive_reason: string | null;
   created_at: string;
   updated_at: string;
 }

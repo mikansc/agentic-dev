@@ -1,8 +1,10 @@
 from app.models.agent import Agent, AgentRun, PipelineStep
 from app.models.delivery import Delivery, DeliveryStageData
+from app.models.delivery_archive import DeliveryArchiveEvent, DeliveryDeletion
 from app.models.enums import (
     AgentRunStatus,
     CardStatus,
+    DeliveryArchiveAction,
     DeliveryPhase,
     KanbanColumn,
     LogStream,
@@ -22,6 +24,9 @@ __all__ = [
     "CardStatus",
     "ColumnConfig",
     "Delivery",
+    "DeliveryArchiveAction",
+    "DeliveryArchiveEvent",
+    "DeliveryDeletion",
     "DeliveryPhase",
     "DeliveryStageData",
     "KanbanColumn",

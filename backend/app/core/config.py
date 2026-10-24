@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # When both are set, every route except /health and /ws/runners requires HTTP basic auth.
     basic_auth_user: str | None = None
     basic_auth_password: str | None = None
+    # Login names treated as administrators; empty means nobody is (FR-024).
+    admin_users: list[str] = []
+    # Current user name when basic auth is off.
+    local_username: str = "local"
     # Directory with the built frontend (frontend/dist); served at / when set.
     static_dir: str | None = None
 
