@@ -3,7 +3,13 @@ import json
 import subprocess
 from pathlib import Path
 
-from agentic_runner.executor import MAX_CHAIN_CHARS, READ_ONLY_TOOL_FLAGS, Executor, render_command
+from agentic_runner.executor import (
+    DEFAULT_AGENT_COMMAND,
+    MAX_CHAIN_CHARS,
+    READ_ONLY_TOOL_FLAGS,
+    Executor,
+    render_command,
+)
 from tests.conftest import Recorder, card_job, git, stage_job
 
 
@@ -85,6 +91,11 @@ def test_read_only_agents_get_edit_tools_disabled() -> None:
     template = "claude {tool_flags} {prompt}"
     assert render_command(template, {"name": "a", "can_write": False}, "p") == f"claude {READ_ONLY_TOOL_FLAGS} p"
     assert render_command(template, {"name": "a", "can_write": True}, "p") == "claude  p"
+
+
+def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:
+    command = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": False}, "p")
+    assert command.endswith(f"{READ_ONLY_TOOL_FLAGS} -- p")
 
 
 async def test_non_git_directory_runs_writable_agents_only(tmp_path: Path) -> None:

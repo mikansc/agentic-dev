@@ -49,7 +49,7 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 `.gitignore` ficam fora dessa proteção, e agentes sem escrita exigem que `--repo` seja um repositório git.
 
 Por padrão cada agente é executado com
-`claude -p --output-format stream-json --verbose {tool_flags} <prompt>`; troque com `--agent-command`
+`claude -p --output-format stream-json --verbose {tool_flags} -- <prompt>`; troque com `--agent-command`
 (placeholders `{prompt}`, `{model}`, `{name}` e `{tool_flags}`, já com escape de shell) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta. A coluna
 **Review** garante um Pull Request via `gh` antes dos agentes.
