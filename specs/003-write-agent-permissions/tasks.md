@@ -53,22 +53,22 @@ Três projetos na raiz do repositório: `runner/`, `backend/` e `frontend/`. Os 
 
 ### Tests for User Story 1
 
-- [ ] T004 [US1] Em `runner/tests/test_executor.py`, trocar a asserção de `can_write: True` em `test_read_only_agents_get_edit_tools_disabled` (hoje `"claude  p"`) por um teste novo, `test_writable_agents_get_accept_edits_and_command_allowlist`. Usar `shlex.split` no comando gerado por `render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p")` e verificar:
+- [X] T004 [US1] Em `runner/tests/test_executor.py`, trocar a asserção de `can_write: True` em `test_read_only_agents_get_edit_tools_disabled` (hoje `"claude  p"`) por um teste novo, `test_writable_agents_get_accept_edits_and_command_allowlist`. Usar `shlex.split` no comando gerado por `render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p")` e verificar:
   - a sequência `--setting-sources project,local --permission-mode acceptEdits`;
   - depois de `--allowedTools`, cada regra como um argumento próprio, incluindo `Bash(git commit)`, `Bash(git commit *)`, `Bash(mkdir *)`, `Bash(ls)` e `Bash(npm *)`;
   - depois de `--disallowedTools`, `Bash(git push *)` e as quatro regras `* publish *` de [contracts/runner-command.md](contracts/runner-command.md);
   - nenhuma regra ALLOW igual a `Bash(git push *)`, `Bash(git *)` ou `Bash(curl *)`;
   - os dois últimos argumentos são `--` e `p`.
-- [ ] T005 [US1] Em `runner/tests/test_executor.py`, estender `test_default_command_keeps_prompt_out_of_variadic_tool_flags` para `can_write: True`: o comando gerado a partir de `DEFAULT_AGENT_COMMAND` termina com `-- p`, e um prompt que começa com `--` (ex.: `"--help me"`) continua como um único argumento depois do `--` em `shlex.split`.
+- [X] T005 [US1] Em `runner/tests/test_executor.py`, estender `test_default_command_keeps_prompt_out_of_variadic_tool_flags` para `can_write: True`: o comando gerado a partir de `DEFAULT_AGENT_COMMAND` termina com `-- p`, e um prompt que começa com `--` (ex.: `"--help me"`) continua como um único argumento depois do `--` em `shlex.split`.
 
 ### Implementation for User Story 1
 
-- [ ] T006 [US1] Em `runner/agentic_runner/executor.py`:
+- [X] T006 [US1] Em `runner/agentic_runner/executor.py`:
   - criar `WRITE_ALLOWED_COMMANDS: tuple[str, ...]` com os prefixos da tabela ALLOW de [contracts/runner-command.md](contracts/runner-command.md) (`ls`, `pwd`, `mkdir`; `git status`, `git diff`, `git log`, `git show`, `git add`, `git commit`, `git rm`, `git mv`, `git restore`; `uv`, `npm`, `pnpm`, `yarn`; `pytest`, `ruff`, `mypy`, `npx vitest`, `npx tsc`, `npx eslint`);
   - criar `WRITE_DENIED_RULES: tuple[str, ...]` com `Bash(git push *)`, `Bash(npm publish *)`, `Bash(pnpm publish *)`, `Bash(yarn publish *)` e `Bash(uv publish *)`;
   - montar `WRITE_TOOL_FLAGS` com `shlex.join(["--setting-sources", "project,local", "--permission-mode", "acceptEdits", "--allowedTools", *rules, "--disallowedTools", *WRITE_DENIED_RULES])`, onde `rules` traz `Bash(p)` e `Bash(p *)` para cada prefixo;
   - acima das constantes, um comentário curto no estilo do arquivo, citando que `--setting-sources` existe porque hooks de usuário reescrevem comandos (research R4).
-- [ ] T007 [US1] Em `runner/agentic_runner/executor.py`, `render_command` passa a usar `tool_flags=WRITE_TOOL_FLAGS if step.get("can_write") else READ_ONLY_TOOL_FLAGS`. Atualizar o docstring do módulo (parágrafo "Agents without `can_write`…") para dizer também o que os agentes com escrita recebem. T004 e T005 devem passar.
+- [X] T007 [US1] Em `runner/agentic_runner/executor.py`, `render_command` passa a usar `tool_flags=WRITE_TOOL_FLAGS if step.get("can_write") else READ_ONLY_TOOL_FLAGS`. Atualizar o docstring do módulo (parágrafo "Agents without `can_write`…") para dizer também o que os agentes com escrita recebem. T004 e T005 devem passar.
 
 **Checkpoint**: Com o runner novo e um `claude` real, o cenário manual 1 do quickstart passa. A US1 está entregue: agentes com escrita gravam.
 

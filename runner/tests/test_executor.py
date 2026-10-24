@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -90,12 +91,26 @@ def test_render_prefers_explicit_command() -> None:
 def test_read_only_agents_get_edit_tools_disabled() -> None:
     template = "claude {tool_flags} {prompt}"
     assert render_command(template, {"name": "a", "can_write": False}, "p") == f"claude {READ_ONLY_TOOL_FLAGS} p"
-    assert render_command(template, {"name": "a", "can_write": True}, "p") == "claude  p"
+
+
+def test_writable_agents_get_accept_edits_and_command_allowlist() -> None:
+    args = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p"))
+    assert args[1:5] == ["--setting-sources", "project,local", "--permission-mode", "acceptEdits"]
+    allow = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
+    deny = args[args.index("--disallowedTools") + 1 : args.index("--")]
+    assert {"Bash(git commit)", "Bash(git commit *)", "Bash(mkdir *)", "Bash(ls)", "Bash(npm *)"} <= set(allow)
+    assert not {"Bash(git push *)", "Bash(git *)", "Bash(curl *)"} & set(allow)
+    assert deny == [
+        "Bash(git push *)", "Bash(npm publish *)", "Bash(pnpm publish *)", "Bash(yarn publish *)", "Bash(uv publish *)"
+    ]
+    assert args[-2:] == ["--", "p"]
 
 
 def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:
     command = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": False}, "p")
     assert command.endswith(f"{READ_ONLY_TOOL_FLAGS} -- p")
+    args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": True}, "--help me"))
+    assert args[-2:] == ["--", "--help me"]
 
 
 async def test_non_git_directory_runs_writable_agents_only(tmp_path: Path) -> None:
