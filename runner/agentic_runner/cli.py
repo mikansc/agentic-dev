@@ -10,7 +10,7 @@ from rich.console import Console
 from rich.logging import RichHandler
 
 from agentic_runner import __version__
-from agentic_runner.client import AuthenticationError, RunnerClient
+from agentic_runner.client import AuthenticationError, RunnerClient, RunnerOutdatedError
 from agentic_runner.executor import DEFAULT_AGENT_COMMAND, Executor
 
 app = typer.Typer(help="Agentic Dev Local Runner — executes agent jobs on this machine.", no_args_is_help=True)
@@ -32,7 +32,10 @@ def start(
         typer.Option(
             "--agent-command",
             envvar="AGENTIC_AGENT_COMMAND",
-            help="Shell template used to run an agent. Placeholders: {prompt} {model} {name} (already shell-quoted).",
+            help=(
+                "Shell template used to run an agent. Placeholders: {prompt} {model} {name} (already shell-quoted)"
+                " and {tool_flags} (blocks edit tools for agents without write access)."
+            ),
         ),
     ] = DEFAULT_AGENT_COMMAND,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
@@ -67,6 +70,9 @@ def start(
 
     try:
         asyncio.run(main())
+    except RunnerOutdatedError as exc:
+        console.print(f"[red]{exc}[/] — e.g. `uv sync` in the runner directory, then start again.")
+        raise typer.Exit(code=2) from exc
     except AuthenticationError as exc:
         console.print(f"[red]Authentication failed:[/] {exc}")
         raise typer.Exit(code=2) from exc

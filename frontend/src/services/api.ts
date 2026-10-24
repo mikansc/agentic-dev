@@ -1,5 +1,9 @@
 import axios, { AxiosError } from 'axios';
 import type {
+  Agent,
+  AgentDetail,
+  AgentInput,
+  AgentRun,
   AgentRunLog,
   Delivery,
   DeliveryPhase,
@@ -7,6 +11,7 @@ import type {
   KanbanColumn,
   Pipeline,
   Project,
+  PipelineStep,
   ProjectCreated,
   Stage,
   TaskCard,
@@ -25,6 +30,18 @@ export function wsUrl(path: string): string {
 export interface ApiErrorBody {
   detail: string | { msg: string }[];
   code?: string;
+  [extra: string]: unknown;
+}
+
+/** Extra JSON field of an error response (e.g. `usages` of an agent that is still in use). */
+export function errorField<T>(error: unknown, field: string): T | undefined {
+  return error instanceof AxiosError ? ((error.response?.data as ApiErrorBody | undefined)?.[field] as T) : undefined;
+}
+
+type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
+export interface PipelineUpdate {
+  phases?: Partial<Record<DeliveryPhase, StepWrite[]>>;
+  columns?: Partial<Record<KanbanColumn, { steps: StepWrite[]; auto_advance: boolean }>>;
 }
 
 export function errorCode(error: unknown): string | undefined {
@@ -52,9 +69,19 @@ export const api = {
     data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
-  updatePipeline: (id: string, body: Partial<Pipeline>) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
+  updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
   setAutoAdvance: (id: string, column: KanbanColumn, autoAdvance: boolean) =>
     data<Pipeline>(http.put(`/projects/${id}/columns/${column}/auto-advance`, { auto_advance: autoAdvance })),
+
+  listAgents: (projectId: string) => data<Agent[]>(http.get(`/projects/${projectId}/agents`)),
+  getAgent: (projectId: string, agentId: string) =>
+    data<AgentDetail>(http.get(`/projects/${projectId}/agents/${agentId}`)),
+  createAgent: (projectId: string, body: AgentInput) =>
+    data<AgentDetail>(http.post(`/projects/${projectId}/agents`, body)),
+  updateAgent: (projectId: string, agentId: string, body: Partial<AgentInput>) =>
+    data<AgentDetail>(http.patch(`/projects/${projectId}/agents/${agentId}`, body)),
+  deleteAgent: (projectId: string, agentId: string) =>
+    http.delete(`/projects/${projectId}/agents/${agentId}`).then(() => undefined),
 
   listDeliveries: (projectId: string) => data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries`)),
   getDelivery: (projectId: string, deliveryId: string) =>
@@ -81,4 +108,7 @@ export const api = {
   cancelCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/cancel`)),
   archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),
   getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),
+  getCardRuns: (cardId: string) => data<AgentRun[]>(http.get(`/cards/${cardId}/runs`)),
+  getStageRuns: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
+    data<AgentRun[]>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/runs`)),
 };

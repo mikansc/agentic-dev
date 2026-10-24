@@ -1,10 +1,14 @@
 """Runs dispatched jobs locally and reports progress through `emit` (sent over the WebSocket).
 
-- JOB_DISPATCH  -> checkout branch, column actions, then the column's agents in order.
-- STAGE_DISPATCH -> the phase's agents in order; the last agent's stdout is the phase artifact.
+- JOB_DISPATCH  -> checkout branch, column actions, then the column's steps in order.
+- STAGE_DISPATCH -> the phase's steps in order; the last step's answer is the phase artifact.
 
-An agent only starts if the previous one succeeded. Card jobs are serialized because they
-share one working tree.
+Each step runs one catalog agent and reports AGENT_RUN_STARTED / AGENT_RUN_FINISHED with its
+final answer, the skills it called and any warnings. A step only starts if the previous one
+succeeded, and receives the previous answer only when `chain_previous` is set.
+
+Agents without `can_write` run under the WorkspaceGuard: whatever they change in the repository
+is reverted when they finish. All jobs are serialized because they share one working tree.
 """
 
 import asyncio
@@ -12,58 +16,87 @@ import contextlib
 import logging
 import shlex
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.tools import git, github
+from agentic_runner.tools import git, github, workspace_guard
+from agentic_runner.tools.agent_output import AgentOutputParser
 from agentic_runner.tools.process import run_streaming
 
 logger = logging.getLogger(__name__)
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
+Log = Callable[[str, str], Awaitable[None]]
+PromptBuilder = Callable[[dict[str, Any], str | None], str]
 
-DEFAULT_AGENT_COMMAND = "claude --print {prompt}"
+DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} {prompt}"
+# Added to the default command for agents without write access (the guard still reverts anything else).
+READ_ONLY_TOOL_FLAGS = '--disallowedTools "Edit,Write,NotebookEdit"'
+# Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
+MAX_CHAIN_CHARS = 100_000
 
 
 class AgentFailed(Exception):
     pass
 
 
-def build_card_prompt(job: dict[str, Any], agent: dict[str, Any]) -> str:
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def build_card_prompt(job: dict[str, Any], step: dict[str, Any], chained: str | None = None) -> str:
     parts = [
-        agent.get("prompt") or f"You are {agent['name']}.",
+        step.get("prompt") or f"You are {step['name']}.",
         f"## Task: {job['title']}",
         job.get("description") or "",
         f"Work on git branch `{job['branch_name']}` (Kanban column: {job['column']}).",
     ]
-    if agent.get("skills"):
-        parts.append("Allowed skills: " + ", ".join(agent["skills"]))
+    if step.get("skills"):
+        parts.append("Allowed skills: " + ", ".join(step["skills"]))
+    if chained is not None:
+        parts.append(f"## Output of the previous agent\n{chained}")
     return "\n\n".join(p for p in parts if p)
 
 
-def build_stage_prompt(job: dict[str, Any], agent: dict[str, Any], previous_output: str) -> str:
+def build_stage_prompt(job: dict[str, Any], step: dict[str, Any], chained: str | None = None) -> str:
     parts = [
-        agent.get("prompt") or f"You are {agent['name']}.",
+        step.get("prompt") or f"You are {step['name']}.",
         f"## Delivery: {job['title']}\nObjective: {job.get('objective', '')}",
         f"## Current phase: {job['phase']}",
     ]
     for phase, content in (job.get("context") or {}).items():
         parts.append(f"## Approved artifact — {phase}\n{content}")
-    if previous_output:
-        parts.append(f"## Output of the previous agent\n{previous_output}")
+    if step.get("skills"):
+        parts.append("Allowed skills: " + ", ".join(step["skills"]))
+    if chained is not None:
+        parts.append(f"## Output of the previous agent\n{chained}")
     if job["phase"] == "task_breakdown":
         parts.append("Answer with a Markdown checklist: one `- [ ] <task title>` per task, details indented below.")
     return "\n\n".join(parts)
 
 
-def render_command(template: str, agent: dict[str, Any], prompt: str) -> str:
-    if agent.get("command"):
-        return str(agent["command"])
+def render_command(template: str, step: dict[str, Any], prompt: str) -> str:
+    if step.get("command"):
+        return str(step["command"])
     return template.format(
         prompt=shlex.quote(prompt),
-        model=shlex.quote(agent.get("model") or ""),
-        name=shlex.quote(agent["name"]),
+        model=shlex.quote(step.get("model") or ""),
+        name=shlex.quote(step["name"]),
+        tool_flags="" if step.get("can_write") else READ_ONLY_TOOL_FLAGS,
     )
+
+
+def chained_input(previous: str, warnings: list[dict[str, str]]) -> str:
+    if len(previous) <= MAX_CHAIN_CHARS:
+        return previous
+    warnings.append(
+        {
+            "code": "chain_input_truncated",
+            "detail": f"Previous answer truncated from {len(previous)} to {MAX_CHAIN_CHARS} characters",
+        }
+    )
+    return previous[:MAX_CHAIN_CHARS]
 
 
 class Executor:
@@ -100,23 +133,84 @@ class Executor:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-    # ---------- helpers ----------
+    # ---------- steps ----------
 
-    async def _run_agent(
-        self, command: str, agent: dict[str, Any], prompt: str, log: Callable[[str, str], Awaitable[None]],
-        capture: list[str] | None = None,
-    ) -> None:
+    async def _run_agent(self, step: dict[str, Any], prompt: str, log: Log) -> AgentOutputParser:
         env = {
-            "AGENTIC_AGENT_NAME": agent["name"],
-            "AGENTIC_AGENT_MODEL": agent.get("model") or "",
-            "AGENTIC_SKILLS": ",".join(agent.get("skills") or []),
+            "AGENTIC_AGENT_NAME": step["name"],
+            "AGENTIC_AGENT_MODEL": step.get("model") or "",
+            "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
             "AGENTIC_PROMPT": prompt,
+            "AGENTIC_CAN_WRITE": "1" if step.get("can_write") else "0",
         }
-        await log("system", f"▶ Agent '{agent['name']}' started\n")
-        code = await run_streaming(command, self.repo_path, log, env=env, capture_stdout=capture)
+        parser = AgentOutputParser()
+
+        async def on_output(stream: str, chunk: str) -> None:
+            if stream != "stdout":
+                await log(stream, chunk)
+            elif (shown := parser.feed(chunk)) is not None:
+                await log(stream, shown)
+
+        await log("system", f"▶ Agent '{step['name']}' started\n")
+        command = render_command(self.agent_command, step, prompt)
+        code = await run_streaming(command, self.repo_path, on_output, env=env)
         if code != 0:
-            raise AgentFailed(f"Agent '{agent['name']}' exited with code {code}")
-        await log("system", f"✔ Agent '{agent['name']}' finished\n")
+            raise AgentFailed(f"Agent '{step['name']}' exited with code {code}")
+        if parser.is_error:
+            raise AgentFailed(f"Agent '{step['name']}' reported an error: {parser.output[:500]}")
+        await log("system", f"✔ Agent '{step['name']}' finished\n")
+        return parser
+
+    async def _run_step(
+        self, job_id: str, step: dict[str, Any], previous: str | None, build_prompt: PromptBuilder, log: Log
+    ) -> str:
+        """Runs one step and reports it; returns the agent's final answer or raises on failure."""
+        index = step["step_index"]
+        warnings: list[dict[str, str]] = []
+        chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
+        result: dict[str, Any] = {
+            "type": "AGENT_RUN_FINISHED",
+            "job_id": job_id,
+            "step_index": index,
+            "chained_input": chained,
+            "warnings": warnings,
+            "skills_called": [],
+            "output": "",
+        }
+        await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
+        snap: workspace_guard.Snapshot | None = None
+        try:
+            if not step.get("can_write"):
+                try:
+                    snap = await workspace_guard.snapshot(self.repo_path)
+                except workspace_guard.NotAGitRepository as exc:
+                    raise AgentFailed("Read-only agent requires a git repository") from exc
+            parser: AgentOutputParser | None = None
+            try:
+                parser = await self._run_agent(step, build_prompt(step, chained), log)
+            finally:
+                if snap is not None:
+                    reverted = await workspace_guard.restore(self.repo_path, snap)
+                    if reverted:
+                        warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
+                        await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
+            result.update(status="success", output=parser.output, skills_called=parser.skills_called)
+            return parser.output
+        except asyncio.CancelledError:
+            result.update(status="cancelled", error="Job cancelled")
+            raise
+        except Exception as exc:
+            result.update(status="failed", error=str(exc))
+            raise
+        finally:
+            result["finished_at"] = _now()
+            await self.emit(result)
+
+    async def _run_steps(self, job: dict[str, Any], build_prompt: PromptBuilder, log: Log) -> str:
+        answer: str | None = None
+        for step in job["steps"]:
+            answer = await self._run_step(str(job["job_id"]), step, answer, build_prompt, log)
+        return answer or ""
 
     # ---------- card jobs ----------
 
@@ -139,13 +233,11 @@ class Executor:
                         self.repo_path, job["branch_name"], job["base_branch"], job["title"], job.get("description", "")
                     )
                     await log("system", f"Pull request: {url}\n")
-                for agent in job["agents"]:
-                    prompt = build_card_prompt(job, agent)
-                    await self._run_agent(render_command(self.agent_command, agent, prompt), agent, prompt, log)
+                await self._run_steps(job, lambda step, chained: build_card_prompt(job, step, chained), log)
                 result.update(
                     status="success",
                     commit_hash=await git.head_commit(self.repo_path),
-                    summary=f"{len(job['agents'])} agent(s) completed in column {job['column']}",
+                    summary=f"{len(job['steps'])} agent(s) completed in column {job['column']}",
                 )
         except asyncio.CancelledError:
             result.update(status="cancelled", summary="Job cancelled")
@@ -166,13 +258,10 @@ class Executor:
             )
 
         result: dict[str, Any] = {"type": "STAGE_FINISHED", "delivery_id": delivery_id, "phase": phase, "job_id": job_id}
-        output = ""
         try:
-            for agent in job["agents"]:
-                prompt = build_stage_prompt(job, agent, output)
-                captured: list[str] = []
-                await self._run_agent(render_command(self.agent_command, agent, prompt), agent, prompt, log, captured)
-                output = "".join(captured).strip()
+            # Stage agents share the working tree too: a guard restore must never race another job's writes.
+            async with self._repo_lock:
+                output = await self._run_steps(job, lambda step, chained: build_stage_prompt(job, step, chained), log)
             result.update(status="success", output=output)
         except asyncio.CancelledError:
             result.update(status="cancelled")

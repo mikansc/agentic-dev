@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FolderGit2, KanbanSquare, Layers, Plus, Settings2 } from 'lucide-react';
+import { Bot, BrainCircuit, FolderGit2, KanbanSquare, Layers, Plus, Settings2 } from 'lucide-react';
 import { useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys, useWebSocket } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { ProjectCreated, TaskCard } from '../../types/api';
+import { AgentCatalog } from '../agents/AgentCatalog';
 import { DeliveriesView } from '../delivery/DeliveriesView';
 import { Board } from '../kanban/Board';
 import { ProjectForm } from '../projects/ProjectForm';
@@ -96,7 +97,7 @@ const Pill = styled.span<{ $on: boolean }>`
   color: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.textMuted)};
 `;
 
-type TabId = 'board' | 'deliveries' | 'pipeline' | 'runner';
+type TabId = 'board' | 'deliveries' | 'pipeline' | 'agents' | 'runner';
 
 function ProjectWorkspace({ projectId, freshToken }: { projectId: string; freshToken: string | null }) {
   const project = useQuery({ queryKey: queryKeys.project(projectId), queryFn: () => api.getProject(projectId) });
@@ -136,13 +137,17 @@ function ProjectWorkspace({ projectId, freshToken }: { projectId: string; freshT
         <Tab $active={tab === 'pipeline'} onClick={() => setTab('pipeline')}>
           <Settings2 size={15} /> Pipelines
         </Tab>
+        <Tab $active={tab === 'agents'} onClick={() => setTab('agents')}>
+          <BrainCircuit size={15} /> Agentes
+        </Tab>
         <Tab $active={tab === 'runner'} onClick={() => setTab('runner')}>
           <Bot size={15} /> Runner
         </Tab>
       </Tabs>
       {tab === 'board' && <Board projectId={p.id} onOpenCard={setOpenCard} />}
       {tab === 'deliveries' && <DeliveriesView projectId={p.id} onOpenCard={setOpenCard} />}
-      {tab === 'pipeline' && <PipelineSettings projectId={p.id} />}
+      {tab === 'pipeline' && <PipelineSettings projectId={p.id} onOpenAgents={() => setTab('agents')} />}
+      {tab === 'agents' && <AgentCatalog projectId={p.id} />}
       {tab === 'runner' && <RunnerSetup project={p} freshToken={freshToken} />}
       {openCard && <LogViewer key={openCard.id} card={openCard} onClose={() => setOpenCard(null)} />}
     </>

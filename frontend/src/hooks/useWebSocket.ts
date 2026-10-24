@@ -1,7 +1,7 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
-import type { Delivery, Project, ServerEvent, TaskCard } from '../types/api';
+import type { AgentRun, Delivery, DeliveryPhase, Project, ServerEvent, TaskCard } from '../types/api';
 import { logStore, stageLogKey, taskLogKey } from './logStore';
 
 export const queryKeys = {
@@ -13,7 +13,17 @@ export const queryKeys = {
   delivery: (projectId: string, deliveryId: string) => ['delivery', projectId, deliveryId] as const,
   deliveryCards: (deliveryId: string) => ['deliveryCards', deliveryId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
+  agents: (projectId: string) => ['agents', projectId] as const,
+  agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
+  cardRuns: (cardId: string) => ['cardRuns', cardId] as const,
+  stageRuns: (deliveryId: string, phase: DeliveryPhase) => ['stageRuns', deliveryId, phase] as const,
 };
+
+/** Replaces a run in place, or appends it (the list component orders runs itself). */
+function upsertRun(runs: AgentRun[] | undefined, run: AgentRun): AgentRun[] | undefined {
+  if (!runs) return runs;
+  return runs.some((r) => r.id === run.id) ? runs.map((r) => (r.id === run.id ? run : r)) : [...runs, run];
+}
 
 function upsert(cards: TaskCard[] | undefined, card: TaskCard, keep: boolean): TaskCard[] | undefined {
   if (!cards) return cards;
@@ -47,6 +57,19 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
       void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      break;
+    case 'AGENT_RUN_UPDATED': {
+      const { run } = event;
+      if (run.card_id) client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));
+      if (run.delivery_id && run.scope === 'phase') {
+        const key = queryKeys.stageRuns(run.delivery_id, run.target as DeliveryPhase);
+        client.setQueryData<AgentRun[]>(key, (old) => upsertRun(old, run));
+      }
+      break;
+    }
+    case 'AGENTS_CHANGED':
+      void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
       break;
     case 'RUNNER_STATUS': {
       const patch = (p: Project): Project =>

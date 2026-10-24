@@ -52,3 +52,44 @@ def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:
 
 
 AGENT = {"name": "Backend Senior Developer", "model": "claude-sonnet", "prompt": "Implement it", "skills": ["git"]}
+
+
+def make_agent(client: TestClient, project_id: str, **overrides: Any) -> dict[str, Any]:
+    payload = {**AGENT, **overrides}
+    payload.setdefault("prompt", f"You are {payload['name']}.")
+    response = client.post(f"/api/v1/projects/{project_id}/agents", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def put_inline_pipeline(
+    client: TestClient,
+    project_id: str,
+    *,
+    phases: dict[str, list[dict[str, Any]]] | None = None,
+    columns: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Sets pipelines written in the old inline style (`{"agents": [{name, ...}]}`) by creating
+    catalog agents on the fly (reused by name) and referencing them as steps."""
+    ids: dict[str, str] = {a["name"]: a["id"] for a in client.get(f"/api/v1/projects/{project_id}/agents").json()}
+
+    def steps(specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out = []
+        for spec in specs:
+            if spec["name"] not in ids:
+                fields = {k: spec[k] for k in ("model", "prompt", "skills", "command", "can_write") if k in spec}
+                agent = make_agent(client, project_id, **{"model": None, "skills": [], **fields, "name": spec["name"]})
+                ids[spec["name"]] = agent["id"]
+            out.append({"agent_id": ids[spec["name"]], "chain_previous": spec.get("chain_previous", False)})
+        return out
+
+    body: dict[str, Any] = {
+        "phases": {phase: steps(specs) for phase, specs in (phases or {}).items()},
+        "columns": {
+            col: {"steps": steps(cfg.get("agents", [])), "auto_advance": cfg.get("auto_advance", False)}
+            for col, cfg in (columns or {}).items()
+        },
+    }
+    response = client.put(f"/api/v1/projects/{project_id}/pipeline", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()

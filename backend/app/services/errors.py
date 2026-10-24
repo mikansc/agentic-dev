@@ -1,10 +1,15 @@
+from typing import Any
+
+
 class DomainError(Exception):
     status_code = 400
     code = "invalid_request"
 
-    def __init__(self, detail: str) -> None:
+    def __init__(self, detail: str, **extra: Any) -> None:
         super().__init__(detail)
         self.detail = detail
+        # Additional JSON fields merged into the error response (e.g. `usages` of an agent).
+        self.extra = extra
 
 
 class NotFoundError(DomainError):
@@ -15,6 +20,13 @@ class NotFoundError(DomainError):
 class ConflictError(DomainError):
     status_code = 409
     code = "conflict"
+
+
+class ValidationFailed(DomainError):
+    """Mirrors FastAPI's 422 shape: `detail` holds `[{"loc", "msg"}]` via the `errors` extra."""
+
+    status_code = 422
+    code = "validation_error"
 
 
 class JobRunningError(ConflictError):

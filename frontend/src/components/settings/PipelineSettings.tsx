@@ -1,7 +1,7 @@
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Save } from 'lucide-react';
+import { BrainCircuit, Plus, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -12,26 +12,40 @@ import {
   DELIVERY_PHASES,
   KANBAN_COLUMNS,
   PHASE_LABELS,
-  type AgentSpec,
+  type Agent,
   type DeliveryPhase,
   type KanbanColumn,
   type Pipeline,
+  type PipelineStep,
 } from '../../types/api';
-import { AgentEditor } from './AgentEditor';
+import { StepEditor, type StepDraft } from './StepEditor';
 
-type Entry = { uid: string; agent: AgentSpec };
+type Entry = StepDraft;
 type DraftKey = `phase:${DeliveryPhase}` | `column:${KanbanColumn}`;
 type Draft = Record<DraftKey, Entry[]>;
 
 let uidCounter = 0;
 const nextUid = () => `a${++uidCounter}`;
 
+const toEntry = (s: PipelineStep): Entry => ({ uid: nextUid(), agent_id: s.agent_id, chain_previous: s.chain_previous });
+
 function toDraft(p: Pipeline): Draft {
   const draft = {} as Draft;
-  for (const phase of DELIVERY_PHASES) draft[`phase:${phase}`] = p.phases[phase].map((agent) => ({ uid: nextUid(), agent }));
-  for (const col of KANBAN_COLUMNS) draft[`column:${col}`] = p.columns[col].agents.map((agent) => ({ uid: nextUid(), agent }));
+  for (const phase of DELIVERY_PHASES) draft[`phase:${phase}`] = p.phases[phase].map(toEntry);
+  for (const col of KANBAN_COLUMNS) draft[`column:${col}`] = p.columns[col].steps.map(toEntry);
   return draft;
 }
+
+/** The first step has no previous answer to chain from. */
+const normalize = (entries: Entry[]): Entry[] =>
+  entries.map((e, i) => (i === 0 && e.chain_previous ? { ...e, chain_previous: false } : e));
+
+const EmptyState = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: ${({ theme }) => theme.space(3)};
+`;
 
 const Grid = styled.div`
   display: grid;
@@ -58,20 +72,25 @@ const Toggle = styled.label`
 function PipelineBox({
   title,
   entries,
+  agents,
   onChange,
+  onOpenAgents,
   extra,
 }: {
   title: string;
   entries: Entry[];
+  agents: Agent[];
   onChange: (entries: Entry[]) => void;
+  onOpenAgents: () => void;
   extra?: React.ReactNode;
 }) {
   const sensors = useSensors(useSensor(PointerSensor));
+  const change = (next: Entry[]) => onChange(normalize(next));
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
     const from = entries.findIndex((e) => e.uid === active.id);
     const to = entries.findIndex((e) => e.uid === over.id);
-    onChange(arrayMove(entries, from, to));
+    change(arrayMove(entries, from, to));
   };
   return (
     <Panel data-testid={`pipeline-${title}`}>
@@ -83,34 +102,36 @@ function PipelineBox({
         <SortableContext items={entries.map((e) => e.uid)} strategy={verticalListSortingStrategy}>
           <Agents>
             {entries.map((entry, index) => (
-              <AgentEditor
+              <StepEditor
                 key={entry.uid}
-                uid={entry.uid}
+                step={entry}
                 index={index}
-                agent={entry.agent}
-                onChange={(agent) => onChange(entries.map((e) => (e.uid === entry.uid ? { ...e, agent } : e)))}
-                onRemove={() => onChange(entries.filter((e) => e.uid !== entry.uid))}
+                agents={agents}
+                onChange={(step) => change(entries.map((e) => (e.uid === entry.uid ? step : e)))}
+                onRemove={() => change(entries.filter((e) => e.uid !== entry.uid))}
+                onOpenAgent={onOpenAgents}
               />
             ))}
           </Agents>
         </SortableContext>
       </DndContext>
-      {entries.length === 0 && <Muted>Nenhum agente — a etapa não dispara execução.</Muted>}
+      {entries.length === 0 && <Muted>Nenhum passo — a etapa não dispara execução.</Muted>}
       <div style={{ marginTop: 8 }}>
         <Button
           type="button"
-          onClick={() => onChange([...entries, { uid: nextUid(), agent: { name: '', prompt: '', skills: [] } }])}
+          onClick={() => change([...entries, { uid: nextUid(), agent_id: agents[0]!.id, chain_previous: false }])}
         >
-          <Plus size={14} /> Agente
+          <Plus size={14} /> Passo
         </Button>
       </div>
     </Panel>
   );
 }
 
-export function PipelineSettings({ projectId }: { projectId: string }) {
+export function PipelineSettings({ projectId, onOpenAgents }: { projectId: string; onOpenAgents: () => void }) {
   const queryClient = useQueryClient();
   const pipeline = useQuery({ queryKey: queryKeys.pipeline(projectId), queryFn: () => api.getPipeline(projectId) });
+  const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
 
@@ -120,13 +141,13 @@ export function PipelineSettings({ projectId }: { projectId: string }) {
 
   const save = useMutation({
     mutationFn: (d: Draft) => {
-      const agents = (key: DraftKey) => d[key].map((e) => e.agent);
+      const steps = (key: DraftKey) => d[key].map(({ agent_id, chain_previous }) => ({ agent_id, chain_previous }));
       const current = pipeline.data!;
       return api.updatePipeline(projectId, {
-        phases: Object.fromEntries(DELIVERY_PHASES.map((p) => [p, agents(`phase:${p}`)])) as Pipeline['phases'],
+        phases: Object.fromEntries(DELIVERY_PHASES.map((p) => [p, steps(`phase:${p}`)])),
         columns: Object.fromEntries(
-          KANBAN_COLUMNS.map((c) => [c, { agents: agents(`column:${c}`), auto_advance: current.columns[c].auto_advance }]),
-        ) as Pipeline['columns'],
+          KANBAN_COLUMNS.map((c) => [c, { steps: steps(`column:${c}`), auto_advance: current.columns[c].auto_advance }]),
+        ),
       });
     },
     onSuccess: (data) => {
@@ -143,30 +164,52 @@ export function PipelineSettings({ projectId }: { projectId: string }) {
       ),
   });
 
-  if (pipeline.isLoading || !draft) return <Muted>Carregando pipeline…</Muted>;
-  if (pipeline.error) return <ErrorText>{errorMessage(pipeline.error)}</ErrorText>;
+  if (pipeline.error || agents.error) return <ErrorText>{errorMessage(pipeline.error ?? agents.error)}</ErrorText>;
+  if (pipeline.isLoading || agents.isLoading || !draft) return <Muted>Carregando pipeline…</Muted>;
+  const catalog = agents.data ?? [];
+  if (catalog.length === 0) {
+    return (
+      <Panel>
+        <EmptyState>
+          <strong>Nenhum agente cadastrado</strong>
+          <Muted>Os pipelines são montados escolhendo agentes do catálogo do projeto. Cadastre o primeiro agente para começar.</Muted>
+          <Button $variant="primary" onClick={onOpenAgents}>
+            <BrainCircuit size={14} /> Cadastrar agente
+          </Button>
+        </EmptyState>
+      </Panel>
+    );
+  }
 
   const update = (key: DraftKey) => (entries: Entry[]) => {
     setDraft({ ...draft, [key]: entries });
     setDirty(true);
   };
-  const invalid = Object.values(draft).some((entries) => entries.some((e) => !e.agent.name.trim()));
+  const known = new Set(catalog.map((a) => a.id));
+  const invalid = Object.values(draft).some((entries) => entries.some((e) => !known.has(e.agent_id)));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <Row $justify="space-between">
-        <Muted>A ordem da lista define a sequência de execução: o agente seguinte só inicia se o anterior concluir com sucesso.</Muted>
+        <Muted>Escolha os agentes de cada etapa. A ordem define a sequência: um passo só inicia se o anterior concluir com sucesso.</Muted>
         <Button $variant="primary" onClick={() => save.mutate(draft)} disabled={!dirty || invalid || save.isPending}>
           <Save size={14} /> Salvar pipeline
         </Button>
       </Row>
-      {invalid && <ErrorText>Todo agente precisa de um nome.</ErrorText>}
+      {invalid && <ErrorText>Há passos com um agente que não existe mais: escolha outro agente ou remova o passo.</ErrorText>}
       {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
 
       <h3 style={{ margin: 0 }}>Fases da entrega</h3>
       <Grid>
         {DELIVERY_PHASES.map((phase) => (
-          <PipelineBox key={phase} title={PHASE_LABELS[phase]} entries={draft[`phase:${phase}`]} onChange={update(`phase:${phase}`)} />
+          <PipelineBox
+            key={phase}
+            title={PHASE_LABELS[phase]}
+            entries={draft[`phase:${phase}`]}
+            agents={catalog}
+            onChange={update(`phase:${phase}`)}
+            onOpenAgents={onOpenAgents}
+          />
         ))}
       </Grid>
 
@@ -177,7 +220,9 @@ export function PipelineSettings({ projectId }: { projectId: string }) {
             key={column}
             title={COLUMN_LABELS[column]}
             entries={draft[`column:${column}`]}
+            agents={catalog}
             onChange={update(`column:${column}`)}
+            onOpenAgents={onOpenAgents}
             extra={
               <Toggle>
                 <input

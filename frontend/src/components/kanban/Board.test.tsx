@@ -12,7 +12,10 @@ describe('Board', () => {
       makeCard({ id: 'c', title: 'Broken', column: 'doing', status: 'failed', last_error: 'tests failed', position: 1 }),
     ]);
     const pipeline = emptyPipeline();
-    pipeline.columns.doing = { agents: [{ name: 'Dev', prompt: '', skills: [] }], auto_advance: true };
+    pipeline.columns.doing = {
+      steps: [{ agent_id: 'a1', chain_previous: false, agent: { name: 'Dev', model: null, skills: [], can_write: true } }],
+      auto_advance: true,
+    };
     vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
 
     renderWithProviders(<Board projectId="p1" onOpenCard={() => {}} />);

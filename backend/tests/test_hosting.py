@@ -55,7 +55,9 @@ def test_browser_websocket_requires_login(secured: TestClient) -> None:
 def test_runner_websocket_uses_token_not_login(secured: TestClient) -> None:
     project = make_project(TestClient(secured.app, headers=AUTH_HEADER))
     with secured.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r"})
+        ws.send_json(
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 2}
+        )
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
 
 

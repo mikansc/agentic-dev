@@ -1,0 +1,51 @@
+import uuid
+
+from fastapi import APIRouter, Response, status
+
+from app.api.deps import SessionDep
+from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate
+from app.schemas.ws_messages import AgentsChanged
+from app.services import agents as service
+from app.services import projects as project_service
+from app.services.connection_manager import manager
+
+router = APIRouter(prefix="/projects/{project_id}/agents", tags=["agents"])
+
+
+async def _notify(project_id: uuid.UUID) -> None:
+    await manager.broadcast(project_id, AgentsChanged(project_id=project_id))
+
+
+@router.get("", response_model=list[AgentRead])
+async def list_agents(project_id: uuid.UUID, session: SessionDep) -> list[AgentRead]:
+    await project_service.get_project(session, project_id)
+    return await service.list_agents(session, project_id)
+
+
+@router.post("", response_model=AgentDetail, status_code=status.HTTP_201_CREATED)
+async def create_agent(project_id: uuid.UUID, data: AgentCreate, session: SessionDep) -> AgentDetail:
+    await project_service.get_project(session, project_id)
+    agent = await service.create_agent(session, project_id, data)
+    await _notify(project_id)
+    return await service.to_detail(session, agent)
+
+
+@router.get("/{agent_id}", response_model=AgentDetail)
+async def get_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: SessionDep) -> AgentDetail:
+    return await service.to_detail(session, await service.get_agent(session, project_id, agent_id))
+
+
+@router.patch("/{agent_id}", response_model=AgentDetail)
+async def update_agent(
+    project_id: uuid.UUID, agent_id: uuid.UUID, data: AgentUpdate, session: SessionDep
+) -> AgentDetail:
+    agent = await service.update_agent(session, await service.get_agent(session, project_id, agent_id), data)
+    await _notify(project_id)
+    return await service.to_detail(session, agent)
+
+
+@router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: SessionDep) -> Response:
+    await service.delete_agent(session, await service.get_agent(session, project_id, agent_id))
+    await _notify(project_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

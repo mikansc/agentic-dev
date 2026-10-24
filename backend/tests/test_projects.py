@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
 
-from tests.conftest import AGENT, make_project
+from typing import Any
+
+from tests.conftest import AGENT, make_agent, make_project
 
 
 def test_create_project_returns_runner_token(client: TestClient) -> None:
@@ -57,31 +59,81 @@ def test_default_pipeline_covers_all_phases_and_columns(client: TestClient) -> N
         "execution",
     ]
     assert list(pipeline["columns"]) == ["backlog", "todo", "doing", "review", "staging", "production"]
-    assert all(c == {"agents": [], "auto_advance": False} for c in pipeline["columns"].values())
+    assert all(c == {"steps": [], "auto_advance": False} for c in pipeline["columns"].values())
+
+
+def _names(steps: list[dict[str, Any]]) -> list[str]:
+    return [step["agent"]["name"] for step in steps]
 
 
 def test_pipeline_order_and_auto_advance_are_persisted(client: TestClient) -> None:
     project = make_project(client)
-    second = {**AGENT, "name": "Test Writer"}
-    body = {
-        "phases": {"discovery": [{"name": "Analyst", "prompt": "Gather requirements"}]},
-        "columns": {"doing": {"agents": [second, AGENT], "auto_advance": True}},
+    url = f"/api/v1/projects/{project['id']}/pipeline"
+    dev = make_agent(client, project["id"], can_write=True)
+    tester = make_agent(client, project["id"], name="Test Writer")
+    analyst = make_agent(client, project["id"], name="Analyst", prompt="Gather requirements", skills=[])
+    body: dict[str, Any] = {
+        "phases": {"discovery": [{"agent_id": analyst["id"]}]},
+        "columns": {"doing": {"steps": [{"agent_id": tester["id"]}, {"agent_id": dev["id"]}], "auto_advance": True}},
     }
-    response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)
+    response = client.put(url, json=body)
     assert response.status_code == 200, response.text
 
-    pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
-    assert [a["name"] for a in pipeline["columns"]["doing"]["agents"]] == ["Test Writer", "Backend Senior Developer"]
+    pipeline = client.get(url).json()
+    assert _names(pipeline["columns"]["doing"]["steps"]) == ["Test Writer", "Backend Senior Developer"]
+    assert pipeline["columns"]["doing"]["steps"][1]["agent"] == {
+        "name": "Backend Senior Developer",
+        "model": "claude-sonnet",
+        "skills": ["git"],
+        "can_write": True,
+    }
     assert pipeline["columns"]["doing"]["auto_advance"] is True
-    assert pipeline["phases"]["discovery"][0]["name"] == "Analyst"
+    assert _names(pipeline["phases"]["discovery"]) == ["Analyst"]
     # Partial update leaves other entries untouched.
-    assert pipeline["columns"]["review"]["agents"] == []
+    assert pipeline["columns"]["review"]["steps"] == []
 
-    # Reorder.
-    body["columns"]["doing"]["agents"] = [AGENT, second]
-    client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)
-    pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
-    assert [a["name"] for a in pipeline["columns"]["doing"]["agents"]] == ["Backend Senior Developer", "Test Writer"]
+    # Reorder, sending back what was read (the embedded agent is ignored).
+    body = {"columns": {"doing": {"steps": pipeline["columns"]["doing"]["steps"][::-1], "auto_advance": True}}}
+    assert client.put(url, json=body).status_code == 200
+    pipeline = client.get(url).json()
+    assert _names(pipeline["columns"]["doing"]["steps"]) == ["Backend Senior Developer", "Test Writer"]
+    assert _names(pipeline["phases"]["discovery"]) == ["Analyst"]
+
+
+def test_same_agent_can_repeat_in_a_pipeline(client: TestClient) -> None:
+    project = make_project(client)
+    reviewer = make_agent(client, project["id"], name="Reviewer")
+    url = f"/api/v1/projects/{project['id']}/pipeline"
+    steps = [{"agent_id": reviewer["id"]}, {"agent_id": reviewer["id"], "chain_previous": True}]
+    pipeline = client.put(url, json={"phases": {"technical_studies": steps}}).json()
+    assert _names(pipeline["phases"]["technical_studies"]) == ["Reviewer", "Reviewer"]
+    assert [s["chain_previous"] for s in pipeline["phases"]["technical_studies"]] == [False, True]
+
+
+def test_pipeline_rejects_agents_of_other_projects(client: TestClient) -> None:
+    project = make_project(client)
+    other = make_project(client, name="Other")
+    foreign = make_agent(client, other["id"])
+    own = make_agent(client, project["id"])
+    body = {"columns": {"doing": {"steps": [{"agent_id": own["id"]}, {"agent_id": foreign["id"]}]}}}
+    response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)
+    assert response.status_code == 422
+    assert response.json()["errors"] == [
+        {"loc": ["columns", "doing", "steps", 1, "agent_id"], "msg": "Agent not found in project"}
+    ]
+    unknown = {"phases": {"discovery": [{"agent_id": "00000000-0000-0000-0000-000000000000"}]}}
+    assert client.put(f"/api/v1/projects/{project['id']}/pipeline", json=unknown).status_code == 422
+    # Nothing was saved.
+    assert client.get(f"/api/v1/projects/{project['id']}/pipeline").json()["columns"]["doing"]["steps"] == []
+
+
+def test_first_step_cannot_chain(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"])
+    url = f"/api/v1/projects/{project['id']}/pipeline"
+    assert client.put(url, json={"phases": {"discovery": [{"agent_id": agent["id"], "chain_previous": True}]}}).status_code == 422
+    bad_column = {"columns": {"doing": {"steps": [{"agent_id": agent["id"], "chain_previous": True}]}}}
+    assert client.put(url, json=bad_column).status_code == 422
 
 
 def test_toggle_auto_advance_endpoint(client: TestClient) -> None:
@@ -93,7 +145,7 @@ def test_toggle_auto_advance_endpoint(client: TestClient) -> None:
     assert bad.status_code == 422
 
 
-def test_pipeline_rejects_unknown_agent_fields(client: TestClient) -> None:
+def test_pipeline_rejects_unknown_step_fields(client: TestClient) -> None:
     project = make_project(client)
-    body = {"columns": {"doing": {"agents": [{"name": "x", "bogus": 1}]}}}
+    body = {"columns": {"doing": {"steps": [{"agent_id": "00000000-0000-0000-0000-000000000000", "bogus": 1}]}}}
     assert client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body).status_code == 422

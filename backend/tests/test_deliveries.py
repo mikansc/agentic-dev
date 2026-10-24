@@ -2,7 +2,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_project
+from tests.conftest import make_project, put_inline_pipeline
 
 
 def _create(client: TestClient) -> tuple[str, dict[str, Any]]:
@@ -108,9 +108,7 @@ def test_run_stage_without_agents_or_runner(client: TestClient) -> None:
     base = f"/api/v1/projects/{project_id}/deliveries/{delivery['id']}"
     response = client.post(f"{base}/stages/discovery/run")
     assert response.status_code == 409
-    client.put(
-        f"/api/v1/projects/{project_id}/pipeline", json={"phases": {"discovery": [{"name": "Analyst"}]}}
-    )
+    put_inline_pipeline(client, project_id, phases={"discovery": [{"name": "Analyst"}]})
     response = client.post(f"{base}/stages/discovery/run")
     assert response.status_code == 409
     assert response.json()["code"] == "runner_offline"

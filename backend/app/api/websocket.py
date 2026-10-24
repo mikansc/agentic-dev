@@ -18,6 +18,9 @@ from app.core.database import db
 from app.models import Runner
 from app.models.mixins import utcnow
 from app.schemas.ws_messages import (
+    RUNNER_PROTOCOL_VERSION,
+    AgentRunFinished,
+    AgentRunStarted,
     ErrorMsg,
     Heartbeat,
     JobFinished,
@@ -37,6 +40,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 REGISTER_TIMEOUT_SECONDS = 10.0
+# Close code for runners whose protocol is too old (mirrors HTTP 426 Upgrade Required).
+WS_RUNNER_OUTDATED = 4426
 
 
 async def _authenticate(websocket: WebSocket) -> RunnerConnection | None:
@@ -48,6 +53,11 @@ async def _authenticate(websocket: WebSocket) -> RunnerConnection | None:
     if not isinstance(msg, RunnerRegister):
         await websocket.send_json(ErrorMsg(detail="First message must be RUNNER_REGISTER").model_dump(mode="json"))
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+    if msg.protocol_version < RUNNER_PROTOCOL_VERSION:
+        detail = f"Runner outdated: upgrade agentic-runner (protocol {RUNNER_PROTOCOL_VERSION} required)"
+        await websocket.send_json(ErrorMsg(detail=detail).model_dump(mode="json"))
+        await websocket.close(code=WS_RUNNER_OUTDATED)
         return None
 
     async with db.session() as session:
@@ -118,6 +128,10 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     await orchestrator.handle_job_finished(conn, msg)
                 case StageFinished():
                     await orchestrator.handle_stage_finished(conn, msg)
+                case AgentRunStarted():
+                    await orchestrator.handle_agent_run_started(conn, msg)
+                case AgentRunFinished():
+                    await orchestrator.handle_agent_run_finished(conn, msg)
                 case JobStarted():
                     pass
                 case RunnerRegister():

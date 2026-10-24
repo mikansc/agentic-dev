@@ -10,11 +10,19 @@ from starlette.websockets import WebSocketDisconnect
 from app.core.config import get_settings
 from app.main import create_app
 from app.services.connection_manager import manager
-from tests.conftest import AGENT, make_project
+from tests.conftest import AGENT, make_project, put_inline_pipeline
 
 
 def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
-    ws.send_json({"type": "RUNNER_REGISTER", "token": token, "runner_name": name, "system_info": {"os": "darwin"}})
+    ws.send_json(
+        {
+            "type": "RUNNER_REGISTER",
+            "token": token,
+            "runner_name": name,
+            "system_info": {"os": "darwin"},
+            "protocol_version": 2,
+        }
+    )
     reply = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
     return reply
@@ -51,7 +59,7 @@ def wait_for(check: Callable[[], bool], timeout: float = 5.0) -> None:
 def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Project with the given column pipelines and one card in Backlog."""
     project = make_project(client)
-    client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"columns": columns})
+    put_inline_pipeline(client, project["id"], columns=columns)
     delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
     card = client.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": "Setup auth"}).json()
     return project, card
@@ -60,10 +68,25 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x"})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 2})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
+
+
+def test_outdated_runner_protocol_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as ws:
+        # Protocol 1 runners do not send `protocol_version` and would ignore the `steps` of a dispatch.
+        ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old"})
+        assert ws.receive_json() == {
+            "type": "ERROR",
+            "detail": "Runner outdated: upgrade agentic-runner (protocol 2 required)",
+        }
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == 4426
+    assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is False
 
 
 def test_first_message_must_be_register(client: TestClient) -> None:
@@ -76,7 +99,9 @@ def test_revoked_token_is_rejected(client: TestClient) -> None:
     project = make_project(client)
     client.post(f"/api/v1/projects/{project['id']}/runner-token")
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x"})
+        ws.send_json(
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 2}
+        )
         assert ws.receive_json()["detail"] == "Invalid runner token"
 
 
@@ -120,7 +145,7 @@ def test_move_to_doing_dispatches_job_streams_logs_and_auto_advances(client: Tes
         assert dispatch["task_id"] == card["id"]
         assert dispatch["column"] == "doing"
         assert dispatch["base_branch"] == "main"
-        assert [a["name"] for a in dispatch["agents"]] == ["Backend Senior Developer"]
+        assert [s["name"] for s in dispatch["steps"]] == ["Backend Senior Developer"]
         job_id = dispatch["job_id"]
 
         runner.send_json(
@@ -269,10 +294,7 @@ def test_production_with_deploy_agent_archives_on_success(client: TestClient) ->
 
 def test_stage_pipeline_runs_on_runner_and_saves_draft(client: TestClient) -> None:
     project = make_project(client)
-    client.put(
-        f"/api/v1/projects/{project['id']}/pipeline",
-        json={"phases": {"discovery": [{"name": "Analyst", "prompt": "List requirements"}]}},
-    )
+    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst", "prompt": "List requirements"}]})
     delivery = client.post(
         f"/api/v1/projects/{project['id']}/deliveries", json={"title": "Auth", "objective": "Login"}
     ).json()
@@ -302,7 +324,7 @@ def test_stage_pipeline_runs_on_runner_and_saves_draft(client: TestClient) -> No
 
 def test_runner_disconnect_fails_running_stage(client: TestClient) -> None:
     project = make_project(client)
-    client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"phases": {"discovery": [{"name": "Analyst"}]}})
+    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
     delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
     base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
     with client.websocket_connect("/ws/runners") as runner:
@@ -319,7 +341,7 @@ def test_runner_disconnect_fails_running_stage(client: TestClient) -> None:
 
 def test_restart_releases_jobs_left_running(client: TestClient) -> None:
     project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
-    client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"phases": {"discovery": [{"name": "Analyst"}]}})
+    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
     delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D2"}).json()
     base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
     with client.websocket_connect("/ws/runners") as runner:
@@ -336,3 +358,151 @@ def test_restart_releases_jobs_left_running(client: TestClient) -> None:
         stage = restarted.get(base).json()["stages"][0]
         assert stage["status"] == "failed"
         assert restarted.post(f"/api/v1/cards/{card['id']}/retry").json()["status"] == "queued"
+
+
+def run_event(step: int, status: str | None = None) -> Callable[[dict[str, Any]], bool]:
+    def check(msg: dict[str, Any]) -> bool:
+        return (
+            msg["type"] == "AGENT_RUN_UPDATED"
+            and msg["run"]["step_index"] == step
+            and (status is None or msg["run"]["status"] == status)
+        )
+
+    return check
+
+
+def test_agent_runs_are_recorded_and_broadcast(client: TestClient) -> None:
+    project, card = setup_board(
+        client,
+        {"doing": {"agents": [AGENT, {"name": "Reviewer", "prompt": "Review", "chain_previous": True}]}},
+    )
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        client.websocket_connect("/ws/runners") as runner,
+    ):
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        assert [(s["step_index"], s["name"], s["chain_previous"]) for s in dispatch["steps"]] == [
+            (0, "Backend Senior Developer", False),
+            (1, "Reviewer", True),
+        ]
+        assert dispatch["steps"][0]["version"] == 1 and dispatch["steps"][1]["prompt"] == "Review"
+        job_id = dispatch["job_id"]
+        # Both steps appear as pending as soon as the job is dispatched.
+        assert receive_until(browser, run_event(0, "pending"))["run"]["agent_snapshot"]["name"] == AGENT["name"]
+        receive_until(browser, run_event(1, "pending"))
+
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": 0})
+        receive_until(browser, run_event(0, "running"))
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": job_id,
+                "step_index": 0,
+                "status": "success",
+                "output": "Implemented",
+                "skills_called": ["git"],
+            }
+        )
+        receive_until(browser, run_event(0, "success"))
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": 1})
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": job_id,
+                "step_index": 1,
+                "status": "success",
+                "output": "LGTM",
+                "chained_input": "Implemented",
+                "warnings": [{"code": "write_attempt", "detail": "Reverted: notes.md"}],
+            }
+        )
+        done = receive_until(browser, run_event(1, "success"))["run"]
+        assert done["warnings"] == [{"code": "write_attempt", "detail": "Reverted: notes.md"}]
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "success"})
+        receive_until(browser, card_event("ready_for_review"))
+
+    runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert [(r["step_index"], r["status"], r["output"]) for r in runs] == [(0, "success", "Implemented"), (1, "success", "LGTM")]
+    assert runs[0]["skills_called"] == ["git"] and runs[1]["chained_input"] == "Implemented"
+    assert runs[0]["started_at"] and runs[0]["finished_at"]
+
+
+def test_failed_step_skips_the_remaining_ones(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT, {"name": "Reviewer"}]}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": 0})
+        runner.send_json(
+            {"type": "AGENT_RUN_FINISHED", "job_id": job_id, "step_index": 0, "status": "failed", "error": "exit 1"}
+        )
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "failed", "error": "exit 1"}
+        )
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert [(r["status"], r["error"]) for r in runs] == [("failed", "exit 1"), ("skipped", None)]
+
+
+def test_runner_disconnect_fails_the_running_step(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT, {"name": "Reviewer"}]}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": 0})
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+
+    def statuses() -> list[tuple[str, str | None]]:
+        return [(r["status"], r["error"]) for r in client.get(f"/api/v1/cards/{card['id']}/runs").json()]
+
+    wait_for(lambda: statuses() == [("failed", "runner_disconnected"), ("skipped", None)])
+
+
+def test_cancelling_a_card_cancels_its_runs(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": 0})
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+        assert client.post(f"/api/v1/cards/{card['id']}/cancel").status_code == 200
+    runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert [(r["status"], r["error"]) for r in runs] == [("cancelled", "Job cancelled")]
+
+
+def test_stage_runs_endpoint_lists_phase_runs(client: TestClient) -> None:
+    project = make_project(client)
+    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst", "prompt": "List"}]})
+    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
+    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"{base}/stages/discovery/run")
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json(
+            {"type": "AGENT_RUN_FINISHED", "job_id": job_id, "step_index": 0, "status": "success", "output": "reqs"}
+        )
+        runner.send_json(
+            {
+                "type": "STAGE_FINISHED",
+                "job_id": job_id,
+                "delivery_id": delivery["id"],
+                "phase": "discovery",
+                "status": "success",
+                "output": "reqs",
+            }
+        )
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    runs = client.get(f"{base}/stages/discovery/runs").json()
+    assert [(r["scope"], r["target"], r["status"], r["output"]) for r in runs] == [("phase", "discovery", "success", "reqs")]
+    assert runs[0]["delivery_id"] == delivery["id"] and runs[0]["card_id"] is None
+    assert client.get(f"{base}/stages/technical_studies/runs").json() == []
