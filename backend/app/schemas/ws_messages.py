@@ -5,12 +5,16 @@ Cloud -> Runner and Cloud -> browser messages are built from the remaining model
 """
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from app.models.enums import CardStatus, DeliveryPhase, KanbanColumn, LogStream
-from app.schemas.agents import AgentSpec
+from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+
+# Runners speaking an older protocol are refused at registration (they would ignore `steps`).
+RUNNER_PROTOCOL_VERSION = 2
 
 
 class _Msg(BaseModel):
@@ -25,6 +29,7 @@ class RunnerRegister(_Msg):
     token: str
     runner_name: str = Field(min_length=1, max_length=200)
     system_info: dict[str, Any] = Field(default_factory=dict)
+    protocol_version: int = 1
 
 
 class Heartbeat(_Msg):
@@ -67,8 +72,35 @@ class StageFinished(_Msg):
     error: str | None = None
 
 
+class AgentRunStarted(_Msg):
+    type: Literal["AGENT_RUN_STARTED"]
+    job_id: uuid.UUID
+    step_index: int
+    started_at: datetime | None = None
+
+
+class AgentRunFinished(_Msg):
+    type: Literal["AGENT_RUN_FINISHED"]
+    job_id: uuid.UUID
+    step_index: int
+    status: Literal["success", "failed", "cancelled"]
+    output: str = ""
+    skills_called: list[str] = Field(default_factory=list)
+    warnings: list[RunWarning] = Field(default_factory=list)
+    chained_input: str | None = None
+    error: str | None = None
+    finished_at: datetime | None = None
+
+
 RunnerMessage = Annotated[
-    RunnerRegister | Heartbeat | JobStarted | LogStreamMsg | JobFinished | StageFinished,
+    RunnerRegister
+    | Heartbeat
+    | JobStarted
+    | LogStreamMsg
+    | JobFinished
+    | StageFinished
+    | AgentRunStarted
+    | AgentRunFinished,
     Field(discriminator="type"),
 ]
 runner_message_adapter: TypeAdapter[RunnerMessage] = TypeAdapter(RunnerMessage)
@@ -94,7 +126,7 @@ class JobDispatch(_Msg):
     base_branch: str
     title: str
     description: str
-    agents: list[AgentSpec]
+    steps: list[StepSpec]
     # Column-specific built-in actions the runner performs before the agents (e.g. ensure a PR exists).
     actions: list[str] = Field(default_factory=list)
 
@@ -114,7 +146,7 @@ class StageDispatch(_Msg):
     objective: str
     # Approved artifacts of earlier phases, keyed by phase, so agents build on prior work.
     context: dict[str, str]
-    agents: list[AgentSpec]
+    steps: list[StepSpec]
 
 
 class ErrorMsg(_Msg):
@@ -163,3 +195,13 @@ class JobStatusEvent(_Msg):
     type: Literal["JOB_STATUS"] = "JOB_STATUS"
     task_id: uuid.UUID
     status: CardStatus
+
+
+class AgentRunUpdated(_Msg):
+    type: Literal["AGENT_RUN_UPDATED"] = "AGENT_RUN_UPDATED"
+    run: AgentRunRead
+
+
+class AgentsChanged(_Msg):
+    type: Literal["AGENTS_CHANGED"] = "AGENTS_CHANGED"
+    project_id: uuid.UUID

@@ -9,8 +9,9 @@ from app.core.database import Base
 from app.models.mixins import Timestamps, UUIDPrimaryKey
 
 if TYPE_CHECKING:
+    from app.models.agent import Agent, PipelineStep
     from app.models.delivery import Delivery
-    from app.models.stage_config import ColumnConfig, StageConfig
+    from app.models.stage_config import ColumnConfig
 
 
 class Project(UUIDPrimaryKey, Timestamps, Base):
@@ -24,9 +25,8 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     runner_tokens: Mapped[list["RunnerToken"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
-    stage_configs: Mapped[list["StageConfig"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan"
-    )
+    agents: Mapped[list["Agent"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    pipeline_steps: Mapped[list["PipelineStep"]] = relationship(cascade="all, delete-orphan")
     column_configs: Mapped[list["ColumnConfig"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )

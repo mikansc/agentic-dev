@@ -19,10 +19,16 @@ from agentic_runner.executor import Executor
 logger = logging.getLogger(__name__)
 
 AUTH_FAILURE_CLOSE_CODE = 1008
+# Version of the runner <-> cloud protocol this runner speaks (v2: catalog steps, AGENT_RUN_* events).
+PROTOCOL_VERSION = 2
 
 
 class AuthenticationError(RuntimeError):
     pass
+
+
+class RunnerOutdatedError(AuthenticationError):
+    """The cloud requires a newer protocol: the runner must be upgraded, retrying will not help."""
 
 
 def runner_endpoint(server_url: str) -> str:
@@ -120,6 +126,7 @@ class RunnerClient:
                         "token": self.token,
                         "runner_name": self.runner_name,
                         "system_info": await system_info(self.executor),
+                        "protocol_version": PROTOCOL_VERSION,
                     }
                 )
             )
@@ -130,7 +137,10 @@ class RunnerClient:
                     raise AuthenticationError(exc.rcvd.reason or "Runner token rejected") from exc
                 raise
             if reply.get("type") != "RUNNER_REGISTERED":
-                raise AuthenticationError(reply.get("detail", "Registration rejected"))
+                detail = str(reply.get("detail", "Registration rejected"))
+                if detail.startswith("Runner outdated"):
+                    raise RunnerOutdatedError(detail)
+                raise AuthenticationError(detail)
 
             self._ws = ws
             self.registered.set()

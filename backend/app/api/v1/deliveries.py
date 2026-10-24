@@ -4,8 +4,10 @@ from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
-from app.models import Delivery, DeliveryPhase
+from app.models import AgentRun, Delivery, DeliveryPhase, PipelineScope
+from app.schemas.agents import AgentRunRead
 from app.schemas.delivery import DeliveryCreate, DeliveryRead, DeliverySummary, StageRead, StageUpdate
+from app.services import agents as agent_service
 from app.services import deliveries as service
 from app.services import projects as project_service
 from app.services.errors import NotFoundError
@@ -56,6 +58,21 @@ async def approve_stage(
     project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, session: SessionDep
 ) -> object:
     return await service.approve_stage(session, await _get(session, project_id, delivery_id), phase)
+
+
+@router.get(
+    "/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}/runs", response_model=list[AgentRunRead]
+)
+async def stage_runs(
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, session: SessionDep
+) -> list[AgentRun]:
+    delivery = await _get(session, project_id, delivery_id)
+    return await agent_service.list_runs(
+        session,
+        AgentRun.delivery_id == delivery.id,
+        AgentRun.scope == PipelineScope.PHASE,
+        AgentRun.target == phase.value,
+    )
 
 
 @router.post(

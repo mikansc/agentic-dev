@@ -4,8 +4,10 @@ from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
-from app.models import AgentRunLog, KanbanColumn, TaskCard
+from app.models import AgentRun, AgentRunLog, KanbanColumn, TaskCard
+from app.schemas.agents import AgentRunRead
 from app.schemas.task_card import AgentRunLogRead, CardMove, TaskCardCreate, TaskCardRead
+from app.services import agents as agent_service
 from app.services import deliveries as delivery_service
 from app.services import projects as project_service
 from app.services.errors import ConflictError
@@ -67,6 +69,13 @@ async def read_card_logs(
         query = query.where(AgentRunLog.job_id == job_id)
     rows = await session.scalars(query.order_by(AgentRunLog.created_at.desc(), AgentRunLog.seq.desc()).limit(limit))
     return list(reversed(rows.all()))
+
+
+@router.get("/cards/{card_id}/runs", response_model=list[AgentRunRead])
+async def read_card_runs(card_id: uuid.UUID, session: SessionDep) -> list[AgentRun]:
+    """Response, skills and warnings of every agent step run for this card."""
+    await get_card(session, card_id)
+    return await agent_service.list_runs(session, AgentRun.card_id == card_id)
 
 
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)

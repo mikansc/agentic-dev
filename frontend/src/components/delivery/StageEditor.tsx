@@ -6,6 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row, TextArea } from '../../styles/ui';
 import { PHASE_LABELS, type Delivery, type Stage } from '../../types/api';
+import { StageRuns } from '../runs/AgentRunList';
 import { Terminal } from '../terminal/Terminal';
 
 const HINTS: Record<string, string> = {
@@ -90,6 +91,12 @@ export function StageEditor({ delivery, stage, editable }: Props) {
         <Muted>{tasks.length} tarefa(s) detectada(s) — serão criadas no Backlog ao concluir o refinamento.</Muted>
       )}
       {(running || liveLogs.length > 0) && <Terminal lines={liveLogs} emptyText="Aguardando saída dos agentes…" />}
+      <details>
+        <summary>
+          <Muted>Respostas dos agentes desta fase</Muted>
+        </summary>
+        <StageRuns projectId={p} deliveryId={delivery.id} phase={stage.phase} />
+      </details>
       {error && <ErrorText role="alert">{error}</ErrorText>}
       {editable && (
         <Row $justify="flex-end">

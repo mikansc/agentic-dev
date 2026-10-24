@@ -11,7 +11,8 @@ WebSocket reverso.
 | `runner/`   | CLI Python (Typer + websockets + rich)                       |
 | `frontend/` | React 19 + TypeScript + Styled Components + `@dnd-kit`       |
 
-Especificação: [`specs/001-core-platform/`](specs/001-core-platform/).
+Especificações: [`specs/001-core-platform/`](specs/001-core-platform/) e
+[`specs/002-agent-catalog/`](specs/002-agent-catalog/) (catálogo de agentes e execuções sem escrita).
 
 ## Rodando localmente
 
@@ -32,9 +33,26 @@ cd runner && uv sync
 uv run agentic-runner start --token <TOKEN> --server-url ws://localhost:8000 --repo /caminho/do/clone
 ```
 
-Por padrão cada agente é executado com `claude --print <prompt>`; troque com `--agent-command`
-(placeholders `{prompt}`, `{model}`, `{name}`, já com escape de shell) ou defina `command` no agente para
-rodar um comando fixo (ex.: `make test`). A coluna **Review** garante um Pull Request via `gh` antes dos agentes.
+## Agentes e pipelines
+
+Os agentes são cadastrados uma vez por projeto na aba **Agentes** (nome, descrição, modelo, prompt, skills) e
+selecionados nos pipelines de cada fase e coluna (aba **Pipelines**). Em cada passo dá para ligar
+"usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
+
+Cada execução devolve ao app a **resposta final** do agente, as skills chamadas e eventuais avisos (detalhe do
+card → **Respostas**, ou "Respostas dos agentes desta fase" na entrega).
+
+**Escrita no repositório:** por padrão um agente **não pode gravar** no repositório. O runner bloqueia as
+ferramentas de edição do agente e, ao final, desfaz qualquer arquivo criado, alterado ou apagado (inclusive
+commits e trocas de branch), preservando alterações que você já tinha antes. Ligue **Pode gravar no
+repositório** só para agentes que implementam código (ex.: coluna Doing). Caminhos ignorados pelo
+`.gitignore` ficam fora dessa proteção, e agentes sem escrita exigem que `--repo` seja um repositório git.
+
+Por padrão cada agente é executado com
+`claude -p --output-format stream-json --verbose {tool_flags} <prompt>`; troque com `--agent-command`
+(placeholders `{prompt}`, `{model}`, `{name}` e `{tool_flags}`, já com escape de shell) ou defina um comando
+fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta. A coluna
+**Review** garante um Pull Request via `gh` antes dos agentes.
 
 ## Deploy
 
@@ -43,9 +61,12 @@ Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 
 ## Protocolo do Runner
 
-O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token; nenhuma porta é aberta localmente.
-Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH` (nuvem → runner); `HEARTBEAT`, `LOG_STREAM`,
-`JOB_FINISHED`, `STAGE_FINISHED` (runner → nuvem). Sem mensagens por 30s o runner é considerado desconectado e
+O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 2`; nenhuma
+porta é aberta localmente. Runners de versões anteriores são recusados ("Runner outdated") — atualize o runner
+junto com o backend. Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH` com os `steps` do pipeline
+(nuvem → runner); `HEARTBEAT`, `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`,
+`STAGE_FINISHED` (runner → nuvem). Detalhes em
+[`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
 os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
 
 ## Testes

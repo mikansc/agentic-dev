@@ -1,15 +1,25 @@
 import uuid
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.security import display_prefix, generate_runner_token, hash_token
-from app.models import ColumnConfig, DeliveryPhase, KanbanColumn, Project, RunnerToken, StageConfig
+from app.models import (
+    Agent,
+    ColumnConfig,
+    DeliveryPhase,
+    KanbanColumn,
+    PipelineScope,
+    PipelineStep,
+    Project,
+    RunnerToken,
+)
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
-from app.schemas.stage_config import ColumnPipeline, PipelineRead, PipelineUpdate
+from app.schemas.agents import AgentSummary, StepRead, StepWrite
+from app.schemas.stage_config import ColumnPipelineRead, PipelineRead, PipelineUpdate
 from app.services.connection_manager import manager
-from app.services.errors import NotFoundError
+from app.services.errors import NotFoundError, ValidationFailed
 
 
 async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
@@ -21,8 +31,7 @@ async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
 
 async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Project, str]:
     project = Project(**data.model_dump())
-    project.stage_configs = [StageConfig(phase=phase, agents=[]) for phase in DeliveryPhase]
-    project.column_configs = [ColumnConfig(column=col, agents=[], auto_advance=False) for col in KanbanColumn]
+    project.column_configs = [ColumnConfig(column=col, auto_advance=False) for col in KanbanColumn]
     session.add(project)
     await session.flush()
     token = await issue_runner_token(session, project)
@@ -69,34 +78,47 @@ async def to_read(session: AsyncSession, project: Project) -> ProjectRead:
     )
 
 
+def _step_read(step: PipelineStep) -> StepRead:
+    return StepRead(
+        agent_id=step.agent_id, chain_previous=step.chain_previous, agent=AgentSummary.model_validate(step.agent)
+    )
+
+
+async def get_steps(
+    session: AsyncSession, project_id: uuid.UUID, scope: PipelineScope, target: str
+) -> list[PipelineStep]:
+    """Ordered steps of one pipeline, with their agent loaded."""
+    return list(
+        (
+            await session.scalars(
+                select(PipelineStep)
+                .where(PipelineStep.project_id == project_id, PipelineStep.scope == scope, PipelineStep.target == target)
+                .order_by(PipelineStep.position)
+            )
+        ).all()
+    )
+
+
 async def get_pipeline(session: AsyncSession, project_id: uuid.UUID) -> PipelineRead:
-    stages = (await session.scalars(select(StageConfig).where(StageConfig.project_id == project_id))).all()
+    steps = (
+        await session.scalars(
+            select(PipelineStep).where(PipelineStep.project_id == project_id).order_by(PipelineStep.position)
+        )
+    ).all()
     columns = (await session.scalars(select(ColumnConfig).where(ColumnConfig.project_id == project_id))).all()
-    by_phase = {s.phase: s.agents for s in stages}
-    by_col = {c.column: c for c in columns}
-    return PipelineRead.model_validate(
-        {
-            "phases": {phase: by_phase.get(phase, []) for phase in DeliveryPhase},
-            "columns": {
-                col: ColumnPipeline.model_validate(
-                    {"agents": by_col[col].agents, "auto_advance": by_col[col].auto_advance}
-                    if col in by_col
-                    else {"agents": []}
-                )
-                for col in KanbanColumn
-            },
-        }
+    grouped: dict[tuple[PipelineScope, str], list[StepRead]] = {}
+    for step in steps:
+        grouped.setdefault((step.scope, step.target), []).append(_step_read(step))
+    auto = {c.column: c.auto_advance for c in columns}
+    return PipelineRead(
+        phases={phase: grouped.get((PipelineScope.PHASE, phase.value), []) for phase in DeliveryPhase},
+        columns={
+            col: ColumnPipelineRead(
+                steps=grouped.get((PipelineScope.COLUMN, col.value), []), auto_advance=auto.get(col, False)
+            )
+            for col in KanbanColumn
+        },
     )
-
-
-async def get_stage_config(session: AsyncSession, project_id: uuid.UUID, phase: DeliveryPhase) -> StageConfig:
-    cfg = await session.scalar(
-        select(StageConfig).where(StageConfig.project_id == project_id, StageConfig.phase == phase)
-    )
-    if cfg is None:
-        cfg = StageConfig(project_id=project_id, phase=phase, agents=[])
-        session.add(cfg)
-    return cfg
 
 
 async def get_column_config(session: AsyncSession, project_id: uuid.UUID, column: KanbanColumn) -> ColumnConfig:
@@ -104,20 +126,66 @@ async def get_column_config(session: AsyncSession, project_id: uuid.UUID, column
         select(ColumnConfig).where(ColumnConfig.project_id == project_id, ColumnConfig.column == column)
     )
     if cfg is None:
-        cfg = ColumnConfig(project_id=project_id, column=column, agents=[], auto_advance=False)
+        cfg = ColumnConfig(project_id=project_id, column=column, auto_advance=False)
         session.add(cfg)
     return cfg
 
 
-async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> PipelineRead:
-    for phase, agents in data.phases.items():
-        stage = await get_stage_config(session, project_id, phase)
-        stage.agents = [a.model_dump(mode="json") for a in agents]
+async def _validate_agents(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> None:
+    """Every referenced agent must exist in this project (FR-010); reports the offending step locations."""
+    known = set(
+        (await session.scalars(select(Agent.id).where(Agent.project_id == project_id))).all()
+    )
+    errors: list[dict[str, object]] = []
+    for phase, steps in data.phases.items():
+        errors += [
+            {"loc": ["phases", phase.value, i, "agent_id"], "msg": "Agent not found in project"}
+            for i, s in enumerate(steps)
+            if s.agent_id not in known
+        ]
     for column, pipeline in data.columns.items():
+        errors += [
+            {"loc": ["columns", column.value, "steps", i, "agent_id"], "msg": "Agent not found in project"}
+            for i, s in enumerate(pipeline.steps)
+            if s.agent_id not in known
+        ]
+    if errors:
+        raise ValidationFailed("Pipeline references unknown agents", errors=errors)
+
+
+async def _replace_steps(
+    session: AsyncSession, project_id: uuid.UUID, scope: PipelineScope, target: str, steps: list[StepWrite]
+) -> None:
+    await session.execute(
+        delete(PipelineStep).where(
+            PipelineStep.project_id == project_id, PipelineStep.scope == scope, PipelineStep.target == target
+        )
+    )
+    # Flush the delete first so the (project, scope, target, position) unique key is free again.
+    await session.flush()
+    session.add_all(
+        PipelineStep(
+            project_id=project_id,
+            scope=scope,
+            target=target,
+            position=i,
+            agent_id=s.agent_id,
+            chain_previous=s.chain_previous and i > 0,
+        )
+        for i, s in enumerate(steps)
+    )
+
+
+async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> PipelineRead:
+    await _validate_agents(session, project_id, data)
+    for phase, steps in data.phases.items():
+        await _replace_steps(session, project_id, PipelineScope.PHASE, phase.value, steps)
+    for column, pipeline in data.columns.items():
+        await _replace_steps(session, project_id, PipelineScope.COLUMN, column.value, pipeline.steps)
         col = await get_column_config(session, project_id, column)
-        col.agents = [a.model_dump(mode="json") for a in pipeline.agents]
         col.auto_advance = pipeline.auto_advance
     await session.commit()
+    session.expire_all()
     return await get_pipeline(session, project_id)
 
 

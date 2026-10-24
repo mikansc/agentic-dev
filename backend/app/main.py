@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import websocket
-from app.api.v1 import cards, deliveries, projects
+from app.api.v1 import agents, cards, deliveries, projects
 from app.core.basic_auth import BasicAuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
@@ -46,13 +46,15 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code})
+        return JSONResponse(
+            status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code, **exc.extra}
+        )
 
     @app.get("/health", tags=["meta"])
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for router in (projects.router, deliveries.router, cards.router):
+    for router in (projects.router, agents.router, deliveries.router, cards.router):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)
     if settings.static_dir:

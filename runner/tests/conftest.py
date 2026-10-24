@@ -33,7 +33,16 @@ class Recorder:
         return "".join(m["chunk"] for m in self.of("LOG_STREAM"))
 
 
-def card_job(agents: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+def steps(*specs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Dispatch steps from partial agent specs (read-only and unchained unless stated)."""
+    return [
+        {"agent_id": f"agent-{i}", "version": 1, "skills": [], "can_write": False, "chain_previous": False, **spec,
+         "step_index": i}
+        for i, spec in enumerate(specs)
+    ]
+
+
+def card_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
     return {
         "type": "JOB_DISPATCH",
         "task_id": "task-1",
@@ -44,7 +53,25 @@ def card_job(agents: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
         "base_branch": "main",
         "title": "Setup",
         "description": "Do it",
-        "agents": agents,
+        "steps": steps(*step_specs),
         "actions": [],
         **extra,
     }
+
+
+def stage_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    return {
+        "type": "STAGE_DISPATCH",
+        "job_id": "s-1",
+        "delivery_id": "d-1",
+        "phase": "discovery",
+        "title": "Auth",
+        "objective": "Login",
+        "context": {},
+        "steps": steps(*step_specs),
+        **extra,
+    }
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout

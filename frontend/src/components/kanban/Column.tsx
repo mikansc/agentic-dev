@@ -58,15 +58,15 @@ interface Props {
 
 export function Column({ column, cards, pipeline, onOpenCard }: Props) {
   const { setNodeRef, isOver } = useDroppable({ id: column });
-  const agents = pipeline?.agents ?? [];
+  const steps = pipeline?.steps ?? [];
   return (
     <Wrapper ref={setNodeRef} $over={isOver} data-testid={`column-${column}`}>
       <Header>
         {COLUMN_LABELS[column]}
         <Count>{cards.length}</Count>
         <Icons>
-          {agents.length > 0 && (
-            <span title={`Agentes: ${agents.map((a) => a.name).join(' → ')}`}>
+          {steps.length > 0 && (
+            <span title={`Agentes: ${steps.map((s) => s.agent?.name ?? '?').join(' → ')}`}>
               <Bot size={14} />
             </span>
           )}

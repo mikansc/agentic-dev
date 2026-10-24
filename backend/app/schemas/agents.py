@@ -1,14 +1,165 @@
-from pydantic import BaseModel, ConfigDict, Field
+import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.models.enums import AgentRunStatus, PipelineScope
 
 
-class AgentSpec(BaseModel):
-    """One agent step in a phase or column pipeline. List position defines execution order."""
+def _strip_required(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
+
+
+def _unique_skills(skills: list[str]) -> list[str]:
+    cleaned = [s.strip() for s in skills if s.strip()]
+    if len(set(cleaned)) != len(cleaned):
+        raise ValueError("skills must not repeat")
+    if any(len(s) > 200 for s in cleaned):
+        raise ValueError("skill names are limited to 200 characters")
+    return cleaned
+
+
+# ---------- catalog ----------
+
+
+class AgentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=200)
+    description: str = ""
+    model: str | None = Field(default=None, max_length=200)
+    prompt: str
+    skills: list[str] = Field(default_factory=list)
+    command: str | None = None
+    can_write: bool = False
+
+    strip_text = field_validator("name", "prompt")(_strip_required)
+    clean_skills = field_validator("skills")(_unique_skills)
+
+
+class AgentUpdate(BaseModel):
+    """Partial update: only the fields sent are changed."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=200)
-    model: str | None = None
-    prompt: str = ""
-    skills: list[str] = Field(default_factory=list)
-    # Optional explicit shell command for the runner instead of invoking an LLM agent CLI.
+    name: str | None = Field(default=None, max_length=200)
+    description: str | None = None
+    model: str | None = Field(default=None, max_length=200)
+    prompt: str | None = None
+    skills: list[str] | None = None
     command: str | None = None
+    can_write: bool | None = None
+
+    @field_validator("name", "prompt")
+    @classmethod
+    def _strip(cls, value: str | None) -> str | None:
+        return None if value is None else _strip_required(value)
+
+    @field_validator("skills")
+    @classmethod
+    def _skills(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else _unique_skills(value)
+
+
+class Usage(BaseModel):
+    scope: PipelineScope
+    target: str
+    position: int
+
+
+class AgentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    description: str
+    model: str | None
+    prompt: str
+    skills: list[str]
+    command: str | None
+    can_write: bool
+    version: int
+    usage_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentDetail(AgentRead):
+    usages: list[Usage] = Field(default_factory=list)
+
+
+# ---------- pipeline steps ----------
+
+
+class AgentSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    model: str | None
+    skills: list[str]
+    can_write: bool
+
+
+class StepWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: uuid.UUID
+    chain_previous: bool = False
+    # Accepted (and ignored) so clients can send back what they read.
+    agent: dict[str, Any] | None = None
+
+
+class StepRead(BaseModel):
+    agent_id: uuid.UUID
+    chain_previous: bool
+    agent: AgentSummary
+
+
+class StepSpec(BaseModel):
+    """A resolved pipeline step as dispatched to the runner: a snapshot of the agent at dispatch time."""
+
+    step_index: int
+    agent_id: uuid.UUID
+    version: int
+    name: str
+    model: str | None = None
+    prompt: str
+    skills: list[str] = Field(default_factory=list)
+    command: str | None = None
+    can_write: bool = False
+    chain_previous: bool = False
+
+
+# ---------- runs ----------
+
+
+class RunWarning(BaseModel):
+    code: Literal["write_attempt", "chain_input_truncated"] | str
+    detail: str = ""
+
+
+class AgentRunRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    job_id: uuid.UUID
+    card_id: uuid.UUID | None
+    delivery_id: uuid.UUID | None
+    scope: PipelineScope
+    target: str
+    step_index: int
+    agent_id: uuid.UUID | None
+    agent_snapshot: dict[str, Any]
+    chained_input: str | None
+    output: str
+    skills_called: list[str]
+    warnings: list[RunWarning]
+    status: AgentRunStatus
+    error: str | None
+    started_at: datetime | None
+    finished_at: datetime | None

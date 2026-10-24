@@ -15,21 +15,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
 from app.models import (
+    AgentRun,
     AgentRunLog,
+    AgentRunStatus,
     CardStatus,
-    ColumnConfig,
     Delivery,
     DeliveryPhase,
     DeliveryStageData,
     KanbanColumn,
+    PipelineScope,
+    PipelineStep,
     Project,
     StageStatus,
     TaskCard,
 )
 from app.models.mixins import utcnow
-from app.schemas.agents import AgentSpec
+from app.schemas.agents import AgentRunRead, StepSpec
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
+    AgentRunFinished,
+    AgentRunStarted,
+    AgentRunUpdated,
     CardEvent,
     CardLogEvent,
     DeliveryEvent,
@@ -55,6 +61,14 @@ COLUMN_ACTIONS: dict[KanbanColumn, list[str]] = {
 }
 
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
+
+
+def step_specs(steps: list[PipelineStep]) -> list[StepSpec]:
+    """Snapshots each step's agent as it is now: later edits only affect later dispatches."""
+    return [
+        StepSpec(step_index=i, agent_id=s.agent_id, chain_previous=s.chain_previous and i > 0, **s.agent.snapshot())
+        for i, s in enumerate(steps)
+    ]
 
 
 def branch_name_for(card: TaskCard) -> str:
@@ -125,16 +139,16 @@ class Orchestrator:
 
     async def trigger_column(self, session: AsyncSession, card: TaskCard) -> None:
         """Reacts to a card entering (or being retried in) its current column."""
-        cfg = await project_service.get_column_config(session, card.project_id, card.column)
-        if cfg.agents:
-            await self._dispatch_card_job(session, card, cfg)
+        steps = await project_service.get_steps(session, card.project_id, PipelineScope.COLUMN, card.column.value)
+        if steps:
+            await self._dispatch_card_job(session, card, steps)
         elif card.column == KanbanColumn.PRODUCTION:
             await self.archive_card(session, card)
         else:
             await session.commit()
             await self.broadcast_card(card)
 
-    async def _dispatch_card_job(self, session: AsyncSession, card: TaskCard, cfg: ColumnConfig) -> None:
+    async def _dispatch_card_job(self, session: AsyncSession, card: TaskCard, steps: list[PipelineStep]) -> None:
         runner = self.connections.pick_runner(card.project_id)
         if runner is None:
             card.status = CardStatus.QUEUED
@@ -148,7 +162,13 @@ class Orchestrator:
         card.status = CardStatus.RUNNING
         card.last_error = None
         card.branch_name = card.branch_name or branch_name_for(card)
+        specs = step_specs(steps)
+        runs = self._pending_runs(
+            card.project_id, job_id, PipelineScope.COLUMN, card.column.value, specs, card_id=card.id
+        )
+        session.add_all(runs)
         await session.commit()
+        await self._broadcast_runs(card.project_id, runs)
         message = JobDispatch(
             task_id=card.id,
             job_id=job_id,
@@ -158,7 +178,7 @@ class Orchestrator:
             base_branch=project.default_branch,
             title=card.title,
             description=card.description,
-            agents=[AgentSpec.model_validate(a) for a in cfg.agents],
+            steps=specs,
             actions=COLUMN_ACTIONS.get(card.column, []),
         )
         runner.active_jobs[job_id] = card.id
@@ -166,6 +186,7 @@ class Orchestrator:
             runner.active_jobs.pop(job_id, None)
             card.status = CardStatus.RUNNER_DISCONNECTED
             card.current_job_id = None
+            await self._close_runs(session, job_id, "Failed to reach runner")
             await session.commit()
         await self.broadcast_card(card)
 
@@ -176,6 +197,7 @@ class Orchestrator:
         if runner is not None:
             runner.active_jobs.pop(card.current_job_id, None)
             await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=card.current_job_id))
+        await self._close_runs_of_job(card.project_id, card.current_job_id, "Job cancelled", AgentRunStatus.CANCELLED)
 
     async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         if card.status != CardStatus.RUNNING:
@@ -223,6 +245,14 @@ class Orchestrator:
             for stage in running_stages.all():
                 stage.status = StageStatus.FAILED
                 stage.artifacts = {**stage.artifacts, "job_id": None, "error": "Server restarted during the job"}
+            await session.execute(
+                update(AgentRun)
+                .where(AgentRun.status == AgentRunStatus.RUNNING)
+                .values(status=AgentRunStatus.FAILED, error="runner_disconnected", finished_at=utcnow())
+            )
+            await session.execute(
+                update(AgentRun).where(AgentRun.status == AgentRunStatus.PENDING).values(status=AgentRunStatus.SKIPPED)
+            )
             await session.commit()
 
     async def on_runner_online(self, project_id: uuid.UUID) -> None:
@@ -245,6 +275,9 @@ class Orchestrator:
     async def on_runner_lost(self, conn: RunnerConnection) -> None:
         """Runner disconnected or missed heartbeats: its in-flight jobs can no longer complete."""
         async with db.session() as session:
+            for job_id in conn.active_jobs:
+                await self._close_runs(session, job_id, "runner_disconnected")
+            await session.commit()
             for job_id, task_id in list(conn.active_jobs.items()):
                 if task_id is not None:
                     card = await session.get(TaskCard, task_id)
@@ -262,6 +295,116 @@ class Orchestrator:
                         await self._finish_stage(session, stage, StageStatus.FAILED, None, "Runner disconnected")
             conn.active_jobs.clear()
         await self.broadcast_runner_status(conn.project_id)
+
+    # ---------- agent runs ----------
+
+    @staticmethod
+    def _pending_runs(
+        project_id: uuid.UUID,
+        job_id: uuid.UUID,
+        scope: PipelineScope,
+        target: str,
+        specs: list[StepSpec],
+        *,
+        card_id: uuid.UUID | None = None,
+        delivery_id: uuid.UUID | None = None,
+    ) -> list[AgentRun]:
+        """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs."""
+        return [
+            AgentRun(
+                id=uuid.uuid4(),
+                project_id=project_id,
+                job_id=job_id,
+                card_id=card_id,
+                delivery_id=delivery_id,
+                scope=scope,
+                target=target,
+                step_index=spec.step_index,
+                agent_id=spec.agent_id,
+                agent_snapshot=spec.model_dump(
+                    mode="json", include={"name", "model", "prompt", "skills", "command", "can_write", "version"}
+                ),
+                output="",
+                skills_called=[],
+                warnings=[],
+                status=AgentRunStatus.PENDING,
+            )
+            for spec in specs
+        ]
+
+    async def _broadcast_runs(self, project_id: uuid.UUID, runs: list[AgentRun]) -> None:
+        for run in runs:
+            await self.connections.broadcast(project_id, AgentRunUpdated(run=AgentRunRead.model_validate(run)))
+
+    async def _close_runs(
+        self,
+        session: AsyncSession,
+        job_id: uuid.UUID,
+        reason: str,
+        running_status: AgentRunStatus = AgentRunStatus.FAILED,
+    ) -> list[AgentRun]:
+        """Ends a job's unfinished runs: the running step ends with `running_status`, pending steps never ran."""
+        runs = (
+            await session.scalars(
+                select(AgentRun).where(
+                    AgentRun.job_id == job_id,
+                    AgentRun.status.in_((AgentRunStatus.PENDING, AgentRunStatus.RUNNING)),
+                )
+            )
+        ).all()
+        for run in runs:
+            if run.status == AgentRunStatus.RUNNING:
+                run.status = running_status
+                run.error = reason
+                run.finished_at = utcnow()
+            else:
+                run.status = AgentRunStatus.SKIPPED
+        return list(runs)
+
+    async def _close_runs_of_job(
+        self,
+        project_id: uuid.UUID,
+        job_id: uuid.UUID,
+        reason: str,
+        running_status: AgentRunStatus = AgentRunStatus.FAILED,
+    ) -> None:
+        async with db.session() as session:
+            runs = await self._close_runs(session, job_id, reason, running_status)
+            await session.commit()
+        await self._broadcast_runs(project_id, runs)
+
+    async def _get_run(self, session: AsyncSession, conn: RunnerConnection, job_id: uuid.UUID, step: int) -> AgentRun | None:
+        return await session.scalar(
+            select(AgentRun).where(
+                AgentRun.job_id == job_id, AgentRun.step_index == step, AgentRun.project_id == conn.project_id
+            )
+        )
+
+    async def handle_agent_run_started(self, conn: RunnerConnection, msg: AgentRunStarted) -> None:
+        async with db.session() as session:
+            run = await self._get_run(session, conn, msg.job_id, msg.step_index)
+            if run is None or run.status != AgentRunStatus.PENDING:
+                return
+            run.status = AgentRunStatus.RUNNING
+            run.started_at = msg.started_at or utcnow()
+            await session.commit()
+        await self._broadcast_runs(conn.project_id, [run])
+
+    async def handle_agent_run_finished(self, conn: RunnerConnection, msg: AgentRunFinished) -> None:
+        async with db.session() as session:
+            run = await self._get_run(session, conn, msg.job_id, msg.step_index)
+            if run is None or run.status not in (AgentRunStatus.PENDING, AgentRunStatus.RUNNING):
+                return
+            run.status = AgentRunStatus(msg.status)
+            run.output = msg.output
+            run.skills_called = msg.skills_called
+            run.warnings = [w.model_dump() for w in msg.warnings]
+            run.chained_input = msg.chained_input
+            run.error = msg.error
+            run.started_at = run.started_at or utcnow()
+            run.finished_at = msg.finished_at or utcnow()
+            await session.commit()
+        await self._broadcast_runs(conn.project_id, [run])
 
     # ---------- runner messages ----------
 
@@ -297,6 +440,7 @@ class Orchestrator:
         if msg.job_id is not None:
             conn.active_jobs.pop(msg.job_id, None)
             self._log_seq.pop(msg.job_id, None)
+            await self._close_runs_of_job(conn.project_id, msg.job_id, msg.error or msg.status)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
             if card is None or card.project_id != conn.project_id:
@@ -339,8 +483,8 @@ class Orchestrator:
     async def run_stage(self, session: AsyncSession, delivery: Delivery, stage: DeliveryStageData) -> None:
         if stage.status == StageStatus.RUNNING:
             raise ConflictError("Stage agents are already running")
-        cfg = await project_service.get_stage_config(session, delivery.project_id, stage.phase)
-        if not cfg.agents:
+        steps = await project_service.get_steps(session, delivery.project_id, PipelineScope.PHASE, stage.phase.value)
+        if not steps:
             raise ConflictError(f"No agents configured for phase '{stage.phase}'")
         runner = self.connections.pick_runner(delivery.project_id)
         if runner is None:
@@ -353,7 +497,13 @@ class Orchestrator:
         }
         stage.status = StageStatus.RUNNING
         stage.artifacts = {**stage.artifacts, "job_id": str(job_id), "error": None}
+        specs = step_specs(steps)
+        runs = self._pending_runs(
+            delivery.project_id, job_id, PipelineScope.PHASE, stage.phase.value, specs, delivery_id=delivery.id
+        )
+        session.add_all(runs)
         await session.commit()
+        await self._broadcast_runs(delivery.project_id, runs)
         runner.active_jobs[job_id] = None
         sent = await self.connections.send_to_runner(
             runner,
@@ -364,11 +514,12 @@ class Orchestrator:
                 title=delivery.title,
                 objective=delivery.objective,
                 context=context,
-                agents=[AgentSpec.model_validate(a) for a in cfg.agents],
+                steps=specs,
             ),
         )
         if not sent:
             runner.active_jobs.pop(job_id, None)
+            await self._close_runs(session, job_id, "Failed to reach runner")
             await self._finish_stage(session, stage, StageStatus.FAILED, None, "Failed to reach runner")
             raise NoRunnerError("Failed to reach the Local Runner")
         await self.connections.broadcast(delivery.project_id, DeliveryEvent(delivery_id=delivery.id, phase=delivery.phase))
@@ -398,6 +549,7 @@ class Orchestrator:
     async def handle_stage_finished(self, conn: RunnerConnection, msg: StageFinished) -> None:
         if msg.job_id is not None:
             conn.active_jobs.pop(msg.job_id, None)
+            await self._close_runs_of_job(conn.project_id, msg.job_id, msg.error or msg.status)
         async with db.session() as session:
             stage = await session.scalar(
                 select(DeliveryStageData).where(

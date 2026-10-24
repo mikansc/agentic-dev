@@ -1,0 +1,98 @@
+import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+from app.models.enums import AgentRunStatus, PipelineScope
+from app.models.mixins import Timestamps, UUIDPrimaryKey
+from app.models.types import JSONType, str_enum
+
+if TYPE_CHECKING:
+    from app.models.project import Project
+
+# Fields whose change alters what the runner executes; editing any of them bumps `Agent.version`.
+EXECUTION_FIELDS = ("model", "prompt", "skills", "command", "can_write")
+
+
+class Agent(UUIDPrimaryKey, Timestamps, Base):
+    """Reusable agent definition of a project, referenced by pipeline steps."""
+
+    __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str | None] = mapped_column(String(200), default=None)
+    prompt: Mapped[str] = mapped_column(Text)
+    skills: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    # Optional explicit shell command for the runner instead of invoking the default agent CLI.
+    command: Mapped[str | None] = mapped_column(Text, default=None)
+    # Off by default: the runner reverts any change a read-only agent leaves in the repository.
+    can_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+    project: Mapped["Project"] = relationship(back_populates="agents")
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "model": self.model,
+            "prompt": self.prompt,
+            "skills": list(self.skills),
+            "command": self.command,
+            "can_write": self.can_write,
+            "version": self.version,
+        }
+
+
+class PipelineStep(UUIDPrimaryKey, Timestamps, Base):
+    """One position of a phase or column pipeline. `target` is a DeliveryPhase or KanbanColumn value."""
+
+    __tablename__ = "pipeline_steps"
+    __table_args__ = (UniqueConstraint("project_id", "scope", "target", "position"),)
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[PipelineScope] = mapped_column(str_enum(PipelineScope))
+    target: Mapped[str] = mapped_column(String(40))
+    position: Mapped[int] = mapped_column(Integer)
+    # RESTRICT: an agent cannot be deleted while a pipeline uses it.
+    agent_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agents.id", ondelete="RESTRICT"), index=True)
+    chain_previous: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    agent: Mapped[Agent] = relationship(lazy="joined")
+
+
+class AgentRun(UUIDPrimaryKey, Timestamps, Base):
+    """The outcome of one pipeline step in one dispatched job."""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        CheckConstraint("(card_id IS NULL) <> (delivery_id IS NULL)", name="card_xor_delivery"),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    card_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("task_cards.id", ondelete="CASCADE"), index=True, default=None
+    )
+    delivery_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("deliveries.id", ondelete="CASCADE"), index=True, default=None
+    )
+    scope: Mapped[PipelineScope] = mapped_column(str_enum(PipelineScope))
+    target: Mapped[str] = mapped_column(String(40))
+    step_index: Mapped[int] = mapped_column(Integer)
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"), default=None)
+    agent_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict)
+    chained_input: Mapped[str | None] = mapped_column(Text, default=None)
+    output: Mapped[str] = mapped_column(Text, default="")
+    skills_called: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    # [{"code": "write_attempt" | "chain_input_truncated", "detail": str}]
+    warnings: Mapped[list[dict[str, str]]] = mapped_column(JSONType, default=list)
+    status: Mapped[AgentRunStatus] = mapped_column(str_enum(AgentRunStatus), default=AgentRunStatus.PENDING)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

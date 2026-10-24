@@ -7,6 +7,10 @@ from pathlib import Path
 
 OutputCallback = Callable[[str, str], Awaitable[None]]  # (stream, chunk)
 
+# Max length of one output line. stream-json puts a whole agent answer on a single line, which
+# easily exceeds asyncio's 64 KiB default and would abort the read.
+LINE_LIMIT = 16 * 1024 * 1024
+
 
 async def _pump(stream: asyncio.StreamReader, name: str, on_output: OutputCallback, sink: list[str] | None) -> None:
     while True:
@@ -39,6 +43,7 @@ async def run_streaming(
         stdin=asyncio.subprocess.DEVNULL,
         env={**os.environ, **(env or {})},
         start_new_session=True,
+        limit=LINE_LIMIT,
     )
     assert process.stdout is not None and process.stderr is not None
     pumps = asyncio.gather(

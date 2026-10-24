@@ -1,9 +1,10 @@
 import asyncio
+import json
 import subprocess
 from pathlib import Path
 
-from agentic_runner.executor import Executor, render_command
-from tests.conftest import Recorder, card_job
+from agentic_runner.executor import MAX_CHAIN_CHARS, READ_ONLY_TOOL_FLAGS, Executor, render_command
+from tests.conftest import Recorder, card_job, git, stage_job
 
 
 async def test_runs_agents_in_order_on_branch_and_streams_logs(repo: Path) -> None:
@@ -22,6 +23,18 @@ async def test_runs_agents_in_order_on_branch_and_streams_logs(repo: Path) -> No
     assert branch.strip() == "feature/abc-setup"
 
 
+async def test_reports_each_step_with_its_answer(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        card_job([{"name": "A", "command": "echo first"}, {"name": "B", "command": "echo second"}])
+    )
+    kinds = [m["type"] for m in rec.messages if m["type"].startswith("AGENT_RUN")]
+    assert kinds == ["AGENT_RUN_STARTED", "AGENT_RUN_FINISHED"] * 2
+    finished = rec.of("AGENT_RUN_FINISHED")
+    assert [(m["step_index"], m["status"], m["output"]) for m in finished] == [(0, "success", "first"), (1, "success", "second")]
+    assert all(m["job_id"] == "job-1" and m["warnings"] == [] and m["finished_at"] for m in finished)
+
+
 async def test_second_agent_does_not_run_after_failure(repo: Path) -> None:
     rec = Recorder()
     await Executor(repo, rec).run_card_job(
@@ -31,12 +44,15 @@ async def test_second_agent_does_not_run_after_failure(repo: Path) -> None:
     assert finished["status"] == "failed"
     assert "exited with code 3" in finished["error"]
     assert "never" not in rec.output()
+    # Step 0 reports its failure; step 1 never starts.
+    assert [(m["step_index"], m["status"]) for m in rec.of("AGENT_RUN_FINISHED")] == [(0, "failed")]
+    assert [m["step_index"] for m in rec.of("AGENT_RUN_STARTED")] == [0]
 
 
 async def test_cancel_terminates_process(repo: Path) -> None:
     rec = Recorder()
     executor = Executor(repo, rec)
-    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; touch partial.txt; sleep 30"}]))
     for _ in range(100):
         if "start" in rec.output():
             break
@@ -47,7 +63,10 @@ async def test_cancel_terminates_process(repo: Path) -> None:
             break
         await asyncio.sleep(0.05)
     assert rec.of("JOB_FINISHED")[0]["status"] == "cancelled"
+    assert rec.of("AGENT_RUN_FINISHED")[0]["status"] == "cancelled"
     assert executor.active_jobs == []
+    # A cancelled read-only agent leaves nothing behind either.
+    assert not (repo / "partial.txt").exists()
 
 
 async def test_agent_command_template_quotes_prompt(repo: Path) -> None:
@@ -62,31 +81,135 @@ def test_render_prefers_explicit_command() -> None:
     assert render_command("x {prompt}", {"name": "a", "command": "make test"}, "p") == "make test"
 
 
-async def test_non_git_directory_still_runs(tmp_path: Path) -> None:
+def test_read_only_agents_get_edit_tools_disabled() -> None:
+    template = "claude {tool_flags} {prompt}"
+    assert render_command(template, {"name": "a", "can_write": False}, "p") == f"claude {READ_ONLY_TOOL_FLAGS} p"
+    assert render_command(template, {"name": "a", "can_write": True}, "p") == "claude  p"
+
+
+async def test_non_git_directory_runs_writable_agents_only(tmp_path: Path) -> None:
     rec = Recorder()
-    await Executor(tmp_path, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    await Executor(tmp_path, rec).run_card_job(card_job([{"name": "A", "command": "echo ok", "can_write": True}]))
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
     assert "not a git repository" in rec.output()
 
-
-async def test_stage_job_chains_agents_and_returns_last_output(tmp_path: Path) -> None:
     rec = Recorder()
-    executor = Executor(tmp_path, rec)
+    await Executor(tmp_path, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
+    assert rec.of("AGENT_RUN_FINISHED")[0]["error"] == "Read-only agent requires a git repository"
+
+
+async def test_read_only_agent_changes_are_reverted(repo: Path) -> None:
+    (repo / "keep.txt").write_text("v1\n")
+    git(repo, "add", "keep.txt")
+    git(repo, "commit", "-q", "-m", "keep")
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        card_job([{"name": "Reviewer", "command": "echo hacked > keep.txt; echo notes > NOTES.md; echo done"}])
+    )
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["output"] == "done"
+    assert run["warnings"] == [{"code": "write_attempt", "detail": "Reverted: NOTES.md, keep.txt"}]
+    assert git(repo, "status", "--porcelain") == ""
+    assert (repo / "keep.txt").read_text() == "v1\n"
+
+
+async def test_writable_agent_keeps_changes_and_later_reader_sees_them(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        card_job(
+            [
+                {"name": "Dev", "command": "echo code > app.py", "can_write": True},
+                # Read-only reviewer: its own write is reverted, the developer agent's file stays.
+                {"name": "Reviewer", "command": "cat app.py; echo junk >> app.py"},
+            ]
+        )
+    )
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    assert (repo / "app.py").read_text() == "code\n"
+    runs = rec.of("AGENT_RUN_FINISHED")
+    assert runs[0]["warnings"] == []
+    assert runs[1]["output"] == "code"
+    assert runs[1]["warnings"][0]["code"] == "write_attempt"
+
+
+async def test_chaining_passes_previous_answer_only_when_enabled(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        card_job(
+            [
+                {"name": "A", "command": "echo alpha"},
+                {"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c alpha || true', "chain_previous": True},
+                {"name": "C", "command": 'echo "$AGENTIC_PROMPT" | grep -c "previous agent" || true'},
+            ]
+        )
+    )
+    runs = rec.of("AGENT_RUN_FINISHED")
+    assert [r["output"] for r in runs] == ["alpha", "1", "0"]
+    assert [r["chained_input"] for r in runs] == [None, "alpha", None]
+
+
+async def test_long_chained_answer_is_truncated_with_warning(repo: Path) -> None:
+    rec = Recorder()
+    big = MAX_CHAIN_CHARS + 50
+    await Executor(repo, rec).run_stage_job(
+        stage_job(
+            [
+                {"name": "A", "command": f"python3 -c \"print('x' * {big})\""},
+                {"name": "B", "command": "echo ok", "chain_previous": True},
+            ]
+        )
+    )
+    runs = rec.of("AGENT_RUN_FINISHED")
+    assert len(runs[0]["output"]) == big
+    assert len(runs[1]["chained_input"]) == MAX_CHAIN_CHARS
+    assert runs[1]["warnings"][0]["code"] == "chain_input_truncated"
+
+
+async def test_empty_chained_answer_does_not_fail(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_stage_job(
+        stage_job([{"name": "A", "command": "true"}, {"name": "B", "command": "echo ok", "chain_previous": True}])
+    )
+    assert rec.of("STAGE_FINISHED")[0]["status"] == "success"
+    assert rec.of("AGENT_RUN_FINISHED")[1]["chained_input"] == ""
+
+
+async def test_stream_json_answer_and_skills_are_collected(repo: Path, tmp_path: Path) -> None:
+    events = [
+        {"type": "system", "subtype": "init"},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Let me review."}]}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "review"}}]}},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "LGTM"},
+    ]
+    script = tmp_path / "events.jsonl"
+    script.write_text("".join(json.dumps(e) + "\n" for e in events))
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(card_job([{"name": "Reviewer", "command": f"cat {script}"}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["output"], run["skills_called"]) == ("success", "LGTM", ["review"])
+    assert "Let me review." in rec.output() and "⚙ Skill: review" in rec.output()
+    assert '"type"' not in rec.output()
+
+
+async def test_stage_job_chains_agents_and_returns_last_output(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec)
     await executor.run_stage_job(
-        {
-            "type": "STAGE_DISPATCH",
-            "job_id": "s-1",
-            "delivery_id": "d-1",
-            "phase": "task_breakdown",
-            "title": "Auth",
-            "objective": "Login",
-            "context": {"discovery": "reqs"},
-            "agents": [
+        stage_job(
+            [
                 {"name": "Planner", "command": "echo draft"},
                 # The second agent sees the first one's output in its prompt.
-                {"name": "Refiner", "command": 'printf -- "- [ ] Task A\\n"; echo "$AGENTIC_PROMPT" | grep -c draft >&2'},
+                {
+                    "name": "Refiner",
+                    "command": 'printf -- "- [ ] Task A\\n"; echo "$AGENTIC_PROMPT" | grep -c draft >&2',
+                    "chain_previous": True,
+                },
             ],
-        }
+            phase="task_breakdown",
+            context={"discovery": "reqs"},
+        )
     )
     finished = rec.of("STAGE_FINISHED")[0]
     assert finished["status"] == "success"

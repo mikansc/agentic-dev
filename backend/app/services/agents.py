@@ -1,0 +1,94 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Agent, AgentRun, DeliveryPhase, KanbanColumn, PipelineScope, PipelineStep
+from app.models.agent import EXECUTION_FIELDS
+from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
+from app.services.errors import ConflictError, NotFoundError
+
+# Lifecycle order (phases, then columns) so usages read naturally: "Discovery #1, Doing #2".
+_TARGET_ORDER = {v: i for i, v in enumerate([p.value for p in DeliveryPhase] + [c.value for c in KanbanColumn])}
+
+
+async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[AgentRead]:
+    counts = dict(
+        (
+            await session.execute(
+                select(PipelineStep.agent_id, func.count())
+                .where(PipelineStep.project_id == project_id)
+                .group_by(PipelineStep.agent_id)
+            )
+        ).all()
+    )
+    agents = (await session.scalars(select(Agent).where(Agent.project_id == project_id).order_by(Agent.name))).all()
+    return [AgentRead.model_validate(a).model_copy(update={"usage_count": counts.get(a.id, 0)}) for a in agents]
+
+
+async def get_agent(session: AsyncSession, project_id: uuid.UUID, agent_id: uuid.UUID) -> Agent:
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.project_id != project_id:
+        raise NotFoundError("Agent not found")
+    return agent
+
+
+async def usages_for(session: AsyncSession, agent_id: uuid.UUID) -> list[Usage]:
+    steps = (await session.scalars(select(PipelineStep).where(PipelineStep.agent_id == agent_id))).all()
+    usages = [Usage(scope=s.scope, target=s.target, position=s.position) for s in steps]
+    return sorted(usages, key=lambda u: (_TARGET_ORDER.get(u.target, len(_TARGET_ORDER)), u.position))
+
+
+async def to_detail(session: AsyncSession, agent: Agent) -> AgentDetail:
+    usages = await usages_for(session, agent.id)
+    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": len(usages)})
+
+
+async def _ensure_name_free(
+    session: AsyncSession, project_id: uuid.UUID, name: str, exclude: uuid.UUID | None = None
+) -> None:
+    query = select(Agent.id).where(Agent.project_id == project_id, Agent.name == name)
+    if exclude is not None:
+        query = query.where(Agent.id != exclude)
+    if await session.scalar(query) is not None:
+        raise ConflictError("Agent name already in use")
+
+
+async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
+    await _ensure_name_free(session, project_id, data.name)
+    agent = Agent(project_id=project_id, version=1, **data.model_dump())
+    session.add(agent)
+    await session.commit()
+    return agent
+
+
+async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -> Agent:
+    changes = data.model_dump(exclude_unset=True)
+    # `None` is meaningful only for the nullable fields; ignore it for the required ones.
+    changes = {k: v for k, v in changes.items() if v is not None or k in ("model", "command")}
+    if "name" in changes and changes["name"] != agent.name:
+        await _ensure_name_free(session, agent.project_id, changes["name"], exclude=agent.id)
+    if any(k in EXECUTION_FIELDS and getattr(agent, k) != v for k, v in changes.items()):
+        agent.version += 1
+    for key, value in changes.items():
+        setattr(agent, key, value)
+    await session.commit()
+    return agent
+
+
+async def delete_agent(session: AsyncSession, agent: Agent) -> None:
+    usages = await usages_for(session, agent.id)
+    if usages:
+        raise ConflictError("Agent is used by pipelines", usages=[u.model_dump(mode="json") for u in usages])
+    await session.delete(agent)
+    await session.commit()
+
+
+async def list_runs(session: AsyncSession, *conditions: ColumnElement[bool]) -> list[AgentRun]:
+    """Runs grouped by job (most recent job first), steps in pipeline order within each job."""
+    runs = (await session.scalars(select(AgentRun).where(*conditions))).all()
+    job_started: dict[uuid.UUID, datetime] = {}
+    for run in runs:
+        job_started[run.job_id] = min(job_started.get(run.job_id, run.created_at), run.created_at)
+    return sorted(runs, key=lambda r: (-job_started[r.job_id].timestamp(), str(r.job_id), r.step_index))

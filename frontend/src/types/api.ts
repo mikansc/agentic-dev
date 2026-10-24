@@ -41,12 +41,48 @@ export type CardStatus =
 export type StageStatus = 'draft' | 'running' | 'approved' | 'failed';
 export type LogStream = 'stdout' | 'stderr' | 'system';
 
-export interface AgentSpec {
+export type PipelineScope = 'phase' | 'column';
+
+export interface AgentInput {
   name: string;
-  model?: string | null;
+  description: string;
+  model: string | null;
   prompt: string;
   skills: string[];
-  command?: string | null;
+  command: string | null;
+  can_write: boolean;
+}
+
+export interface Agent extends AgentInput {
+  id: string;
+  project_id: string;
+  version: number;
+  usage_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentUsage {
+  scope: PipelineScope;
+  target: DeliveryPhase | KanbanColumn;
+  position: number;
+}
+
+export interface AgentDetail extends Agent {
+  usages: AgentUsage[];
+}
+
+export interface AgentSummary {
+  name: string;
+  model: string | null;
+  skills: string[];
+  can_write: boolean;
+}
+
+export interface PipelineStep {
+  agent_id: string;
+  chain_previous: boolean;
+  agent?: AgentSummary;
 }
 
 export interface Project {
@@ -67,12 +103,12 @@ export interface ProjectCreated extends Project {
 }
 
 export interface ColumnPipeline {
-  agents: AgentSpec[];
+  steps: PipelineStep[];
   auto_advance: boolean;
 }
 
 export interface Pipeline {
-  phases: Record<DeliveryPhase, AgentSpec[]>;
+  phases: Record<DeliveryPhase, PipelineStep[]>;
   columns: Record<KanbanColumn, ColumnPipeline>;
 }
 
@@ -129,10 +165,56 @@ export interface AgentRunLog {
   created_at: string;
 }
 
+export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
+
+export interface RunWarning {
+  code: 'write_attempt' | 'chain_input_truncated' | string;
+  detail: string;
+}
+
+export interface AgentRun {
+  id: string;
+  job_id: string;
+  card_id: string | null;
+  delivery_id: string | null;
+  scope: PipelineScope;
+  target: string;
+  step_index: number;
+  agent_id: string | null;
+  agent_snapshot: {
+    name: string;
+    model: string | null;
+    prompt: string;
+    skills: string[];
+    command: string | null;
+    can_write: boolean;
+    version: number;
+  };
+  chained_input: string | null;
+  output: string;
+  skills_called: string[];
+  warnings: RunWarning[];
+  status: AgentRunStatus;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+/** Human label of a pipeline position, e.g. "Discovery #1" or "Doing #2". */
+export function usageLabel(usage: AgentUsage): string {
+  const name =
+    usage.scope === 'phase'
+      ? PHASE_LABELS[usage.target as DeliveryPhase]
+      : COLUMN_LABELS[usage.target as KanbanColumn];
+  return `${name ?? usage.target} #${usage.position + 1}`;
+}
+
 export type ServerEvent =
   | { type: 'RUNNER_STATUS'; project_id: string; online: boolean; runners: string[] }
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
   | { type: 'STAGE_LOG'; delivery_id: string; phase: DeliveryPhase; stream: LogStream; chunk: string }
   | { type: 'DELIVERY_UPDATED'; delivery_id: string; phase: DeliveryPhase }
+  | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
+  | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'PONG' };
