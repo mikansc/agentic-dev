@@ -38,9 +38,8 @@ rodar um comando fixo (ex.: `make test`). A coluna **Review** garante um Pull Re
 
 ## Deploy
 
-- **Render + Neon (gratuito, sem servidor):** [`deploy/render/README.md`](deploy/render/README.md).
-- **VM própria** (ex.: Oracle Cloud Always Free) com Docker Compose, HTTPS automático e login:
-  [`deploy/README.md`](deploy/README.md).
+Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
+[`deploy/render/README.md`](deploy/render/README.md).
 
 ## Protocolo do Runner
 
