@@ -8,6 +8,8 @@ from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings
+from app.main import create_app
+from app.services.connection_manager import manager
 from tests.conftest import AGENT, make_project
 
 
@@ -313,3 +315,24 @@ def test_runner_disconnect_fails_running_stage(client: TestClient) -> None:
 
     wait_for(lambda: stage()["status"] == "failed")
     assert stage()["artifacts"]["error"] == "Runner disconnected"
+
+
+def test_restart_releases_jobs_left_running(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"phases": {"discovery": [{"name": "Analyst"}]}})
+    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D2"}).json()
+    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        client.post(f"{base}/stages/discovery/run")
+        # Simulate the process dying without running any disconnect cleanup.
+        manager._runners.clear()
+
+    # A fresh app on the same database is a restarted server.
+    with TestClient(create_app()) as restarted:
+        stored = restarted.get(f"/api/v1/cards/{card['id']}").json()
+        assert (stored["status"], stored["last_error"]) == ("runner_disconnected", "Server restarted during the job")
+        stage = restarted.get(base).json()["stages"][0]
+        assert stage["status"] == "failed"
+        assert restarted.post(f"/api/v1/cards/{card['id']}/retry").json()["status"] == "queued"

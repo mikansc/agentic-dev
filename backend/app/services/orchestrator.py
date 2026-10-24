@@ -10,7 +10,7 @@ import uuid
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
@@ -204,6 +204,26 @@ class Orchestrator:
         return card
 
     # ---------- runner lifecycle ----------
+
+    async def recover_after_restart(self) -> None:
+        """No runner is connected at startup, so any job still marked running died with the old process."""
+        async with db.session() as session:
+            await session.execute(
+                update(TaskCard)
+                .where(TaskCard.status == CardStatus.RUNNING)
+                .values(
+                    status=CardStatus.RUNNER_DISCONNECTED,
+                    current_job_id=None,
+                    last_error="Server restarted during the job",
+                )
+            )
+            running_stages = await session.scalars(
+                select(DeliveryStageData).where(DeliveryStageData.status == StageStatus.RUNNING)
+            )
+            for stage in running_stages.all():
+                stage.status = StageStatus.FAILED
+                stage.artifacts = {**stage.artifacts, "job_id": None, "error": "Server restarted during the job"}
+            await session.commit()
 
     async def on_runner_online(self, project_id: uuid.UUID) -> None:
         await self.broadcast_runner_status(project_id)

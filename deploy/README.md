@@ -1,97 +1,64 @@
-# Deploy na Oracle Cloud (Always Free)
+# Deploy gratuito: Render + Neon
 
-Uma única VM roda tudo com Docker Compose:
+Sem servidor para administrar:
 
-```
-Internet ──443──▶ Caddy (web) ──┬─ /            → frontend estático
-                  HTTPS + login ├─ /api, /ws/clients → backend:8000
-                                └─ /ws/runners (sem login, usa token do projeto) → backend:8000
-                                   backend ──▶ postgres (rede interna, sem porta exposta)
-```
+- **Render (Free web service):** um único serviço Docker roda a API, o hub WebSocket e serve o frontend
+  — tudo no mesmo domínio `https://<nome>.onrender.com`, com HTTPS automático.
+- **Neon (Free):** PostgreSQL gerenciado.
+- **Login:** usuário/senha (basic auth) protege a UI, a API e o WebSocket do navegador. O Local Runner
+  conecta em `/ws/runners` só com o token do projeto.
 
-- **Caddy** emite e renova o certificado Let's Encrypt automaticamente.
-- **Login (basic auth)** protege a UI, a API e o WebSocket do navegador — a API ainda não tem contas de
-  usuário, e sem isso qualquer pessoa poderia disparar jobs no seu runner. O Local Runner continua
-  autenticando só com o token do projeto.
-- O backend roda com **um único processo** de propósito: conexões dos runners e heartbeats ficam em memória.
+## 1. Banco no Neon
 
-## 1. Criar a VM
+1. Crie uma conta em [neon.com](https://neon.com) e um projeto (PostgreSQL 16 ou mais novo).
+2. **Region:** `AWS US East (N. Virginia)` — a mesma região do serviço no Render (`render.yaml` usa
+   `virginia`), para manter a latência baixa.
+3. No painel do projeto, clique em **Connect** e copie a *connection string* **com o pooling desligado**
+   (o host **não** pode conter `-pooler`; o pooler do Neon não é compatível com o driver asyncpg).
+   Ela tem este formato — pode colar como está, o backend converte `sslmode`/`channel_binding`:
 
-1. Console OCI → **Compute → Instances → Create instance**.
-2. **Image:** Canonical Ubuntu 24.04. **Shape:** `VM.Standard.A1.Flex` (Ampere, Always Free) com
-   1–2 OCPU e 6–12 GB de RAM.
-   Se aparecer *Out of capacity*, tente outro *Availability Domain* ou mais tarde.
-3. Adicione sua chave SSH pública e crie. Anote o **IP público**.
-
-## 2. Abrir as portas 80 e 443
-
-São **dois** firewalls na Oracle:
-
-1. **Security List da VCN:** Networking → Virtual Cloud Networks → sua VCN → Security Lists → Default →
-   *Add Ingress Rules*: origem `0.0.0.0/0`, TCP, portas de destino `80` e `443`.
-2. **iptables da própria VM** (as imagens Ubuntu da Oracle bloqueiam tudo além do SSH):
-
-   ```bash
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-   sudo iptables -I INPUT 6 -m state --state NEW -p udp --dport 443 -j ACCEPT
-   sudo netfilter-persistent save
+   ```
+   postgresql://usuario:senha@ep-xxxx.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
    ```
 
-## 3. Domínio
+## 2. Serviço no Render
 
-O HTTPS precisa de um nome de domínio apontando para o IP público (registro `A`). Sem domínio próprio,
-use um subdomínio gratuito do [DuckDNS](https://www.duckdns.org) (ex.: `meuagentic.duckdns.org`).
-Confirme antes de seguir: `dig +short meuagentic.duckdns.org` deve devolver o IP da VM.
+1. Crie uma conta em [render.com](https://render.com) e conecte sua conta do GitHub.
+2. **New → Blueprint**, escolha este repositório e a branch que contém o `render.yaml` (a `main`,
+   depois do merge). O Render lê o arquivo e mostra o serviço `agentic-dev` (plano Free).
+3. Ele pede o valor de **`AGENTIC_DATABASE_URL`**: cole a connection string do Neon. Clique em **Apply**.
+4. O primeiro build leva alguns minutos. As migrações do banco rodam sozinhas a cada deploy.
 
-## 4. Instalar Docker e subir
+## 3. Entrar
 
-```bash
-ssh ubuntu@<IP>
-curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker ubuntu && exit    # reconecte para o grupo valer
-```
+- URL: aparece no topo do serviço no painel (`https://agentic-dev-xxxx.onrender.com`).
+- Usuário: `admin`. Senha: gerada automaticamente — painel do serviço → **Environment** →
+  `AGENTIC_BASIC_AUTH_PASSWORD` → mostrar. Você pode trocar os dois ali; o serviço reinicia sozinho.
 
-```bash
-ssh ubuntu@<IP>
-git clone https://github.com/<você>/<repo>.git agentic-dev && cd agentic-dev/deploy
-./setup.sh                 # pergunta domínio e login; gera .env com senha forte do Postgres
-docker compose up -d --build
-docker compose logs -f web # aguarde "certificate obtained successfully"
-```
+## 4. Conectar o Local Runner
 
-Abra `https://<seu-domínio>`, entre com o login criado e cadastre o projeto.
-
-## 5. Conectar o Local Runner (na sua máquina)
-
-A aba **Runner** da UI mostra o comando já com o endereço certo:
+A aba **Runner** da UI mostra o comando com o endereço certo:
 
 ```bash
-uv run agentic-runner start --token <TOKEN> --server-url wss://<seu-domínio> --repo /caminho/do/clone
+uv run agentic-runner start --token <TOKEN> --server-url wss://agentic-dev-xxxx.onrender.com --repo /caminho/do/clone
 ```
 
-## Operação
+## Como o plano gratuito se comporta
 
-| Tarefa | Comando (em `deploy/`) |
+| Situação | O que acontece |
 | --- | --- |
-| Atualizar para a versão mais recente | `git pull && docker compose up -d --build` (migrações rodam sozinhas) |
-| Logs | `docker compose logs -f backend` |
-| Trocar o login | `./setup.sh` de novo e depois `docker compose up -d` |
-| Backup do banco | `./backup.sh` (guarda os 14 últimos em `deploy/backups/`) |
-| Backup diário às 3h | `crontab -e` → `0 3 * * * /home/ubuntu/agentic-dev/deploy/backup.sh` |
-| Restaurar um backup | `docker compose exec -T postgres pg_restore -U agentic -d agentic_dev --clean < backups/<arquivo>.dump` |
+| Runner conectado | O heartbeat (a cada 10 s) mantém o serviço acordado. |
+| 15 min sem requisições nem mensagens WebSocket | O serviço dorme. O próximo acesso o acorda em ~1 min; o runner reconecta sozinho. |
+| Serviço reinicia (deploy, sono) com um job em andamento | O card fica `runner_disconnected` (fase: `failed`) e pode ser reexecutado. |
+| Banco ocioso por 5 min | O Neon suspende o compute; a primeira consulta depois disso é um pouco mais lenta. |
+| Cotas | Render: 750 h/mês (cobre um serviço 24/7). Neon: 100 CU-hora/mês por projeto. |
 
-Rodar `./setup.sh` de novo mantém o `POSTGRES_PASSWORD` do `.env` atual (o volume do banco foi criado com
-ela); apenas domínio e login são trocados.
+Cada push na branch ligada ao Blueprint faz um novo deploy automaticamente.
 
-Durante um `up --build`, os runners conectados caem por alguns segundos e reconectam sozinhos; jobs que
-estavam rodando ficam como `runner_disconnected` e podem ser reexecutados pelo card.
+## Backup
 
-## Testar localmente antes
+O Neon Free guarda 6 h de histórico para restauração. Para cópias próprias:
 
 ```bash
-cd deploy && cp .env.example .env
-# em .env: SITE_ADDRESS=:80, HTTP_PORT=8088, HTTPS_PORT=8443 e um BASIC_AUTH_HASH gerado com
-#   docker run --rm caddy:2.10-alpine caddy hash-password --plaintext <senha>   (troque cada $ por $$)
-docker compose up -d --build   # http://localhost:8088
+pg_dump "<connection string do Neon>" --format=custom -f agentic-$(date +%F).dump
 ```
