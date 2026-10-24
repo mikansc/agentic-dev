@@ -218,7 +218,7 @@ export type ServerEvent =
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
   | { type: 'STAGE_LOG'; delivery_id: string; phase: DeliveryPhase; stream: LogStream; chunk: string }
-  | { type: 'DELIVERY_UPDATED'; delivery_id: string; phase: DeliveryPhase }
+  | { type: 'DELIVERY_UPDATED'; delivery_id: string; phase: DeliveryPhase; archived: boolean }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'PONG' };

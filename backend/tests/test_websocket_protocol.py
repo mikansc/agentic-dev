@@ -541,3 +541,22 @@ def test_stage_runs_endpoint_lists_phase_runs(client: TestClient) -> None:
     assert [(r["scope"], r["target"], r["status"], r["output"]) for r in runs] == [("phase", "discovery", "success", "reqs")]
     assert runs[0]["delivery_id"] == delivery["id"] and runs[0]["card_id"] is None
     assert client.get(f"{base}/stages/technical_studies/runs").json() == []
+
+
+def test_archive_broadcasts_delivery_updated_with_archived_flag(client: TestClient) -> None:
+    project = make_project(client)
+    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
+    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
+        client.put(f"{base}/stages/discovery", json={"content": "Scope"})
+        updated = receive_until(ws, lambda m: m["type"] == "DELIVERY_UPDATED")
+        assert updated["archived"] is False
+
+        assert client.post(f"{base}/archive", json={"reason": "Done elsewhere"}).status_code == 200
+        archived = receive_until(ws, lambda m: m["type"] == "DELIVERY_UPDATED")
+        assert archived == {
+            "type": "DELIVERY_UPDATED",
+            "delivery_id": delivery["id"],
+            "phase": "discovery",
+            "archived": True,
+        }

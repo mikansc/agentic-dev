@@ -189,6 +189,7 @@ class DeliveryEvent(_Msg):
     type: Literal["DELIVERY_UPDATED"] = "DELIVERY_UPDATED"
     delivery_id: uuid.UUID
     phase: DeliveryPhase
+    archived: bool = False
 
 
 class JobStatusEvent(_Msg):

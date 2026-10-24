@@ -10,6 +10,7 @@ export const queryKeys = {
   pipeline: (id: string) => ['pipeline', id] as const,
   board: (projectId: string, deliveryId?: string) => ['board', projectId, deliveryId ?? 'all'] as const,
   deliveries: (projectId: string) => ['deliveries', projectId] as const,
+  archivedDeliveries: (projectId: string) => ['archivedDeliveries', projectId] as const,
   delivery: (projectId: string, deliveryId: string) => ['delivery', projectId, deliveryId] as const,
   deliveryCards: (deliveryId: string) => ['deliveryCards', deliveryId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
@@ -56,6 +57,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'DELIVERY_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
       void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
       break;
     case 'AGENT_RUN_UPDATED': {

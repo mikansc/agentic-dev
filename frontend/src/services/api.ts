@@ -84,6 +84,10 @@ export const api = {
     http.delete(`/projects/${projectId}/agents/${agentId}`).then(() => undefined),
 
   listDeliveries: (projectId: string) => data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries`)),
+  listArchivedDeliveries: (projectId: string) =>
+    data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries/archived`)),
+  archiveDelivery: (projectId: string, deliveryId: string, reason: string) =>
+    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/archive`, { reason })),
   getDelivery: (projectId: string, deliveryId: string) =>
     data<Delivery>(http.get(`/projects/${projectId}/deliveries/${deliveryId}`)),
   createDelivery: (projectId: string, body: { title: string; objective: string }) =>

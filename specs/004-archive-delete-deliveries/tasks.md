@@ -88,13 +88,13 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 ### Tests for User Story 1
 
-- [ ] T012 [US1] Criar `backend/tests/test_delivery_archive.py` com os testes de arquivamento de [contracts/rest-api.md](contracts/rest-api.md):
+- [X] T012 [US1] Criar `backend/tests/test_delivery_archive.py` com os testes de arquivamento de [contracts/rest-api.md](contracts/rest-api.md):
   - `reason` vazio, só com espaços, ou com 1.001 caracteres → 422;
   - sucesso → 200, `archived_at`, `archived_by` (igual ao usuário atual) e `archive_reason` preenchidos;
   - a entrega some de `GET /projects/{pid}/deliveries` e aparece em `GET /projects/{pid}/deliveries/archived`, ordenada por `archived_at` decrescente;
   - é criado exatamente um `DeliveryArchiveEvent` `archive`, com a `phase` atual;
   - um segundo arquivamento → 409 `delivery_archived`.
-- [ ] T013 [US1] Em `backend/tests/test_delivery_archive.py`, testar o bloqueio por trabalho ativo ([research.md](research.md) R4). Cada caso abaixo responde 409 `delivery_busy`, com `active.stages` e `active.cards` corretos, e a entrega continua ativa:
+- [X] T013 [US1] Em `backend/tests/test_delivery_archive.py`, testar o bloqueio por trabalho ativo ([research.md](research.md) R4). Cada caso abaixo responde 409 `delivery_busy`, com `active.stages` e `active.cards` corretos, e a entrega continua ativa:
   - etapa com `status = running`;
   - card `queued`;
   - card `running`;
@@ -102,18 +102,18 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
   - `AgentRun` `running` de card.
 
   Montar o estado direto no banco.
-- [ ] T014 [US1] Em `backend/tests/test_delivery_archive.py`, criar um teste parametrizado sobre a lista "Mutações existentes que passam a recusar entregas arquivadas" de [contracts/rest-api.md](contracts/rest-api.md):
+- [X] T014 [US1] Em `backend/tests/test_delivery_archive.py`, criar um teste parametrizado sobre a lista "Mutações existentes que passam a recusar entregas arquivadas" de [contracts/rest-api.md](contracts/rest-api.md):
   - `PUT stages/{phase}`, `POST approve`, `POST run`, `POST advance`, `POST /deliveries/{id}/cards`, `POST /cards/{id}/move`, `retry`, `cancel` e `archive`;
   - cada uma, em entrega arquivada, → 409 `delivery_archived`, sem mudar dados.
 
   No mesmo arquivo:
   - as leituras (`GET` da entrega, `stages/{phase}/runs`, `/deliveries/{id}/cards`, `/cards/{id}`, `/logs`, `/runs`) continuam 200;
   - `GET /projects/{pid}/board` não traz cards da entrega arquivada.
-- [ ] T015 [P] [US1] Em `backend/tests/test_websocket_protocol.py`, verificar que arquivar emite `DELIVERY_UPDATED` com `archived: true` para o cliente conectado ao projeto, e que as atualizações já existentes (aprovar etapa) trazem `archived: false`.
+- [X] T015 [P] [US1] Em `backend/tests/test_websocket_protocol.py`, verificar que arquivar emite `DELIVERY_UPDATED` com `archived: true` para o cliente conectado ao projeto, e que as atualizações já existentes (aprovar etapa) trazem `archived: false`.
 
 ### Implementation for User Story 1
 
-- [ ] T016 [US1] Criar `backend/app/services/delivery_archive.py` com:
+- [X] T016 [US1] Criar `backend/app/services/delivery_archive.py` com:
   - `async def active_work(session, delivery) -> dict[str, list]`, que devolve `{"stages": [...phases running], "cards": [...ids queued/running ou com AgentRun pending/running]}` e inclui runs de etapa (`AgentRun.delivery_id`) e de card;
   - `def ensure_active(delivery) -> None`, que lança `DeliveryArchivedError("Delivery is archived and read-only")` se `archived_at` estiver preenchido;
   - `async def archive_delivery(session, delivery, reason, user) -> None`:
@@ -123,36 +123,36 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
     4. inserir o `DeliveryArchiveEvent`;
     5. commit;
     6. broadcast.
-- [ ] T017 [P] [US1] Em `backend/app/schemas/delivery.py`, criar `ArchiveRequest` (`extra="forbid"`) com `reason: str` e um `field_validator`. O validador faz `strip()` e exige de 1 a 1.000 caracteres, com uma mensagem de erro em inglês, como o resto da API.
-- [ ] T018 [US1] Em `backend/app/schemas/ws_messages.py`, acrescentar `archived: bool = False` a `DeliveryEvent`. Em `backend/app/services/deliveries.py`, fazer `_broadcast` enviar `archived=delivery.archived_at is not None`, e passar a usá-lo também em `archive_delivery`.
-- [ ] T019 [US1] Em `backend/app/services/deliveries.py`, chamar `ensure_active(delivery)` na primeira linha de `update_stage`, `approve_stage` e `advance_delivery`. Em `backend/app/api/v1/deliveries.py`, chamar `ensure_active` em `run_stage`, antes de `orchestrator.run_stage`.
-- [ ] T020 [US1] Em `backend/app/api/v1/cards.py`:
+- [X] T017 [P] [US1] Em `backend/app/schemas/delivery.py`, criar `ArchiveRequest` (`extra="forbid"`) com `reason: str` e um `field_validator`. O validador faz `strip()` e exige de 1 a 1.000 caracteres, com uma mensagem de erro em inglês, como o resto da API.
+- [X] T018 [US1] Em `backend/app/schemas/ws_messages.py`, acrescentar `archived: bool = False` a `DeliveryEvent`. Em `backend/app/services/deliveries.py`, fazer `_broadcast` enviar `archived=delivery.archived_at is not None`, e passar a usá-lo também em `archive_delivery`.
+- [X] T019 [US1] Em `backend/app/services/deliveries.py`, chamar `ensure_active(delivery)` na primeira linha de `update_stage`, `approve_stage` e `advance_delivery`. Em `backend/app/api/v1/deliveries.py`, chamar `ensure_active` em `run_stage`, antes de `orchestrator.run_stage`.
+- [X] T020 [US1] Em `backend/app/api/v1/cards.py`:
   - em `create_card`, chamar `ensure_active` com a entrega carregada;
   - em `move_card`, `retry_card`, `cancel_card` e `archive_card`, carregar `await session.get(Delivery, card.delivery_id)` e chamar `ensure_active` antes de qualquer outra coisa;
   - em `get_board`, fazer `join(Delivery, Delivery.id == TaskCard.delivery_id)` e filtrar `Delivery.archived_at.is_(None)`.
-- [ ] T021 [US1] Em `backend/app/services/orchestrator.py`, `on_runner_online`: acrescentar o join com `Delivery` e o filtro `Delivery.archived_at.is_(None)` na consulta de cards `queued`.
-- [ ] T022 [US1] Em `backend/app/api/v1/deliveries.py`:
+- [X] T021 [US1] Em `backend/app/services/orchestrator.py`, `on_runner_online`: acrescentar o join com `Delivery` e o filtro `Delivery.archived_at.is_(None)` na consulta de cards `queued`.
+- [X] T022 [US1] Em `backend/app/api/v1/deliveries.py`:
   - `list_deliveries` filtra `Delivery.archived_at.is_(None)`;
   - nova rota `GET /projects/{project_id}/deliveries/archived`, declarada **antes** de `/{delivery_id}`, que devolve as arquivadas ordenadas por `archived_at.desc()`;
   - nova rota `POST /projects/{project_id}/deliveries/{delivery_id}/archive` (corpo `ArchiveRequest`, `CurrentUserDep`), que chama `archive_delivery` e devolve `DeliveryRead`.
 
   Os testes T012–T015 precisam passar.
-- [ ] T023 [P] [US1] Em `frontend/src/types/api.ts`, acrescentar `archived: boolean` ao evento `DELIVERY_UPDATED`. Em `frontend/src/services/api.ts`, acrescentar:
+- [X] T023 [P] [US1] Em `frontend/src/types/api.ts`, acrescentar `archived: boolean` ao evento `DELIVERY_UPDATED`. Em `frontend/src/services/api.ts`, acrescentar:
   - `listArchivedDeliveries(projectId)` → `GET /projects/{id}/deliveries/archived`;
   - `archiveDelivery(projectId, deliveryId, reason)` → `POST …/archive`.
-- [ ] T024 [US1] Em `frontend/src/hooks/useWebSocket.ts`, acrescentar `queryKeys.archivedDeliveries(projectId)`. No `case 'DELIVERY_UPDATED'`, invalidar também `archivedDeliveries(projectId)` e `board(projectId)`, todas as variações por prefixo `['board', projectId]`.
-- [ ] T025 [P] [US1] Criar `frontend/src/components/delivery/ArchiveDialog.tsx`, usando `layout/Modal.tsx`:
+- [X] T024 [US1] Em `frontend/src/hooks/useWebSocket.ts`, acrescentar `queryKeys.archivedDeliveries(projectId)`. No `case 'DELIVERY_UPDATED'`, invalidar também `archivedDeliveries(projectId)` e `board(projectId)`, todas as variações por prefixo `['board', projectId]`.
+- [X] T025 [P] [US1] Criar `frontend/src/components/delivery/ArchiveDialog.tsx`, usando `layout/Modal.tsx`:
   - `TextArea` de motivo, com contador `n/1000`;
   - o botão "Arquivar" fica desabilitado se `reason.trim()` estiver vazio ou com mais de 1.000 caracteres;
   - "Cancelar" fecha sem chamar a API;
   - erros 409 aparecem por `errorMessage`. Para `delivery_busy`, a mensagem é: "Há execuções de agentes em andamento. Aguarde o término ou cancele-as antes de arquivar."
-- [ ] T026 [US1] Criar `frontend/src/components/delivery/DeliveryActions.tsx`, um menu de ações no cabeçalho da entrega, por enquanto só com "Arquivar" (abre o `ArchiveDialog`). Em `frontend/src/components/delivery/DeliveriesView.tsx`:
+- [X] T026 [US1] Criar `frontend/src/components/delivery/DeliveryActions.tsx`, um menu de ações no cabeçalho da entrega, por enquanto só com "Arquivar" (abre o `ArchiveDialog`). Em `frontend/src/components/delivery/DeliveriesView.tsx`:
   - acrescentar abas **Ativas**/**Arquivo** na coluna da esquerda. Arquivo usa `listArchivedDeliveries` e mostra título, data, autor e motivo truncado;
   - colocar `DeliveryActions` no cabeçalho do `DeliveryDetail`;
   - selecionar uma entrega arquivada mostra, até a US2, um `Panel` somente leitura com título, objetivo, motivo, autor e data;
   - quando a entrega selecionada some da lista ativa, a seleção é limpa;
   - o estado vazio do Arquivo diz "Nenhuma entrega arquivada.".
-- [ ] T027 [US1] Criar `frontend/src/components/delivery/ArchiveDialog.test.tsx`: o botão fica desabilitado com motivo vazio ou só com espaços, a confirmação chama `api.archiveDelivery` com o motivo, e a mensagem de `delivery_busy` aparece. Criar `frontend/src/components/delivery/DeliveriesView.test.tsx`: as abas Ativas e Arquivo listam a origem certa, e selecionar uma arquivada não mostra `Board` nem `StageEditor`.
+- [X] T027 [US1] Criar `frontend/src/components/delivery/ArchiveDialog.test.tsx`: o botão fica desabilitado com motivo vazio ou só com espaços, a confirmação chama `api.archiveDelivery` com o motivo, e a mensagem de `delivery_busy` aparece. Criar `frontend/src/components/delivery/DeliveriesView.test.tsx`: as abas Ativas e Arquivo listam a origem certa, e selecionar uma arquivada não mostra `Board` nem `StageEditor`.
 
 **Checkpoint**: US1 completa e testável sozinha: arquivar funciona de ponta a ponta, e a entrega arquivada é somente leitura em toda a API.
 

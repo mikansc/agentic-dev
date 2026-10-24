@@ -3,7 +3,7 @@ import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { ThemeProvider } from 'styled-components';
 import { theme } from '../styles/theme';
-import type { Agent, AgentRun, Pipeline, TaskCard } from '../types/api';
+import type { Agent, AgentRun, DeliverySummary, Pipeline, TaskCard } from '../types/api';
 
 export function renderWithProviders(ui: ReactElement, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return {
@@ -93,6 +93,22 @@ export function makeRun(overrides: Partial<AgentRun> = {}): AgentRun {
     error: null,
     started_at: null,
     finished_at: null,
+    ...overrides,
+  };
+}
+
+export function makeDelivery(overrides: Partial<DeliverySummary> = {}): DeliverySummary {
+  return {
+    id: 'd1',
+    project_id: 'p1',
+    title: 'Autenticação via GitHub',
+    objective: 'Login com GitHub',
+    phase: 'discovery',
+    archived_at: null,
+    archived_by: null,
+    archive_reason: null,
+    created_at: '2026-10-20T10:00:00Z',
+    updated_at: '2026-10-20T10:00:00Z',
     ...overrides,
   };
 }

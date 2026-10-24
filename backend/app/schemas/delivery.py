@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import DeliveryPhase, StageStatus
 from app.schemas.task_card import TaskCardRead
@@ -13,6 +13,20 @@ class DeliveryCreate(BaseModel):
 
     title: str = Field(min_length=1, max_length=300)
     objective: str = ""
+
+
+class ArchiveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_length(cls, value: str) -> str:
+        value = value.strip()
+        if not 1 <= len(value) <= 1000:
+            raise ValueError("reason must have between 1 and 1000 characters")
+        return value
 
 
 class StageRead(BaseModel):
