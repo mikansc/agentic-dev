@@ -8,7 +8,8 @@ final answer, the skills it called and any warnings. A step only starts if the p
 succeeded, and receives the previous answer only when `chain_previous` is set.
 
 Agents without `can_write` run under the WorkspaceGuard: whatever they change in the repository
-is reverted when they finish. All jobs are serialized because they share one working tree.
+is reverted when they finish. Agents with `can_write` get edits inside the repository and a fixed
+list of shell commands auto-approved. All jobs are serialized because they share one working tree.
 """
 
 import asyncio
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.tools import git, github, workspace_guard
-from agentic_runner.tools.agent_output import AgentOutputParser
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials
 from agentic_runner.tools.process import run_streaming
 
 logger = logging.getLogger(__name__)
@@ -34,12 +35,35 @@ PromptBuilder = Callable[[dict[str, Any], str | None], str]
 DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} -- {prompt}"
 # Added to the default command for agents without write access (the guard still reverts anything else).
 READ_ONLY_TOOL_FLAGS = '--disallowedTools "Edit,Write,NotebookEdit"'
+# Agents with write access: `claude -p` has nobody to approve prompts, so edits inside the repository are
+# auto-accepted and only these shell commands run; everything else is denied (and reported).
+WRITE_ALLOWED_COMMANDS = (
+    "ls", "pwd", "mkdir",
+    "git status", "git diff", "git log", "git show", "git add", "git commit", "git rm", "git mv", "git restore",
+    "uv", "npm", "pnpm", "yarn",
+    "pytest", "ruff", "mypy", "npx vitest", "npx tsc", "npx eslint",
+)
+# Deny rules win over allow rules: nothing leaves the machine from an agent (column actions push instead).
+WRITE_DENIED_RULES = (
+    "Bash(git push *)", "Bash(npm publish *)", "Bash(pnpm publish *)", "Bash(yarn publish *)", "Bash(uv publish *)",
+)
+# User settings are skipped because user hooks may rewrite commands (e.g. `git` -> `rtk git`) past the rules.
+WRITE_TOOL_FLAGS = shlex.join(
+    [
+        "--setting-sources", "project,local",
+        "--permission-mode", "acceptEdits",
+        "--allowedTools", *(rule for cmd in WRITE_ALLOWED_COMMANDS for rule in (f"Bash({cmd})", f"Bash({cmd} *)")),
+        "--disallowedTools", *WRITE_DENIED_RULES,
+    ]
+)
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 
 
 class AgentFailed(Exception):
-    pass
+    def __init__(self, message: str, parser: AgentOutputParser | None = None) -> None:
+        super().__init__(message)
+        self.parser = parser  # set when the agent ran: its answer is still reported
 
 
 def _now() -> str:
@@ -84,7 +108,7 @@ def render_command(template: str, step: dict[str, Any], prompt: str) -> str:
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
         name=shlex.quote(step["name"]),
-        tool_flags="" if step.get("can_write") else READ_ONLY_TOOL_FLAGS,
+        tool_flags=WRITE_TOOL_FLAGS if step.get("can_write") else READ_ONLY_TOOL_FLAGS,
     )
 
 
@@ -156,9 +180,9 @@ class Executor:
         command = render_command(self.agent_command, step, prompt)
         code = await run_streaming(command, self.repo_path, on_output, env=env)
         if code != 0:
-            raise AgentFailed(f"Agent '{step['name']}' exited with code {code}")
+            raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
-            raise AgentFailed(f"Agent '{step['name']}' reported an error: {parser.output[:500]}")
+            raise AgentFailed(f"Agent '{step['name']}' reported an error: {parser.output[:500]}", parser)
         await log("system", f"✔ Agent '{step['name']}' finished\n")
         return parser
 
@@ -195,12 +219,23 @@ class Executor:
                     if reverted:
                         warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
                         await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
+            if denials := parser.permission_denials:
+                warnings.append({"code": "permission_denied", "detail": format_denials(denials, self.repo_path)})
+                await log("system", f"⛔ Agent '{step['name']}' was denied {len(denials)} action(s)\n")
+                if step.get("can_write"):
+                    # A write agent that was blocked did not finish its work: fail rather than auto-advance.
+                    raise AgentFailed(
+                        f"Agent '{step['name']}' was denied {len(denials)} action(s); see the permission_denied warning",
+                        parser,
+                    )
             result.update(status="success", output=parser.output, skills_called=parser.skills_called)
             return parser.output
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
             raise
         except Exception as exc:
+            if isinstance(exc, AgentFailed) and exc.parser is not None:
+                result.update(output=exc.parser.output, skills_called=exc.parser.skills_called)
             result.update(status="failed", error=str(exc))
             raise
         finally:

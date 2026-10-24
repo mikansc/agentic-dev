@@ -168,7 +168,7 @@ export interface AgentRunLog {
 export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
 
 export interface RunWarning {
-  code: 'write_attempt' | 'chain_input_truncated' | string;
+  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | string;
   detail: string;
 }
 

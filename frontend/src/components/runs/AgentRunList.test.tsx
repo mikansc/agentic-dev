@@ -35,6 +35,14 @@ describe('AgentRunList', () => {
     expect(within(previous!).getByText('exit 1')).toBeInTheDocument();
   });
 
+  it('explains denied permissions with the denied actions', () => {
+    const warnings = [{ code: 'permission_denied', detail: 'Denied 1 action(s): Bash git push origin main' }];
+    renderWithProviders(<AgentRunList runs={[makeRun({ status: 'failed', warnings })]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /ações negadas por falta de permissão.*Denied 1 action\(s\): Bash git push origin main/,
+    );
+  });
+
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();

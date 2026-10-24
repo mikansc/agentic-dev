@@ -90,7 +90,7 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     chained_input: Mapped[str | None] = mapped_column(Text, default=None)
     output: Mapped[str] = mapped_column(Text, default="")
     skills_called: Mapped[list[str]] = mapped_column(JSONType, default=list)
-    # [{"code": "write_attempt" | "chain_input_truncated", "detail": str}]
+    # [{"code": "write_attempt" | "chain_input_truncated" | "permission_denied", "detail": str}]
     warnings: Mapped[list[dict[str, str]]] = mapped_column(JSONType, default=list)
     status: Mapped[AgentRunStatus] = mapped_column(str_enum(AgentRunStatus), default=AgentRunStatus.PENDING)
     error: Mapped[str | None] = mapped_column(Text, default=None)

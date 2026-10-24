@@ -448,6 +448,41 @@ def test_failed_step_skips_the_remaining_ones(client: TestClient) -> None:
     assert [(r["status"], r["error"]) for r in runs] == [("failed", "exit 1"), ("skipped", None)]
 
 
+def test_denied_write_step_keeps_answer_and_warning(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT, {"name": "Reviewer"}]}})
+    warning = {"code": "permission_denied", "detail": "Denied 1 action(s): Bash git push origin main"}
+    error = f"Agent '{AGENT['name']}' was denied 1 action(s); see the permission_denied warning"
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        client.websocket_connect("/ws/runners") as runner,
+    ):
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": 0})
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": job_id,
+                "step_index": 0,
+                "status": "failed",
+                "output": "could not push",
+                "warnings": [warning],
+                "error": error,
+            }
+        )
+        failed = receive_until(browser, run_event(0, "failed"))["run"]
+        assert (failed["output"], failed["warnings"]) == ("could not push", [warning])
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "failed", "error": error})
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert [(r["status"], r["output"], r["warnings"]) for r in runs] == [
+        ("failed", "could not push", [warning]),
+        ("skipped", "", []),
+    ]
+
+
 def test_runner_disconnect_fails_the_running_step(client: TestClient) -> None:
     project, card = setup_board(client, {"doing": {"agents": [AGENT, {"name": "Reviewer"}]}})
     with client.websocket_connect("/ws/runners") as runner:

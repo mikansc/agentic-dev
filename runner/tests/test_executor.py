@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -85,17 +86,41 @@ async def test_agent_command_template_quotes_prompt(repo: Path) -> None:
 
 def test_render_prefers_explicit_command() -> None:
     assert render_command("x {prompt}", {"name": "a", "command": "make test"}, "p") == "make test"
+    assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "command": "make test", "can_write": True}, "p") == "make test"
+    # A custom template without {tool_flags} gets no permission flags at all.
+    assert render_command("mytool {prompt}", {"name": "a", "can_write": True}, "p") == "mytool p"
+
+
+def test_read_only_agents_get_no_write_permissions() -> None:
+    assert READ_ONLY_TOOL_FLAGS == '--disallowedTools "Edit,Write,NotebookEdit"'
+    for step in ({"name": "a", "can_write": False}, {"name": "a"}):
+        command = render_command(DEFAULT_AGENT_COMMAND, step, "p")
+        assert not any(flag in command for flag in ("--permission-mode", "--allowedTools", "--setting-sources"))
 
 
 def test_read_only_agents_get_edit_tools_disabled() -> None:
     template = "claude {tool_flags} {prompt}"
     assert render_command(template, {"name": "a", "can_write": False}, "p") == f"claude {READ_ONLY_TOOL_FLAGS} p"
-    assert render_command(template, {"name": "a", "can_write": True}, "p") == "claude  p"
+
+
+def test_writable_agents_get_accept_edits_and_command_allowlist() -> None:
+    args = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p"))
+    assert args[1:5] == ["--setting-sources", "project,local", "--permission-mode", "acceptEdits"]
+    allow = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
+    deny = args[args.index("--disallowedTools") + 1 : args.index("--")]
+    assert {"Bash(git commit)", "Bash(git commit *)", "Bash(mkdir *)", "Bash(ls)", "Bash(npm *)"} <= set(allow)
+    assert not {"Bash(git push *)", "Bash(git *)", "Bash(curl *)"} & set(allow)
+    assert deny == [
+        "Bash(git push *)", "Bash(npm publish *)", "Bash(pnpm publish *)", "Bash(yarn publish *)", "Bash(uv publish *)"
+    ]
+    assert args[-2:] == ["--", "p"]
 
 
 def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:
     command = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": False}, "p")
     assert command.endswith(f"{READ_ONLY_TOOL_FLAGS} -- p")
+    args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": True}, "--help me"))
+    assert args[-2:] == ["--", "--help me"]
 
 
 async def test_non_git_directory_runs_writable_agents_only(tmp_path: Path) -> None:
@@ -227,3 +252,55 @@ async def test_stage_job_chains_agents_and_returns_last_output(repo: Path) -> No
     assert finished["output"] == "- [ ] Task A"
     assert all(m["phase"] == "task_breakdown" for m in rec.of("LOG_STREAM"))
     assert any(m["stream"] == "stderr" and m["chunk"].strip() == "1" for m in rec.of("LOG_STREAM"))
+
+
+def events_command(tmp_path: Path, *events: dict[str, object]) -> str:
+    """A custom command that prints the given stream-json events (stands in for `claude -p`)."""
+    script = tmp_path / "events.jsonl"
+    script.write_text("".join(json.dumps(e) + "\n" for e in events))
+    return f"cat {script}"
+
+
+async def test_failed_step_keeps_the_agent_answer_and_skills(repo: Path, tmp_path: Path) -> None:
+    command = events_command(
+        tmp_path,
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "review"}}]}},
+        {"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "partial answer"},
+    )
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(card_job([{"name": "A", "command": command}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["output"], run["skills_called"]) == ("failed", "partial answer", ["review"])
+
+
+def push_denied(tmp_path: Path) -> str:
+    return events_command(
+        tmp_path,
+        {
+            "type": "result", "subtype": "success", "is_error": False, "result": "could not push",
+            "permission_denials": [{"tool_name": "Bash", "tool_use_id": "t", "tool_input": {"command": "git push origin main"}}],
+        },
+    )
+
+
+PUSH_DENIED_WARNING = {"code": "permission_denied", "detail": "Denied 1 action(s): Bash git push origin main"}
+
+
+async def test_writable_agent_with_denied_actions_fails(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        card_job([{"name": "Dev", "command": push_denied(tmp_path), "can_write": True}, {"name": "B", "command": "echo never"}])
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["output"], run["warnings"]) == ("failed", "could not push", [PUSH_DENIED_WARNING])
+    assert run["error"] == "Agent 'Dev' was denied 1 action(s); see the permission_denied warning"
+    assert len(rec.of("AGENT_RUN_FINISHED")) == 1 and "never" not in rec.output()
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
+
+
+async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_stage_job(stage_job([{"name": "Analyst", "command": push_denied(tmp_path)}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [PUSH_DENIED_WARNING])
+    assert rec.of("STAGE_FINISHED")[0]["status"] == "success"
