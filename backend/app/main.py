@@ -5,16 +5,20 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api import websocket
 from app.api.v1 import cards, deliveries, projects
+from app.core.basic_auth import BasicAuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
 from app.services.errors import DomainError
+from app.services.orchestrator import orchestrator
 
 
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    await orchestrator.recover_after_restart()
     monitor = asyncio.create_task(websocket.heartbeat_monitor())
     try:
         yield
@@ -35,6 +39,10 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    if settings.basic_auth_user and settings.basic_auth_password:
+        app.add_middleware(
+            BasicAuthMiddleware, username=settings.basic_auth_user, password=settings.basic_auth_password
+        )
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
@@ -47,6 +55,9 @@ def create_app() -> FastAPI:
     for router in (projects.router, deliveries.router, cards.router):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)
+    if settings.static_dir:
+        # Mounted last so API and WebSocket routes take precedence.
+        app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="frontend")
     return app
 
 

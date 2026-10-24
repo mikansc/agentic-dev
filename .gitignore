@@ -78,3 +78,7 @@ postgres_data/
 
 # Deployment
 deploy/backups/
+
+# Private keys (e.g. SSH keys downloaded from a cloud console)
+*.key
+*.pem
