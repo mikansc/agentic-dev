@@ -10,6 +10,7 @@ import type {
   DeliveryReport,
   DeliverySummary,
   KanbanColumn,
+  Me,
   Pipeline,
   Project,
   PipelineStep,
@@ -62,6 +63,7 @@ export function errorMessage(error: unknown): string {
 const data = <T>(p: Promise<{ data: T }>): Promise<T> => p.then((r) => r.data);
 
 export const api = {
+  getMe: () => data<Me>(http.get('/me')),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>

@@ -218,7 +218,7 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 ### Tests for User Story 4
 
-- [ ] T036 [US4] Em `backend/tests/test_permissions.py`:
+- [X] T036 [US4] Em `backend/tests/test_permissions.py`:
   - `admin_users=[]` → `GET /api/v1/me` traz `permissions == []` e `is_admin == false`;
   - `admin_users=["local"]` → `permissions == ["delivery.delete", "delivery.unarchive"]` (ordenadas) e `is_admin == true`;
   - com basic auth ligada e o login fora da lista → sem permissões;
@@ -226,14 +226,14 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 ### Implementation for User Story 4
 
-- [ ] T037 [US4] Criar `backend/app/core/permissions.py` com:
+- [X] T037 [US4] Criar `backend/app/core/permissions.py` com:
   - `class Permission(StrEnum)`: `DELIVERY_DELETE = "delivery.delete"` e `DELIVERY_UNARCHIVE = "delivery.unarchive"`;
   - `def permissions_for(user: CurrentUser) -> frozenset[Permission]`, com a docstring "Single grant rule; RBAC replaces only this function."; se `user.username in get_settings().admin_users`, devolve `frozenset(Permission)`, senão um conjunto vazio;
   - `def is_admin(user) -> bool`;
   - `def require(permission) -> Callable`, uma dependency que recebe `CurrentUserDep` e lança `PermissionDeniedError("Permission required", permission=permission.value)`.
-- [ ] T038 [P] [US4] Criar `backend/app/schemas/me.py` (`MeRead`: `username`, `is_admin`, `permissions: list[str]`) e `backend/app/api/v1/me.py` (`GET /me`, permissões ordenadas). Incluir `me.router` no laço de routers de `backend/app/main.py`. O T036 precisa passar.
-- [ ] T039 [P] [US4] Em `frontend/src/types/api.ts`, acrescentar `Me` e `type Permission = 'delivery.delete' | 'delivery.unarchive'`. Em `frontend/src/services/api.ts`, acrescentar `getMe()`. Criar `frontend/src/hooks/usePermissions.ts`, que usa `useQuery({queryKey: ['me'], queryFn: api.getMe, staleTime: Infinity})` e devolve `{ me, can(permission): boolean }`. Em caso de carregamento ou erro, `can` devolve `false`. O hook não expõe nem usa `is_admin` para decisões.
-- [ ] T040 [US4] Criar `frontend/src/hooks/usePermissions.test.tsx`: `can` é `false` durante o carregamento e no erro, e reflete exatamente a lista de `permissions`.
+- [X] T038 [P] [US4] Criar `backend/app/schemas/me.py` (`MeRead`: `username`, `is_admin`, `permissions: list[str]`) e `backend/app/api/v1/me.py` (`GET /me`, permissões ordenadas). Incluir `me.router` no laço de routers de `backend/app/main.py`. O T036 precisa passar.
+- [X] T039 [P] [US4] Em `frontend/src/types/api.ts`, acrescentar `Me` e `type Permission = 'delivery.delete' | 'delivery.unarchive'`. Em `frontend/src/services/api.ts`, acrescentar `getMe()`. Criar `frontend/src/hooks/usePermissions.ts`, que usa `useQuery({queryKey: ['me'], queryFn: api.getMe, staleTime: Infinity})` e devolve `{ me, can(permission): boolean }`. Em caso de carregamento ou erro, `can` devolve `false`. O hook não expõe nem usa `is_admin` para decisões.
+- [X] T040 [US4] Criar `frontend/src/hooks/usePermissions.test.tsx`: `can` é `false` durante o carregamento e no erro, e reflete exatamente a lista de `permissions`.
 
 **Checkpoint**: Permissões consultáveis no backend e no frontend. Ainda não há ação que as use.
 

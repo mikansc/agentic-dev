@@ -176,6 +176,15 @@ export interface RunWarning {
   detail: string;
 }
 
+/** Named permissions granted by the backend (GET /me); the UI decides only on these. */
+export type Permission = 'delivery.delete' | 'delivery.unarchive';
+
+export interface Me {
+  username: string;
+  is_admin: boolean;
+  permissions: Permission[];
+}
+
 export type ArchiveAction = 'archive' | 'unarchive';
 
 export interface ArchiveEvent {

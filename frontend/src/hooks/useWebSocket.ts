@@ -5,6 +5,7 @@ import type { AgentRun, Delivery, DeliveryPhase, Project, ServerEvent, TaskCard 
 import { logStore, stageLogKey, taskLogKey } from './logStore';
 
 export const queryKeys = {
+  me: ['me'] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
