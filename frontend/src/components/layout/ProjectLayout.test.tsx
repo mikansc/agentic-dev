@@ -1,0 +1,81 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { queryKeys } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import { makeProject, renderWithProviders } from '../../test/utils';
+import type { Project } from '../../types/api';
+import { ProjectLayout } from './ProjectLayout';
+
+vi.mock('../../hooks/useWebSocket', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../hooks/useWebSocket')>();
+  return { ...actual, useWebSocket: () => ({ connected: true }) };
+});
+
+vi.mock('../../hooks/useRecentProjects', () => ({
+  useRecentProjects: () => ({ ready: false, touch: vi.fn(), remove: vi.fn() }),
+}));
+
+async function renderLayout(project: Project, route = '/projects/p1/kanban') {
+  vi.spyOn(api, 'getProject').mockResolvedValue(project);
+  const result = renderWithProviders(<ProjectLayout />, { route, path: '/projects/:projectId/*' });
+  const heading = await screen.findByRole('heading', { level: 1, name: project.name });
+  return { ...result, heading, header: screen.getByRole('banner') };
+}
+
+describe('ProjectLayout header', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('does not show the repository link or URL (H1)', async () => {
+    const { header } = await renderLayout(makeProject({ repo_url: 'https://github.com/acme/demo' }));
+    expect(within(header).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(header).queryByText(/github\.com\/acme\/demo/)).not.toBeInTheDocument();
+  });
+
+  it('shows the description below the project name (H2)', async () => {
+    const { header, heading } = await renderLayout(makeProject({ description: 'Plataforma de orquestração de agentes' }));
+    const description = within(header).getByTestId('project-description');
+    expect(description).toHaveTextContent('Plataforma de orquestração de agentes');
+    expect(heading.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('renders markup in the description as literal text (H4)', async () => {
+    const { header } = await renderLayout(makeProject({ description: '<b>teste</b>' }));
+    expect(within(header).getByTestId('project-description')).toHaveTextContent('<b>teste</b>');
+    expect(header.querySelector('b')).toBeNull();
+  });
+
+  it('updates the description when the project cache changes, without remounting (H5)', async () => {
+    const project = makeProject({ description: 'antiga' });
+    const { client, heading } = await renderLayout(project);
+    act(() => client.setQueryData(queryKeys.project('p1'), { ...project, description: 'nova' }));
+    await waitFor(() => expect(screen.getByTestId('project-description')).toHaveTextContent('nova'));
+    expect(screen.getByRole('heading', { level: 1 })).toBe(heading);
+  });
+
+  it.each(['/projects/p1/settings', '/projects/p1/deliveries', '/projects/p1/pipelines'])(
+    'shows the description on %s (H6)',
+    async (route) => {
+      const { header } = await renderLayout(makeProject({ description: 'Descrição' }), route);
+      expect(within(header).getByTestId('project-description')).toHaveTextContent('Descrição');
+    },
+  );
+
+  it.each([null, '', '   \n '])('shows only the name when the description is %j (H3)', async (description) => {
+    const { header, heading } = await renderLayout(makeProject({ description }));
+    expect(within(header).queryByTestId('project-description')).not.toBeInTheDocument();
+    expect([...header.children]).toEqual([heading]);
+  });
+
+  it('hides the description once it is cleared', async () => {
+    const project = makeProject({ description: 'algo' });
+    const { client } = await renderLayout(project);
+    act(() => client.setQueryData(queryKeys.project('p1'), { ...project, description: null }));
+    await waitFor(() => expect(screen.queryByTestId('project-description')).not.toBeInTheDocument());
+  });
+
+  it('shows a description added later', async () => {
+    const project = makeProject({ description: null });
+    const { client } = await renderLayout(project);
+    act(() => client.setQueryData(queryKeys.project('p1'), { ...project, description: 'nova' }));
+    expect(await screen.findByTestId('project-description')).toHaveTextContent('nova');
+  });
+});
