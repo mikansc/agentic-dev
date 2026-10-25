@@ -18,6 +18,8 @@ AUTH_HEADER = {"Authorization": "Basic " + base64.b64encode(b"admin:s3cret").dec
 def secured(client: TestClient, tmp_path: Path) -> Iterator[TestClient]:
     """App with basic auth and a static frontend, sharing the database prepared by `client`."""
     (tmp_path / "index.html").write_text("<title>Agentic Dev</title>")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "app.js").write_text("console.log('app')")
     settings = get_settings()
     settings.basic_auth_user, settings.basic_auth_password = AUTH
     settings.static_dir = str(tmp_path)
@@ -63,6 +65,34 @@ def test_runner_websocket_uses_token_not_login(secured: TestClient) -> None:
 
 def test_api_routes_win_over_static_mount(secured: TestClient) -> None:
     assert secured.get("/api/v1/projects/not-a-uuid", auth=AUTH).status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/projects/abc/board", "/projects/abc/deliveries/archive", "/"])
+def test_page_paths_serve_the_spa(secured: TestClient, path: str) -> None:
+    response = secured.get(path, auth=AUTH)
+    assert response.status_code == 200
+    assert "<title>Agentic Dev</title>" in response.text
+
+
+def test_page_paths_still_require_login(secured: TestClient) -> None:
+    assert secured.get("/projects/abc/board").status_code == 401
+
+
+def test_real_assets_are_served(secured: TestClient) -> None:
+    assert secured.get("/assets/app.js", auth=AUTH).text == "console.log('app')"
+
+
+@pytest.mark.parametrize("path", ["/assets/missing.js", "/api/v1/missing", "/ws/missing", "/openapi.json/x"])
+def test_missing_files_and_api_paths_stay_404(secured: TestClient, path: str) -> None:
+    response = secured.get(path, auth=AUTH)
+    assert response.status_code == 404
+    assert "<title>" not in response.text
+
+
+def test_only_reads_fall_back_to_the_spa(secured: TestClient) -> None:
+    response = secured.post("/projects/abc/board", auth=AUTH)
+    assert response.status_code != 200
+    assert "<title>" not in response.text
 
 
 @pytest.mark.parametrize(

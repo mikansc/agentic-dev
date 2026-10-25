@@ -1,0 +1,43 @@
+import { Navigate, Route, Routes, useParams } from 'react-router';
+import { AppShell } from '../components/layout/AppShell';
+import { ProjectLayout } from '../components/layout/ProjectLayout';
+import { AgentsPage } from '../pages/AgentsPage';
+import { BoardPage } from '../pages/BoardPage';
+import { DeliveriesPage } from '../pages/DeliveriesPage';
+import { HomeRedirect } from '../pages/HomeRedirect';
+import { PipelinesPage } from '../pages/PipelinesPage';
+import { RunnerPage } from '../pages/RunnerPage';
+import { projectPath } from './paths';
+
+/** Remounts the layout (and reconnects the WebSocket) only when the project changes, not per page. */
+function ProjectLayoutKeyed() {
+  const { projectId } = useParams();
+  return <ProjectLayout key={projectId} />;
+}
+
+/** Absolute, because a relative target inside the splat route would resolve against the unknown segment. */
+function ToBoard() {
+  const { projectId = '' } = useParams();
+  return <Navigate replace to={projectPath(projectId)} />;
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={<HomeRedirect />} />
+        <Route path="projects/:projectId" element={<ProjectLayoutKeyed />}>
+          <Route index element={<ToBoard />} />
+          <Route path="board" element={<BoardPage />} />
+          {/* One route per page with tabs, so switching tabs keeps the page (and unsaved edits) mounted. */}
+          <Route path="deliveries/:tab?" element={<DeliveriesPage />} />
+          <Route path="pipelines/:tab?" element={<PipelinesPage />} />
+          <Route path="agents" element={<AgentsPage />} />
+          <Route path="runner" element={<RunnerPage />} />
+          <Route path="*" element={<ToBoard />} />
+        </Route>
+        <Route path="*" element={<Navigate replace to="/" />} />
+      </Route>
+    </Routes>
+  );
+}

@@ -68,6 +68,25 @@ falhar, para que a fase ou o card não avance sem o trabalho feito. Se você dep
 pessoais, use um `--agent-command` sem `{tool_flags}` e cuide das permissões nele. A coluna
 **Review** garante um Pull Request via `gh` antes dos agentes.
 
+## Navegação e URLs
+
+A navbar traz o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por nome),
+o botão **Novo projeto** e o status do runner, que leva à configuração dele. A sidebar lista as seções
+do projeto e pode ser recolhida. Cada seção tem endereço próprio:
+
+| Endereço | Página |
+|----------|--------|
+| `/projects/<id>/board` | Kanban |
+| `/projects/<id>/deliveries` · `/deliveries/archive` | Entregas: abas Ativas e Arquivo |
+| `/projects/<id>/pipelines` · `/pipelines/columns` | Pipelines: abas Fases da entrega e Colunas do Kanban |
+| `/projects/<id>/agents` | Agentes |
+| `/projects/<id>/runner` | Configuração do runner |
+
+`/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
+usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o
+`index.html`, então recarregar ou abrir um link direto funciona; arquivos e rotas da API que não existem
+continuam respondendo 404.
+
 ## Arquivo e exclusão de entregas
 
 - **Arquivar**: qualquer usuário, no cabeçalho da entrega, informando um motivo. A entrega sai da aba

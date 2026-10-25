@@ -5,13 +5,13 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from app.api import websocket
 from app.api.v1 import agents, cards, deliveries, me, projects
 from app.core.basic_auth import BasicAuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
+from app.core.spa import SpaStaticFiles
 from app.services.errors import DomainError
 from app.services.orchestrator import orchestrator
 
@@ -59,7 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(websocket.router)
     if settings.static_dir:
         # Mounted last so API and WebSocket routes take precedence.
-        app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="frontend")
+        app.mount("/", SpaStaticFiles(directory=settings.static_dir, html=True), name="frontend")
     return app
 
 

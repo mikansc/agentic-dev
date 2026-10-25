@@ -2,9 +2,10 @@ import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type D
 import { arrayMove, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrainCircuit, Plus, Save } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
+import type { PipelinesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import {
@@ -18,6 +19,7 @@ import {
   type Pipeline,
   type PipelineStep,
 } from '../../types/api';
+import { tabElementId, TabPanel } from '../layout/RouteTabs';
 import { StepEditor, type StepDraft } from './StepEditor';
 
 type Entry = StepDraft;
@@ -128,7 +130,19 @@ function PipelineBox({
   );
 }
 
-export function PipelineSettings({ projectId, onOpenAgents }: { projectId: string; onOpenAgents: () => void }) {
+export const PIPELINES_PANEL = 'pipelines-panel';
+
+interface Props {
+  projectId: string;
+  /** Which half of the pipeline is shown; the page keeps it in the URL. */
+  tab: PipelinesTab;
+  /** Tab list, rendered below the save bar so saving stays reachable from both tabs. */
+  tabs?: ReactNode;
+  onOpenAgents: () => void;
+}
+
+/** The draft covers phases and columns, so switching tabs keeps unsaved edits and one save stores both. */
+export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) {
   const queryClient = useQueryClient();
   const pipeline = useQuery({ queryKey: queryKeys.pipeline(projectId), queryFn: () => api.getPipeline(projectId) });
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
@@ -199,45 +213,49 @@ export function PipelineSettings({ projectId, onOpenAgents }: { projectId: strin
       {invalid && <ErrorText>Há passos com um agente que não existe mais: escolha outro agente ou remova o passo.</ErrorText>}
       {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
 
-      <h3 style={{ margin: 0 }}>Fases da entrega</h3>
-      <Grid>
-        {DELIVERY_PHASES.map((phase) => (
-          <PipelineBox
-            key={phase}
-            title={PHASE_LABELS[phase]}
-            entries={draft[`phase:${phase}`]}
-            agents={catalog}
-            onChange={update(`phase:${phase}`)}
-            onOpenAgents={onOpenAgents}
-          />
-        ))}
-      </Grid>
-
-      <h3 style={{ margin: 0 }}>Colunas do Kanban</h3>
-      <Grid>
-        {KANBAN_COLUMNS.map((column) => (
-          <PipelineBox
-            key={column}
-            title={COLUMN_LABELS[column]}
-            entries={draft[`column:${column}`]}
-            agents={catalog}
-            onChange={update(`column:${column}`)}
-            onOpenAgents={onOpenAgents}
-            extra={
-              <Toggle>
-                <input
-                  type="checkbox"
-                  aria-label={`Auto-advance ${COLUMN_LABELS[column]}`}
-                  checked={pipeline.data?.columns[column].auto_advance ?? false}
-                  disabled={autoAdvance.isPending || column === 'production'}
-                  onChange={(e) => autoAdvance.mutate({ column, value: e.target.checked })}
-                />
-                Auto-advance
-              </Toggle>
-            }
-          />
-        ))}
-      </Grid>
+      {tabs}
+      <TabPanel id={PIPELINES_PANEL} aria-labelledby={tabElementId(PIPELINES_PANEL, tab)}>
+        {tab === 'phases' && (
+          <Grid>
+            {DELIVERY_PHASES.map((phase) => (
+              <PipelineBox
+                key={phase}
+                title={PHASE_LABELS[phase]}
+                entries={draft[`phase:${phase}`]}
+                agents={catalog}
+                onChange={update(`phase:${phase}`)}
+                onOpenAgents={onOpenAgents}
+              />
+            ))}
+          </Grid>
+        )}
+        {tab === 'columns' && (
+          <Grid>
+            {KANBAN_COLUMNS.map((column) => (
+              <PipelineBox
+                key={column}
+                title={COLUMN_LABELS[column]}
+                entries={draft[`column:${column}`]}
+                agents={catalog}
+                onChange={update(`column:${column}`)}
+                onOpenAgents={onOpenAgents}
+                extra={
+                  <Toggle>
+                    <input
+                      type="checkbox"
+                      aria-label={`Auto-advance ${COLUMN_LABELS[column]}`}
+                      checked={pipeline.data?.columns[column].auto_advance ?? false}
+                      disabled={autoAdvance.isPending || column === 'production'}
+                      onChange={(e) => autoAdvance.mutate({ column, value: e.target.checked })}
+                    />
+                    Auto-advance
+                  </Toggle>
+                }
+              />
+            ))}
+          </Grid>
+        )}
+      </TabPanel>
     </div>
   );
 }

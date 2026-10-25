@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
+import type { DeliveriesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
 import { PHASE_LABELS, type DeliveryPhase, type TaskCard } from '../../types/api';
@@ -42,21 +43,6 @@ const Item = styled.button<{ $active: boolean }>`
   display: flex;
   flex-direction: column;
   &:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; }
-`;
-
-const Tabs = styled.div`
-  display: flex;
-  gap: 4px;
-  margin-bottom: 12px;
-`;
-
-const Tab = styled.button<{ $active: boolean }>`
-  flex: 1;
-  padding: 6px 8px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ $active, theme }) => ($active ? theme.colors.primary : theme.colors.border)};
-  background: ${({ $active, theme }) => ($active ? theme.colors.primaryMuted : 'transparent')};
-  cursor: pointer;
 `;
 
 const Reason = styled(Muted)`
@@ -152,15 +138,21 @@ function formatDate(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 }
 
-type ListTab = 'active' | 'archive';
+interface Props {
+  projectId: string;
+  /** Which list is shown; the page keeps it in the URL. */
+  tab: DeliveriesTab;
+  /** Switches to the active list (after unarchiving a delivery). */
+  onShowActive: () => void;
+  onOpenCard: (card: TaskCard) => void;
+}
 
-export function DeliveriesView({ projectId, onOpenCard }: { projectId: string; onOpenCard: (card: TaskCard) => void }) {
+export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Props) {
   const deliveries = useQuery({ queryKey: queryKeys.deliveries(projectId), queryFn: () => api.listDeliveries(projectId) });
   const archived = useQuery({
     queryKey: queryKeys.archivedDeliveries(projectId),
     queryFn: () => api.listArchivedDeliveries(projectId),
   });
-  const [tab, setTab] = useState<ListTab>('active');
   const [selected, setSelected] = useState<string | null>(null);
   const list = (tab === 'active' ? deliveries.data : archived.data) ?? [];
   // Falls back to the first item when the selection left the list (archived, unarchived or deleted).
@@ -169,14 +161,6 @@ export function DeliveriesView({ projectId, onOpenCard }: { projectId: string; o
   return (
     <Layout>
       <Panel>
-        <Tabs role="tablist">
-          <Tab role="tab" aria-selected={tab === 'active'} $active={tab === 'active'} onClick={() => setTab('active')}>
-            Ativas
-          </Tab>
-          <Tab role="tab" aria-selected={tab === 'archive'} $active={tab === 'archive'} onClick={() => setTab('archive')}>
-            Arquivo
-          </Tab>
-        </Tabs>
         <List aria-label={tab === 'active' ? 'Entregas ativas' : 'Entregas arquivadas'}>
           {list.map((d) => (
             <li key={d.id}>
@@ -205,7 +189,7 @@ export function DeliveriesView({ projectId, onOpenCard }: { projectId: string; o
           projectId={projectId}
           deliveryId={current.id}
           onUnarchived={(id) => {
-            setTab('active');
+            onShowActive();
             setSelected(id);
           }}
         />
