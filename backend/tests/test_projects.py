@@ -2,6 +2,8 @@ from fastapi.testclient import TestClient
 
 from typing import Any
 
+import pytest
+
 from tests.conftest import AGENT, make_agent, make_project
 
 
@@ -32,6 +34,49 @@ def test_list_get_and_update_project(client: TestClient) -> None:
     fetched = client.get(f"/api/v1/projects/{project['id']}").json()
     assert fetched["name"] == "Renamed"
     assert fetched["default_branch"] == "develop"
+
+
+def test_update_trims_project_name(client: TestClient) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"name": "  Novo nome  "})
+    assert response.status_code == 200
+    assert response.json()["name"] == "Novo nome"
+
+
+@pytest.mark.parametrize("name", ["   ", None, "x" * 201])
+def test_update_rejects_invalid_name(client: TestClient, name: str | None) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"name": name})
+    assert response.status_code == 422
+    assert client.get(f"/api/v1/projects/{project['id']}").json()["name"] == "Demo"
+
+
+@pytest.mark.parametrize("description", ["", "   "])
+def test_update_stores_blank_description_as_null(client: TestClient, description: str) -> None:
+    project = make_project(client, description="Old")
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"description": description})
+    assert response.status_code == 200
+    assert response.json()["description"] is None
+
+
+def test_update_keeps_multiline_description(client: TestClient) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"description": "linha 1\nlinha 2"})
+    assert response.json()["description"] == "linha 1\nlinha 2"
+
+
+def test_updating_name_and_description_keeps_repo_branch_and_token(client: TestClient) -> None:
+    project = make_project(client, repo_url="git@github.com:acme/demo.git")
+    updated = client.patch(f"/api/v1/projects/{project['id']}", json={"name": "A", "description": "B"}).json()
+    for key in ("repo_url", "default_branch", "runner_token_prefix"):
+        assert updated[key] == project[key]
+
+
+def test_create_normalizes_name_and_description(client: TestClient) -> None:
+    blank_name = client.post("/api/v1/projects", json={"name": "   ", "repo_url": "https://github.com/a/b"})
+    assert blank_name.status_code == 422
+    assert make_project(client, name=" Demo ", description="  ")["description"] is None
+    assert make_project(client, name=" Demo ")["name"] == "Demo"
 
 
 def test_get_unknown_project_is_404(client: TestClient) -> None:
