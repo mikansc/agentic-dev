@@ -1,12 +1,15 @@
+import asyncio
 import uuid
+from datetime import datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, null, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.database import db
 from app.models import (
     AgentRun,
     AgentRunLog,
@@ -21,7 +24,9 @@ from app.models import (
     StageStatus,
     TaskCard,
 )
-from tests.conftest import make_project, run_db
+from app.services import delivery_report as delivery_report_service
+from app.services.delivery_archive import backfill_report_snapshots
+from tests.conftest import make_agent, make_project, put_inline_pipeline, run_db
 
 REASON = "Replaced by the SSO delivery"
 
@@ -253,53 +258,170 @@ def test_refused_second_archive_adds_no_event(client: TestClient) -> None:
     assert len(_events(delivery["id"])) == 1
 
 
-# ---------- unarchive (US3) ----------
+# ---------- permanent archive and report snapshot (007 US3) ----------
 
 
 def _as_admin() -> None:
     get_settings().admin_users = ["local"]
 
 
-def test_unarchive_requires_the_permission(client: TestClient) -> None:
+@pytest.mark.parametrize("admin", [False, True])
+def test_archived_deliveries_cannot_be_unarchived(client: TestClient, admin: bool) -> None:
+    if admin:
+        _as_admin()
     project_id, delivery = _create(client)
     _archive(client, project_id, delivery["id"])
-    response = client.post(f"{_base(project_id, delivery['id'])}/unarchive")
-    assert response.status_code == 403
-    assert response.json()["code"] == "forbidden"
-    assert client.get(_base(project_id, delivery["id"])).json()["archived_at"] is not None
-
-
-def test_unarchive_of_an_active_delivery_is_a_conflict(client: TestClient) -> None:
-    _as_admin()
-    project_id, delivery = _create(client)
     response = client.post(f"{_base(project_id, delivery['id'])}/unarchive")
     assert response.status_code == 409
-    assert response.json()["code"] == "conflict"
+    assert response.json()["code"] == "delivery_archive_permanent"
+    assert client.get(_base(project_id, delivery["id"])).json()["archived_at"] is not None
+    assert _events(delivery["id"]) == [("archive", REASON, "local", "discovery")]
 
 
-def test_unarchive_restores_the_delivery_as_it_was(client: TestClient) -> None:
+def test_admins_no_longer_get_the_unarchive_permission(client: TestClient) -> None:
+    _as_admin()
+    assert client.get("/api/v1/me").json()["permissions"] == ["delivery.delete"]
+
+
+def _snapshot(delivery_id: str) -> dict[str, Any] | None:
+    async def work(session: AsyncSession) -> dict[str, Any] | None:
+        delivery = await session.get(Delivery, uuid.UUID(delivery_id))
+        assert delivery is not None
+        return delivery.report_snapshot
+
+    return run_db(work)
+
+
+def _clear_snapshot(delivery_id: str) -> None:
+    async def work(session: AsyncSession) -> None:
+        # null(): SQL NULL, as migrated rows have; Python None would store a JSON null.
+        await session.execute(
+            update(Delivery).where(Delivery.id == uuid.UUID(delivery_id)).values(report_snapshot=null())
+        )
+
+    run_db(work)
+
+
+def test_archiving_saves_the_report_snapshot(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    assert _snapshot(delivery["id"]) is None
+    _archive(client, project_id, delivery["id"])
+    snapshot = _snapshot(delivery["id"])
+    assert snapshot is not None
+    assert (snapshot["schema_version"], snapshot["backfilled"]) == (1, False)
+    assert datetime.fromisoformat(snapshot["generated_at"])
+    assert snapshot["report"] == client.get(f"{_base(project_id, delivery['id'])}/report").json()
+    assert snapshot["report"]["archive"]["reason"] == REASON
+
+
+def test_archive_is_undone_when_the_snapshot_fails(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    project_id, delivery = _create(client)
+
+    async def broken(*_: Any) -> None:
+        raise RuntimeError("report failed")
+
+    monkeypatch.setattr(delivery_report_service, "build_report", broken)
+    with pytest.raises(RuntimeError):
+        _archive(client, project_id, delivery["id"])
+    assert client.get(_base(project_id, delivery["id"])).json()["archived_at"] is None
+    assert _events(delivery["id"]) == []
+    assert _snapshot(delivery["id"]) is None
+
+
+def test_snapshot_survives_phase_pipeline_project_and_agent_changes(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    agent = make_agent(client, project_id, name="Architect")
+    put_inline_pipeline(client, project_id, phases={"technical_decisions": [{"name": "Architect"}]})
+    _archive(client, project_id, delivery["id"])
+    original = _snapshot(delivery["id"])
+    report_url = f"{_base(project_id, delivery['id'])}/report"
+    before = client.get(report_url).json()
+
+    phases = client.put(
+        f"/api/v1/projects/{project_id}/phases",
+        json={
+            "version": 0,
+            "phases": [
+                {"key": "discovery", "name": "Descoberta"},
+                {"key": "task_breakdown", "name": "Tarefas"},
+                {"key": "execution", "name": "Kanban"},
+            ],
+        },
+    )
+    assert phases.status_code == 200, phases.text
+    assert client.put(f"/api/v1/projects/{project_id}/pipeline", json={"phases": {}}).status_code == 200
+    assert client.patch(f"/api/v1/projects/{project_id}", json={"name": "Renamed"}).status_code == 200
+    assert client.patch(f"/api/v1/projects/{project_id}/agents/{agent['id']}", json={"name": "Lead"}).status_code == 200
+
+    assert _snapshot(delivery["id"]) == original
+    after = client.get(report_url).json()
+    assert after == before
+    assert [s["name"] for s in after["stages"]] == [
+        "Discovery",
+        "Estudos Técnicos",
+        "Decisões Técnicas",
+        "Lista de Tarefas",
+        "Execução",
+    ]
+    assert after["project"]["name"] == "Demo"
+
+
+def test_deleting_an_archived_delivery_removes_its_snapshot(client: TestClient) -> None:
     _as_admin()
     project_id, delivery = _create(client)
-    doing = _add_card(client, delivery["id"], "Doing")
-    review = _add_card(client, delivery["id"], "Review")
-    assert client.post(f"/api/v1/cards/{doing['id']}/move", json={"column": "doing"}).status_code == 200
-    assert client.post(f"/api/v1/cards/{review['id']}/move", json={"column": "review"}).status_code == 200
     _archive(client, project_id, delivery["id"])
+    assert _delete(client, project_id, delivery["id"], "Auth").status_code == 204
 
-    response = client.post(f"{_base(project_id, delivery['id'])}/unarchive")
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert (body["archived_at"], body["archived_by"], body["archive_reason"]) == (None, None, None)
-    assert body["phase"] == "discovery"
-    assert {c["title"]: c["column"] for c in body["cards"]} == {"Doing": "doing", "Review": "review"}
-    board = client.get(f"/api/v1/projects/{project_id}/board").json()
-    assert {c["id"] for c in board} == {doing["id"], review["id"]}
-    assert client.put(f"{_base(project_id, delivery['id'])}/stages/discovery", json={"content": "x"}).status_code == 200
-    assert _events(delivery["id"]) == [
-        ("archive", REASON, "local", "discovery"),
-        ("unarchive", None, "local", "discovery"),
-    ]
-    assert _archive(client, project_id, delivery["id"]).status_code == 200
+    async def work(session: AsyncSession) -> int:
+        return int(await session.scalar(select(func.count()).select_from(Delivery)) or 0)
+
+    assert run_db(work) == 0
+
+
+def test_backfill_fills_missing_snapshots_once(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    _archive(client, project_id, delivery["id"])
+    _clear_snapshot(delivery["id"])
+
+    assert asyncio.run(backfill_report_snapshots(db.session)) == 1
+    snapshot = _snapshot(delivery["id"])
+    assert snapshot is not None and snapshot["backfilled"] is True
+    assert snapshot["report"]["archive"]["reason"] == REASON
+    assert asyncio.run(backfill_report_snapshots(db.session)) == 0
+    assert _snapshot(delivery["id"]) == snapshot
+
+
+def test_backfill_failure_on_one_delivery_does_not_stop_the_others(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    ids = []
+    for title in ("First", "Second"):
+        delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": title}).json()
+        _archive(client, project["id"], delivery["id"])
+        _clear_snapshot(delivery["id"])
+        ids.append(delivery["id"])
+    real = delivery_report_service.build_report
+
+    async def flaky(session: AsyncSession, delivery_id: uuid.UUID) -> Any:
+        if str(delivery_id) == ids[0]:
+            raise RuntimeError("broken")
+        return await real(session, delivery_id)
+
+    monkeypatch.setattr(delivery_report_service, "build_report", flaky)
+    assert asyncio.run(backfill_report_snapshots(db.session)) == 1
+    assert _snapshot(ids[0]) is None
+    assert _snapshot(ids[1]) is not None
+
+
+def test_report_of_an_archived_delivery_without_snapshot_backfills_it(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    _archive(client, project_id, delivery["id"])
+    _clear_snapshot(delivery["id"])
+    report = client.get(f"{_base(project_id, delivery['id'])}/report").json()
+    snapshot = _snapshot(delivery["id"])
+    assert snapshot is not None and snapshot["backfilled"] is True
+    assert snapshot["report"] == report
 
 
 # ---------- delete (US3) ----------

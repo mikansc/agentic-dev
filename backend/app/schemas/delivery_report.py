@@ -95,3 +95,8 @@ class DeliveryReport(BaseModel):
     stages: list[StageReport]
     run_summary: list[RunSummaryItem]
     cards: list[CardReport]
+
+
+# How to read each `schema_version` of `deliveries.report_snapshot`; stored JSON is never
+# rewritten, so a new format adds an entry (with an adapter) instead of migrating (research R6).
+SNAPSHOT_SCHEMAS: dict[int, type[DeliveryReport]] = {1: DeliveryReport}

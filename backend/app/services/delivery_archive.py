@@ -1,4 +1,10 @@
-"""Archiving deliveries: read-only guard, active-work check, archive/unarchive and delete."""
+"""Archiving deliveries: read-only guard, active-work check, permanent archive with its
+report snapshot, and delete."""
+
+import logging
+import uuid
+from collections.abc import Callable
+from typing import Any
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,12 +23,17 @@ from app.models import (
     TaskCard,
 )
 from app.models.mixins import utcnow
+from app.schemas.delivery_report import DeliveryReport
 from app.schemas.ws_messages import DeliveryDeletedEvent, DeliveryEvent
-from app.services.errors import ConflictError, DeliveryArchivedError, DeliveryBusyError, ValidationFailed
+from app.services import delivery_report
+from app.services.errors import DeliveryArchivedError, DeliveryBusyError, ValidationFailed
 from app.services.orchestrator import orchestrator
 
 ACTIVE_CARD_STATUSES = (CardStatus.RUNNING, CardStatus.QUEUED)
 ACTIVE_RUN_STATUSES = (AgentRunStatus.PENDING, AgentRunStatus.RUNNING)
+SNAPSHOT_SCHEMA_VERSION = 1
+
+logger = logging.getLogger(__name__)
 
 
 async def broadcast_delivery(delivery: Delivery) -> None:
@@ -91,27 +102,56 @@ async def archive_delivery(session: AsyncSession, delivery: Delivery, reason: st
             phase=delivery.phase,
         )
     )
+    # Archive, event and snapshot commit together: if the report fails, nothing is archived (FR-020).
+    await session.flush()
+    report = await delivery_report.build_report(session, delivery.id)
+    await save_snapshot(session, delivery.id, report, backfilled=False)
     await session.commit()
     await session.refresh(delivery)
     await broadcast_delivery(delivery)
 
 
-async def unarchive_delivery(session: AsyncSession, delivery: Delivery, user: CurrentUser) -> None:
-    """Back to the list and the board exactly as it was archived (phase and cards never changed)."""
-    if delivery.archived_at is None:
-        raise ConflictError("Delivery is not archived")
-    delivery.archived_at = delivery.archived_by = delivery.archive_reason = None
-    session.add(
-        DeliveryArchiveEvent(
-            delivery_id=delivery.id,
-            action=DeliveryArchiveAction.UNARCHIVE,
-            reason=None,
-            actor=user.username,
-            phase=delivery.phase,
-        )
+def snapshot_envelope(report: DeliveryReport, *, backfilled: bool) -> dict[str, Any]:
+    return {
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
+        "generated_at": utcnow().isoformat(),
+        "backfilled": backfilled,
+        "report": report.model_dump(mode="json"),
+    }
+
+
+async def save_snapshot(
+    session: AsyncSession, delivery_id: uuid.UUID, report: DeliveryReport, *, backfilled: bool
+) -> None:
+    """Writes the audit snapshot once; the `IS NULL` guard keeps it immutable (FR-021)."""
+    await session.execute(
+        update(Delivery)
+        .where(Delivery.id == delivery_id, Delivery.report_snapshot.is_(None))
+        .values(report_snapshot=snapshot_envelope(report, backfilled=backfilled))
+        .execution_options(synchronize_session=False)
     )
-    await session.commit()
-    await broadcast_delivery(delivery)
+
+
+async def backfill_report_snapshots(session_factory: Callable[[], AsyncSession]) -> int:
+    """Snapshots archived deliveries that predate them (research R7). Idempotent; one commit per
+    delivery, so a failing report is logged and skipped without blocking the others."""
+    async with session_factory() as session:
+        ids = list(
+            await session.scalars(
+                select(Delivery.id).where(Delivery.archived_at.is_not(None), Delivery.report_snapshot.is_(None))
+            )
+        )
+    filled = 0
+    for delivery_id in ids:
+        try:
+            async with session_factory() as session:
+                report = await delivery_report.build_report(session, delivery_id)
+                await save_snapshot(session, delivery_id, report, backfilled=True)
+                await session.commit()
+            filled += 1
+        except Exception:
+            logger.exception("Could not snapshot the report of archived delivery %s", delivery_id)
+    return filled
 
 
 async def delete_delivery(session: AsyncSession, delivery: Delivery, confirm_title: str, user: CurrentUser) -> None:

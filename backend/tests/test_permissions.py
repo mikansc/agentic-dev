@@ -66,7 +66,7 @@ def test_listed_users_get_every_permission(client: TestClient) -> None:
     assert client.get("/api/v1/me").json() == {
         "username": "local",
         "is_admin": True,
-        "permissions": ["delivery.delete", "delivery.unarchive"],
+        "permissions": ["delivery.delete"],
     }
 
 

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.api.deps import SessionDep
 from app.models import AgentRun, Delivery, PipelineScope
 from app.schemas.agents import AgentRunRead
-from app.schemas.delivery_report import DeliveryReport
+from app.schemas.delivery_report import SNAPSHOT_SCHEMAS, DeliveryReport
 from app.core.current_user import CurrentUserDep
 from app.core.permissions import Permission, require
 from app.schemas.delivery import (
@@ -24,7 +24,7 @@ from app.services import delivery_archive as archive_service
 from app.services import delivery_phases as phase_service
 from app.services import delivery_report as report_service
 from app.services import projects as project_service
-from app.services.errors import NotFoundError
+from app.services.errors import ArchivePermanentError, NotFoundError
 from app.services.orchestrator import orchestrator
 
 router = APIRouter(tags=["deliveries"])
@@ -93,8 +93,17 @@ async def get_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: S
 @router.get("/projects/{project_id}/deliveries/{delivery_id}/report", response_model=DeliveryReport)
 async def delivery_report(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> DeliveryReport:
     """Read-only one-page report: stages, run summary, latest result per agent and cards."""
-    await _get(session, project_id, delivery_id)
-    return await report_service.build_report(session, delivery_id)
+    delivery = await _get(session, project_id, delivery_id)
+    if delivery.archived_at is None:
+        return await report_service.build_report(session, delivery_id)
+    # Archived: the audit snapshot is the report (FR-025), backfilled here if it is still missing.
+    snapshot = delivery.report_snapshot
+    if snapshot is not None:
+        return SNAPSHOT_SCHEMAS[snapshot["schema_version"]].model_validate(snapshot["report"])
+    report = await report_service.build_report(session, delivery_id)
+    await archive_service.save_snapshot(session, delivery_id, report, backfilled=True)
+    await session.commit()
+    return report
 
 
 @router.put("/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}", response_model=StageRead)
@@ -157,19 +166,10 @@ async def archive_delivery(
     return await _read(session, await _get(session, project_id, delivery_id))
 
 
-# The permission dependency runs before the delivery is loaded, so a user without it cannot
-# tell whether the delivery exists.
-@router.post(
-    "/projects/{project_id}/deliveries/{delivery_id}/unarchive",
-    response_model=DeliveryRead,
-    dependencies=[Depends(require(Permission.DELIVERY_UNARCHIVE))],
-)
-async def unarchive_delivery(
-    project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
-) -> DeliveryRead:
-    delivery = await _get(session, project_id, delivery_id)
-    await archive_service.unarchive_delivery(session, delivery, user)
-    return await _read(session, await _get(session, project_id, delivery_id))
+# Kept so older clients get a clear answer: archiving is permanent for every user (FR-016).
+@router.post("/projects/{project_id}/deliveries/{delivery_id}/unarchive", response_model=DeliveryRead)
+async def unarchive_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID) -> DeliveryRead:
+    raise ArchivePermanentError("Archived deliveries are permanent")
 
 
 @router.delete(

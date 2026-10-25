@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
@@ -12,13 +13,19 @@ from app.core.basic_auth import BasicAuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
 from app.core.spa import SpaStaticFiles
+from app.services.delivery_archive import backfill_report_snapshots
 from app.services.errors import DomainError
 from app.services.orchestrator import orchestrator
+
+logger = logging.getLogger(__name__)
 
 
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await orchestrator.recover_after_restart()
+    filled = await backfill_report_snapshots(db.session)
+    if filled:
+        logger.info("Saved the report snapshot of %d archived deliveries", filled)
     monitor = asyncio.create_task(websocket.heartbeat_monitor())
     try:
         yield

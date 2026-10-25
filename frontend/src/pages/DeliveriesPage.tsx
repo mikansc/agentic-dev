@@ -1,4 +1,4 @@
-import { Navigate, useNavigate, useParams } from 'react-router';
+import { Navigate, useParams } from 'react-router';
 import { DeliveriesView } from '../components/delivery/DeliveriesView';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { RouteTabs, TabPanel, tabElementId } from '../components/layout/RouteTabs';
@@ -9,7 +9,6 @@ const PANEL = 'deliveries-panel';
 
 export function DeliveriesPage() {
   const { project, openCard } = useProjectContext();
-  const navigate = useNavigate();
   const { tab: rawTab } = useParams();
   const tab = parseDeliveriesTab(rawTab);
   useDocumentTitle(SECTION_LABELS.deliveries, project.name);
@@ -27,12 +26,7 @@ export function DeliveriesPage() {
         ]}
       />
       <TabPanel id={PANEL} aria-labelledby={tabElementId(PANEL, tab)}>
-        <DeliveriesView
-          projectId={project.id}
-          tab={tab}
-          onShowActive={() => void navigate(projectPath(project.id, 'deliveries'))}
-          onOpenCard={openCard}
-        />
+        <DeliveriesView projectId={project.id} tab={tab} onOpenCard={openCard} />
       </TabPanel>
     </>
   );

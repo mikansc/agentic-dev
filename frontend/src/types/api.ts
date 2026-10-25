@@ -190,7 +190,7 @@ export interface RunWarning {
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
-export type Permission = 'delivery.delete' | 'delivery.unarchive';
+export type Permission = 'delivery.delete';
 
 export interface Me {
   username: string;
@@ -198,6 +198,7 @@ export interface Me {
   permissions: Permission[];
 }
 
+// 'unarchive' only appears in history recorded before archiving became permanent.
 export type ArchiveAction = 'archive' | 'unarchive';
 
 export interface ArchiveEvent {

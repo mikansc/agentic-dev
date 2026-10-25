@@ -72,3 +72,9 @@ class PhasesLockedError(ConflictError):
     """PUT /phases while the project has active deliveries; `active_deliveries` says how many."""
 
     code = "phases_locked"
+
+
+class ArchivePermanentError(ConflictError):
+    """Archiving is permanent: no user can unarchive a delivery (007, FR-016)."""
+
+    code = "delivery_archive_permanent"

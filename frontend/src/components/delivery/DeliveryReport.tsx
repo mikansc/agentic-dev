@@ -146,7 +146,7 @@ function RunResults({ runs }: { runs: RunResult[] }) {
   );
 }
 
-export function ReportView({ report, onUnarchived }: { report: Report; onUnarchived?: (id: string) => void }) {
+export function ReportView({ report }: { report: Report }) {
   const { delivery, archive } = report;
   return (
     <Panel data-print-root style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -160,7 +160,7 @@ export function ReportView({ report, onUnarchived }: { report: Report; onUnarchi
           <Button onClick={() => window.print()}>
             <Printer size={14} /> Imprimir
           </Button>
-          <DeliveryActions delivery={delivery} onUnarchived={onUnarchived} />
+          <DeliveryActions delivery={delivery} />
         </Row>
       </Row>
 
@@ -269,20 +269,12 @@ export function ReportView({ report, onUnarchived }: { report: Report; onUnarchi
 }
 
 /** One-page, read-only report of an archived delivery (FR-009 to FR-016). */
-export function DeliveryReport({
-  projectId,
-  deliveryId,
-  onUnarchived,
-}: {
-  projectId: string;
-  deliveryId: string;
-  onUnarchived?: (id: string) => void;
-}) {
+export function DeliveryReport({ projectId, deliveryId }: { projectId: string; deliveryId: string }) {
   const report = useQuery({
     queryKey: queryKeys.deliveryReport(projectId, deliveryId),
     queryFn: () => api.getDeliveryReport(projectId, deliveryId),
   });
   if (report.isLoading) return <Muted>Carregando relatório…</Muted>;
   if (report.error || !report.data) return <ErrorText>{errorMessage(report.error)}</ErrorText>;
-  return <ReportView report={report.data} onUnarchived={onUnarchived} />;
+  return <ReportView report={report.data} />;
 }

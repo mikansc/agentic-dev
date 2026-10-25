@@ -268,19 +268,19 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
 
 ### Tests for User Story 3
 
-- [ ] T041 [P] [US3] Em `backend/tests/test_delivery_archive.py`:
+- [X] T041 [P] [US3] Em `backend/tests/test_delivery_archive.py`:
   - **substituir** os testes de desarquivamento por: `POST …/unarchive` responde 409 `delivery_archive_permanent` para admin e não admin, e a entrega continua arquivada; `GET /me` de admin devolve `permissions == ["delivery.delete"]`;
   - **snapshot ao arquivar**: `report_snapshot` tem `schema_version=1`, `backfilled=false`, `generated_at` e `report` igual ao `GET …/report`;
   - **atomicidade**: com `build_report` forçado a lançar exceção via `monkeypatch`, o arquivamento falha e a entrega continua ativa, sem evento `archive`;
   - **imutabilidade**: depois de `PUT /phases` (renomear e remover), `PUT /pipeline`, `PATCH` de projeto e edição de agente, o `report_snapshot` continua igual ao original (comparação de `dict`);
   - **relatório após o renomeio**: `GET …/report` mostra os nomes antigos;
   - **exclusão**: excluir a entrega remove o snapshot junto.
-- [ ] T042 [P] [US3] Em `backend/tests/test_delivery_archive.py`, testar `backfill_report_snapshots`:
+- [X] T042 [P] [US3] Em `backend/tests/test_delivery_archive.py`, testar `backfill_report_snapshots`:
   - uma entrega arquivada com `report_snapshot = NULL`, gravado direto no banco, recebe o snapshot com `backfilled=true`;
   - uma segunda execução não altera nada;
   - uma falha forçada em uma entrega não impede as outras;
   - `GET …/report` de uma arquivada sem snapshot gera e grava o snapshot na hora.
-- [ ] T043 [P] [US3] Em `backend/tests/test_delivery_report.py`, testar:
+- [X] T043 [P] [US3] Em `backend/tests/test_delivery_report.py`, testar:
   - `stages[]` com `name` e `position` na ordem do projeto;
   - etapa órfã (key fora da configuração) no fim com `name = key`;
   - `target_name` em `run_summary` e `latest_runs`;
@@ -288,21 +288,21 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
 
 ### Implementation for User Story 3
 
-- [ ] T044 [P] [US3] Em `backend/app/core/permissions.py`, remover `DELIVERY_UNARCHIVE`. Em `backend/app/services/errors.py`, acrescentar `ArchivePermanentError(ConflictError)`, com `code = "delivery_archive_permanent"`.
-- [ ] T045 [US3] Em `backend/app/services/delivery_archive.py`:
+- [X] T044 [P] [US3] Em `backend/app/core/permissions.py`, remover `DELIVERY_UNARCHIVE`. Em `backend/app/services/errors.py`, acrescentar `ArchivePermanentError(ConflictError)`, com `code = "delivery_archive_permanent"`.
+- [X] T045 [US3] Em `backend/app/services/delivery_archive.py`:
   - **remover** `unarchive_delivery`;
   - **em `archive_delivery`**, depois de `session.add(DeliveryArchiveEvent(...))`, fazer `await session.flush()`, `report = await build_report(session, delivery.id)` e `UPDATE deliveries SET report_snapshot = :env WHERE id = :id AND report_snapshot IS NULL`. Só então fazer o commit, deixando que qualquer exceção desfaça tudo;
   - **criar `def snapshot_envelope(report, *, backfilled: bool) -> dict`** com `schema_version=1`, `generated_at=utcnow().isoformat()`, `backfilled` e `report=report.model_dump(mode="json")`;
   - **criar `async def backfill_report_snapshots(session_factory) -> int`**, que percorre os ids com `archived_at IS NOT NULL AND report_snapshot IS NULL`, usa uma sessão e um commit por entrega e loga as falhas com `logging.getLogger(__name__)`. A função devolve quantas preencheu.
 
   Evitar o import circular com `delivery_report` (import local, se necessário).
-- [ ] T046 [US3] Em `backend/app/api/v1/deliveries.py`:
+- [X] T046 [US3] Em `backend/app/api/v1/deliveries.py`:
   - **`POST …/unarchive`** passa a lançar sempre `ArchivePermanentError("Archived deliveries are permanent")` e perde a dependência `require(Permission.DELIVERY_UNARCHIVE)`;
   - **`GET …/report`** de uma entrega arquivada: se houver `report_snapshot`, devolve `SNAPSHOT_SCHEMAS[snapshot["schema_version"]].model_validate(snapshot["report"])`. Se não houver, gera com `snapshot_envelope(..., backfilled=True)`, grava com o mesmo `UPDATE` condicional e devolve. Uma entrega ativa continua montada na hora.
 
   Acrescentar `SNAPSHOT_SCHEMAS: dict[int, type[DeliveryReport]] = {1: DeliveryReport}` em `backend/app/schemas/delivery_report.py`.
-- [ ] T047 [US3] Em `backend/app/main.py`, no `lifespan`, depois de `orchestrator.recover_after_restart()`, chamar `await backfill_report_snapshots(db.session_factory)` (ou o nome equivalente da fábrica de sessão em `backend/app/core/database.py`) e logar a quantidade.
-- [ ] T048 [P] [US3] Frontend:
+- [X] T047 [US3] Em `backend/app/main.py`, no `lifespan`, depois de `orchestrator.recover_after_restart()`, chamar `await backfill_report_snapshots(db.session_factory)` (ou o nome equivalente da fábrica de sessão em `backend/app/core/database.py`) e logar a quantidade.
+- [X] T048 [P] [US3] Frontend:
   - em `frontend/src/types/api.ts`, remover `'delivery.unarchive'` de `Permission`;
   - em `frontend/src/services/api.ts`, remover `unarchiveDelivery`;
   - em `frontend/src/components/delivery/DeliveryActions.tsx`, remover a mutação e o item "Desarquivar";
@@ -311,6 +311,14 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
   Atualizar `DeliveryActions.test.tsx` e `frontend/src/hooks/usePermissions.test.tsx`: nenhum usuário, nem admin, vê "Desarquivar".
 
 **Checkpoint**: As três histórias funcionam. Arquivamento permanente, e relatórios estáveis diante de mudanças de fases.
+
+**Notas da implementação**:
+- O snapshot é gravado com `UPDATE … WHERE report_snapshot IS NULL` por `save_snapshot`, usado no arquivamento, no backfill do `lifespan` e no backfill sob demanda do `GET …/report`.
+- A coluna usa `JSON` simples, que grava `None` do Python como JSON `null`. Linhas migradas e entregas novas têm SQL `NULL`. Os testes que simulam entregas antigas usam `sqlalchemy.null()`.
+- A T043 já passava com o relatório autossuficiente da Foundational; os testes agora cobrem esse comportamento.
+- Removidos também `onUnarchived` (`DeliveryReport`, `ReportView`) e `onShowActive` (`DeliveriesView`, `DeliveriesPage`), que só serviam ao desarquivamento.
+- Fora do plano: o diálogo de arquivamento passou a avisar "O arquivamento é permanente: não é possível desarquivar depois."
+- Validado em SQLite e no PostgreSQL (banco descartável). No app real: arquivar, `unarchive` com 409, backfill ao reiniciar o servidor e relatório com os nomes antigos depois de renomear e remover fases.
 
 ---
 

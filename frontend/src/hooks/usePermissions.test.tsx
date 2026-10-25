@@ -8,7 +8,7 @@ function Probe() {
   const { can } = usePermissions();
   return (
     <span data-testid="can">
-      {can('delivery.delete') ? 'delete' : '-'} {can('delivery.unarchive') ? 'unarchive' : '-'}
+      {can('delivery.delete') ? 'delete' : '-'}
     </span>
   );
 }
@@ -17,19 +17,19 @@ describe('usePermissions', () => {
   it('allows nothing while loading', () => {
     vi.spyOn(api, 'getMe').mockReturnValue(new Promise(() => {}));
     renderWithProviders(<Probe />);
-    expect(screen.getByTestId('can')).toHaveTextContent('- -');
+    expect(screen.getByTestId('can')).toHaveTextContent('-');
   });
 
   it('allows nothing when /me fails', async () => {
     const getMe = vi.spyOn(api, 'getMe').mockRejectedValue(new Error('boom'));
     renderWithProviders(<Probe />);
     await vi.waitFor(() => expect(getMe).toHaveBeenCalled());
-    expect(screen.getByTestId('can')).toHaveTextContent('- -');
+    expect(screen.getByTestId('can')).toHaveTextContent('-');
   });
 
   it('follows the permission list, not is_admin', async () => {
-    vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'ana', is_admin: true, permissions: ['delivery.unarchive'] });
+    vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'ana', is_admin: false, permissions: ['delivery.delete'] });
     renderWithProviders(<Probe />);
-    expect(await screen.findByText('- unarchive')).toBeInTheDocument();
+    expect(await screen.findByText('delete')).toBeInTheDocument();
   });
 });

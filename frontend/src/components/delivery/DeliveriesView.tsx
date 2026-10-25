@@ -146,12 +146,10 @@ interface Props {
   projectId: string;
   /** Which list is shown; the page keeps it in the URL. */
   tab: DeliveriesTab;
-  /** Switches to the active list (after unarchiving a delivery). */
-  onShowActive: () => void;
   onOpenCard: (card: TaskCard) => void;
 }
 
-export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Props) {
+export function DeliveriesView({ projectId, tab, onOpenCard }: Props) {
   const deliveries = useQuery({ queryKey: queryKeys.deliveries(projectId), queryFn: () => api.listDeliveries(projectId) });
   const archived = useQuery({
     queryKey: queryKeys.archivedDeliveries(projectId),
@@ -159,7 +157,7 @@ export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Pro
   });
   const [selected, setSelected] = useState<string | null>(null);
   const list = (tab === 'active' ? deliveries.data : archived.data) ?? [];
-  // Falls back to the first item when the selection left the list (archived, unarchived or deleted).
+  // Falls back to the first item when the selection left the list (archived or deleted).
   const current = list.find((d) => d.id === selected) ?? list[0] ?? null;
 
   return (
@@ -189,14 +187,7 @@ export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Pro
         {tab === 'active' && <NewDelivery projectId={projectId} onCreated={setSelected} />}
       </Panel>
       {current && tab === 'archive' ? (
-        <DeliveryReport
-          projectId={projectId}
-          deliveryId={current.id}
-          onUnarchived={(id) => {
-            onShowActive();
-            setSelected(id);
-          }}
-        />
+        <DeliveryReport projectId={projectId} deliveryId={current.id} />
       ) : current ? (
         <DeliveryDetail projectId={projectId} deliveryId={current.id} onOpenCard={onOpenCard} />
       ) : (
