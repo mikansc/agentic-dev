@@ -1570,5 +1570,11 @@
     "seen": 1792901052.1797209,
     "ast_hash": "fb91a35d6870111898031f5b7733e34e",
     "semantic_hash": ""
+  },
+  "CLAUDE.md": {
+    "mtime": 1792901104.4254594,
+    "seen": 1792901135.318681,
+    "ast_hash": "59527aa709f76c6715e0c2816aa1fcda",
+    "semantic_hash": ""
   }
 }
