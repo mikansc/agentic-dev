@@ -9,6 +9,7 @@ from agentic_runner.executor import (
     MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
     Executor,
+    build_stage_prompt,
     render_command,
 )
 from tests.conftest import Recorder, card_job, git, stage_job
@@ -304,3 +305,22 @@ async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_pa
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [PUSH_DENIED_WARNING])
     assert rec.of("STAGE_FINISHED")[0]["status"] == "success"
+
+
+def test_stage_prompt_uses_the_phase_name_when_sent() -> None:
+    step = {"name": "Security", "prompt": "Review"}
+    job = stage_job([], phase="p_9f3a1c20", phase_name="Revisão de Segurança", context={"Descoberta": "Scope"})
+    prompt = build_stage_prompt(job, step)
+    assert "## Current phase: Revisão de Segurança" in prompt
+    assert "## Approved artifact — Descoberta\nScope" in prompt
+
+
+def test_stage_prompt_falls_back_to_the_key_without_phase_name() -> None:
+    # Control planes older than ADR-0005 send no phase_name.
+    prompt = build_stage_prompt(stage_job([]), {"name": "Analyst"})
+    assert "## Current phase: discovery" in prompt
+
+
+def test_task_breakdown_is_still_recognised_by_key_after_a_rename() -> None:
+    job = stage_job([], phase="task_breakdown", phase_name="Tarefas")
+    assert "Markdown checklist" in build_stage_prompt(job, {"name": "Planner"})

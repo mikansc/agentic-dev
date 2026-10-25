@@ -152,7 +152,7 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
 
 ### Tests for User Story 1
 
-- [ ] T021 [P] [US1] Criar `backend/tests/test_delivery_phases.py` cobrindo as linhas "Edição" e "Fluxo" de [quickstart.md](quickstart.md#testes-automatizados):
+- [X] T021 [P] [US1] Criar `backend/tests/test_delivery_phases.py` cobrindo as linhas "Edição" e "Fluxo" de [quickstart.md](quickstart.md#testes-automatizados):
   - **`GET /phases`**: formato do contrato, `fixed` e `agent_count`;
   - **PUT que adiciona, renomeia e remove**: a resposta, os `pipeline_steps` da removida apagados e o agente ainda presente em `GET /agents`;
   - **casos 422**: nome vazio ou com só espaços; 61 caracteres; duplicado por `casefold`; sem `task_breakdown`; `execution` fora do fim; fase nova depois de `task_breakdown`; 13 itens; fases existentes reordenadas; key desconhecido ou repetido;
@@ -160,19 +160,19 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
   - **`phases_version`**: incrementa a cada PUT;
   - **`PUT /pipeline` com key inexistente ou `execution`**: 422 `unknown_phase`;
   - **entrega nova**: percorre as fases configuradas, e sair de `task_breakdown` renomeada gera os cards.
-- [ ] T022 [P] [US1] Em `backend/tests/test_websocket_protocol.py`, acrescentar dois testes:
+- [X] T022 [P] [US1] Em `backend/tests/test_websocket_protocol.py`, acrescentar dois testes:
   - `PUT /phases` emite `PHASES_UPDATED{project_id, version}`;
   - `STAGE_DISPATCH` de uma fase nova traz `phase` = key, `phase_name` = nome e `context` indexado pelos nomes das fases aprovadas.
 
 ### Implementation for User Story 1
 
-- [ ] T023 [P] [US1] Acrescentar a `backend/app/schemas/phases.py` (que já tem `PhaseRead`/`PhaseConfigRead` desde a T020a) conforme [contracts/rest-api.md](contracts/rest-api.md#fases-do-projeto), com `extra="forbid"` nos modelos de escrita:
+- [X] T023 [P] [US1] Acrescentar a `backend/app/schemas/phases.py` (que já tem `PhaseRead`/`PhaseConfigRead` desde a T020a) conforme [contracts/rest-api.md](contracts/rest-api.md#fases-do-projeto), com `extra="forbid"` nos modelos de escrita:
   - `PhaseRead`: `key`, `name`, `position`, `fixed`, `agent_count`;
   - `PhaseConfigRead`: `version`, `editable`, `active_deliveries`, `phases`;
   - `PhaseWrite`: `key: str | None = None`, `name: str`, com `strip` e de 1 a 60 caracteres;
   - `PhaseConfigUpdate`: `version: int`, `phases: list[PhaseWrite]`, com no mínimo 2 e no máximo 12 itens.
-- [ ] T024 [P] [US1] Em `backend/app/services/errors.py`, acrescentar `PhasesChangedError(ConflictError)`, com `code = "phases_changed"` e `extra` com `version`, e `UnknownPhaseError(ValidationFailed)`, com `code = "unknown_phase"`.
-- [ ] T025 [US1] Em `backend/app/services/delivery_phases.py`, implementar:
+- [X] T024 [P] [US1] Em `backend/app/services/errors.py`, acrescentar `PhasesChangedError(ConflictError)`, com `code = "phases_changed"` e `extra` com `version`, e `UnknownPhaseError(ValidationFailed)`, com `code = "unknown_phase"`.
+- [X] T025 [US1] Em `backend/app/services/delivery_phases.py`, implementar:
   - `get_config` já existe (T020a).
   - **`async def replace_phases(session, project_id, data) -> PhaseConfigRead`**, nesta ordem:
     1. carrega o projeto;
@@ -182,15 +182,15 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
     5. apaga as `DeliveryPhaseConfig` do projeto, faz `flush` e reinsere com as novas posições;
     6. apaga os `PipelineStep` com `scope=PHASE` e `target` nos keys removidos;
     7. faz `phases_version += 1`, commit e broadcast de `PhasesUpdatedEvent`.
-- [ ] T026 [US1] Acrescentar `PUT /projects/{project_id}/phases` (`response_model=PhaseConfigRead`) a `backend/app/api/v1/phases.py`, onde o `GET` já existe (T020a). Acrescentar `class PhasesUpdatedEvent(_Msg)` (`type="PHASES_UPDATED"`, `project_id`, `version`) em `backend/app/schemas/ws_messages.py`.
-- [ ] T027 [US1] Em `backend/app/services/projects.py`, `_validate_agents` passa a rejeitar chaves de `data.phases` que não sejam keys do projeto ou que sejam `EXECUTION`, com `UnknownPhaseError` e `loc = ["phases", key]`. Em `backend/app/services/orchestrator.py`, no `STAGE_DISPATCH`:
+- [X] T026 [US1] Acrescentar `PUT /projects/{project_id}/phases` (`response_model=PhaseConfigRead`) a `backend/app/api/v1/phases.py`, onde o `GET` já existe (T020a). Acrescentar `class PhasesUpdatedEvent(_Msg)` (`type="PHASES_UPDATED"`, `project_id`, `version`) em `backend/app/schemas/ws_messages.py`.
+- [X] T027 [US1] Em `backend/app/services/projects.py`, `_validate_agents` passa a rejeitar chaves de `data.phases` que não sejam keys do projeto ou que sejam `EXECUTION`, com `UnknownPhaseError` e `loc = ["phases", key]`. Em `backend/app/services/orchestrator.py`, no `STAGE_DISPATCH`:
   - preencher `phase_name`;
   - indexar `context` pelo nome das fases aprovadas, na ordem de `ordered_phases`.
 
   Acrescentar `phase_name: str | None = None` a `StageDispatch` em `backend/app/schemas/ws_messages.py`.
-- [ ] T028 [P] [US1] Em `runner/agentic_runner/executor.py`, usar `job.get("phase_name") or job["phase"]` no cabeçalho `## Current phase:`. Manter a comparação `job["phase"] == "task_breakdown"`. Acrescentar a `runner/tests/test_executor.py` um caso com `phase_name` e outro sem, para garantir a compatibilidade.
-- [ ] T029 [P] [US1] Em `frontend/src/services/api.ts`, acrescentar `updatePhases(projectId, body: { version: number; phases: { key?: string; name: string }[] })`. Em `frontend/src/hooks/useWebSocket.ts`, tratar `PHASES_UPDATED` invalidando `['phases', projectId]`, `['pipeline', projectId]` e `['agents', projectId]`, e acrescentar o tipo ao `ServerEvent` em `frontend/src/types/api.ts`.
-- [ ] T030 [US1] Criar `frontend/src/components/settings/PhaseListEditor.tsx`, em Styled Components, sem Tailwind:
+- [X] T028 [P] [US1] Em `runner/agentic_runner/executor.py`, usar `job.get("phase_name") or job["phase"]` no cabeçalho `## Current phase:`. Manter a comparação `job["phase"] == "task_breakdown"`. Acrescentar a `runner/tests/test_executor.py` um caso com `phase_name` e outro sem, para garantir a compatibilidade.
+- [X] T029 [P] [US1] Em `frontend/src/services/api.ts`, acrescentar `updatePhases(projectId, body: { version: number; phases: { key?: string; name: string }[] })`. Em `frontend/src/hooks/useWebSocket.ts`, tratar `PHASES_UPDATED` invalidando `['phases', projectId]`, `['pipeline', projectId]` e `['agents', projectId]`, e acrescentar o tipo ao `ServerEvent` em `frontend/src/types/api.ts`.
+- [X] T030 [US1] Criar `frontend/src/components/settings/PhaseListEditor.tsx`, em Styled Components, sem Tailwind:
   - edita uma cópia local de `PhaseConfig.phases`;
   - nome editável inline, com contador até 60 caracteres e erros de validação por campo;
   - botão "Remover" apenas para `!fixed`, com diálogo de confirmação "Esta fase tem N agentes configurados; essa configuração será perdida. Os agentes continuam no catálogo.";
@@ -199,8 +199,8 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
   - mapeia o `422` para os campos e o `409 phases_changed` para o aviso "A configuração de fases mudou. Recarregue para continuar".
 
   Quando chega um `PHASES_UPDATED` com outra `version` e há rascunho sujo, o rascunho é mantido e o mesmo aviso aparece.
-- [ ] T031 [US1] Em `frontend/src/components/settings/PipelineSettings.tsx`, renderizar `PhaseListEditor` no topo da aba "Fases da entrega", com o editor de agentes por fase abaixo, iterando as fases da configuração.
-- [ ] T032 [P] [US1] Criar `frontend/src/components/settings/PhaseListEditor.test.tsx` cobrindo:
+- [X] T031 [US1] Em `frontend/src/components/settings/PipelineSettings.tsx`, renderizar `PhaseListEditor` no topo da aba "Fases da entrega", com o editor de agentes por fase abaixo, iterando as fases da configuração.
+- [X] T032 [P] [US1] Criar `frontend/src/components/settings/PhaseListEditor.test.tsx` cobrindo:
   - adicionar, renomear e remover, e o corpo enviado no PUT;
   - fases fixas sem "Remover";
   - posição de uma fase nova limitada a antes de "Lista de Tarefas";
@@ -210,6 +210,10 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
   Atualizar `frontend/src/hooks/useWebSocket.test.ts` com o novo evento.
 
 **Checkpoint**: Fases editáveis de ponta a ponta. **Ainda não é seguro implantar**: falta o bloqueio por entregas ativas (US2).
+
+**Notas da implementação**:
+- O `PhaseListEditor` também aparece quando o projeto ainda não tem agentes, acima do aviso "Nenhum agente cadastrado", porque editar fases não depende de agentes.
+- Validado no app real (backend em SQLite descartável): adicionar, renomear e remover fases, salvar (pipeline da fase removida apagado) e o aviso de configuração alterada chegando via `PHASES_UPDATED`.
 
 ---
 

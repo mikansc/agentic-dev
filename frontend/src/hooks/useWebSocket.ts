@@ -81,6 +81,12 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       }
       break;
     }
+    case 'PHASES_UPDATED':
+      // Renamed or removed phases change the phase pipelines and the agents' usages too.
+      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
+      break;
     case 'AGENTS_CHANGED':
       void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });

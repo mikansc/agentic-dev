@@ -18,6 +18,7 @@ import {
   type PipelineStep,
 } from '../../types/api';
 import { tabElementId, TabPanel } from '../layout/RouteTabs';
+import { PhaseListEditor } from './PhaseListEditor';
 import { StepEditor, type StepDraft } from './StepEditor';
 
 type Entry = StepDraft;
@@ -179,17 +180,22 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
   if (pipeline.error || agents.error) return <ErrorText>{errorMessage(pipeline.error ?? agents.error)}</ErrorText>;
   if (pipeline.isLoading || agents.isLoading || !draft) return <Muted>Carregando pipeline…</Muted>;
   const catalog = agents.data ?? [];
+  // Editing the phases themselves needs no agents, so it is shown even before the first one exists.
+  const phaseEditor = tab === 'phases' ? <PhaseListEditor projectId={projectId} /> : null;
   if (catalog.length === 0) {
     return (
-      <Panel>
-        <EmptyState>
-          <strong>Nenhum agente cadastrado</strong>
-          <Muted>Os pipelines são montados escolhendo agentes do catálogo do projeto. Cadastre o primeiro agente para começar.</Muted>
-          <Button $variant="primary" onClick={onOpenAgents}>
-            <BrainCircuit size={14} /> Cadastrar agente
-          </Button>
-        </EmptyState>
-      </Panel>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {phaseEditor}
+        <Panel>
+          <EmptyState>
+            <strong>Nenhum agente cadastrado</strong>
+            <Muted>Os pipelines são montados escolhendo agentes do catálogo do projeto. Cadastre o primeiro agente para começar.</Muted>
+            <Button $variant="primary" onClick={onOpenAgents}>
+              <BrainCircuit size={14} /> Cadastrar agente
+            </Button>
+          </EmptyState>
+        </Panel>
+      </div>
     );
   }
 
@@ -214,18 +220,21 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
       {tabs}
       <TabPanel id={PIPELINES_PANEL} aria-labelledby={tabElementId(PIPELINES_PANEL, tab)}>
         {tab === 'phases' && (
-          <Grid>
-            {pipeline.data!.phases.map(({ key, name }) => (
-              <PipelineBox
-                key={key}
-                title={name}
-                entries={draft[`phase:${key}`] ?? []}
-                agents={catalog}
-                onChange={update(`phase:${key}`)}
-                onOpenAgents={onOpenAgents}
-              />
-            ))}
-          </Grid>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {phaseEditor}
+            <Grid>
+              {pipeline.data!.phases.map(({ key, name }) => (
+                <PipelineBox
+                  key={key}
+                  title={name}
+                  entries={draft[`phase:${key}`] ?? []}
+                  agents={catalog}
+                  onChange={update(`phase:${key}`)}
+                  onOpenAgents={onOpenAgents}
+                />
+              ))}
+            </Grid>
+          </div>
         )}
         {tab === 'columns' && (
           <Grid>

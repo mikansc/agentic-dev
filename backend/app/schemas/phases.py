@@ -1,6 +1,10 @@
 """Delivery phase configuration of a project (contracts/rest-api.md, "Fases do projeto")."""
 
-from pydantic import BaseModel
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.models.enums import MAX_PHASES, PHASE_KEY_MAX, PHASE_NAME_MAX
 
 
 class PhaseRead(BaseModel):
@@ -19,3 +23,20 @@ class PhaseConfigRead(BaseModel):
     editable: bool
     active_deliveries: int
     phases: list[PhaseRead]
+
+
+class PhaseWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Existing phase (possibly renamed); omitted for a new phase, whose key the server generates.
+    key: Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)] | None = None
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PHASE_NAME_MAX)]
+
+
+class PhaseConfigUpdate(BaseModel):
+    """The whole ordered list; existing keys missing from it are removed (research R3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: int
+    phases: list[PhaseWrite] = Field(min_length=2, max_length=MAX_PHASES)

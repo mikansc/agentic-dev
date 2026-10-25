@@ -20,7 +20,7 @@ from app.schemas.agents import AgentSummary, StepRead, StepWrite
 from app.schemas.stage_config import ColumnPipelineRead, PhasePipelineRead, PipelineRead, PipelineUpdate
 from app.services.delivery_phases import ordered_phases, seed_defaults
 from app.services.connection_manager import manager
-from app.services.errors import NotFoundError, ValidationFailed
+from app.services.errors import NotFoundError, UnknownPhaseError, ValidationFailed
 
 
 async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
@@ -182,7 +182,19 @@ async def _replace_steps(
     )
 
 
+async def _validate_phase_keys(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> None:
+    """Phase pipelines exist for the project's refinement phases only; Execution's agents live in the columns."""
+    keys = {phase.key for phase in await ordered_phases(session, project_id)} - {EXECUTION}
+    unknown = [key for key in data.phases if key not in keys]
+    if unknown:
+        raise UnknownPhaseError(
+            "Pipeline references unknown phases",
+            errors=[{"loc": ["phases", key], "msg": "Phase not found in project"} for key in unknown],
+        )
+
+
 async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> PipelineRead:
+    await _validate_phase_keys(session, project_id, data)
     await _validate_agents(session, project_id, data)
     for phase, steps in data.phases.items():
         await _replace_steps(session, project_id, PipelineScope.PHASE, phase, steps)

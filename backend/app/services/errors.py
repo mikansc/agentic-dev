@@ -54,3 +54,15 @@ class DeliveryBusyError(ConflictError):
 class PermissionDeniedError(DomainError):
     status_code = 403
     code = "forbidden"
+
+
+class PhasesChangedError(ConflictError):
+    """PUT /phases sent a stale `version`: someone else saved the configuration meanwhile."""
+
+    code = "phases_changed"
+
+
+class UnknownPhaseError(ValidationFailed):
+    """A pipeline references a phase key the project does not have (or Execution)."""
+
+    code = "unknown_phase"

@@ -36,4 +36,19 @@ describe('applyServerEvent', () => {
     applyServerEvent(client, 'p1', { type: 'LOG_STREAM', task_id: 'card-9', job_id: null, stream: 'stdout', chunk: 'hi\n' });
     expect(logStore.get(taskLogKey('card-9'))).toEqual([{ stream: 'stdout', chunk: 'hi\n' }]);
   });
+
+  it('refetches phases, pipelines and agents when the phases are saved', () => {
+    const client = new QueryClient();
+    for (const key of [queryKeys.phases('p1'), queryKeys.pipeline('p1'), queryKeys.agents('p1'), queryKeys.board('p1')]) {
+      client.setQueryData(key, {});
+    }
+    applyServerEvent(client, 'p1', { type: 'PHASES_UPDATED', project_id: 'p1', version: 2 });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+    expect([stale(queryKeys.phases('p1')), stale(queryKeys.pipeline('p1')), stale(queryKeys.agents('p1'))]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(stale(queryKeys.board('p1'))).toBe(false);
+  });
 });

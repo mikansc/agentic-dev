@@ -50,6 +50,7 @@ from app.schemas.ws_messages import (
 )
 from app.services import projects as project_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
+from app.services.delivery_phases import ordered_phases
 from app.services.errors import ConflictError, JobRunningError, NoRunnerError, NotFoundError
 from app.services.task_parser import parse_tasks
 
@@ -492,11 +493,15 @@ class Orchestrator:
         if runner is None:
             raise NoRunnerError("No Local Runner is online for this project")
         job_id = uuid.uuid4()
-        context = {
+        phases = await ordered_phases(session, delivery.project_id)
+        names = {phase.key: phase.name for phase in phases}
+        approved = {
             s.phase: s.content
             for s in delivery.stages
             if s.status == StageStatus.APPROVED and s.phase != stage.phase
         }
+        # Keyed by phase name, in the project's order, so agents read "Approved artifact — Estudos Técnicos".
+        context = {phase.name: approved[phase.key] for phase in phases if phase.key in approved}
         stage.status = StageStatus.RUNNING
         stage.artifacts = {**stage.artifacts, "job_id": str(job_id), "error": None}
         specs = step_specs(steps)
@@ -513,6 +518,7 @@ class Orchestrator:
                 job_id=job_id,
                 delivery_id=delivery.id,
                 phase=stage.phase,
+                phase_name=names.get(stage.phase, stage.phase),
                 title=delivery.title,
                 objective=delivery.objective,
                 context=context,

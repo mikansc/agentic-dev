@@ -145,9 +145,11 @@ class StageDispatch(_Msg):
     job_id: uuid.UUID
     delivery_id: uuid.UUID
     phase: PhaseKey
+    # Display name of `phase`; optional for the runner, which falls back to the key.
+    phase_name: str | None = None
     title: str
     objective: str
-    # Approved artifacts of earlier phases, keyed by phase, so agents build on prior work.
+    # Approved artifacts of earlier phases, keyed by phase name in the project's order, so agents build on prior work.
     context: dict[str, str]
     steps: list[StepSpec]
 
@@ -193,6 +195,14 @@ class DeliveryEvent(_Msg):
     delivery_id: uuid.UUID
     phase: PhaseKey
     archived: bool = False
+
+
+class PhasesUpdatedEvent(_Msg):
+    """The project's phase configuration was saved; clients refetch it."""
+
+    type: Literal["PHASES_UPDATED"] = "PHASES_UPDATED"
+    project_id: uuid.UUID
+    version: int
 
 
 class DeliveryDeletedEvent(_Msg):

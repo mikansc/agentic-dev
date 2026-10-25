@@ -49,6 +49,12 @@ export interface PipelineUpdate {
   columns?: Partial<Record<KanbanColumn, { steps: StepWrite[]; auto_advance: boolean }>>;
 }
 
+/** Body of PUT /phases: the whole ordered list; items without `key` are new phases. */
+export interface PhaseConfigUpdate {
+  version: number;
+  phases: { key?: string; name: string }[];
+}
+
 export function errorCode(error: unknown): string | undefined {
   return error instanceof AxiosError ? (error.response?.data as ApiErrorBody | undefined)?.code : undefined;
 }
@@ -76,6 +82,7 @@ export const api = {
     data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 
   getPhases: (id: string) => data<PhaseConfig>(http.get(`/projects/${id}/phases`)),
+  updatePhases: (id: string, body: PhaseConfigUpdate) => data<PhaseConfig>(http.put(`/projects/${id}/phases`, body)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
   setAutoAdvance: (id: string, column: KanbanColumn, autoAdvance: boolean) =>

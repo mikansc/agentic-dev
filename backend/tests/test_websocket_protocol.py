@@ -576,3 +576,42 @@ def test_unarchive_and_delete_broadcast_to_clients(client: TestClient) -> None:
         assert client.request("DELETE", base, json={"confirm_title": "D"}).status_code == 204
         deleted = receive_until(ws, lambda m: m["type"] == "DELIVERY_DELETED")
         assert deleted == {"type": "DELIVERY_DELETED", "delivery_id": delivery["id"]}
+
+
+def test_saving_phases_notifies_clients(client: TestClient) -> None:
+    project = make_project(client)
+    phases = client.get(f"/api/v1/projects/{project['id']}/phases").json()["phases"]
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        body = {"version": 0, "phases": [{"key": p["key"], "name": p["name"]} for p in phases]}
+        assert client.put(f"/api/v1/projects/{project['id']}/phases", json=body).status_code == 200
+        event = receive_until(browser, lambda m: m["type"] == "PHASES_UPDATED")
+    assert event == {"type": "PHASES_UPDATED", "project_id": project["id"], "version": 1}
+
+
+def test_stage_dispatch_carries_phase_names(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    body = {
+        "version": 0,
+        "phases": [
+            {"key": "discovery", "name": "Descoberta"},
+            {"name": "Revisão de Segurança"},
+            {"key": "task_breakdown", "name": "Lista de Tarefas"},
+            {"key": "execution", "name": "Execução"},
+        ],
+    }
+    review = client.put(f"/api/v1/projects/{pid}/phases", json=body).json()["phases"][1]["key"]
+    put_inline_pipeline(client, pid, phases={review: [{"name": "Security"}]})
+    delivery = client.post(f"/api/v1/projects/{pid}/deliveries", json={"title": "Auth"}).json()
+    base = f"/api/v1/projects/{pid}/deliveries/{delivery['id']}"
+    client.put(f"{base}/stages/discovery", json={"content": "Scope"})
+    client.post(f"{base}/stages/discovery/approve")
+    assert client.post(f"{base}/advance").json()["phase"] == review
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        assert client.post(f"{base}/stages/{review}/run").status_code == 202
+        dispatch = runner.receive_json()
+    assert dispatch["type"] == "STAGE_DISPATCH"
+    assert (dispatch["phase"], dispatch["phase_name"]) == (review, "Revisão de Segurança")
+    assert dispatch["context"] == {"Descoberta": "Scope"}
