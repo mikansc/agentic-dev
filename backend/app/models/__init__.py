@@ -1,3 +1,4 @@
+from app.models.app_settings import AppSettings
 from app.models.agent import Agent, AgentRun, PipelineStep
 from app.models.delivery import Delivery, DeliveryStageData
 from app.models.delivery_archive import DeliveryArchiveEvent, DeliveryDeletion
@@ -29,6 +30,7 @@ __all__ = [
     "AgentRun",
     "AgentRunLog",
     "AgentRunStatus",
+    "AppSettings",
     "CardStatus",
     "ColumnConfig",
     "Delivery",

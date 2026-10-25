@@ -190,7 +190,7 @@ export interface RunWarning {
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
-export type Permission = 'delivery.delete';
+export type Permission = 'delivery.delete' | 'settings.manage';
 
 export interface Me {
   username: string;
@@ -318,3 +318,17 @@ export type ServerEvent =
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'PONG' };
+
+/** Columns that have a next column, so auto-advance applies (every one but production). */
+export type AdvanceableColumn = Exclude<KanbanColumn, 'production'>;
+
+/** Instance-wide settings in effect (GET /settings). */
+export interface AppSettings {
+  /** The saved name, or AGENTIC_APP_NAME when none is saved. */
+  instance_name: string;
+  /** Auto-advance copied into the columns of each project created afterwards. */
+  new_project_auto_advance: Record<AdvanceableColumn, boolean>;
+}
+
+/** Body of PUT /settings: both fields, always. */
+export type AppSettingsUpdate = AppSettings;

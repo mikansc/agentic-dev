@@ -13,6 +13,10 @@ export const SECTION_LABELS: Record<Section, string> = {
   settings: 'Configurações',
 };
 
+/** Instance-wide settings: outside any project, so the project sidebar is not shown. */
+export const GLOBAL_SETTINGS_PATH = '/settings';
+export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
+
 const SECTIONS = Object.keys(SECTION_LABELS) as Section[];
 // Default tabs are left out of the URL so /deliveries and /pipelines stay canonical.
 const DEFAULT_TABS = new Set(['active', 'phases']);
