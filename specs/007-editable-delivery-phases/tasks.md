@@ -225,33 +225,38 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
 
 ### Tests for User Story 2
 
-- [ ] T033 [P] [US2] Em `backend/tests/test_delivery_phases.py`, acrescentar:
+- [X] T033 [P] [US2] Em `backend/tests/test_delivery_phases.py`, acrescentar:
   - **com 1 entrega ativa**: `GET` devolve `editable=false` e `active_deliveries=1`, e o `PUT` responde 409 `phases_locked` com `active_deliveries` e nenhuma mudança (fases, `phases_version`, `pipeline_steps`);
   - **com a entrega arquivada ou excluída**: `editable=true`;
   - **ordem dos erros**: com entrega ativa e `version` errado, a resposta é `phases_locked`;
   - **`PUT /pipeline` com entrega ativa**: 200 (FR-011).
-- [ ] T034 [P] [US2] Criar em `backend/tests/test_delivery_phases.py` um teste de corrida marcado para rodar só em PostgreSQL. Seguir o padrão de skip usado na suíte, ou `pytest.mark.skipif` sem `DATABASE_URL` postgres. O teste dispara `create_delivery` e `replace_phases` em sessões concorrentes e verifica que, ou a entrega existe e o PUT falhou com `phases_locked`, ou o PUT aplicou e a entrega começou na fase `position=0` da nova configuração.
+- [X] T034 [P] [US2] Criar em `backend/tests/test_delivery_phases.py` um teste de corrida marcado para rodar só em PostgreSQL. Seguir o padrão de skip usado na suíte, ou `pytest.mark.skipif` sem `DATABASE_URL` postgres. O teste dispara `create_delivery` e `replace_phases` em sessões concorrentes e verifica que, ou a entrega existe e o PUT falhou com `phases_locked`, ou o PUT aplicou e a entrega começou na fase `position=0` da nova configuração.
 
 ### Implementation for User Story 2
 
-- [ ] T035 [P] [US2] Em `backend/app/services/errors.py`, acrescentar `PhasesLockedError(ConflictError)`, com `code = "phases_locked"` e `extra` com `active_deliveries`.
-- [ ] T036 [US2] Em `backend/app/services/delivery_phases.py`:
+- [X] T035 [P] [US2] Em `backend/app/services/errors.py`, acrescentar `PhasesLockedError(ConflictError)`, com `code = "phases_locked"` e `extra` com `active_deliveries`.
+- [X] T036 [US2] Em `backend/app/services/delivery_phases.py`:
   - acrescentar `async def lock_project(session, project_id) -> Project`, com `select(Project).where(...).with_for_update()` (`active_delivery_count` já existe, T020a);
   - `replace_phases` passa a começar com `lock_project` e, se `active_delivery_count > 0`, lança `PhasesLockedError` antes da checagem de versão;
-- [ ] T037 [US2] Em `backend/app/services/deliveries.py`, `create_delivery` passa a chamar `lock_project` como primeira consulta, antes de ler `ordered_phases` (research R4).
-- [ ] T038 [P] [US2] Em `frontend/src/hooks/useWebSocket.ts`, invalidar também `['phases', projectId]` em `DELIVERY_UPDATED` e `DELIVERY_DELETED`. Em `frontend/src/components/delivery/` (criação de entrega), invalidar `['phases', projectId]` no `onSuccess` da mutação de criação.
-- [ ] T039 [US2] Em `frontend/src/components/settings/PhaseListEditor.tsx`, quando `editable === false`:
+- [X] T037 [US2] Em `backend/app/services/deliveries.py`, `create_delivery` passa a chamar `lock_project` como primeira consulta, antes de ler `ordered_phases` (research R4).
+- [X] T038 [P] [US2] Em `frontend/src/hooks/useWebSocket.ts`, invalidar também `['phases', projectId]` em `DELIVERY_UPDATED` e `DELIVERY_DELETED`. Em `frontend/src/components/delivery/` (criação de entrega), invalidar `['phases', projectId]` no `onSuccess` da mutação de criação.
+- [X] T039 [US2] Em `frontend/src/components/settings/PhaseListEditor.tsx`, quando `editable === false`:
   - desabilitar renomear, remover, adicionar e salvar;
   - mostrar o aviso "Arquive ou exclua as {active_deliveries} entregas ativas para editar as fases" (singular para 1);
   - mapear o `409 phases_locked` do salvamento para o mesmo aviso, recarregando a configuração.
 
   O editor de agentes em `PipelineSettings.tsx` continua habilitado.
-- [ ] T040 [P] [US2] Em `frontend/src/components/settings/PhaseListEditor.test.tsx`, acrescentar:
+- [X] T040 [P] [US2] Em `frontend/src/components/settings/PhaseListEditor.test.tsx`, acrescentar:
   - controles desabilitados e mensagem com contagem quando `editable=false`;
   - liberação após `DELIVERY_UPDATED` com nova resposta do `GET`;
   - 409 `phases_locked` no salvamento.
 
 **Checkpoint**: US1 + US2 podem ir para produção.
+
+**Notas da implementação**:
+- A corrida da T034 roda só com `AGENTIC_TEST_DATABASE_URL` apontando para PostgreSQL. Foi validada num banco descartável: passa com o lock e falha sem ele (a entrega nascia em `discovery`, já removida).
+- Não existe evento de criação de entrega no WebSocket, então outras abas só percebem a nova entrega ativa ao salvar: o `409 phases_locked` marca a configuração como bloqueada na hora e recarrega o `GET /phases`. O rascunho é mantido, e só "Descartar" fica habilitado.
+- Arquivar ou excluir a última entrega ativa libera a aba ao vivo, via `DELIVERY_UPDATED`/`DELIVERY_DELETED`.
 
 ---
 

@@ -1,11 +1,11 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makePhaseConfig, renderWithProviders } from '../../test/utils';
-import { PhaseListEditor, STALE_MESSAGE } from './PhaseListEditor';
+import { lockedMessage, PhaseListEditor, STALE_MESSAGE } from './PhaseListEditor';
 
 function apiError(status: number, data: object): AxiosError {
   const config = { headers: new AxiosHeaders() };
@@ -134,5 +134,37 @@ describe('PhaseListEditor', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Recarregar' }));
     expect(nameInput(1)).toHaveValue('Discovery');
     expect(screen.queryByText(STALE_MESSAGE)).not.toBeInTheDocument();
+  });
+
+  it('disables editing while deliveries are active', async () => {
+    const { save } = setup(makePhaseConfig({ editable: false, active_deliveries: 2 }));
+    expect(await screen.findByText('Arquive ou exclua as 2 entregas ativas para editar as fases.')).toBeInTheDocument();
+    expect(nameInput(1)).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remover Discovery' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Nome da nova fase' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /adicionar fase/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /salvar fases/i })).toBeDisabled();
+    expect(save).not.toHaveBeenCalled();
+    expect(lockedMessage(1)).toBe('Arquive ou exclua a entrega ativa para editar as fases.');
+  });
+
+  it('unlocks when the configuration reloads without active deliveries', async () => {
+    const { client } = setup(makePhaseConfig({ editable: false, active_deliveries: 1 }));
+    await screen.findByText(lockedMessage(1));
+    act(() => client.setQueryData(queryKeys.phases('p1'), makePhaseConfig()));
+    await waitFor(() => expect(screen.queryByText(lockedMessage(1))).not.toBeInTheDocument());
+    expect(nameInput(1)).toBeEnabled();
+  });
+
+  it('shows the lock when a delivery started before saving', async () => {
+    const { save } = setup();
+    save.mockRejectedValueOnce(apiError(409, { detail: 'locked', code: 'phases_locked', active_deliveries: 1 }));
+    await screen.findByRole('list', { name: 'Lista de fases' });
+    await userEvent.type(nameInput(1), '!');
+    // The reload after the 409 sees the new delivery too.
+    vi.mocked(api.getPhases).mockResolvedValue(makePhaseConfig({ editable: false, active_deliveries: 1 }));
+    await userEvent.click(screen.getByRole('button', { name: /salvar fases/i }));
+    expect(await screen.findByText(lockedMessage(1))).toBeInTheDocument();
+    expect(nameInput(1)).toBeDisabled();
   });
 });

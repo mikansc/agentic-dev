@@ -66,3 +66,9 @@ class UnknownPhaseError(ValidationFailed):
     """A pipeline references a phase key the project does not have (or Execution)."""
 
     code = "unknown_phase"
+
+
+class PhasesLockedError(ConflictError):
+    """PUT /phases while the project has active deliveries; `active_deliveries` says how many."""
+
+    code = "phases_locked"

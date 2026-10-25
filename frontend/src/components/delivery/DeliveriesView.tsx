@@ -70,6 +70,8 @@ function NewDelivery({ projectId, onCreated }: { projectId: string; onCreated: (
       setTitle('');
       setObjective('');
       void queryClient.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
+      // A new active delivery locks phase editing.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       onCreated(delivery.id);
     },
   });

@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.models import EXECUTION, TASK_BREAKDOWN, Delivery, DeliveryStageData, KanbanColumn, StageStatus, TaskCard
 from app.schemas.delivery import DeliveryCreate, StageUpdate
 from app.services.delivery_archive import broadcast_delivery, ensure_active
-from app.services.delivery_phases import next_phase, ordered_phases
+from app.services.delivery_phases import lock_project, next_phase, ordered_phases
 from app.services.errors import ConflictError, NotFoundError
 from app.services.orchestrator import orchestrator
 from app.services.task_parser import parse_tasks
@@ -38,6 +38,8 @@ def stage_of(delivery: Delivery, phase: str) -> DeliveryStageData:
 
 
 async def create_delivery(session: AsyncSession, project_id: uuid.UUID, data: DeliveryCreate) -> Delivery:
+    # Same lock as saving phases, so a delivery never starts in a half-saved sequence (research R4).
+    await lock_project(session, project_id)
     first = (await ordered_phases(session, project_id))[0].key
     delivery = Delivery(project_id=project_id, title=data.title, objective=data.objective, phase=first)
     delivery.stages = [DeliveryStageData(phase=first, content="", artifacts={})]

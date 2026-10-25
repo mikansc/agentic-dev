@@ -1,13 +1,24 @@
 """Delivery phase configuration (contracts/rest-api.md, "Fases do projeto")."""
 
+import asyncio
+import os
 import re
+import uuid
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from tests.conftest import make_agent, make_project, put_inline_pipeline
+from app.core.config import get_settings
+from app.core.database import db
+from app.models import Delivery, Project
+from app.schemas.delivery import DeliveryCreate
+from app.schemas.phases import PhaseConfigUpdate, PhaseWrite
+from app.services.deliveries import create_delivery
+from app.services.delivery_phases import ordered_phases, replace_phases
+from app.services.errors import PhasesLockedError
+from tests.conftest import make_agent, make_project, put_inline_pipeline, run_db
 
 
 def test_new_project_reads_the_default_phases(client: TestClient) -> None:
@@ -170,3 +181,102 @@ def test_new_delivery_follows_the_configured_phases(client: TestClient) -> None:
     done = complete("task_breakdown", "- [ ] First\n- [ ] Second\n")
     assert (done["phase"], done["phase_name"]) == ("execution", "Kanban")
     assert sorted(c["title"] for c in done["cards"]) == ["First", "Second"]
+
+
+# ---------- lock while deliveries are active (US2) ----------
+
+
+def _new_delivery(client: TestClient, project_id: str, title: str = "Auth") -> dict[str, Any]:
+    response = client.post(f"/api/v1/projects/{project_id}/deliveries", json={"title": title})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_active_delivery_locks_the_phases(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    make_agent(client, pid, name="Architect")
+    put_inline_pipeline(client, pid, phases={"technical_decisions": [{"name": "Architect"}]})
+    _new_delivery(client, pid)
+    before = client.get(f"/api/v1/projects/{pid}/phases").json()
+    assert (before["editable"], before["active_deliveries"]) == (False, 1)
+
+    response = _put(client, pid, [DEFAULTS[0], *DEFAULTS[3:]])
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "phases_locked" and response.json()["active_deliveries"] == 1
+    assert client.get(f"/api/v1/projects/{pid}/phases").json() == before
+    assert _pipeline_targets(client, pid) == ["discovery", "technical_studies", "technical_decisions", "task_breakdown"]
+
+
+def test_lock_is_reported_before_a_stale_version(client: TestClient) -> None:
+    project = make_project(client)
+    _new_delivery(client, project["id"])
+    response = _put(client, project["id"], DEFAULTS, version=7)
+    assert (response.status_code, response.json()["code"]) == (409, "phases_locked")
+
+
+def test_agents_can_still_be_configured_while_locked(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    agent = make_agent(client, pid)
+    _new_delivery(client, pid)
+    response = client.put(f"/api/v1/projects/{pid}/pipeline", json={"phases": {"discovery": [{"agent_id": agent["id"]}]}})
+    assert response.status_code == 200, response.text
+
+
+def test_archiving_or_deleting_the_deliveries_unlocks_the_phases(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    archived = _new_delivery(client, pid, "Archived")
+    deleted = _new_delivery(client, pid, "Deleted")
+    base = f"/api/v1/projects/{pid}/deliveries"
+    assert client.post(f"{base}/{archived['id']}/archive", json={"reason": "Done"}).status_code == 200
+    assert client.get(f"/api/v1/projects/{pid}/phases").json()["active_deliveries"] == 1
+    get_settings().admin_users = ["local"]
+    assert client.request("DELETE", f"{base}/{deleted['id']}", json={"confirm_title": "Deleted"}).status_code == 204
+    config = client.get(f"/api/v1/projects/{pid}/phases").json()
+    assert (config["editable"], config["active_deliveries"]) == (True, 0)
+    assert _put(client, pid, [DEFAULTS[0], *DEFAULTS[3:]]).status_code == 200
+
+
+@pytest.mark.skipif(
+    not os.environ.get("AGENTIC_TEST_DATABASE_URL", "").startswith("postgresql"),
+    reason="FOR UPDATE only serializes on PostgreSQL",
+)
+def test_creating_a_delivery_and_saving_phases_do_not_interleave(client: TestClient) -> None:
+    pid = uuid.UUID(make_project(client)["id"])
+    update = PhaseConfigUpdate(
+        version=0,
+        phases=[
+            PhaseWrite(name="Revisão"),
+            PhaseWrite(key="task_breakdown", name="Lista de Tarefas"),
+            PhaseWrite(key="execution", name="Execução"),
+        ],
+    )
+
+    async def create() -> uuid.UUID:
+        async with db.session() as session:
+            return (await create_delivery(session, pid, DeliveryCreate(title="Race"))).id
+
+    async def save() -> bool:
+        async with db.session() as session:
+            try:
+                await replace_phases(session, pid, update)
+            except PhasesLockedError:
+                return False
+            return True
+
+    async def race() -> tuple[uuid.UUID, bool]:
+        delivery_id, saved = await asyncio.gather(create(), save())
+        return delivery_id, saved
+
+    delivery_id, saved = asyncio.run(race())
+
+    async def check(session: Any) -> None:
+        delivery = await session.get(Delivery, delivery_id)
+        project = await session.get(Project, pid)
+        # Either the save lost to the delivery, or the delivery started in the new first phase.
+        assert delivery.phase == (await ordered_phases(session, pid))[0].key
+        assert project.phases_version == (1 if saved else 0)
+
+    run_db(check)

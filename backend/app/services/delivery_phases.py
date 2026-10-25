@@ -21,7 +21,7 @@ from app.models import (
 from app.schemas.phases import PhaseConfigRead, PhaseConfigUpdate, PhaseRead, PhaseWrite
 from app.schemas.ws_messages import PhasesUpdatedEvent
 from app.services.connection_manager import manager
-from app.services.errors import NotFoundError, PhasesChangedError, ValidationFailed
+from app.services.errors import NotFoundError, PhasesChangedError, PhasesLockedError, ValidationFailed
 
 
 async def ordered_phases(session: AsyncSession, project_id: uuid.UUID) -> list[DeliveryPhaseConfig]:
@@ -62,6 +62,17 @@ async def active_delivery_count(session: AsyncSession, project_id: uuid.UUID) ->
         select(func.count()).select_from(Delivery).where(Delivery.project_id == project_id, Delivery.archived_at.is_(None))
     )
     return count or 0
+
+
+async def lock_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
+    """Row lock that serializes saving phases with creating deliveries (research R4).
+
+    A no-op on SQLite, where writes are serialized anyway.
+    """
+    project = await session.scalar(select(Project).where(Project.id == project_id).with_for_update())
+    if project is None:
+        raise NotFoundError("Project not found")
+    return project
 
 
 async def get_config(session: AsyncSession, project_id: uuid.UUID) -> PhaseConfigRead:
@@ -127,9 +138,10 @@ def _validate(current: Sequence[DeliveryPhaseConfig], phases: list[PhaseWrite]) 
 
 async def replace_phases(session: AsyncSession, project_id: uuid.UUID, data: PhaseConfigUpdate) -> PhaseConfigRead:
     """Saves the whole ordered list at once (FR-007): adds, renames and removes phases."""
-    project = await session.get(Project, project_id)
-    if project is None:
-        raise NotFoundError("Project not found")
+    project = await lock_project(session, project_id)
+    active = await active_delivery_count(session, project_id)
+    if active:
+        raise PhasesLockedError("Archive or delete the active deliveries to edit the phases", active_deliveries=active)
     if data.version != project.phases_version:
         raise PhasesChangedError("The phase configuration changed; reload it", version=project.phases_version)
     current = await ordered_phases(session, project_id)

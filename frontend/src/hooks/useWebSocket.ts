@@ -63,6 +63,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      // Archiving the last active delivery unlocks phase editing (US2).
+      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       break;
     case 'DELIVERY_DELETED':
       client.removeQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
@@ -71,6 +73,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       break;
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;

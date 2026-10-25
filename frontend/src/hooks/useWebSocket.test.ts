@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { makeCard } from '../test/utils';
-import type { Project, TaskCard } from '../types/api';
+import type { Project, ServerEvent, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { applyServerEvent, queryKeys } from './useWebSocket';
 
@@ -50,5 +50,14 @@ describe('applyServerEvent', () => {
       true,
     ]);
     expect(stale(queryKeys.board('p1'))).toBe(false);
+  });
+
+  it('refreshes the phase lock when a delivery is archived or deleted', () => {
+    for (const type of ['DELIVERY_UPDATED', 'DELIVERY_DELETED'] as const) {
+      const client = new QueryClient();
+      client.setQueryData(queryKeys.phases('p1'), {});
+      applyServerEvent(client, 'p1', { type, delivery_id: 'd1' } as ServerEvent);
+      expect(client.getQueryState(queryKeys.phases('p1'))?.isInvalidated).toBe(true);
+    }
   });
 });

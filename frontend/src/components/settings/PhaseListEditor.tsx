@@ -13,6 +13,10 @@ import { Modal } from '../layout/Modal';
 export const MAX_PHASES = 12;
 export const MAX_PHASE_NAME = 60;
 export const STALE_MESSAGE = 'A configuração de fases mudou. Recarregue para continuar.';
+export const lockedMessage = (active: number) =>
+  active === 1
+    ? 'Arquive ou exclua a entrega ativa para editar as fases.'
+    : `Arquive ou exclua as ${active} entregas ativas para editar as fases.`;
 
 /** One row of the draft; `key` is absent for a phase added in this edit. */
 interface DraftPhase {
@@ -153,6 +157,15 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       reset(data);
     },
+    onError: (error) => {
+      if (errorCode(error) !== 'phases_locked') return;
+      // Someone started a delivery meanwhile: show the lock now and reload the real configuration.
+      const active = (error as AxiosError<{ active_deliveries?: number }>).response?.data?.active_deliveries ?? 1;
+      queryClient.setQueryData<PhaseConfig>(queryKeys.phases(projectId), (old) =>
+        old ? { ...old, editable: false, active_deliveries: active } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
+    },
   });
 
   if (!config || !draft) return <Muted>Carregando fases…</Muted>;
@@ -166,12 +179,13 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
   const server = save.error ? serverErrors(save.error) : { rows: {}, general: [] };
   const stale = (dirty && config.version !== baseVersion) || errorCode(save.error) === 'phases_changed';
   const lastFree = draft.length - 2; // new phases go before Task Breakdown and Execution
+  const locked = !config.editable;
   const full = draft.length >= MAX_PHASES;
 
   const add = (e: FormEvent) => {
     e.preventDefault();
     const name = newName.trim();
-    if (!name || full) return;
+    if (!name || full || locked) return;
     const at = Math.min(newPosition, lastFree);
     edit([...draft.slice(0, at), { uid: nextUid(), name, fixed: false, agent_count: 0 }, ...draft.slice(at)]);
     setNewName('');
@@ -199,14 +213,20 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
             $variant="primary"
             type="button"
             onClick={() => save.mutate(draft)}
-            disabled={!dirty || stale || Object.keys(local).length > 0 || save.isPending}
+            disabled={!dirty || stale || locked || Object.keys(local).length > 0 || save.isPending}
           >
             <Save size={14} /> Salvar fases
           </Button>
         </Row>
       </Row>
 
-      {stale && (
+      {locked && (
+        <Notice role="status">
+          <Lock size={14} aria-hidden /> {lockedMessage(config.active_deliveries)}
+        </Notice>
+      )}
+
+      {stale && !locked && (
         <Notice role="status">
           {STALE_MESSAGE}
           <Button type="button" onClick={() => reset(config)}>
@@ -226,6 +246,7 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
                   aria-label={`Nome da fase ${i + 1}`}
                   aria-invalid={message ? true : undefined}
                   value={phase.name}
+                  disabled={locked}
                   onChange={(e) => edit(draft.map((p) => (p.uid === phase.uid ? { ...p, name: e.target.value } : p)))}
                 />
                 {message && <ErrorText>{message}</ErrorText>}
@@ -244,6 +265,7 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
                   type="button"
                   $variant="ghost"
                   aria-label={`Remover ${phase.name}`}
+                  disabled={locked}
                   onClick={() => (phase.key ? setRemoving(phase) : remove(phase))}
                 >
                   <Trash2 size={14} />
@@ -262,13 +284,13 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
             value={newName}
             maxLength={MAX_PHASE_NAME}
             onChange={(e) => setNewName(e.target.value)}
-            disabled={full}
+            disabled={full || locked}
           />
           <Select
             aria-label="Posição da nova fase"
             value={Math.min(newPosition, lastFree)}
             onChange={(e) => setNewPosition(Number(e.target.value))}
-            disabled={full}
+            disabled={full || locked}
           >
             {draft.slice(0, lastFree + 1).map((phase, i) => (
               <option key={phase.uid} value={i}>
@@ -276,7 +298,7 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
               </option>
             ))}
           </Select>
-          <Button type="submit" disabled={!newName.trim() || full}>
+          <Button type="submit" disabled={!newName.trim() || full || locked}>
             <Plus size={14} /> Adicionar fase
           </Button>
         </Row>
@@ -288,7 +310,7 @@ export function PhaseListEditor({ projectId }: { projectId: string }) {
           {msg}
         </ErrorText>
       ))}
-      {save.error && !stale && Object.keys(server.rows).length === 0 && server.general.length === 0 && (
+      {save.error && !stale && !locked && Object.keys(server.rows).length === 0 && server.general.length === 0 && (
         <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>
       )}
 
