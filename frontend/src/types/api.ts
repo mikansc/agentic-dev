@@ -98,6 +98,12 @@ export interface Project {
   runners: string[];
 }
 
+/** Fields editable after creation (PATCH /projects/{id}). */
+export interface ProjectUpdate {
+  name?: string;
+  description?: string | null;
+}
+
 export interface ProjectCreated extends Project {
   runner_token: string;
 }

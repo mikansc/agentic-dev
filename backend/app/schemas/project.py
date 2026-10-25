@@ -16,6 +16,18 @@ def _validate_repo_url(value: str) -> str:
     return value
 
 
+def _normalize_name(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("name must not be blank")
+    return value
+
+
+def _normalize_description(value: object) -> object:
+    # Blank descriptions mean "no description".
+    return None if isinstance(value, str) and not value.strip() else value
+
+
 class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -25,6 +37,8 @@ class ProjectCreate(BaseModel):
     default_branch: str = Field(default="main", min_length=1, max_length=200)
 
     _check_repo = field_validator("repo_url")(_validate_repo_url)
+    _check_name = field_validator("name")(_normalize_name)
+    _check_description = field_validator("description", mode="before")(_normalize_description)
 
 
 class ProjectUpdate(BaseModel):
@@ -35,10 +49,20 @@ class ProjectUpdate(BaseModel):
     description: str | None = None
     default_branch: str | None = Field(default=None, min_length=1, max_length=200)
 
+    _check_description = field_validator("description", mode="before")(_normalize_description)
+
     @field_validator("repo_url")
     @classmethod
     def _check_repo(cls, value: str | None) -> str | None:
         return None if value is None else _validate_repo_url(value)
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str | None) -> str:
+        # The field may be omitted, but an explicit null would violate NOT NULL.
+        if value is None:
+            raise ValueError("name must not be null")
+        return _normalize_name(value)
 
 
 class ProjectRead(BaseModel):

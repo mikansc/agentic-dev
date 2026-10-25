@@ -15,6 +15,7 @@ import type {
   Project,
   PipelineStep,
   ProjectCreated,
+  ProjectUpdate,
   Stage,
   TaskCard,
 } from '../types/api';
@@ -68,6 +69,7 @@ export const api = {
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
     data<ProjectCreated>(http.post('/projects', body)),
+  updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
   rotateToken: (id: string) =>
     data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 

@@ -7,6 +7,7 @@ import { DeliveriesPage } from '../pages/DeliveriesPage';
 import { HomeRedirect } from '../pages/HomeRedirect';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
+import { SettingsPage } from '../pages/SettingsPage';
 import { projectPath } from './paths';
 
 /** Remounts the layout (and reconnects the WebSocket) only when the project changes, not per page. */
@@ -34,6 +35,7 @@ export function AppRoutes() {
           <Route path="pipelines/:tab?" element={<PipelinesPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="runner" element={<RunnerPage />} />
+          <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<ToBoard />} />
         </Route>
         <Route path="*" element={<Navigate replace to="/" />} />
