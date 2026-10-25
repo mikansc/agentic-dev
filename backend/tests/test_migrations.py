@@ -33,3 +33,35 @@ def test_0005_creates_the_single_app_settings_row(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "app_settings" not in tables
+
+
+def test_0006_creates_personal_access_tokens_with_indexes(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0006")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(personal_access_tokens)")}
+        assert columns == {
+            "id",
+            "owner_username",
+            "name",
+            "scope",
+            "token_hash",
+            "token_prefix",
+            "expires_at",
+            "last_used_at",
+            "revoked_at",
+            "created_at",
+            "updated_at",
+        }
+        indexes = {row[1]: row[2] for row in conn.execute("PRAGMA index_list(personal_access_tokens)")}
+        unique_columns = {
+            conn.execute(f"PRAGMA index_info({name!r})").fetchone()[2] for name, unique in indexes.items() if unique
+        }
+        assert "token_hash" in unique_columns
+        assert "ix_personal_access_tokens_owner_username" in indexes
+
+    command.downgrade(cfg, "0005")
+    with sqlite3.connect(db) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert "personal_access_tokens" not in tables

@@ -1,0 +1,44 @@
+# agentic-mcp
+
+Servidor MCP (stdio) do Agentic Dev. Instalação, token e configuração dos clientes: seção
+[Servidor MCP](../README.md#servidor-mcp) do README principal. Contrato das operações:
+[`specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md`](../specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md).
+
+## Desenvolvimento
+
+```bash
+cd mcp-server
+uv sync                              # inclui o backend (../backend) como dependência de desenvolvimento
+uv run pytest                        # contrato, unidade e integração (app FastAPI real em SQLite)
+uv run mypy agentic_mcp tests        # strict
+```
+
+Os testes de integração sobem o app do backend em processo (`httpx.ASGITransport`) e abrem uma sessão MCP em
+memória (`mcp.Client(build_server(client))`); não precisam de rede nem de PostgreSQL.
+
+## Teste manual
+
+Com o backend local rodando (`http://localhost:8000`) e um token gerado em `/tokens`:
+
+```bash
+AGENTIC_MCP_URL=http://localhost:8000 AGENTIC_MCP_TOKEN=agd_pat_... \
+  npx @modelcontextprotocol/inspector uv run agentic-mcp
+```
+
+Também funciona `uv run python -m agentic_mcp`. O stdout é exclusivo do protocolo; os logs vão para o stderr
+(nível em `AGENTIC_MCP_LOG_LEVEL`, padrão `WARNING`) e nunca incluem o token.
+
+## Estrutura
+
+| Módulo | Papel |
+| --- | --- |
+| `config.py` | `AGENTIC_MCP_URL`, `AGENTIC_MCP_TOKEN`, `AGENTIC_MCP_TIMEOUT` |
+| `client.py` | `ApiClient` (httpx, `Authorization: Bearer`) e tradução de erros em categorias |
+| `results.py` | paginação, truncamento de textos e remoção de segredos |
+| `server.py` | `build_server()`: `MCPServer("agentic-dev")` com as instruções e todas as operações |
+| `tools/read.py`, `deliveries.py`, `kanban.py`, `config.py` | as 36 operações |
+
+## CI
+
+O repositório não tem pipeline de CI nem `Makefile`; rode os comandos acima junto com os de `backend/`,
+`runner/` e `frontend/` (seção "Testes" do README principal) antes de abrir um PR.

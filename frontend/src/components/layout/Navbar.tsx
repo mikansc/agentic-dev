@@ -1,8 +1,8 @@
-import { Bot, Plus, Settings } from 'lucide-react';
+import { Bot, KeyRound, Plus, Settings } from 'lucide-react';
 import { Link, useMatch } from 'react-router';
 import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
-import { GLOBAL_SETTINGS_LABEL, GLOBAL_SETTINGS_PATH } from '../../routes/paths';
+import { GLOBAL_SETTINGS_LABEL, GLOBAL_SETTINGS_PATH, TOKENS_LABEL, TOKENS_PATH } from '../../routes/paths';
 import { Button } from '../../styles/ui';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
@@ -40,7 +40,7 @@ const Spacer = styled.div`
   flex: 1;
 `;
 
-const GlobalSettingsLink = styled(Link)`
+const IconLink = styled(Link)`
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -85,6 +85,7 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
   // No placeholder text while loading: the icon alone avoids flashing a name that then changes.
   const instanceName = useAppSettings().data?.instance_name;
   const onGlobalSettings = useMatch(GLOBAL_SETTINGS_PATH) !== null;
+  const onTokens = useMatch(TOKENS_PATH) !== null;
   return (
     <Bar>
       <Brand to="/">
@@ -101,14 +102,17 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
           <Dot $on={status.connected} /> <span className="label">{status.connected ? 'Tempo real' : 'Reconectando…'}</span>
         </Pill>
       )}
-      <GlobalSettingsLink
+      <IconLink to={TOKENS_PATH} aria-label={TOKENS_LABEL} title={TOKENS_LABEL} aria-current={onTokens ? 'page' : undefined}>
+        <KeyRound size={16} aria-hidden />
+      </IconLink>
+      <IconLink
         to={GLOBAL_SETTINGS_PATH}
         aria-label={GLOBAL_SETTINGS_LABEL}
         title={GLOBAL_SETTINGS_LABEL}
         aria-current={onGlobalSettings ? 'page' : undefined}
       >
         <Settings size={16} aria-hidden />
-      </GlobalSettingsLink>
+      </IconLink>
     </Bar>
   );
 }

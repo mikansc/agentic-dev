@@ -9,6 +9,7 @@ import { HomeRedirect } from '../pages/HomeRedirect';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
 import { SettingsPage } from '../pages/SettingsPage';
+import { TokensPage } from '../pages/TokensPage';
 import { projectPath } from './paths';
 
 /** Remounts the layout (and reconnects the WebSocket) only when the project changes, not per page. */
@@ -41,6 +42,7 @@ export function AppRoutes() {
         </Route>
         {/* Sibling of the project layout, so no project sidebar is shown. */}
         <Route path="settings" element={<GlobalSettingsPage />} />
+        <Route path="tokens" element={<TokensPage />} />
         <Route path="*" element={<Navigate replace to="/" />} />
       </Route>
     </Routes>

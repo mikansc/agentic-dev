@@ -14,4 +14,6 @@ async def read_me(user: CurrentUserDep) -> MeRead:
         username=user.username,
         is_admin=is_admin(user),
         permissions=sorted(p.value for p in permissions_for(user)),
+        auth_method=user.auth_method,
+        token_scope=user.token_scope,
     )

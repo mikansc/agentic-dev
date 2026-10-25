@@ -1,0 +1,296 @@
+"""Read operations (US1, FR-003): every one is readOnlyHint and works with a `read` token."""
+
+from typing import Annotated, Any
+
+from mcp.server.mcpserver import MCPServer
+from pydantic import Field
+
+from agentic_mcp.client import ApiClient
+from agentic_mcp.results import LOG_LIMITS, paginate, truncate_fields
+from agentic_mcp.tools._common import (
+    READ_ONLY,
+    AgentId,
+    CardId,
+    ColumnParam,
+    DeliveryId,
+    Limit,
+    Offset,
+    PhaseKey,
+    ProjectId,
+    tool,
+)
+
+PROJECT_FIELDS = ("id", "name", "description", "repo_url", "default_branch", "runner_online")
+COLUMN_ORDER = ("backlog", "todo", "doing", "review", "staging", "production")
+# The API returns at most this many log lines (the most recent ones).
+LOG_FETCH = 2000
+UI_HINT = "o texto completo está na interface web do Agentic Dev."
+
+
+def _board_order(card: dict[str, Any]) -> tuple[int, int]:
+    column = card.get("column")
+    rank = COLUMN_ORDER.index(column) if column in COLUMN_ORDER else len(COLUMN_ORDER)
+    return rank, int(card.get("position") or 0)
+
+
+def _chronological(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The API lists the most recent job first (steps in order); reverse the jobs, keep the steps."""
+    jobs: dict[Any, list[dict[str, Any]]] = {}
+    for run in runs:
+        jobs.setdefault(run.get("job_id"), []).append(run)
+    return [run for job in reversed(list(jobs.values())) for run in job]
+
+
+def _run_view(run: dict[str, Any]) -> dict[str, Any]:
+    snapshot = run.get("agent_snapshot") or {}
+    return {
+        "id": run.get("id"),
+        "job_id": run.get("job_id"),
+        "step_index": run.get("step_index"),
+        "target": run.get("target"),
+        "agent": snapshot.get("name"),
+        "agent_id": run.get("agent_id"),
+        "status": run.get("status"),
+        "response": run.get("output", ""),
+        "error": run.get("error"),
+        "warnings": run.get("warnings", []),
+        "skills_called": run.get("skills_called", []),
+        "started_at": run.get("started_at"),
+        "finished_at": run.get("finished_at"),
+    }
+
+
+def register(mcp: MCPServer, client: ApiClient) -> None:
+    # ---------- user, projects and settings ----------
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Mostra quem é o usuário do token: login, se é administrador, permissões, método de autenticação e "
+            "escopo do token (read = somente leitura, write = leitura e escrita). Use para saber o que o token permite."
+        ),
+    )
+    async def get_current_user() -> dict[str, Any]:
+        result: dict[str, Any] = await client.get("/me")
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lista os projetos do Agentic Dev (id, nome, descrição, repositório, branch padrão e se o runner local "
+            "está online). Comece por aqui para descobrir o project_id usado nas outras operações."
+        ),
+    )
+    async def list_projects(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
+        projects = await client.get("/projects")
+        return paginate([{k: p.get(k) for k in PROJECT_FIELDS} for p in projects], limit, offset)
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description="Detalhes de um projeto: nome, descrição, repositório GitHub, branch padrão e runners conectados.",
+    )
+    async def get_project(project_id: ProjectId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.get(f"/projects/{project_id}")
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Configurações globais da instância: nome da instância e o avanço automático padrão de cada coluna "
+            "para novos projetos. Somente leitura pelo MCP."
+        ),
+    )
+    async def get_global_settings() -> dict[str, Any]:
+        result: dict[str, Any] = await client.get("/settings")
+        return result
+
+    # ---------- deliveries ----------
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lista as entregas de um projeto, com a fase atual de cada uma. Por padrão mostra só as ativas; "
+            "use archived=true para ver as arquivadas."
+        ),
+    )
+    async def list_deliveries(
+        project_id: ProjectId,
+        archived: Annotated[bool, Field(description="true para listar as entregas arquivadas em vez das ativas.")] = False,
+        limit: Limit = None,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        suffix = "/archived" if archived else ""
+        return paginate(await client.get(f"/projects/{project_id}/deliveries{suffix}"), limit, offset)
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Abre uma entrega: objetivo, fase atual, conteúdo e status de cada fase já iniciada e os cards do "
+            "Kanban. Textos muito longos vêm cortados (truncated: true)."
+        ),
+    )
+    async def get_delivery(project_id: ProjectId, delivery_id: DeliveryId) -> dict[str, Any]:
+        result: dict[str, Any] = truncate_fields(
+            await client.get(f"/projects/{project_id}/deliveries/{delivery_id}"), hint=UI_HINT
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Relatório de uma página da entrega: fases, resumo das execuções, último resultado de cada agente e "
+            "cards. Para entregas arquivadas, devolve o retrato salvo no arquivamento."
+        ),
+    )
+    async def get_delivery_report(project_id: ProjectId, delivery_id: DeliveryId) -> dict[str, Any]:
+        result: dict[str, Any] = truncate_fields(
+            await client.get(f"/projects/{project_id}/deliveries/{delivery_id}/report"), hint=UI_HINT
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description="Lista as execuções do pipeline de agentes de uma fase da entrega, com a resposta de cada agente.",
+    )
+    async def list_phase_runs(
+        project_id: ProjectId, delivery_id: DeliveryId, phase: PhaseKey, limit: Limit = None, offset: Offset = 0
+    ) -> dict[str, Any]:
+        runs = await client.get(f"/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}/runs")
+        page = paginate([_run_view(run) for run in _chronological(runs)], limit, offset)
+        result: dict[str, Any] = truncate_fields(page, hint=UI_HINT)
+        return result
+
+    # ---------- Kanban and cards ----------
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Quadro Kanban do projeto: cards ativos das entregas ativas, ordenados por coluna e posição, com "
+            "status e branch. Filtre por entrega (delivery_id) e/ou por coluna (column)."
+        ),
+    )
+    async def get_kanban_board(
+        project_id: ProjectId,
+        delivery_id: Annotated[str | None, Field(description="Mostra só os cards desta entrega (UUID).")] = None,
+        column: Annotated[ColumnParam | None, Field(description="Mostra só os cards desta coluna.")] = None,
+        limit: Limit = None,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        cards = await client.get(f"/projects/{project_id}/board", params={"delivery_id": delivery_id})
+        if column is not None:
+            cards = [card for card in cards if card.get("column") == column]
+        return paginate(sorted(cards, key=_board_order), limit, offset)
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lista os cards de uma entrega, inclusive os arquivados (já implantados) por padrão. Use "
+            "include_archived=false para ver só os que estão no quadro."
+        ),
+    )
+    async def list_delivery_cards(
+        delivery_id: DeliveryId,
+        include_archived: Annotated[bool, Field(description="Inclui os cards arquivados (padrão true).")] = True,
+        limit: Limit = None,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        params = {"include_archived": "true" if include_archived else "false"}
+        return paginate(await client.get(f"/deliveries/{delivery_id}/cards", params=params), limit, offset)
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description="Detalhes de um card: título, descrição, coluna, status, branch, commit, último resumo e último erro.",
+    )
+    async def get_card(card_id: CardId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.get(f"/cards/{card_id}")
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Histórico de execuções dos agentes em um card, em ordem cronológica: agente, status, resposta, "
+            "avisos e job_id. Use o job_id em get_card_logs para ver os logs de uma execução."
+        ),
+    )
+    async def list_card_runs(card_id: CardId, limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
+        runs = await client.get(f"/cards/{card_id}/runs")
+        page = paginate([_run_view(run) for run in _chronological(runs)], limit, offset)
+        result: dict[str, Any] = truncate_fields(page, hint=UI_HINT)
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Logs (stdout, stderr e sistema) das execuções de um card, em ordem. Traz as 2000 linhas mais recentes, "
+            "paginadas de 200 em 200; filtre por job_id para uma execução. older_available=true indica que há "
+            "linhas mais antigas, visíveis só na interface."
+        ),
+    )
+    async def get_card_logs(
+        card_id: CardId,
+        job_id: Annotated[str | None, Field(description="Só os logs desta execução (job_id de list_card_runs).")] = None,
+        limit: Annotated[int | None, Field(description="Linhas por página (padrão 200, máximo 2000).")] = None,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        lines = await client.get(f"/cards/{card_id}/logs", params={"limit": LOG_FETCH, "job_id": job_id})
+        page = paginate(lines, limit, offset, limits=LOG_LIMITS)
+        page["older_available"] = len(lines) >= LOG_FETCH
+        hint = "use job_id para ver uma execução por vez ou veja o log completo na interface."
+        result: dict[str, Any] = truncate_fields(page, hint=hint)
+        return result
+
+    # ---------- agents, pipelines and phases ----------
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description="Lista o catálogo de agentes do projeto: nome, descrição, modelo, skills, se pode escrever e quantos usos tem.",
+    )
+    async def list_agents(project_id: ProjectId, limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
+        return paginate(await client.get(f"/projects/{project_id}/agents"), limit, offset)
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description="Detalhes de um agente, com o prompt completo e onde ele é usado (fases e colunas).",
+    )
+    async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.get(f"/projects/{project_id}/agents/{agent_id}")
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Pipelines do projeto: os agentes de cada fase de refinamento e de cada coluna do Kanban, em ordem, "
+            "e se a coluna avança automaticamente (auto_advance)."
+        ),
+    )
+    async def get_pipeline(project_id: ProjectId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.get(f"/projects/{project_id}/pipeline")
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lista de fases do projeto, em ordem, com a chave usada nas outras operações; inclui version (exigida "
+            "por update_phases), se a lista pode ser editada agora e quantas entregas ativas existem."
+        ),
+    )
+    async def get_phases(project_id: ProjectId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.get(f"/projects/{project_id}/phases")
+        return result

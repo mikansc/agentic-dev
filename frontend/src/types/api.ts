@@ -192,10 +192,43 @@ export interface RunWarning {
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
 export type Permission = 'delivery.delete' | 'settings.manage';
 
+export type TokenScope = 'read' | 'write';
+export type TokenState = 'active' | 'expired' | 'revoked';
+
 export interface Me {
   username: string;
   is_admin: boolean;
   permissions: Permission[];
+  /** How this request authenticated; display only. */
+  auth_method?: 'basic' | 'local' | 'token';
+  token_scope?: TokenScope | null;
+}
+
+/** Personal access token used by API clients such as the MCP server; never includes the value. */
+export interface PersonalToken {
+  id: string;
+  name: string;
+  scope: TokenScope;
+  /** "agd_pat_" + the first 6 random characters. */
+  token_prefix: string;
+  created_at: string;
+  /** null = never expires. */
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  state: TokenState;
+}
+
+/** Response of POST /tokens: the only time the value is returned. */
+export interface PersonalTokenIssued extends PersonalToken {
+  token: string;
+}
+
+export interface PersonalTokenCreate {
+  name: string;
+  scope: TokenScope;
+  /** null = never expires. */
+  expires_in_days: 30 | 90 | null;
 }
 
 // 'unarchive' only appears in history recorded before archiving became permanent.

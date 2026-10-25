@@ -11,12 +11,14 @@ WebSocket reverso.
 | `backend/`  | FastAPI, SQLAlchemy 2.0 async, Alembic, PostgreSQL 16        |
 | `runner/`   | CLI Python (Typer + websockets + rich)                       |
 | `frontend/` | React 19 + TypeScript + Styled Components + `@dnd-kit`       |
+| `mcp-server/` | Servidor MCP local (SDK `mcp` + `httpx`), ver [Servidor MCP](#servidor-mcp) |
 
 Especificações: [`specs/001-core-platform/`](specs/001-core-platform/),
 [`specs/002-agent-catalog/`](specs/002-agent-catalog/) (catálogo de agentes e execuções sem escrita),
 [`specs/003-write-agent-permissions/`](specs/003-write-agent-permissions/) e
 [`specs/004-archive-delete-deliveries/`](specs/004-archive-delete-deliveries/) (arquivo e exclusão de entregas) e
-[`specs/007-editable-delivery-phases/`](specs/007-editable-delivery-phases/) (fases editáveis e arquivo permanente).
+[`specs/007-editable-delivery-phases/`](specs/007-editable-delivery-phases/) (fases editáveis e arquivo permanente) e
+[`specs/010-agentic-dev-mcp-server/`](specs/010-agentic-dev-mcp-server/) (servidor MCP e tokens de acesso).
 
 ## Rodando localmente
 
@@ -150,6 +152,76 @@ API: `GET /api/v1/settings`, `PUT /api/v1/settings` e `POST /api/v1/settings/res
 respondem `403` sem `settings.manage`). Decisão registrada em
 [`specs/009-global-app-settings/adr-0006-global-app-settings.md`](specs/009-global-app-settings/adr-0006-global-app-settings.md).
 
+## Servidor MCP
+
+O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
+conduzirem o Agentic Dev em nome de um usuário. O cliente MCP inicia o processo na sua máquina e conversa com ele
+por stdio; o servidor só faz conexões de saída para a API `/api/v1` da instância, sem abrir portas.
+
+**1. Gere um token.** No ícone de chave da navbar (**Tokens de acesso**, `/tokens`), clique em **Gerar token**,
+dê um nome, escolha o escopo e a validade e copie o valor `agd_pat_…`: ele é exibido uma única vez.
+
+- **Somente leitura** (`read`): só consultas. Qualquer alteração é recusada com `sem_permissao`
+  (`token_read_only`).
+- **Leitura e escrita** (`write`): tudo o que você pode fazer na interface. O token nunca tem mais permissões
+  que o dono (por exemplo, configurações restritas a administradores continuam restritas).
+- **Validade**: 30 dias (padrão), 90 dias ou sem expiração. Revogar na mesma página corta o acesso na
+  requisição seguinte. O token não abre a interface web nem gera outros tokens.
+
+**2. Conecte o cliente MCP.** Sem clonar o repositório (precisa de [`uv`](https://docs.astral.sh/uv/)):
+
+```bash
+claude mcp add agentic-dev \
+  -e AGENTIC_MCP_URL=https://sua-instancia.onrender.com \
+  -e AGENTIC_MCP_TOKEN=agd_pat_... \
+  -- uvx --from "git+https://github.com/mikansc/agentic-dev#subdirectory=mcp-server" agentic-mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam o mesmo formato:
+
+```json
+{
+  "mcpServers": {
+    "agentic-dev": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/mikansc/agentic-dev#subdirectory=mcp-server", "agentic-mcp"],
+      "env": { "AGENTIC_MCP_URL": "https://sua-instancia.onrender.com", "AGENTIC_MCP_TOKEN": "agd_pat_..." }
+    }
+  }
+}
+```
+
+| Variável | Uso |
+| --- | --- |
+| `AGENTIC_MCP_URL` | URL da instância, sem `/api/v1` (local: `http://localhost:8000`). |
+| `AGENTIC_MCP_TOKEN` | O token `agd_pat_…`. |
+| `AGENTIC_MCP_TIMEOUT` | Opcional: segundos por chamada à API (padrão 15). |
+
+Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
+`nao_autenticado` dizendo o que configurar.
+
+**Operações (36).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
+arquivadas), `get_delivery`, `get_delivery_report`, `list_phase_runs`, `get_kanban_board`,
+`list_delivery_cards`, `get_card`, `list_card_runs`, `get_card_logs`, `list_agents`, `get_agent`,
+`get_pipeline`, `get_phases`, `get_global_settings`. Entregas: `create_delivery`, `update_phase_content`,
+`approve_phase`, `advance_delivery`, `run_phase_pipeline`, `archive_delivery`, `create_card`. Kanban:
+`move_card`, `retry_card`, `cancel_card`, `archive_card`. Configuração: `create_project`, `update_project`,
+`create_agent`, `update_agent`, `delete_agent`, `set_pipeline`, `set_column_auto_advance`, `update_phases`.
+
+As regras são as da interface (aprovar antes de avançar, fases bloqueadas com entregas ativas, runner
+offline…), e as recusas chegam ao assistente como `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`,
+`conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`). Listas são paginadas (`limit`, `offset`,
+`next_offset`) e textos longos vêm cortados em 20.000 caracteres. `archive_delivery` e `delete_agent` exigem
+`confirm=true`. Nenhuma resposta traz o token do runner.
+
+**Fora da v1**: excluir entrega ou projeto, desarquivar entrega (o arquivamento é permanente), gerar ou revogar
+o token do runner e editar a lista de administradores — use a interface web.
+
+API dos tokens: `GET /api/v1/tokens`, `POST /api/v1/tokens` e `DELETE /api/v1/tokens/{id}` (só com o login da
+interface). Decisão registrada em
+[`specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md`](specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md).
+Desenvolvimento do servidor: [`mcp-server/README.md`](mcp-server/README.md).
+
 ## Deploy
 
 Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
@@ -171,5 +243,6 @@ os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores a
 cd backend && uv run pytest && uv run mypy app      # SQLite por padrão
 AGENTIC_TEST_DATABASE_URL=postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_test uv run pytest
 cd runner && uv run pytest && uv run mypy agentic_runner
+cd mcp-server && uv run pytest && uv run mypy agentic_mcp tests
 cd frontend && npm test && npm run typecheck
 ```

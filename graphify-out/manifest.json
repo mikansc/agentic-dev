@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   ".specify/feature.json": {
-    "mtime": 1792943428.8833942,
-    "seen": 1792960779.6501172,
-    "ast_hash": "faac82d59bb197252ac3c70dd170f6ee",
+    "mtime": 1792961274.1566267,
+    "seen": 1792963511.077826,
+    "ast_hash": "00249f2b9a39bcf851db5cf036503191",
     "semantic_hash": ""
   },
   ".specify/init-options.json": {
@@ -1881,6 +1881,72 @@
     "mtime": 1792957934.5704966,
     "seen": 1792960779.650413,
     "ast_hash": "0e6c4d074da75b47b49824a97ddaf33a",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md": {
+    "mtime": 1792962962.0590756,
+    "seen": 1792963511.0780659,
+    "ast_hash": "6858b9d6de18eda37a5b790e7913447f",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/checklists/requirements.md": {
+    "mtime": 1792962613.9339006,
+    "seen": 1792963511.0780668,
+    "ast_hash": "a0720e72672b42e6a6bc396a70733eb7",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md": {
+    "mtime": 1792963192.463189,
+    "seen": 1792963511.078068,
+    "ast_hash": "19996bab1d577db05c966549410625e6",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/contracts/tokens-api.md": {
+    "mtime": 1792962936.6630282,
+    "seen": 1792963511.078068,
+    "ast_hash": "4a4e1caa73fc7eb5344ee86894ea2766",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/contracts/ui-tokens.md": {
+    "mtime": 1792962947.6399813,
+    "seen": 1792963511.078069,
+    "ast_hash": "7371d828d84895b544b2dd2d6ac1d36f",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/data-model.md": {
+    "mtime": 1792962873.6439095,
+    "seen": 1792963511.07807,
+    "ast_hash": "d8c1e5c52e1131a1fc7207be79226379",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/plan.md": {
+    "mtime": 1792963192.4619148,
+    "seen": 1792963511.078071,
+    "ast_hash": "0a4959c275d2c9b8d41b0e221df97795",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/quickstart.md": {
+    "mtime": 1792963197.2458491,
+    "seen": 1792963511.078071,
+    "ast_hash": "6f1a9fe427502081de6dcd8fcb38d76b",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/research.md": {
+    "mtime": 1792963192.4628797,
+    "seen": 1792963511.078072,
+    "ast_hash": "e0b730b89e1361c5b05cf00f052d1b9d",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/spec.md": {
+    "mtime": 1792963192.461422,
+    "seen": 1792963511.078072,
+    "ast_hash": "712f5aaff9cdf1a9b9a9cc583d259b6e",
+    "semantic_hash": ""
+  },
+  "specs/010-agentic-dev-mcp-server/tasks.md": {
+    "mtime": 1792963431.9388106,
+    "seen": 1792963511.078073,
+    "ast_hash": "d108587628d4989665b297292c18ba23",
     "semantic_hash": ""
   }
 }

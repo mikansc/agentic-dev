@@ -32,6 +32,16 @@ describe('Navbar', () => {
     expect(screen.getByRole('link', { name: 'Configurações globais' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('links to the access tokens page', () => {
+    renderNavbar('/', false);
+    expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('href', '/tokens');
+  });
+
+  it('marks the access tokens link as current on /tokens', () => {
+    renderNavbar('/tokens', false);
+    expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('aria-current', 'page');
+  });
+
   it('shows the instance name in the brand', async () => {
     renderNavbar('/', false);
     expect(await screen.findByText('Minha Instância')).toBeInTheDocument();

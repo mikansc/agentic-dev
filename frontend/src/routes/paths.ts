@@ -17,6 +17,10 @@ export const SECTION_LABELS: Record<Section, string> = {
 export const GLOBAL_SETTINGS_PATH = '/settings';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
 
+/** The current user's personal access tokens (MCP server); also outside any project. */
+export const TOKENS_PATH = '/tokens';
+export const TOKENS_LABEL = 'Tokens de acesso';
+
 const SECTIONS = Object.keys(SECTION_LABELS) as Section[];
 // Default tabs are left out of the URL so /deliveries and /pipelines stay canonical.
 const DEFAULT_TABS = new Set(['active', 'phases']);
