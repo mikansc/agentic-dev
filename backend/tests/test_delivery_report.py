@@ -12,7 +12,6 @@ from app.models import (
     AgentRunStatus,
     DeliveryArchiveAction,
     DeliveryArchiveEvent,
-    DeliveryPhase,
     PipelineScope,
 )
 from app.core.database import db
@@ -111,6 +110,7 @@ def test_summary_counts_every_run_but_shows_only_the_latest_result(client: TestC
         {
             "scope": "phase",
             "target": "discovery",
+            "target_name": "Discovery",
             "total": 5,
             "success": 1,
             "failed": 2,
@@ -160,11 +160,11 @@ def test_archive_header_and_history(client: TestClient) -> None:
     _add(
         DeliveryArchiveEvent(
             delivery_id=d, action=DeliveryArchiveAction.ARCHIVE, reason="By mistake", actor="ana",
-            phase=DeliveryPhase.DISCOVERY, created_at=T0,
+            phase="discovery", created_at=T0,
         ),
         DeliveryArchiveEvent(
             delivery_id=d, action=DeliveryArchiveAction.UNARCHIVE, reason=None, actor="admin",
-            phase=DeliveryPhase.DISCOVERY, created_at=T0 + timedelta(hours=1),
+            phase="discovery", created_at=T0 + timedelta(hours=1),
         ),
     )
     archived = client.post(f"/api/v1/projects/{project_id}/deliveries/{delivery['id']}/archive", json={"reason": "Done"})
@@ -221,5 +221,5 @@ def test_report_of_a_large_delivery_is_fast_and_uses_few_queries(client: TestCli
     elapsed, queries, total = run_db(measure)
     assert total == 500
     assert elapsed < 3.0
-    # Delivery+project, stages, archive events, cards, runs: constant, not one per card.
-    assert queries <= 5
+    # Delivery+project, stages, archive events, cards, runs, project phases: constant, not one per card.
+    assert queries <= 6

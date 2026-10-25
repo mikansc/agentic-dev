@@ -2,10 +2,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Bot, CheckCircle2, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { stageLogKey, useLiveLogs } from '../../hooks/logStore';
+import { useProjectPhases } from '../../hooks/useProjectPhases';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row, TextArea } from '../../styles/ui';
-import { PHASE_LABELS, type Delivery, type Stage } from '../../types/api';
+import type { Delivery, Stage } from '../../types/api';
 import { StageRuns } from '../runs/AgentRunList';
 import { Terminal } from '../terminal/Terminal';
 
@@ -36,6 +37,7 @@ export function StageEditor({ delivery, stage, editable }: Props) {
   const liveLogs = useLiveLogs(stageLogKey(delivery.id, stage.phase));
   const dirty = content !== stage.content;
   const p = delivery.project_id;
+  const phaseName = useProjectPhases(p).nameOf(stage.phase);
 
   // Adopt server-side content whenever it changes (agent output, saves from another tab).
   useEffect(() => setContent(stage.content), [stage.content]);
@@ -68,7 +70,7 @@ export function StageEditor({ delivery, stage, editable }: Props) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Row $justify="space-between">
         <div>
-          <strong>{PHASE_LABELS[stage.phase]}</strong> · <Muted>{STATUS_LABEL[stage.status]}</Muted>
+          <strong>{phaseName}</strong> · <Muted>{STATUS_LABEL[stage.status]}</Muted>
           <div>
             <Muted>{HINTS[stage.phase]}</Muted>
           </div>
@@ -81,7 +83,7 @@ export function StageEditor({ delivery, stage, editable }: Props) {
       </Row>
       {stage.artifacts.error && <ErrorText>Última execução: {String(stage.artifacts.error)}</ErrorText>}
       <TextArea
-        aria-label={`Artefato ${PHASE_LABELS[stage.phase]}`}
+        aria-label={`Artefato ${phaseName}`}
         rows={14}
         value={content}
         readOnly={!editable || running}

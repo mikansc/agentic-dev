@@ -75,8 +75,8 @@ describe('AgentCatalog', () => {
         detail: 'Agent is used by pipelines',
         code: 'conflict',
         usages: [
-          { scope: 'phase', target: 'discovery', position: 0 },
-          { scope: 'column', target: 'review', position: 1 },
+          { scope: 'phase', target: 'discovery', target_name: 'Discovery', position: 0 },
+          { scope: 'column', target: 'review', target_name: 'review', position: 1 },
         ],
       }),
     );

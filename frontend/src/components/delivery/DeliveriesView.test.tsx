@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { DeliveriesPage } from '../../pages/DeliveriesPage';
-import { makeDelivery, renderWithProviders, withProject } from '../../test/utils';
+import { makeDelivery, makePhaseConfig, renderWithProviders, withProject } from '../../test/utils';
 import type { Delivery, DeliveryReport } from '../../types/api';
 
 function renderPage(route = '/projects/p1/deliveries') {
@@ -20,6 +20,31 @@ const archived = makeDelivery({
 });
 
 describe('DeliveriesView', () => {
+  it('shows the project phases from the server, in their configured order', async () => {
+    const config = makePhaseConfig();
+    config.phases.splice(1, 0, { key: 'p_sec', name: 'Revisão de Segurança', position: 1, fixed: false, agent_count: 0 });
+    vi.spyOn(api, 'getPhases').mockResolvedValue(config);
+    vi.spyOn(api, 'listDeliveries').mockResolvedValue([{ ...active, phase: 'p_sec', phase_name: 'Revisão de Segurança' }]);
+    vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([]);
+    vi.spyOn(api, 'getDelivery').mockResolvedValue({ ...active, phase: 'p_sec', stages: [], cards: [] } as Delivery);
+
+    renderPage();
+
+    const steps = await screen.findByRole('list', { name: 'Fases da entrega' });
+    expect(await within(steps).findByText('2. Revisão de Segurança')).toBeInTheDocument();
+    expect(within(steps).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '1. Discovery',
+      '2. Revisão de Segurança',
+      '3. Estudos Técnicos',
+      '4. Decisões Técnicas',
+      '5. Lista de Tarefas',
+      '6. Execução',
+    ]);
+    expect(within(steps).getByText('2. Revisão de Segurança').closest('li')).toHaveAttribute('aria-current', 'step');
+    const list = screen.getByRole('list', { name: 'Entregas ativas' });
+    expect(within(list).getByText('Revisão de Segurança')).toBeInTheDocument();
+  });
+
   it('lists active and archived deliveries in separate tabs', async () => {
     vi.spyOn(api, 'listDeliveries').mockResolvedValue([active]);
     vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([archived]);

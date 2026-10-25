@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { PipelinesPage } from '../../pages/PipelinesPage';
-import { emptyPipeline, makeAgent, renderWithProviders, withProject } from '../../test/utils';
+import { emptyPipeline, makeAgent, phaseSteps, renderWithProviders, withProject } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
 
 const dev = makeAgent({ id: 'dev', name: 'Backend Dev', can_write: true, skills: ['git'] });
@@ -81,10 +81,10 @@ describe('PipelineSettings', () => {
 
   it('clears chaining on the step that becomes first', async () => {
     const pipeline = emptyPipeline();
-    pipeline.phases.discovery = [
+    phaseSteps(pipeline, 'discovery').push(
       { agent_id: 'dev', chain_previous: false },
       { agent_id: 'rev', chain_previous: true },
-    ];
+    );
     const save = mockApi(pipeline);
     renderPage();
 

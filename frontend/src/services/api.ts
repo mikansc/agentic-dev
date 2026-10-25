@@ -11,6 +11,7 @@ import type {
   DeliverySummary,
   KanbanColumn,
   Me,
+  PhaseConfig,
   Pipeline,
   Project,
   PipelineStep,
@@ -43,6 +44,7 @@ export function errorField<T>(error: unknown, field: string): T | undefined {
 
 type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
 export interface PipelineUpdate {
+  /** Keyed by phase key. */
   phases?: Partial<Record<DeliveryPhase, StepWrite[]>>;
   columns?: Partial<Record<KanbanColumn, { steps: StepWrite[]; auto_advance: boolean }>>;
 }
@@ -73,6 +75,7 @@ export const api = {
   rotateToken: (id: string) =>
     data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 
+  getPhases: (id: string) => data<PhaseConfig>(http.get(`/projects/${id}/phases`)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
   setAutoAdvance: (id: string, column: KanbanColumn, autoAdvance: boolean) =>

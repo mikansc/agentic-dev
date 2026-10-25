@@ -10,8 +10,11 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from app.models.enums import CardStatus, DeliveryPhase, KanbanColumn, LogStream
+from app.models.enums import PHASE_KEY_MAX, CardStatus, KanbanColumn, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+
+# Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
+PhaseKey = Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)]
 
 # Runners speaking an older protocol are refused at registration (they would ignore `steps`).
 RUNNER_PROTOCOL_VERSION = 2
@@ -47,7 +50,7 @@ class LogStreamMsg(_Msg):
     task_id: uuid.UUID | None = None
     job_id: uuid.UUID | None = None
     delivery_id: uuid.UUID | None = None
-    phase: DeliveryPhase | None = None
+    phase: PhaseKey | None = None
     stream: LogStream = LogStream.STDOUT
     chunk: str
 
@@ -66,7 +69,7 @@ class StageFinished(_Msg):
     type: Literal["STAGE_FINISHED"]
     job_id: uuid.UUID | None = None
     delivery_id: uuid.UUID
-    phase: DeliveryPhase
+    phase: PhaseKey
     status: Literal["success", "failed", "cancelled"]
     output: str = ""
     error: str | None = None
@@ -141,7 +144,7 @@ class StageDispatch(_Msg):
     type: Literal["STAGE_DISPATCH"] = "STAGE_DISPATCH"
     job_id: uuid.UUID
     delivery_id: uuid.UUID
-    phase: DeliveryPhase
+    phase: PhaseKey
     title: str
     objective: str
     # Approved artifacts of earlier phases, keyed by phase, so agents build on prior work.
@@ -180,7 +183,7 @@ class CardLogEvent(_Msg):
 class StageLogEvent(_Msg):
     type: Literal["STAGE_LOG"] = "STAGE_LOG"
     delivery_id: uuid.UUID
-    phase: DeliveryPhase
+    phase: PhaseKey
     stream: LogStream
     chunk: str
 
@@ -188,7 +191,7 @@ class StageLogEvent(_Msg):
 class DeliveryEvent(_Msg):
     type: Literal["DELIVERY_UPDATED"] = "DELIVERY_UPDATED"
     delivery_id: uuid.UUID
-    phase: DeliveryPhase
+    phase: PhaseKey
     archived: bool = False
 
 

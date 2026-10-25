@@ -9,6 +9,7 @@ export const queryKeys = {
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
+  phases: (id: string) => ['phases', id] as const,
   board: (projectId: string, deliveryId?: string) => ['board', projectId, deliveryId ?? 'all'] as const,
   deliveries: (projectId: string) => ['deliveries', projectId] as const,
   archivedDeliveries: (projectId: string) => ['archivedDeliveries', projectId] as const,

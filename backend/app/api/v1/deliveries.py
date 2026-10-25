@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
-from app.models import AgentRun, Delivery, DeliveryPhase, PipelineScope
+from app.models import AgentRun, Delivery, PipelineScope
 from app.schemas.agents import AgentRunRead
 from app.schemas.delivery_report import DeliveryReport
 from app.core.current_user import CurrentUserDep
@@ -21,6 +21,7 @@ from app.schemas.delivery import (
 from app.services import agents as agent_service
 from app.services import deliveries as service
 from app.services import delivery_archive as archive_service
+from app.services import delivery_phases as phase_service
 from app.services import delivery_report as report_service
 from app.services import projects as project_service
 from app.services.errors import NotFoundError
@@ -36,16 +37,31 @@ async def _get(session: SessionDep, project_id: uuid.UUID, delivery_id: uuid.UUI
     return delivery
 
 
+async def _read(session: SessionDep, delivery: Delivery) -> DeliveryRead:
+    names = await phase_service.phase_names(session, delivery.project_id)
+    read = DeliveryRead.model_validate(delivery)
+    return read.model_copy(update={"phase_name": names.get(delivery.phase, delivery.phase)})
+
+
+async def _summaries(session: SessionDep, project_id: uuid.UUID, deliveries: list[Delivery]) -> list[DeliverySummary]:
+    """One phase-names query for the whole list."""
+    names = await phase_service.phase_names(session, project_id)
+    return [
+        DeliverySummary.model_validate(d).model_copy(update={"phase_name": names.get(d.phase, d.phase)})
+        for d in deliveries
+    ]
+
+
 @router.post(
     "/projects/{project_id}/deliveries", response_model=DeliveryRead, status_code=status.HTTP_201_CREATED
 )
-async def create_delivery(project_id: uuid.UUID, data: DeliveryCreate, session: SessionDep) -> Delivery:
+async def create_delivery(project_id: uuid.UUID, data: DeliveryCreate, session: SessionDep) -> DeliveryRead:
     await project_service.get_project(session, project_id)
-    return await service.create_delivery(session, project_id, data)
+    return await _read(session, await service.create_delivery(session, project_id, data))
 
 
 @router.get("/projects/{project_id}/deliveries", response_model=list[DeliverySummary])
-async def list_deliveries(project_id: uuid.UUID, session: SessionDep) -> list[Delivery]:
+async def list_deliveries(project_id: uuid.UUID, session: SessionDep) -> list[DeliverySummary]:
     """Active deliveries only; archived ones are listed by /deliveries/archived."""
     await project_service.get_project(session, project_id)
     rows = await session.scalars(
@@ -53,11 +69,11 @@ async def list_deliveries(project_id: uuid.UUID, session: SessionDep) -> list[De
         .where(Delivery.project_id == project_id, Delivery.archived_at.is_(None))
         .order_by(Delivery.created_at.desc())
     )
-    return list(rows.all())
+    return await _summaries(session, project_id, list(rows.all()))
 
 
 @router.get("/projects/{project_id}/deliveries/archived", response_model=list[DeliverySummary])
-async def list_archived_deliveries(project_id: uuid.UUID, session: SessionDep) -> list[Delivery]:
+async def list_archived_deliveries(project_id: uuid.UUID, session: SessionDep) -> list[DeliverySummary]:
     """Most recently archived first."""
     await project_service.get_project(session, project_id)
     rows = await session.scalars(
@@ -65,13 +81,13 @@ async def list_archived_deliveries(project_id: uuid.UUID, session: SessionDep) -
         .where(Delivery.project_id == project_id, Delivery.archived_at.is_not(None))
         .order_by(Delivery.archived_at.desc())
     )
-    return list(rows.all())
+    return await _summaries(session, project_id, list(rows.all()))
 
 
 @router.get("/projects/{project_id}/deliveries/{delivery_id}", response_model=DeliveryRead)
-async def get_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> Delivery:
+async def get_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> DeliveryRead:
     """Full delivery with every phase artifact and all cards, active and archived."""
-    return await _get(session, project_id, delivery_id)
+    return await _read(session, await _get(session, project_id, delivery_id))
 
 
 @router.get("/projects/{project_id}/deliveries/{delivery_id}/report", response_model=DeliveryReport)
@@ -83,14 +99,14 @@ async def delivery_report(project_id: uuid.UUID, delivery_id: uuid.UUID, session
 
 @router.put("/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}", response_model=StageRead)
 async def update_stage(
-    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, data: StageUpdate, session: SessionDep
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: str, data: StageUpdate, session: SessionDep
 ) -> object:
     return await service.update_stage(session, await _get(session, project_id, delivery_id), phase, data)
 
 
 @router.post("/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}/approve", response_model=StageRead)
 async def approve_stage(
-    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, session: SessionDep
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: str, session: SessionDep
 ) -> object:
     return await service.approve_stage(session, await _get(session, project_id, delivery_id), phase)
 
@@ -99,14 +115,14 @@ async def approve_stage(
     "/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}/runs", response_model=list[AgentRunRead]
 )
 async def stage_runs(
-    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, session: SessionDep
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: str, session: SessionDep
 ) -> list[AgentRun]:
     delivery = await _get(session, project_id, delivery_id)
     return await agent_service.list_runs(
         session,
         AgentRun.delivery_id == delivery.id,
         AgentRun.scope == PipelineScope.PHASE,
-        AgentRun.target == phase.value,
+        AgentRun.target == phase,
     )
 
 
@@ -116,7 +132,7 @@ async def stage_runs(
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def run_stage(
-    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: DeliveryPhase, session: SessionDep
+    project_id: uuid.UUID, delivery_id: uuid.UUID, phase: str, session: SessionDep
 ) -> object:
     """Dispatches the phase's agent pipeline to the project's Local Runner."""
     delivery = await _get(session, project_id, delivery_id)
@@ -127,18 +143,18 @@ async def run_stage(
 
 
 @router.post("/projects/{project_id}/deliveries/{delivery_id}/advance", response_model=DeliveryRead)
-async def advance_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> Delivery:
-    return await service.advance_delivery(session, await _get(session, project_id, delivery_id))
+async def advance_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> DeliveryRead:
+    return await _read(session, await service.advance_delivery(session, await _get(session, project_id, delivery_id)))
 
 
 @router.post("/projects/{project_id}/deliveries/{delivery_id}/archive", response_model=DeliveryRead)
 async def archive_delivery(
     project_id: uuid.UUID, delivery_id: uuid.UUID, data: ArchiveRequest, session: SessionDep, user: CurrentUserDep
-) -> Delivery:
+) -> DeliveryRead:
     """Takes the delivery out of the list and the board and makes it read-only."""
     delivery = await _get(session, project_id, delivery_id)
     await archive_service.archive_delivery(session, delivery, data.reason, user)
-    return await _get(session, project_id, delivery_id)
+    return await _read(session, await _get(session, project_id, delivery_id))
 
 
 # The permission dependency runs before the delivery is loaded, so a user without it cannot
@@ -150,10 +166,10 @@ async def archive_delivery(
 )
 async def unarchive_delivery(
     project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
-) -> Delivery:
+) -> DeliveryRead:
     delivery = await _get(session, project_id, delivery_id)
     await archive_service.unarchive_delivery(session, delivery, user)
-    return await _get(session, project_id, delivery_id)
+    return await _read(session, await _get(session, project_id, delivery_id))
 
 
 @router.delete(

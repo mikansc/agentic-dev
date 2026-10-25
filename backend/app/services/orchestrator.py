@@ -19,8 +19,8 @@ from app.models import (
     AgentRunLog,
     AgentRunStatus,
     CardStatus,
+    TASK_BREAKDOWN,
     Delivery,
-    DeliveryPhase,
     DeliveryStageData,
     KanbanColumn,
     PipelineScope,
@@ -485,7 +485,7 @@ class Orchestrator:
     async def run_stage(self, session: AsyncSession, delivery: Delivery, stage: DeliveryStageData) -> None:
         if stage.status == StageStatus.RUNNING:
             raise ConflictError("Stage agents are already running")
-        steps = await project_service.get_steps(session, delivery.project_id, PipelineScope.PHASE, stage.phase.value)
+        steps = await project_service.get_steps(session, delivery.project_id, PipelineScope.PHASE, stage.phase)
         if not steps:
             raise ConflictError(f"No agents configured for phase '{stage.phase}'")
         runner = self.connections.pick_runner(delivery.project_id)
@@ -493,7 +493,7 @@ class Orchestrator:
             raise NoRunnerError("No Local Runner is online for this project")
         job_id = uuid.uuid4()
         context = {
-            s.phase.value: s.content
+            s.phase: s.content
             for s in delivery.stages
             if s.status == StageStatus.APPROVED and s.phase != stage.phase
         }
@@ -501,7 +501,7 @@ class Orchestrator:
         stage.artifacts = {**stage.artifacts, "job_id": str(job_id), "error": None}
         specs = step_specs(steps)
         runs = self._pending_runs(
-            delivery.project_id, job_id, PipelineScope.PHASE, stage.phase.value, specs, delivery_id=delivery.id
+            delivery.project_id, job_id, PipelineScope.PHASE, stage.phase, specs, delivery_id=delivery.id
         )
         session.add_all(runs)
         await session.commit()
@@ -537,7 +537,7 @@ class Orchestrator:
         artifacts: dict[str, Any] = {**stage.artifacts, "job_id": None, "error": error}
         if output is not None:
             stage.content = output
-            if stage.phase == DeliveryPhase.TASK_BREAKDOWN:
+            if stage.phase == TASK_BREAKDOWN:
                 artifacts["tasks"] = list(parse_tasks(output))
         stage.artifacts = artifacts
         stage.status = status

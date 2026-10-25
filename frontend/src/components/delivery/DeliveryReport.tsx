@@ -7,8 +7,6 @@ import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import {
   COLUMN_LABELS,
-  PHASE_LABELS,
-  type DeliveryPhase,
   type DeliveryReport as Report,
   type KanbanColumn,
   type RunResult,
@@ -99,8 +97,9 @@ function formatDuration(seconds: number): string {
   return minutes < 60 ? `${minutes} min ${Math.round(seconds % 60)} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-function targetLabel(scope: string, target: string): string {
-  return scope === 'phase' ? PHASE_LABELS[target as DeliveryPhase] ?? target : COLUMN_LABELS[target as KanbanColumn] ?? target;
+/** Phase names come with the report, as they were when it was taken (the project's phases may have changed). */
+function targetLabel({ scope, target, target_name }: { scope: string; target: string; target_name: string }): string {
+  return scope === 'phase' ? target_name || target : COLUMN_LABELS[target as KanbanColumn] ?? target;
 }
 
 /** A long text, collapsed beyond COLLAPSE_LINES lines until the reader asks for all of it. */
@@ -130,7 +129,7 @@ function RunResults({ runs }: { runs: RunResult[] }) {
           <Row>
             <strong>{run.agent_name}</strong>
             <Muted>
-              {targetLabel(run.scope, run.target)} · {RUN_STATUS_LABELS[run.status]} · {formatDate(run.finished_at ?? run.started_at)}
+              {targetLabel(run)} · {RUN_STATUS_LABELS[run.status]} · {formatDate(run.finished_at ?? run.started_at)}
             </Muted>
           </Row>
           {run.output && <LongText text={run.output} label={`Resposta de ${run.agent_name}`} />}
@@ -169,7 +168,7 @@ export function ReportView({ report, onUnarchived }: { report: Report; onUnarchi
         <dt>Projeto</dt>
         <dd>{report.project.name}</dd>
         <dt>Fase</dt>
-        <dd>{PHASE_LABELS[archive?.phase ?? delivery.phase]}</dd>
+        <dd>{archive?.phase_name ?? delivery.phase_name}</dd>
         <dt>Criada em</dt>
         <dd>{formatDate(delivery.created_at)}</dd>
         <dt>Arquivada em</dt>
@@ -183,12 +182,12 @@ export function ReportView({ report, onUnarchived }: { report: Report; onUnarchi
       <Section aria-labelledby="report-stages">
         <h3 id="report-stages">Etapas</h3>
         {report.stages.map((stage) => (
-          <Item key={stage.phase} aria-label={`Etapa ${PHASE_LABELS[stage.phase]}`}>
+          <Item key={stage.phase} aria-label={`Etapa ${stage.name}`}>
             <Row>
-              <h4>{PHASE_LABELS[stage.phase]}</h4>
+              <h4>{stage.name}</h4>
               <Muted>{STAGE_STATUS[stage.status]}</Muted>
             </Row>
-            {stage.content && <LongText text={stage.content} label={`Conteúdo de ${PHASE_LABELS[stage.phase]}`} />}
+            {stage.content && <LongText text={stage.content} label={`Conteúdo de ${stage.name}`} />}
             {stage.status !== 'not_started' && <RunResults runs={stage.latest_runs} />}
           </Item>
         ))}
@@ -214,7 +213,7 @@ export function ReportView({ report, onUnarchived }: { report: Report; onUnarchi
             <tbody>
               {report.run_summary.map((item) => (
                 <tr key={`${item.scope}-${item.target}`}>
-                  <td>{targetLabel(item.scope, item.target)}</td>
+                  <td>{targetLabel(item)}</td>
                   <td>{item.total}</td>
                   <td>{item.success}</td>
                   <td>{item.failed}</td>

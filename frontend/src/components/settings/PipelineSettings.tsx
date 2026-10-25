@@ -10,9 +10,7 @@ import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import {
   COLUMN_LABELS,
-  DELIVERY_PHASES,
   KANBAN_COLUMNS,
-  PHASE_LABELS,
   type Agent,
   type DeliveryPhase,
   type KanbanColumn,
@@ -33,7 +31,7 @@ const toEntry = (s: PipelineStep): Entry => ({ uid: nextUid(), agent_id: s.agent
 
 function toDraft(p: Pipeline): Draft {
   const draft = {} as Draft;
-  for (const phase of DELIVERY_PHASES) draft[`phase:${phase}`] = p.phases[phase].map(toEntry);
+  for (const phase of p.phases) draft[`phase:${phase.key}`] = phase.steps.map(toEntry);
   for (const col of KANBAN_COLUMNS) draft[`column:${col}`] = p.columns[col].steps.map(toEntry);
   return draft;
 }
@@ -155,10 +153,10 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
 
   const save = useMutation({
     mutationFn: (d: Draft) => {
-      const steps = (key: DraftKey) => d[key].map(({ agent_id, chain_previous }) => ({ agent_id, chain_previous }));
+      const steps = (key: DraftKey) => (d[key] ?? []).map(({ agent_id, chain_previous }) => ({ agent_id, chain_previous }));
       const current = pipeline.data!;
       return api.updatePipeline(projectId, {
-        phases: Object.fromEntries(DELIVERY_PHASES.map((p) => [p, steps(`phase:${p}`)])),
+        phases: Object.fromEntries(current.phases.map((p) => [p.key, steps(`phase:${p.key}`)])),
         columns: Object.fromEntries(
           KANBAN_COLUMNS.map((c) => [c, { steps: steps(`column:${c}`), auto_advance: current.columns[c].auto_advance }]),
         ),
@@ -217,13 +215,13 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
       <TabPanel id={PIPELINES_PANEL} aria-labelledby={tabElementId(PIPELINES_PANEL, tab)}>
         {tab === 'phases' && (
           <Grid>
-            {DELIVERY_PHASES.map((phase) => (
+            {pipeline.data!.phases.map(({ key, name }) => (
               <PipelineBox
-                key={phase}
-                title={PHASE_LABELS[phase]}
-                entries={draft[`phase:${phase}`]}
+                key={key}
+                title={name}
+                entries={draft[`phase:${key}`] ?? []}
                 agents={catalog}
-                onChange={update(`phase:${phase}`)}
+                onChange={update(`phase:${key}`)}
                 onOpenAgents={onOpenAgents}
               />
             ))}

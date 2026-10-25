@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models.enums import DeliveryPhase, StageStatus
+from app.models.enums import StageStatus
 from app.schemas.task_card import TaskCardRead
 
 
@@ -40,7 +40,7 @@ class StageRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    phase: DeliveryPhase
+    phase: str
     status: StageStatus
     content: str
     artifacts: dict[str, Any]
@@ -61,7 +61,9 @@ class DeliverySummary(BaseModel):
     project_id: uuid.UUID
     title: str
     objective: str
-    phase: DeliveryPhase
+    phase: str
+    # Name of `phase` in the project's configuration; filled by the routes (research R10).
+    phase_name: str = ""
     archived_at: datetime | None = None
     archived_by: str | None = None
     archive_reason: str | None = None

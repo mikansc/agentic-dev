@@ -4,13 +4,12 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, AgentRun, DeliveryPhase, KanbanColumn, PipelineScope, PipelineStep
+from app.models import Agent, AgentRun, KanbanColumn, PipelineScope, PipelineStep
 from app.models.agent import EXECUTION_FIELDS
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
+from app.services.delivery_phases import ordered_phases
 from app.services.errors import ConflictError, NotFoundError
 
-# Lifecycle order (phases, then columns) so usages read naturally: "Discovery #1, Doing #2".
-_TARGET_ORDER = {v: i for i, v in enumerate([p.value for p in DeliveryPhase] + [c.value for c in KanbanColumn])}
 
 
 async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[AgentRead]:
@@ -36,8 +35,22 @@ async def get_agent(session: AsyncSession, project_id: uuid.UUID, agent_id: uuid
 
 async def usages_for(session: AsyncSession, agent_id: uuid.UUID) -> list[Usage]:
     steps = (await session.scalars(select(PipelineStep).where(PipelineStep.agent_id == agent_id))).all()
-    usages = [Usage(scope=s.scope, target=s.target, position=s.position) for s in steps]
-    return sorted(usages, key=lambda u: (_TARGET_ORDER.get(u.target, len(_TARGET_ORDER)), u.position))
+    if not steps:
+        return []
+    phases = await ordered_phases(session, steps[0].project_id)
+    names = {p.key: p.name for p in phases}
+    # Lifecycle order (the project's phases, then columns) so usages read "Discovery #1, Doing #2".
+    order = {v: i for i, v in enumerate([p.key for p in phases] + [c.value for c in KanbanColumn])}
+    usages = [
+        Usage(
+            scope=s.scope,
+            target=s.target,
+            target_name=names.get(s.target, s.target) if s.scope == PipelineScope.PHASE else s.target,
+            position=s.position,
+        )
+        for s in steps
+    ]
+    return sorted(usages, key=lambda u: (order.get(u.target, len(order)), u.position))
 
 
 async def to_detail(session: AsyncSession, agent: Agent) -> AgentDetail:

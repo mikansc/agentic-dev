@@ -1,5 +1,5 @@
-"""Builds the one-page report of a delivery with a fixed number of queries (five, whatever the
-number of cards and runs), grouped in Python (research R8)."""
+"""Builds the one-page report of a delivery with a fixed number of queries (six, whatever the
+number of cards and runs), grouped in Python (research R8 of 004)."""
 
 import uuid
 from collections import defaultdict
@@ -15,7 +15,6 @@ from app.models import (
     AgentRunStatus,
     Delivery,
     DeliveryArchiveAction,
-    DeliveryPhase,
     KanbanColumn,
     PipelineScope,
     TaskCard,
@@ -30,11 +29,11 @@ from app.schemas.delivery_report import (
     RunSummaryItem,
     StageReport,
 )
+from app.services.delivery_phases import ordered_phases
 from app.services.errors import NotFoundError
 
 # Runs that produced a result; pending and skipped ones only count in the summary.
 RESULT_STATUSES = (AgentRunStatus.SUCCESS, AgentRunStatus.FAILED, AgentRunStatus.CANCELLED)
-TARGET_ORDER = {target: i for i, target in enumerate([*DeliveryPhase, *KanbanColumn])}
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 
 
@@ -49,12 +48,27 @@ def _agent_key(run: AgentRun) -> str:
     return str(run.agent_id) if run.agent_id else f"name:{run.agent_snapshot.get('name', '')}"
 
 
-def _result(run: AgentRun) -> RunResult:
+class _Targets:
+    """Order and display name of pipeline targets: the project's phases, then the columns."""
+
+    def __init__(self, phase_keys: list[str], phase_names: dict[str, str]) -> None:
+        self.order = {target: i for i, target in enumerate([*phase_keys, *KanbanColumn])}
+        self.names = phase_names
+
+    def rank(self, target: str) -> int:
+        return self.order.get(target, len(self.order))
+
+    def name(self, scope: PipelineScope, target: str) -> str:
+        return self.names.get(target, target) if scope == PipelineScope.PHASE else target
+
+
+def _result(run: AgentRun, targets: _Targets) -> RunResult:
     return RunResult(
         agent_id=run.agent_id,
         agent_name=str(run.agent_snapshot.get("name", "")),
         scope=run.scope,
         target=run.target,
+        target_name=targets.name(run.scope, run.target),
         step_index=run.step_index,
         status=run.status,
         output=run.output,
@@ -66,7 +80,7 @@ def _result(run: AgentRun) -> RunResult:
     )
 
 
-def latest_runs(runs: Iterable[AgentRun]) -> list[RunResult]:
+def latest_runs(runs: Iterable[AgentRun], targets: _Targets) -> list[RunResult]:
     """The most recent result of each agent per target (a card's column or a phase)."""
     latest: dict[tuple[str, str], AgentRun] = {}
     for run in runs:
@@ -79,11 +93,11 @@ def latest_runs(runs: Iterable[AgentRun]) -> list[RunResult]:
             _aware(current.created_at),
         ):
             latest[key] = run
-    ordered = sorted(latest.values(), key=lambda r: (TARGET_ORDER.get(r.target, 99), r.step_index, _agent_key(r)))
-    return [_result(run) for run in ordered]
+    ordered = sorted(latest.values(), key=lambda r: (targets.rank(r.target), r.step_index, _agent_key(r)))
+    return [_result(run, targets) for run in ordered]
 
 
-def run_summary(runs: Iterable[AgentRun]) -> list[RunSummaryItem]:
+def run_summary(runs: Iterable[AgentRun], targets: _Targets) -> list[RunSummaryItem]:
     groups: dict[tuple[PipelineScope, str], list[AgentRun]] = defaultdict(list)
     for run in runs:
         groups[(run.scope, run.target)].append(run)
@@ -99,6 +113,7 @@ def run_summary(runs: Iterable[AgentRun]) -> list[RunSummaryItem]:
             RunSummaryItem(
                 scope=scope,
                 target=target,
+                target_name=targets.name(scope, target),
                 total=len(group),
                 success=counts[AgentRunStatus.SUCCESS],
                 failed=counts[AgentRunStatus.FAILED],
@@ -108,7 +123,7 @@ def run_summary(runs: Iterable[AgentRun]) -> list[RunSummaryItem]:
             )
         )
     # Phases before columns, each in lifecycle order.
-    return sorted(items, key=lambda i: (i.scope != PipelineScope.PHASE, TARGET_ORDER.get(i.target, 99)))
+    return sorted(items, key=lambda i: (i.scope != PipelineScope.PHASE, targets.rank(i.target)))
 
 
 async def build_report(session: AsyncSession, delivery_id: uuid.UUID) -> DeliveryReport:
@@ -144,29 +159,43 @@ async def build_report(session: AsyncSession, delivery_id: uuid.UUID) -> Deliver
         else:
             phase_runs[run.target].append(run)
 
+    phases = await ordered_phases(session, delivery.project_id)
+    names = {phase.key: phase.name for phase in phases}
+    targets = _Targets([phase.key for phase in phases], names)
     stages_by_phase = {stage.phase: stage for stage in delivery.stages}
+    # The project's phases in order, then any stage whose phase is no longer configured, so
+    # nothing the delivery produced is left out.
+    keys = [phase.key for phase in phases]
+    keys += [stage.phase for stage in delivery.stages if stage.phase not in names]
     stages = []
-    for phase in DeliveryPhase:
-        stage = stages_by_phase.get(phase)
+    for position, key in enumerate(keys):
+        stage = stages_by_phase.get(key)
         stages.append(
             StageReport(
-                phase=phase,
+                phase=key,
+                name=names.get(key, key),
+                position=position,
                 status=stage.status if stage else "not_started",
                 content=stage.content if stage else "",
                 artifacts=stage.artifacts if stage else {},
-                latest_runs=latest_runs(phase_runs[phase.value]),
+                latest_runs=latest_runs(phase_runs[key], targets),
             )
         )
 
-    history = [ArchiveEventRead.model_validate(event) for event in delivery.archive_events]
+    history = [
+        ArchiveEventRead.model_validate(event).model_copy(update={"phase_name": names.get(event.phase, event.phase)})
+        for event in delivery.archive_events
+    ]
     last_archive = next((e for e in reversed(history) if e.action == DeliveryArchiveAction.ARCHIVE), None)
     return DeliveryReport(
-        delivery=DeliverySummary.model_validate(delivery, from_attributes=True),
+        delivery=DeliverySummary.model_validate(delivery, from_attributes=True).model_copy(
+            update={"phase_name": names.get(delivery.phase, delivery.phase)}
+        ),
         project=ProjectRef(id=delivery.project.id, name=delivery.project.name),
         archive=last_archive,
         archive_history=history,
         stages=stages,
-        run_summary=run_summary(runs),
+        run_summary=run_summary(runs, targets),
         cards=[
             CardReport(
                 id=card.id,
@@ -176,7 +205,7 @@ async def build_report(session: AsyncSession, delivery_id: uuid.UUID) -> Deliver
                 branch_name=card.branch_name,
                 commit_hash=card.commit_hash,
                 archived_at=card.archived_at,
-                latest_runs=latest_runs(card_runs[card.id]),
+                latest_runs=latest_runs(card_runs[card.id], targets),
             )
             for card in cards
         ],

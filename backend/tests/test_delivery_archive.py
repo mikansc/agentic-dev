@@ -83,7 +83,7 @@ def _events(delivery_id: str) -> list[tuple[str, str | None, str, str]]:
             .where(DeliveryArchiveEvent.delivery_id == uuid.UUID(delivery_id))
             .order_by(DeliveryArchiveEvent.created_at)
         )
-        return [(e.action.value, e.reason, e.actor, e.phase.value) for e in rows]
+        return [(e.action.value, e.reason, e.actor, e.phase) for e in rows]
 
     return run_db(work)
 

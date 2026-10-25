@@ -6,7 +6,7 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, Uniq
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import DeliveryPhase, StageStatus
+from app.models.enums import StageStatus
 from app.models.mixins import Timestamps, UUIDPrimaryKey
 from app.models.types import JSONType, str_enum
 
@@ -29,12 +29,16 @@ class Delivery(UUIDPrimaryKey, Timestamps, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(300))
     objective: Mapped[str] = mapped_column(Text, default="")
-    phase: Mapped[DeliveryPhase] = mapped_column(str_enum(DeliveryPhase), default=DeliveryPhase.DISCOVERY)
+    # Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
+    phase: Mapped[str] = mapped_column(String(32), default="discovery")
     # Set while the delivery is archived (read-only, out of the list and the board). Not to be
     # confused with TaskCard.is_archived, which marks cards that reached Production.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, index=True)
     archived_by: Mapped[str | None] = mapped_column(String(200), default=None)
     archive_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    # Immutable audit copy of the report, written when archived (ADR-0005); the report of an
+    # archived delivery is served from it.
+    report_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
 
     project: Mapped["Project"] = relationship(back_populates="deliveries")
     stages: Mapped[list["DeliveryStageData"]] = relationship(
@@ -53,7 +57,7 @@ class DeliveryStageData(UUIDPrimaryKey, Timestamps, Base):
     __table_args__ = (UniqueConstraint("delivery_id", "phase"),)
 
     delivery_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("deliveries.id", ondelete="CASCADE"), index=True)
-    phase: Mapped[DeliveryPhase] = mapped_column(str_enum(DeliveryPhase))
+    phase: Mapped[str] = mapped_column(String(32))
     status: Mapped[StageStatus] = mapped_column(str_enum(StageStatus), default=StageStatus.DRAFT)
     content: Mapped[str] = mapped_column(Text, default="")
     # Structured artifacts, e.g. {"tasks": [{"title", "description"}]} for the task breakdown.

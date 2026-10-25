@@ -10,23 +10,26 @@ export const COLUMN_LABELS: Record<KanbanColumn, string> = {
   production: 'Production',
 };
 
-export const DELIVERY_PHASES = [
-  'discovery',
-  'technical_studies',
-  'technical_decisions',
-  'task_breakdown',
-  'execution',
-] as const;
-export type DeliveryPhase = (typeof DELIVERY_PHASES)[number];
-export type RefinementPhase = Exclude<DeliveryPhase, 'execution'>;
+/** Key of a phase in the project's configuration; names come from the server (GET /phases). */
+export type DeliveryPhase = string;
+export const TASK_BREAKDOWN = 'task_breakdown';
+export const EXECUTION = 'execution';
 
-export const PHASE_LABELS: Record<DeliveryPhase, string> = {
-  discovery: 'Discovery',
-  technical_studies: 'Estudos Técnicos',
-  technical_decisions: 'Decisões Técnicas',
-  task_breakdown: 'Lista de Tarefas',
-  execution: 'Execução',
-};
+export interface ProjectPhase {
+  key: DeliveryPhase;
+  name: string;
+  position: number;
+  /** Task Breakdown and Execution: renamable, never removed or moved. */
+  fixed: boolean;
+  agent_count: number;
+}
+
+export interface PhaseConfig {
+  version: number;
+  editable: boolean;
+  active_deliveries: number;
+  phases: ProjectPhase[];
+}
 
 export type CardStatus =
   | 'idle'
@@ -65,6 +68,8 @@ export interface Agent extends AgentInput {
 export interface AgentUsage {
   scope: PipelineScope;
   target: DeliveryPhase | KanbanColumn;
+  /** Phase name for phase pipelines; the column value otherwise. */
+  target_name: string;
   position: number;
 }
 
@@ -114,7 +119,8 @@ export interface ColumnPipeline {
 }
 
 export interface Pipeline {
-  phases: Record<DeliveryPhase, PipelineStep[]>;
+  /** Refinement phases in the project's order (Execution's agents live in the columns). */
+  phases: { key: DeliveryPhase; name: string; steps: PipelineStep[] }[];
   columns: Record<KanbanColumn, ColumnPipeline>;
 }
 
@@ -153,6 +159,7 @@ export interface DeliverySummary {
   title: string;
   objective: string;
   phase: DeliveryPhase;
+  phase_name: string;
   /** Set while the delivery is archived (read-only); all three are null otherwise. */
   archived_at: string | null;
   archived_by: string | null;
@@ -198,6 +205,7 @@ export interface ArchiveEvent {
   reason: string | null;
   actor: string;
   phase: DeliveryPhase;
+  phase_name: string;
   created_at: string;
 }
 
@@ -207,6 +215,7 @@ export interface RunResult {
   agent_name: string;
   scope: PipelineScope;
   target: string;
+  target_name: string;
   step_index: number;
   status: AgentRunStatus;
   output: string;
@@ -219,6 +228,8 @@ export interface RunResult {
 
 export interface StageReport {
   phase: DeliveryPhase;
+  name: string;
+  position: number;
   status: StageStatus | 'not_started';
   content: string;
   artifacts: Record<string, unknown>;
@@ -228,6 +239,7 @@ export interface StageReport {
 export interface RunSummaryItem {
   scope: PipelineScope;
   target: string;
+  target_name: string;
   total: number;
   success: number;
   failed: number;
@@ -289,7 +301,7 @@ export interface AgentRun {
 export function usageLabel(usage: AgentUsage): string {
   const name =
     usage.scope === 'phase'
-      ? PHASE_LABELS[usage.target as DeliveryPhase]
+      ? usage.target_name
       : COLUMN_LABELS[usage.target as KanbanColumn];
   return `${name ?? usage.target} #${usage.position + 1}`;
 }

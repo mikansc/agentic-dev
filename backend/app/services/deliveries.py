@@ -1,4 +1,4 @@
-"""Delivery lifecycle: Discovery -> Technical Studies -> Technical Decisions -> Task Breakdown -> Execution."""
+"""Delivery lifecycle: the project's configured phases, always ending in Task Breakdown -> Execution."""
 
 import uuid
 
@@ -6,9 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Delivery, DeliveryPhase, DeliveryStageData, KanbanColumn, StageStatus, TaskCard
+from app.models import EXECUTION, TASK_BREAKDOWN, Delivery, DeliveryStageData, KanbanColumn, StageStatus, TaskCard
 from app.schemas.delivery import DeliveryCreate, StageUpdate
 from app.services.delivery_archive import broadcast_delivery, ensure_active
+from app.services.delivery_phases import next_phase, ordered_phases
 from app.services.errors import ConflictError, NotFoundError
 from app.services.orchestrator import orchestrator
 from app.services.task_parser import parse_tasks
@@ -29,7 +30,7 @@ async def get_delivery(session: AsyncSession, delivery_id: uuid.UUID, *, with_ca
     return delivery
 
 
-def stage_of(delivery: Delivery, phase: DeliveryPhase) -> DeliveryStageData:
+def stage_of(delivery: Delivery, phase: str) -> DeliveryStageData:
     for stage in delivery.stages:
         if stage.phase == phase:
             return stage
@@ -37,15 +38,16 @@ def stage_of(delivery: Delivery, phase: DeliveryPhase) -> DeliveryStageData:
 
 
 async def create_delivery(session: AsyncSession, project_id: uuid.UUID, data: DeliveryCreate) -> Delivery:
-    delivery = Delivery(project_id=project_id, title=data.title, objective=data.objective, phase=DeliveryPhase.DISCOVERY)
-    delivery.stages = [DeliveryStageData(phase=DeliveryPhase.DISCOVERY, content="", artifacts={})]
+    first = (await ordered_phases(session, project_id))[0].key
+    delivery = Delivery(project_id=project_id, title=data.title, objective=data.objective, phase=first)
+    delivery.stages = [DeliveryStageData(phase=first, content="", artifacts={})]
     session.add(delivery)
     await session.commit()
     return await get_delivery(session, delivery.id, with_cards=True)
 
 
 async def update_stage(
-    session: AsyncSession, delivery: Delivery, phase: DeliveryPhase, data: StageUpdate
+    session: AsyncSession, delivery: Delivery, phase: str, data: StageUpdate
 ) -> DeliveryStageData:
     """Manual edit of a phase artifact. Editing an approved artifact reopens it as a draft."""
     ensure_active(delivery)
@@ -58,7 +60,7 @@ async def update_stage(
         stage.content = data.content
     if data.artifacts is not None:
         stage.artifacts = {**stage.artifacts, **data.artifacts}
-    if phase == DeliveryPhase.TASK_BREAKDOWN and (data.content is not None and data.artifacts is None):
+    if phase == TASK_BREAKDOWN and (data.content is not None and data.artifacts is None):
         stage.artifacts = {**stage.artifacts, "tasks": list(parse_tasks(stage.content))}
     stage.status = StageStatus.DRAFT
     await session.commit()
@@ -66,7 +68,7 @@ async def update_stage(
     return stage
 
 
-async def approve_stage(session: AsyncSession, delivery: Delivery, phase: DeliveryPhase) -> DeliveryStageData:
+async def approve_stage(session: AsyncSession, delivery: Delivery, phase: str) -> DeliveryStageData:
     ensure_active(delivery)
     if phase != delivery.phase:
         raise ConflictError("Only the current phase of the delivery can be approved")
@@ -75,7 +77,7 @@ async def approve_stage(session: AsyncSession, delivery: Delivery, phase: Delive
         raise ConflictError("Agents are still producing this phase")
     if not stage.content.strip() and not stage.artifacts.get("tasks"):
         raise ConflictError("Cannot approve an empty artifact")
-    if phase == DeliveryPhase.TASK_BREAKDOWN and not parse_tasks(stage.content, stage.artifacts):
+    if phase == TASK_BREAKDOWN and not parse_tasks(stage.content, stage.artifacts):
         raise ConflictError("The task list has no tasks")
     stage.status = StageStatus.APPROVED
     await session.commit()
@@ -89,15 +91,15 @@ async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Deliver
     Leaving Task Breakdown generates one Backlog card per task and enters Execution.
     """
     ensure_active(delivery)
-    next_phase = delivery.phase.next()
-    if next_phase is None:
+    following = next_phase(await ordered_phases(session, delivery.project_id), delivery.phase)
+    if following is None:
         raise ConflictError("Delivery is already in execution")
     current = stage_of(delivery, delivery.phase)
     if current.status != StageStatus.APPROVED:
         raise ConflictError(f"Phase '{delivery.phase}' must be approved before advancing")
 
     new_cards: list[TaskCard] = []
-    if next_phase == DeliveryPhase.EXECUTION:
+    if following.key == EXECUTION:
         for position, task in enumerate(parse_tasks(current.content, current.artifacts)):
             new_cards.append(
                 TaskCard(
@@ -111,8 +113,8 @@ async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Deliver
             )
         session.add_all(new_cards)
     else:
-        delivery.stages.append(DeliveryStageData(phase=next_phase, content="", artifacts={}))
-    delivery.phase = next_phase
+        delivery.stages.append(DeliveryStageData(phase=following.key, content="", artifacts={}))
+    delivery.phase = following.key
     await session.commit()
 
     for card in new_cards:
