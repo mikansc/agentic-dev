@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -11,6 +11,7 @@ from app.models.mixins import Timestamps, UUIDPrimaryKey
 if TYPE_CHECKING:
     from app.models.agent import Agent, PipelineStep
     from app.models.delivery import Delivery
+    from app.models.delivery_phase import DeliveryPhaseConfig
     from app.models.stage_config import ColumnConfig
 
 
@@ -21,6 +22,8 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     description: Mapped[str | None] = mapped_column(Text, default=None)
     repo_url: Mapped[str] = mapped_column(String(500))
     default_branch: Mapped[str] = mapped_column(String(200), default="main")
+    # Bumped on every save of the phase configuration; PUT /phases must send the current value.
+    phases_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     runner_tokens: Mapped[list["RunnerToken"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
@@ -32,6 +35,9 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     )
     deliveries: Mapped[list["Delivery"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
+    )
+    phases: Mapped[list["DeliveryPhaseConfig"]] = relationship(
+        cascade="all, delete-orphan", order_by="DeliveryPhaseConfig.position"
     )
 
 

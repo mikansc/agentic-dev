@@ -68,6 +68,8 @@ class AgentUpdate(BaseModel):
 class Usage(BaseModel):
     scope: PipelineScope
     target: str
+    # Phase name for phase pipelines; columns keep their value (the label lives in the frontend).
+    target_name: str
     position: int
 
 

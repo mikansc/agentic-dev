@@ -54,3 +54,27 @@ class DeliveryBusyError(ConflictError):
 class PermissionDeniedError(DomainError):
     status_code = 403
     code = "forbidden"
+
+
+class PhasesChangedError(ConflictError):
+    """PUT /phases sent a stale `version`: someone else saved the configuration meanwhile."""
+
+    code = "phases_changed"
+
+
+class UnknownPhaseError(ValidationFailed):
+    """A pipeline references a phase key the project does not have (or Execution)."""
+
+    code = "unknown_phase"
+
+
+class PhasesLockedError(ConflictError):
+    """PUT /phases while the project has active deliveries; `active_deliveries` says how many."""
+
+    code = "phases_locked"
+
+
+class ArchivePermanentError(ConflictError):
+    """Archiving is permanent: no user can unarchive a delivery (007, FR-016)."""
+
+    code = "delivery_archive_permanent"

@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
+import { useProjectPhases } from '../../hooks/useProjectPhases';
 import { queryKeys } from '../../hooks/useWebSocket';
 import type { DeliveriesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
-import { PHASE_LABELS, type DeliveryPhase, type TaskCard } from '../../types/api';
+import { EXECUTION, type DeliveryPhase, type TaskCard } from '../../types/api';
 import { Board } from '../kanban/Board';
 import { DeliveryActions } from './DeliveryActions';
 import { DeliveryHistory } from './DeliveryHistory';
@@ -69,6 +70,8 @@ function NewDelivery({ projectId, onCreated }: { projectId: string; onCreated: (
       setTitle('');
       setObjective('');
       void queryClient.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
+      // A new active delivery locks phase editing.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       onCreated(delivery.id);
     },
   });
@@ -99,6 +102,7 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
     queryKey: queryKeys.delivery(projectId, deliveryId),
     queryFn: () => api.getDelivery(projectId, deliveryId),
   });
+  const { phases, nameOf } = useProjectPhases(projectId);
   const [selected, setSelected] = useState<DeliveryPhase | null>(null);
   const current = delivery.data?.phase;
   useEffect(() => setSelected(null), [current, deliveryId]);
@@ -118,8 +122,8 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
         </div>
         <DeliveryActions delivery={d} />
       </Row>
-      <PhaseStepper current={d.phase} selected={phase} onSelect={setSelected} />
-      {phase === 'execution' ? (
+      <PhaseStepper phases={phases} current={d.phase} selected={phase} onSelect={setSelected} />
+      {phase === EXECUTION ? (
         <>
           <Board projectId={projectId} deliveryId={d.id} onOpenCard={onOpenCard} />
           <h3 style={{ margin: 0 }}>Histórico de cards</h3>
@@ -128,7 +132,7 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
       ) : stage ? (
         <StageEditor key={stage.id} delivery={d} stage={stage} editable={phase === d.phase} />
       ) : (
-        <Muted>A fase {PHASE_LABELS[phase]} ainda não começou.</Muted>
+        <Muted>A fase {nameOf(phase)} ainda não começou.</Muted>
       )}
     </Panel>
   );
@@ -142,12 +146,10 @@ interface Props {
   projectId: string;
   /** Which list is shown; the page keeps it in the URL. */
   tab: DeliveriesTab;
-  /** Switches to the active list (after unarchiving a delivery). */
-  onShowActive: () => void;
   onOpenCard: (card: TaskCard) => void;
 }
 
-export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Props) {
+export function DeliveriesView({ projectId, tab, onOpenCard }: Props) {
   const deliveries = useQuery({ queryKey: queryKeys.deliveries(projectId), queryFn: () => api.listDeliveries(projectId) });
   const archived = useQuery({
     queryKey: queryKeys.archivedDeliveries(projectId),
@@ -155,7 +157,7 @@ export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Pro
   });
   const [selected, setSelected] = useState<string | null>(null);
   const list = (tab === 'active' ? deliveries.data : archived.data) ?? [];
-  // Falls back to the first item when the selection left the list (archived, unarchived or deleted).
+  // Falls back to the first item when the selection left the list (archived or deleted).
   const current = list.find((d) => d.id === selected) ?? list[0] ?? null;
 
   return (
@@ -167,7 +169,7 @@ export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Pro
               <Item $active={d.id === current?.id} onClick={() => setSelected(d.id)}>
                 <span>{d.title}</span>
                 {tab === 'active' ? (
-                  <Muted>{PHASE_LABELS[d.phase]}</Muted>
+                  <Muted>{d.phase_name}</Muted>
                 ) : (
                   <>
                     <Muted>
@@ -185,14 +187,7 @@ export function DeliveriesView({ projectId, tab, onShowActive, onOpenCard }: Pro
         {tab === 'active' && <NewDelivery projectId={projectId} onCreated={setSelected} />}
       </Panel>
       {current && tab === 'archive' ? (
-        <DeliveryReport
-          projectId={projectId}
-          deliveryId={current.id}
-          onUnarchived={(id) => {
-            onShowActive();
-            setSelected(id);
-          }}
-        />
+        <DeliveryReport projectId={projectId} deliveryId={current.id} />
       ) : current ? (
         <DeliveryDetail projectId={projectId} deliveryId={current.id} onOpenCard={onOpenCard} />
       ) : (

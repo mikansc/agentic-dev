@@ -19,8 +19,8 @@ from app.models import (
     AgentRunLog,
     AgentRunStatus,
     CardStatus,
+    TASK_BREAKDOWN,
     Delivery,
-    DeliveryPhase,
     DeliveryStageData,
     KanbanColumn,
     PipelineScope,
@@ -50,6 +50,7 @@ from app.schemas.ws_messages import (
 )
 from app.services import projects as project_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
+from app.services.delivery_phases import ordered_phases
 from app.services.errors import ConflictError, JobRunningError, NoRunnerError, NotFoundError
 from app.services.task_parser import parse_tasks
 
@@ -485,23 +486,27 @@ class Orchestrator:
     async def run_stage(self, session: AsyncSession, delivery: Delivery, stage: DeliveryStageData) -> None:
         if stage.status == StageStatus.RUNNING:
             raise ConflictError("Stage agents are already running")
-        steps = await project_service.get_steps(session, delivery.project_id, PipelineScope.PHASE, stage.phase.value)
+        steps = await project_service.get_steps(session, delivery.project_id, PipelineScope.PHASE, stage.phase)
         if not steps:
             raise ConflictError(f"No agents configured for phase '{stage.phase}'")
         runner = self.connections.pick_runner(delivery.project_id)
         if runner is None:
             raise NoRunnerError("No Local Runner is online for this project")
         job_id = uuid.uuid4()
-        context = {
-            s.phase.value: s.content
+        phases = await ordered_phases(session, delivery.project_id)
+        names = {phase.key: phase.name for phase in phases}
+        approved = {
+            s.phase: s.content
             for s in delivery.stages
             if s.status == StageStatus.APPROVED and s.phase != stage.phase
         }
+        # Keyed by phase name, in the project's order, so agents read "Approved artifact — Estudos Técnicos".
+        context = {phase.name: approved[phase.key] for phase in phases if phase.key in approved}
         stage.status = StageStatus.RUNNING
         stage.artifacts = {**stage.artifacts, "job_id": str(job_id), "error": None}
         specs = step_specs(steps)
         runs = self._pending_runs(
-            delivery.project_id, job_id, PipelineScope.PHASE, stage.phase.value, specs, delivery_id=delivery.id
+            delivery.project_id, job_id, PipelineScope.PHASE, stage.phase, specs, delivery_id=delivery.id
         )
         session.add_all(runs)
         await session.commit()
@@ -513,6 +518,7 @@ class Orchestrator:
                 job_id=job_id,
                 delivery_id=delivery.id,
                 phase=stage.phase,
+                phase_name=names.get(stage.phase, stage.phase),
                 title=delivery.title,
                 objective=delivery.objective,
                 context=context,
@@ -537,7 +543,7 @@ class Orchestrator:
         artifacts: dict[str, Any] = {**stage.artifacts, "job_id": None, "error": error}
         if output is not None:
             stage.content = output
-            if stage.phase == DeliveryPhase.TASK_BREAKDOWN:
+            if stage.phase == TASK_BREAKDOWN:
                 artifacts["tasks"] = list(parse_tasks(output))
         stage.artifacts = artifacts
         stage.status = status

@@ -1,7 +1,8 @@
 # Agentic Dev
 
 Gerenciador de processos de desenvolvimento agêntico: projetos vinculados ao GitHub, entregas multifásicas
-(Discovery → Estudos Técnicos → Decisões Técnicas → Lista de Tarefas → Execução), pipelines configuráveis de
+com fases configuráveis por projeto (padrão: Discovery → Estudos Técnicos → Decisões Técnicas → Lista de
+Tarefas → Execução), pipelines configuráveis de
 agentes por fase/coluna e um Kanban reativo cujas colunas disparam agentes num **Local Runner** conectado por
 WebSocket reverso.
 
@@ -14,7 +15,8 @@ WebSocket reverso.
 Especificações: [`specs/001-core-platform/`](specs/001-core-platform/),
 [`specs/002-agent-catalog/`](specs/002-agent-catalog/) (catálogo de agentes e execuções sem escrita),
 [`specs/003-write-agent-permissions/`](specs/003-write-agent-permissions/) e
-[`specs/004-archive-delete-deliveries/`](specs/004-archive-delete-deliveries/) (arquivo e exclusão de entregas).
+[`specs/004-archive-delete-deliveries/`](specs/004-archive-delete-deliveries/) (arquivo e exclusão de entregas) e
+[`specs/007-editable-delivery-phases/`](specs/007-editable-delivery-phases/) (fases editáveis e arquivo permanente).
 
 ## Rodando localmente
 
@@ -34,6 +36,20 @@ Crie um projeto na UI, copie o token exibido (aba **Runner**) e, no clone local 
 cd runner && uv sync
 uv run agentic-runner start --token <TOKEN> --server-url ws://localhost:8000 --repo /caminho/do/clone
 ```
+
+## Fases da entrega
+
+Cada projeto tem sua própria lista de fases, editada em **Pipelines → Fases da entrega**: adicionar,
+renomear e remover fases, salvando a lista inteira de uma vez.
+
+- **Lista de Tarefas** (gera os cards) e **Execução** (Kanban) são fixas no fim: podem ser renomeadas, mas não
+  removidas nem movidas. Fases novas entram antes delas; as existentes mantêm a ordem.
+- De 2 a 12 fases, nomes de 1 a 60 caracteres, sem repetir (ignorando maiúsculas).
+- **Bloqueio**: só dá para editar sem entregas ativas. Arquive ou exclua as entregas para liberar. Configurar
+  os agentes de cada fase continua livre.
+- Remover uma fase apaga só o pipeline dela; os agentes continuam no catálogo e o histórico das entregas
+  arquivadas é preservado.
+- Se outra pessoa salvar enquanto você edita, a tela avisa e oferece recarregar, sem perder o rascunho.
 
 ## Agentes e pipelines
 
@@ -93,22 +109,29 @@ continuam respondendo 404.
 - **Arquivar**: qualquer usuário, no cabeçalho da entrega, informando um motivo. A entrega sai da aba
   **Ativas** e do quadro, vai para a aba **Arquivo** e fica somente leitura. Não é possível arquivar
   enquanto houver agentes em execução ou cards aguardando runner.
-- **Relatório**: abrir uma entrega no Arquivo mostra uma página única com o motivo, as cinco etapas, o
+- **Arquivar é permanente**: nenhum usuário, nem administrador, pode desarquivar
+  (`POST …/unarchive` responde `409 delivery_archive_permanent`). Desarquivamentos antigos continuam no histórico.
+- **Relatório**: abrir uma entrega no Arquivo mostra uma página única com o motivo, as etapas, o
   resumo das execuções, o resultado da última execução de cada agente e as tarefas. Use **Imprimir**
   para gerar um PDF pelo navegador.
-- **Desarquivar** e **Excluir**: só administradores. Desarquivar devolve a entrega à mesma fase, com as
-  tarefas nas mesmas colunas. Excluir pede o título como confirmação e apaga a entrega com etapas,
-  tarefas, execuções e logs. Só fica um registro de quem excluiu e quando (`delivery_deletions`).
+- **Registro de auditoria**: ao arquivar, o relatório completo é gravado na mesma transação em
+  `deliveries.report_snapshot` (JSON com `schema_version`, `generated_at`, `backfilled` e `report`). O relatório
+  de uma entrega arquivada vem desse registro, então mudanças posteriores em fases, agentes ou projeto não o
+  alteram. O registro nunca é reescrito e só some com a exclusão da entrega. Entregas arquivadas antes dessa
+  funcionalidade recebem o registro ao subir o servidor, marcado com `backfilled: true`.
+- **Excluir**: só administradores. Pede o título como confirmação e apaga a entrega com etapas,
+  tarefas, execuções, logs e o registro de auditoria. Só fica um registro de quem excluiu e quando
+  (`delivery_deletions`).
 
 Quem é administrador vem da configuração (ainda não há usuários nem papéis):
 
 | Variável | Padrão | Uso |
 |----------|--------|-----|
-| `AGENTIC_ADMIN_USERS` | `[]` | Lista JSON de logins administradores, ex.: `'["admin"]'`. Vazia: ninguém pode excluir nem desarquivar. |
+| `AGENTIC_ADMIN_USERS` | `[]` | Lista JSON de logins administradores, ex.: `'["admin"]'`. Vazia: ninguém pode excluir. |
 | `AGENTIC_LOCAL_USERNAME` | `local` | Nome do usuário atual quando a basic auth está desligada (desenvolvimento local). |
 
 Com a basic auth ligada, o usuário atual é o login. A UI consulta `GET /api/v1/me` e mostra as ações
-conforme as permissões (`delivery.delete`, `delivery.unarchive`).
+conforme as permissões (`delivery.delete`).
 
 ## Deploy
 

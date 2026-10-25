@@ -12,7 +12,7 @@ from app.models import (
     AgentRunStatus,
     DeliveryArchiveAction,
     DeliveryArchiveEvent,
-    DeliveryPhase,
+    DeliveryStageData,
     PipelineScope,
 )
 from app.core.database import db
@@ -111,6 +111,7 @@ def test_summary_counts_every_run_but_shows_only_the_latest_result(client: TestC
         {
             "scope": "phase",
             "target": "discovery",
+            "target_name": "Discovery",
             "total": 5,
             "success": 1,
             "failed": 2,
@@ -160,11 +161,11 @@ def test_archive_header_and_history(client: TestClient) -> None:
     _add(
         DeliveryArchiveEvent(
             delivery_id=d, action=DeliveryArchiveAction.ARCHIVE, reason="By mistake", actor="ana",
-            phase=DeliveryPhase.DISCOVERY, created_at=T0,
+            phase="discovery", created_at=T0,
         ),
         DeliveryArchiveEvent(
             delivery_id=d, action=DeliveryArchiveAction.UNARCHIVE, reason=None, actor="admin",
-            phase=DeliveryPhase.DISCOVERY, created_at=T0 + timedelta(hours=1),
+            phase="discovery", created_at=T0 + timedelta(hours=1),
         ),
     )
     archived = client.post(f"/api/v1/projects/{project_id}/deliveries/{delivery['id']}/archive", json={"reason": "Done"})
@@ -221,5 +222,59 @@ def test_report_of_a_large_delivery_is_fast_and_uses_few_queries(client: TestCli
     elapsed, queries, total = run_db(measure)
     assert total == 500
     assert elapsed < 3.0
-    # Delivery+project, stages, archive events, cards, runs: constant, not one per card.
-    assert queries <= 5
+    # Delivery+project, stages, archive events, cards, runs, project phases: constant, not one per card.
+    assert queries <= 6
+
+
+# ---------- self-contained report (007 US3) ----------
+
+
+def test_stages_follow_the_project_phases_with_names_and_positions(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    body = {
+        "version": 0,
+        "phases": [
+            {"key": "discovery", "name": "Descoberta"},
+            {"name": "Segurança"},
+            {"key": "task_breakdown", "name": "Tarefas"},
+            {"key": "execution", "name": "Kanban"},
+        ],
+    }
+    assert client.put(f"/api/v1/projects/{pid}/phases", json=body).status_code == 200
+    delivery = client.post(f"/api/v1/projects/{pid}/deliveries", json={"title": "Auth"}).json()
+    stages = _report(client, pid, delivery["id"])["stages"]
+    assert [(s["name"], s["position"]) for s in stages] == [
+        ("Descoberta", 0),
+        ("Segurança", 1),
+        ("Tarefas", 2),
+        ("Kanban", 3),
+    ]
+
+
+def test_stage_of_an_unknown_phase_goes_last_under_its_key(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    _add(DeliveryStageData(delivery_id=uuid.UUID(delivery["id"]), phase="legacy_review", content="old", artifacts={}))
+    stages = _report(client, project_id, delivery["id"])["stages"]
+    assert (stages[-1]["phase"], stages[-1]["name"], stages[-1]["content"]) == ("legacy_review", "legacy_review", "old")
+    assert len(stages) == 6
+
+
+def test_runs_and_archive_history_carry_names(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    d = delivery["id"]
+    card = client.post(f"/api/v1/deliveries/{d}/cards", json={"title": "Login page"}).json()
+    _add(
+        _run(project_id, AgentRunStatus.SUCCESS, 0, delivery_id=d, output="ok"),
+        _run(project_id, AgentRunStatus.SUCCESS, 1, card_id=card["id"], target="doing", name="Dev", output="done"),
+    )
+    assert client.post(f"/api/v1/projects/{project_id}/deliveries/{d}/archive", json={"reason": "Done"}).status_code == 200
+    report = _report(client, project_id, d)
+    assert {(s["target"], s["target_name"]) for s in report["run_summary"]} == {
+        ("discovery", "Discovery"),
+        ("doing", "doing"),
+    }
+    assert report["stages"][0]["latest_runs"][0]["target_name"] == "Discovery"
+    assert report["cards"][0]["latest_runs"][0]["target_name"] == "doing"
+    assert [(e["phase"], e["phase_name"]) for e in report["archive_history"]] == [("discovery", "Discovery")]
+    assert report["archive"]["phase_name"] == "Discovery"

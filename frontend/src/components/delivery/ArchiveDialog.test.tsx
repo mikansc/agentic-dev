@@ -28,6 +28,11 @@ describe('ArchiveDialog', () => {
     expect(screen.getByText('0/1000')).toBeInTheDocument();
   });
 
+  it('warns that archiving cannot be undone', () => {
+    renderWithProviders(<ArchiveDialog delivery={makeDelivery()} onClose={() => {}} />);
+    expect(screen.getByText(/não é possível desarquivar depois/i)).toBeInTheDocument();
+  });
+
   it('archives with the trimmed reason and closes', async () => {
     const archive = vi.spyOn(api, 'archiveDelivery').mockResolvedValue({} as Delivery);
     const onClose = vi.fn();

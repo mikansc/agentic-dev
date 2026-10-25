@@ -1,3 +1,15 @@
+<!--
+Sync Impact Report
+- Version change: 1.0.0 → 1.1.0 (MINOR: Principle III materially expanded)
+- Modified principles: III. Delivery Phasing & Spec-Driven Workflow (title unchanged) — the five
+  phases become the per-project default; refinement phases are configurable; Task Breakdown and
+  Execution are mandatory, last, rename-only; phase config frozen while Deliveries are active.
+- Added sections: none
+- Removed sections: none
+- Source: specs/007-editable-delivery-phases (research R11, ADR-0005)
+- Templates: none require changes (they read the constitution at runtime)
+- Deferred TODOs: none
+-->
 # Agentic-Dev Platform Constitution
 
 ## Core Principles
@@ -16,12 +28,18 @@
 - Cards deployed to `Production` are automatically archived from the active Kanban view, but remain queryable and linked to their parent `Delivery`.
 
 ### III. Delivery Phasing & Spec-Driven Workflow
-- Every Delivery follows a structured refinement lifecycle prior to development:
+- Every Delivery MUST follow the structured refinement lifecycle configured for its project, approving
+  each phase before advancing. The phases are configured per project; the default sequence is:
   1. **Discovery** (requirements, scope, acceptance criteria)
   2. **Technical Studies** (codebase inspection, feasibility spikes)
   3. **Technical Decisions** (formal ADRs approved by the developer)
   4. **Task Breakdown** (atomic task decomposition generating cards)
   5. **Execution** (Kanban board)
+- Projects MAY add, remove and rename refinement phases. The lifecycle MUST always end with
+  **Task Breakdown** followed by **Execution**: these two phases MAY be renamed but MUST NOT be removed
+  or reordered, because Task Breakdown generates the Kanban cards and Execution is the Kanban itself.
+- The phase configuration MUST NOT change while the project has active (non-archived) Deliveries, and
+  archived Deliveries MUST keep the report of the lifecycle they actually went through.
 - Agent pipelines and skills assigned to each phase must be fully configurable and orderable per project.
 
 ### IV. Strict Technology Stack Constraints
@@ -43,4 +61,4 @@
 - This Constitution supersedes informal requirements. Any structural change to the Runner protocol, database schema, or technology stack must be documented in a formal Architecture Decision Record (ADR).
 - All AI coding agents assisting with this repository must adhere to the principles stated above.
 
-**Version**: 1.0.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-10-23
+**Version**: 1.1.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-10-25

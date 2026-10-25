@@ -10,7 +10,6 @@ from app.models.enums import (
     AgentRunStatus,
     CardStatus,
     DeliveryArchiveAction,
-    DeliveryPhase,
     KanbanColumn,
     PipelineScope,
     StageStatus,
@@ -26,6 +25,9 @@ class RunResult(BaseModel):
     agent_name: str
     scope: PipelineScope
     target: str
+    # Phase name, or the column value for card runs; the report carries names so it reads the
+    # same after the project's phases change (research R6).
+    target_name: str
     step_index: int
     status: AgentRunStatus
     output: str
@@ -37,7 +39,9 @@ class RunResult(BaseModel):
 
 
 class StageReport(BaseModel):
-    phase: DeliveryPhase
+    phase: str
+    name: str
+    position: int
     status: StageStatus | Literal["not_started"]
     content: str
     artifacts: dict[str, Any]
@@ -47,6 +51,7 @@ class StageReport(BaseModel):
 class RunSummaryItem(BaseModel):
     scope: PipelineScope
     target: str
+    target_name: str
     total: int
     success: int
     failed: int
@@ -72,7 +77,8 @@ class ArchiveEventRead(BaseModel):
     action: DeliveryArchiveAction
     reason: str | None
     actor: str
-    phase: DeliveryPhase
+    phase: str
+    phase_name: str = ""
     created_at: datetime
 
 
@@ -89,3 +95,8 @@ class DeliveryReport(BaseModel):
     stages: list[StageReport]
     run_summary: list[RunSummaryItem]
     cards: list[CardReport]
+
+
+# How to read each `schema_version` of `deliveries.report_snapshot`; stored JSON is never
+# rewritten, so a new format adds an entry (with an adapter) instead of migrating (research R6).
+SNAPSHOT_SCHEMAS: dict[int, type[DeliveryReport]] = {1: DeliveryReport}

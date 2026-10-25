@@ -2,7 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from app.models.enums import DeliveryPhase, KanbanColumn
+from app.models.enums import KanbanColumn
 from app.schemas.agents import StepRead, StepWrite
 
 
@@ -26,8 +26,16 @@ class ColumnPipelineWrite(BaseModel):
     first_unchained = field_validator("steps")(_first_step_unchained)
 
 
+class PhasePipelineRead(BaseModel):
+    """Pipeline of one refinement phase, in the project's phase order."""
+
+    key: str
+    name: str
+    steps: list[StepRead]
+
+
 class PipelineRead(BaseModel):
-    phases: dict[DeliveryPhase, list[StepRead]]
+    phases: list[PhasePipelineRead]
     columns: dict[KanbanColumn, ColumnPipelineRead]
 
 
@@ -36,12 +44,13 @@ class PipelineUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    phases: dict[DeliveryPhase, list[StepWrite]] = {}
+    # Keyed by phase key; keys are checked against the project's phases by the service.
+    phases: dict[str, list[StepWrite]] = {}
     columns: dict[KanbanColumn, ColumnPipelineWrite] = {}
 
     @field_validator("phases")
     @classmethod
-    def _phases_chain(cls, phases: dict[DeliveryPhase, list[StepWrite]]) -> dict[DeliveryPhase, Any]:
+    def _phases_chain(cls, phases: dict[str, list[StepWrite]]) -> dict[str, Any]:
         for steps in phases.values():
             _first_step_unchained(steps)
         return phases

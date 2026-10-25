@@ -50,7 +50,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
 
 
 class PipelineStep(UUIDPrimaryKey, Timestamps, Base):
-    """One position of a phase or column pipeline. `target` is a DeliveryPhase or KanbanColumn value."""
+    """One position of a phase or column pipeline. `target` is a phase key or a KanbanColumn value."""
 
     __tablename__ = "pipeline_steps"
     __table_args__ = (UniqueConstraint("project_id", "scope", "target", "position"),)

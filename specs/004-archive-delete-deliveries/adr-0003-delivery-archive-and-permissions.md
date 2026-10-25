@@ -2,6 +2,8 @@
 
 **Status**: Proposed | **Date**: 2026-10-24 | **Feature**: [004-archive-delete-deliveries](spec.md)
 
+> **Nota (2026-10-25)**: Desarquivamento e `delivery.unarchive` revogados pelo [ADR-0005](../007-editable-delivery-phases/adr-0005-editable-delivery-phases.md). Arquivar passa a ser permanente e grava um snapshot imutável do relatório.
+
 ## Context
 
 As entregas acumulam no projeto e não há como tirá-las da lista sem perder o histórico. A exclusão definitiva precisa ficar restrita a administradores, mas a plataforma não tem usuários nem papéis. Hoje existe só um login de basic auth compartilhado, e opcional. A constituição exige ADR para mudança de schema.

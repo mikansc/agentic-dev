@@ -11,6 +11,7 @@ function makeResult(overrides: Partial<RunResult> = {}): RunResult {
     agent_name: 'Analyst',
     scope: 'phase',
     target: 'discovery',
+    target_name: 'Discovery',
     step_index: 0,
     status: 'success',
     output: 'Final scope',
@@ -27,6 +28,7 @@ function makeReport(overrides: Partial<DeliveryReport> = {}): DeliveryReport {
   const delivery = makeDelivery({
     title: 'Autenticação',
     phase: 'execution',
+    phase_name: 'Execução',
     archived_at: '2026-10-24T12:00:00Z',
     archived_by: 'michael',
     archive_reason: 'Substituída pela SSO',
@@ -34,16 +36,16 @@ function makeReport(overrides: Partial<DeliveryReport> = {}): DeliveryReport {
   return {
     delivery,
     project: { id: 'p1', name: 'agentic-dev' },
-    archive: { action: 'archive', reason: 'Substituída pela SSO', actor: 'michael', phase: 'execution', created_at: '2026-10-24T12:00:00Z' },
+    archive: { action: 'archive', reason: 'Substituída pela SSO', actor: 'michael', phase: 'execution', phase_name: 'Execução', created_at: '2026-10-24T12:00:00Z' },
     archive_history: [
-      { action: 'archive', reason: 'Substituída pela SSO', actor: 'michael', phase: 'execution', created_at: '2026-10-24T12:00:00Z' },
+      { action: 'archive', reason: 'Substituída pela SSO', actor: 'michael', phase: 'execution', phase_name: 'Execução', created_at: '2026-10-24T12:00:00Z' },
     ],
     stages: [
-      { phase: 'discovery', status: 'approved', content: 'Escopo aprovado', artifacts: {}, latest_runs: [makeResult()] },
-      { phase: 'technical_studies', status: 'not_started', content: '', artifacts: {}, latest_runs: [] },
+      { phase: 'discovery', name: 'Discovery', position: 0, status: 'approved', content: 'Escopo aprovado', artifacts: {}, latest_runs: [makeResult()] },
+      { phase: 'technical_studies', name: 'Estudos Técnicos', position: 1, status: 'not_started', content: '', artifacts: {}, latest_runs: [] },
     ],
     run_summary: [
-      { scope: 'phase', target: 'discovery', total: 3, success: 1, failed: 2, cancelled: 0, skipped: 0, duration_seconds: 150 },
+      { scope: 'phase', target: 'discovery', target_name: 'Discovery', total: 3, success: 1, failed: 2, cancelled: 0, skipped: 0, duration_seconds: 150 },
     ],
     cards: [
       {
@@ -54,7 +56,7 @@ function makeReport(overrides: Partial<DeliveryReport> = {}): DeliveryReport {
         branch_name: 'feature/login',
         commit_hash: 'abcdef1234',
         archived_at: null,
-        latest_runs: [makeResult({ agent_name: 'Dev', scope: 'column', target: 'doing', output: 'PR aberto' })],
+        latest_runs: [makeResult({ agent_name: 'Dev', scope: 'column', target: 'doing', target_name: 'doing', output: 'PR aberto' })],
       },
     ],
     ...overrides,

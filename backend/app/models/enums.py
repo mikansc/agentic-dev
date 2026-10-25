@@ -15,26 +15,22 @@ class KanbanColumn(StrEnum):
         return order[idx + 1] if idx + 1 < len(order) else None
 
 
-class DeliveryPhase(StrEnum):
-    DISCOVERY = "discovery"
-    TECHNICAL_STUDIES = "technical_studies"
-    TECHNICAL_DECISIONS = "technical_decisions"
-    TASK_BREAKDOWN = "task_breakdown"
-    EXECUTION = "execution"
-
-    def next(self) -> "DeliveryPhase | None":
-        order = list(DeliveryPhase)
-        idx = order.index(self)
-        return order[idx + 1] if idx + 1 < len(order) else None
-
-
-# Phases whose artifacts are produced (and approved) before execution starts.
-REFINEMENT_PHASES: tuple[DeliveryPhase, ...] = (
-    DeliveryPhase.DISCOVERY,
-    DeliveryPhase.TECHNICAL_STUDIES,
-    DeliveryPhase.TECHNICAL_DECISIONS,
-    DeliveryPhase.TASK_BREAKDOWN,
+# Delivery phases are configured per project (table delivery_phases, ADR-0005). Columns that
+# reference a phase store its immutable key; these two keys are fixed and always come last.
+TASK_BREAKDOWN = "task_breakdown"  # leaving it generates the Kanban cards
+EXECUTION = "execution"  # the Kanban board itself
+FIXED_PHASES: tuple[str, ...] = (TASK_BREAKDOWN, EXECUTION)
+# (key, name) of the phases every project starts with.
+DEFAULT_PHASES: tuple[tuple[str, str], ...] = (
+    ("discovery", "Discovery"),
+    ("technical_studies", "Estudos Técnicos"),
+    ("technical_decisions", "Decisões Técnicas"),
+    (TASK_BREAKDOWN, "Lista de Tarefas"),
+    (EXECUTION, "Execução"),
 )
+PHASE_KEY_MAX = 40
+PHASE_NAME_MAX = 60
+MAX_PHASES = 12
 
 
 class DeliveryArchiveAction(StrEnum):

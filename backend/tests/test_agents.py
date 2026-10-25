@@ -81,9 +81,9 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
     )
     detail = client.get(f"/api/v1/projects/{pid}/agents/{agent['id']}").json()
     expected = [
-        {"scope": "phase", "target": "discovery", "position": 0},
-        {"scope": "phase", "target": "discovery", "position": 1},
-        {"scope": "column", "target": "doing", "position": 0},
+        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 0},
+        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 1},
+        {"scope": "column", "target": "doing", "target_name": "doing", "position": 0},
     ]
     assert (detail["usage_count"], detail["usages"]) == (3, expected)
 

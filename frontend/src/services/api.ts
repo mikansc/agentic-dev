@@ -11,6 +11,7 @@ import type {
   DeliverySummary,
   KanbanColumn,
   Me,
+  PhaseConfig,
   Pipeline,
   Project,
   PipelineStep,
@@ -43,8 +44,15 @@ export function errorField<T>(error: unknown, field: string): T | undefined {
 
 type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
 export interface PipelineUpdate {
+  /** Keyed by phase key. */
   phases?: Partial<Record<DeliveryPhase, StepWrite[]>>;
   columns?: Partial<Record<KanbanColumn, { steps: StepWrite[]; auto_advance: boolean }>>;
+}
+
+/** Body of PUT /phases: the whole ordered list; items without `key` are new phases. */
+export interface PhaseConfigUpdate {
+  version: number;
+  phases: { key?: string; name: string }[];
 }
 
 export function errorCode(error: unknown): string | undefined {
@@ -73,6 +81,8 @@ export const api = {
   rotateToken: (id: string) =>
     data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 
+  getPhases: (id: string) => data<PhaseConfig>(http.get(`/projects/${id}/phases`)),
+  updatePhases: (id: string, body: PhaseConfigUpdate) => data<PhaseConfig>(http.put(`/projects/${id}/phases`, body)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
   setAutoAdvance: (id: string, column: KanbanColumn, autoAdvance: boolean) =>
@@ -95,8 +105,6 @@ export const api = {
     data<DeliveryReport>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/report`)),
   archiveDelivery: (projectId: string, deliveryId: string, reason: string) =>
     data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/archive`, { reason })),
-  unarchiveDelivery: (projectId: string, deliveryId: string) =>
-    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/unarchive`)),
   deleteDelivery: (projectId: string, deliveryId: string, confirmTitle: string) =>
     http
       .delete(`/projects/${projectId}/deliveries/${deliveryId}`, { data: { confirm_title: confirmTitle } })

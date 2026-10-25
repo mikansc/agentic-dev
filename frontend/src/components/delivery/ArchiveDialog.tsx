@@ -50,6 +50,7 @@ export function ArchiveDialog({
       <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Muted>
           A entrega sai da lista e do quadro, vai para o Arquivo e fica somente leitura. Os dados são preservados.
+          <strong> O arquivamento é permanente: não é possível desarquivar depois.</strong>
         </Muted>
         <Label>
           Motivo do arquivamento

@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ProjectContext } from '../components/layout/ProjectLayout';
 import { theme } from '../styles/theme';
-import type { Agent, AgentRun, DeliverySummary, Pipeline, Project, TaskCard } from '../types/api';
+import type { Agent, AgentRun, DeliverySummary, PhaseConfig, Pipeline, PipelineStep, Project, TaskCard } from '../types/api';
 
 interface RenderOptions {
   client?: QueryClient;
@@ -95,10 +95,40 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
   };
 }
 
+/** The default lifecycle every project starts with (backend DEFAULT_PHASES). */
+export const DEFAULT_PHASES: [key: string, name: string][] = [
+  ['discovery', 'Discovery'],
+  ['technical_studies', 'Estudos Técnicos'],
+  ['technical_decisions', 'Decisões Técnicas'],
+  ['task_breakdown', 'Lista de Tarefas'],
+  ['execution', 'Execução'],
+];
+
+export function makePhaseConfig(overrides: Partial<PhaseConfig> = {}): PhaseConfig {
+  return {
+    version: 0,
+    editable: true,
+    active_deliveries: 0,
+    phases: DEFAULT_PHASES.map(([key, name], position) => ({
+      key,
+      name,
+      position,
+      fixed: key === 'task_breakdown' || key === 'execution',
+      agent_count: 0,
+    })),
+    ...overrides,
+  };
+}
+
+/** Steps of one phase pipeline, for tests that read or seed them by key. */
+export function phaseSteps(pipeline: Pipeline, key: string): PipelineStep[] {
+  return pipeline.phases.find((p) => p.key === key)!.steps;
+}
+
 export function emptyPipeline(): Pipeline {
   const col = { steps: [], auto_advance: false };
   return {
-    phases: { discovery: [], technical_studies: [], technical_decisions: [], task_breakdown: [], execution: [] },
+    phases: DEFAULT_PHASES.filter(([key]) => key !== 'execution').map(([key, name]) => ({ key, name, steps: [] })),
     columns: { backlog: col, todo: col, doing: col, review: col, staging: col, production: col },
   };
 }
@@ -160,6 +190,7 @@ export function makeDelivery(overrides: Partial<DeliverySummary> = {}): Delivery
     title: 'Autenticação via GitHub',
     objective: 'Login com GitHub',
     phase: 'discovery',
+    phase_name: 'Discovery',
     archived_at: null,
     archived_by: null,
     archive_reason: null,

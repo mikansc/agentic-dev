@@ -88,7 +88,8 @@ def build_stage_prompt(job: dict[str, Any], step: dict[str, Any], chained: str |
     parts = [
         step.get("prompt") or f"You are {step['name']}.",
         f"## Delivery: {job['title']}\nObjective: {job.get('objective', '')}",
-        f"## Current phase: {job['phase']}",
+        # phase_name is optional: older control planes only send the key.
+        f"## Current phase: {job.get('phase_name') or job['phase']}",
     ]
     for phase, content in (job.get("context") or {}).items():
         parts.append(f"## Approved artifact — {phase}\n{content}")

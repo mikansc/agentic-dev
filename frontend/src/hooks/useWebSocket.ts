@@ -9,6 +9,7 @@ export const queryKeys = {
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
+  phases: (id: string) => ['phases', id] as const,
   board: (projectId: string, deliveryId?: string) => ['board', projectId, deliveryId ?? 'all'] as const,
   deliveries: (projectId: string) => ['deliveries', projectId] as const,
   archivedDeliveries: (projectId: string) => ['archivedDeliveries', projectId] as const,
@@ -62,6 +63,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      // Archiving the last active delivery unlocks phase editing (US2).
+      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       break;
     case 'DELIVERY_DELETED':
       client.removeQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
@@ -70,6 +73,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       break;
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;
@@ -80,6 +84,12 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       }
       break;
     }
+    case 'PHASES_UPDATED':
+      // Renamed or removed phases change the phase pipelines and the agents' usages too.
+      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
+      break;
     case 'AGENTS_CHANGED':
       void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });

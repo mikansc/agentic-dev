@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import styled from 'styled-components';
-import { DELIVERY_PHASES, PHASE_LABELS, type DeliveryPhase } from '../../types/api';
+import type { DeliveryPhase, ProjectPhase } from '../../types/api';
 
 const Steps = styled.ol`
   display: flex;
@@ -32,22 +32,24 @@ const Step = styled.li<{ $state: 'done' | 'current' | 'todo'; $selected: boolean
 `;
 
 interface Props {
+  /** The project's phases, in order. */
+  phases: ProjectPhase[];
   current: DeliveryPhase;
   selected: DeliveryPhase;
   onSelect: (phase: DeliveryPhase) => void;
 }
 
-export function PhaseStepper({ current, selected, onSelect }: Props) {
-  const currentIdx = DELIVERY_PHASES.indexOf(current);
+export function PhaseStepper({ phases, current, selected, onSelect }: Props) {
+  const currentIdx = phases.findIndex((p) => p.key === current);
   return (
     <Steps aria-label="Fases da entrega">
-      {DELIVERY_PHASES.map((phase, idx) => {
+      {phases.map(({ key: phase, name }, idx) => {
         const state = idx < currentIdx ? 'done' : idx === currentIdx ? 'current' : 'todo';
         return (
           <Step key={phase} $state={state} $selected={phase === selected} aria-current={state === 'current' ? 'step' : undefined}>
             <button type="button" disabled={state === 'todo'} onClick={() => onSelect(phase)}>
               {state === 'done' && <Check size={13} />}
-              {idx + 1}. {PHASE_LABELS[phase]}
+              {idx + 1}. {name}
             </button>
           </Step>
         );
