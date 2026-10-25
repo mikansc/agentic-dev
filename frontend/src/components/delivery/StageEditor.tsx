@@ -10,6 +10,7 @@ import type { Delivery, Stage } from '../../types/api';
 import { StageRuns } from '../runs/AgentRunList';
 import { Terminal } from '../terminal/Terminal';
 
+// Hints for the default phases; keys never change on rename, and phases added by a project have none.
 const HINTS: Record<string, string> = {
   discovery: 'Requisitos, escopo e critérios de aceite.',
   technical_studies: 'Inspeção do código, viabilidade e spikes.',

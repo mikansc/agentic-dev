@@ -324,10 +324,14 @@ Três projetos na raiz: `backend/`, `frontend/` e `runner/` (este com uma mudan�
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T049 [P] Em `README.md`, documentar: fases configuráveis por projeto (regras e bloqueio), arquivamento permanente (sem desarquivar) e o snapshot de auditoria (`deliveries.report_snapshot`, imutável, com backfill na subida).
-- [ ] T050 [P] Marcar o [ADR-0005](adr-0005-editable-delivery-phases.md) como `Accepted` e acrescentar uma nota ao [ADR-0003](../004-archive-delete-deliveries/adr-0003-delivery-archive-and-permissions.md): "Desarquivamento e `delivery.unarchive` revogados pelo ADR-0005".
-- [ ] T051 Rodar `grep -rn "DeliveryPhase\b\|PHASE_LABELS\|DELIVERY_PHASES\|REFINEMENT_PHASES\|delivery.unarchive" backend/app frontend/src runner` e eliminar resíduos. Pode restar o tipo `DeliveryPhase = string` no frontend, se ainda for usado.
-- [ ] T052 Rodar a validação completa de [quickstart.md](quickstart.md): os três comandos de teste, `uv run mypy app` e `npm run typecheck`, e os cenários manuais 1 a 8 com o runner conectado, incluindo o banco com uma entrega arquivada antes da migração.
+- [X] T049 [P] Em `README.md`, documentar: fases configuráveis por projeto (regras e bloqueio), arquivamento permanente (sem desarquivar) e o snapshot de auditoria (`deliveries.report_snapshot`, imutável, com backfill na subida).
+- [X] T050 [P] Marcar o [ADR-0005](adr-0005-editable-delivery-phases.md) como `Accepted` e acrescentar uma nota ao [ADR-0003](../004-archive-delete-deliveries/adr-0003-delivery-archive-and-permissions.md): "Desarquivamento e `delivery.unarchive` revogados pelo ADR-0005".
+- [X] T051 Rodar `grep -rn "DeliveryPhase\b\|PHASE_LABELS\|DELIVERY_PHASES\|REFINEMENT_PHASES\|delivery.unarchive" backend/app frontend/src runner` e eliminar resíduos. Pode restar o tipo `DeliveryPhase = string` no frontend, se ainda for usado.
+- [X] T052 Rodar a validação completa de [quickstart.md](quickstart.md): os três comandos de teste, `uv run mypy app` e `npm run typecheck`, e os cenários manuais 1 a 8 com o runner conectado, incluindo o banco com uma entrega arquivada antes da migração.
+
+**Notas da implementação**:
+- T051: só resta o alias `DeliveryPhase = string` no frontend (permitido). Também saíram o `default="discovery"` de `Delivery.phase`, inválido para projetos que removem Discovery (sem mudança de schema; `alembic check` limpo), e ganhou comentário o mapa de dicas do `StageEditor`, indexado pelas chaves padrão, que não mudam no renomeio.
+- T052: validação num PostgreSQL descartável, levado até a `0003`, com uma entrega arquivada (e um desarquivamento antigo no histórico) e uma ativa; depois `upgrade head`. O backfill marcou a antiga com `backfilled = true`. Cenários 1 a 8 passaram, com o runner real conectado usando `--agent-command 'printf %s {prompt}'` (o "agente" devolve o prompt recebido, sem chamar o Claude): `## Current phase: Revisão de Segurança` e `## Approved artifact — Discovery`.
 
 ---
 

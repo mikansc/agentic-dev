@@ -1,6 +1,6 @@
 # ADR-0005: Fases de entrega configuráveis, arquivamento permanente e snapshot do relatório
 
-**Status**: Proposed | **Date**: 2026-10-25 | **Feature**: [007-editable-delivery-phases](spec.md)
+**Status**: Accepted | **Date**: 2026-10-25 | **Feature**: [007-editable-delivery-phases](spec.md)
 
 ## Context
 

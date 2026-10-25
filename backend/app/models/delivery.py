@@ -29,8 +29,9 @@ class Delivery(UUIDPrimaryKey, Timestamps, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(300))
     objective: Mapped[str] = mapped_column(Text, default="")
-    # Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
-    phase: Mapped[str] = mapped_column(String(32), default="discovery")
+    # Key of a phase in the project's configuration (DeliveryPhaseConfig.key); create_delivery
+    # sets the first one.
+    phase: Mapped[str] = mapped_column(String(32))
     # Set while the delivery is archived (read-only, out of the list and the board). Not to be
     # confused with TaskCard.is_archived, which marks cards that reached Production.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, index=True)
