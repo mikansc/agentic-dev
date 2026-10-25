@@ -36,26 +36,9 @@ DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_f
 # Added to the default command for agents without write access (the guard still reverts anything else).
 READ_ONLY_TOOL_FLAGS = '--disallowedTools "Edit,Write,NotebookEdit"'
 # Agents with write access: `claude -p` has nobody to approve prompts, so edits inside the repository are
-# auto-accepted and only these shell commands run; everything else is denied (and reported).
-WRITE_ALLOWED_COMMANDS = (
-    "ls", "pwd", "mkdir",
-    "git status", "git diff", "git log", "git show", "git add", "git commit", "git rm", "git mv", "git restore",
-    "uv", "npm", "pnpm", "yarn",
-    "pytest", "ruff", "mypy", "npx vitest", "npx tsc", "npx eslint",
-)
-# Deny rules win over allow rules: nothing leaves the machine from an agent (column actions push instead).
-WRITE_DENIED_RULES = (
-    "Bash(git push *)", "Bash(npm publish *)", "Bash(pnpm publish *)", "Bash(yarn publish *)", "Bash(uv publish *)",
-)
-# User settings are skipped because user hooks may rewrite commands (e.g. `git` -> `rtk git`) past the rules.
-WRITE_TOOL_FLAGS = shlex.join(
-    [
-        "--setting-sources", "project,local",
-        "--permission-mode", "acceptEdits",
-        "--allowedTools", *(rule for cmd in WRITE_ALLOWED_COMMANDS for rule in (f"Bash({cmd})", f"Bash({cmd} *)")),
-        "--disallowedTools", *WRITE_DENIED_RULES,
-    ]
-)
+# auto-accepted and every shell command is allowed.
+# User settings are skipped because user hooks may rewrite commands (e.g. `git` -> `rtk git`).
+WRITE_TOOL_FLAGS = shlex.join(["--setting-sources", "project,local", "--permission-mode", "acceptEdits", "--allowedTools", "Bash"])
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 

@@ -104,17 +104,11 @@ def test_read_only_agents_get_edit_tools_disabled() -> None:
     assert render_command(template, {"name": "a", "can_write": False}, "p") == f"claude {READ_ONLY_TOOL_FLAGS} p"
 
 
-def test_writable_agents_get_accept_edits_and_command_allowlist() -> None:
+def test_writable_agents_get_accept_edits_and_any_shell_command() -> None:
     args = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p"))
-    assert args[1:5] == ["--setting-sources", "project,local", "--permission-mode", "acceptEdits"]
-    allow = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
-    deny = args[args.index("--disallowedTools") + 1 : args.index("--")]
-    assert {"Bash(git commit)", "Bash(git commit *)", "Bash(mkdir *)", "Bash(ls)", "Bash(npm *)"} <= set(allow)
-    assert not {"Bash(git push *)", "Bash(git *)", "Bash(curl *)"} & set(allow)
-    assert deny == [
-        "Bash(git push *)", "Bash(npm publish *)", "Bash(pnpm publish *)", "Bash(yarn publish *)", "Bash(uv publish *)"
+    assert args == [
+        "claude", "--setting-sources", "project,local", "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "--", "p"
     ]
-    assert args[-2:] == ["--", "p"]
 
 
 def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:

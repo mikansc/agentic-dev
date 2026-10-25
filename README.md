@@ -75,7 +75,7 @@ nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
 | Agente | Permissões |
 |--------|------------|
 | Sem escrita | Bloqueia `Edit`, `Write` e `NotebookEdit` (o guard desfaz o resto). |
-| Com escrita | Aceita edições dentro do repositório (`--permission-mode acceptEdits`) e libera só estes comandos: `ls`, `pwd`, `mkdir`; `git status/diff/log/show/add/commit/rm/mv/restore`; `uv`, `npm`, `pnpm`, `yarn`; `pytest`, `ruff`, `mypy`, `npx vitest/tsc/eslint`. `git push` e `* publish` são sempre negados. |
+| Com escrita | Aceita edições dentro do repositório (`--permission-mode acceptEdits`) e libera qualquer comando shell (`--allowedTools Bash`), inclusive `git push` e `* publish`. |
 
 Agentes com escrita rodam com `--setting-sources project,local`, ou seja, ignoram hooks, permissões e
 plugins das suas configurações de usuário do Claude Code (`~/.claude`). As do projeto continuam valendo.
