@@ -1,3 +1,4 @@
+import secrets
 from collections.abc import Iterator
 
 import pytest
@@ -9,7 +10,8 @@ from app.core.current_user import CurrentUserDep
 from app.core.permissions import Permission, require
 from app.main import create_app
 
-AUTH = ("admin", "s3cret")
+# Throwaway login generated per run, so no credential is hardcoded in the repository.
+AUTH = ("admin", secrets.token_urlsafe(16))
 
 
 def _app_with_whoami() -> FastAPI:
