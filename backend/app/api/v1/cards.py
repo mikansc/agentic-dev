@@ -4,11 +4,12 @@ from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
-from app.models import AgentRun, AgentRunLog, KanbanColumn, TaskCard
+from app.models import AgentRun, AgentRunLog, Delivery, KanbanColumn, TaskCard
 from app.schemas.agents import AgentRunRead
 from app.schemas.task_card import AgentRunLogRead, CardMove, TaskCardCreate, TaskCardRead
 from app.services import agents as agent_service
 from app.services import deliveries as delivery_service
+from app.services.delivery_archive import ensure_active
 from app.services import projects as project_service
 from app.services.errors import ConflictError
 from app.services.orchestrator import get_card, orchestrator
@@ -18,9 +19,13 @@ router = APIRouter(tags=["cards"])
 
 @router.get("/projects/{project_id}/board", response_model=list[TaskCardRead])
 async def get_board(project_id: uuid.UUID, session: SessionDep, delivery_id: uuid.UUID | None = None) -> list[TaskCard]:
-    """Active (non-archived) cards of the project, optionally filtered by delivery."""
+    """Active (non-archived) cards of active deliveries of the project, optionally filtered by delivery."""
     await project_service.get_project(session, project_id)
-    query = select(TaskCard).where(TaskCard.project_id == project_id, TaskCard.is_archived.is_(False))
+    query = (
+        select(TaskCard)
+        .join(Delivery, Delivery.id == TaskCard.delivery_id)
+        .where(TaskCard.project_id == project_id, TaskCard.is_archived.is_(False), Delivery.archived_at.is_(None))
+    )
     if delivery_id is not None:
         query = query.where(TaskCard.delivery_id == delivery_id)
     return list((await session.scalars(query.order_by(TaskCard.column, TaskCard.position))).all())
@@ -40,6 +45,7 @@ async def list_delivery_cards(
 @router.post("/deliveries/{delivery_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
 async def create_card(delivery_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
     delivery = await delivery_service.get_delivery(session, delivery_id)
+    ensure_active(delivery)
     card = TaskCard(
         project_id=delivery.project_id,
         delivery_id=delivery.id,
@@ -51,6 +57,14 @@ async def create_card(delivery_id: uuid.UUID, data: TaskCardCreate, session: Ses
     session.add(card)
     await session.commit()
     await orchestrator.trigger_column(session, card)
+    return card
+
+
+async def _get_card_of_active_delivery(session: SessionDep, card_id: uuid.UUID) -> TaskCard:
+    card = await get_card(session, card_id)
+    delivery = await session.get(Delivery, card.delivery_id)
+    assert delivery is not None
+    ensure_active(delivery)
     return card
 
 
@@ -80,24 +94,24 @@ async def read_card_runs(card_id: uuid.UUID, session: SessionDep) -> list[AgentR
 
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)
 async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep) -> TaskCard:
-    card = await get_card(session, card_id)
+    card = await _get_card_of_active_delivery(session, card_id)
     return await orchestrator.move_card(session, card, data.column, position=data.position, force=data.force)
 
 
 @router.post("/cards/{card_id}/retry", response_model=TaskCardRead)
 async def retry_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
-    return await orchestrator.retry_card(session, await get_card(session, card_id))
+    return await orchestrator.retry_card(session, await _get_card_of_active_delivery(session, card_id))
 
 
 @router.post("/cards/{card_id}/cancel", response_model=TaskCardRead)
 async def cancel_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
-    return await orchestrator.cancel_card(session, await get_card(session, card_id))
+    return await orchestrator.cancel_card(session, await _get_card_of_active_delivery(session, card_id))
 
 
 @router.post("/cards/{card_id}/archive", response_model=TaskCardRead)
 async def archive_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
     """Manual deploy confirmation for cards in Production."""
-    card = await get_card(session, card_id)
+    card = await _get_card_of_active_delivery(session, card_id)
     if card.column != KanbanColumn.PRODUCTION:
         raise ConflictError("Only cards in Production can be archived")
     return await orchestrator.archive_card(session, card)

@@ -26,7 +26,10 @@ Sem servidor para administrar:
 1. Crie uma conta em [render.com](https://render.com) e conecte sua conta do GitHub.
 2. **New → Blueprint**, escolha este repositório e a branch que contém o `render.yaml` (a `main`,
    depois do merge). O Render lê o arquivo e mostra o serviço `agentic-dev` (plano Free).
-3. Ele pede o valor de **`AGENTIC_DATABASE_URL`**: cole a connection string do Neon. Clique em **Apply**.
+3. Ele pede dois valores e depois você clica em **Apply**:
+   - **`AGENTIC_DATABASE_URL`**: cole a connection string do Neon;
+   - **`AGENTIC_ADMIN_USERS`**: os logins que podem excluir e desarquivar entregas, em JSON. Use
+     `["admin"]` para o usuário padrão. Deixe vazio para que ninguém possa.
 4. O primeiro build leva alguns minutos. As migrações do banco rodam sozinhas a cada deploy.
 
 ## 3. Entrar

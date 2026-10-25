@@ -147,6 +147,10 @@ export interface DeliverySummary {
   title: string;
   objective: string;
   phase: DeliveryPhase;
+  /** Set while the delivery is archived (read-only); all three are null otherwise. */
+  archived_at: string | null;
+  archived_by: string | null;
+  archive_reason: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -170,6 +174,81 @@ export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'can
 export interface RunWarning {
   code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | string;
   detail: string;
+}
+
+/** Named permissions granted by the backend (GET /me); the UI decides only on these. */
+export type Permission = 'delivery.delete' | 'delivery.unarchive';
+
+export interface Me {
+  username: string;
+  is_admin: boolean;
+  permissions: Permission[];
+}
+
+export type ArchiveAction = 'archive' | 'unarchive';
+
+export interface ArchiveEvent {
+  action: ArchiveAction;
+  reason: string | null;
+  actor: string;
+  phase: DeliveryPhase;
+  created_at: string;
+}
+
+/** Latest result of one agent in a phase or in a card's column. */
+export interface RunResult {
+  agent_id: string | null;
+  agent_name: string;
+  scope: PipelineScope;
+  target: string;
+  step_index: number;
+  status: AgentRunStatus;
+  output: string;
+  error: string | null;
+  warnings: RunWarning[];
+  skills_called: string[];
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface StageReport {
+  phase: DeliveryPhase;
+  status: StageStatus | 'not_started';
+  content: string;
+  artifacts: Record<string, unknown>;
+  latest_runs: RunResult[];
+}
+
+export interface RunSummaryItem {
+  scope: PipelineScope;
+  target: string;
+  total: number;
+  success: number;
+  failed: number;
+  cancelled: number;
+  skipped: number;
+  duration_seconds: number;
+}
+
+export interface CardReport {
+  id: string;
+  title: string;
+  column: KanbanColumn;
+  status: CardStatus;
+  branch_name: string | null;
+  commit_hash: string | null;
+  archived_at: string | null;
+  latest_runs: RunResult[];
+}
+
+export interface DeliveryReport {
+  delivery: DeliverySummary;
+  project: { id: string; name: string };
+  archive: ArchiveEvent | null;
+  archive_history: ArchiveEvent[];
+  stages: StageReport[];
+  run_summary: RunSummaryItem[];
+  cards: CardReport[];
 }
 
 export interface AgentRun {
@@ -214,7 +293,8 @@ export type ServerEvent =
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
   | { type: 'STAGE_LOG'; delivery_id: string; phase: DeliveryPhase; stream: LogStream; chunk: string }
-  | { type: 'DELIVERY_UPDATED'; delivery_id: string; phase: DeliveryPhase }
+  | { type: 'DELIVERY_UPDATED'; delivery_id: string; phase: DeliveryPhase; archived: boolean }
+  | { type: 'DELIVERY_DELETED'; delivery_id: string }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'PONG' };

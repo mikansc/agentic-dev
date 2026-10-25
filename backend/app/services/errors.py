@@ -37,3 +37,20 @@ class JobRunningError(ConflictError):
 
 class NoRunnerError(ConflictError):
     code = "runner_offline"
+
+
+class DeliveryArchivedError(ConflictError):
+    """Any change to an archived (read-only) delivery or its cards."""
+
+    code = "delivery_archived"
+
+
+class DeliveryBusyError(ConflictError):
+    """Archive or delete while agent work is pending or running; `active` lists what blocks it."""
+
+    code = "delivery_busy"
+
+
+class PermissionDeniedError(DomainError):
+    status_code = 403
+    code = "forbidden"

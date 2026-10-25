@@ -1,11 +1,12 @@
 import asyncio
 import os
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
 import app.models  # noqa: F401
@@ -25,6 +26,7 @@ def database_url(tmp_path: Path) -> str:
 def client(database_url: str) -> Iterator[TestClient]:
     settings = get_settings()
     original = (settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds)
+    original_users = (settings.admin_users, settings.local_username)
     settings.heartbeat_timeout_seconds = 30.0
     settings.heartbeat_check_interval_seconds = 0.2
     # NullPool: the schema is created on a different event loop than the one TestClient runs the app on.
@@ -42,6 +44,19 @@ def client(database_url: str) -> Iterator[TestClient]:
     with TestClient(create_app()) as test_client:
         yield test_client
     settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds = original
+    settings.admin_users, settings.local_username = original_users
+
+
+def run_db[T](work: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    """Runs `work` in its own session and event loop, to set up or inspect state the API cannot reach."""
+
+    async def run() -> T:
+        async with db.session() as session:
+            result = await work(session)
+            await session.commit()
+            return result
+
+    return asyncio.run(run())
 
 
 def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:

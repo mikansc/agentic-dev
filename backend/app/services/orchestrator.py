@@ -261,10 +261,12 @@ class Orchestrator:
             queued = (
                 await session.scalars(
                     select(TaskCard)
+                    .join(Delivery, Delivery.id == TaskCard.delivery_id)
                     .where(
                         TaskCard.project_id == project_id,
                         TaskCard.status == CardStatus.QUEUED,
                         TaskCard.is_archived.is_(False),
+                        Delivery.archived_at.is_(None),
                     )
                     .order_by(TaskCard.updated_at)
                 )

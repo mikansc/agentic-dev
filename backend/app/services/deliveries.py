@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models import Delivery, DeliveryPhase, DeliveryStageData, KanbanColumn, StageStatus, TaskCard
 from app.schemas.delivery import DeliveryCreate, StageUpdate
-from app.schemas.ws_messages import DeliveryEvent
+from app.services.delivery_archive import broadcast_delivery, ensure_active
 from app.services.errors import ConflictError, NotFoundError
 from app.services.orchestrator import orchestrator
 from app.services.task_parser import parse_tasks
@@ -48,6 +48,7 @@ async def update_stage(
     session: AsyncSession, delivery: Delivery, phase: DeliveryPhase, data: StageUpdate
 ) -> DeliveryStageData:
     """Manual edit of a phase artifact. Editing an approved artifact reopens it as a draft."""
+    ensure_active(delivery)
     if phase != delivery.phase:
         raise ConflictError("Only the current phase of the delivery can be edited")
     stage = stage_of(delivery, phase)
@@ -66,6 +67,7 @@ async def update_stage(
 
 
 async def approve_stage(session: AsyncSession, delivery: Delivery, phase: DeliveryPhase) -> DeliveryStageData:
+    ensure_active(delivery)
     if phase != delivery.phase:
         raise ConflictError("Only the current phase of the delivery can be approved")
     stage = stage_of(delivery, phase)
@@ -86,6 +88,7 @@ async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Deliver
 
     Leaving Task Breakdown generates one Backlog card per task and enters Execution.
     """
+    ensure_active(delivery)
     next_phase = delivery.phase.next()
     if next_phase is None:
         raise ConflictError("Delivery is already in execution")
@@ -119,6 +122,4 @@ async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Deliver
 
 
 async def _broadcast(delivery: Delivery) -> None:
-    await orchestrator.connections.broadcast(
-        delivery.project_id, DeliveryEvent(delivery_id=delivery.id, phase=delivery.phase)
-    )
+    await broadcast_delivery(delivery)

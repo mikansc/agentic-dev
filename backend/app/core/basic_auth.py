@@ -20,22 +20,29 @@ class BasicAuthMiddleware:
         self.username = username.encode()
         self.password = password.encode()
 
-    def _authorized(self, scope: Scope) -> bool:
+    def _authorized(self, scope: Scope) -> str | None:
+        """The login name when the credentials match, else None."""
         header = dict(scope["headers"]).get(b"authorization", b"")
         scheme, _, encoded = header.partition(b" ")
         if scheme.lower() != b"basic":
-            return False
+            return None
         try:
             username, _, password = base64.b64decode(encoded, validate=True).partition(b":")
         except binascii.Error:
-            return False
+            return None
         # Evaluate both comparisons so timing does not reveal which one failed.
         user_ok = secrets.compare_digest(username, self.username)
         password_ok = secrets.compare_digest(password, self.password)
-        return user_ok and password_ok
+        return username.decode() if user_ok and password_ok else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket") or scope["path"] in EXEMPT_PATHS or self._authorized(scope):
+        if scope["type"] not in ("http", "websocket") or scope["path"] in EXEMPT_PATHS:
+            await self.app(scope, receive, send)
+            return
+        username = self._authorized(scope)
+        if username is not None:
+            # Read by app.core.current_user as request.state.username.
+            scope.setdefault("state", {})["username"] = username
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":

@@ -11,8 +11,10 @@ WebSocket reverso.
 | `runner/`   | CLI Python (Typer + websockets + rich)                       |
 | `frontend/` | React 19 + TypeScript + Styled Components + `@dnd-kit`       |
 
-Especificações: [`specs/001-core-platform/`](specs/001-core-platform/) e
-[`specs/002-agent-catalog/`](specs/002-agent-catalog/) (catálogo de agentes e execuções sem escrita).
+Especificações: [`specs/001-core-platform/`](specs/001-core-platform/),
+[`specs/002-agent-catalog/`](specs/002-agent-catalog/) (catálogo de agentes e execuções sem escrita),
+[`specs/003-write-agent-permissions/`](specs/003-write-agent-permissions/) e
+[`specs/004-archive-delete-deliveries/`](specs/004-archive-delete-deliveries/) (arquivo e exclusão de entregas).
 
 ## Rodando localmente
 
@@ -65,6 +67,28 @@ Toda ação negada aparece na execução como aviso; num agente **com** escrita 
 falhar, para que a fase ou o card não avance sem o trabalho feito. Se você depende das suas configurações
 pessoais, use um `--agent-command` sem `{tool_flags}` e cuide das permissões nele. A coluna
 **Review** garante um Pull Request via `gh` antes dos agentes.
+
+## Arquivo e exclusão de entregas
+
+- **Arquivar**: qualquer usuário, no cabeçalho da entrega, informando um motivo. A entrega sai da aba
+  **Ativas** e do quadro, vai para a aba **Arquivo** e fica somente leitura. Não é possível arquivar
+  enquanto houver agentes em execução ou cards aguardando runner.
+- **Relatório**: abrir uma entrega no Arquivo mostra uma página única com o motivo, as cinco etapas, o
+  resumo das execuções, o resultado da última execução de cada agente e as tarefas. Use **Imprimir**
+  para gerar um PDF pelo navegador.
+- **Desarquivar** e **Excluir**: só administradores. Desarquivar devolve a entrega à mesma fase, com as
+  tarefas nas mesmas colunas. Excluir pede o título como confirmação e apaga a entrega com etapas,
+  tarefas, execuções e logs. Só fica um registro de quem excluiu e quando (`delivery_deletions`).
+
+Quem é administrador vem da configuração (ainda não há usuários nem papéis):
+
+| Variável | Padrão | Uso |
+|----------|--------|-----|
+| `AGENTIC_ADMIN_USERS` | `[]` | Lista JSON de logins administradores, ex.: `'["admin"]'`. Vazia: ninguém pode excluir nem desarquivar. |
+| `AGENTIC_LOCAL_USERNAME` | `local` | Nome do usuário atual quando a basic auth está desligada (desenvolvimento local). |
+
+Com a basic auth ligada, o usuário atual é o login. A UI consulta `GET /api/v1/me` e mostra as ações
+conforme as permissões (`delivery.delete`, `delivery.unarchive`).
 
 ## Deploy
 

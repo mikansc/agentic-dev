@@ -4,19 +4,22 @@ import { useEffect, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Panel, TextArea } from '../../styles/ui';
+import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
 import { PHASE_LABELS, type DeliveryPhase, type TaskCard } from '../../types/api';
 import { Board } from '../kanban/Board';
+import { DeliveryActions } from './DeliveryActions';
 import { DeliveryHistory } from './DeliveryHistory';
+import { DeliveryReport } from './DeliveryReport';
 import { PhaseStepper } from './PhaseStepper';
 import { StageEditor } from './StageEditor';
 
 const Layout = styled.div`
   display: grid;
-  grid-template-columns: 260px 1fr;
+  /* minmax(0, …) keeps the wide Kanban board from stretching the panel past the screen. */
+  grid-template-columns: 260px minmax(0, 1fr);
   gap: ${({ theme }) => theme.space(4)};
   align-items: start;
-  @media (max-width: 900px) { grid-template-columns: 1fr; }
+  @media (max-width: 900px) { grid-template-columns: minmax(0, 1fr); }
 `;
 
 const List = styled.ul`
@@ -39,6 +42,28 @@ const Item = styled.button<{ $active: boolean }>`
   display: flex;
   flex-direction: column;
   &:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; }
+`;
+
+const Tabs = styled.div`
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+`;
+
+const Tab = styled.button<{ $active: boolean }>`
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px solid ${({ $active, theme }) => ($active ? theme.colors.primary : theme.colors.border)};
+  background: ${({ $active, theme }) => ($active ? theme.colors.primaryMuted : 'transparent')};
+  cursor: pointer;
+`;
+
+const Reason = styled(Muted)`
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 `;
 
 const Form = styled.form`
@@ -100,10 +125,13 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
 
   return (
     <Panel style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div>
-        <h2 style={{ margin: 0 }}>{d.title}</h2>
-        {d.objective && <Muted>{d.objective}</Muted>}
-      </div>
+      <Row $justify="space-between" style={{ alignItems: 'flex-start' }}>
+        <div>
+          <h2 style={{ margin: 0 }}>{d.title}</h2>
+          {d.objective && <Muted>{d.objective}</Muted>}
+        </div>
+        <DeliveryActions delivery={d} />
+      </Row>
       <PhaseStepper current={d.phase} selected={phase} onSelect={setSelected} />
       {phase === 'execution' ? (
         <>
@@ -120,32 +148,76 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
   );
 }
 
+function formatDate(iso: string | null): string {
+  return iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+}
+
+type ListTab = 'active' | 'archive';
+
 export function DeliveriesView({ projectId, onOpenCard }: { projectId: string; onOpenCard: (card: TaskCard) => void }) {
   const deliveries = useQuery({ queryKey: queryKeys.deliveries(projectId), queryFn: () => api.listDeliveries(projectId) });
+  const archived = useQuery({
+    queryKey: queryKeys.archivedDeliveries(projectId),
+    queryFn: () => api.listArchivedDeliveries(projectId),
+  });
+  const [tab, setTab] = useState<ListTab>('active');
   const [selected, setSelected] = useState<string | null>(null);
-  const selectedId = selected ?? deliveries.data?.[0]?.id ?? null;
+  const list = (tab === 'active' ? deliveries.data : archived.data) ?? [];
+  // Falls back to the first item when the selection left the list (archived, unarchived or deleted).
+  const current = list.find((d) => d.id === selected) ?? list[0] ?? null;
 
   return (
     <Layout>
       <Panel>
-        <List>
-          {deliveries.data?.map((d) => (
+        <Tabs role="tablist">
+          <Tab role="tab" aria-selected={tab === 'active'} $active={tab === 'active'} onClick={() => setTab('active')}>
+            Ativas
+          </Tab>
+          <Tab role="tab" aria-selected={tab === 'archive'} $active={tab === 'archive'} onClick={() => setTab('archive')}>
+            Arquivo
+          </Tab>
+        </Tabs>
+        <List aria-label={tab === 'active' ? 'Entregas ativas' : 'Entregas arquivadas'}>
+          {list.map((d) => (
             <li key={d.id}>
-              <Item $active={d.id === selectedId} onClick={() => setSelected(d.id)}>
+              <Item $active={d.id === current?.id} onClick={() => setSelected(d.id)}>
                 <span>{d.title}</span>
-                <Muted>{PHASE_LABELS[d.phase]}</Muted>
+                {tab === 'active' ? (
+                  <Muted>{PHASE_LABELS[d.phase]}</Muted>
+                ) : (
+                  <>
+                    <Muted>
+                      {formatDate(d.archived_at)} · {d.archived_by}
+                    </Muted>
+                    <Reason>{d.archive_reason}</Reason>
+                  </>
+                )}
               </Item>
             </li>
           ))}
-          {deliveries.data?.length === 0 && <Muted>Nenhuma entrega ainda.</Muted>}
+          {tab === 'active' && deliveries.data?.length === 0 && <Muted>Nenhuma entrega ainda.</Muted>}
+          {tab === 'archive' && archived.data?.length === 0 && <Muted>Nenhuma entrega arquivada.</Muted>}
         </List>
-        <NewDelivery projectId={projectId} onCreated={setSelected} />
+        {tab === 'active' && <NewDelivery projectId={projectId} onCreated={setSelected} />}
       </Panel>
-      {selectedId ? (
-        <DeliveryDetail projectId={projectId} deliveryId={selectedId} onOpenCard={onOpenCard} />
+      {current && tab === 'archive' ? (
+        <DeliveryReport
+          projectId={projectId}
+          deliveryId={current.id}
+          onUnarchived={(id) => {
+            setTab('active');
+            setSelected(id);
+          }}
+        />
+      ) : current ? (
+        <DeliveryDetail projectId={projectId} deliveryId={current.id} onOpenCard={onOpenCard} />
       ) : (
         <Panel>
-          <Muted>Crie uma entrega para iniciar o fluxo Discovery → Execução.</Muted>
+          <Muted>
+            {tab === 'active'
+              ? 'Crie uma entrega para iniciar o fluxo Discovery → Execução.'
+              : 'Entregas arquivadas aparecem aqui.'}
+          </Muted>
         </Panel>
       )}
     </Layout>

@@ -7,8 +7,10 @@ import type {
   AgentRunLog,
   Delivery,
   DeliveryPhase,
+  DeliveryReport,
   DeliverySummary,
   KanbanColumn,
+  Me,
   Pipeline,
   Project,
   PipelineStep,
@@ -61,6 +63,7 @@ export function errorMessage(error: unknown): string {
 const data = <T>(p: Promise<{ data: T }>): Promise<T> => p.then((r) => r.data);
 
 export const api = {
+  getMe: () => data<Me>(http.get('/me')),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
@@ -84,6 +87,18 @@ export const api = {
     http.delete(`/projects/${projectId}/agents/${agentId}`).then(() => undefined),
 
   listDeliveries: (projectId: string) => data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries`)),
+  listArchivedDeliveries: (projectId: string) =>
+    data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries/archived`)),
+  getDeliveryReport: (projectId: string, deliveryId: string) =>
+    data<DeliveryReport>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/report`)),
+  archiveDelivery: (projectId: string, deliveryId: string, reason: string) =>
+    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/archive`, { reason })),
+  unarchiveDelivery: (projectId: string, deliveryId: string) =>
+    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/unarchive`)),
+  deleteDelivery: (projectId: string, deliveryId: string, confirmTitle: string) =>
+    http
+      .delete(`/projects/${projectId}/deliveries/${deliveryId}`, { data: { confirm_title: confirmTitle } })
+      .then(() => undefined),
   getDelivery: (projectId: string, deliveryId: string) =>
     data<Delivery>(http.get(`/projects/${projectId}/deliveries/${deliveryId}`)),
   createDelivery: (projectId: string, body: { title: string; objective: string }) =>

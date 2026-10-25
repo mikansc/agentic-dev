@@ -5,12 +5,15 @@ import type { AgentRun, Delivery, DeliveryPhase, Project, ServerEvent, TaskCard 
 import { logStore, stageLogKey, taskLogKey } from './logStore';
 
 export const queryKeys = {
+  me: ['me'] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
   board: (projectId: string, deliveryId?: string) => ['board', projectId, deliveryId ?? 'all'] as const,
   deliveries: (projectId: string) => ['deliveries', projectId] as const,
+  archivedDeliveries: (projectId: string) => ['archivedDeliveries', projectId] as const,
   delivery: (projectId: string, deliveryId: string) => ['delivery', projectId, deliveryId] as const,
+  deliveryReport: (projectId: string, deliveryId: string) => ['deliveryReport', projectId, deliveryId] as const,
   deliveryCards: (deliveryId: string) => ['deliveryCards', deliveryId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
   agents: (projectId: string) => ['agents', projectId] as const,
@@ -55,7 +58,17 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       break;
     case 'DELIVERY_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.deliveryReport(projectId, event.delivery_id) });
       void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
+      void client.invalidateQueries({ queryKey: ['board', projectId] });
+      break;
+    case 'DELIVERY_DELETED':
+      client.removeQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
+      client.removeQueries({ queryKey: queryKeys.deliveryCards(event.delivery_id) });
+      client.removeQueries({ queryKey: queryKeys.deliveryReport(projectId, event.delivery_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
       break;
     case 'AGENT_RUN_UPDATED': {
