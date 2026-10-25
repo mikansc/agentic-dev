@@ -2,10 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router';
+import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { queryKeys, useWebSocket } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { repoWebUrl } from '../../services/repoUrl';
 import { ErrorText, Muted } from '../../styles/ui';
 import type { Project, TaskCard } from '../../types/api';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
@@ -17,6 +17,13 @@ export interface ProjectContextValue {
   connected: boolean;
   openCard: (card: TaskCard) => void;
 }
+
+const ProjectDescription = styled.p`
+  margin: 0;
+  color: ${({ theme }) => theme.colors.textMuted};
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+`;
 
 export const ProjectContext = createContext<ProjectContextValue | null>(null);
 
@@ -59,9 +66,9 @@ export function ProjectLayout() {
     <ProjectContext.Provider value={{ project: loaded, connected, openCard: setOpenCard }}>
       <header>
         <h1 style={{ margin: 0, fontSize: 20 }}>{loaded.name}</h1>
-        <a href={repoWebUrl(loaded.repo_url)} target="_blank" rel="noopener noreferrer">
-          {loaded.repo_url}
-        </a>
+        {loaded.description?.trim() && (
+          <ProjectDescription data-testid="project-description">{loaded.description}</ProjectDescription>
+        )}
       </header>
       <Outlet />
       {openCard && <LogViewer key={openCard.id} card={openCard} onClose={() => setOpenCard(null)} />}
