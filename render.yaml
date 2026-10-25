@@ -17,3 +17,7 @@ services:
         value: admin
       - key: AGENTIC_BASIC_AUTH_PASSWORD
         generateValue: true
+      # JSON list of logins allowed to delete and unarchive deliveries, e.g. ["admin"].
+      # Empty means nobody can.
+      - key: AGENTIC_ADMIN_USERS
+        sync: false

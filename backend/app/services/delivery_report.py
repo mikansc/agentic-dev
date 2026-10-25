@@ -1,4 +1,5 @@
-"""Builds the one-page report of a delivery with three queries, grouped in Python (research R8)."""
+"""Builds the one-page report of a delivery with a fixed number of queries (five, whatever the
+number of cards and runs), grouped in Python (research R8)."""
 
 import uuid
 from collections import defaultdict
@@ -7,7 +8,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.models import (
     AgentRun,
@@ -113,7 +114,7 @@ def run_summary(runs: Iterable[AgentRun]) -> list[RunSummaryItem]:
 async def build_report(session: AsyncSession, delivery_id: uuid.UUID) -> DeliveryReport:
     delivery = await session.scalar(
         select(Delivery)
-        .options(selectinload(Delivery.stages), selectinload(Delivery.archive_events), selectinload(Delivery.project))
+        .options(joinedload(Delivery.project), selectinload(Delivery.stages), selectinload(Delivery.archive_events))
         .where(Delivery.id == delivery_id)
         .execution_options(populate_existing=True)
     )

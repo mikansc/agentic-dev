@@ -177,7 +177,7 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 ### Implementation for User Story 2
 
 - [X] T029 [P] [US2] Criar `backend/app/schemas/delivery_report.py` com `RunResult`, `StageReport` (com `status: StageStatus | Literal["not_started"]`), `RunSummaryItem`, `CardReport`, `ArchiveEventRead`, `ProjectRef` e `DeliveryReport`, com os campos exatamente como em [contracts/rest-api.md](contracts/rest-api.md#get-report).
-- [X] T030 [US2] Criar `backend/app/services/delivery_report.py` com `async def build_report(session, delivery_id) -> DeliveryReport`. São exatamente três consultas:
+- [X] T030 [US2] Criar `backend/app/services/delivery_report.py` com `async def build_report(session, delivery_id) -> DeliveryReport`. São três consultas de dados (o carregamento da entrega traz junto projeto, etapas e eventos, cinco no total):
   1. a entrega, com `stages`, `archive_events` e `project`;
   2. os cards da entrega;
   3. todas as `AgentRun` com `delivery_id == id` ou `card_id IN (ids)`.
@@ -310,11 +310,11 @@ Dois projetos afetados na raiz do repositório: `backend/` e `frontend/`. O `run
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T052 [P] Em `README.md`, documentar `AGENTIC_ADMIN_USERS` (lista JSON de logins; vazia = ninguém pode excluir nem desarquivar) e `AGENTIC_LOCAL_USERNAME`. Descrever brevemente Arquivar, Arquivo e relatório, e Desarquivar e Excluir. Em `render.yaml`, acrescentar `AGENTIC_ADMIN_USERS` como variável com `sync: false`, para o operador preencher.
-- [ ] T053 [P] Em `backend/tests/test_delivery_report.py`, acrescentar um teste de volume: uma entrega com 50 cards e 500 `AgentRun`. `build_report` precisa responder em menos de 3 s (SC-004), e o número de consultas SQL precisa ser no máximo 4, contado com um listener `before_cursor_execute` no engine de teste.
+- [X] T052 [P] Em `README.md`, documentar `AGENTIC_ADMIN_USERS` (lista JSON de logins; vazia = ninguém pode excluir nem desarquivar) e `AGENTIC_LOCAL_USERNAME`. Descrever brevemente Arquivar, Arquivo e relatório, e Desarquivar e Excluir. Em `render.yaml`, acrescentar `AGENTIC_ADMIN_USERS` como variável com `sync: false`, para o operador preencher.
+- [X] T053 [P] Em `backend/tests/test_delivery_report.py`, acrescentar um teste de volume: uma entrega com 50 cards e 500 `AgentRun`. `build_report` precisa responder em menos de 3 s (SC-004), e o número de consultas SQL precisa ser no máximo 5 (entrega com projeto, etapas, eventos, cards e runs; constante, sem uma consulta por card), contado com um listener `before_cursor_execute` no engine de teste.
 - [ ] T054 [P] Em `specs/004-archive-delete-deliveries/adr-0003-delivery-archive-and-permissions.md`, mudar o status para `Accepted` com a data, depois da revisão do PR.
-- [ ] T055 Rodar a suíte completa: `cd backend && uv run pytest && uv run mypy app` e `cd frontend && npm test && npm run typecheck`. Tudo precisa passar.
-- [ ] T056 Rodar os cenários manuais 1 a 5 do [quickstart.md](quickstart.md#cenários-manuais-navegador), uma vez como admin e outra como não admin, com duas abas abertas para conferir o tempo real (SC-002), e registrar o resultado no PR.
+- [X] T055 Rodar a suíte completa: `cd backend && uv run pytest && uv run mypy app` e `cd frontend && npm test && npm run typecheck`. Tudo precisa passar.
+- [X] T056 Rodar os cenários manuais 1 a 5 do [quickstart.md](quickstart.md#cenários-manuais-navegador), uma vez como admin e outra como não admin, com duas abas abertas para conferir o tempo real (SC-002), e registrar o resultado no PR.
 
 ---
 

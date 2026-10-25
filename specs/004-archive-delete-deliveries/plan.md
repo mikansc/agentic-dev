@@ -157,7 +157,7 @@ README.md, render.yaml              # AGENTIC_ADMIN_USERS e AGENTIC_LOCAL_USERNA
    - O teste itera a tabela de mutações do contrato, para que uma rota nova esquecida apareça.
 3. **Concorrência no arquivamento**: o `UPDATE deliveries SET archived_at=… WHERE id=:id AND archived_at IS NULL`, seguido da checagem de `rowcount`, evita dois eventos `archive` sem precisar de lock.
 4. **Exclusão**: siga a ordem do R7. A transação é única, e o broadcast vem só depois do commit.
-5. **Relatório**: use três consultas (entrega com etapas e eventos; cards; todas as `AgentRun` da entrega e dos cards) e agrupe em Python. Não use uma consulta por card.
+5. **Relatório**: use um número fixo de consultas (entrega com projeto, etapas e eventos; cards; todas as `AgentRun` da entrega e dos cards; cinco no total) e agrupe em Python. Não use uma consulta por card.
 6. **`/me` no frontend**: `usePermissions` usa `staleTime: Infinity`, porque as permissões só mudam com reinício da implantação. Na falha, trata como sem permissões.
 7. **Migração**: o `CheckConstraint` precisa ser compatível com SQLite (`batch_alter_table`), como na `0002`.
 

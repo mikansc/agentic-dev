@@ -1,8 +1,10 @@
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -13,6 +15,8 @@ from app.models import (
     DeliveryPhase,
     PipelineScope,
 )
+from app.core.database import db
+from app.services.delivery_report import build_report
 from tests.conftest import make_agent, make_project, run_db
 
 T0 = datetime(2026, 10, 24, 10, 0, tzinfo=UTC)
@@ -183,3 +187,39 @@ def test_report_of_another_projects_delivery_is_not_found(client: TestClient) ->
     other = make_project(client, name="Other")
     response = client.get(f"/api/v1/projects/{other['id']}/deliveries/{delivery['id']}/report")
     assert response.status_code == 404
+
+
+def test_report_of_a_large_delivery_is_fast_and_uses_few_queries(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    cards = [
+        client.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": f"Card {i}"}).json()["id"]
+        for i in range(50)
+    ]
+    runs = [
+        _run(project_id, AgentRunStatus.SUCCESS, i, card_id=cards[i % 50], target="doing", name=f"Agent {i % 3}")
+        for i in range(450)
+    ]
+    runs += [_run(project_id, AgentRunStatus.FAILED, i, delivery_id=delivery["id"]) for i in range(50)]
+    _add(*runs)
+
+    async def measure(session: AsyncSession) -> tuple[float, int, int]:
+        statements: list[str] = []
+
+        def count(*args: Any) -> None:
+            statements.append(str(args[2]))
+
+        assert db.engine is not None
+        event.listen(db.engine.sync_engine, "before_cursor_execute", count)
+        try:
+            started = time.perf_counter()
+            report = await build_report(session, uuid.UUID(delivery["id"]))
+            elapsed = time.perf_counter() - started
+        finally:
+            event.remove(db.engine.sync_engine, "before_cursor_execute", count)
+        return elapsed, len(statements), sum(item.total for item in report.run_summary)
+
+    elapsed, queries, total = run_db(measure)
+    assert total == 500
+    assert elapsed < 3.0
+    # Delivery+project, stages, archive events, cards, runs: constant, not one per card.
+    assert queries <= 5

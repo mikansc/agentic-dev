@@ -15,10 +15,11 @@ import { StageEditor } from './StageEditor';
 
 const Layout = styled.div`
   display: grid;
-  grid-template-columns: 260px 1fr;
+  /* minmax(0, …) keeps the wide Kanban board from stretching the panel past the screen. */
+  grid-template-columns: 260px minmax(0, 1fr);
   gap: ${({ theme }) => theme.space(4)};
   align-items: start;
-  @media (max-width: 900px) { grid-template-columns: 1fr; }
+  @media (max-width: 900px) { grid-template-columns: minmax(0, 1fr); }
 `;
 
 const List = styled.ul`
