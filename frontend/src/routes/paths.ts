@@ -1,4 +1,4 @@
-export type Section = 'board' | 'deliveries' | 'pipelines' | 'agents' | 'runner';
+export type Section = 'board' | 'deliveries' | 'pipelines' | 'agents' | 'runner' | 'settings';
 export type DeliveriesTab = 'active' | 'archive';
 export type PipelinesTab = 'phases' | 'columns';
 
@@ -10,6 +10,7 @@ export const SECTION_LABELS: Record<Section, string> = {
   pipelines: 'Pipelines',
   agents: 'Agentes',
   runner: 'Runner',
+  settings: 'Configurações',
 };
 
 const SECTIONS = Object.keys(SECTION_LABELS) as Section[];

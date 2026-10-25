@@ -1,4 +1,4 @@
-import { BrainCircuit, KanbanSquare, Layers, PanelLeftClose, PanelLeftOpen, Settings2, type LucideIcon } from 'lucide-react';
+import { BrainCircuit, KanbanSquare, Layers, PanelLeftClose, PanelLeftOpen, Settings, Settings2, type LucideIcon } from 'lucide-react';
 import { NavLink } from 'react-router';
 import styled from 'styled-components';
 import { projectPath, SECTION_LABELS, type Section } from '../../routes/paths';
@@ -8,6 +8,7 @@ const ITEMS: { section: Section; icon: LucideIcon }[] = [
   { section: 'deliveries', icon: Layers },
   { section: 'pipelines', icon: Settings2 },
   { section: 'agents', icon: BrainCircuit },
+  { section: 'settings', icon: Settings },
 ];
 
 const Aside = styled.aside<{ $collapsed: boolean }>`

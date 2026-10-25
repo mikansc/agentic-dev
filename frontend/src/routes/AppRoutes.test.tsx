@@ -94,6 +94,13 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(readRecent('alice')).toEqual([]));
   });
 
+  it('opens the settings page by URL', async () => {
+    renderApp('/projects/p2/settings');
+    expect(await screen.findByRole('heading', { name: 'Configurações do projeto' })).toBeInTheDocument();
+    expect(location()).toBe('/projects/p2/settings');
+    expect(document.title).toBe('Configurações · Beta · Agentic Dev');
+  });
+
   it('opens a deep link to a pipelines tab', async () => {
     renderApp('/projects/p1/pipelines/columns');
     expect(await screen.findByText('Nenhum agente cadastrado')).toBeInTheDocument();

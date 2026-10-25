@@ -5,6 +5,7 @@ import { Outlet, useLocation, useParams } from 'react-router';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { queryKeys, useWebSocket } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { repoWebUrl } from '../../services/repoUrl';
 import { ErrorText, Muted } from '../../styles/ui';
 import type { Project, TaskCard } from '../../types/api';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
@@ -58,7 +59,7 @@ export function ProjectLayout() {
     <ProjectContext.Provider value={{ project: loaded, connected, openCard: setOpenCard }}>
       <header>
         <h1 style={{ margin: 0, fontSize: 20 }}>{loaded.name}</h1>
-        <a href={loaded.repo_url} target="_blank" rel="noreferrer">
+        <a href={repoWebUrl(loaded.repo_url)} target="_blank" rel="noopener noreferrer">
           {loaded.repo_url}
         </a>
       </header>

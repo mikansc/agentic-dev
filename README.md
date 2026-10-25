@@ -81,6 +81,7 @@ do projeto e pode ser recolhida. Cada seção tem endereço próprio:
 | `/projects/<id>/pipelines` · `/pipelines/columns` | Pipelines: abas Fases da entrega e Colunas do Kanban |
 | `/projects/<id>/agents` | Agentes |
 | `/projects/<id>/runner` | Configuração do runner |
+| `/projects/<id>/settings` | Configurações: nome e descrição editáveis; repositório somente leitura |
 
 `/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
 usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o

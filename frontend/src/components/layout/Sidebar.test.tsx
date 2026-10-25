@@ -31,8 +31,19 @@ describe('Sidebar', () => {
   it('lists the project sections without the runner and marks the current page', () => {
     renderAt('/projects/p1/deliveries/archive');
     const links = screen.getAllByRole('link');
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Entregas', 'Pipelines', 'Agentes']);
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Entregas', 'Pipelines', 'Agentes', 'Configurações']);
     expect(screen.getByRole('link', { name: 'Entregas' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('ends with the settings page, marked when open and named by its tooltip when collapsed', async () => {
+    renderAt('/projects/p1/settings');
+    const settings = screen.getAllByRole('link').at(-1);
+    expect(settings).toHaveAccessibleName('Configurações');
+    expect(settings).toHaveAttribute('href', '/projects/p1/settings');
+    expect(settings).toHaveAttribute('aria-current', 'page');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
+    expect(screen.getByRole('link', { name: 'Configurações' })).toHaveAttribute('title', 'Configurações');
   });
 
   it('marks nothing on the runner page', () => {
