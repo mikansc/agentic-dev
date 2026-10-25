@@ -18,6 +18,7 @@ from app.models import (
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.agents import AgentSummary, StepRead, StepWrite
 from app.schemas.stage_config import ColumnPipelineRead, PhasePipelineRead, PipelineRead, PipelineUpdate
+from app.services import app_settings
 from app.services.delivery_phases import ordered_phases, seed_defaults
 from app.services.connection_manager import manager
 from app.services.errors import NotFoundError, UnknownPhaseError, ValidationFailed
@@ -32,7 +33,9 @@ async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
 
 async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Project, str]:
     project = Project(**data.model_dump())
-    project.column_configs = [ColumnConfig(column=col, auto_advance=False) for col in KanbanColumn]
+    # Copied once: later changes to the global defaults never reach existing projects.
+    auto = (await app_settings.effective_for(session)).new_project_auto_advance
+    project.column_configs = [ColumnConfig(column=col, auto_advance=auto.get(col, False)) for col in KanbanColumn]
     seed_defaults(project)
     session.add(project)
     await session.flush()

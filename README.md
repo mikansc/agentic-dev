@@ -98,6 +98,7 @@ do projeto e pode ser recolhida. Cada seção tem endereço próprio:
 | `/projects/<id>/agents` | Agentes |
 | `/projects/<id>/runner` | Configuração do runner |
 | `/projects/<id>/settings` | Configurações: nome e descrição editáveis; repositório somente leitura |
+| `/settings` | Configurações globais (engrenagem na navbar, sem sidebar): nome da instância e avanço automático padrão de novos projetos |
 
 `/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
 usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o
@@ -131,7 +132,23 @@ Quem é administrador vem da configuração (ainda não há usuários nem papéi
 | `AGENTIC_LOCAL_USERNAME` | `local` | Nome do usuário atual quando a basic auth está desligada (desenvolvimento local). |
 
 Com a basic auth ligada, o usuário atual é o login. A UI consulta `GET /api/v1/me` e mostra as ações
-conforme as permissões (`delivery.delete`).
+conforme as permissões (`delivery.delete`, `settings.manage`).
+
+## Configurações globais
+
+A engrenagem **Configurações globais** da navbar abre `/settings`, em qualquer página. Todos veem os valores;
+só quem tem `settings.manage` (administradores) altera, descarta ou restaura os padrões.
+
+- **Nome da instância** (1 a 60 caracteres): aparece na marca da navbar e no fim do título das abas.
+  Enquanto nenhum nome for salvo, vale `AGENTIC_APP_NAME` (padrão `Agentic Dev Control Plane`); o nome
+  salvo prevalece sobre a variável. Para manter o nome curto antigo, use `AGENTIC_APP_NAME="Agentic Dev"`.
+- **Avanço automático padrão** (Backlog, To Do, Doing, Review e Staging): copiado para as colunas de cada
+  projeto criado depois. Projetos existentes não mudam.
+- **Restaurar padrões**: pede confirmação, volta o nome a seguir `AGENTIC_APP_NAME` e desliga todas as colunas.
+
+API: `GET /api/v1/settings`, `PUT /api/v1/settings` e `POST /api/v1/settings/reset` (as duas últimas
+respondem `403` sem `settings.manage`). Decisão registrada em
+[`specs/009-global-app-settings/adr-0006-global-app-settings.md`](specs/009-global-app-settings/adr-0006-global-app-settings.md).
 
 ## Deploy
 

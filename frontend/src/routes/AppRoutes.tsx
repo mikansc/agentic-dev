@@ -4,6 +4,7 @@ import { ProjectLayout } from '../components/layout/ProjectLayout';
 import { AgentsPage } from '../pages/AgentsPage';
 import { BoardPage } from '../pages/BoardPage';
 import { DeliveriesPage } from '../pages/DeliveriesPage';
+import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
 import { HomeRedirect } from '../pages/HomeRedirect';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
@@ -38,6 +39,8 @@ export function AppRoutes() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<ToBoard />} />
         </Route>
+        {/* Sibling of the project layout, so no project sidebar is shown. */}
+        <Route path="settings" element={<GlobalSettingsPage />} />
         <Route path="*" element={<Navigate replace to="/" />} />
       </Route>
     </Routes>

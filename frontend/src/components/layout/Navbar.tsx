@@ -1,6 +1,8 @@
-import { Bot, Plus } from 'lucide-react';
-import { Link } from 'react-router';
+import { Bot, Plus, Settings } from 'lucide-react';
+import { Link, useMatch } from 'react-router';
 import styled from 'styled-components';
+import { useAppSettings } from '../../hooks/useAppSettings';
+import { GLOBAL_SETTINGS_LABEL, GLOBAL_SETTINGS_PATH } from '../../routes/paths';
 import { Button } from '../../styles/ui';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
@@ -38,6 +40,20 @@ const Spacer = styled.div`
   flex: 1;
 `;
 
+const GlobalSettingsLink = styled(Link)`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px solid transparent;
+  color: ${({ theme }) => theme.colors.textMuted};
+  &:hover { color: ${({ theme }) => theme.colors.text}; border-color: ${({ theme }) => theme.colors.border}; }
+  &[aria-current='page'] { color: ${({ theme }) => theme.colors.primary}; border-color: ${({ theme }) => theme.colors.border}; }
+`;
+
 const Pill = styled.span<{ $on: boolean }>`
   display: inline-flex;
   align-items: center;
@@ -66,10 +82,13 @@ interface Props {
 }
 
 export function Navbar({ status, onCreateProject, onViewAll }: Props) {
+  // No placeholder text while loading: the icon alone avoids flashing a name that then changes.
+  const instanceName = useAppSettings().data?.instance_name;
+  const onGlobalSettings = useMatch(GLOBAL_SETTINGS_PATH) !== null;
   return (
     <Bar>
       <Brand to="/">
-        <Bot size={18} /> <span>Agentic Dev</span>
+        <Bot size={18} /> {instanceName && <span>{instanceName}</span>}
       </Brand>
       <ProjectSwitcher onViewAll={onViewAll} />
       <Button type="button" aria-label="Novo projeto" title="Novo projeto" onClick={onCreateProject}>
@@ -82,6 +101,14 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
           <Dot $on={status.connected} /> <span className="label">{status.connected ? 'Tempo real' : 'Reconectando…'}</span>
         </Pill>
       )}
+      <GlobalSettingsLink
+        to={GLOBAL_SETTINGS_PATH}
+        aria-label={GLOBAL_SETTINGS_LABEL}
+        title={GLOBAL_SETTINGS_LABEL}
+        aria-current={onGlobalSettings ? 'page' : undefined}
+      >
+        <Settings size={16} aria-hidden />
+      </GlobalSettingsLink>
     </Bar>
   );
 }

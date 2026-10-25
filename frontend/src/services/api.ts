@@ -5,6 +5,8 @@ import type {
   AgentInput,
   AgentRun,
   AgentRunLog,
+  AppSettings,
+  AppSettingsUpdate,
   Delivery,
   DeliveryPhase,
   DeliveryReport,
@@ -73,6 +75,9 @@ const data = <T>(p: Promise<{ data: T }>): Promise<T> => p.then((r) => r.data);
 
 export const api = {
   getMe: () => data<Me>(http.get('/me')),
+  getSettings: () => data<AppSettings>(http.get('/settings')),
+  updateSettings: (body: AppSettingsUpdate) => data<AppSettings>(http.put('/settings', body)),
+  resetSettings: () => data<AppSettings>(http.post('/settings/reset')),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>

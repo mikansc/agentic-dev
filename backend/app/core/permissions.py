@@ -14,6 +14,7 @@ from app.services.errors import PermissionDeniedError
 
 class Permission(StrEnum):
     DELIVERY_DELETE = "delivery.delete"
+    SETTINGS_MANAGE = "settings.manage"
 
 
 def is_admin(user: CurrentUser) -> bool:

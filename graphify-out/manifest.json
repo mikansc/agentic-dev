@@ -18,8 +18,8 @@
     "semantic_hash": ""
   },
   ".specify/feature.json": {
-    "mtime": 1792938932.1905477,
-    "seen": 1792939633.975851,
+    "mtime": 1792943424.4911768,
+    "seen": 1792943426.7346501,
     "ast_hash": "fb5b5f9714eda82c61adbf13b9813d4d",
     "semantic_hash": ""
   },
@@ -1260,8 +1260,8 @@
     "semantic_hash": ""
   },
   "frontend/src/components/layout/ProjectLayout.tsx": {
-    "mtime": 1792939541.6709256,
-    "seen": 1792939633.975948,
+    "mtime": 1792943424.4918904,
+    "seen": 1792943426.734741,
     "ast_hash": "e04d3e43d619b7e88e9f791990485aa7",
     "semantic_hash": ""
   },
@@ -1698,56 +1698,56 @@
     "semantic_hash": ""
   },
   "frontend/src/components/layout/ProjectLayout.test.tsx": {
-    "mtime": 1792939533.8913393,
-    "seen": 1792939633.975947,
+    "mtime": 1792943424.4915867,
+    "seen": 1792943426.73474,
     "ast_hash": "10e3c37eb56a1554a71fc576fde8086e",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/checklists/requirements.md": {
-    "mtime": 1792938958.2273562,
-    "seen": 1792939633.976078,
+    "mtime": 1792943424.4972022,
+    "seen": 1792943426.734869,
     "ast_hash": "03a96f645a9242dc61c2a76bb63fcc03",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/contracts/project-header.md": {
-    "mtime": 1792939060.938866,
-    "seen": 1792939633.976079,
+    "mtime": 1792943424.4976892,
+    "seen": 1792943426.734869,
     "ast_hash": "d70db05cdcc605e8bb83868a73f24500",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/data-model.md": {
-    "mtime": 1792939055.5922213,
-    "seen": 1792939633.97608,
+    "mtime": 1792943424.4994254,
+    "seen": 1792943426.73487,
     "ast_hash": "a63655d97ddd7758186bb3e25ff01267",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/plan.md": {
-    "mtime": 1792939039.4967406,
-    "seen": 1792939633.97608,
+    "mtime": 1792943424.4998705,
+    "seen": 1792943426.7348711,
     "ast_hash": "f9231e33d9059a135c02debeb76abdd4",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/quickstart.md": {
-    "mtime": 1792939065.5289354,
-    "seen": 1792939633.976081,
+    "mtime": 1792943424.5007234,
+    "seen": 1792943426.734872,
     "ast_hash": "66f8bd15c21d2a8376f491b520fd3c4d",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/research.md": {
-    "mtime": 1792939051.5886335,
-    "seen": 1792939633.9760818,
+    "mtime": 1792943424.5011818,
+    "seen": 1792943426.734872,
     "ast_hash": "fcece7b3efbbf74fda43457b9d7b21f5",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/spec.md": {
-    "mtime": 1792938952.802418,
-    "seen": 1792939633.9760818,
+    "mtime": 1792943424.5017402,
+    "seen": 1792943426.734873,
     "ast_hash": "2045b7cffd4227a90554fd8aa2fddae6",
     "semantic_hash": ""
   },
   "specs/008-header-project-description/tasks.md": {
-    "mtime": 1792939563.986586,
-    "seen": 1792939633.976083,
+    "mtime": 1792943424.5027504,
+    "seen": 1792943426.734874,
     "ast_hash": "70f338237c93e309752c729ba93471f7",
     "semantic_hash": ""
   }

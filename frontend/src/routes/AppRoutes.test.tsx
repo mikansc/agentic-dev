@@ -9,7 +9,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import { emptyPipeline, LocationProbe, makeProject } from '../test/utils';
+import { emptyPipeline, LocationProbe, makeAppSettings, makeProject } from '../test/utils';
 import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
 
@@ -48,6 +48,7 @@ describe('AppRoutes', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'alice', is_admin: false, permissions: [] });
+    vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
     vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
     vi.spyOn(api, 'getProject').mockImplementation(async (id) => {
       const found = projects.find((p) => p.id === id);
@@ -84,7 +85,7 @@ describe('AppRoutes', () => {
   it('records the opened project as recent', async () => {
     renderApp('/projects/p2/agents');
     await waitFor(() => expect(readRecent('alice')).toEqual(['p2']));
-    expect(document.title).toBe('Agentes · Beta · Agentic Dev');
+    await waitFor(() => expect(document.title).toBe('Agentes · Beta · Agentic Dev'));
   });
 
   it('shows a not-found page for a missing project and drops it from recents', async () => {
@@ -98,7 +99,24 @@ describe('AppRoutes', () => {
     renderApp('/projects/p2/settings');
     expect(await screen.findByRole('heading', { name: 'Configurações do projeto' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p2/settings');
-    expect(document.title).toBe('Configurações · Beta · Agentic Dev');
+    await waitFor(() => expect(document.title).toBe('Configurações · Beta · Agentic Dev'));
+    expect(screen.queryByRole('heading', { name: 'Configurações globais' })).not.toBeInTheDocument();
+  });
+
+  it('opens the global settings page by URL, without the project sidebar', async () => {
+    renderApp('/settings');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
+    expect(location()).toBe('/settings');
+    expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('Configurações globais · Agentic Dev'));
+  });
+
+  it('opens the global settings from the navbar inside a project', async () => {
+    renderApp('/projects/p1/board');
+    await userEvent.click(await screen.findByRole('link', { name: 'Configurações globais' }));
+    expect(location()).toBe('/settings');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
   });
 
   it('opens a deep link to a pipelines tab', async () => {

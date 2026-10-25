@@ -280,7 +280,7 @@ def test_archived_deliveries_cannot_be_unarchived(client: TestClient, admin: boo
 
 def test_admins_no_longer_get_the_unarchive_permission(client: TestClient) -> None:
     _as_admin()
-    assert client.get("/api/v1/me").json()["permissions"] == ["delivery.delete"]
+    assert client.get("/api/v1/me").json()["permissions"] == ["delivery.delete", "settings.manage"]
 
 
 def _snapshot(delivery_id: str) -> dict[str, Any] | None:

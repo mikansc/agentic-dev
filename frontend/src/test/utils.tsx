@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ProjectContext } from '../components/layout/ProjectLayout';
 import { theme } from '../styles/theme';
-import type { Agent, AgentRun, DeliverySummary, PhaseConfig, Pipeline, PipelineStep, Project, TaskCard } from '../types/api';
+import type { Agent, AgentRun, AppSettings, DeliverySummary, PhaseConfig, Pipeline, PipelineStep, Project, TaskCard } from '../types/api';
 
 interface RenderOptions {
   client?: QueryClient;
@@ -196,6 +196,14 @@ export function makeDelivery(overrides: Partial<DeliverySummary> = {}): Delivery
     archive_reason: null,
     created_at: '2026-10-20T10:00:00Z',
     updated_at: '2026-10-20T10:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettings {
+  return {
+    instance_name: 'Agentic Dev Control Plane',
+    new_project_auto_advance: { backlog: false, todo: false, doing: false, review: false, staging: false },
     ...overrides,
   };
 }

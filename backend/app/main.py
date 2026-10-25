@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import websocket
-from app.api.v1 import agents, cards, deliveries, me, phases, projects
+from app.api.v1 import agents, cards, deliveries, me, phases, projects, settings as app_settings
 from app.core.basic_auth import BasicAuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
@@ -61,7 +61,15 @@ def create_app() -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for router in (projects.router, phases.router, agents.router, deliveries.router, cards.router, me.router):
+    for router in (
+        projects.router,
+        phases.router,
+        agents.router,
+        deliveries.router,
+        cards.router,
+        me.router,
+        app_settings.router,
+    ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)
     if settings.static_dir:

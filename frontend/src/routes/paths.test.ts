@@ -26,6 +26,7 @@ describe('parseProjectPath', () => {
   it('returns null outside a project', () => {
     expect(parseProjectPath('/')).toBeNull();
     expect(parseProjectPath('/projects')).toBeNull();
+    expect(parseProjectPath('/settings')).toBeNull();
   });
 });
 
