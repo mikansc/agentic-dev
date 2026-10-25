@@ -1,0 +1,82 @@
+import { QueryClient } from '@tanstack/react-query';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { queryKeys } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import { makeProject, renderWithProviders } from '../../test/utils';
+import { AllProjectsModal } from './AllProjectsModal';
+
+const projects = [
+  makeProject({ id: 'p1', name: 'Demo' }),
+  makeProject({ id: 'p2', name: 'Ágil Board', runner_online: true, repo_url: 'https://github.com/acme/agil' }),
+  ...Array.from({ length: 10 }, (_, i) => makeProject({ id: `x${i}`, name: `Serviço ${i}` })),
+];
+
+function renderModal(client?: QueryClient) {
+  const onClose = vi.fn();
+  const onCreateProject = vi.fn();
+  renderWithProviders(<AllProjectsModal onClose={onClose} onCreateProject={onCreateProject} />, {
+    client,
+    route: '/projects/p1/agents',
+    path: '/projects/:projectId/*',
+  });
+  return { onClose, onCreateProject };
+}
+
+const rows = () => within(screen.getAllByRole('rowgroup')[1]!).getAllByRole('row');
+
+describe('AllProjectsModal', () => {
+  beforeEach(() => vi.spyOn(api, 'listProjects').mockResolvedValue(projects));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('lists every project in a table with the current one marked', async () => {
+    renderModal();
+    expect(screen.getByRole('dialog', { name: 'Todos os projetos' })).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Buscar projeto por nome' })).toHaveFocus();
+    await screen.findByText('Ágil Board');
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nome', 'Repositório', 'Runner']);
+    expect(rows()).toHaveLength(12);
+    expect(within(rows()[0]!).getByText('Atual')).toBeInTheDocument();
+    expect(within(rows()[1]!).getByText('online')).toBeInTheDocument();
+  });
+
+  it('filters by name ignoring case and accents', async () => {
+    renderModal();
+    await screen.findByText('Ágil Board');
+    const search = screen.getByRole('searchbox');
+    await userEvent.type(search, 'agil');
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByText('Ágil Board')).toBeInTheDocument();
+    await userEvent.clear(search);
+    await userEvent.type(search, 'AGIL');
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('says when nothing matches', async () => {
+    renderModal();
+    await screen.findByText('Ágil Board');
+    await userEvent.type(screen.getByRole('searchbox'), 'zzz');
+    expect(screen.getByText('Nenhum projeto corresponde à busca.')).toBeInTheDocument();
+  });
+
+  it('opens a project keeping the current section', async () => {
+    const { onClose } = renderModal();
+    await userEvent.click(await screen.findByRole('button', { name: 'Ágil Board' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p2/agents');
+  });
+
+  it('starts project creation', async () => {
+    const { onCreateProject } = renderModal();
+    await userEvent.click(screen.getByRole('button', { name: /novo projeto/i }));
+    expect(onCreateProject).toHaveBeenCalled();
+  });
+
+  it('refreshes the project list when opened, even if the cached list is fresh', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(queryKeys.projects, projects.slice(0, 1));
+    renderModal(client);
+    await waitFor(() => expect(api.listProjects).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Ágil Board')).toBeInTheDocument();
+  });
+});

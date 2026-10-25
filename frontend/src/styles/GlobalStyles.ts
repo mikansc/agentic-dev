@@ -14,5 +14,6 @@ export const GlobalStyles = createGlobalStyle`
   }
   button, input, textarea, select { font: inherit; color: inherit; }
   a { color: ${({ theme }) => theme.colors.primary}; }
+  :focus-visible { outline: 2px solid ${({ theme }) => theme.colors.primary}; outline-offset: 2px; }
   ::selection { background: ${({ theme }) => theme.colors.primaryMuted}; }
 `;

@@ -1,0 +1,101 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { api } from '../../services/api';
+import { touchRecent } from '../../services/preferences';
+import { makeProject, renderWithProviders } from '../../test/utils';
+import { ProjectSwitcher } from './ProjectSwitcher';
+
+const projects = Array.from({ length: 7 }, (_, i) =>
+  makeProject({ id: `p${i + 1}`, name: i === 0 ? 'Projeto com um nome muito longo que não cabe no seletor' : `Projeto ${i + 1}` }),
+);
+
+function renderSwitcher(onViewAll = vi.fn()) {
+  renderWithProviders(<ProjectSwitcher onViewAll={onViewAll} />, {
+    route: '/projects/p1/deliveries/archive',
+    path: '/projects/:projectId/*',
+  });
+  return onViewAll;
+}
+
+const location = () => screen.getByTestId('location').textContent;
+
+describe('ProjectSwitcher', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
+    vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const recentOrder = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+  const touchAll = (ids: string[]) => ids.forEach((id) => touchRecent('anonymous', id));
+
+  it('shows the current project and the five most recent ones, newest first, then "Visualizar todos"', async () => {
+    touchAll(recentOrder);
+    renderSwitcher();
+    const trigger = await screen.findByRole('button', { name: /Projeto atual: Projeto com um nome muito longo/ });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).toHaveAttribute('title', projects[0]!.name);
+
+    await userEvent.click(trigger);
+    const items = within(screen.getByRole('menu', { name: 'Projetos recentes' })).getAllByRole('menuitem');
+    expect(items.map((i) => i.textContent?.trim())).toEqual(['Projeto 6', 'Projeto 5', 'Projeto 4', 'Projeto 3', 'Projeto 2', 'Visualizar todos']);
+  });
+
+  it('switches project keeping the section and tab', async () => {
+    touchAll(recentOrder);
+    renderSwitcher();
+    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Projeto 4' }));
+    expect(location()).toBe('/projects/p4/deliveries/archive');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('closes on Escape, returning focus, without navigating', async () => {
+    touchAll(recentOrder);
+    renderSwitcher();
+    const trigger = await screen.findByRole('button', { name: /Projeto atual/ });
+    await userEvent.click(trigger);
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(location()).toBe('/projects/p1/deliveries/archive');
+  });
+
+  it('closes on a click outside', async () => {
+    renderSwitcher();
+    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await userEvent.click(document.body);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('moves focus with the arrow keys', async () => {
+    touchAll(['p3', 'p2']);
+    renderSwitcher();
+    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    expect(screen.getByRole('menuitem', { name: 'Projeto 2' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Projeto 3' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Visualizar todos' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Projeto 2' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitem', { name: 'Visualizar todos' })).toHaveFocus();
+  });
+
+  it('lists only the projects accessed so far', async () => {
+    touchAll(['p3', 'p2']);
+    renderSwitcher();
+    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    expect(screen.getAllByRole('menuitem')).toHaveLength(3);
+  });
+
+  it('opens the full list from "Visualizar todos"', async () => {
+    const onViewAll = renderSwitcher();
+    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+    await waitFor(() => expect(onViewAll).toHaveBeenCalled());
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+});

@@ -2,9 +2,13 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeDelivery, renderWithProviders } from '../../test/utils';
+import { DeliveriesPage } from '../../pages/DeliveriesPage';
+import { makeDelivery, renderWithProviders, withProject } from '../../test/utils';
 import type { Delivery, DeliveryReport } from '../../types/api';
-import { DeliveriesView } from './DeliveriesView';
+
+function renderPage(route = '/projects/p1/deliveries') {
+  return renderWithProviders(withProject(<DeliveriesPage />), { route, path: '/projects/:projectId/deliveries/:tab?' });
+}
 
 const active = makeDelivery({ id: 'a1', title: 'Ativa' });
 const archived = makeDelivery({
@@ -21,7 +25,7 @@ describe('DeliveriesView', () => {
     vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([archived]);
     vi.spyOn(api, 'getDelivery').mockResolvedValue({ ...active, stages: [], cards: [] } as Delivery);
 
-    renderWithProviders(<DeliveriesView projectId="p1" onOpenCard={() => {}} />);
+    renderPage();
 
     const activeList = await screen.findByRole('list', { name: 'Entregas ativas' });
     expect(await within(activeList).findByText('Ativa')).toBeInTheDocument();
@@ -47,7 +51,7 @@ describe('DeliveriesView', () => {
     } satisfies DeliveryReport);
     const getBoard = vi.spyOn(api, 'getBoard');
 
-    renderWithProviders(<DeliveriesView projectId="p1" onOpenCard={() => {}} />);
+    renderPage();
     await userEvent.click(screen.getByRole('tab', { name: 'Arquivo' }));
 
     expect(await screen.findByRole('heading', { name: 'Antiga' })).toBeInTheDocument();
@@ -55,5 +59,36 @@ describe('DeliveriesView', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /arquivar/i })).not.toBeInTheDocument();
     expect(getBoard).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selected tab in the address', async () => {
+    vi.spyOn(api, 'listDeliveries').mockResolvedValue([active]);
+    vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([archived]);
+    vi.spyOn(api, 'getDelivery').mockResolvedValue({ ...active, stages: [], cards: [] } as Delivery);
+    vi.spyOn(api, 'getDeliveryReport').mockReturnValue(new Promise(() => {}));
+
+    renderPage();
+    expect(screen.getByRole('tab', { name: 'Ativas' })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(screen.getByRole('tab', { name: 'Arquivo' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/deliveries/archive');
+    expect(screen.getByRole('tab', { name: 'Arquivo' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens the archive tab from its address', async () => {
+    vi.spyOn(api, 'listDeliveries').mockResolvedValue([active]);
+    vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([archived]);
+    vi.spyOn(api, 'getDeliveryReport').mockReturnValue(new Promise(() => {}));
+
+    renderPage('/projects/p1/deliveries/archive');
+    expect(await screen.findByRole('list', { name: 'Entregas arquivadas' })).toBeInTheDocument();
+  });
+
+  it('falls back to the active tab for an unknown tab', async () => {
+    vi.spyOn(api, 'listDeliveries').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([]);
+
+    renderPage('/projects/p1/deliveries/xyz');
+    expect(await screen.findByRole('list', { name: 'Entregas ativas' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/projects\/p1\/deliveries$/);
   });
 });

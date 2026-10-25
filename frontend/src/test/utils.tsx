@@ -1,19 +1,75 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
+import { ProjectContext } from '../components/layout/ProjectLayout';
 import { theme } from '../styles/theme';
-import type { Agent, AgentRun, DeliverySummary, Pipeline, TaskCard } from '../types/api';
+import type { Agent, AgentRun, DeliverySummary, Pipeline, Project, TaskCard } from '../types/api';
 
-export function renderWithProviders(ui: ReactElement, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+interface RenderOptions {
+  client?: QueryClient;
+  /** Wraps the tree in a MemoryRouter starting at this URL. */
+  route?: string;
+  /** Renders `ui` as the element of a route with this pattern (needs `route`). */
+  path?: string;
+}
+
+/** Renders the current location as text, so tests can assert where navigation ended up. */
+export function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}</output>;
+}
+
+export function renderWithProviders(ui: ReactElement, options: QueryClient | RenderOptions = {}) {
+  const opts = options instanceof QueryClient ? { client: options } : options;
+  const client = opts.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let tree = ui;
+  if (opts.path) {
+    tree = (
+      <Routes>
+        <Route path={opts.path} element={ui} />
+        <Route path="*" element={null} />
+      </Routes>
+    );
+  }
+  if (opts.route) {
+    tree = (
+      <MemoryRouter initialEntries={[opts.route]}>
+        {tree}
+        <LocationProbe />
+      </MemoryRouter>
+    );
+  }
   return {
     client,
     ...render(
       <QueryClientProvider client={client}>
-        <ThemeProvider theme={theme}>{ui}</ThemeProvider>
+        <ThemeProvider theme={theme}>{tree}</ThemeProvider>
       </QueryClientProvider>,
     ),
   };
+}
+
+export function makeProject(overrides: Partial<Project> = {}): Project {
+  return {
+    id: 'p1',
+    name: 'Demo',
+    description: null,
+    repo_url: 'https://github.com/acme/demo',
+    default_branch: 'main',
+    created_at: '2026-10-25T00:00:00Z',
+    updated_at: '2026-10-25T00:00:00Z',
+    runner_token_prefix: 'proj_tok_ab',
+    runner_online: false,
+    runners: [],
+    ...overrides,
+  };
+}
+
+/** Provides the project layout context that pages read. */
+export function withProject(ui: ReactElement, project: Project = makeProject(), openCard: (card: TaskCard) => void = () => {}) {
+  return <ProjectContext.Provider value={{ project, connected: true, openCard }}>{ui}</ProjectContext.Provider>;
 }
 
 export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {

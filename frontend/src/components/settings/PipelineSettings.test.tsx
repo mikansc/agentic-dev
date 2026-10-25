@@ -2,9 +2,9 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { emptyPipeline, makeAgent, renderWithProviders } from '../../test/utils';
+import { PipelinesPage } from '../../pages/PipelinesPage';
+import { emptyPipeline, makeAgent, renderWithProviders, withProject } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
-import { PipelineSettings } from './PipelineSettings';
 
 const dev = makeAgent({ id: 'dev', name: 'Backend Dev', can_write: true, skills: ['git'] });
 const reviewer = makeAgent({ id: 'rev', name: 'Reviewer' });
@@ -15,6 +15,12 @@ function mockApi(pipeline: Pipeline = emptyPipeline(), agents = [dev, reviewer])
   return vi.spyOn(api, 'updatePipeline').mockImplementation(async () => pipeline);
 }
 
+function renderPage(route = '/projects/p1/pipelines') {
+  return renderWithProviders(withProject(<PipelinesPage />), { route, path: '/projects/:projectId/pipelines/:tab?' });
+}
+
+const showColumns = () => userEvent.click(screen.getByRole('tab', { name: 'Colunas do Kanban' }));
+
 describe('PipelineSettings', () => {
   it('toggles auto-advance per column', async () => {
     mockApi();
@@ -22,7 +28,7 @@ describe('PipelineSettings', () => {
     updated.columns.doing = { steps: [], auto_advance: true };
     const toggle = vi.spyOn(api, 'setAutoAdvance').mockResolvedValue(updated);
 
-    renderWithProviders(<PipelineSettings projectId="p1" onOpenAgents={() => {}} />);
+    renderPage('/projects/p1/pipelines/columns');
     await userEvent.click(await screen.findByLabelText('Auto-advance Doing'));
     expect(toggle).toHaveBeenCalledWith('p1', 'doing', true);
     expect(await screen.findByLabelText('Auto-advance Doing')).toBeChecked();
@@ -30,7 +36,9 @@ describe('PipelineSettings', () => {
 
   it('builds steps by selecting catalog agents, without a prompt field', async () => {
     const save = mockApi();
-    renderWithProviders(<PipelineSettings projectId="p1" onOpenAgents={() => {}} />);
+    renderPage();
+    await screen.findByTestId('pipeline-Discovery');
+    await showColumns();
 
     const doing = await screen.findByTestId('pipeline-Doing');
     await userEvent.click(within(doing).getByRole('button', { name: /passo/i }));
@@ -55,7 +63,7 @@ describe('PipelineSettings', () => {
 
   it('offers chaining from the second step on and sends it', async () => {
     const save = mockApi();
-    renderWithProviders(<PipelineSettings projectId="p1" onOpenAgents={() => {}} />);
+    renderPage();
 
     const discovery = await screen.findByTestId('pipeline-Discovery');
     const add = within(discovery).getByRole('button', { name: /passo/i });
@@ -78,7 +86,7 @@ describe('PipelineSettings', () => {
       { agent_id: 'rev', chain_previous: true },
     ];
     const save = mockApi(pipeline);
-    renderWithProviders(<PipelineSettings projectId="p1" onOpenAgents={() => {}} />);
+    renderPage();
 
     const discovery = await screen.findByTestId('pipeline-Discovery');
     await userEvent.click(within(discovery).getByRole('button', { name: 'Remover Backend Dev' }));
@@ -86,13 +94,57 @@ describe('PipelineSettings', () => {
     expect(save.mock.calls[0]![1].phases?.discovery).toEqual([{ agent_id: 'rev', chain_previous: false }]);
   });
 
-  it('shows an empty state pointing to the Agents tab when there are no agents', async () => {
+  it('shows an empty state pointing to the Agents page when there are no agents', async () => {
     mockApi(emptyPipeline(), []);
-    const openAgents = vi.fn();
-    renderWithProviders(<PipelineSettings projectId="p1" onOpenAgents={openAgents} />);
+    renderPage();
 
     await userEvent.click(await screen.findByRole('button', { name: /cadastrar agente/i }));
-    expect(openAgents).toHaveBeenCalled();
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
+  });
+
+  it('shows one tab at a time, phases first', async () => {
+    mockApi();
+    renderPage();
+    expect(await screen.findByTestId('pipeline-Discovery')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Fases da entrega' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByTestId('pipeline-Doing')).not.toBeInTheDocument();
+
+    await showColumns();
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/columns');
+    expect(screen.getByRole('tab', { name: 'Colunas do Kanban' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('pipeline-Doing')).toBeInTheDocument();
+    expect(screen.queryByTestId('pipeline-Discovery')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /salvar pipeline/i })).toBeInTheDocument();
+  });
+
+  it('opens the columns tab from its address', async () => {
+    mockApi();
+    renderPage('/projects/p1/pipelines/columns');
+    expect(await screen.findByTestId('pipeline-Doing')).toBeInTheDocument();
+  });
+
+  it('falls back to the phases tab for an unknown tab', async () => {
+    mockApi();
+    renderPage('/projects/p1/pipelines/xyz');
+    expect(await screen.findByTestId('pipeline-Discovery')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines');
+  });
+
+  it('keeps unsaved edits across tabs and saves both at once', async () => {
+    const save = mockApi();
+    renderPage();
+
+    const discovery = await screen.findByTestId('pipeline-Discovery');
+    await userEvent.click(within(discovery).getByRole('button', { name: /passo/i }));
+    await showColumns();
+    const doing = await screen.findByTestId('pipeline-Doing');
+    await userEvent.click(within(doing).getByRole('button', { name: /passo/i }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Fases da entrega' }));
+    expect(within(await screen.findByTestId('pipeline-Discovery')).getByLabelText('Agente do passo 1')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+    const body = save.mock.calls[0]![1];
+    expect(body.phases?.discovery).toEqual([{ agent_id: 'dev', chain_previous: false }]);
+    expect(body.columns?.doing?.steps).toEqual([{ agent_id: 'dev', chain_previous: false }]);
   });
 });
