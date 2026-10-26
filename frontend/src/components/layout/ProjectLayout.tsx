@@ -25,6 +25,15 @@ const ProjectDescription = styled.p`
   overflow-wrap: anywhere;
 `;
 
+const AccessWarning = styled.p`
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px solid ${({ theme }) => theme.colors.warning};
+  color: ${({ theme }) => theme.colors.warning};
+  font-size: 13px;
+`;
+
 export const ProjectContext = createContext<ProjectContextValue | null>(null);
 
 export function useProjectContext(): ProjectContextValue {
@@ -39,6 +48,14 @@ export function ProjectLayout() {
   const { pathname } = useLocation();
   const project = useQuery({ queryKey: queryKeys.project(projectId), queryFn: () => api.getProject(projectId) });
   const { connected } = useWebSocket(projectId);
+  // Informational only (FR-029): "unknown" (GitHub down, no authorization) shows nothing.
+  const repoAccess = useQuery({
+    queryKey: ['repositoryAccess', projectId],
+    queryFn: () => api.getRepositoryAccess(projectId),
+    enabled: Boolean(project.data),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
   const { ready, touch, remove } = useRecentProjects(undefined);
   const { setProjectStatus } = useShell();
   const [openCard, setOpenCard] = useState<TaskCard | null>(null);
@@ -70,6 +87,9 @@ export function ProjectLayout() {
           <ProjectDescription data-testid="project-description">{loaded.description}</ProjectDescription>
         )}
       </header>
+      {repoAccess.data === 'denied' && (
+        <AccessWarning role="status">Você não tem acesso a este repositório no GitHub.</AccessWarning>
+      )}
       <Outlet />
       {openCard && <LogViewer key={openCard.id} card={openCard} onClose={() => setOpenCard(null)} />}
     </ProjectContext.Provider>

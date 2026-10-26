@@ -173,7 +173,7 @@ def test_archive_header_and_history(client: TestClient) -> None:
     report = _report(client, project_id, delivery["id"])
 
     assert report["archive"]["reason"] == "Done"
-    assert report["archive"]["actor"] == "local"
+    assert report["archive"]["actor"] == "admin"
     assert report["archive"]["phase"] == "discovery"
     assert [(e["action"], e["reason"]) for e in report["archive_history"]] == [
         ("archive", "By mistake"),

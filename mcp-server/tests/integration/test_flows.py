@@ -61,7 +61,7 @@ async def test_us1_reads_projects_and_deliveries_like_the_ui(env: Env) -> None:
     assert "columns" in pipeline
     assert (await env.read.call("get_global_settings"))["instance_name"]
     me = await env.read.call("get_current_user")
-    assert (me["username"], me["auth_method"], me["token_scope"]) == ("local", "token", "read")
+    assert (me["username"], me["auth_method"], me["token_scope"]) == ("admin", "token", "read")
 
 
 async def test_us1_card_runs_are_chronological(env: Env) -> None:
@@ -376,7 +376,7 @@ async def test_us4_delete_agent_in_use_lists_usages(env: Env) -> None:
 async def test_us4_admin_only_setting_is_refused_for_non_admin(env: Env) -> None:
     body = {"instance_name": "Acme", "new_project_auto_advance": {}}
     with pytest.raises(ToolError) as caught:
-        await env.write_api.put("/settings", json=body)
+        await env.member_api.put("/settings", json=body)
     assert (caught.value.categoria, caught.value.code) == ("sem_permissao", "forbidden")
 
 

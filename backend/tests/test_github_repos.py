@@ -1,0 +1,322 @@
+"""Repository picker, access checks on projects and the stored GitHub authorization
+(contracts/github-repos-api.md, research R6 and R7). GitHub is mocked with respx."""
+
+import asyncio
+import uuid
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+import respx
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import crypto
+from app.core.database import db
+from app.models import GitHubAuthorization, Project
+from app.models.mixins import utcnow
+from app.services import github_auth, repo_access
+from app.services.github_client import GitHubTokens
+from tests.conftest import bearer, get_user, issue, run_db
+
+pytestmark = pytest.mark.real_github
+
+API = "https://api.github.com"
+TOKEN_URL = "https://github.com/login/oauth/access_token"
+DEMO = {
+    "full_name": "acme/demo",
+    "html_url": "https://github.com/acme/demo",
+    "default_branch": "trunk",
+    "private": True,
+    "owner": {"login": "acme"},
+}
+
+
+def repo_json(full_name: str, private: bool = False) -> dict[str, Any]:
+    owner = full_name.split("/")[0]
+    return {
+        "full_name": full_name,
+        "html_url": f"https://github.com/{full_name}",
+        "default_branch": "main",
+        "private": private,
+        "owner": {"login": owner},
+    }
+
+
+def authorize(user_id: uuid.UUID | None = None, *, expires_in: timedelta = timedelta(hours=8)) -> uuid.UUID:
+    """Stores a GitHub authorization for the user (the fixture's admin by default)."""
+    uid = user_id or get_user().id
+    now = utcnow()
+
+    async def work(session: AsyncSession) -> None:
+        await github_auth.save(
+            session,
+            uid,
+            GitHubTokens("ghu_old", now + expires_in, "ghr_old", now + timedelta(days=180)),
+        )
+
+    run_db(work)
+    return uid
+
+
+def stored(user_id: uuid.UUID) -> tuple[str, str] | None:
+    async def work(session: AsyncSession) -> tuple[str, str] | None:
+        row = await session.get(GitHubAuthorization, user_id)
+        return None if row is None else (crypto.decrypt(row.access_token_enc), crypto.decrypt(row.refresh_token_enc))
+
+    return run_db(work)
+
+
+@pytest.fixture
+def github() -> Iterator[respx.MockRouter]:
+    with respx.mock(assert_all_called=False) as router:
+        yield router
+
+
+def installations(router: respx.MockRouter, repos_by_installation: dict[int, list[dict[str, Any]]]) -> None:
+    router.get(f"{API}/user/installations").mock(
+        return_value=httpx.Response(200, json={"installations": [{"id": i} for i in repos_by_installation]})
+    )
+    for installation, repos in repos_by_installation.items():
+
+        def page(request: httpx.Request, repos: list[dict[str, Any]] = repos) -> httpx.Response:
+            number = int(request.url.params.get("page", "1"))
+            size = int(request.url.params.get("per_page", "100"))
+            chunk = repos[(number - 1) * size : number * size]
+            return httpx.Response(200, json={"total_count": len(repos), "repositories": chunk})
+
+        router.get(f"{API}/user/installations/{installation}/repositories").mock(side_effect=page)
+
+
+# ---------- picker ----------
+
+
+def test_lists_repositories_of_every_installation(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    installations(github, {1: [repo_json("zeta/app"), repo_json("acme/demo", True)], 2: [repo_json("Beta/lib")]})
+    body = client.get("/api/v1/github/repositories").json()
+    assert [r["full_name"] for r in body["repositories"]] == ["acme/demo", "Beta/lib", "zeta/app"]
+    assert body["repositories"][0] == {
+        "full_name": "acme/demo",
+        "html_url": "https://github.com/acme/demo",
+        "default_branch": "main",
+        "private": True,
+        "owner": "acme",
+    }
+    assert body["install_url"] == "https://github.com/apps/agentic-dev-test/installations/new"
+    assert body["truncated"] is False
+
+
+def test_follows_pages_and_caps_the_list(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    installations(github, {1: [repo_json(f"acme/r{i:04d}") for i in range(1005)]})
+    body = client.get("/api/v1/github/repositories").json()
+    assert len(body["repositories"]) == 1000
+    assert body["truncated"] is True
+
+
+def test_without_authorization_asks_to_reauthorize(client: TestClient) -> None:
+    response = client.get("/api/v1/github/repositories")
+    assert (response.status_code, response.json()["code"]) == (409, "github_authorization_required")
+
+
+def test_expiring_token_is_refreshed_first(client: TestClient, github: respx.MockRouter) -> None:
+    uid = authorize(expires_in=timedelta(minutes=2))
+    refresh = github.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"access_token": "ghu_new", "expires_in": 28800, "refresh_token": "ghr_new", "refresh_token_expires_in": 15897600},
+        )
+    )
+    installations(github, {1: [repo_json("acme/demo")]})
+    assert client.get("/api/v1/github/repositories").status_code == 200
+    form = parse_qs(refresh.calls.last.request.content.decode())
+    assert (form["grant_type"], form["refresh_token"]) == (["refresh_token"], ["ghr_old"])
+    assert github.routes[1].calls.last.request.headers["authorization"] == "Bearer ghu_new"
+    assert stored(uid) == ("ghu_new", "ghr_new")
+
+
+def test_failed_refresh_keeps_the_session(client: TestClient, github: respx.MockRouter) -> None:
+    uid = authorize(expires_in=timedelta(minutes=2))
+    github.post(TOKEN_URL).mock(return_value=httpx.Response(200, json={"error": "bad_refresh_token"}))
+    response = client.get("/api/v1/github/repositories")
+    assert (response.status_code, response.json()["code"]) == (409, "github_authorization_required")
+    assert stored(uid) is None
+    assert client.get("/api/v1/me").status_code == 200
+
+
+def test_revoked_app_asks_to_reauthorize(client: TestClient, github: respx.MockRouter) -> None:
+    uid = authorize()
+    github.get(f"{API}/user/installations").mock(return_value=httpx.Response(401, json={"message": "Bad credentials"}))
+    response = client.get("/api/v1/github/repositories")
+    assert (response.status_code, response.json()["code"]) == (409, "github_authorization_required")
+    assert stored(uid) is None
+    assert client.get("/api/v1/me").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [httpx.Response(502), httpx.Response(429), httpx.ConnectTimeout("slow")],
+    ids=["5xx", "rate-limit", "timeout"],
+)
+def test_github_down_is_503(client: TestClient, github: respx.MockRouter, failure: Any) -> None:
+    authorize()
+    route = github.get(f"{API}/user/installations")
+    route.mock(side_effect=failure) if isinstance(failure, Exception) else route.mock(return_value=failure)
+    response = client.get("/api/v1/github/repositories")
+    assert (response.status_code, response.json()["code"]) == (503, "github_unavailable")
+
+
+def test_concurrent_refreshes_call_github_once(client: TestClient, github: respx.MockRouter) -> None:
+    uid = authorize(expires_in=timedelta(minutes=2))
+    refresh = github.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"access_token": "ghu_new", "expires_in": 28800, "refresh_token": "ghr_new", "refresh_token_expires_in": 15897600},
+        )
+    )
+
+    async def both() -> list[str]:
+        async def one() -> str:
+            async with db.session() as session:
+                return await github_auth.get_access_token(session, uid)
+
+        return list(await asyncio.gather(one(), one()))
+
+    assert asyncio.run(both()) == ["ghu_new", "ghu_new"]
+    assert refresh.call_count == 1
+
+
+# ---------- creating and changing projects ----------
+
+
+NEW = {"name": "Demo", "repo_url": "git@github.com:acme/demo.git"}
+
+
+def test_create_with_access_stores_the_canonical_url(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    response = client.post("/api/v1/projects", json=NEW)
+    assert response.status_code == 201
+    assert response.json()["repo_url"] == "https://github.com/acme/demo"
+
+
+@pytest.mark.parametrize("status", [404, 403])
+def test_create_without_access_is_refused(client: TestClient, github: respx.MockRouter, status: int) -> None:
+    authorize()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(status))
+    response = client.post("/api/v1/projects", json=NEW)
+    assert (response.status_code, response.json()["code"]) == (403, "repo_access_denied")
+    assert client.get("/api/v1/projects").json() == []
+
+
+def test_create_without_authorization_is_409(client: TestClient) -> None:
+    response = client.post("/api/v1/projects", json=NEW)
+    assert (response.status_code, response.json()["code"]) == (409, "github_authorization_required")
+
+
+def test_create_with_github_down_is_503(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(500))
+    response = client.post("/api/v1/projects", json=NEW)
+    assert (response.status_code, response.json()["code"]) == (503, "github_unavailable")
+
+
+def test_tokens_use_the_owners_authorization(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    route = github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    _, token = issue()
+    assert client.post("/api/v1/projects", json=NEW, headers=bearer(token)).status_code == 201
+    assert route.calls.last.request.headers["authorization"] == "Bearer ghu_old"
+
+
+def _project(repo_url: str = "https://github.com/acme/demo") -> str:
+    async def work(session: AsyncSession) -> str:
+        project = Project(name="Old", repo_url=repo_url, default_branch="main")
+        session.add(project)
+        await session.flush()
+        return str(project.id)
+
+    return run_db(work)
+
+
+def test_changing_the_repository_is_checked(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    pid = _project()
+    github.get(f"{API}/repos/acme/other").mock(return_value=httpx.Response(404))
+    response = client.patch(f"/api/v1/projects/{pid}", json={"repo_url": "https://github.com/acme/other"})
+    assert (response.status_code, response.json()["code"]) == (403, "repo_access_denied")
+
+
+def test_other_changes_do_not_call_github(client: TestClient, github: respx.MockRouter) -> None:
+    pid = _project()
+    response = client.patch(f"/api/v1/projects/{pid}", json={"name": "Renamed", "repo_url": "https://github.com/acme/demo"})
+    assert response.status_code == 200
+    assert not github.calls
+
+
+# ---------- warning when opening a project (US5) ----------
+
+
+def access(client: TestClient, pid: str) -> str:
+    response = client.get(f"/api/v1/projects/{pid}/repository-access")
+    assert response.status_code == 200
+    return str(response.json()["access"])
+
+
+def test_access_granted_or_denied(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    granted, denied = _project(), _project("https://github.com/acme/secret")
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    github.get(f"{API}/repos/acme/secret").mock(return_value=httpx.Response(404))
+    assert access(client, granted) == "granted"
+    assert access(client, denied) == "denied"
+
+
+@pytest.mark.parametrize("failure", [httpx.Response(503), httpx.Response(401)], ids=["github-down", "app-revoked"])
+def test_access_is_unknown_when_github_cannot_answer(
+    client: TestClient, github: respx.MockRouter, failure: httpx.Response
+) -> None:
+    authorize()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=failure)
+    assert access(client, _project()) == "unknown"
+
+
+def test_access_without_authorization_is_unknown(client: TestClient) -> None:
+    assert access(client, _project()) == "unknown"
+
+
+def test_access_is_cached_for_five_minutes(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    authorize()
+    pid = _project()
+    route = github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    assert access(client, pid) == "granted"
+    assert access(client, pid) == "granted"
+    assert route.call_count == 1
+    later = repo_access.time.monotonic() + repo_access.CACHE_SECONDS + 1
+    monkeypatch.setattr(repo_access.time, "monotonic", lambda: later)
+    assert access(client, pid) == "granted"
+    assert route.call_count == 2
+
+
+def test_access_of_an_unknown_project_is_404(client: TestClient) -> None:
+    assert client.get(f"/api/v1/projects/{uuid.uuid4()}/repository-access").status_code == 404
+
+
+def test_projects_from_before_the_feature_get_the_same_check(client: TestClient, github: respx.MockRouter) -> None:
+    # Inserted directly, as migrated rows are: no revalidation, only the warning.
+    authorize()
+    pid = _project("https://github.com/acme/secret")
+    github.get(f"{API}/repos/acme/secret").mock(return_value=httpx.Response(404))
+    assert access(client, pid) == "denied"
+
+    async def still_there(session: AsyncSession) -> int:
+        return len(list(await session.scalars(select(Project))))
+
+    assert run_db(still_there) == 1

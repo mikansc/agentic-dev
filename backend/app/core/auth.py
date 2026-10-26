@@ -1,38 +1,47 @@
-"""Authentication for browser-facing routes and API clients (ADR-0007, contracts/tokens-api.md).
+"""Authentication for browser-facing routes and API clients (ADR-0009, research R4, contracts/auth-api.md).
 
-- `Authorization: Bearer agd_pat_…` (personal access token) is accepted only on /api/v1/*, except
-  /api/v1/tokens*: a token neither replaces the UI login nor manages tokens. A `read` token is
-  limited to GET/HEAD/OPTIONS.
-- Otherwise HTTP basic auth when configured, else the configured local user.
-
+- The browser signs in with GitHub (/api/v1/auth/*, open) and then carries the `agd_session` cookie.
+  With it, writes must come from an allowed Origin (FR-017) and the browser WebSocket (/ws/clients)
+  too, which keeps other sites from acting with the cookie. Each use slides the session's expiry; when
+  that is written the cookie is sent again with a fresh Max-Age.
+- `Authorization: Bearer agd_pat_…` (personal access token, ADR-0007) is accepted on /api/v1/*, except
+  /api/v1/tokens*: a token neither replaces the login nor manages tokens. A `read` token is limited to
+  GET/HEAD/OPTIONS. Tokens are exempt from the Origin check: they are never sent by a browser on its own.
 - /mcp (the MCP server over HTTP, feature 011) accepts only a token, and of any scope: every MCP call
   is a POST, and the token's scope is applied when the tools call /api/v1 with it. A refusal there
   asks for `Bearer`; with the endpoint turned off, /mcp is a plain 404.
+- Sessions and tokens of users who are not active are refused on every request (FR-018).
 
-The Local Runner authenticates with its project token instead, so /ws/runners stays open, as does
-/health for the hosting platform's health checks.
+Everything else is open: the frontend (its /login page included) holds no data of its own. The Local
+Runner authenticates with its project token inside /ws/runners, and /health serves the hosting
+platform's health checks.
 """
 
-import base64
-import binascii
-import secrets
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
-from starlette.responses import JSONResponse, PlainTextResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.requests import cookie_parser
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.cookies import clear_session_cookie, session_cookie
+from app.core.current_user import CurrentUser, TokenScopeName
 from app.core.database import db
 from app.models import TokenScope
-from app.services import personal_tokens
+from app.services import personal_tokens, sessions
 
 EXEMPT_PATHS = frozenset({"/health", "/ws/runners"})
+AUTH_PREFIX = "/api/v1/auth/"
 API_PREFIX = "/api/v1/"
 TOKENS_PATH = "/api/v1/tokens"
+CLIENTS_WS_PATH = "/ws/clients"
 MCP_PATHS = frozenset({"/mcp", "/mcp/"})
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-UNAUTHENTICATED = {"detail": "Invalid or expired access token", "code": "unauthenticated"}
+UNAUTHENTICATED = {"detail": "Authentication required", "code": "unauthenticated"}
+INVALID_TOKEN = {"detail": "Invalid or expired access token", "code": "unauthenticated"}
 READ_ONLY = {"detail": "This access token is read-only", "code": "token_read_only"}
+ORIGIN_NOT_ALLOWED = {"detail": "Request origin not allowed", "code": "origin_not_allowed"}
 NOT_FOUND = {"detail": "Not Found"}
 # No basic realm: an MCP client (or a browser) must be told to send a token, not a password.
 MCP_CHALLENGE = {"WWW-Authenticate": 'Bearer realm="Agentic Dev MCP"'}
@@ -44,79 +53,100 @@ def _accepts_tokens(path: str) -> bool:
     return path.startswith(API_PREFIX)
 
 
+def _scope_name(scope: TokenScope) -> TokenScopeName:
+    return "read" if scope == TokenScope.READ else "write"
+
+
+def _protected(path: str) -> bool:
+    return (path.startswith(API_PREFIX) and not path.startswith(AUTH_PREFIX)) or path == CLIENTS_WS_PATH
+
+
 class AuthMiddleware:
     def __init__(
-        self, app: ASGIApp, username: str | None = None, password: str | None = None, *, mcp_enabled: bool = True
+        self,
+        app: ASGIApp,
+        *,
+        mcp_enabled: bool = True,
+        allowed_origins: Iterable[str] = (),
+        cookie_secure: bool = False,
     ) -> None:
         self.app = app
         self.mcp_enabled = mcp_enabled
-        # Basic auth is on only when both are set.
-        self.basic = (username.encode(), password.encode()) if username and password else None
-
-    def _basic_login(self, header: bytes) -> str | None:
-        """The login name when the basic credentials match, else None."""
-        assert self.basic is not None
-        scheme, _, encoded = header.partition(b" ")
-        if scheme.lower() != b"basic":
-            return None
-        try:
-            username, _, password = base64.b64decode(encoded, validate=True).partition(b":")
-        except binascii.Error:
-            return None
-        # Evaluate both comparisons so timing does not reveal which one failed.
-        user_ok = secrets.compare_digest(username, self.basic[0])
-        password_ok = secrets.compare_digest(password, self.basic[1])
-        return username.decode() if user_ok and password_ok else None
+        self.allowed_origins = frozenset(allowed_origins)
+        self.cookie_secure = cookie_secure
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket") or scope["path"] in EXEMPT_PATHS:
             await self.app(scope, receive, send)
             return
-        header = dict(scope["headers"]).get(b"authorization", b"")
-        scheme, _, credentials = header.partition(b" ")
-        if scope["type"] == "http" and scope["path"] in MCP_PATHS:
-            raw = credentials.strip().decode("latin-1") if scheme.lower() == b"bearer" else ""
-            await self._mcp(scope, receive, send, raw)
+        path: str = scope["path"]
+        headers = dict(scope["headers"])
+        scheme, _, credentials = headers.get(b"authorization", b"").partition(b" ")
+        bearer = credentials.strip().decode("latin-1") if scheme.lower() == b"bearer" else None
+        if scope["type"] == "http" and path in MCP_PATHS:
+            await self._mcp(scope, receive, send, bearer or "")
             return
-        if scheme.lower() == b"bearer":
-            await self._bearer(scope, receive, send, credentials.strip().decode("latin-1"))
-            return
-        if self.basic is None:
-            self._authenticate(scope, username=None, auth_method="local")
+        if not _protected(path):
             await self.app(scope, receive, send)
             return
-        username = self._basic_login(header)
-        if username is not None:
-            self._authenticate(scope, username=username, auth_method="basic")
-            await self.app(scope, receive, send)
+        if bearer is not None:
+            await self._bearer(scope, receive, send, bearer)
             return
-        if scope["type"] == "websocket":
-            # Closing before accept makes the server reject the handshake with 403.
-            await send({"type": "websocket.close", "code": 1008})
+        raw = cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(sessions.SESSION_COOKIE)
+        await self._session(scope, receive, send, raw, headers.get(b"origin"))
+
+    async def _session(
+        self, scope: Scope, receive: Receive, send: Send, raw: str | None, origin: bytes | None
+    ) -> None:
+        user: CurrentUser | None = None
+        renewed = False
+        if raw:
+            async with db.session() as session:
+                found = await sessions.authenticate(session, raw)
+                if found is not None:
+                    user_session, owner = found
+                    renewed = await sessions.touch(session, user_session)
+                    user = CurrentUser.from_user(owner, auth_method="session")
+        if user is None:
+            if scope["type"] == "websocket":
+                # Closing before accept makes the server reject the handshake with 403.
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            # A stale cookie is dropped, so the browser stops sending it.
+            clear = {"set-cookie": clear_session_cookie(self.cookie_secure)} if raw else None
+            await self._refuse(scope, receive, send, 401, UNAUTHENTICATED, clear)
             return
-        response = PlainTextResponse(
-            "Authentication required", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Agentic Dev"'}
-        )
-        await response(scope, receive, send)
+        needs_origin = scope["type"] == "websocket" or scope["method"] not in READ_METHODS
+        if needs_origin and (origin is None or origin.decode("latin-1").rstrip("/") not in self.allowed_origins):
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            await self._refuse(scope, receive, send, 403, ORIGIN_NOT_ALLOWED)
+            return
+        self._authenticate(scope, user)
+        if renewed and scope["type"] == "http" and raw:
+            send = self._with_cookie(send, session_cookie(raw, self.cookie_secure))
+        await self.app(scope, receive, send)
 
     async def _bearer(self, scope: Scope, receive: Receive, send: Send, raw: str) -> None:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
         if not _accepts_tokens(scope["path"]) or not raw:
-            await self._refuse(scope, receive, send, 401, UNAUTHENTICATED)
+            await self._refuse(scope, receive, send, 401, INVALID_TOKEN)
             return
         async with db.session() as session:
-            token = await personal_tokens.authenticate(session, raw)
-            if token is None:
-                await self._refuse(scope, receive, send, 401, UNAUTHENTICATED)
+            found = await personal_tokens.authenticate(session, raw)
+            if found is None:
+                await self._refuse(scope, receive, send, 401, INVALID_TOKEN)
                 return
+            token, owner = found
             if token.scope == TokenScope.READ and scope["method"] not in READ_METHODS:
                 await self._refuse(scope, receive, send, 403, READ_ONLY)
                 return
             await personal_tokens.touch_last_used(session, token)
-            owner, token_scope = token.owner_username, token.scope.value
-        self._authenticate(scope, username=owner, auth_method="token", token_scope=token_scope)
+            user = CurrentUser.from_user(owner, auth_method="token", token_scope=_scope_name(token.scope))
+        self._authenticate(scope, user)
         await self.app(scope, receive, send)
 
     async def _mcp(self, scope: Scope, receive: Receive, send: Send, raw: str) -> None:
@@ -124,26 +154,33 @@ class AuthMiddleware:
             await self._refuse(scope, receive, send, 404, NOT_FOUND)
             return
         if not raw:
-            await self._refuse(scope, receive, send, 401, UNAUTHENTICATED, MCP_CHALLENGE)
+            await self._refuse(scope, receive, send, 401, INVALID_TOKEN, MCP_CHALLENGE)
             return
         async with db.session() as session:
-            token = await personal_tokens.authenticate(session, raw)
-            if token is None:
-                await self._refuse(scope, receive, send, 401, UNAUTHENTICATED, MCP_CHALLENGE)
+            found = await personal_tokens.authenticate(session, raw)
+            if found is None:
+                await self._refuse(scope, receive, send, 401, INVALID_TOKEN, MCP_CHALLENGE)
                 return
+            token, owner = found
             await personal_tokens.touch_last_used(session, token)
-            owner, token_scope = token.owner_username, token.scope.value
-        self._authenticate(scope, username=owner, auth_method="token", token_scope=token_scope)
+            user = CurrentUser.from_user(owner, auth_method="token", token_scope=_scope_name(token.scope))
+        self._authenticate(scope, user)
         await self.app(scope, receive, send)
 
     @staticmethod
-    def _authenticate(scope: Scope, *, username: str | None, auth_method: str, token_scope: str | None = None) -> None:
+    def _authenticate(scope: Scope, user: CurrentUser) -> None:
         # Read by app.core.current_user from request.state.
         state: dict[str, Any] = scope.setdefault("state", {})
-        if username is not None:
-            state["username"] = username
-        state["auth_method"] = auth_method
-        state["token_scope"] = token_scope
+        state["user"] = user
+
+    @staticmethod
+    def _with_cookie(send: Send, cookie: str) -> Callable[[Message], Awaitable[None]]:
+        async def wrapped(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", []), (b"set-cookie", cookie.encode())]}
+            await send(message)
+
+        return wrapped
 
     @staticmethod
     async def _refuse(
@@ -154,5 +191,5 @@ class AuthMiddleware:
         body: dict[str, str],
         headers: dict[str, str] | None = None,
     ) -> None:
-        # No basic WWW-Authenticate: a browser must not pop up its login dialog for a bad token.
+        # No basic WWW-Authenticate: a browser must not pop up a login dialog.
         await JSONResponse(body, status_code=status, headers=headers)(scope, receive, send)

@@ -1,7 +1,6 @@
-"""AuthMiddleware: personal access tokens (Bearer) next to basic auth (contracts/tokens-api.md)."""
+"""AuthMiddleware: personal access tokens (Bearer) next to the session cookie (contracts/tokens-api.md, 012)."""
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,31 +9,10 @@ from httpx2 import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect
 
-from app.core.config import get_settings
-from app.main import create_app
-from app.models import PersonalAccessToken
+from app.models import PersonalAccessToken, User, UserStatus
 from app.schemas.app_settings import advanceable_columns
-from app.schemas.personal_token import PersonalTokenCreate
 from app.services import personal_tokens
-from tests.conftest import make_project, run_db
-
-AUTH = ("admin", "s3cret-for-tests")
-
-
-def issue(owner: str = "local", scope: str = "write", name: str | None = None) -> tuple[str, str]:
-    """(id, plaintext) of a new token for `owner`."""
-
-    async def work(session: AsyncSession) -> tuple[str, str]:
-        data = PersonalTokenCreate(name=name or f"t-{uuid.uuid4().hex[:8]}", scope=scope)
-        issued = await personal_tokens.issue(session, owner, data)
-        return str(issued.id), issued.token
-
-    return run_db(work)
-
-
-def bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
-
+from tests.conftest import bearer, get_user, issue, make_project, run_db, user_with_login
 
 def stored(token_id: str) -> PersonalAccessToken:
     async def work(session: AsyncSession) -> PersonalAccessToken:
@@ -76,10 +54,16 @@ def test_valid_bearer_reads_as_the_owner(client: TestClient) -> None:
     assert me["token_scope"] == "read"
 
 
-def test_me_without_token_reports_local(client: TestClient) -> None:
+def test_me_without_token_reports_the_session(client: TestClient) -> None:
     me = client.get("/api/v1/me").json()
-    assert me["auth_method"] == "local"
-    assert me["token_scope"] is None
+    assert (me["username"], me["auth_method"], me["token_scope"]) == ("admin", "session", None)
+
+
+def test_me_with_token_identifies_the_owner(client: TestClient) -> None:
+    alice = user_with_login("alice")
+    _, token = issue(owner=alice.id)
+    me = client.get("/api/v1/me", headers=bearer(token)).json()
+    assert (me["id"], me["github_login"], me["role"]) == (str(alice.id), "alice", "member")
 
 
 @pytest.mark.parametrize("header", ["Bearer agd_pat_unknown", "Bearer not-a-pat", "Bearer ", "Bearer"])
@@ -92,8 +76,10 @@ def test_revoked_bearer_is_401(client: TestClient) -> None:
     token_id, token = issue()
     assert client.get("/api/v1/projects", headers=bearer(token)).status_code == 200
 
+    admin_id = get_user().id
+
     async def revoke(session: AsyncSession) -> None:
-        await personal_tokens.revoke(session, "local", uuid.UUID(token_id))
+        await personal_tokens.revoke(session, admin_id, uuid.UUID(token_id))
 
     run_db(revoke)
     assert_unauthenticated(client.get("/api/v1/projects", headers=bearer(token)))
@@ -130,20 +116,24 @@ def test_write_token_can_write(client: TestClient) -> None:
 
 
 def test_token_has_the_owners_permissions(client: TestClient) -> None:
-    get_settings().admin_users = ["boss"]
     body = {"instance_name": "Acme", "new_project_auto_advance": {c.value: False for c in advanceable_columns()}}
     _, plain = issue(owner="alice", scope="write")
     response = client.put("/api/v1/settings", json=body, headers=bearer(plain))
     assert response.status_code == 403
     assert response.json()["code"] == "forbidden"
-    _, admin = issue(owner="boss", scope="write")
+    _, admin = issue(scope="write")
     assert client.put("/api/v1/settings", json=body, headers=bearer(admin)).status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/api/v1/tokens", "/", "/projects/abc/board", "/openapi.json"])
-def test_bearer_is_refused_outside_the_api(client: TestClient, path: str) -> None:
+def test_bearer_is_refused_on_tokens(client: TestClient) -> None:
     _, token = issue()
-    assert_unauthenticated(client.get(path, headers=bearer(token)))
+    assert_unauthenticated(client.get("/api/v1/tokens", headers=bearer(token)))
+
+
+@pytest.mark.parametrize("path", ["/", "/projects/abc/board", "/openapi.json"])
+def test_bearer_is_ignored_outside_the_api(anonymous_client: TestClient, path: str) -> None:
+    # Pages hold no data: they are open with or without a credential (012, research R4).
+    assert anonymous_client.get(path, headers=bearer("agd_pat_whatever")).status_code != 401
 
 
 def test_bearer_is_still_refused_on_tokens_next_to_mcp(client: TestClient) -> None:
@@ -171,29 +161,23 @@ def test_health_and_runner_socket_ignore_bearer(client: TestClient) -> None:
     assert client.get("/health", headers=bearer("agd_pat_whatever")).json() == {"status": "ok"}
 
 
-@pytest.fixture
-def secured(client: TestClient) -> Iterator[TestClient]:
-    settings = get_settings()
-    settings.basic_auth_user, settings.basic_auth_password = AUTH
-    try:
-        with TestClient(create_app()) as secured_client:
-            yield secured_client
-    finally:
-        settings.basic_auth_user = settings.basic_auth_password = None
+def test_token_of_a_disabled_user_is_401(client: TestClient) -> None:
+    owner = user_with_login("leaver")
+    _, token = issue(owner=owner.id)
+    assert client.get("/api/v1/projects", headers=bearer(token)).status_code == 200
+
+    async def disable(session: AsyncSession) -> None:
+        user = await session.get(User, owner.id)
+        assert user is not None
+        user.status = UserStatus.DISABLED
+
+    run_db(disable)
+    assert_unauthenticated(client.get("/api/v1/projects", headers=bearer(token)))
 
 
-def test_basic_and_bearer_both_work_with_basic_auth_on(secured: TestClient) -> None:
-    assert secured.get("/api/v1/projects").status_code == 401
-    assert secured.get("/api/v1/projects", auth=AUTH).status_code == 200
-    me = secured.get("/api/v1/me", auth=AUTH).json()
-    assert (me["username"], me["auth_method"], me["token_scope"]) == ("admin", "basic", None)
-    _, token = issue(owner="admin", scope="read")
-    assert secured.get("/api/v1/projects", headers=bearer(token)).status_code == 200
-    assert secured.get("/api/v1/me", headers=bearer(token)).json()["auth_method"] == "token"
-
-
-def test_bad_bearer_with_basic_auth_on_does_not_ask_for_basic(secured: TestClient) -> None:
-    assert_unauthenticated(secured.get("/api/v1/projects", headers=bearer("agd_pat_nope")))
+def test_bearer_wins_over_the_session_cookie(client: TestClient) -> None:
+    # The fixture's client carries a valid cookie; a bad token is still refused, never downgraded to it.
+    assert_unauthenticated(client.get("/api/v1/projects", headers=bearer("agd_pat_nope")))
 
 
 def test_last_used_at_is_recorded_at_most_once_a_minute(client: TestClient) -> None:

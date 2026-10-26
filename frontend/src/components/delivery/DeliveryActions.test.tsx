@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeDelivery, renderWithProviders } from '../../test/utils';
+import { makeDelivery, makeMe, renderWithProviders } from '../../test/utils';
 import type { Permission } from '../../types/api';
 import { DeliveryActions } from './DeliveryActions';
 
@@ -9,7 +9,7 @@ const active = makeDelivery();
 const archived = makeDelivery({ archived_at: '2026-10-24T12:00:00Z', archived_by: 'ana', archive_reason: 'Done' });
 
 function withPermissions(permissions: Permission[]) {
-  vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'ana', is_admin: permissions.length > 0, permissions });
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ username: 'ana', permissions }));
 }
 
 describe('DeliveryActions', () => {

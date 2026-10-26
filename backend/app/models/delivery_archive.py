@@ -19,6 +19,8 @@ class DeliveryArchiveEvent(UUIDPrimaryKey, Base):
     action: Mapped[DeliveryArchiveAction] = mapped_column(str_enum(DeliveryArchiveAction))
     reason: Mapped[str | None] = mapped_column(Text, default=None)
     actor: Mapped[str] = mapped_column(String(200))
+    # Null on events recorded before user accounts (feature 012): `actor` is then a legacy name.
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
     phase: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -32,4 +34,5 @@ class DeliveryDeletion(UUIDPrimaryKey, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(300))
     deleted_by: Mapped[str] = mapped_column(String(200))
+    deleted_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
     deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

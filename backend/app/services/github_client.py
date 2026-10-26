@@ -1,0 +1,212 @@
+"""GitHub API calls made on behalf of a user (GitHub App user-to-server tokens, research R1 and R7).
+
+Nothing here logs or returns a token: callers pass them in and get typed results back. Network
+failures, 5xx and rate limits become GitHubUnavailableError; a 401 means the user's authorization is
+gone (App revoked or token invalid) and becomes GitHubTokenRevokedError.
+"""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from urllib.parse import urlencode
+
+import httpx
+
+from app.core.config import get_settings
+from app.models.mixins import utcnow
+from app.services.errors import GitHubUnavailableError
+
+OAUTH_BASE = "https://github.com/login/oauth"
+API_BASE = "https://api.github.com"
+TIMEOUT = httpx.Timeout(10.0)
+API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+PAGE_SIZE = 100
+# Tokens of an App without "Expire user authorization tokens" never expire and come without a refresh token.
+NON_EXPIRING = timedelta(days=3650)
+
+
+class GitHubAuthError(Exception):
+    """GitHub refused a code or refresh token (`error` in the response body)."""
+
+    def __init__(self, error: str) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+class GitHubTokenRevokedError(Exception):
+    """GitHub answered 401 to a user token."""
+
+
+@dataclass(frozen=True)
+class GitHubTokens:
+    access_token: str
+    access_expires_at: datetime
+    refresh_token: str
+    refresh_expires_at: datetime
+
+
+@dataclass(frozen=True)
+class GitHubUser:
+    id: int
+    login: str
+    name: str | None
+    avatar_url: str | None
+
+
+@dataclass(frozen=True)
+class GitHubEmail:
+    email: str
+    verified: bool
+    primary: bool
+
+
+@dataclass(frozen=True)
+class GitHubRepo:
+    full_name: str
+    html_url: str
+    default_branch: str
+    private: bool
+    owner: str
+
+
+def authorize_url(state: str, code_challenge: str) -> str:
+    settings = get_settings()
+    query = urlencode(
+        {
+            "client_id": settings.github_client_id,
+            "redirect_uri": settings.github_redirect_uri,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    return f"{OAUTH_BASE}/authorize?{query}"
+
+
+def install_url() -> str:
+    return f"https://github.com/apps/{get_settings().github_app_slug}/installations/new"
+
+
+def _repo(data: dict[str, Any]) -> GitHubRepo:
+    return GitHubRepo(
+        full_name=data["full_name"],
+        html_url=data["html_url"],
+        default_branch=data.get("default_branch") or "main",
+        private=bool(data.get("private")),
+        owner=data["owner"]["login"],
+    )
+
+
+def _tokens(body: dict[str, Any]) -> GitHubTokens:
+    if "error" in body or "access_token" not in body:
+        raise GitHubAuthError(str(body.get("error", "invalid_response")))
+    now = utcnow()
+    expires_in = body.get("expires_in")
+    refresh_in = body.get("refresh_token_expires_in")
+    return GitHubTokens(
+        access_token=body["access_token"],
+        access_expires_at=now + (timedelta(seconds=int(expires_in)) if expires_in else NON_EXPIRING),
+        refresh_token=body.get("refresh_token", ""),
+        refresh_expires_at=now + (timedelta(seconds=int(refresh_in)) if refresh_in else timedelta(0)),
+    )
+
+
+class GitHubClient:
+    async def _oauth(self, data: dict[str, str]) -> GitHubTokens:
+        settings = get_settings()
+        form = {"client_id": settings.github_client_id, "client_secret": settings.github_client_secret, **data}
+        try:
+            async with httpx.AsyncClient(timeout=TIMEOUT) as http:
+                response = await http.post(
+                    f"{OAUTH_BASE}/access_token", data=form, headers={"Accept": "application/json"}
+                )
+        except httpx.HTTPError as exc:
+            raise GitHubUnavailableError("GitHub is unavailable") from exc
+        if response.status_code >= 500 or response.status_code == 429:
+            raise GitHubUnavailableError("GitHub is unavailable")
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise GitHubUnavailableError("GitHub sent an unexpected response") from exc
+        return _tokens(body)
+
+    async def exchange_code(self, code: str, code_verifier: str) -> GitHubTokens:
+        return await self._oauth(
+            {"code": code, "code_verifier": code_verifier, "redirect_uri": get_settings().github_redirect_uri}
+        )
+
+    async def refresh(self, refresh_token: str) -> GitHubTokens:
+        return await self._oauth({"grant_type": "refresh_token", "refresh_token": refresh_token})
+
+    async def _get(self, token: str, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
+        try:
+            async with httpx.AsyncClient(timeout=TIMEOUT) as http:
+                response = await http.get(
+                    f"{API_BASE}{path}", params=params, headers={**API_HEADERS, "Authorization": f"Bearer {token}"}
+                )
+        except httpx.HTTPError as exc:
+            raise GitHubUnavailableError("GitHub is unavailable") from exc
+        if response.status_code == 401:
+            raise GitHubTokenRevokedError()
+        rate_limited = response.status_code == 429 or (
+            response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
+        )
+        if response.status_code >= 500 or rate_limited:
+            raise GitHubUnavailableError("GitHub is unavailable")
+        return response
+
+    async def _get_json(self, token: str, path: str, params: dict[str, Any] | None = None) -> Any:
+        response = await self._get(token, path, params)
+        if response.status_code != 200:
+            raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+        return response.json()
+
+    async def get_user(self, token: str) -> GitHubUser:
+        data = await self._get_json(token, "/user")
+        return GitHubUser(id=int(data["id"]), login=data["login"], name=data.get("name"), avatar_url=data.get("avatar_url"))
+
+    async def get_emails(self, token: str) -> list[GitHubEmail]:
+        data = await self._get_json(token, "/user/emails", {"per_page": PAGE_SIZE})
+        return [
+            GitHubEmail(email=item["email"], verified=bool(item.get("verified")), primary=bool(item.get("primary")))
+            for item in data
+        ]
+
+    async def _pages(self, token: str, path: str, key: str) -> AsyncIterator[dict[str, Any]]:
+        page = 1
+        while True:
+            data = await self._get_json(token, path, {"per_page": PAGE_SIZE, "page": page})
+            items: list[dict[str, Any]] = data.get(key, [])
+            for item in items:
+                yield item
+            if len(items) < PAGE_SIZE:
+                return
+            page += 1
+
+    async def list_installation_ids(self, token: str) -> list[int]:
+        return [int(item["id"]) async for item in self._pages(token, "/user/installations", "installations")]
+
+    async def list_installation_repos(self, token: str, installation_id: int, limit: int) -> list[GitHubRepo]:
+        repos: list[GitHubRepo] = []
+        async for item in self._pages(token, f"/user/installations/{installation_id}/repositories", "repositories"):
+            repos.append(_repo(item))
+            if len(repos) >= limit:
+                break
+        return repos
+
+    async def get_repo(self, token: str, owner: str, repo: str) -> GitHubRepo | None:
+        """The repository when the user can see it through the App; None when GitHub says it is not there."""
+        response = await self._get(token, f"/repos/{owner}/{repo}")
+        if response.status_code in (403, 404):
+            return None
+        if response.status_code != 200:
+            raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+        return _repo(response.json())
+
+
+_client = GitHubClient()
+
+
+def get_github_client() -> GitHubClient:
+    return _client

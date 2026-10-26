@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes, useParams } from 'react-router';
+import { RequireAuth } from '../components/auth/RequireAuth';
 import { AppShell } from '../components/layout/AppShell';
 import { ProjectLayout } from '../components/layout/ProjectLayout';
 import { AgentsPage } from '../pages/AgentsPage';
@@ -6,11 +7,13 @@ import { BoardPage } from '../pages/BoardPage';
 import { DeliveriesPage } from '../pages/DeliveriesPage';
 import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
 import { HomeRedirect } from '../pages/HomeRedirect';
+import { LoginPage } from '../pages/LoginPage';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TokensPage } from '../pages/TokensPage';
-import { projectPath } from './paths';
+import { UsersPage } from '../pages/UsersPage';
+import { LOGIN_PATH, USERS_PATH, projectPath } from './paths';
 
 /** Remounts the layout (and reconnects the WebSocket) only when the project changes, not per page. */
 function ProjectLayoutKeyed() {
@@ -27,7 +30,14 @@ function ToBoard() {
 export function AppRoutes() {
   return (
     <Routes>
-      <Route element={<AppShell />}>
+      <Route path={LOGIN_PATH} element={<LoginPage />} />
+      <Route
+        element={
+          <RequireAuth>
+            <AppShell />
+          </RequireAuth>
+        }
+      >
         <Route index element={<HomeRedirect />} />
         <Route path="projects/:projectId" element={<ProjectLayoutKeyed />}>
           <Route index element={<ToBoard />} />
@@ -42,6 +52,7 @@ export function AppRoutes() {
         </Route>
         {/* Sibling of the project layout, so no project sidebar is shown. */}
         <Route path="settings" element={<GlobalSettingsPage />} />
+        <Route path={USERS_PATH.slice(1)} element={<UsersPage />} />
         <Route path="tokens" element={<TokensPage />} />
         <Route path="*" element={<Navigate replace to="/" />} />
       </Route>

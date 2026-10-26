@@ -1,37 +1,64 @@
-"""Who is making the request.
+"""Who is making the request: the user behind the session cookie or the personal access token.
 
-The login from HTTP basic auth or the owner of a personal access token (both stored by
-AuthMiddleware), or the configured local user name otherwise. Kept as its own type so RBAC can attach roles later.
+Stored on request.state by AuthMiddleware (ADR-0009). Requests that reach a route without one were let
+through on purpose (the login routes); asking for the user there is a 401.
 """
 
+import uuid
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from fastapi import Depends, Request
 
-from app.core.config import get_settings
+from app.models import User, UserRole
+from app.services.errors import UnauthenticatedError
 
-
-AuthMethod = Literal["basic", "local", "token"]
+AuthMethod = Literal["session", "token"]
 TokenScopeName = Literal["read", "write"]
 
 
 @dataclass(frozen=True)
 class CurrentUser:
-    username: str
-    # How the request authenticated. Display only; permissions depend on `username` alone.
-    auth_method: AuthMethod = "basic"
+    id: uuid.UUID
+    github_login: str
+    email: str
+    role: UserRole
+    is_root: bool = False
+    name: str | None = None
+    avatar_url: str | None = None
+    # How the request authenticated. Display only; permissions depend on `role` alone.
+    auth_method: AuthMethod = "session"
     # Set when auth_method is "token".
     token_scope: TokenScopeName | None = None
 
+    @property
+    def username(self) -> str:
+        """The GitHub login, kept under its old name for authorship labels and per-user UI preferences."""
+        return self.github_login
+
+    @classmethod
+    def from_user(
+        cls, user: User, *, auth_method: AuthMethod, token_scope: TokenScopeName | None = None
+    ) -> "CurrentUser":
+        return cls(
+            id=user.id,
+            # Only active users authenticate, and activation happens on the GitHub login that sets it.
+            github_login=user.github_login or user.email,
+            email=user.email,
+            role=user.role,
+            is_root=user.is_root,
+            name=user.name,
+            avatar_url=user.avatar_url,
+            auth_method=auth_method,
+            token_scope=token_scope,
+        )
+
 
 def current_user(request: Request) -> CurrentUser:
-    username = getattr(request.state, "username", None)
-    return CurrentUser(
-        username=username or get_settings().local_username,
-        auth_method=getattr(request.state, "auth_method", None) or ("basic" if username else "local"),
-        token_scope=getattr(request.state, "token_scope", None),
-    )
+    user = getattr(request.state, "user", None)
+    if not isinstance(user, CurrentUser):
+        raise UnauthenticatedError("Authentication required")
+    return user
 
 
 CurrentUserDep = Annotated[CurrentUser, Depends(current_user)]

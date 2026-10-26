@@ -22,6 +22,10 @@ Especificações: [`specs/001-core-platform/`](specs/001-core-platform/),
 
 ## Rodando localmente
 
+Antes, crie o GitHub App de desenvolvimento (callback `http://localhost:5173/api/v1/auth/github/callback`) e
+preencha `backend/.env` a partir de `backend/.env.example`: o login é sempre pelo GitHub, também em dev
+(ver [Login com GitHub e usuários](#login-com-github-e-usuários)).
+
 ```bash
 docker compose up -d                                   # PostgreSQL 16
 cd backend && uv sync && uv run alembic upgrade head
@@ -29,7 +33,7 @@ uv run uvicorn app.main:app --reload                   # http://localhost:8000
 ```
 
 ```bash
-cd frontend && npm install && npm run dev              # http://localhost:5173
+cd frontend && npm install && npm run dev              # http://localhost:5173 (abra este endereço)
 ```
 
 Crie um projeto na UI, copie o token exibido (aba **Runner**) e, no clone local do repositório:
@@ -126,15 +130,39 @@ continuam respondendo 404.
   tarefas, execuções, logs e o registro de auditoria. Só fica um registro de quem excluiu e quando
   (`delivery_deletions`).
 
-Quem é administrador vem da configuração (ainda não há usuários nem papéis):
+Quem é administrador vem do cadastro de usuários (próxima seção). A UI consulta `GET /api/v1/me` e mostra as
+ações conforme as permissões (`delivery.delete`, `settings.manage`, `users.manage`).
 
-| Variável | Padrão | Uso |
-|----------|--------|-----|
-| `AGENTIC_ADMIN_USERS` | `[]` | Lista JSON de logins administradores, ex.: `'["admin"]'`. Vazia: ninguém pode excluir. |
-| `AGENTIC_LOCAL_USERNAME` | `local` | Nome do usuário atual quando a basic auth está desligada (desenvolvimento local). |
+## Login com GitHub e usuários
 
-Com a basic auth ligada, o usuário atual é o login. A UI consulta `GET /api/v1/me` e mostra as ações
-conforme as permissões (`delivery.delete`, `settings.manage`).
+Cada pessoa entra com a própria conta do GitHub, por um GitHub App (feature 012,
+[`ADR-0009`](specs/012-github-login/adr-0009-github-login.md)). Não há cadastro aberto nem senha:
+
+- Um administrador cadastra o **email do GitHub** da pessoa em **Configurações globais → Usuários**
+  (`/settings/users`) e escolhe o papel: **administrador** (todas as permissões) ou **membro** (nenhuma das
+  permissões de administração). O sistema não envia email.
+- No primeiro login, a conta do GitHub é vinculada ao cadastro cujo email esteja entre os emails
+  **verificados** dela. Daí em diante a pessoa é reconhecida pela conta, mesmo que troque de email no GitHub.
+- A sessão dura 14 dias sem uso e se renova a cada acesso. **Sair** fica no avatar da navbar.
+- Desativar um usuário encerra as sessões e revoga os tokens de acesso dele na hora. Usuários nunca são
+  excluídos; o histórico continua apontando para eles.
+- O primeiro administrador (*root*) vem de `AGENTIC_ROOT_ADMIN_EMAIL` e é criado quando não há nenhum
+  administrador. Ele não pode ser rebaixado nem desativado.
+- A aba **Auditoria** registra logins (inclusive recusados, com o motivo) e toda mudança de usuários.
+- Ao criar um projeto, o repositório é escolhido numa lista dos repositórios que você acessa nas instalações
+  do App. Ao abrir um projeto cujo repositório você não acessa, aparece um aviso (o projeto continua usável).
+
+Variáveis obrigatórias (o backend não sobe sem elas):
+
+| Variável | Uso |
+|----------|-----|
+| `AGENTIC_PUBLIC_URL` | Endereço público da instância; em dev, `http://localhost:5173` (o Vite repassa `/api` e `/ws` ao backend). |
+| `AGENTIC_ROOT_ADMIN_EMAIL` | Email do primeiro administrador. |
+| `AGENTIC_GITHUB_CLIENT_ID`, `AGENTIC_GITHUB_CLIENT_SECRET`, `AGENTIC_GITHUB_APP_SLUG` | O GitHub App do login. |
+| `AGENTIC_TOKEN_ENCRYPTION_KEY` | Chave Fernet que cifra os tokens do GitHub guardados. |
+
+Como criar os Apps (um de produção, outro de desenvolvimento local) e validar tudo:
+[`specs/012-github-login/quickstart.md`](specs/012-github-login/quickstart.md).
 
 ## Configurações globais
 
@@ -193,7 +221,7 @@ Em arquivos de configuração (`.mcp.json` do Claude Code; o Cursor usa o mesmo 
 }
 ```
 
-- Só o token de acesso vale em `/mcp`: o login da interface (usuário e senha) é recusado com 401
+- Só o token de acesso vale em `/mcp`: a sessão da interface (login com GitHub) é recusada com 401
   `WWW-Authenticate: Bearer`. Escopo, validade e revogação funcionam como no modo local.
 - Cada chamada é independente (sem sessão), então reinícios da instância não exigem reconectar. No plano
   gratuito da Render, a primeira chamada depois que o serviço dorme leva cerca de 1 minuto.
@@ -255,8 +283,8 @@ offline…), e as recusas chegam ao assistente como `<categoria>: <mensagem>` (`
 **Fora da v1**: excluir entrega ou projeto, desarquivar entrega (o arquivamento é permanente), gerar ou revogar
 o token do runner e editar a lista de administradores — use a interface web.
 
-API dos tokens: `GET /api/v1/tokens`, `POST /api/v1/tokens` e `DELETE /api/v1/tokens/{id}` (só com o login da
-interface). Decisão registrada em
+API dos tokens: `GET /api/v1/tokens`, `POST /api/v1/tokens` e `DELETE /api/v1/tokens/{id}` (só com a sessão
+da interface). Decisão registrada em
 [`specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md`](specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md);
 o endpoint remoto, em
 [`specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md`](specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md)

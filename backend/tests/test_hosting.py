@@ -1,4 +1,3 @@
-import base64
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -8,97 +7,96 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings, normalize_database_url
 from app.main import create_app
-from tests.conftest import make_project
-
-AUTH = ("admin", "s3cret")
-AUTH_HEADER = {"Authorization": "Basic " + base64.b64encode(b"admin:s3cret").decode()}
+from app.services.sessions import SESSION_COOKIE
+from tests.conftest import make_project, sign_in
 
 
 @pytest.fixture
-def secured(client: TestClient, tmp_path: Path) -> Iterator[TestClient]:
-    """App with basic auth and a static frontend, sharing the database prepared by `client`."""
+def hosted(client: TestClient, tmp_path: Path) -> Iterator[TestClient]:
+    """App serving a static frontend, without credentials, sharing the database prepared by `client`."""
     (tmp_path / "index.html").write_text("<title>Agentic Dev</title>")
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets" / "app.js").write_text("console.log('app')")
     settings = get_settings()
-    settings.basic_auth_user, settings.basic_auth_password = AUTH
     settings.static_dir = str(tmp_path)
     try:
-        with TestClient(create_app()) as secured_client:
-            yield secured_client
+        with TestClient(create_app()) as hosted_client:
+            yield hosted_client
     finally:
-        settings.basic_auth_user = settings.basic_auth_password = settings.static_dir = None
+        settings.static_dir = None
 
 
-def test_api_and_ui_require_login(secured: TestClient) -> None:
-    for path in ("/", "/api/v1/projects"):
-        response = secured.get(path)
-        assert response.status_code == 401
-        assert response.headers["www-authenticate"].startswith("Basic")
-    assert secured.get("/api/v1/projects", auth=("admin", "wrong")).status_code == 401
-    assert secured.get("/api/v1/projects", auth=AUTH).json() == []
-    assert "<title>Agentic Dev</title>" in secured.get("/", auth=AUTH).text
+@pytest.fixture
+def signed_in(client: TestClient, hosted: TestClient) -> TestClient:
+    """The hosted app with the admin's session."""
+    other = TestClient(hosted.app)
+    sign_in(other, client.cookies[SESSION_COOKIE])
+    return other
 
 
-def test_health_stays_open(secured: TestClient) -> None:
-    assert secured.get("/health").json() == {"status": "ok"}
+def test_api_requires_login_without_a_basic_challenge(hosted: TestClient, signed_in: TestClient) -> None:
+    response = hosted.get("/api/v1/projects")
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Authentication required", "code": "unauthenticated"}
+    assert "www-authenticate" not in response.headers
+    assert signed_in.get("/api/v1/projects").json() == []
 
 
-def test_browser_websocket_requires_login(secured: TestClient) -> None:
-    project = make_project(TestClient(secured.app, headers=AUTH_HEADER))
+@pytest.mark.parametrize("path", ["/", "/login", "/projects/abc/board", "/projects/abc/deliveries/archive"])
+def test_pages_are_open(hosted: TestClient, path: str) -> None:
+    # The SPA holds no data; it sends the visitor to /login when the API answers 401 (012).
+    response = hosted.get(path)
+    assert response.status_code == 200
+    assert "<title>Agentic Dev</title>" in response.text
+
+
+def test_health_stays_open(hosted: TestClient) -> None:
+    assert hosted.get("/health").json() == {"status": "ok"}
+
+
+def test_browser_websocket_requires_login(hosted: TestClient, signed_in: TestClient) -> None:
+    project = make_project(signed_in)
     with pytest.raises(WebSocketDisconnect):
-        with secured.websocket_connect(f"/ws/clients?project_id={project['id']}"):
+        with hosted.websocket_connect(f"/ws/clients?project_id={project['id']}"):
             pass
-    authed = TestClient(secured.app, headers=AUTH_HEADER)
-    with authed.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
+    with signed_in.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
         assert ws.receive_json()["type"] == "RUNNER_STATUS"
 
 
-def test_runner_websocket_uses_token_not_login(secured: TestClient) -> None:
-    project = make_project(TestClient(secured.app, headers=AUTH_HEADER))
-    with secured.websocket_connect("/ws/runners") as ws:
+def test_runner_websocket_uses_token_not_login(hosted: TestClient, signed_in: TestClient) -> None:
+    project = make_project(signed_in)
+    with hosted.websocket_connect("/ws/runners") as ws:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 2}
         )
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
 
 
-def test_api_routes_win_over_static_mount(secured: TestClient) -> None:
-    assert secured.get("/api/v1/projects/not-a-uuid", auth=AUTH).status_code == 422
+def test_api_routes_win_over_static_mount(signed_in: TestClient) -> None:
+    assert signed_in.get("/api/v1/projects/not-a-uuid").status_code == 422
 
 
-@pytest.mark.parametrize("path", ["/projects/abc/board", "/projects/abc/deliveries/archive", "/"])
-def test_page_paths_serve_the_spa(secured: TestClient, path: str) -> None:
-    response = secured.get(path, auth=AUTH)
-    assert response.status_code == 200
-    assert "<title>Agentic Dev</title>" in response.text
-
-
-def test_page_paths_still_require_login(secured: TestClient) -> None:
-    assert secured.get("/projects/abc/board").status_code == 401
-
-
-def test_real_assets_are_served(secured: TestClient) -> None:
-    assert secured.get("/assets/app.js", auth=AUTH).text == "console.log('app')"
+def test_real_assets_are_served(hosted: TestClient) -> None:
+    assert hosted.get("/assets/app.js").text == "console.log('app')"
 
 
 @pytest.mark.parametrize("path", ["/assets/missing.js", "/api/v1/missing", "/ws/missing", "/mcp/x", "/openapi.json/x"])
-def test_missing_files_and_api_paths_stay_404(secured: TestClient, path: str) -> None:
-    response = secured.get(path, auth=AUTH)
+def test_missing_files_and_api_paths_stay_404(signed_in: TestClient, path: str) -> None:
+    response = signed_in.get(path)
     assert response.status_code == 404
     assert "<title>" not in response.text
 
 
-def test_mcp_wins_over_static_mount(secured: TestClient) -> None:
+def test_mcp_wins_over_static_mount(hosted: TestClient) -> None:
     # A GET at /mcp is the SPA's business only if it were a page; it is reserved, and POST reaches MCP.
-    assert "<title>" not in secured.get("/mcp", auth=AUTH).text
-    response = secured.post("/mcp", headers={"Authorization": "Bearer agd_pat_unknown"}, content="{}")
+    assert "<title>" not in hosted.get("/mcp").text
+    response = hosted.post("/mcp", headers={"Authorization": "Bearer agd_pat_unknown"}, content="{}")
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == 'Bearer realm="Agentic Dev MCP"'
 
 
-def test_only_reads_fall_back_to_the_spa(secured: TestClient) -> None:
-    response = secured.post("/projects/abc/board", auth=AUTH)
+def test_only_reads_fall_back_to_the_spa(hosted: TestClient) -> None:
+    response = hosted.post("/projects/abc/board")
     assert response.status_code != 200
     assert "<title>" not in response.text
 

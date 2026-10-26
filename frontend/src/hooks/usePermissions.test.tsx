@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { renderWithProviders } from '../test/utils';
+import { makeMe, renderWithProviders } from '../test/utils';
 import { usePermissions } from './usePermissions';
 
 function Probe() {
@@ -28,7 +28,7 @@ describe('usePermissions', () => {
   });
 
   it('follows the permission list, not is_admin', async () => {
-    vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'ana', is_admin: false, permissions: ['delivery.delete'] });
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ username: 'ana', is_admin: false, permissions: ['delivery.delete'] }));
     renderWithProviders(<Probe />);
     expect(await screen.findByText('delete')).toBeInTheDocument();
   });

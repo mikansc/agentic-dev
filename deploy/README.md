@@ -5,8 +5,9 @@ Sem servidor para administrar:
 - **Render (Free web service):** um único serviço Docker roda a API, o hub WebSocket e serve o frontend
   — tudo no mesmo domínio `https://<nome>.onrender.com`, com HTTPS automático.
 - **Neon (Free):** PostgreSQL gerenciado.
-- **Login:** usuário/senha (basic auth) protege a UI, a API e o WebSocket do navegador. O Local Runner
-  conecta em `/ws/runners` só com o token do projeto.
+- **Login:** cada pessoa entra com a própria conta do GitHub, por um GitHub App, desde que um
+  administrador tenha cadastrado o email dela. A API e o WebSocket do navegador exigem a sessão; o Local
+  Runner conecta em `/ws/runners` só com o token do projeto.
 
 ## 1. Banco no Neon
 
@@ -21,24 +22,60 @@ Sem servidor para administrar:
    postgresql://usuario:senha@ep-xxxx.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
    ```
 
-## 2. Serviço no Render
+## 2. GitHub App
+
+O login usa um GitHub App. Crie um para a produção e outro para desenvolvimento local
+(`specs/012-github-login/quickstart.md` traz os dois lado a lado).
+
+1. *GitHub → Settings → Developer settings → GitHub Apps → New GitHub App*, na sua conta ou na
+   organização dona dos repositórios.
+2. **Callback URL**: `https://agentic-dev-xxxx.onrender.com/api/v1/auth/github/callback` (o domínio do
+   serviço no Render; se ainda não souber, ajuste depois do primeiro deploy).
+3. Deixe **Expire user authorization tokens** ligado, **Request user authorization (OAuth) during
+   installation** desligado e o **Webhook** desligado.
+4. Permissões: **Account → Email addresses: Read** e **Repository → Metadata: Read**. Nada mais.
+5. Anote o **Client ID**, gere um **Client secret** e anote o *slug* (o final de
+   `https://github.com/apps/<slug>`). Não é preciso gerar private key.
+6. Instale o App nas contas e organizações cujos repositórios os projetos vão usar.
+
+## 3. Serviço no Render
 
 1. Crie uma conta em [render.com](https://render.com) e conecte sua conta do GitHub.
 2. **New → Blueprint**, escolha este repositório e a branch que contém o `render.yaml` (a `main`,
    depois do merge). O Render lê o arquivo e mostra o serviço `agentic-dev` (plano Free).
-3. Ele pede dois valores e depois você clica em **Apply**:
-   - **`AGENTIC_DATABASE_URL`**: cole a connection string do Neon;
-   - **`AGENTIC_ADMIN_USERS`**: os logins que podem excluir e desarquivar entregas, em JSON. Use
-     `["admin"]` para o usuário padrão. Deixe vazio para que ninguém possa.
-4. O primeiro build leva alguns minutos. As migrações do banco rodam sozinhas a cada deploy.
+3. Ele pede os valores abaixo e depois você clica em **Apply**:
+   - **`AGENTIC_DATABASE_URL`**: a connection string do Neon;
+   - **`AGENTIC_PUBLIC_URL`**: o endereço do serviço, `https://agentic-dev-xxxx.onrender.com`;
+   - **`AGENTIC_ROOT_ADMIN_EMAIL`**: o seu email, verificado na sua conta do GitHub. Vira o primeiro
+     administrador;
+   - **`AGENTIC_GITHUB_CLIENT_ID`**, **`AGENTIC_GITHUB_CLIENT_SECRET`**, **`AGENTIC_GITHUB_APP_SLUG`**: do passo 2;
+   - **`AGENTIC_TOKEN_ENCRYPTION_KEY`**: gere com
+     `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` e guarde.
+     Trocar a chave só obriga as pessoas a entrar de novo com o GitHub para listar repositórios.
+4. O primeiro build leva alguns minutos. As migrações do banco rodam sozinhas a cada deploy. Sem alguma
+   dessas variáveis o serviço não sobe, e o log diz qual falta.
 
-## 3. Entrar
+## 4. Entrar
 
-- URL: aparece no topo do serviço no painel (`https://agentic-dev-xxxx.onrender.com`).
-- Usuário: `admin`. Senha: gerada automaticamente — painel do serviço → **Environment** →
-  `AGENTIC_BASIC_AUTH_PASSWORD` → mostrar. Você pode trocar os dois ali; o serviço reinicia sozinho.
+1. Abra a URL do serviço e clique em **Entrar com GitHub** com a conta do email de
+   `AGENTIC_ROOT_ADMIN_EMAIL`.
+2. Em **Configurações globais → Usuários**, cadastre o email do GitHub de cada pessoa e o papel
+   (administrador ou membro). O sistema não envia email: avise a pessoa para entrar com o GitHub.
+3. A aba **Auditoria** da mesma página mostra logins, recusas e mudanças de usuários.
 
-## 4. Conectar o Local Runner
+### Vindo do login com usuário e senha
+
+A versão com GitHub substitui o basic auth num único deploy:
+
+1. Crie o GitHub App (passo 2) e adicione as variáveis novas no painel **antes** do deploy.
+2. Remova `AGENTIC_BASIC_AUTH_USER`, `AGENTIC_BASIC_AUTH_PASSWORD` e `AGENTIC_ADMIN_USERS` (se ficarem,
+   são ignoradas e o log avisa).
+3. Faça o deploy. A migração apaga os tokens de acesso pessoal antigos (eram do login compartilhado,
+   sem dono identificável): cada pessoa gera um novo em **Tokens de acesso** e o troca no cliente MCP.
+   Runners continuam conectados, porque usam o token do projeto.
+4. O administrador inicial entra primeiro e cadastra os demais.
+
+## 5. Conectar o Local Runner
 
 A aba **Runner** da UI mostra o comando com o endereço certo:
 
@@ -46,7 +83,7 @@ A aba **Runner** da UI mostra o comando com o endereço certo:
 uv run agentic-runner start --token <TOKEN> --server-url wss://agentic-dev-xxxx.onrender.com --repo /caminho/do/clone
 ```
 
-## 5. Servidor MCP remoto (opcional)
+## 6. Servidor MCP remoto (opcional)
 
 A instância já serve o MCP em `https://agentic-dev-xxxx.onrender.com/mcp`, autenticado só por token de acesso
 (gerado em **Tokens de acesso**). Como configurar os clientes: seção "Servidor MCP" do README principal.

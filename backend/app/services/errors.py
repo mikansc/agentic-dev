@@ -78,3 +78,42 @@ class ArchivePermanentError(ConflictError):
     """Archiving is permanent: no user can unarchive a delivery (007, FR-016)."""
 
     code = "delivery_archive_permanent"
+
+
+class UnauthenticatedError(DomainError):
+    status_code = 401
+    code = "unauthenticated"
+
+
+class EmailLockedError(ConflictError):
+    """The email of a user who already signed in cannot change: GitHub identifies them now (FR-019a)."""
+
+    code = "email_locked"
+
+
+class RootProtectedError(ConflictError):
+    """The root administrator cannot be demoted or disabled (FR-006)."""
+
+    code = "root_protected"
+
+
+class SelfDeactivationError(ConflictError):
+    code = "self_deactivation"
+
+
+class GitHubAuthorizationRequiredError(ConflictError):
+    """No usable GitHub authorization for the user: they must sign in with GitHub again (FR-026)."""
+
+    code = "github_authorization_required"
+
+
+class GitHubUnavailableError(DomainError):
+    status_code = 503
+    code = "github_unavailable"
+
+
+class RepoAccessDeniedError(DomainError):
+    """The user cannot see the repository through the GitHub App (FR-028)."""
+
+    status_code = 403
+    code = "repo_access_denied"

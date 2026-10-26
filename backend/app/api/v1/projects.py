@@ -4,17 +4,23 @@ from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
+from app.core.current_user import CurrentUserDep
 from app.models import KanbanColumn, Project
+from app.schemas.github import RepositoryAccess
 from app.schemas.project import ProjectCreate, ProjectCreated, ProjectRead, ProjectUpdate, RunnerTokenIssued
 from app.schemas.stage_config import AutoAdvanceUpdate, PipelineRead, PipelineUpdate
 from app.core.security import display_prefix
 from app.services import projects as service
+from app.services import repo_access
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
 @router.post("", response_model=ProjectCreated, status_code=status.HTTP_201_CREATED)
-async def create_project(data: ProjectCreate, session: SessionDep) -> ProjectCreated:
+async def create_project(data: ProjectCreate, user: CurrentUserDep, session: SessionDep) -> ProjectCreated:
+    # Only repositories the creator can see through the GitHub App, stored by their canonical URL (FR-028).
+    repo = await repo_access.require_access(session, user, data.repo_url)
+    data = data.model_copy(update={"repo_url": repo.html_url})
     project, token = await service.create_project(session, data)
     read = await service.to_read(session, project)
     return ProjectCreated(**read.model_dump(), runner_token=token)
@@ -32,8 +38,15 @@ async def get_project(project_id: uuid.UUID, session: SessionDep) -> ProjectRead
 
 
 @router.patch("/{project_id}", response_model=ProjectRead)
-async def update_project(project_id: uuid.UUID, data: ProjectUpdate, session: SessionDep) -> ProjectRead:
-    project = await service.update_project(session, await service.get_project(session, project_id), data)
+async def update_project(
+    project_id: uuid.UUID, data: ProjectUpdate, user: CurrentUserDep, session: SessionDep
+) -> ProjectRead:
+    project = await service.get_project(session, project_id)
+    if data.repo_url is not None and data.repo_url != project.repo_url:
+        # The same rule as creation: the UI shows the repository read-only, but the API and MCP can send one.
+        repo = await repo_access.require_access(session, user, data.repo_url)
+        data = data.model_copy(update={"repo_url": repo.html_url})
+    project = await service.update_project(session, project, data)
     return await service.to_read(session, project)
 
 
@@ -63,3 +76,10 @@ async def set_auto_advance(
 ) -> PipelineRead:
     await service.get_project(session, project_id)
     return await service.set_auto_advance(session, project_id, column_name, data.auto_advance)
+
+
+@router.get("/{project_id}/repository-access", response_model=RepositoryAccess)
+async def get_repository_access(project_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> RepositoryAccess:
+    """Whether the user can see the project's repository on GitHub; never fails because of GitHub (FR-029)."""
+    project = await service.get_project(session, project_id)
+    return RepositoryAccess(access=await repo_access.check_access(session, user, project.repo_url))

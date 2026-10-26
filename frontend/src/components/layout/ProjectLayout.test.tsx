@@ -79,3 +79,21 @@ describe('ProjectLayout header', () => {
     expect(await screen.findByTestId('project-description')).toHaveTextContent('nova');
   });
 });
+
+describe('ProjectLayout repository access', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('warns, without blocking, when the user cannot access the repository', async () => {
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('denied');
+    await renderLayout(makeProject());
+    expect(await screen.findByText('Você não tem acesso a este repositório no GitHub.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+  });
+
+  it.each(['granted', 'unknown'] as const)('shows nothing when access is %s', async (access) => {
+    const check = vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue(access);
+    await renderLayout(makeProject());
+    await waitFor(() => expect(check).toHaveBeenCalledWith('p1'));
+    expect(screen.queryByText(/não tem acesso a este repositório/)).not.toBeInTheDocument();
+  });
+});

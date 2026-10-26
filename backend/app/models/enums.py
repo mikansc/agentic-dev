@@ -81,3 +81,31 @@ class TokenScope(StrEnum):
 
     READ = "read"
     WRITE = "write"
+
+
+class UserRole(StrEnum):
+    """Admins hold every permission; members none (feature 012, ADR-0009)."""
+
+    ADMIN = "admin"
+    MEMBER = "member"
+
+
+class UserStatus(StrEnum):
+    """`pending` until the first GitHub login; `disabled` users cannot sign in or use tokens."""
+
+    PENDING = "pending"
+    ACTIVE = "active"
+    DISABLED = "disabled"
+
+
+class AuditEventType(StrEnum):
+    LOGIN = "login"
+    LOGIN_REFUSED = "login_refused"
+    LOGOUT = "logout"
+    ACCOUNT_LINKED = "account_linked"
+    USER_CREATED = "user_created"
+    EMAIL_CHANGED = "email_changed"
+    ROLE_CHANGED = "role_changed"
+    USER_DISABLED = "user_disabled"
+    USER_REACTIVATED = "user_reactivated"
+    ROOT_CREATED = "root_created"

@@ -1,6 +1,7 @@
 from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from cryptography.fernet import Fernet
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -36,14 +37,18 @@ class Settings(BaseSettings):
     # A runner that sends no message (heartbeat or otherwise) within this window is considered gone.
     heartbeat_timeout_seconds: float = 30.0
     heartbeat_check_interval_seconds: float = 5.0
-    cors_origins: list[str] = ["http://localhost:5173"]
-    # When both are set, every route except /health and /ws/runners requires HTTP basic auth.
-    basic_auth_user: str | None = None
-    basic_auth_password: str | None = None
-    # Login names treated as administrators; empty means nobody is (FR-024).
-    admin_users: list[str] = []
-    # Current user name when basic auth is off.
-    local_username: str = "local"
+    cors_origins: list[str] = []
+    # Public address of the instance (https://x.onrender.com, http://localhost:5173 in dev): builds the GitHub
+    # callback URL, turns on Secure cookies when https and is the origin accepted for cookie writes (ADR-0009).
+    public_url: str
+    # Created as the first administrator when no admin exists; ignored afterwards (FR-005).
+    root_admin_email: str
+    # The GitHub App users sign in with (research R1). No private key: only user-to-server tokens are used.
+    github_client_id: str
+    github_client_secret: str
+    github_app_slug: str
+    # Fernet key for stored GitHub tokens and the OAuth flow cookie (research R3, R6).
+    token_encryption_key: str
     # Directory with the built frontend (frontend/dist); served at / when set.
     static_dir: str | None = None
     # Serves the MCP server over HTTP at /mcp, authenticated with personal access tokens (feature 011).
@@ -56,6 +61,53 @@ class Settings(BaseSettings):
     @classmethod
     def _normalize_database_url(cls, value: str) -> str:
         return normalize_database_url(value)
+
+    @field_validator("public_url")
+    @classmethod
+    def _check_public_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError("public_url must be an http(s) URL such as https://my-app.onrender.com")
+        return value
+
+    @field_validator("root_admin_email")
+    @classmethod
+    def _normalize_root_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if "@" not in value:
+            raise ValueError("root_admin_email must be an email address")
+        return value
+
+    @field_validator("token_encryption_key")
+    @classmethod
+    def _check_fernet_key(cls, value: str) -> str:
+        try:
+            Fernet(value.encode())
+        except (ValueError, TypeError) as exc:
+            raise ValueError(
+                "token_encryption_key must be a Fernet key "
+                '(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")'
+            ) from exc
+        return value
+
+    @property
+    def public_origin(self) -> str:
+        parts = urlsplit(self.public_url)
+        return f"{parts.scheme}://{parts.netloc}"
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.public_url.startswith("https://")
+
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        """Origins accepted on writes authenticated by the session cookie (FR-017)."""
+        return frozenset({self.public_origin, *(origin.rstrip("/") for origin in self.cors_origins)})
+
+    @property
+    def github_redirect_uri(self) -> str:
+        return f"{self.public_url}/api/v1/auth/github/callback"
 
 
 @lru_cache

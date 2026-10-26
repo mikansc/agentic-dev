@@ -4,6 +4,7 @@ import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
 import { GLOBAL_SETTINGS_LABEL, GLOBAL_SETTINGS_PATH, TOKENS_LABEL, TOKENS_PATH } from '../../routes/paths';
 import { Button } from '../../styles/ui';
+import { UserMenu } from '../auth/UserMenu';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
 import type { ProjectStatus } from './ShellContext';
@@ -113,6 +114,7 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
       >
         <Settings size={16} aria-hidden />
       </IconLink>
+      <UserMenu />
     </Bar>
   );
 }

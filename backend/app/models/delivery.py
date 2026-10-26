@@ -35,7 +35,9 @@ class Delivery(UUIDPrimaryKey, Timestamps, Base):
     # Set while the delivery is archived (read-only, out of the list and the board). Not to be
     # confused with TaskCard.is_archived, which marks cards that reached Production.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, index=True)
+    # Login shown as the author; archived_by_id is null on rows archived before user accounts (shown as legacy).
     archived_by: Mapped[str | None] = mapped_column(String(200), default=None)
+    archived_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
     archive_reason: Mapped[str | None] = mapped_column(Text, default=None)
     # Immutable audit copy of the report, written when archived (ADR-0005); the report of an
     # archived delivery is served from it.

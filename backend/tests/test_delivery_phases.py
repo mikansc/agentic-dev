@@ -10,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from app.core.config import get_settings
 from app.core.database import db
 from app.models import Delivery, Project
 from app.schemas.delivery import DeliveryCreate
@@ -232,7 +231,6 @@ def test_archiving_or_deleting_the_deliveries_unlocks_the_phases(client: TestCli
     base = f"/api/v1/projects/{pid}/deliveries"
     assert client.post(f"{base}/{archived['id']}/archive", json={"reason": "Done"}).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}/phases").json()["active_deliveries"] == 1
-    get_settings().admin_users = ["local"]
     assert client.request("DELETE", f"{base}/{deleted['id']}", json={"confirm_title": "Deleted"}).status_code == 204
     config = client.get(f"/api/v1/projects/{pid}/phases").json()
     assert (config["editable"], config["active_deliveries"]) == (True, 0)

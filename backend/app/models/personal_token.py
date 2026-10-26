@@ -1,6 +1,7 @@
+import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, String
+from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -18,8 +19,8 @@ class PersonalAccessToken(UUIDPrimaryKey, Timestamps, Base):
 
     __tablename__ = "personal_access_tokens"
 
-    # The login that issued it (CurrentUser.username); there is no users table.
-    owner_username: Mapped[str] = mapped_column(String(200), index=True)
+    # The user who issued it (feature 012); tokens of the old shared login were dropped by migration 0007.
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     scope: Mapped[TokenScope] = mapped_column(str_enum(TokenScope))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)

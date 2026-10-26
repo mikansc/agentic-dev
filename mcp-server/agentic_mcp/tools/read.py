@@ -67,8 +67,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Mostra quem é o usuário do token: login, se é administrador, permissões, método de autenticação e "
-            "escopo do token (read = somente leitura, write = leitura e escrita). Use para saber o que o token permite."
+            "Mostra quem é o usuário do token: login do GitHub, nome, email, papel (admin ou member), permissões, "
+            "método de autenticação e escopo do token (read = somente leitura, write = leitura e escrita). "
+            "Use para saber o que o token permite."
         ),
     )
     async def get_current_user() -> dict[str, Any]:

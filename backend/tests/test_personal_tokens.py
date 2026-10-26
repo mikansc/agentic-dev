@@ -13,7 +13,7 @@ from app.core.security import hash_token
 from app.models import PersonalAccessToken
 from app.schemas.personal_token import PersonalTokenCreate
 from app.services import personal_tokens
-from tests.conftest import run_db
+from tests.conftest import run_db, user_with_login
 
 
 def create(client: TestClient, **overrides: Any) -> dict[str, Any]:
@@ -82,8 +82,10 @@ def test_list_hides_value_and_hash_newest_first(client: TestClient) -> None:
 
 
 def _issue_for(owner: str, name: str = "theirs") -> str:
+    owner_id = user_with_login(owner).id
+
     async def work(session: AsyncSession) -> str:
-        issued = await personal_tokens.issue(session, owner, PersonalTokenCreate(name=name, scope="write"))
+        issued = await personal_tokens.issue(session, owner_id, PersonalTokenCreate(name=name, scope="write"))
         return str(issued.id)
 
     return run_db(work)

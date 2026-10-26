@@ -163,6 +163,9 @@ export interface DeliverySummary {
   /** Set while the delivery is archived (read-only); all three are null otherwise. */
   archived_at: string | null;
   archived_by: string | null;
+  archived_by_id?: string | null;
+  /** Archived before user accounts (feature 012); absent in report snapshots taken before it. */
+  archived_by_legacy?: boolean;
   archive_reason: string | null;
   created_at: string;
   updated_at: string;
@@ -190,18 +193,109 @@ export interface RunWarning {
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
-export type Permission = 'delivery.delete' | 'settings.manage';
+export type Permission = 'delivery.delete' | 'settings.manage' | 'users.manage';
 
 export type TokenScope = 'read' | 'write';
 export type TokenState = 'active' | 'expired' | 'revoked';
 
+export type UserRole = 'admin' | 'member';
+
+/** The signed-in user (GET /me): a pre-registered user linked to a GitHub account (feature 012). */
 export interface Me {
+  id: string;
+  /** Same as github_login; keys per-user preferences. */
   username: string;
+  github_login: string;
+  name: string | null;
+  email: string;
+  avatar_url: string | null;
+  role: UserRole;
+  is_root: boolean;
   is_admin: boolean;
   permissions: Permission[];
   /** How this request authenticated; display only. */
-  auth_method?: 'basic' | 'local' | 'token';
-  token_scope?: TokenScope | null;
+  auth_method: 'session' | 'token';
+  token_scope: TokenScope | null;
+}
+
+/** A repository the user can pick: visible to them through an installation of the GitHub App. */
+export interface GitHubRepository {
+  full_name: string;
+  html_url: string;
+  default_branch: string;
+  private: boolean;
+  owner: string;
+}
+
+export interface GitHubRepositoryList {
+  repositories: GitHubRepository[];
+  /** Where to install or configure the App when a repository is missing. */
+  install_url: string;
+  truncated: boolean;
+}
+
+export type RepositoryAccess = 'granted' | 'denied' | 'unknown';
+
+export type UserStatus = 'pending' | 'active' | 'disabled';
+
+/** Who did something, in user lists and the audit trail. */
+export interface UserRef {
+  id: string;
+  email: string;
+  github_login: string | null;
+}
+
+/** A user pre-registered by an admin; linked to GitHub on the first sign-in (feature 012). */
+export interface User {
+  id: string;
+  email: string;
+  github_login: string | null;
+  name: string | null;
+  avatar_url: string | null;
+  role: UserRole;
+  status: UserStatus;
+  is_root: boolean;
+  invited_by: UserRef | null;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface UserCreate {
+  email: string;
+  role: UserRole;
+}
+
+export interface UserUpdate {
+  email?: string;
+  role?: UserRole;
+}
+
+export type AuditEventType =
+  | 'login'
+  | 'login_refused'
+  | 'logout'
+  | 'account_linked'
+  | 'user_created'
+  | 'email_changed'
+  | 'role_changed'
+  | 'user_disabled'
+  | 'user_reactivated'
+  | 'root_created';
+
+export interface AuditEvent {
+  id: string;
+  created_at: string;
+  type: AuditEventType;
+  actor: UserRef | null;
+  target: UserRef | null;
+  github_login: string | null;
+  reason: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface AuditEventPage {
+  items: AuditEvent[];
+  next_offset: number | null;
 }
 
 /** Personal access token used by API clients such as the MCP server; never includes the value. */
@@ -238,6 +332,9 @@ export interface ArchiveEvent {
   action: ArchiveAction;
   reason: string | null;
   actor: string;
+  actor_id?: string | null;
+  /** Recorded before user accounts (feature 012); absent in report snapshots taken before it. */
+  actor_legacy?: boolean;
   phase: DeliveryPhase;
   phase_name: string;
   created_at: string;

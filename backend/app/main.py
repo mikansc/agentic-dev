@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
@@ -11,7 +12,19 @@ from starlette.routing import Route
 from agentic_mcp.http import McpHttpApp, build_http_app
 
 from app.api import websocket
-from app.api.v1 import agents, cards, deliveries, me, phases, projects, settings as app_settings, tokens
+from app.api.v1 import (
+    agents,
+    auth,
+    cards,
+    deliveries,
+    github,
+    me,
+    phases,
+    projects,
+    settings as app_settings,
+    tokens,
+    users,
+)
 from app.core.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
@@ -19,6 +32,7 @@ from app.core.spa import SpaStaticFiles
 from app.services.delivery_archive import backfill_report_snapshots
 from app.services.errors import DomainError
 from app.services.orchestrator import orchestrator
+from app.services.users import ensure_root_admin
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +49,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 @contextlib.asynccontextmanager
 async def _control_plane() -> AsyncIterator[None]:
+    # Before anything else, so a brand-new instance always has someone who can sign in (FR-005).
+    await ensure_root_admin(db.session)
     await orchestrator.recover_after_restart()
     filled = await backfill_report_snapshots(db.session)
     if filled:
@@ -49,8 +65,36 @@ async def _control_plane() -> AsyncIterator[None]:
         await db.dispose()
 
 
+# Settings of the shared login, removed by feature 012: ignored, but worth telling the operator.
+REMOVED_SETTINGS = (
+    "AGENTIC_BASIC_AUTH_USER",
+    "AGENTIC_BASIC_AUTH_PASSWORD",
+    "AGENTIC_ADMIN_USERS",
+    "AGENTIC_LOCAL_USERNAME",
+)
+
+
+GITHUB_CALLBACK_PATH = "/api/v1/auth/github/callback"
+
+
+class RedactOAuthCallback(logging.Filter):
+    """Keeps the one-time `code` and `state` of the GitHub callback out of uvicorn's access log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and str(args[2]).startswith(GITHUB_CALLBACK_PATH + "?"):
+            record.args = (*args[:2], GITHUB_CALLBACK_PATH + "?[redacted]", *args[3:])
+        return True
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
+    access_log = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, RedactOAuthCallback) for f in access_log.filters):
+        access_log.addFilter(RedactOAuthCallback())
+    leftover = [name for name in REMOVED_SETTINGS if name in os.environ]
+    if leftover:
+        logger.warning("Ignoring removed settings (sign-in is now with GitHub): %s", ", ".join(leftover))
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
@@ -59,12 +103,12 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    # Always installed: personal access tokens work with or without basic auth (ADR-0007).
+    # Session cookie (GitHub login) or personal access token; see app.core.auth (ADR-0009).
     app.add_middleware(
         AuthMiddleware,
-        username=settings.basic_auth_user,
-        password=settings.basic_auth_password,
         mcp_enabled=settings.mcp_http_enabled,
+        allowed_origins=settings.allowed_origins,
+        cookie_secure=settings.cookie_secure,
     )
 
     @app.exception_handler(DomainError)
@@ -86,6 +130,9 @@ def create_app() -> FastAPI:
         me.router,
         app_settings.router,
         tokens.router,
+        auth.router,
+        users.router,
+        github.router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)

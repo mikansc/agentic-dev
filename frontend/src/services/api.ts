@@ -11,7 +11,9 @@ import type {
   DeliveryPhase,
   DeliveryReport,
   DeliverySummary,
+  GitHubRepositoryList,
   KanbanColumn,
+  AuditEventPage,
   Me,
   PersonalToken,
   PersonalTokenCreate,
@@ -22,15 +24,45 @@ import type {
   PipelineStep,
   ProjectCreated,
   ProjectUpdate,
+  RepositoryAccess,
   Stage,
   TaskCard,
+  User,
+  UserCreate,
+  UserUpdate,
 } from '../types/api';
+import { LOGIN_PATH } from '../routes/paths';
 
-// Production builds set VITE_API_URL="" and are served behind the same origin as the API.
-export const API_BASE_URL: string =
-  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8000' : window.location.origin);
+// Same origin as the API: the backend serves production builds, and in dev Vite proxies /api and /ws to it,
+// so the session cookie lives on one origin (feature 012, research R10).
+export const API_BASE_URL: string = import.meta.env.VITE_API_URL || window.location.origin;
 
 export const http = axios.create({ baseURL: `${API_BASE_URL}/api/v1` });
+
+/** Where "Entrar com GitHub" (and "Reautorize o GitHub") sends the browser; it comes back to `next`. */
+export function githubLoginUrl(next: string): string {
+  return `${API_BASE_URL}/api/v1/auth/github/login?next=${encodeURIComponent(next)}`;
+}
+
+/** The /login URL that brings the user back to the current page after signing in. */
+export function loginRedirect(location: Pick<Location, 'pathname' | 'search'> = window.location): string {
+  const next = `${location.pathname}${location.search}`;
+  return next === '/' || next.startsWith(LOGIN_PATH) ? LOGIN_PATH : `${LOGIN_PATH}?next=${encodeURIComponent(next)}`;
+}
+
+// A session that ends mid-use (expired, signed out elsewhere, user disabled) sends the user to /login.
+// GET /me is left to RequireAuth, which decides before anything renders.
+http.interceptors.response.use(undefined, (error: unknown) => {
+  if (
+    error instanceof AxiosError &&
+    error.response?.status === 401 &&
+    error.config?.url !== '/me' &&
+    !window.location.pathname.startsWith(LOGIN_PATH)
+  ) {
+    window.location.assign(loginRedirect());
+  }
+  return Promise.reject(error);
+});
 
 export function wsUrl(path: string): string {
   return API_BASE_URL.replace(/^http/, 'ws') + path;
@@ -60,6 +92,11 @@ export interface PhaseConfigUpdate {
   phases: { key?: string; name: string }[];
 }
 
+/** The user has no usable GitHub authorization: they must sign in with GitHub again (409). */
+export function isGitHubAuthorizationRequired(error: unknown): boolean {
+  return errorCode(error) === 'github_authorization_required';
+}
+
 export function errorCode(error: unknown): string | undefined {
   return error instanceof AxiosError ? (error.response?.data as ApiErrorBody | undefined)?.code : undefined;
 }
@@ -78,6 +115,17 @@ const data = <T>(p: Promise<{ data: T }>): Promise<T> => p.then((r) => r.data);
 
 export const api = {
   getMe: () => data<Me>(http.get('/me')),
+  logout: () => http.post('/auth/logout').then(() => undefined),
+  listGitHubRepositories: () => data<GitHubRepositoryList>(http.get('/github/repositories')),
+  getRepositoryAccess: (projectId: string) =>
+    data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
+  listUsers: () => data<User[]>(http.get('/users', { params: { limit: 500 } })),
+  createUser: (body: UserCreate) => data<User>(http.post('/users', body)),
+  updateUser: (id: string, body: UserUpdate) => data<User>(http.patch(`/users/${id}`, body)),
+  deactivateUser: (id: string) => data<User>(http.post(`/users/${id}/deactivate`)),
+  reactivateUser: (id: string) => data<User>(http.post(`/users/${id}/reactivate`)),
+  listAuditEvents: (offset = 0, limit = 50) =>
+    data<AuditEventPage>(http.get('/audit-events', { params: { offset, limit } })),
   getSettings: () => data<AppSettings>(http.get('/settings')),
   updateSettings: (body: AppSettingsUpdate) => data<AppSettings>(http.put('/settings', body)),
   resetSettings: () => data<AppSettings>(http.post('/settings/reset')),

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 
 from app.models.enums import (
     AgentRunStatus,
@@ -77,9 +77,16 @@ class ArchiveEventRead(BaseModel):
     action: DeliveryArchiveAction
     reason: str | None
     actor: str
+    # Null on events recorded before user accounts (feature 012): `actor` is then a legacy name.
+    actor_id: uuid.UUID | None = None
     phase: str
     phase_name: str = ""
     created_at: datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def actor_legacy(self) -> bool:
+        return self.actor_id is None
 
 
 class ProjectRef(BaseModel):
