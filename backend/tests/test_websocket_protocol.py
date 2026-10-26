@@ -8,9 +8,10 @@ from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings
+from app.services.sessions import SESSION_COOKIE
 from app.main import create_app
 from app.services.connection_manager import manager
-from tests.conftest import AGENT, make_project, put_inline_pipeline
+from tests.conftest import AGENT, make_project, put_inline_pipeline, sign_in
 
 
 def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
@@ -353,6 +354,7 @@ def test_restart_releases_jobs_left_running(client: TestClient) -> None:
 
     # A fresh app on the same database is a restarted server.
     with TestClient(create_app()) as restarted:
+        sign_in(restarted, client.cookies[SESSION_COOKIE])
         stored = restarted.get(f"/api/v1/cards/{card['id']}").json()
         assert (stored["status"], stored["last_error"]) == ("runner_disconnected", "Server restarted during the job")
         stage = restarted.get(base).json()["stages"][0]
@@ -563,7 +565,6 @@ def test_archive_broadcasts_delivery_updated_with_archived_flag(client: TestClie
 
 
 def test_delete_broadcasts_to_clients(client: TestClient) -> None:
-    get_settings().admin_users = ["local"]
     project = make_project(client)
     delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
     base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"

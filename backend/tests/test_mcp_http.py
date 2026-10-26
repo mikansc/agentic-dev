@@ -20,8 +20,7 @@ from agentic_mcp.server import INSTRUCTIONS, build_server
 from app.core.config import get_settings
 from app.main import create_app
 from app.services import personal_tokens
-from tests.test_hosting import AUTH, AUTH_HEADER
-from tests.test_token_auth import bearer, issue
+from tests.conftest import bearer, issue, user_with_login
 
 HEADERS = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
 UNAUTHENTICATED = {"detail": "Invalid or expired access token", "code": "unauthenticated"}
@@ -209,10 +208,10 @@ def test_expired_and_revoked_tokens_are_401(client: TestClient, monkeypatch: pyt
     assert_mcp_unauthenticated(rpc(client, "ping", token=token))
 
 
-def test_basic_auth_does_not_open_mcp(configured: Any) -> None:
-    app = configured(basic_auth_user=AUTH[0], basic_auth_password=AUTH[1])
-    assert app.get("/api/v1/projects", headers=AUTH_HEADER).status_code == 200
-    assert_mcp_unauthenticated(app.post("/mcp", headers={**HEADERS, **AUTH_HEADER}, content="{}"))
+def test_session_cookie_does_not_open_mcp(client: TestClient) -> None:
+    # The fixture's client carries a valid session; /mcp still asks for a token.
+    assert client.get("/api/v1/projects").status_code == 200
+    assert_mcp_unauthenticated(client.post("/mcp", headers=HEADERS, content="{}"))
 
 
 def test_read_token_reads_but_cannot_write(client: TestClient) -> None:
@@ -227,8 +226,7 @@ def test_read_token_reads_but_cannot_write(client: TestClient) -> None:
 
 
 def test_calls_carry_the_owners_permissions(client: TestClient) -> None:
-    get_settings().admin_users = ["boss"]
-    _, boss = issue(owner="boss")
+    _, boss = issue(owner=user_with_login("boss", role="admin").id)
     _, dev = issue(owner="dev")
     assert parsed(client, "get_current_user", boss)["is_admin"] is True
     me = parsed(client, "get_current_user", dev)
@@ -312,3 +310,21 @@ def test_enabled_by_default(client: TestClient) -> None:
     assert get_settings().mcp_http_enabled is True
     _, token = issue()
     assert rpc(client, "ping", token=token).status_code == 200
+
+
+# --- 012: tokens belong to users ----------------------------------------------------------------
+
+
+def test_current_user_is_the_tokens_github_account(client: TestClient) -> None:
+    owner = user_with_login("octocat")
+    _, token = issue(owner=owner.id)
+    me = parsed(client, "get_current_user", token)
+    assert (me["id"], me["github_login"], me["role"], me["auth_method"]) == (str(owner.id), "octocat", "member", "token")
+
+
+def test_tokens_of_disabled_users_are_refused(client: TestClient) -> None:
+    owner = user_with_login("leaver")
+    _, token = issue(owner=owner.id)
+    assert rpc(client, "ping", token=token).status_code == 200
+    assert client.post(f"/api/v1/users/{owner.id}/deactivate").status_code == 200
+    assert_mcp_unauthenticated(rpc(client, "ping", token=token))

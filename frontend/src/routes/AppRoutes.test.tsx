@@ -9,7 +9,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import { emptyPipeline, LocationProbe, makeAppSettings, makeProject } from '../test/utils';
+import { emptyPipeline, LocationProbe, makeAppSettings, makeMe, makeProject } from '../test/utils';
 import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
 
@@ -47,7 +47,7 @@ const location = () => screen.getByTestId('location').textContent;
 describe('AppRoutes', () => {
   beforeEach(() => {
     localStorage.clear();
-    vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'alice', is_admin: false, permissions: [] });
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
     vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
     vi.spyOn(api, 'getProject').mockImplementation(async (id) => {
@@ -151,11 +151,18 @@ describe('AppRoutes', () => {
     async function fillAndSubmit() {
       const dialog = await screen.findByRole('dialog', { name: 'Novo projeto' });
       await userEvent.type(within(dialog).getByLabelText('Nome'), 'Gamma');
-      await userEvent.type(within(dialog).getByLabelText('Repositório GitHub'), 'https://github.com/acme/gamma');
+      await userEvent.click(await within(dialog).findByRole('option', { name: 'acme/gamma' }));
       await userEvent.click(within(dialog).getByRole('button', { name: 'Criar projeto' }));
     }
 
     beforeEach(() => {
+      vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue({
+        repositories: [
+          { full_name: 'acme/gamma', html_url: 'https://github.com/acme/gamma', default_branch: 'main', private: false, owner: 'acme' },
+        ],
+        install_url: 'https://github.com/apps/agentic-dev/installations/new',
+        truncated: false,
+      });
       const created = makeProject({ id: 'p9', name: 'Gamma' });
       vi.spyOn(api, 'createProject').mockImplementation(async () => {
         projects.push(created);

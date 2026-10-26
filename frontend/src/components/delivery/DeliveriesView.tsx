@@ -14,6 +14,7 @@ import { DeliveryHistory } from './DeliveryHistory';
 import { DeliveryReport } from './DeliveryReport';
 import { PhaseStepper } from './PhaseStepper';
 import { StageEditor } from './StageEditor';
+import { authorLabel } from '../../services/authorship';
 
 const Layout = styled.div`
   display: grid;
@@ -173,7 +174,7 @@ export function DeliveriesView({ projectId, tab, onOpenCard }: Props) {
                 ) : (
                   <>
                     <Muted>
-                      {formatDate(d.archived_at)} · {d.archived_by}
+                      {formatDate(d.archived_at)} · {authorLabel(d.archived_by, d.archived_by_legacy)}
                     </Muted>
                     <Reason>{d.archive_reason}</Reason>
                   </>

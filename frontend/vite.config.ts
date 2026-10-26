@@ -4,7 +4,14 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5173 },
+  server: {
+    port: 5173,
+    // The backend on :8000 answers /api and /ws, keeping the session cookie on this origin (feature 012).
+    proxy: {
+      '/api': 'http://localhost:8000',
+      '/ws': { target: 'ws://localhost:8000', ws: true },
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,

@@ -4,14 +4,14 @@ import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeAppSettings, renderWithProviders } from '../../test/utils';
+import { makeAppSettings, makeMe, renderWithProviders } from '../../test/utils';
 import type { AppSettings, Permission } from '../../types/api';
 import { GlobalSettingsForm } from './GlobalSettingsForm';
 
 const SAVED = makeAppSettings({ instance_name: 'Agentic Dev' });
 
 function setup(permissions: Permission[] = ['settings.manage'], settings: AppSettings = SAVED) {
-  vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'alice', is_admin: permissions.length > 0, permissions });
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(queryKeys.appSettings, settings);
   renderWithProviders(<GlobalSettingsForm settings={settings} />, client);

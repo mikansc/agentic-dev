@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ProjectContext } from '../components/layout/ProjectLayout';
 import { theme } from '../styles/theme';
-import type { Agent, AgentRun, AppSettings, DeliverySummary, PhaseConfig, Pipeline, PipelineStep, Project, TaskCard } from '../types/api';
+import type { Agent, AgentRun, AppSettings, DeliverySummary, Me, PhaseConfig, Pipeline, PipelineStep, Project, TaskCard } from '../types/api';
 
 interface RenderOptions {
   client?: QueryClient;
@@ -206,4 +207,36 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     new_project_auto_advance: { backlog: false, todo: false, doing: false, review: false, staging: false },
     ...overrides,
   };
+}
+
+export function makeMe(overrides: Partial<Me> = {}): Me {
+  const login = overrides.github_login ?? overrides.username ?? 'alice';
+  const permissions = overrides.permissions ?? [];
+  return {
+    id: 'u1',
+    username: login,
+    github_login: login,
+    name: null,
+    email: `${login}@example.com`,
+    avatar_url: null,
+    role: permissions.length > 0 ? 'admin' : 'member',
+    is_root: false,
+    is_admin: permissions.length > 0,
+    permissions,
+    auth_method: 'session',
+    token_scope: null,
+    ...overrides,
+  };
+}
+
+/** The error axios raises for a 401 (no session). */
+export function unauthorized() {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('401', 'ERR_BAD_REQUEST', config, null, {
+    status: 401,
+    statusText: 'Unauthorized',
+    headers: {},
+    config,
+    data: { detail: 'Authentication required', code: 'unauthenticated' },
+  });
 }

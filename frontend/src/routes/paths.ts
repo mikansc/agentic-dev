@@ -17,6 +17,13 @@ export const SECTION_LABELS: Record<Section, string> = {
 export const GLOBAL_SETTINGS_PATH = '/settings';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
 
+/** Sign in with GitHub; outside the app shell. */
+export const LOGIN_PATH = '/login';
+
+/** User management and audit trail (admins with users.manage). */
+export const USERS_PATH = '/settings/users';
+export const USERS_LABEL = 'Usuários';
+
 /** The current user's personal access tokens (MCP server); also outside any project. */
 export const TOKENS_PATH = '/tokens';
 export const TOKENS_LABEL = 'Tokens de acesso';

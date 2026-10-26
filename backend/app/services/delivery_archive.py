@@ -87,7 +87,7 @@ async def archive_delivery(session: AsyncSession, delivery: Delivery, reason: st
     result = await session.execute(
         update(Delivery)
         .where(Delivery.id == delivery.id, Delivery.archived_at.is_(None))
-        .values(archived_at=utcnow(), archived_by=user.username, archive_reason=reason)
+        .values(archived_at=utcnow(), archived_by=user.username, archived_by_id=user.id, archive_reason=reason)
         .execution_options(synchronize_session=False)
     )
     if result.rowcount == 0:  # type: ignore[attr-defined]
@@ -99,6 +99,7 @@ async def archive_delivery(session: AsyncSession, delivery: Delivery, reason: st
             action=DeliveryArchiveAction.ARCHIVE,
             reason=reason,
             actor=user.username,
+            actor_id=user.id,
             phase=delivery.phase,
         )
     )
@@ -164,7 +165,7 @@ async def delete_delivery(session: AsyncSession, delivery: Delivery, confirm_tit
     await _ensure_idle(session, delivery)
     delivery_id, project_id = delivery.id, delivery.project_id
     session.add(
-        DeliveryDeletion(delivery_id=delivery_id, project_id=project_id, title=delivery.title, deleted_by=user.username)
+        DeliveryDeletion(delivery_id=delivery_id, project_id=project_id, title=delivery.title, deleted_by=user.username, deleted_by_id=user.id)
     )
     # AgentRun is not an ORM child of Delivery; delete its rows explicitly so the result does
     # not depend on the database enforcing ON DELETE CASCADE (SQLite in tests does not).

@@ -13,13 +13,22 @@ services:
     envVars:
       - key: AGENTIC_DATABASE_URL
         sync: false
-      - key: AGENTIC_BASIC_AUTH_USER
-        value: admin
-      - key: AGENTIC_BASIC_AUTH_PASSWORD
-        generateValue: true
-      # JSON list of logins allowed to delete and unarchive deliveries, e.g. ["admin"].
-      # Empty means nobody can.
-      - key: AGENTIC_ADMIN_USERS
+      # Sign-in with GitHub (feature 012). Guide: deploy/README.md, step 2.
+      # Public address of this service, e.g. https://agentic-dev-xxxx.onrender.com
+      - key: AGENTIC_PUBLIC_URL
+        sync: false
+      # Email (verified on GitHub) of the first administrator, created when no admin exists.
+      - key: AGENTIC_ROOT_ADMIN_EMAIL
+        sync: false
+      - key: AGENTIC_GITHUB_CLIENT_ID
+        sync: false
+      - key: AGENTIC_GITHUB_CLIENT_SECRET
+        sync: false
+      # The GitHub App's slug, as in https://github.com/apps/<slug>
+      - key: AGENTIC_GITHUB_APP_SLUG
+        sync: false
+      # Fernet key: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+      - key: AGENTIC_TOKEN_ENCRYPTION_KEY
         sync: false
       # JSON list of Host values accepted at /mcp (the remote MCP server), e.g. ["agentic-dev-xxxx.onrender.com"].
       # Empty accepts any host; a personal access token is always required.

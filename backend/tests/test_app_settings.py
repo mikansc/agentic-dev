@@ -1,6 +1,7 @@
 """Global app settings: GET/PUT /settings and POST /settings/reset (contracts/settings-api.md)."""
 
 from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -18,8 +19,7 @@ def default_app_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "app_name", DEFAULT_NAME)
 
 
-def as_admin() -> None:
-    get_settings().admin_users = ["local"]
+Login = Callable[..., tuple[TestClient, Any]]
 
 
 def body(**overrides: Any) -> dict[str, Any]:
@@ -37,19 +37,18 @@ def test_get_follows_the_environment_name_while_nothing_is_saved(client: TestCli
     assert client.get("/api/v1/settings").json()["instance_name"] == "Agentic Dev"
 
 
-def test_regular_users_can_read(client: TestClient) -> None:
-    get_settings().admin_users = []
-    assert client.get("/api/v1/settings").status_code == 200
+def test_regular_users_can_read(login_as: Login) -> None:
+    member, _ = login_as(role="member")
+    assert member.get("/api/v1/settings").status_code == 200
 
 
-def test_me_lists_settings_manage_only_for_admins(client: TestClient) -> None:
-    assert "settings.manage" not in client.get("/api/v1/me").json()["permissions"]
-    get_settings().admin_users = ["local"]
+def test_me_lists_settings_manage_only_for_admins(client: TestClient, login_as: Login) -> None:
+    member, _ = login_as(role="member")
+    assert "settings.manage" not in member.get("/api/v1/me").json()["permissions"]
     assert "settings.manage" in client.get("/api/v1/me").json()["permissions"]
 
 
 def test_put_saves_and_the_saved_name_wins_over_the_environment(client: TestClient) -> None:
-    as_admin()
     saved = body(new_project_auto_advance={**ALL_OFF, "todo": True})
     response = client.put("/api/v1/settings", json=saved)
     assert response.status_code == 200
@@ -59,14 +58,12 @@ def test_put_saves_and_the_saved_name_wins_over_the_environment(client: TestClie
 
 
 def test_put_trims_the_name(client: TestClient) -> None:
-    as_admin()
     assert client.put("/api/v1/settings", json=body(instance_name="  Nome  ")).json()["instance_name"] == "Nome"
     assert client.get("/api/v1/settings").json()["instance_name"] == "Nome"
 
 
 @pytest.mark.parametrize("name", ["", "   ", "x" * 61])
 def test_put_rejects_an_invalid_name(client: TestClient, name: str) -> None:
-    as_admin()
     response = client.put("/api/v1/settings", json=body(instance_name=name))
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"][-1] == "instance_name"
@@ -83,21 +80,18 @@ def test_put_rejects_an_invalid_name(client: TestClient, name: str) -> None:
     ids=["missing-column", "production", "unknown-column", "string-value"],
 )
 def test_put_rejects_an_invalid_auto_advance_map(client: TestClient, auto_advance: dict[str, Any]) -> None:
-    as_admin()
     response = client.put("/api/v1/settings", json=body(new_project_auto_advance=auto_advance))
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"][1] == "new_project_auto_advance"
 
 
 def test_put_rejects_extra_fields(client: TestClient) -> None:
-    as_admin()
     assert client.put("/api/v1/settings", json={**body(), "theme": "dark"}).status_code == 422
 
 
-@pytest.mark.parametrize("admins", [["someone-else"], []], ids=["regular-user", "no-admins"])
-def test_put_without_permission_is_forbidden(client: TestClient, admins: list[str]) -> None:
-    get_settings().admin_users = admins
-    response = client.put("/api/v1/settings", json=body())
+def test_put_without_permission_is_forbidden(client: TestClient, login_as: Login) -> None:
+    member, _ = login_as(role="member")
+    response = member.put("/api/v1/settings", json=body())
     assert response.status_code == 403
     assert response.json()["permission"] == "settings.manage"
     assert client.get("/api/v1/settings").json() == {"instance_name": DEFAULT_NAME, "new_project_auto_advance": ALL_OFF}
@@ -110,7 +104,6 @@ def _auto_advance_of(client: TestClient, project_id: str) -> dict[str, bool]:
 
 def test_new_projects_copy_the_default_auto_advance(client: TestClient) -> None:
     before = make_project(client, name="Antes")
-    as_admin()
     client.put("/api/v1/settings", json=body(new_project_auto_advance={**ALL_OFF, "todo": True, "review": True}))
     after = make_project(client, name="Depois")
     assert _auto_advance_of(client, after["id"]) == {**ALL_OFF, "todo": True, "review": True, "production": False}
@@ -118,7 +111,6 @@ def test_new_projects_copy_the_default_auto_advance(client: TestClient) -> None:
 
 
 def test_reset_restores_the_defaults_and_follows_the_environment_again(client: TestClient) -> None:
-    as_admin()
     client.put("/api/v1/settings", json=body(new_project_auto_advance={**ALL_OFF, "doing": True}))
     response = client.post("/api/v1/settings/reset")
     assert response.status_code == 200
@@ -127,12 +119,10 @@ def test_reset_restores_the_defaults_and_follows_the_environment_again(client: T
     assert client.get("/api/v1/settings").json()["instance_name"] == "Agentic Dev"
 
 
-@pytest.mark.parametrize("admins", [["someone-else"], []], ids=["regular-user", "no-admins"])
-def test_reset_without_permission_is_forbidden(client: TestClient, admins: list[str]) -> None:
-    as_admin()
+def test_reset_without_permission_is_forbidden(client: TestClient, login_as: Login) -> None:
     client.put("/api/v1/settings", json=body())
-    get_settings().admin_users = admins
-    response = client.post("/api/v1/settings/reset")
+    member, _ = login_as(role="member")
+    response = member.post("/api/v1/settings/reset")
     assert response.status_code == 403
     assert response.json()["permission"] == "settings.manage"
     assert client.get("/api/v1/settings").json() == body()

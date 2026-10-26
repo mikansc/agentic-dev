@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models.enums import StageStatus
 from app.schemas.task_card import TaskCardRead
@@ -66,9 +66,16 @@ class DeliverySummary(BaseModel):
     phase_name: str = ""
     archived_at: datetime | None = None
     archived_by: str | None = None
+    # Null when archived before user accounts (feature 012): `archived_by` is then a legacy name.
+    archived_by_id: uuid.UUID | None = None
     archive_reason: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def archived_by_legacy(self) -> bool:
+        return self.archived_by is not None and self.archived_by_id is None
 
 
 class DeliveryRead(DeliverySummary):

@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from datetime import datetime
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -8,7 +9,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, null, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.core.database import db
 from app.models import (
     AgentRun,
@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.services import delivery_report as delivery_report_service
 from app.services.delivery_archive import backfill_report_snapshots
-from tests.conftest import make_agent, make_project, put_inline_pipeline, run_db
+from tests.conftest import get_user, make_agent, make_project, put_inline_pipeline, run_db
 
 REASON = "Replaced by the SSO delivery"
 
@@ -112,7 +112,7 @@ def test_archive_moves_delivery_to_the_archive(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["archived_at"] is not None
-    assert body["archived_by"] == "local"
+    assert body["archived_by"] == "admin"
     assert body["archive_reason"] == REASON
     assert _archive(client, project_id, newer["id"]).status_code == 200
 
@@ -122,7 +122,7 @@ def test_archive_moves_delivery_to_the_archive(client: TestClient) -> None:
     assert [d["id"] for d in archived] == [newer["id"], older["id"]]
     assert archived[1]["archive_reason"] == REASON
 
-    assert _events(older["id"]) == [("archive", REASON, "local", "discovery")]
+    assert _events(older["id"]) == [("archive", REASON, "admin", "discovery")]
 
 
 def test_archiving_twice_is_refused(client: TestClient) -> None:
@@ -133,10 +133,22 @@ def test_archiving_twice_is_refused(client: TestClient) -> None:
     assert response.json()["code"] == "delivery_archived"
 
 
-def test_archive_uses_the_configured_local_username(client: TestClient) -> None:
-    get_settings().local_username = "dev"
+def test_archive_records_the_user(client: TestClient) -> None:
     project_id, delivery = _create(client)
-    assert _archive(client, project_id, delivery["id"]).json()["archived_by"] == "dev"
+    body = _archive(client, project_id, delivery["id"]).json()
+    assert (body["archived_by"], body["archived_by_id"], body["archived_by_legacy"]) == ("admin", str(get_user().id), False)
+
+
+def test_archives_from_before_user_accounts_are_legacy(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    _archive(client, project_id, delivery["id"])
+
+    async def forget_user(session: AsyncSession) -> None:
+        await session.execute(update(Delivery).where(Delivery.id == uuid.UUID(delivery["id"])).values(archived_by_id=None))
+
+    run_db(forget_user)
+    body = client.get(_base(project_id, delivery["id"])).json()
+    assert (body["archived_by"], body["archived_by_legacy"]) == ("admin", True)
 
 
 # ---------- blocked by active work ----------
@@ -261,26 +273,22 @@ def test_refused_second_archive_adds_no_event(client: TestClient) -> None:
 # ---------- permanent archive and report snapshot (007 US3) ----------
 
 
-def _as_admin() -> None:
-    get_settings().admin_users = ["local"]
-
-
 @pytest.mark.parametrize("admin", [False, True])
-def test_archived_deliveries_cannot_be_unarchived(client: TestClient, admin: bool) -> None:
-    if admin:
-        _as_admin()
+def test_archived_deliveries_cannot_be_unarchived(
+    client: TestClient, login_as: Callable[..., tuple[TestClient, Any]], admin: bool
+) -> None:
     project_id, delivery = _create(client)
     _archive(client, project_id, delivery["id"])
-    response = client.post(f"{_base(project_id, delivery['id'])}/unarchive")
+    actor = client if admin else login_as(role="member")[0]
+    response = actor.post(f"{_base(project_id, delivery['id'])}/unarchive")
     assert response.status_code == 409
     assert response.json()["code"] == "delivery_archive_permanent"
     assert client.get(_base(project_id, delivery["id"])).json()["archived_at"] is not None
-    assert _events(delivery["id"]) == [("archive", REASON, "local", "discovery")]
+    assert _events(delivery["id"]) == [("archive", REASON, "admin", "discovery")]
 
 
 def test_admins_no_longer_get_the_unarchive_permission(client: TestClient) -> None:
-    _as_admin()
-    assert client.get("/api/v1/me").json()["permissions"] == ["delivery.delete", "settings.manage"]
+    assert client.get("/api/v1/me").json()["permissions"] == ["delivery.delete", "settings.manage", "users.manage"]
 
 
 def _snapshot(delivery_id: str) -> dict[str, Any] | None:
@@ -367,7 +375,6 @@ def test_snapshot_survives_phase_pipeline_project_and_agent_changes(client: Test
 
 
 def test_deleting_an_archived_delivery_removes_its_snapshot(client: TestClient) -> None:
-    _as_admin()
     project_id, delivery = _create(client)
     _archive(client, project_id, delivery["id"])
     assert _delete(client, project_id, delivery["id"], "Auth").status_code == 204
@@ -451,23 +458,22 @@ def _counts(delivery_id: str, card_ids: list[str]) -> dict[str, int]:
     return run_db(work)
 
 
-def test_delete_requires_the_permission(client: TestClient) -> None:
+def test_delete_requires_the_permission(client: TestClient, login_as: Callable[..., tuple[TestClient, Any]]) -> None:
     project_id, delivery = _create(client)
-    response = _delete(client, project_id, delivery["id"], "Auth")
+    member, _ = login_as(role="member")
+    response = _delete(member, project_id, delivery["id"], "Auth")
     assert response.status_code == 403
     assert response.json() == {"detail": "Permission required", "code": "forbidden", "permission": "delivery.delete"}
     assert client.get(_base(project_id, delivery["id"])).status_code == 200
 
 
 def test_delete_requires_the_exact_title(client: TestClient) -> None:
-    _as_admin()
     project_id, delivery = _create(client)
     assert _delete(client, project_id, delivery["id"], "auth").status_code == 422
     assert client.get(_base(project_id, delivery["id"])).status_code == 200
 
 
 def test_delete_is_blocked_while_agents_work(client: TestClient) -> None:
-    _as_admin()
     project_id, delivery = _create(client)
     card = _add_card(client, delivery["id"])
     _set_card(card["id"], status=CardStatus.RUNNING)
@@ -478,7 +484,6 @@ def test_delete_is_blocked_while_agents_work(client: TestClient) -> None:
 
 @pytest.mark.parametrize("archived", [True, False])
 def test_delete_removes_everything_and_keeps_a_trace(client: TestClient, archived: bool) -> None:
-    _as_admin()
     project_id, delivery = _create(client)
     cards = [_add_card(client, delivery["id"], f"Card {i}")["id"] for i in range(2)]
     _add_run(project_id, AgentRunStatus.SUCCESS, delivery_id=delivery["id"])
@@ -504,4 +509,4 @@ def test_delete_removes_everything_and_keeps_a_trace(client: TestClient, archive
         rows = await session.scalars(select(DeliveryDeletion))
         return [(str(r.delivery_id), str(r.project_id), r.title, r.deleted_by) for r in rows]
 
-    assert run_db(deletions) == [(delivery["id"], project_id, "Auth", "local")]
+    assert run_db(deletions) == [(delivery["id"], project_id, "Auth", "admin")]

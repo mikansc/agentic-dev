@@ -8,6 +8,8 @@ export const queryKeys = {
   me: ['me'] as const,
   appSettings: ['appSettings'] as const,
   tokens: ['tokens'] as const,
+  users: ['users'] as const,
+  auditEvents: (offset: number) => ['auditEvents', offset] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   pipeline: (id: string) => ['pipeline', id] as const,

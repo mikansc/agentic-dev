@@ -15,6 +15,7 @@ import {
 import { StatusBadge } from '../kanban/StatusBadge';
 import { RUN_STATUS_LABELS, WARNING_TEXT } from '../runs/AgentRunList';
 import { DeliveryActions } from './DeliveryActions';
+import { authorLabel } from '../../services/authorship';
 
 /** Outputs longer than this start collapsed (expanded when printing). */
 export const COLLAPSE_LINES = 40;
@@ -174,7 +175,7 @@ export function ReportView({ report }: { report: Report }) {
         <dt>Arquivada em</dt>
         <dd>{formatDate(delivery.archived_at)}</dd>
         <dt>Arquivada por</dt>
-        <dd>{delivery.archived_by ?? '—'}</dd>
+        <dd>{authorLabel(delivery.archived_by, delivery.archived_by_legacy)}</dd>
         <dt>Motivo</dt>
         <dd>{delivery.archive_reason ?? '—'}</dd>
       </Facts>
@@ -256,7 +257,7 @@ export function ReportView({ report }: { report: Report }) {
                 <tr key={i}>
                   <td>{ACTION_LABELS[event.action]}</td>
                   <td>{formatDate(event.created_at)}</td>
-                  <td>{event.actor}</td>
+                  <td>{authorLabel(event.actor, event.actor_legacy)}</td>
                   <td>{event.reason ?? '—'}</td>
                 </tr>
               ))}

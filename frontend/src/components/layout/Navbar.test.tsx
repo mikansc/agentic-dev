@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import { api } from '../../services/api';
-import { makeAppSettings, makeProject, renderWithProviders } from '../../test/utils';
+import { makeAppSettings, makeMe, makeProject, renderWithProviders } from '../../test/utils';
 import { Navbar } from './Navbar';
 
 function renderNavbar(route: string, withProject: boolean) {
@@ -12,7 +12,7 @@ describe('Navbar', () => {
   beforeEach(() => {
     vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject()]);
     vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
-    vi.spyOn(api, 'getMe').mockResolvedValue({ username: 'alice', is_admin: false, permissions: [] });
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Minha Instância' }));
   });
   afterEach(() => vi.restoreAllMocks());

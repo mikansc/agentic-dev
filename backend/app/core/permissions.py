@@ -7,18 +7,19 @@ user an admin?". When RBAC arrives it replaces `permissions_for` alone.
 from collections.abc import Callable
 from enum import StrEnum
 
-from app.core.config import get_settings
 from app.core.current_user import CurrentUser, CurrentUserDep
+from app.models import UserRole
 from app.services.errors import PermissionDeniedError
 
 
 class Permission(StrEnum):
     DELIVERY_DELETE = "delivery.delete"
     SETTINGS_MANAGE = "settings.manage"
+    USERS_MANAGE = "users.manage"
 
 
 def is_admin(user: CurrentUser) -> bool:
-    return user.username in get_settings().admin_users
+    return user.role == UserRole.ADMIN
 
 
 def permissions_for(user: CurrentUser) -> frozenset[Permission]:
