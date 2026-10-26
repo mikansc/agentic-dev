@@ -6,6 +6,9 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
+
+from agentic_mcp.http import McpHttpApp, build_http_app
 
 from app.api import websocket
 from app.api.v1 import agents, cards, deliveries, me, phases, projects, settings as app_settings, tokens
@@ -21,7 +24,17 @@ logger = logging.getLogger(__name__)
 
 
 @contextlib.asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with contextlib.AsyncExitStack() as stack:
+        mcp: McpHttpApp | None = app.state.mcp
+        if mcp is not None:
+            await stack.enter_async_context(mcp.lifespan())
+        async with _control_plane():
+            yield
+
+
+@contextlib.asynccontextmanager
+async def _control_plane() -> AsyncIterator[None]:
     await orchestrator.recover_after_restart()
     filled = await backfill_report_snapshots(db.session)
     if filled:
@@ -47,7 +60,12 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     # Always installed: personal access tokens work with or without basic auth (ADR-0007).
-    app.add_middleware(AuthMiddleware, username=settings.basic_auth_user, password=settings.basic_auth_password)
+    app.add_middleware(
+        AuthMiddleware,
+        username=settings.basic_auth_user,
+        password=settings.basic_auth_password,
+        mcp_enabled=settings.mcp_http_enabled,
+    )
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
@@ -71,6 +89,14 @@ def create_app() -> FastAPI:
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)
+    # MCP over HTTP (feature 011): the tools call this same app's /api/v1 in process. POST only: a GET
+    # handed to the SDK in stateless mode opens an SSE stream that never ends (research R7).
+    # Off, the routes are absent and AuthMiddleware answers /mcp with 404.
+    mcp = build_http_app(app, allowed_hosts=settings.mcp_allowed_hosts) if settings.mcp_http_enabled else None
+    app.state.mcp = mcp  # entered by lifespan()
+    if mcp is not None:
+        for path in ("/mcp", "/mcp/"):
+            app.router.routes.append(Route(path, endpoint=mcp, methods=["POST"]))
     if settings.static_dir:
         # Mounted last so API and WebSocket routes take precedence.
         app.mount("/", SpaStaticFiles(directory=settings.static_dir, html=True), name="frontend")

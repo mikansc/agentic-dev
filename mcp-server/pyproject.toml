@@ -1,7 +1,7 @@
 [project]
 name = "agentic-mcp"
 version = "0.1.0"
-description = "MCP server (stdio) for the Agentic Development Platform, authenticated with a personal access token"
+description = "MCP server (stdio, and HTTP at /mcp through the backend) for the Agentic Development Platform, authenticated with a personal access token"
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.9",

@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     local_username: str = "local"
     # Directory with the built frontend (frontend/dist); served at / when set.
     static_dir: str | None = None
+    # Serves the MCP server over HTTP at /mcp, authenticated with personal access tokens (feature 011).
+    mcp_http_enabled: bool = True
+    # Host header values accepted at /mcp (e.g. ["my-app.onrender.com"]); empty turns off the MCP SDK's
+    # DNS rebinding protection, which only guards unauthenticated local servers (research R6).
+    mcp_allowed_hosts: list[str] = []
 
     @field_validator("database_url")
     @classmethod

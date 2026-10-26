@@ -1,6 +1,7 @@
 # agentic-mcp
 
-Servidor MCP (stdio) do Agentic Dev. Instalação, token e configuração dos clientes: seção
+Servidor MCP do Agentic Dev: por stdio (`agentic-mcp`) e por HTTP, servido pelo backend em `/mcp` (feature 011).
+Instalação, token e configuração dos clientes: seção
 [Servidor MCP](../README.md#servidor-mcp) do README principal. Contrato das operações:
 [`specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md`](../specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md).
 
@@ -36,6 +37,7 @@ Também funciona `uv run python -m agentic_mcp`. O stdout é exclusivo do protoc
 | `client.py` | `ApiClient` (httpx, `Authorization: Bearer`) e tradução de erros em categorias |
 | `results.py` | paginação, truncamento de textos e remoção de segredos |
 | `server.py` | `build_server()`: `MCPServer("agentic-dev")` com as instruções e todas as operações |
+| `http.py` | `build_http_app()`: app Streamable HTTP (stateless, JSON) montado pelo backend em `/mcp`; o token de cada requisição chega ao `ApiClient` por um `ContextVar` |
 | `tools/read.py`, `deliveries.py`, `kanban.py`, `config.py` | as 36 operações |
 
 ## CI

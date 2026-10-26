@@ -12,6 +12,7 @@ name = "agentic-backend"
 version = "0.1.0"
 source = { editable = "../backend" }
 dependencies = [
+    { name = "agentic-mcp" },
     { name = "alembic" },
     { name = "asyncpg" },
     { name = "fastapi" },
@@ -24,6 +25,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agentic-mcp", editable = "." },
     { name = "alembic", specifier = ">=1.13" },
     { name = "asyncpg", specifier = ">=0.29" },
     { name = "fastapi", specifier = ">=0.115" },
@@ -38,6 +40,7 @@ requires-dist = [
 dev = [
     { name = "aiosqlite", specifier = ">=0.20" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "httpx2", specifier = ">=2.16" },
     { name = "mypy", specifier = ">=1.10" },
     { name = "pytest", specifier = ">=8.2" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
