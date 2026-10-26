@@ -82,11 +82,19 @@ def test_real_assets_are_served(secured: TestClient) -> None:
     assert secured.get("/assets/app.js", auth=AUTH).text == "console.log('app')"
 
 
-@pytest.mark.parametrize("path", ["/assets/missing.js", "/api/v1/missing", "/ws/missing", "/openapi.json/x"])
+@pytest.mark.parametrize("path", ["/assets/missing.js", "/api/v1/missing", "/ws/missing", "/mcp/x", "/openapi.json/x"])
 def test_missing_files_and_api_paths_stay_404(secured: TestClient, path: str) -> None:
     response = secured.get(path, auth=AUTH)
     assert response.status_code == 404
     assert "<title>" not in response.text
+
+
+def test_mcp_wins_over_static_mount(secured: TestClient) -> None:
+    # A GET at /mcp is the SPA's business only if it were a page; it is reserved, and POST reaches MCP.
+    assert "<title>" not in secured.get("/mcp", auth=AUTH).text
+    response = secured.post("/mcp", headers={"Authorization": "Bearer agd_pat_unknown"}, content="{}")
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == 'Bearer realm="Agentic Dev MCP"'
 
 
 def test_only_reads_fall_back_to_the_spa(secured: TestClient) -> None:

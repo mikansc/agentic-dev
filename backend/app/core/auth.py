@@ -5,6 +5,10 @@
   limited to GET/HEAD/OPTIONS.
 - Otherwise HTTP basic auth when configured, else the configured local user.
 
+- /mcp (the MCP server over HTTP, feature 011) accepts only a token, and of any scope: every MCP call
+  is a POST, and the token's scope is applied when the tools call /api/v1 with it. A refusal there
+  asks for `Bearer`; with the endpoint turned off, /mcp is a plain 404.
+
 The Local Runner authenticates with its project token instead, so /ws/runners stays open, as does
 /health for the hosting platform's health checks.
 """
@@ -24,10 +28,14 @@ from app.services import personal_tokens
 EXEMPT_PATHS = frozenset({"/health", "/ws/runners"})
 API_PREFIX = "/api/v1/"
 TOKENS_PATH = "/api/v1/tokens"
+MCP_PATHS = frozenset({"/mcp", "/mcp/"})
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 UNAUTHENTICATED = {"detail": "Invalid or expired access token", "code": "unauthenticated"}
 READ_ONLY = {"detail": "This access token is read-only", "code": "token_read_only"}
+NOT_FOUND = {"detail": "Not Found"}
+# No basic realm: an MCP client (or a browser) must be told to send a token, not a password.
+MCP_CHALLENGE = {"WWW-Authenticate": 'Bearer realm="Agentic Dev MCP"'}
 
 
 def _accepts_tokens(path: str) -> bool:
@@ -37,8 +45,11 @@ def _accepts_tokens(path: str) -> bool:
 
 
 class AuthMiddleware:
-    def __init__(self, app: ASGIApp, username: str | None = None, password: str | None = None) -> None:
+    def __init__(
+        self, app: ASGIApp, username: str | None = None, password: str | None = None, *, mcp_enabled: bool = True
+    ) -> None:
         self.app = app
+        self.mcp_enabled = mcp_enabled
         # Basic auth is on only when both are set.
         self.basic = (username.encode(), password.encode()) if username and password else None
 
@@ -63,6 +74,10 @@ class AuthMiddleware:
             return
         header = dict(scope["headers"]).get(b"authorization", b"")
         scheme, _, credentials = header.partition(b" ")
+        if scope["type"] == "http" and scope["path"] in MCP_PATHS:
+            raw = credentials.strip().decode("latin-1") if scheme.lower() == b"bearer" else ""
+            await self._mcp(scope, receive, send, raw)
+            return
         if scheme.lower() == b"bearer":
             await self._bearer(scope, receive, send, credentials.strip().decode("latin-1"))
             return
@@ -104,6 +119,23 @@ class AuthMiddleware:
         self._authenticate(scope, username=owner, auth_method="token", token_scope=token_scope)
         await self.app(scope, receive, send)
 
+    async def _mcp(self, scope: Scope, receive: Receive, send: Send, raw: str) -> None:
+        if not self.mcp_enabled:
+            await self._refuse(scope, receive, send, 404, NOT_FOUND)
+            return
+        if not raw:
+            await self._refuse(scope, receive, send, 401, UNAUTHENTICATED, MCP_CHALLENGE)
+            return
+        async with db.session() as session:
+            token = await personal_tokens.authenticate(session, raw)
+            if token is None:
+                await self._refuse(scope, receive, send, 401, UNAUTHENTICATED, MCP_CHALLENGE)
+                return
+            await personal_tokens.touch_last_used(session, token)
+            owner, token_scope = token.owner_username, token.scope.value
+        self._authenticate(scope, username=owner, auth_method="token", token_scope=token_scope)
+        await self.app(scope, receive, send)
+
     @staticmethod
     def _authenticate(scope: Scope, *, username: str | None, auth_method: str, token_scope: str | None = None) -> None:
         # Read by app.core.current_user from request.state.
@@ -114,6 +146,13 @@ class AuthMiddleware:
         state["token_scope"] = token_scope
 
     @staticmethod
-    async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, body: dict[str, str]) -> None:
-        # No WWW-Authenticate: a browser must not pop up its login dialog for a bad token.
-        await JSONResponse(body, status_code=status)(scope, receive, send)
+    async def _refuse(
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        status: int,
+        body: dict[str, str],
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        # No basic WWW-Authenticate: a browser must not pop up its login dialog for a bad token.
+        await JSONResponse(body, status_code=status, headers=headers)(scope, receive, send)

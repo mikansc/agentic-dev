@@ -9,7 +9,7 @@ from starlette.responses import FileResponse, Response
 from starlette.types import Scope
 
 # Paths owned by the backend: a miss there is a real 404, never a page of the app.
-RESERVED_PREFIXES = ("api", "ws", "health", "docs", "redoc", "openapi.json")
+RESERVED_PREFIXES = ("api", "ws", "mcp", "health", "docs", "redoc", "openapi.json")
 
 
 class SpaStaticFiles(StaticFiles):

@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "websockets>=12.0",
+    "agentic-mcp",
 ]
 
 [dependency-groups]
@@ -19,10 +20,16 @@ dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "httpx>=0.27",
+    # starlette.testclient uses httpx2 when installed (mcp brings it in); tests annotate its Response.
+    "httpx2>=2.16",
     "aiosqlite>=0.20",
     "mypy>=1.10",
     "pytest-timeout>=2.4.0",
 ]
+
+[tool.uv.sources]
+# The MCP server package, served over HTTP at /mcp (feature 011).
+agentic-mcp = { path = "../mcp-server", editable = true }
 
 [build-system]
 requires = ["hatchling"]

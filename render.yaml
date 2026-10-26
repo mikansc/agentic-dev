@@ -21,3 +21,7 @@ services:
       # Empty means nobody can.
       - key: AGENTIC_ADMIN_USERS
         sync: false
+      # JSON list of Host values accepted at /mcp (the remote MCP server), e.g. ["agentic-dev-xxxx.onrender.com"].
+      # Empty accepts any host; a personal access token is always required.
+      - key: AGENTIC_MCP_ALLOWED_HOSTS
+        sync: false

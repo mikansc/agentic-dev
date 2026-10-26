@@ -169,3 +169,28 @@ async def test_logs_never_contain_the_token(
         await api_client.get("/projects")
     assert caplog.records, "failures should be logged"
     assert TEST_TOKEN not in caplog.text
+
+
+async def test_token_provider_is_read_on_every_request(mock_api: MockApi) -> None:
+    tokens = iter(["agd_pat_first", "agd_pat_second"])
+    client = ApiClient(
+        Settings(url=TEST_URL, token=None),
+        transport=httpx.MockTransport(mock_api.handler),
+        token_provider=lambda: next(tokens),
+    )
+    await client.get("/projects")
+    await client.get("/projects")
+    assert [r.headers["authorization"] for r in mock_api.requests] == ["Bearer agd_pat_first", "Bearer agd_pat_second"]
+    await client.aclose()
+
+
+async def test_token_provider_without_token_is_unauthenticated(mock_api: MockApi) -> None:
+    client = ApiClient(
+        Settings(url=TEST_URL, token=None), transport=httpx.MockTransport(mock_api.handler), token_provider=lambda: None
+    )
+    with pytest.raises(ToolError) as caught:
+        await client.get("/projects")
+    assert caught.value.categoria == "nao_autenticado"
+    assert "AGENTIC_MCP_TOKEN" not in str(caught.value)
+    assert mock_api.requests == []
+    await client.aclose()

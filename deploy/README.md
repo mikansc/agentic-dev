@@ -46,6 +46,17 @@ A aba **Runner** da UI mostra o comando com o endereço certo:
 uv run agentic-runner start --token <TOKEN> --server-url wss://agentic-dev-xxxx.onrender.com --repo /caminho/do/clone
 ```
 
+## 5. Servidor MCP remoto (opcional)
+
+A instância já serve o MCP em `https://agentic-dev-xxxx.onrender.com/mcp`, autenticado só por token de acesso
+(gerado em **Tokens de acesso**). Como configurar os clientes: seção "Servidor MCP" do README principal.
+
+No painel do serviço → **Environment**:
+
+- **`AGENTIC_MCP_ALLOWED_HOSTS`** (recomendado): `["agentic-dev-xxxx.onrender.com"]`, para o `/mcp` só
+  aceitar o domínio do serviço. Vazio aceita qualquer host (o token continua obrigatório).
+- **`AGENTIC_MCP_HTTP_ENABLED`**: `false` desliga o `/mcp` (responde 404) sem afetar a UI nem a API.
+
 ## Como o plano gratuito se comporta
 
 | Situação | O que acontece |

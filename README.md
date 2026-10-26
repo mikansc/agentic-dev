@@ -11,7 +11,7 @@ WebSocket reverso.
 | `backend/`  | FastAPI, SQLAlchemy 2.0 async, Alembic, PostgreSQL 16        |
 | `runner/`   | CLI Python (Typer + websockets + rich)                       |
 | `frontend/` | React 19 + TypeScript + Styled Components + `@dnd-kit`       |
-| `mcp-server/` | Servidor MCP local (SDK `mcp` + `httpx`), ver [Servidor MCP](#servidor-mcp) |
+| `mcp-server/` | Servidor MCP (SDK `mcp` + `httpx`): local por stdio e servido pelo backend em `/mcp`, ver [Servidor MCP](#servidor-mcp) |
 
 Especificações: [`specs/001-core-platform/`](specs/001-core-platform/),
 [`specs/002-agent-catalog/`](specs/002-agent-catalog/) (catálogo de agentes e execuções sem escrita),
@@ -155,8 +155,13 @@ respondem `403` sem `settings.manage`). Decisão registrada em
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. O cliente MCP inicia o processo na sua máquina e conversa com ele
-por stdio; o servidor só faz conexões de saída para a API `/api/v1` da instância, sem abrir portas.
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 36 operações:
+
+- **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
+  e do token; serve também para agentes rodando em servidores.
+- **Local** (passo 2b): o cliente MCP inicia o processo na sua máquina e conversa com ele por stdio; o servidor
+  só faz conexões de saída para a API `/api/v1` da instância, sem abrir portas. Use quando o cliente só aceita
+  programas locais (por exemplo, o arquivo de configuração do Claude Desktop).
 
 **1. Gere um token.** No ícone de chave da navbar (**Tokens de acesso**, `/tokens`), clique em **Gerar token**,
 dê um nome, escolha o escopo e a validade e copie o valor `agd_pat_…`: ele é exibido uma única vez.
@@ -168,7 +173,40 @@ dê um nome, escolha o escopo e a validade e copie o valor `agd_pat_…`: ele é
 - **Validade**: 30 dias (padrão), 90 dias ou sem expiração. Revogar na mesma página corta o acesso na
   requisição seguinte. O token não abre a interface web nem gera outros tokens.
 
-**2. Conecte o cliente MCP.** Sem clonar o repositório (precisa de [`uv`](https://docs.astral.sh/uv/)):
+**2. Conecte o cliente MCP pela URL (remoto).** Nada a instalar:
+
+```bash
+claude mcp add --transport http agentic-dev https://sua-instancia.onrender.com/mcp --header "Authorization: Bearer agd_pat_..."
+```
+
+Em arquivos de configuração (`.mcp.json` do Claude Code; o Cursor usa o mesmo objeto, sem `type`):
+
+```json
+{
+  "mcpServers": {
+    "agentic-dev": {
+      "type": "http",
+      "url": "https://sua-instancia.onrender.com/mcp",
+      "headers": { "Authorization": "Bearer agd_pat_..." }
+    }
+  }
+}
+```
+
+- Só o token de acesso vale em `/mcp`: o login da interface (usuário e senha) é recusado com 401
+  `WWW-Authenticate: Bearer`. Escopo, validade e revogação funcionam como no modo local.
+- Cada chamada é independente (sem sessão), então reinícios da instância não exigem reconectar. No plano
+  gratuito da Render, a primeira chamada depois que o serviço dorme leva cerca de 1 minuto.
+- Fora da v1: OAuth, que é o que os conectores do claude.ai e do ChatGPT exigem; use um cliente que aceite
+  cabeçalhos (Claude Code, Cursor, VS Code, agentes próprios).
+
+| Variável (servidor) | Uso |
+| --- | --- |
+| `AGENTIC_MCP_HTTP_ENABLED` | `false` desliga o `/mcp` (responde 404); padrão `true`. |
+| `AGENTIC_MCP_ALLOWED_HOSTS` | Opcional, JSON: hosts aceitos em `/mcp`, ex. `["sua-instancia.onrender.com"]`. Vazio aceita qualquer host. |
+
+**2b. Ou rode o servidor localmente (stdio).** Sem clonar o repositório (precisa de
+[`uv`](https://docs.astral.sh/uv/)):
 
 ```bash
 claude mcp add agentic-dev \
@@ -219,7 +257,10 @@ o token do runner e editar a lista de administradores — use a interface web.
 
 API dos tokens: `GET /api/v1/tokens`, `POST /api/v1/tokens` e `DELETE /api/v1/tokens/{id}` (só com o login da
 interface). Decisão registrada em
-[`specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md`](specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md).
+[`specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md`](specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md);
+o endpoint remoto, em
+[`specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md`](specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md)
+(contrato: [`contracts/mcp-http.md`](specs/011-remote-mcp-endpoint/contracts/mcp-http.md)).
 Desenvolvimento do servidor: [`mcp-server/README.md`](mcp-server/README.md).
 
 ## Deploy

@@ -19,6 +19,9 @@ ENV UV_COMPILE_BYTECODE=1 \
     AGENTIC_STATIC_DIR=/app/static
 
 WORKDIR /app
+# The backend depends on the MCP server package by path (../mcp-server) to serve /mcp.
+COPY mcp-server/pyproject.toml /mcp-server/
+COPY mcp-server/agentic_mcp /mcp-server/agentic_mcp
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/alembic.ini ./

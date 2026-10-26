@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect
 
@@ -144,6 +144,13 @@ def test_token_has_the_owners_permissions(client: TestClient) -> None:
 def test_bearer_is_refused_outside_the_api(client: TestClient, path: str) -> None:
     _, token = issue()
     assert_unauthenticated(client.get(path, headers=bearer(token)))
+
+
+def test_bearer_is_still_refused_on_tokens_next_to_mcp(client: TestClient) -> None:
+    # /mcp accepts tokens of any scope; token management stays login-only (feature 011).
+    _, token = issue()
+    assert client.post("/mcp", headers=bearer(token), content="{}").status_code != 401
+    assert_unauthenticated(client.get("/api/v1/tokens", headers=bearer(token)))
 
 
 def test_bearer_cannot_manage_tokens(client: TestClient) -> None:

@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Callable
 from typing import Any, Literal
 
 import httpx
@@ -91,24 +92,33 @@ def _without_none(data: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 class ApiClient:
-    """Calls `<url>/api/v1` as the owner of the personal access token."""
+    """Calls `<url>/api/v1` as the owner of the personal access token.
 
-    def __init__(self, settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    Over stdio the token comes from the environment; over HTTP (/mcp, feature 011) `token_provider`
+    returns the token of the request being served, so one client serves every user.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        token_provider: Callable[[], str | None] | None = None,
+    ) -> None:
         self.settings = settings
-        headers = {"Authorization": f"Bearer {settings.token}"} if settings.token else {}
+        self._token_provider = token_provider
         self._http = httpx.AsyncClient(
             base_url=f"{settings.url or 'http://unconfigured.invalid'}/api/v1",
-            headers=headers,
             timeout=settings.timeout,
             transport=transport,
         )
 
-    async def aclose(self) -> None:
-        await self._http.aclose()
-
-    async def request(
-        self, method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None
-    ) -> Any:
+    def _token(self) -> str:
+        if self._token_provider is not None:
+            token = self._token_provider()
+            if not token:
+                raise ToolError("nao_autenticado", "a requisição não trouxe um token de acesso")
+            return token
         missing = self.settings.missing
         if missing:
             raise ToolError(
@@ -116,8 +126,20 @@ class ApiClient:
                 f"configure {' e '.join(missing)} no cliente MCP (veja a seção \"Servidor MCP\" do README)",
                 detalhes={"variaveis": missing},
             )
+        assert self.settings.token is not None
+        return self.settings.token
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def request(
+        self, method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None
+    ) -> Any:
+        headers = {"Authorization": f"Bearer {self._token()}"}
         try:
-            response = await self._http.request(method, path, params=_without_none(params), json=_without_none(json))
+            response = await self._http.request(
+                method, path, params=_without_none(params), json=_without_none(json), headers=headers
+            )
         except httpx.TimeoutException:
             logger.warning("%s %s timed out after %ss", method, path, self.settings.timeout)
             raise ToolError("indisponivel", f"o Agentic Dev não respondeu em {self.settings.timeout:g} s") from None
