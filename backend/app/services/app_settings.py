@@ -1,5 +1,8 @@
 """The instance-wide settings and their effective values (data-model.md, "Valor em vigor")."""
 
+from typing import Any
+
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -9,12 +12,17 @@ from app.schemas.app_settings import AppSettingsRead, AppSettingsUpdate, advance
 
 
 async def get_or_create(session: AsyncSession) -> AppSettings:
-    """The single row; created with the defaults when missing (databases built without migrations)."""
+    """The single row; created with the defaults when missing (databases built without migrations).
+
+    Concurrent first reads may all find it missing, so the insert skips a row another request
+    already wrote instead of failing on the primary key.
+    """
     row = await session.get(AppSettings, SINGLETON_ID)
     if row is None:
-        row = AppSettings(id=SINGLETON_ID, instance_name=None, new_project_auto_advance={})
-        session.add(row)
-        await session.flush()
+        insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
+        values: dict[str, Any] = {"id": SINGLETON_ID, "instance_name": None, "new_project_auto_advance": {}}
+        await session.execute(insert(AppSettings).values(**values).on_conflict_do_nothing(index_elements=["id"]))
+        row = await session.get_one(AppSettings, SINGLETON_ID)
     return row
 
 

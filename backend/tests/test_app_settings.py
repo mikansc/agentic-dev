@@ -1,5 +1,6 @@
 """Global app settings: GET/PUT /settings and POST /settings/reset (contracts/settings-api.md)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -135,3 +136,17 @@ def test_reset_without_permission_is_forbidden(client: TestClient, admins: list[
     assert response.status_code == 403
     assert response.json()["permission"] == "settings.manage"
     assert client.get("/api/v1/settings").json() == body()
+
+
+def test_concurrent_first_reads_create_the_row_once(client: TestClient) -> None:
+    """With no settings row yet, parallel project creations must not race on inserting it."""
+
+    def create(i: int) -> int:
+        response = client.post("/api/v1/projects", json={"name": f"P{i}", "repo_url": f"https://github.com/acme/p{i}"})
+        status: int = response.status_code
+        return status
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        statuses = list(pool.map(create, range(8)))
+    assert statuses == [201] * 8
+    assert client.get("/api/v1/settings").status_code == 200
