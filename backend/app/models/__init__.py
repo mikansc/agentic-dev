@@ -15,7 +15,9 @@ from app.models.enums import (
     LogStream,
     PipelineScope,
     StageStatus,
+    TokenScope,
 )
+from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project, RunnerToken
 from app.models.runner import Runner
 from app.models.stage_config import ColumnConfig
@@ -41,6 +43,7 @@ __all__ = [
     "DeliveryStageData",
     "KanbanColumn",
     "LogStream",
+    "PersonalAccessToken",
     "PipelineScope",
     "PipelineStep",
     "Project",
@@ -48,4 +51,5 @@ __all__ = [
     "RunnerToken",
     "StageStatus",
     "TaskCard",
+    "TokenScope",
 ]

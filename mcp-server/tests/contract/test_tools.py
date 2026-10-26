@@ -1,0 +1,416 @@
+"""The operation catalog against contracts/mcp-tools.md: names, descriptions, annotations and the
+HTTP call each operation makes."""
+
+import json
+import re
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from mcp import Client
+from mcp.types import Tool
+
+from agentic_mcp.client import ApiClient
+from agentic_mcp.server import build_server
+from tests.conftest import MockApi
+
+pytestmark = pytest.mark.anyio
+
+READ_TOOLS = {
+    "get_current_user",
+    "list_projects",
+    "get_project",
+    "list_deliveries",
+    "get_delivery",
+    "get_delivery_report",
+    "list_phase_runs",
+    "get_kanban_board",
+    "list_delivery_cards",
+    "get_card",
+    "list_card_runs",
+    "get_card_logs",
+    "list_agents",
+    "get_agent",
+    "get_pipeline",
+    "get_phases",
+    "get_global_settings",
+}
+DELIVERY_TOOLS = {
+    "create_delivery",
+    "update_phase_content",
+    "approve_phase",
+    "advance_delivery",
+    "run_phase_pipeline",
+    "archive_delivery",
+    "create_card",
+}
+KANBAN_TOOLS = {"move_card", "retry_card", "cancel_card", "archive_card"}
+CONFIG_TOOLS = {
+    "create_project",
+    "update_project",
+    "create_agent",
+    "update_agent",
+    "delete_agent",
+    "set_pipeline",
+    "set_column_auto_advance",
+    "update_phases",
+}
+DESTRUCTIVE_TOOLS = {"archive_delivery", "delete_agent"}
+OUT_OF_SCOPE = {"delete_delivery", "unarchive_delivery", "rotate_runner_token", "delete_project"}
+
+# Rough check that a text is Portuguese: accents or frequent short words.
+PORTUGUESE = re.compile(r"[ãõçáéíóúâêô]|\b(de|do|da|dos|das|para|com|uma?|não|que)\b", re.IGNORECASE)
+
+P, D, C, A = "p1", "d1", "c1", "a1"
+
+
+@dataclass
+class Call:
+    tool: str
+    arguments: dict[str, Any]
+    method: str
+    path: str
+    params: dict[str, str] = field(default_factory=dict)
+    body: Any = None
+    # What the mock API answers on this route (lists for the paginated operations).
+    response: Any = field(default_factory=dict)
+
+
+READ_CALLS = [
+    Call("get_current_user", {}, "GET", "/me"),
+    Call("list_projects", {}, "GET", "/projects", response=[]),
+    Call("get_project", {"project_id": P}, "GET", f"/projects/{P}"),
+    Call("get_global_settings", {}, "GET", "/settings"),
+    Call("list_deliveries", {"project_id": P}, "GET", f"/projects/{P}/deliveries", response=[]),
+    Call(
+        "list_deliveries", {"project_id": P, "archived": True}, "GET", f"/projects/{P}/deliveries/archived", response=[]
+    ),
+    Call("get_delivery", {"project_id": P, "delivery_id": D}, "GET", f"/projects/{P}/deliveries/{D}"),
+    Call("get_delivery_report", {"project_id": P, "delivery_id": D}, "GET", f"/projects/{P}/deliveries/{D}/report"),
+    Call(
+        "list_phase_runs",
+        {"project_id": P, "delivery_id": D, "phase": "discovery"},
+        "GET",
+        f"/projects/{P}/deliveries/{D}/stages/discovery/runs",
+        response=[],
+    ),
+    Call("get_kanban_board", {"project_id": P}, "GET", f"/projects/{P}/board", response=[]),
+    Call(
+        "get_kanban_board",
+        {"project_id": P, "delivery_id": D, "column": "doing"},
+        "GET",
+        f"/projects/{P}/board",
+        params={"delivery_id": D},
+        response=[],
+    ),
+    Call(
+        "list_delivery_cards",
+        {"delivery_id": D},
+        "GET",
+        f"/deliveries/{D}/cards",
+        params={"include_archived": "true"},
+        response=[],
+    ),
+    Call(
+        "list_delivery_cards",
+        {"delivery_id": D, "include_archived": False},
+        "GET",
+        f"/deliveries/{D}/cards",
+        params={"include_archived": "false"},
+        response=[],
+    ),
+    Call("get_card", {"card_id": C}, "GET", f"/cards/{C}"),
+    Call("list_card_runs", {"card_id": C}, "GET", f"/cards/{C}/runs", response=[]),
+    Call("get_card_logs", {"card_id": C}, "GET", f"/cards/{C}/logs", params={"limit": "2000"}, response=[]),
+    Call(
+        "get_card_logs",
+        {"card_id": C, "job_id": "j1"},
+        "GET",
+        f"/cards/{C}/logs",
+        params={"limit": "2000", "job_id": "j1"},
+        response=[],
+    ),
+    Call("list_agents", {"project_id": P}, "GET", f"/projects/{P}/agents", response=[]),
+    Call("get_agent", {"project_id": P, "agent_id": A}, "GET", f"/projects/{P}/agents/{A}"),
+    Call("get_pipeline", {"project_id": P}, "GET", f"/projects/{P}/pipeline"),
+    Call("get_phases", {"project_id": P}, "GET", f"/projects/{P}/phases"),
+]
+BASE = f"/projects/{P}/deliveries/{D}"
+DELIVERY_CALLS = [
+    Call(
+        "create_delivery",
+        {"project_id": P, "title": "Auth", "objective": "Login com GitHub"},
+        "POST",
+        f"/projects/{P}/deliveries",
+        body={"title": "Auth", "objective": "Login com GitHub"},
+    ),
+    Call("create_delivery", {"project_id": P, "title": "Auth"}, "POST", f"/projects/{P}/deliveries", body={"title": "Auth"}),
+    Call(
+        "update_phase_content",
+        {"project_id": P, "delivery_id": D, "phase": "discovery", "content": "Escopo"},
+        "PUT",
+        f"{BASE}/stages/discovery",
+        body={"content": "Escopo"},
+    ),
+    Call("approve_phase", {"project_id": P, "delivery_id": D, "phase": "discovery"}, "POST", f"{BASE}/stages/discovery/approve"),
+    Call("advance_delivery", {"project_id": P, "delivery_id": D}, "POST", f"{BASE}/advance"),
+    Call("run_phase_pipeline", {"project_id": P, "delivery_id": D, "phase": "discovery"}, "POST", f"{BASE}/stages/discovery/run"),
+    Call(
+        "archive_delivery",
+        {"project_id": P, "delivery_id": D, "reason": "Substituída", "confirm": True},
+        "POST",
+        f"{BASE}/archive",
+        body={"reason": "Substituída"},
+    ),
+    Call(
+        "create_card",
+        {"delivery_id": D, "title": "Login", "description": "Com GitHub"},
+        "POST",
+        f"/deliveries/{D}/cards",
+        body={"title": "Login", "description": "Com GitHub"},
+    ),
+]
+KANBAN_CALLS = [
+    Call("move_card", {"card_id": C, "column": "doing"}, "POST", f"/cards/{C}/move", body={"column": "doing", "force": False}),
+    Call(
+        "move_card",
+        {"card_id": C, "column": "review", "position": 2, "force": True},
+        "POST",
+        f"/cards/{C}/move",
+        body={"column": "review", "position": 2, "force": True},
+    ),
+    Call("retry_card", {"card_id": C}, "POST", f"/cards/{C}/retry"),
+    Call("cancel_card", {"card_id": C}, "POST", f"/cards/{C}/cancel"),
+    Call("archive_card", {"card_id": C}, "POST", f"/cards/{C}/archive"),
+]
+CONFIG_CALLS = [
+    Call(
+        "create_project",
+        {"name": "Demo", "repo_url": "https://github.com/acme/demo"},
+        "POST",
+        "/projects",
+        body={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": "main"},
+    ),
+    Call(
+        "update_project",
+        {"project_id": P, "description": "Novo texto"},
+        "PATCH",
+        f"/projects/{P}",
+        body={"description": "Novo texto"},
+    ),
+    Call(
+        "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "skills": ["git"]},
+        "POST",
+        f"/projects/{P}/agents",
+        body={"name": "Dev", "prompt": "Implemente.", "skills": ["git"], "can_write": False},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "can_write": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"can_write": True},
+    ),
+    Call("delete_agent", {"project_id": P, "agent_id": A, "confirm": True}, "DELETE", f"/projects/{P}/agents/{A}"),
+    Call(
+        "set_pipeline",
+        {"project_id": P, "columns": {"review": {"steps": [{"agent_id": A}], "auto_advance": True}}},
+        "PUT",
+        f"/projects/{P}/pipeline",
+        body={"columns": {"review": {"steps": [{"agent_id": A, "chain_previous": False}], "auto_advance": True}}},
+    ),
+    Call(
+        "set_pipeline",
+        {"project_id": P, "phases": {"discovery": [{"agent_id": A}, {"agent_id": "a2", "chain_previous": True}]}},
+        "PUT",
+        f"/projects/{P}/pipeline",
+        body={
+            "phases": {
+                "discovery": [{"agent_id": A, "chain_previous": False}, {"agent_id": "a2", "chain_previous": True}]
+            }
+        },
+    ),
+    Call(
+        "set_column_auto_advance",
+        {"project_id": P, "column": "doing", "auto_advance": True},
+        "PUT",
+        f"/projects/{P}/columns/doing/auto-advance",
+        body={"auto_advance": True},
+    ),
+    Call(
+        "update_phases",
+        {"project_id": P, "version": 3, "phases": [{"key": "discovery", "name": "Descoberta"}, {"name": "Nova"}]},
+        "PUT",
+        f"/projects/{P}/phases",
+        body={"version": 3, "phases": [{"key": "discovery", "name": "Descoberta"}, {"name": "Nova"}]},
+    ),
+]
+CALLS = READ_CALLS + DELIVERY_CALLS + KANBAN_CALLS + CONFIG_CALLS
+
+
+@pytest.fixture
+async def mcp(api_client: ApiClient) -> AsyncIterator[Client]:
+    async with Client(build_server(api_client)) as client:
+        yield client
+
+
+async def tools(mcp: Client) -> dict[str, Tool]:
+    return {tool.name: tool for tool in (await mcp.list_tools()).tools}
+
+
+async def call(mcp: Client, name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+    result = await mcp.call_tool(name, arguments)
+    return bool(result.is_error), "".join(getattr(part, "text", "") for part in result.content)
+
+
+async def test_catalog_has_exactly_the_contracted_operations(mcp: Client) -> None:
+    names = set(await tools(mcp))
+    assert names == READ_TOOLS | DELIVERY_TOOLS | KANBAN_TOOLS | CONFIG_TOOLS
+    assert not names & OUT_OF_SCOPE
+
+
+async def test_every_operation_and_parameter_is_described_in_portuguese(mcp: Client) -> None:
+    for name, tool in (await tools(mcp)).items():
+        assert tool.description and PORTUGUESE.search(tool.description), name
+        for param, schema in tool.input_schema.get("properties", {}).items():
+            assert schema.get("description"), f"{name}.{param}"
+
+
+async def test_annotations(mcp: Client) -> None:
+    for name, tool in (await tools(mcp)).items():
+        assert tool.annotations is not None, name
+        assert tool.annotations.read_only_hint is (name in READ_TOOLS), name
+        assert bool(tool.annotations.destructive_hint) is (name in DESTRUCTIVE_TOOLS), name
+
+
+@pytest.mark.parametrize("expected", CALLS, ids=lambda c: f"{c.tool}:{c.path}:{sorted(c.arguments)}")
+async def test_operation_makes_the_contracted_http_call(mcp: Client, mock_api: MockApi, expected: Call) -> None:
+    mock_api.respond(f"{expected.method} {expected.path}", expected.response)
+    is_error, text = await call(mcp, expected.tool, expected.arguments)
+    assert not is_error, text
+    assert len(mock_api.requests) == 1
+    sent = mock_api.last
+    assert (sent.method, sent.path, sent.params) == (expected.method, expected.path, expected.params)
+    assert sent.body == expected.body
+
+
+async def test_api_errors_become_error_results(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(f"GET /projects/{P}", {"detail": "Project not found", "code": "not_found"}, status=404)
+    is_error, text = await call(mcp, "get_project", {"project_id": P})
+    assert is_error
+    assert text.startswith("nao_encontrado: Project not found\n")
+    assert json.loads(text.partition("\n")[2])["status"] == 404
+
+
+async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: MockApi) -> None:
+    project = {
+        "id": P,
+        "name": "Demo",
+        "description": None,
+        "repo_url": "https://github.com/acme/demo",
+        "default_branch": "main",
+        "runner_online": True,
+        "runner_token_prefix": "proj_tok_abc",
+        "runners": ["r1"],
+        "created_at": "2026-10-25T00:00:00Z",
+        "updated_at": "2026-10-25T00:00:00Z",
+    }
+    mock_api.respond("GET /projects", [project] * 3)
+    _, text = await call(mcp, "list_projects", {"limit": 2})
+    page = json.loads(text)
+    assert (page["total"], page["limit"], page["next_offset"]) == (3, 2, 2)
+    assert page["items"][0] == {k: project[k] for k in ("id", "name", "description", "repo_url", "default_branch", "runner_online")}
+
+
+async def test_kanban_board_filters_by_column_and_sorts(mcp: Client, mock_api: MockApi) -> None:
+    cards = [
+        {"id": "3", "column": "review", "position": 0},
+        {"id": "2", "column": "doing", "position": 1},
+        {"id": "1", "column": "doing", "position": 0},
+        {"id": "0", "column": "backlog", "position": 0},
+    ]
+    mock_api.respond(f"GET /projects/{P}/board", cards)
+    _, text = await call(mcp, "get_kanban_board", {"project_id": P})
+    assert [c["id"] for c in json.loads(text)["items"]] == ["0", "1", "2", "3"]
+    _, text = await call(mcp, "get_kanban_board", {"project_id": P, "column": "doing"})
+    assert [c["id"] for c in json.loads(text)["items"]] == ["1", "2"]
+
+
+async def test_card_runs_are_chronological(mcp: Client, mock_api: MockApi) -> None:
+    # The API lists the most recent job first, steps in order within each job.
+    runs = [
+        {"job_id": "new", "step_index": 0, "agent_snapshot": {"name": "Reviewer"}, "output": "c"},
+        {"job_id": "old", "step_index": 0, "agent_snapshot": {"name": "Dev"}, "output": "a"},
+        {"job_id": "old", "step_index": 1, "agent_snapshot": {"name": "QA"}, "output": "b"},
+    ]
+    mock_api.respond(f"GET /cards/{C}/runs", runs)
+    _, text = await call(mcp, "list_card_runs", {"card_id": C})
+    items = json.loads(text)["items"]
+    assert [(r["agent"], r["response"]) for r in items] == [("Dev", "a"), ("QA", "b"), ("Reviewer", "c")]
+
+
+async def test_card_logs_paginate_and_flag_older_lines(mcp: Client, mock_api: MockApi) -> None:
+    lines = [{"seq": i, "chunk": "x"} for i in range(2000)]
+    mock_api.respond(f"GET /cards/{C}/logs", lines)
+    _, text = await call(mcp, "get_card_logs", {"card_id": C})
+    page = json.loads(text)
+    assert (page["limit"], page["total"], page["next_offset"], page["older_available"]) == (200, 2000, 200, True)
+    mock_api.respond(f"GET /cards/{C}/logs", lines[:10])
+    _, text = await call(mcp, "get_card_logs", {"card_id": C, "limit": 5000})
+    page = json.loads(text)
+    assert (page["limit"], page["older_available"]) == (2000, False)
+
+
+async def test_long_phase_content_is_truncated(mcp: Client, mock_api: MockApi) -> None:
+    delivery = {"id": D, "stages": [{"phase": "discovery", "content": "x" * 25_000}], "cards": []}
+    mock_api.respond(f"GET /projects/{P}/deliveries/{D}", delivery)
+    _, text = await call(mcp, "get_delivery", {"project_id": P, "delivery_id": D})
+    stage = json.loads(text)["stages"][0]
+    assert len(stage["content"]) == 20_000 and stage["truncated"] is True
+
+
+@pytest.mark.parametrize("confirm", [None, False])
+async def test_archive_delivery_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
+    arguments: dict[str, Any] = {"project_id": P, "delivery_id": D, "reason": "Substituída"}
+    if confirm is not None:
+        arguments["confirm"] = confirm
+    is_error, text = await call(mcp, "archive_delivery", arguments)
+    assert is_error
+    assert text.startswith("validacao: arquivar é permanente; confirme com confirm=true após verificar com o usuário")
+    assert mock_api.requests == []
+
+
+async def test_move_card_accepts_only_kanban_columns(mcp: Client, mock_api: MockApi) -> None:
+    column = (await tools(mcp))["move_card"].input_schema["properties"]["column"]
+    assert column["enum"] == ["backlog", "todo", "doing", "review", "staging", "production"]
+    is_error, _ = await call(mcp, "move_card", {"card_id": C, "column": "done"})
+    assert is_error
+    assert mock_api.requests == []
+
+
+async def test_catalog_has_36_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 36
+
+
+@pytest.mark.parametrize("confirm", [None, False])
+async def test_delete_agent_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
+    arguments: dict[str, Any] = {"project_id": P, "agent_id": A}
+    if confirm is not None:
+        arguments["confirm"] = confirm
+    is_error, text = await call(mcp, "delete_agent", arguments)
+    assert is_error
+    assert text.startswith("validacao: confirme com confirm=true após verificar com o usuário")
+    assert mock_api.requests == []
+
+
+async def test_create_project_hides_the_runner_token(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(
+        "POST /projects",
+        {"id": P, "name": "Demo", "runner_token": "proj_tok_SECRET", "runner_token_prefix": "proj_tok_SEC"},
+    )
+    is_error, text = await call(mcp, "create_project", {"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    assert not is_error
+    assert "proj_tok_SECRET" not in text and "runner_token" not in text
+    assert "aba Runner" in json.loads(text)["runner_setup"]

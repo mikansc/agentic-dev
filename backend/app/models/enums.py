@@ -74,3 +74,10 @@ class AgentRunStatus(StrEnum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     SKIPPED = "skipped"
+
+
+class TokenScope(StrEnum):
+    """What a personal access token may do: `read` is limited to GET/HEAD/OPTIONS (ADR-0007)."""
+
+    READ = "read"
+    WRITE = "write"

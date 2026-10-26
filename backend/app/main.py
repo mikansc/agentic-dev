@@ -8,8 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import websocket
-from app.api.v1 import agents, cards, deliveries, me, phases, projects, settings as app_settings
-from app.core.basic_auth import BasicAuthMiddleware
+from app.api.v1 import agents, cards, deliveries, me, phases, projects, settings as app_settings, tokens
+from app.core.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
 from app.core.spa import SpaStaticFiles
@@ -46,10 +46,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    if settings.basic_auth_user and settings.basic_auth_password:
-        app.add_middleware(
-            BasicAuthMiddleware, username=settings.basic_auth_user, password=settings.basic_auth_password
-        )
+    # Always installed: personal access tokens work with or without basic auth (ADR-0007).
+    app.add_middleware(AuthMiddleware, username=settings.basic_auth_user, password=settings.basic_auth_password)
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
@@ -69,6 +67,7 @@ def create_app() -> FastAPI:
         cards.router,
         me.router,
         app_settings.router,
+        tokens.router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)

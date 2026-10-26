@@ -58,7 +58,13 @@ def _app_with_guarded_route() -> FastAPI:
 
 
 def test_nobody_is_admin_by_default(client: TestClient) -> None:
-    assert client.get("/api/v1/me").json() == {"username": "local", "is_admin": False, "permissions": []}
+    assert client.get("/api/v1/me").json() == {
+        "username": "local",
+        "is_admin": False,
+        "permissions": [],
+        "auth_method": "local",
+        "token_scope": None,
+    }
 
 
 def test_listed_users_get_every_permission(client: TestClient) -> None:
@@ -67,12 +73,20 @@ def test_listed_users_get_every_permission(client: TestClient) -> None:
         "username": "local",
         "is_admin": True,
         "permissions": ["delivery.delete", "settings.manage"],
+        "auth_method": "local",
+        "token_scope": None,
     }
 
 
 def test_logins_outside_the_list_get_no_permission(secured: TestClient) -> None:
     get_settings().admin_users = ["someone-else"]
-    assert secured.get("/api/v1/me", auth=AUTH).json() == {"username": "admin", "is_admin": False, "permissions": []}
+    assert secured.get("/api/v1/me", auth=AUTH).json() == {
+        "username": "admin",
+        "is_admin": False,
+        "permissions": [],
+        "auth_method": "basic",
+        "token_scope": None,
+    }
     get_settings().admin_users = ["admin"]
     assert secured.get("/api/v1/me", auth=AUTH).json()["is_admin"] is True
 

@@ -1,0 +1,420 @@
+"""Acceptance scenarios of US1–US4 through an MCP session against the real backend app."""
+
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from app.core.database import db
+from app.models import AgentRun, AgentRunStatus, KanbanColumn, PipelineScope, TaskCard
+from app.services.connection_manager import RunnerConnection, manager
+
+from agentic_mcp.client import ToolError
+from tests.contract.test_tools import READ_TOOLS
+from tests.integration.conftest import Env
+
+pytestmark = pytest.mark.anyio
+
+MISSING = "00000000-0000-4000-8000-000000000000"
+
+
+# ---------- US1: read ----------
+
+
+async def test_us1_lists_the_operations(env: Env) -> None:
+    names = {tool.name for tool in (await env.read.client.list_tools()).tools}
+    assert READ_TOOLS <= names
+
+
+async def test_us1_reads_projects_and_deliveries_like_the_ui(env: Env) -> None:
+    project = await env.project()
+    active = await env.delivery(project["id"], "Active one")
+    archived = await env.delivery(project["id"], "Archived one")
+    response = await env.rest.post(
+        f"/api/v1/projects/{project['id']}/deliveries/{archived['id']}/archive", json={"reason": "Done elsewhere"}
+    )
+    assert response.status_code == 200, response.text
+
+    projects = await env.read.call("list_projects")
+    assert [p["id"] for p in projects["items"]] == [project["id"]]
+    assert "runner_token" not in projects["items"][0]
+    detail = await env.read.call("get_project", project_id=project["id"])
+    assert detail["name"] == "Demo"
+    # The runner token (and its prefix) never leave the MCP server (FR-013).
+    assert "runner_token" not in detail and "runner_token_prefix" not in detail
+    assert project["runner_token"] not in str(detail)
+
+    page = await env.read.call("list_deliveries", project_id=project["id"])
+    assert [d["id"] for d in page["items"]] == [active["id"]]
+    page = await env.read.call("list_deliveries", project_id=project["id"], archived=True)
+    assert [d["id"] for d in page["items"]] == [archived["id"]]
+
+    delivery = await env.read.call("get_delivery", project_id=project["id"], delivery_id=active["id"])
+    assert delivery["phase"] == "discovery"
+    report = await env.read.call("get_delivery_report", project_id=project["id"], delivery_id=archived["id"])
+    assert report
+
+    phases = await env.read.call("get_phases", project_id=project["id"])
+    assert [p["key"] for p in phases["phases"]][-2:] == ["task_breakdown", "execution"]
+    pipeline = await env.read.call("get_pipeline", project_id=project["id"])
+    assert "columns" in pipeline
+    assert (await env.read.call("get_global_settings"))["instance_name"]
+    me = await env.read.call("get_current_user")
+    assert (me["username"], me["auth_method"], me["token_scope"]) == ("local", "token", "read")
+
+
+async def test_us1_card_runs_are_chronological(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.delivery(project["id"])
+    response = await env.rest.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": "Login"})
+    card = response.json()
+    start = datetime.now(UTC) - timedelta(hours=1)
+    async with db.session() as session:
+        for minutes, (agent, output, warnings) in enumerate(
+            [("Dev", "implemented", []), ("QA", "tested", [{"code": "write_attempt", "detail": "x"}]), ("Dev", "fixed", [])]
+        ):
+            session.add(
+                AgentRun(
+                    project_id=uuid.UUID(project["id"]),
+                    job_id=uuid.uuid4(),
+                    card_id=uuid.UUID(card["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    step_index=0,
+                    agent_snapshot={"name": agent},
+                    output=output,
+                    warnings=warnings,
+                    status=AgentRunStatus.SUCCESS,
+                    created_at=start + timedelta(minutes=minutes),
+                    started_at=start + timedelta(minutes=minutes),
+                )
+            )
+        await session.commit()
+
+    runs = await env.read.call("list_card_runs", card_id=card["id"])
+    assert [(r["agent"], r["status"], r["response"]) for r in runs["items"]] == [
+        ("Dev", "success", "implemented"),
+        ("QA", "success", "tested"),
+        ("Dev", "success", "fixed"),
+    ]
+    assert runs["items"][1]["warnings"] == [{"code": "write_attempt", "detail": "x"}]
+
+    board = await env.read.call("get_kanban_board", project_id=project["id"])
+    assert [c["id"] for c in board["items"]] == [card["id"]]
+    cards = await env.read.call("list_delivery_cards", delivery_id=delivery["id"])
+    assert [c["id"] for c in cards["items"]] == [card["id"]]
+    assert (await env.read.call("get_card", card_id=card["id"]))["title"] == "Login"
+    logs = await env.read.call("get_card_logs", card_id=card["id"])
+    assert logs["items"] == [] and logs["older_available"] is False
+
+
+async def test_us1_unknown_project_is_not_found(env: Env) -> None:
+    failure = await env.read.fail("get_project", project_id=MISSING)
+    assert failure.categoria == "nao_encontrado"
+    assert failure.payload["status"] == 404
+
+
+async def test_us1_read_token_cannot_approve(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.delivery(project["id"])
+    base = f"/projects/{project['id']}/deliveries/{delivery['id']}"
+    assert (await env.rest.put(f"/api/v1{base}/stages/discovery", json={"content": "Scope"})).status_code == 200
+
+    with pytest.raises(ToolError) as caught:
+        await env.read_api.post(f"{base}/stages/discovery/approve")
+    assert (caught.value.categoria, caught.value.code) == ("sem_permissao", "token_read_only")
+    current = await env.read.call("get_delivery", project_id=project["id"], delivery_id=delivery["id"])
+    assert current["stages"][0]["status"] == "draft"
+
+
+# ---------- US2: drive a delivery ----------
+
+
+async def _complete(env: Env, project_id: str, delivery_id: str, phase: str, content: str) -> dict[str, Any]:
+    await env.write.call("update_phase_content", project_id=project_id, delivery_id=delivery_id, phase=phase, content=content)
+    await env.write.call("approve_phase", project_id=project_id, delivery_id=delivery_id, phase=phase)
+    result: dict[str, Any] = await env.write.call("advance_delivery", project_id=project_id, delivery_id=delivery_id)
+    return result
+
+
+async def test_us2_new_delivery_starts_in_the_first_phase(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.write.call("create_delivery", project_id=project["id"], title="Auth", objective="Login")
+    assert delivery["phase"] == "discovery"
+    assert delivery["objective"] == "Login"
+
+
+async def test_us2_complete_a_phase_and_advance(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.write.call("create_delivery", project_id=project["id"], title="Auth")
+    advanced = await _complete(env, project["id"], delivery["id"], "discovery", "Requisitos levantados")
+    assert advanced["phase"] == "technical_studies"
+    report = await env.read.call("get_delivery_report", project_id=project["id"], delivery_id=delivery["id"])
+    assert "Requisitos levantados" in str(report)
+
+
+async def test_us2_advance_without_approval_keeps_the_backend_message(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.write.call("create_delivery", project_id=project["id"], title="Auth")
+    web = await env.rest.post(f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}/advance")
+    failure = await env.write.fail("advance_delivery", project_id=project["id"], delivery_id=delivery["id"])
+    assert failure.categoria == "conflito"
+    assert failure.text.startswith(f"conflito: {web.json()['detail']}\n")
+
+
+async def test_us2_leaving_task_breakdown_creates_backlog_cards(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.write.call("create_delivery", project_id=project["id"], title="Auth")
+    for phase in ("discovery", "technical_studies", "technical_decisions"):
+        await _complete(env, project["id"], delivery["id"], phase, f"{phase} pronto")
+    tasks = "\n".join(f"- [ ] Tarefa {n}" for n in range(1, 6))
+    result = await _complete(env, project["id"], delivery["id"], "task_breakdown", tasks)
+    assert result["phase"] == "execution"
+    board = await env.read.call("get_kanban_board", project_id=project["id"], column="backlog")
+    assert sorted(card["title"] for card in board["items"]) == [f"Tarefa {n}" for n in range(1, 6)]
+
+    card = await env.write.call("create_card", delivery_id=delivery["id"], title="Avulso")
+    assert card["column"] == "backlog"
+
+
+async def test_us2_run_phase_pipeline_reports_the_conflict(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.write.call("create_delivery", project_id=project["id"], title="Auth")
+    failure = await env.write.fail("run_phase_pipeline", project_id=project["id"], delivery_id=delivery["id"], phase="discovery")
+    assert failure.categoria == "conflito"
+
+
+async def test_us2_archive_with_confirmation_then_writes_are_refused(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.write.call("create_delivery", project_id=project["id"], title="Auth")
+    failure = await env.write.fail("archive_delivery", project_id=project["id"], delivery_id=delivery["id"], reason="x")
+    assert failure.categoria == "validacao"
+    assert (await env.read.call("list_deliveries", project_id=project["id"]))["total"] == 1
+
+    archived = await env.write.call(
+        "archive_delivery", project_id=project["id"], delivery_id=delivery["id"], reason="Substituída", confirm=True
+    )
+    assert archived["archived_at"] is not None
+    failure = await env.write.fail(
+        "update_phase_content", project_id=project["id"], delivery_id=delivery["id"], phase="discovery", content="x"
+    )
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "delivery_archived")
+
+
+async def test_us2_read_token_cannot_create(env: Env) -> None:
+    project = await env.project()
+    failure = await env.read.fail("create_delivery", project_id=project["id"], title="Auth")
+    assert (failure.categoria, failure.payload["code"]) == ("sem_permissao", "token_read_only")
+
+
+# ---------- US3: operate the Kanban ----------
+
+
+class FakeSocket:
+    """Stands in for a runner or browser WebSocket and records what the backend sends."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, data: Any) -> None:
+        self.sent.append(data)
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        pass
+
+    def types(self) -> list[str]:
+        return [message.get("type", "") for message in self.sent]
+
+
+async def _connect_runner(project_id: str) -> FakeSocket:
+    socket = FakeSocket()
+    await manager.add_runner(
+        RunnerConnection(socket=socket, runner_id=uuid.uuid4(), project_id=uuid.UUID(project_id), name="fake")
+    )
+    return socket
+
+
+async def _card_with_doing_agent(env: Env) -> tuple[dict[str, Any], dict[str, Any]]:
+    project = await env.project()
+    agent = await env.rest.post(
+        f"/api/v1/projects/{project['id']}/agents", json={"name": "Dev", "prompt": "Implemente a tarefa."}
+    )
+    assert agent.status_code == 201, agent.text
+    body = {"columns": {"doing": {"steps": [{"agent_id": agent.json()["id"]}], "auto_advance": False}}}
+    assert (await env.rest.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)).status_code == 200
+    delivery = await env.delivery(project["id"])
+    card = (await env.rest.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": "Login"})).json()
+    return project, card
+
+
+async def test_us3_move_card_dispatches_the_column_agents(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    runner = await _connect_runner(project["id"])
+    browser = FakeSocket()
+    await manager.add_client(uuid.UUID(project["id"]), browser)
+
+    moved = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert (moved["column"], moved["status"]) == ("doing", "running")
+    assert "JOB_DISPATCH" in runner.types()
+    assert any(m.get("type") == "CARD_UPDATED" for m in browser.sent), browser.types()
+
+
+async def test_us3_cancel_and_retry(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await _connect_runner(project["id"])
+    await env.write.call("move_card", card_id=card["id"], column="doing")
+
+    cancelled = await env.write.call("cancel_card", card_id=card["id"])
+    assert cancelled["status"] == "cancelled"
+    runs = (await env.read.call("list_card_runs", card_id=card["id"]))["items"]
+    # A step that never started is closed as skipped.
+    assert [r["status"] for r in runs] == ["skipped"]
+
+    retried = await env.write.call("retry_card", card_id=card["id"])
+    assert retried["status"] == "running"
+    runs = (await env.read.call("list_card_runs", card_id=card["id"]))["items"]
+    assert [r["status"] for r in runs] == ["skipped", "pending"]
+    assert runs[0]["job_id"] != runs[1]["job_id"]
+
+
+async def test_us3_without_runner_the_card_waits_like_on_the_web(env: Env) -> None:
+    _, card = await _card_with_doing_agent(env)
+    moved = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert moved["status"] == "queued"
+
+
+async def test_us3_running_job_needs_force(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    runner = await _connect_runner(project["id"])
+    await env.write.call("move_card", card_id=card["id"], column="doing")
+
+    failure = await env.write.fail("move_card", card_id=card["id"], column="review")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "job_running")
+    moved = await env.write.call("move_card", card_id=card["id"], column="review", force=True)
+    assert moved["column"] == "review"
+    assert "JOB_CANCEL" in runner.types()
+
+
+async def test_us3_archive_card_only_in_production(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.delivery(project["id"])
+    card = await env.write.call("create_card", delivery_id=delivery["id"], title="Deploy")
+    failure = await env.write.fail("archive_card", card_id=card["id"])
+    assert failure.categoria == "conflito"
+    moved = await env.write.call("move_card", card_id=card["id"], column="production")
+    # Production without agents confirms the deploy (archives) on its own, as on the web.
+    assert moved["is_archived"] is True
+
+
+# ---------- US4: configure projects, agents and pipelines ----------
+
+
+async def test_us4_create_agent_and_put_it_in_review(env: Env) -> None:
+    project = await env.write.call("create_project", name="Novo", repo_url="https://github.com/acme/novo")
+    assert "runner_token" not in project and project["runner_setup"]
+    agent = await env.write.call(
+        "create_agent", project_id=project["id"], name="Revisor", prompt="Revise o PR.", skills=["git"], can_write=False
+    )
+    catalog = await env.read.call("list_agents", project_id=project["id"])
+    [listed] = [a for a in catalog["items"] if a["id"] == agent["id"]]
+    assert (listed["name"], listed["prompt"], listed["skills"], listed["can_write"]) == ("Revisor", "Revise o PR.", ["git"], False)
+
+    await env.write.call(
+        "set_pipeline", project_id=project["id"], columns={"review": {"steps": [{"agent_id": agent["id"]}]}}
+    )
+    pipeline = await env.read.call("get_pipeline", project_id=project["id"])
+    assert [step["agent_id"] for step in pipeline["columns"]["review"]["steps"]] == [agent["id"]]
+
+    await env.write.call("set_column_auto_advance", project_id=project["id"], column="review", auto_advance=True)
+    pipeline = await env.read.call("get_pipeline", project_id=project["id"])
+    assert pipeline["columns"]["review"]["auto_advance"] is True
+
+    updated = await env.write.call("update_agent", project_id=project["id"], agent_id=agent["id"], description="PRs")
+    assert updated["description"] == "PRs"
+    renamed = await env.write.call("update_project", project_id=project["id"], description="Projeto novo")
+    assert (renamed["name"], renamed["description"]) == ("Novo", "Projeto novo")
+
+
+async def test_us4_phases_locked_with_active_deliveries(env: Env) -> None:
+    project = await env.project()
+    await env.delivery(project["id"])
+    phases = await env.read.call("get_phases", project_id=project["id"])
+    names = [{"key": p["key"], "name": p["name"]} for p in phases["phases"]]
+    failure = await env.write.fail("update_phases", project_id=project["id"], version=phases["version"], phases=names)
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "phases_locked")
+
+
+async def test_us4_stale_phase_version(env: Env) -> None:
+    project = await env.project()
+    phases = await env.read.call("get_phases", project_id=project["id"])
+    names = [{"key": p["key"], "name": p["name"]} for p in phases["phases"]]
+    failure = await env.write.fail("update_phases", project_id=project["id"], version=phases["version"] + 7, phases=names)
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "phases_changed")
+
+    names[0]["name"] = "x" * 61
+    failure = await env.write.fail("update_phases", project_id=project["id"], version=phases["version"], phases=names)
+    assert failure.categoria == "validacao"
+    assert [c["campo"] for c in failure.payload["detalhes"]["campos"]] == ["phases.0.name"]
+
+    names[0]["name"] = "Descoberta"
+    saved = await env.write.call("update_phases", project_id=project["id"], version=phases["version"], phases=names)
+    assert saved["phases"][0]["name"] == "Descoberta"
+
+
+async def test_us4_delete_agent_in_use_lists_usages(env: Env) -> None:
+    project, _ = await _card_with_doing_agent(env)
+    [agent] = (await env.read.call("list_agents", project_id=project["id"]))["items"]
+    failure = await env.write.fail("delete_agent", project_id=project["id"], agent_id=agent["id"], confirm=True)
+    assert failure.categoria == "conflito"
+    assert failure.payload["detalhes"]["usages"]
+
+    free = await env.write.call("create_agent", project_id=project["id"], name="Livre", prompt="Nada.")
+    assert await env.write.call("delete_agent", project_id=project["id"], agent_id=free["id"], confirm=True) is None
+
+
+async def test_us4_admin_only_setting_is_refused_for_non_admin(env: Env) -> None:
+    body = {"instance_name": "Acme", "new_project_auto_advance": {}}
+    with pytest.raises(ToolError) as caught:
+        await env.write_api.put("/settings", json=body)
+    assert (caught.value.categoria, caught.value.code) == ("sem_permissao", "forbidden")
+
+
+# ---------- SC-005: reads stay fast on a big project ----------
+
+
+async def test_reads_are_fast_with_50_deliveries_and_500_cards(env: Env) -> None:
+    project = await env.project()
+    deliveries = [await env.delivery(project["id"], f"Entrega {n}") for n in range(50)]
+    async with db.session() as session:
+        for n in range(500):
+            delivery = deliveries[n % 50]
+            session.add(
+                TaskCard(
+                    project_id=uuid.UUID(project["id"]),
+                    delivery_id=uuid.UUID(delivery["id"]),
+                    title=f"Card {n}",
+                    column=list(KanbanColumn)[n % 5],
+                    position=n // 50,
+                )
+            )
+        await session.commit()
+
+    async def timed(tool: str, **arguments: Any) -> tuple[dict[str, Any], float]:
+        start = time.perf_counter()
+        result: dict[str, Any] = await env.read.call(tool, **arguments)
+        return result, time.perf_counter() - start
+
+    page, elapsed = await timed("list_deliveries", project_id=project["id"], limit=20, offset=40)
+    assert elapsed < 2
+    assert (page["total"], len(page["items"]), page["next_offset"]) == (50, 10, None)
+
+    page, elapsed = await timed("get_kanban_board", project_id=project["id"], limit=200)
+    assert elapsed < 2
+    assert (page["total"], len(page["items"]), page["next_offset"]) == (500, 200, 200)
+    page, _ = await timed("get_kanban_board", project_id=project["id"], limit=200, offset=400)
+    assert (len(page["items"]), page["next_offset"]) == (100, None)
+
+    page, elapsed = await timed("list_delivery_cards", delivery_id=deliveries[0]["id"])
+    assert elapsed < 2
+    assert (page["total"], page["next_offset"]) == (10, None)
