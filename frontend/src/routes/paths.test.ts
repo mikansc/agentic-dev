@@ -1,4 +1,17 @@
-import { parseDeliveriesTab, parsePipelinesTab, parseProjectPath, projectPath, switchProjectPath } from './paths';
+import {
+  BACK_TO_DASHBOARD_LABEL,
+  GLOBAL_SETTINGS_PATH,
+  isSettingsPath,
+  parseDeliveriesTab,
+  parsePipelinesTab,
+  parseProjectPath,
+  projectPath,
+  SETTINGS_LABEL,
+  SETTINGS_PATH,
+  switchProjectPath,
+  TOKENS_PATH,
+  USERS_PATH,
+} from './paths';
 
 describe('projectPath', () => {
   it('builds section paths, omitting default tabs', () => {
@@ -53,5 +66,27 @@ describe('tab parsing', () => {
     expect(parseDeliveriesTab(undefined)).toBe('active');
     expect(parsePipelinesTab('columns')).toBe('columns');
     expect(parsePipelinesTab('xyz')).toBe('phases');
+  });
+});
+
+describe('settings area', () => {
+  it('names the account settings area', () => {
+    expect(SETTINGS_PATH).toBe('/settings');
+    expect(SETTINGS_LABEL).toBe('Configurações');
+    expect(BACK_TO_DASHBOARD_LABEL).toBe('Voltar ao dashboard');
+  });
+
+  it('holds the account pages', () => {
+    expect(GLOBAL_SETTINGS_PATH).toBe('/settings/globals');
+    expect(TOKENS_PATH).toBe('/settings/tokens');
+    expect(USERS_PATH).toBe('/settings/users');
+  });
+
+  it.each(['/settings', '/settings/', '/settings/globals', '/settings/tokens', '/settings/users'])('%s is inside it', (path) => {
+    expect(isSettingsPath(path)).toBe(true);
+  });
+
+  it.each(['/', '/projects/a/settings', '/settingsx', '/tokens', '/login'])('%s is outside it', (path) => {
+    expect(isSettingsPath(path)).toBe(false);
   });
 });

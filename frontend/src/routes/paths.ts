@@ -10,22 +10,31 @@ export const SECTION_LABELS: Record<Section, string> = {
   pipelines: 'Pipelines',
   agents: 'Agentes',
   runner: 'Runner',
-  settings: 'Configurações',
+  settings: 'Propriedades',
 };
 
-/** Instance-wide settings: outside any project, so the project sidebar is not shown. */
-export const GLOBAL_SETTINGS_PATH = '/settings';
+/** Account settings area: its own sidebar, reached from the avatar menu. */
+export const SETTINGS_PATH = '/settings';
+export const SETTINGS_LABEL = 'Configurações';
+export const BACK_TO_DASHBOARD_LABEL = 'Voltar ao dashboard';
+
+export function isSettingsPath(pathname: string): boolean {
+  return pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`);
+}
+
+/** Instance-wide settings, in the settings area. */
+export const GLOBAL_SETTINGS_PATH = '/settings/globals';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
 
 /** Sign in with GitHub; outside the app shell. */
 export const LOGIN_PATH = '/login';
 
-/** User management and audit trail (admins with users.manage). */
+/** User management and audit trail (admins with users.manage), in the settings area. */
 export const USERS_PATH = '/settings/users';
 export const USERS_LABEL = 'Usuários';
 
-/** The current user's personal access tokens (MCP server); also outside any project. */
-export const TOKENS_PATH = '/tokens';
+/** The current user's personal access tokens (MCP server), in the settings area. */
+export const TOKENS_PATH = '/settings/tokens';
 export const TOKENS_LABEL = 'Tokens de acesso';
 
 const SECTIONS = Object.keys(SECTION_LABELS) as Section[];

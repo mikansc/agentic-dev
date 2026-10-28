@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { LogOut, UserRound, Users } from 'lucide-react';
+import { LogOut, Settings, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { usePermissions } from '../../hooks/usePermissions';
-import { LOGIN_PATH, USERS_LABEL, USERS_PATH } from '../../routes/paths';
+import { LOGIN_PATH, SETTINGS_LABEL, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
 
 const Wrapper = styled.div`
@@ -81,9 +81,9 @@ const ItemButton = styled.button`
   &:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; }
 `;
 
-/** Avatar of the signed-in user, with user management (admins) and sign out. */
+/** Avatar of the signed-in user, leading to the account settings and sign out. */
 export function UserMenu() {
-  const { me, can } = usePermissions();
+  const { me } = usePermissions();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -126,11 +126,9 @@ export function UserMenu() {
             <strong>{me.name ?? me.github_login}</strong>
             <span>@{me.github_login}</span>
           </Who>
-          {can('users.manage') && (
-            <ItemLink role="menuitem" to={USERS_PATH} onClick={() => setOpen(false)}>
-              <Users size={14} aria-hidden /> {USERS_LABEL}
-            </ItemLink>
-          )}
+          <ItemLink role="menuitem" to={SETTINGS_PATH} onClick={() => setOpen(false)}>
+            <Settings size={14} aria-hidden /> {SETTINGS_LABEL}
+          </ItemLink>
           <ItemButton role="menuitem" type="button" onClick={signOut}>
             <LogOut size={14} aria-hidden /> Sair
           </ItemButton>

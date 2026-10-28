@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { ThemeProvider } from 'styled-components';
@@ -27,6 +27,16 @@ function notFound(): AxiosError {
   } as AxiosResponse);
 }
 
+/** Stands in for the browser back button. */
+function HistoryBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(-1)}>
+      history-back
+    </button>
+  );
+}
+
 export function renderApp(route: string | { pathname: string; state: unknown }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -35,6 +45,7 @@ export function renderApp(route: string | { pathname: string; state: unknown }) 
         <MemoryRouter initialEntries={[route]}>
           <AppRoutes />
           <LocationProbe />
+          <HistoryBack />
         </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
@@ -95,28 +106,130 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(readRecent('alice')).toEqual([]));
   });
 
-  it('opens the settings page by URL', async () => {
+  it('opens the project properties page by URL', async () => {
     renderApp('/projects/p2/settings');
     expect(await screen.findByRole('heading', { name: 'Configurações do projeto' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p2/settings');
-    await waitFor(() => expect(document.title).toBe('Configurações · Beta · Agentic Dev'));
+    await waitFor(() => expect(document.title).toBe('Propriedades · Beta · Agentic Dev'));
     expect(screen.queryByRole('heading', { name: 'Configurações globais' })).not.toBeInTheDocument();
   });
 
-  it('opens the global settings page by URL, without the project sidebar', async () => {
-    renderApp('/settings');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
-    expect(location()).toBe('/settings');
-    expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe('Configurações globais · Agentic Dev'));
-  });
+  describe('settings area', () => {
+    beforeEach(() => {
+      vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    });
 
-  it('opens the global settings from the navbar inside a project', async () => {
-    renderApp('/projects/p1/board');
-    await userEvent.click(await screen.findByRole('link', { name: 'Configurações globais' }));
-    expect(location()).toBe('/settings');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
+    it('opens the global settings from /settings, with the settings sidebar instead of the project one', async () => {
+      renderApp('/settings');
+      expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
+      expect(location()).toBe('/settings/globals');
+      expect(screen.getByRole('navigation', { name: 'Configurações' })).toBeInTheDocument();
+      expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
+      await waitFor(() => expect(document.title).toBe('Configurações globais · Agentic Dev'));
+    });
+
+    it('opens from the avatar menu, and going back skips the /settings redirect', async () => {
+      renderApp('/projects/p1/board');
+      await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Configurações' }));
+      expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
+      expect(location()).toBe('/settings/globals');
+      await userEvent.click(screen.getByRole('button', { name: 'history-back' }));
+      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+    });
+
+    it('moves between pages through the sidebar', async () => {
+      renderApp('/settings/globals');
+      await userEvent.click(await screen.findByRole('link', { name: 'Tokens de acesso' }));
+      expect(location()).toBe('/settings/tokens');
+      expect(await screen.findByRole('heading', { level: 1, name: 'Tokens de acesso' })).toBeInTheDocument();
+    });
+
+    it('opens user management for admins', async () => {
+      vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['users.manage'] }));
+      vi.spyOn(api, 'listUsers').mockResolvedValue([]);
+      renderApp('/settings/globals');
+      await userEvent.click(await screen.findByRole('link', { name: 'Usuários' }));
+      expect(location()).toBe('/settings/users');
+      expect(await screen.findByRole('heading', { level: 1, name: 'Usuários' })).toBeInTheDocument();
+    });
+
+    it('keeps telling members they cannot manage users when they open the page by URL', async () => {
+      renderApp('/settings/users');
+      expect(await screen.findByRole('alert')).toHaveTextContent('Apenas administradores podem gerenciar usuários.');
+      expect(location()).toBe('/settings/users');
+      expect(screen.queryByRole('link', { name: 'Usuários' })).not.toBeInTheDocument();
+    });
+
+    it('no longer links to user management from the global settings', async () => {
+      vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['users.manage'] }));
+      renderApp('/settings/globals');
+      const main = await screen.findByRole('main');
+      await within(main).findByRole('heading', { level: 1, name: 'Configurações globais' });
+      expect(within(main).queryByRole('link', { name: /quem pode entrar/ })).not.toBeInTheDocument();
+    });
+
+    it('keeps the most recent project in the navbar, with its runner and live status', async () => {
+      touchRecent('alice', 'p2');
+      const client = renderApp('/settings/tokens');
+      expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
+      expect(await screen.findByText('Runner offline')).toBeInTheDocument();
+      expect(screen.getByText('Tempo real')).toBeInTheDocument();
+      act(() => client.setQueryData<Project>(queryKeys.project('p2'), { ...projects[1]!, runner_online: true }));
+      expect(await screen.findByText('Runner online')).toBeInTheDocument();
+    });
+
+    it('keeps the project shown when coming from it', async () => {
+      renderApp('/projects/p2/board');
+      await screen.findByRole('button', { name: 'Projeto atual: Beta' });
+      await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Configurações' }));
+      await screen.findByRole('heading', { level: 1, name: 'Configurações globais' });
+      expect(screen.getByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
+      expect(await screen.findByTestId('runner-status')).toBeInTheDocument();
+    });
+
+    it('shows no project, runner or live status without a recent project', async () => {
+      renderApp('/settings/globals');
+      await screen.findByRole('heading', { level: 1, name: 'Configurações globais' });
+      expect(await screen.findByRole('button', { name: 'Projeto atual: Nenhum projeto' })).toBeInTheDocument();
+      expect(screen.queryByTestId('runner-status')).not.toBeInTheDocument();
+      expect(screen.queryByText('Tempo real')).not.toBeInTheDocument();
+    });
+
+    it('goes back to the board of the selected project', async () => {
+      touchRecent('alice', 'p2');
+      renderApp('/settings/tokens');
+      const back = await screen.findByRole('link', { name: 'Voltar ao dashboard' });
+      await waitFor(() => expect(back).toHaveAttribute('href', '/projects/p2/board'));
+      await userEvent.click(back);
+      expect(location()).toBe('/projects/p2/board');
+      expect(await screen.findByRole('navigation', { name: 'Seções do projeto' })).toBeInTheDocument();
+    });
+
+    it('goes back to the home page without a selected project', async () => {
+      renderApp('/settings/tokens');
+      await userEvent.click(await screen.findByRole('link', { name: 'Voltar ao dashboard' }));
+      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+    });
+
+    it('switches project in place, and goes back to the new one', async () => {
+      touchRecent('alice', 'p1');
+      renderApp('/settings/tokens');
+      await userEvent.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+      const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
+      await userEvent.click(await within(modal).findByRole('button', { name: 'Beta' }));
+      expect(location()).toBe('/settings/tokens');
+      expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('link', { name: 'Voltar ao dashboard' }));
+      expect(location()).toBe('/projects/p2/board');
+    });
+
+    it.each(['/tokens', '/settings/foo'])('sends the unknown %s to the home page', async (route) => {
+      renderApp(route);
+      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+    });
   });
 
   it('opens a deep link to a pipelines tab', async () => {
@@ -180,6 +293,15 @@ describe('AppRoutes', () => {
       expect(await screen.findByTestId('runner-command')).toHaveTextContent('proj_tok_secret');
       expect(location()).toBe('/projects/p9/runner');
       await waitFor(() => expect(readRecent('alice')[0]).toBe('p9'));
+    });
+
+    it('from the settings area also opens the new project runner page', async () => {
+      vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+      renderApp('/settings/tokens');
+      await userEvent.click(await screen.findByRole('button', { name: 'Novo projeto' }));
+      await fillAndSubmit();
+      expect(await screen.findByTestId('runner-command')).toHaveTextContent('proj_tok_secret');
+      expect(location()).toBe('/projects/p9/runner');
     });
 
     it('from the all-projects modal does the same', async () => {

@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { readRecent, touchRecent } from '../../services/preferences';
 import { makeProject, renderWithProviders } from '../../test/utils';
 import { AllProjectsModal } from './AllProjectsModal';
 
@@ -26,7 +27,11 @@ function renderModal(client?: QueryClient) {
 const rows = () => within(screen.getAllByRole('rowgroup')[1]!).getAllByRole('row');
 
 describe('AllProjectsModal', () => {
-  beforeEach(() => vi.spyOn(api, 'listProjects').mockResolvedValue(projects));
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
+    vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it('lists every project in a table with the current one marked', async () => {
@@ -78,5 +83,17 @@ describe('AllProjectsModal', () => {
     renderModal(client);
     await waitFor(() => expect(api.listProjects).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('Ágil Board')).toBeInTheDocument();
+  });
+
+  it('in the settings area, selects the project without leaving the page', async () => {
+    touchRecent('anonymous', 'p1');
+    const onClose = vi.fn();
+    renderWithProviders(<AllProjectsModal onClose={onClose} onCreateProject={vi.fn()} />, { route: '/settings/tokens' });
+    await screen.findByText('Ágil Board');
+    await waitFor(() => expect(within(rows()[0]!).getByText('Atual')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Ágil Board' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.getByTestId('location')).toHaveTextContent('/settings/tokens');
+    expect(readRecent('anonymous')[0]).toBe('p2');
   });
 });

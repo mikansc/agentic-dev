@@ -1,14 +1,14 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { api } from '../../services/api';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '../../services/preferences';
-import { renderWithProviders } from '../../test/utils';
-import { Sidebar } from './Sidebar';
+import { makeMe, makeProject, renderWithProviders } from '../../test/utils';
+import { ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 function Harness() {
   const [collapsed, toggle] = useSidebarCollapsed();
-  return <Sidebar projectId="p1" collapsed={collapsed} onToggle={toggle} />;
+  return <ProjectSidebar projectId="p1" collapsed={collapsed} onToggle={toggle} />;
 }
 
 const renderAt = (route: string) => renderWithProviders(<Harness />, { route, path: '/projects/:projectId/*' });
@@ -17,7 +17,7 @@ function mockNarrow(matches: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches, media: query }) as MediaQueryList);
 }
 
-describe('Sidebar', () => {
+describe('ProjectSidebar', () => {
   beforeEach(() => {
     localStorage.clear();
     mockNarrow(false);
@@ -31,19 +31,19 @@ describe('Sidebar', () => {
   it('lists the project sections without the runner and marks the current page', () => {
     renderAt('/projects/p1/deliveries/archive');
     const links = screen.getAllByRole('link');
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Entregas', 'Pipelines', 'Agentes', 'Configurações']);
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Entregas', 'Pipelines', 'Agentes', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Entregas' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('ends with the settings page, marked when open and named by its tooltip when collapsed', async () => {
+  it('ends with the project properties page, marked when open and named by its tooltip when collapsed', async () => {
     renderAt('/projects/p1/settings');
     const settings = screen.getAllByRole('link').at(-1);
-    expect(settings).toHaveAccessibleName('Configurações');
+    expect(settings).toHaveAccessibleName('Propriedades');
     expect(settings).toHaveAttribute('href', '/projects/p1/settings');
     expect(settings).toHaveAttribute('aria-current', 'page');
 
     await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
-    expect(screen.getByRole('link', { name: 'Configurações' })).toHaveAttribute('title', 'Configurações');
+    expect(screen.getByRole('link', { name: 'Propriedades' })).toHaveAttribute('title', 'Propriedades');
   });
 
   it('marks nothing on the runner page', () => {
@@ -80,5 +80,62 @@ describe('Sidebar', () => {
     mockNarrow(true);
     renderAt('/projects/p1/board');
     expect(screen.getByRole('button', { name: 'Expandir menu' })).toBeInTheDocument();
+  });
+});
+
+function SettingsHarness() {
+  const [collapsed, toggle] = useSidebarCollapsed();
+  return <SettingsSidebar collapsed={collapsed} onToggle={toggle} />;
+}
+
+describe('SettingsSidebar', () => {
+  const renderSettings = (route: string) => renderWithProviders(<SettingsHarness />, { route });
+
+  beforeEach(() => {
+    localStorage.clear();
+    mockNarrow(false);
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p1', name: 'Alpha' })]);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('lists the settings pages for admins, in order, and marks the current one', async () => {
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['users.manage'] }));
+    renderSettings('/settings/tokens');
+    expect(screen.getByRole('navigation', { name: 'Configurações' })).toBeInTheDocument();
+    await screen.findByRole('link', { name: 'Usuários' });
+    expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual([
+      'Voltar ao dashboard',
+      'Configurações globais',
+      'Tokens de acesso',
+      'Usuários',
+    ]);
+    expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('href', '/settings/tokens');
+    expect(screen.getByRole('link', { name: 'Configurações globais' })).toHaveAttribute('href', '/settings/globals');
+    expect(screen.getByRole('link', { name: 'Usuários' })).toHaveAttribute('href', '/settings/users');
+    expect(screen.getByRole('link', { name: 'Voltar ao dashboard' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('leaves user management out for members', async () => {
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+    renderSettings('/settings/globals');
+    await waitFor(() => expect(api.getMe).toHaveBeenCalled());
+    expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual([
+      'Voltar ao dashboard',
+      'Configurações globais',
+      'Tokens de acesso',
+    ]);
+    expect(screen.queryByRole('link', { name: 'Usuários' })).not.toBeInTheDocument();
+  });
+
+  it('shares the collapsed preference with the project sidebar', async () => {
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
+    renderSettings('/settings/globals');
+    await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
+    expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('title', 'Tokens de acesso');
+    expect(readSidebarCollapsed('anonymous')).toBe(true);
   });
 });

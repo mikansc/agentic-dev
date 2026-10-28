@@ -103,8 +103,18 @@ do projeto e pode ser recolhida. Cada seção tem endereço próprio:
 | `/projects/<id>/pipelines` · `/pipelines/columns` | Pipelines: abas Fases da entrega e Colunas do Kanban |
 | `/projects/<id>/agents` | Agentes |
 | `/projects/<id>/runner` | Configuração do runner |
-| `/projects/<id>/settings` | Configurações: nome e descrição editáveis; repositório somente leitura |
-| `/settings` | Configurações globais (engrenagem na navbar, sem sidebar): nome da instância e avanço automático padrão de novos projetos |
+| `/projects/<id>/settings` | Propriedades: nome e descrição editáveis; repositório somente leitura |
+
+As configurações da conta ficam numa área própria, aberta por **Configurações** no menu do avatar. Ela tem
+sidebar própria, cujo primeiro item, **Voltar ao dashboard**, volta ao Kanban do projeto selecionado. A navbar
+continua mostrando o último projeto usado, com o status do runner e da conexão em tempo real; trocar de
+projeto ali não sai das configurações.
+
+| Endereço | Página |
+|----------|--------|
+| `/settings/globals` | Configurações globais: nome da instância e avanço automático padrão de novos projetos (`/settings` abre esta) |
+| `/settings/tokens` | Tokens de acesso pessoais (servidor MCP) |
+| `/settings/users` | Usuários e auditoria (administradores) |
 
 `/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
 usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o
@@ -138,7 +148,7 @@ ações conforme as permissões (`delivery.delete`, `settings.manage`, `users.ma
 Cada pessoa entra com a própria conta do GitHub, por um GitHub App (feature 012,
 [`ADR-0009`](specs/012-github-login/adr-0009-github-login.md)). Não há cadastro aberto nem senha:
 
-- Um administrador cadastra o **email do GitHub** da pessoa em **Configurações globais → Usuários**
+- Um administrador cadastra o **email do GitHub** da pessoa em **Configurações → Usuários**
   (`/settings/users`) e escolhe o papel: **administrador** (todas as permissões) ou **membro** (nenhuma das
   permissões de administração). O sistema não envia email.
 - No primeiro login, a conta do GitHub é vinculada ao cadastro cujo email esteja entre os emails
@@ -166,7 +176,7 @@ Como criar os Apps (um de produção, outro de desenvolvimento local) e validar 
 
 ## Configurações globais
 
-A engrenagem **Configurações globais** da navbar abre `/settings`, em qualquer página. Todos veem os valores;
+**Configurações globais** fica em `/settings/globals` (menu do avatar → **Configurações**). Todos veem os valores;
 só quem tem `settings.manage` (administradores) altera, descarta ou restaura os padrões.
 
 - **Nome da instância** (1 a 60 caracteres): aparece na marca da navbar e no fim do título das abas.
@@ -191,7 +201,7 @@ conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, co
   só faz conexões de saída para a API `/api/v1` da instância, sem abrir portas. Use quando o cliente só aceita
   programas locais (por exemplo, o arquivo de configuração do Claude Desktop).
 
-**1. Gere um token.** No ícone de chave da navbar (**Tokens de acesso**, `/tokens`), clique em **Gerar token**,
+**1. Gere um token.** No menu do avatar, abra **Configurações → Tokens de acesso** (`/settings/tokens`), clique em **Gerar token**,
 dê um nome, escolha o escopo e a validade e copie o valor `agd_pat_…`: ele é exibido uma única vez.
 
 - **Somente leitura** (`read`): só consultas. Qualquer alteração é recusada com `sem_permissao`

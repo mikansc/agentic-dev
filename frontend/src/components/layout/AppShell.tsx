@@ -6,12 +6,12 @@ import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { queryKeys } from '../../hooks/useWebSocket';
 import type { RunnerPageState } from '../../pages/RunnerPage';
-import { parseProjectPath, projectPath } from '../../routes/paths';
+import { isSettingsPath, parseProjectPath, projectPath } from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { Navbar } from './Navbar';
 import { ShellContext, type ProjectStatus } from './ShellContext';
-import { Sidebar } from './Sidebar';
+import { ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 const Shell = styled.div`
   display: grid;
@@ -45,14 +45,21 @@ export function AppShell() {
   const [status, setProjectStatus] = useState<ProjectStatus | null>(null);
   const shell = useMemo(() => ({ setProjectStatus, openAllProjects: () => setViewingAll(true) }), []);
   const [collapsed, toggleSidebar] = useSidebarCollapsed();
-  const currentId = parseProjectPath(useLocation().pathname)?.projectId;
+  const { pathname } = useLocation();
+  const currentId = parseProjectPath(pathname)?.projectId;
 
   return (
     <ShellContext.Provider value={shell}>
       <Shell>
         <Navbar status={status} onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
         <Body>
-          {currentId ? <Sidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} /> : <div />}
+          {currentId ? (
+            <ProjectSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
+          ) : isSettingsPath(pathname) ? (
+            <SettingsSidebar collapsed={collapsed} onToggle={toggleSidebar} />
+          ) : (
+            <div />
+          )}
           <Main>
             <Outlet />
           </Main>

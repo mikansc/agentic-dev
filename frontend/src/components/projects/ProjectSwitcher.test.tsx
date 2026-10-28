@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
-import { touchRecent } from '../../services/preferences';
+import { readRecent, touchRecent } from '../../services/preferences';
 import { makeProject, renderWithProviders } from '../../test/utils';
 import { ProjectSwitcher } from './ProjectSwitcher';
 
@@ -97,5 +97,41 @@ describe('ProjectSwitcher', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
     await waitFor(() => expect(onViewAll).toHaveBeenCalled());
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  describe('in the settings area', () => {
+    const renderInSettings = () => renderWithProviders(<ProjectSwitcher onViewAll={vi.fn()} />, { route: '/settings/tokens' });
+
+    it('shows the most recent project as the current one', async () => {
+      touchAll(['p2', 'p3']);
+      renderInSettings();
+      const trigger = await screen.findByRole('button', { name: 'Projeto atual: Projeto 3' });
+      await userEvent.click(trigger);
+      expect(screen.getByRole('menuitem', { name: 'Projeto 3' })).toHaveAttribute('aria-current', 'true');
+      expect(screen.getByRole('menuitem', { name: 'Projeto 2' })).not.toHaveAttribute('aria-current');
+    });
+
+    it('shows no project without recents, even with projects registered', async () => {
+      renderInSettings();
+      await waitFor(() => expect(api.listProjects).toHaveBeenCalled());
+      expect(await screen.findByRole('button', { name: 'Projeto atual: Nenhum projeto' })).toBeInTheDocument();
+    });
+
+    it('skips recents of projects that no longer exist', async () => {
+      touchAll(['p2', 'gone']);
+      renderInSettings();
+      expect(await screen.findByRole('button', { name: 'Projeto atual: Projeto 2' })).toBeInTheDocument();
+    });
+
+    it('switches the selected project without leaving the settings', async () => {
+      touchAll(['p2', 'p3']);
+      renderInSettings();
+      await userEvent.click(await screen.findByRole('button', { name: 'Projeto atual: Projeto 3' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Projeto 2' }));
+      expect(location()).toBe('/settings/tokens');
+      expect(readRecent('anonymous')[0]).toBe('p2');
+      expect(await screen.findByRole('button', { name: 'Projeto atual: Projeto 2' })).toBeInTheDocument();
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
   });
 });
