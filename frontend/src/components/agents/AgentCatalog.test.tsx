@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeAgent, renderWithProviders } from '../../test/utils';
@@ -84,5 +85,156 @@ describe('AgentCatalog', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Excluir Reviewer' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('usado em Discovery #1, Review #2');
+  });
+
+  describe('busca', () => {
+    const agents = () => [
+      makeAgent({ id: 'a', name: 'Revisor', description: 'revisa pull requests', model: 'opus', skills: ['review'] }),
+      makeAgent({ id: 'b', name: 'Implementador', model: 'sonnet', skills: ['code'] }),
+      makeAgent({ id: 'c', name: 'Testador', model: 'opus', skills: ['speckit-plan'] }),
+      makeAgent({ id: 'd', name: 'Revisão', model: 'opus', skills: [] }),
+    ];
+    const allNames = ['Revisor', 'Implementador', 'Testador', 'Revisão'];
+
+    const visible = () => screen.queryAllByTestId(/^agent-/).map((el) => el.dataset.testid!.slice('agent-'.length));
+
+    async function renderCatalog() {
+      const list = vi.spyOn(api, 'listAgents').mockResolvedValue(agents());
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+      const search = await screen.findByRole('searchbox', { name: 'Buscar agentes' });
+      return { list, search };
+    }
+
+    it('shows the search placeholder', async () => {
+      const { search } = await renderCatalog();
+      expect(search).toHaveAttribute('placeholder', 'Buscar por nome, descrição, modelo ou skill…');
+    });
+
+    it('filters by name as the user types', async () => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, 'revisor');
+      expect(visible()).toEqual(['Revisor']);
+      await userEvent.clear(search);
+      await userEvent.type(search, 'rev');
+      expect(visible()).toEqual(['Revisor', 'Revisão']);
+    });
+
+    it('ignores case', async () => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, 'REVISOR');
+      expect(visible()).toEqual(['Revisor']);
+    });
+
+    it('ignores accents', async () => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, 'revisao');
+      expect(visible()).toEqual(['Revisão']);
+    });
+
+    it('restores the list when the term is cleared or Esc is pressed', async () => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, 'rev');
+      await userEvent.clear(search);
+      expect(visible()).toEqual(allNames);
+
+      await userEvent.type(search, 'rev{Escape}');
+      expect(search).toHaveValue('');
+      expect(visible()).toEqual(allNames);
+    });
+
+    it('filters in memory without new requests', async () => {
+      const { list, search } = await renderCatalog();
+      await userEvent.type(search, 'rev');
+      expect(list).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows every agent when the term is only spaces', async () => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, '   ');
+      expect(visible()).toEqual(allNames);
+    });
+
+    it.each([
+      ['plan', 'Testador'],
+      ['pull', 'Revisor'],
+      ['sonnet', 'Implementador'],
+    ])('matches skills, description and model (%s)', async (term, name) => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, term);
+      expect(visible()).toEqual([name]);
+    });
+
+    it('explains when nothing matches', async () => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, '  xyz123  ');
+      expect(screen.getByRole('status')).toHaveTextContent(/^Nenhum agente encontrado para "xyz123"$/);
+      expect(visible()).toEqual([]);
+
+      await userEvent.clear(search);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(visible()).toEqual(allNames);
+    });
+
+    it('hides the search when the project has no agents', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+      expect(await screen.findByText('Nenhum agente cadastrado ainda.')).toBeInTheDocument();
+      expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    });
+
+    it('keeps the blocked-deletion alert on the visible agent', async () => {
+      vi.spyOn(api, 'deleteAgent').mockRejectedValue(
+        apiError(409, {
+          detail: 'Agent is used by pipelines',
+          code: 'conflict',
+          usages: [{ scope: 'phase', target: 'discovery', target_name: 'Discovery', position: 0 }],
+        }),
+      );
+      const { search } = await renderCatalog();
+      await userEvent.type(search, 'revisor');
+      await userEvent.click(screen.getByRole('button', { name: 'Excluir Revisor' }));
+      const alert = await screen.findByRole('alert');
+      expect(screen.getByTestId('agent-Revisor')).toContainElement(alert);
+    });
+
+    it('re-applies the term after the list is reloaded', async () => {
+      const { list, search } = await renderCatalog();
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Auditor' }), usages: [] });
+      list.mockResolvedValue([makeAgent({ id: 'a', name: 'Auditor', skills: [] }), ...agents().slice(1)]);
+
+      await userEvent.type(search, 'revisor');
+      await userEvent.click(screen.getByRole('button', { name: 'Editar Revisor' }));
+      const name = screen.getByLabelText('Nome');
+      await userEvent.clear(name);
+      await userEvent.type(name, 'Auditor');
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Nenhum agente encontrado para "revisor"');
+      expect(screen.getByRole('searchbox', { name: 'Buscar agentes' })).toHaveValue('revisor');
+    });
+
+    it('starts with an empty term after switching projects', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue(agents());
+      function Harness() {
+        const [projectId, setProjectId] = useState('p1');
+        return (
+          <>
+            <button onClick={() => setProjectId('p2')}>trocar</button>
+            <AgentCatalog key={projectId} projectId={projectId} />
+          </>
+        );
+      }
+      renderWithProviders(<Harness />);
+      await userEvent.type(await screen.findByRole('searchbox', { name: 'Buscar agentes' }), 'rev');
+      await userEvent.click(screen.getByRole('button', { name: 'trocar' }));
+      expect(await screen.findByRole('searchbox', { name: 'Buscar agentes' })).toHaveValue('');
+    });
+
+    it('still opens the new-agent form while filtering', async () => {
+      const { search } = await renderCatalog();
+      await userEvent.type(search, 'xyz');
+      await userEvent.click(screen.getByRole('button', { name: /novo agente/i }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
   });
 });

@@ -7,10 +7,8 @@ import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Muted, Row } from '../../styles/ui';
+import { normalize } from '../../utils/text';
 import { Modal } from '../layout/Modal';
-
-/** Case- and accent-insensitive form used by the name search. */
-export const normalize = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
 const Table = styled.table`
   width: 100%;
