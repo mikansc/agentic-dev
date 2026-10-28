@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectPath } from '../../routes/paths';
 import { api } from '../../services/api';
+import { NAVBAR_COMPACT_MAX } from '../layout/navbarLayout';
 
 const StatusLink = styled(Link)<{ $on: boolean }>`
   display: inline-flex;
@@ -19,7 +20,7 @@ const StatusLink = styled(Link)<{ $on: boolean }>`
   text-decoration: none;
   white-space: nowrap;
   &:hover { background: ${({ theme }) => theme.colors.surface}; }
-  @media (max-width: 760px) { .label { display: none; } }
+  @media (max-width: ${NAVBAR_COMPACT_MAX}px) { .label { display: none; } }
 `;
 
 const Dot = styled.span<{ $on: boolean }>`
