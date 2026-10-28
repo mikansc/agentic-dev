@@ -42,6 +42,18 @@ describe('ProjectSwitcher', () => {
     expect(items.map((i) => i.textContent?.trim())).toEqual(['Projeto 6', 'Projeto 5', 'Projeto 4', 'Projeto 3', 'Projeto 2', 'Visualizar todos']);
   });
 
+  it('keeps the full name of a 100+ character project in the text and the title (the cut is CSS only)', async () => {
+    const longName = 'Projeto '.repeat(15).trim();
+    expect(longName.length).toBeGreaterThan(100);
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p1', name: longName })]);
+    touchRecent('anonymous', 'p1');
+    renderSwitcher();
+    const trigger = await screen.findByRole('button', { name: `Projeto atual: ${longName}` });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).toHaveAttribute('title', longName);
+    expect(trigger).toHaveTextContent(longName);
+  });
+
   it('switches project keeping the section and tab', async () => {
     touchAll(recentOrder);
     renderSwitcher();

@@ -7,27 +7,35 @@ import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { NAVBAR_NARROW_MAX, PROJECT_SWITCHER_WIDTH } from '../layout/navbarLayout';
 
 const Wrapper = styled.div`
   position: relative;
   min-width: 0;
+  @media (max-width: ${NAVBAR_NARROW_MAX}px) { flex: 0 1 ${PROJECT_SWITCHER_WIDTH}px; }
 `;
 
+// Fixed width so switching projects never shifts the centered navbar group; it only shrinks when
+// the narrow layout runs out of room (specs/017 R4/R5).
 const Trigger = styled.button`
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: 280px;
+  width: ${PROJECT_SWITCHER_WIDTH}px;
   padding: 6px 10px;
   border-radius: ${({ theme }) => theme.radii.sm};
   border: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.surfaceRaised};
   cursor: pointer;
   &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
-  @media (max-width: 760px) { max-width: 160px; }
+  svg { flex-shrink: 0; }
+  @media (max-width: ${NAVBAR_NARROW_MAX}px) { width: 100%; }
 `;
 
 const Name = styled.span`
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
