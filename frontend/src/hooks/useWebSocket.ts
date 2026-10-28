@@ -39,6 +39,22 @@ function upsert(cards: TaskCard[] | undefined, card: TaskCard, keep: boolean): T
   return keep ? [...rest, card] : rest;
 }
 
+/** Removes the card from the cached cards of every delivery but `keep`, refreshing their reports. */
+function dropFromDeliveries(client: QueryClient, projectId: string, cardId: string, keep: string | null): void {
+  for (const [key, cards] of client.getQueriesData<TaskCard[]>({ queryKey: ['deliveryCards'] })) {
+    const deliveryId = key[1] as string;
+    if (deliveryId === keep || !cards?.some((c) => c.id === cardId)) continue;
+    client.setQueryData<TaskCard[]>(key, cards.filter((c) => c.id !== cardId));
+    void client.invalidateQueries({ queryKey: queryKeys.deliveryReport(projectId, deliveryId) });
+  }
+  for (const [key, delivery] of client.getQueriesData<Delivery>({ queryKey: ['delivery', projectId] })) {
+    const deliveryId = key[2] as string;
+    if (deliveryId === keep || !delivery?.cards?.some((c) => c.id === cardId)) continue;
+    client.setQueryData<Delivery>(key, { ...delivery, cards: delivery.cards.filter((c) => c.id !== cardId) });
+    void client.invalidateQueries({ queryKey: queryKeys.deliveryReport(projectId, deliveryId) });
+  }
+}
+
 /** Applies one server event to the React Query cache (and the live log store). */
 export function applyServerEvent(client: QueryClient, projectId: string, event: ServerEvent): void {
   switch (event.type) {
@@ -49,12 +65,25 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
         const visible = !card.is_archived && (filter === 'all' || filter === card.delivery_id);
         client.setQueryData<TaskCard[]>(key, (old) => upsert(old, card, visible));
       }
-      client.setQueryData<TaskCard[]>(queryKeys.deliveryCards(card.delivery_id), (old) => upsert(old, card, true));
-      client.setQueryData<Delivery>(queryKeys.delivery(projectId, card.delivery_id), (old) =>
-        old ? { ...old, cards: upsert(old.cards, card, true) ?? [] } : old,
-      );
+      const deliveryId = card.delivery_id;
+      // Relinking (feature 014) moves the card out of the delivery it belonged to.
+      dropFromDeliveries(client, projectId, card.id, deliveryId);
+      if (deliveryId) {
+        client.setQueryData<TaskCard[]>(queryKeys.deliveryCards(deliveryId), (old) => upsert(old, card, true));
+        client.setQueryData<Delivery>(queryKeys.delivery(projectId, deliveryId), (old) =>
+          old ? { ...old, cards: upsert(old.cards, card, true) ?? [] } : old,
+        );
+      }
       break;
     }
+    case 'CARD_DELETED':
+      for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: ['board', projectId] })) {
+        client.setQueryData<TaskCard[]>(key, (old) => old?.filter((c) => c.id !== event.card_id));
+      }
+      dropFromDeliveries(client, projectId, event.card_id, null);
+      client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
+      client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
+      break;
     case 'LOG_STREAM':
       logStore.append(taskLogKey(event.task_id), { stream: event.stream, chunk: event.chunk });
       break;

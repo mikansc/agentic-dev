@@ -65,3 +65,34 @@ def test_0006_creates_personal_access_tokens_with_indexes(tmp_path: Path) -> Non
     with sqlite3.connect(db) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "personal_access_tokens" not in tables
+
+
+_CARD_INSERT = (
+    "INSERT INTO task_cards (id, project_id, delivery_id, title, description, \"column\", position, status, "
+    "is_archived, created_at, updated_at) VALUES (?, ?, ?, 'T', '', 'backlog', 0, 'idle', 0, "
+    "'2026-10-27 00:00:00', '2026-10-27 00:00:00')"
+)
+
+
+def test_0008_makes_card_delivery_optional(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0007")
+    with sqlite3.connect(db) as conn:
+        notnull = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(task_cards)")}
+        assert notnull["delivery_id"] == 1
+        conn.execute(_CARD_INSERT, ("c1", "p1", "d1"))
+
+    command.upgrade(cfg, "0008")
+    with sqlite3.connect(db) as conn:
+        notnull = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(task_cards)")}
+        assert notnull["delivery_id"] == 0
+        assert conn.execute("SELECT delivery_id FROM task_cards WHERE id = 'c1'").fetchone() == ("d1",)
+        conn.execute(_CARD_INSERT, ("c2", "p1", None))
+
+    # Downgrading drops standalone cards: delivery_id cannot be NOT NULL otherwise.
+    command.downgrade(cfg, "0007")
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT id FROM task_cards").fetchall() == [("c1",)]
+        notnull = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(task_cards)")}
+        assert notnull["delivery_id"] == 1

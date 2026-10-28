@@ -3,7 +3,8 @@
 Servidor MCP do Agentic Dev: por stdio (`agentic-mcp`) e por HTTP, servido pelo backend em `/mcp` (feature 011).
 Instalação, token e configuração dos clientes: seção
 [Servidor MCP](../README.md#servidor-mcp) do README principal. Contrato das operações:
-[`specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md`](../specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md).
+[`specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md`](../specs/010-agentic-dev-mcp-server/contracts/mcp-tools.md); as operações de cards (criar avulso, editar, excluir) em
+[`specs/014-standalone-cards/contracts/mcp-tools.md`](../specs/014-standalone-cards/contracts/mcp-tools.md).
 
 ## Desenvolvimento
 

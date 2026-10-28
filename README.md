@@ -57,6 +57,23 @@ renomear e remover fases, salvando a lista inteira de uma vez.
   arquivadas é preservado.
 - Se outra pessoa salvar enquanto você edita, a tela avisa e oferece recarregar, sem perder o rascunho.
 
+## Cards avulsos
+
+Além dos cards gerados pela Lista de Tarefas, dá para criar cards direto no Kanban com **+ Novo card**:
+título, descrição e, opcionalmente, uma entrega ativa (padrão **Nenhuma**, o card avulso). O card nasce no fim
+do Backlog e percorre as colunas com os mesmos agentes, branch e avanço automático dos cards de entrega.
+
+- No Kanban, cards vinculados mostram um ícone com o nome da entrega no tooltip; avulsos não têm ícone.
+- Enquanto está no Backlog, sem agente executando ou em fila, qualquer card pode ser **editado** (título,
+  descrição, vincular, trocar ou remover a entrega) e **excluído**. A exclusão é definitiva e apaga também as
+  execuções e os logs.
+- Arquivar ou excluir uma entrega afeta só os cards vinculados a ela naquele momento.
+- Avulsos já implantados saem do quadro e podem ser consultados pela API (`GET …/board?standalone=true&include_archived=true`)
+  ou pelo MCP (`get_kanban_board`).
+
+Decisão registrada em
+[`specs/014-standalone-cards/adr-0010-standalone-cards.md`](specs/014-standalone-cards/adr-0010-standalone-cards.md).
+
 ## Agentes e pipelines
 
 Os agentes são cadastrados uma vez por projeto na aba **Agentes** (nome, descrição, modelo, prompt, skills) e
@@ -276,19 +293,19 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (36).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
+**Operações (38).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
 arquivadas), `get_delivery`, `get_delivery_report`, `list_phase_runs`, `get_kanban_board`,
 `list_delivery_cards`, `get_card`, `list_card_runs`, `get_card_logs`, `list_agents`, `get_agent`,
 `get_pipeline`, `get_phases`, `get_global_settings`. Entregas: `create_delivery`, `update_phase_content`,
-`approve_phase`, `advance_delivery`, `run_phase_pipeline`, `archive_delivery`, `create_card`. Kanban:
-`move_card`, `retry_card`, `cancel_card`, `archive_card`. Configuração: `create_project`, `update_project`,
+`approve_phase`, `advance_delivery`, `run_phase_pipeline`, `archive_delivery`. Kanban: `create_card` (avulso
+ou numa entrega ativa), `update_card`, `delete_card`, `move_card`, `retry_card`, `cancel_card`, `archive_card`. Configuração: `create_project`, `update_project`,
 `create_agent`, `update_agent`, `delete_agent`, `set_pipeline`, `set_column_auto_advance`, `update_phases`.
 
 As regras são as da interface (aprovar antes de avançar, fases bloqueadas com entregas ativas, runner
 offline…), e as recusas chegam ao assistente como `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`,
 `conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`). Listas são paginadas (`limit`, `offset`,
-`next_offset`) e textos longos vêm cortados em 20.000 caracteres. `archive_delivery` e `delete_agent` exigem
-`confirm=true`. Nenhuma resposta traz o token do runner.
+`next_offset`) e textos longos vêm cortados em 20.000 caracteres. `archive_delivery`, `delete_agent` e
+`delete_card` exigem `confirm=true`. Nenhuma resposta traz o token do runner.
 
 **Fora da v1**: excluir entrega ou projeto, desarquivar entrega (o arquivamento é permanente), gerar ou revogar
 o token do runner e editar a lista de administradores — use a interface web.

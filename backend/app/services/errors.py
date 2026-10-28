@@ -45,6 +45,12 @@ class DeliveryArchivedError(ConflictError):
     code = "delivery_archived"
 
 
+class CardNotEditableError(ConflictError):
+    """Edit, (un)link or delete of a card that is not idle in the Backlog (feature 014, FR-005)."""
+
+    code = "card_not_editable"
+
+
 class DeliveryBusyError(ConflictError):
     """Archive or delete while agent work is pending or running; `active` lists what blocks it."""
 

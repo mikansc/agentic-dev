@@ -43,9 +43,8 @@ DELIVERY_TOOLS = {
     "advance_delivery",
     "run_phase_pipeline",
     "archive_delivery",
-    "create_card",
 }
-KANBAN_TOOLS = {"move_card", "retry_card", "cancel_card", "archive_card"}
+KANBAN_TOOLS = {"create_card", "update_card", "delete_card", "move_card", "retry_card", "cancel_card", "archive_card"}
 CONFIG_TOOLS = {
     "create_project",
     "update_project",
@@ -56,7 +55,7 @@ CONFIG_TOOLS = {
     "set_column_auto_advance",
     "update_phases",
 }
-DESTRUCTIVE_TOOLS = {"archive_delivery", "delete_agent"}
+DESTRUCTIVE_TOOLS = {"archive_delivery", "delete_agent", "delete_card"}
 OUT_OF_SCOPE = {"delete_delivery", "unarchive_delivery", "rotate_runner_token", "delete_project"}
 
 # Rough check that a text is Portuguese: accents or frequent short words.
@@ -102,6 +101,14 @@ READ_CALLS = [
         "GET",
         f"/projects/{P}/board",
         params={"delivery_id": D},
+        response=[],
+    ),
+    Call(
+        "get_kanban_board",
+        {"project_id": P, "standalone": True, "include_archived": True},
+        "GET",
+        f"/projects/{P}/board",
+        params={"standalone": "true", "include_archived": "true"},
         response=[],
     ),
     Call(
@@ -163,15 +170,26 @@ DELIVERY_CALLS = [
         f"{BASE}/archive",
         body={"reason": "Substituída"},
     ),
-    Call(
-        "create_card",
-        {"delivery_id": D, "title": "Login", "description": "Com GitHub"},
-        "POST",
-        f"/deliveries/{D}/cards",
-        body={"title": "Login", "description": "Com GitHub"},
-    ),
 ]
 KANBAN_CALLS = [
+    Call("create_card", {"project_id": P, "title": "Login"}, "POST", f"/projects/{P}/cards", body={"title": "Login"}),
+    Call(
+        "create_card",
+        {"project_id": P, "delivery_id": D, "title": "Login", "description": "Com GitHub"},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Login", "description": "Com GitHub", "delivery_id": D},
+    ),
+    Call("update_card", {"card_id": C, "title": "Novo"}, "PATCH", f"/cards/{C}", body={"title": "Novo"}),
+    Call(
+        "update_card",
+        {"card_id": C, "description": "Texto", "delivery_id": D},
+        "PATCH",
+        f"/cards/{C}",
+        body={"description": "Texto", "delivery_id": D},
+    ),
+    Call("update_card", {"card_id": C, "unlink": True}, "PATCH", f"/cards/{C}", body={"delivery_id": None}),
+    Call("delete_card", {"card_id": C, "confirm": True}, "DELETE", f"/cards/{C}", response=None),
     Call("move_card", {"card_id": C, "column": "doing"}, "POST", f"/cards/{C}/move", body={"column": "doing", "force": False}),
     Call(
         "move_card",
@@ -390,8 +408,8 @@ async def test_move_card_accepts_only_kanban_columns(mcp: Client, mock_api: Mock
     assert mock_api.requests == []
 
 
-async def test_catalog_has_36_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 36
+async def test_catalog_has_38_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 38
 
 
 @pytest.mark.parametrize("confirm", [None, False])
@@ -414,3 +432,23 @@ async def test_create_project_hides_the_runner_token(mcp: Client, mock_api: Mock
     assert not is_error
     assert "proj_tok_SECRET" not in text and "runner_token" not in text
     assert "aba Runner" in json.loads(text)["runner_setup"]
+
+
+@pytest.mark.parametrize("confirm", [None, False])
+async def test_delete_card_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
+    arguments: dict[str, Any] = {"card_id": C}
+    if confirm is not None:
+        arguments["confirm"] = confirm
+    is_error, text = await call(mcp, "delete_card", arguments)
+    assert is_error
+    assert text.startswith("validacao: excluir é definitivo; confirme com confirm=true após verificar com o usuário")
+    assert mock_api.requests == []
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"card_id": C}, {"card_id": C, "unlink": True, "delivery_id": D}], ids=["nothing", "unlink+delivery"]
+)
+async def test_update_card_refuses_invalid_combinations(mcp: Client, mock_api: MockApi, arguments: dict[str, Any]) -> None:
+    is_error, text = await call(mcp, "update_card", arguments)
+    assert is_error and text.startswith("validacao:")
+    assert mock_api.requests == []

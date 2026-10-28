@@ -10,7 +10,7 @@ import uuid
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
@@ -72,6 +72,14 @@ def step_specs(steps: list[PipelineStep]) -> list[StepSpec]:
     ]
 
 
+def active_card_filter() -> ColumnElement[bool]:
+    """Cards that are standalone or belong to an active delivery (feature 014).
+
+    Use with `outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)`.
+    """
+    return or_(TaskCard.delivery_id.is_(None), Delivery.archived_at.is_(None))
+
+
 def branch_name_for(card: TaskCard) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", card.title.lower()).strip("-")[:40].strip("-") or "task"
     return f"feature/{str(card.id)[:8]}-{slug}"
@@ -98,10 +106,11 @@ class Orchestrator:
 
     # ---------- card transitions ----------
 
-    async def _next_position(self, session: AsyncSession, delivery_id: uuid.UUID, column: KanbanColumn) -> int:
+    async def _next_position(self, session: AsyncSession, project_id: uuid.UUID, column: KanbanColumn) -> int:
+        """End of the column on the project's board, which mixes cards of every delivery and standalone ones."""
         current = await session.scalar(
             select(func.max(TaskCard.position)).where(
-                TaskCard.delivery_id == delivery_id, TaskCard.column == column, TaskCard.is_archived.is_(False)
+                TaskCard.project_id == project_id, TaskCard.column == column, TaskCard.is_archived.is_(False)
             )
         )
         return 0 if current is None else current + 1
@@ -130,7 +139,7 @@ class Orchestrator:
                 )
             await self._cancel_job(card)
         card.column = column
-        card.position = position if position is not None else await self._next_position(session, card.delivery_id, column)
+        card.position = position if position is not None else await self._next_position(session, card.project_id, column)
         card.status = CardStatus.IDLE
         card.current_job_id = None
         card.last_error = None
@@ -262,12 +271,12 @@ class Orchestrator:
             queued = (
                 await session.scalars(
                     select(TaskCard)
-                    .join(Delivery, Delivery.id == TaskCard.delivery_id)
+                    .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
                     .where(
                         TaskCard.project_id == project_id,
                         TaskCard.status == CardStatus.QUEUED,
                         TaskCard.is_archived.is_(False),
-                        Delivery.archived_at.is_(None),
+                        active_card_filter(),
                     )
                     .order_by(TaskCard.updated_at)
                 )

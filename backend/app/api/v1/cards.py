@@ -4,30 +4,49 @@ from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
+from app.core.current_user import CurrentUserDep
 from app.models import AgentRun, AgentRunLog, Delivery, KanbanColumn, TaskCard
 from app.schemas.agents import AgentRunRead
-from app.schemas.task_card import AgentRunLogRead, CardMove, TaskCardCreate, TaskCardRead
+from app.schemas.task_card import AgentRunLogRead, CardMove, TaskCardCreate, TaskCardRead, TaskCardUpdate
 from app.services import agents as agent_service
+from app.services import cards as card_service
 from app.services import deliveries as delivery_service
-from app.services.delivery_archive import ensure_active
 from app.services import projects as project_service
-from app.services.errors import ConflictError
-from app.services.orchestrator import get_card, orchestrator
+from app.services.errors import ConflictError, ValidationFailed
+from app.services.orchestrator import active_card_filter, get_card, orchestrator
 
 router = APIRouter(tags=["cards"])
 
 
 @router.get("/projects/{project_id}/board", response_model=list[TaskCardRead])
-async def get_board(project_id: uuid.UUID, session: SessionDep, delivery_id: uuid.UUID | None = None) -> list[TaskCard]:
-    """Active (non-archived) cards of active deliveries of the project, optionally filtered by delivery."""
+async def get_board(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    delivery_id: uuid.UUID | None = None,
+    standalone: bool = False,
+    include_archived: bool = False,
+) -> list[TaskCard]:
+    """Cards of the project, standalone or of active deliveries; by default only those still on the board.
+
+    `standalone` keeps only cards without a delivery; `include_archived` adds cards already deployed.
+    """
     await project_service.get_project(session, project_id)
+    if standalone and delivery_id is not None:
+        raise ValidationFailed(
+            "standalone and delivery_id cannot be combined",
+            errors=[{"loc": ["query", "standalone"], "msg": "cannot be combined with delivery_id"}],
+        )
     query = (
         select(TaskCard)
-        .join(Delivery, Delivery.id == TaskCard.delivery_id)
-        .where(TaskCard.project_id == project_id, TaskCard.is_archived.is_(False), Delivery.archived_at.is_(None))
+        .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
+        .where(TaskCard.project_id == project_id, active_card_filter())
     )
+    if not include_archived:
+        query = query.where(TaskCard.is_archived.is_(False))
     if delivery_id is not None:
         query = query.where(TaskCard.delivery_id == delivery_id)
+    if standalone:
+        query = query.where(TaskCard.delivery_id.is_(None))
     return list((await session.scalars(query.order_by(TaskCard.column, TaskCard.position))).all())
 
 
@@ -42,35 +61,41 @@ async def list_delivery_cards(
     return list((await session.scalars(query.order_by(TaskCard.created_at, TaskCard.position))).all())
 
 
+@router.post("/projects/{project_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
+async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
+    """New card in the project's Backlog; `delivery_id` is optional (standalone card)."""
+    return await card_service.create_card(session, project_id, data)
+
+
 @router.post("/deliveries/{delivery_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
 async def create_card(delivery_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
     delivery = await delivery_service.get_delivery(session, delivery_id)
-    ensure_active(delivery)
-    card = TaskCard(
-        project_id=delivery.project_id,
-        delivery_id=delivery.id,
-        title=data.title,
-        description=data.description,
-        column=KanbanColumn.BACKLOG,
-        position=await orchestrator._next_position(session, delivery.id, KanbanColumn.BACKLOG),
+    return await card_service.create_card(
+        session, delivery.project_id, data.model_copy(update={"delivery_id": delivery.id})
     )
-    session.add(card)
-    await session.commit()
-    await orchestrator.trigger_column(session, card)
-    return card
 
 
-async def _get_card_of_active_delivery(session: SessionDep, card_id: uuid.UUID) -> TaskCard:
+async def _get_active_card(session: SessionDep, card_id: uuid.UUID) -> TaskCard:
     card = await get_card(session, card_id)
-    delivery = await session.get(Delivery, card.delivery_id)
-    assert delivery is not None
-    ensure_active(delivery)
+    await card_service.ensure_card_active(session, card)
     return card
 
 
 @router.get("/cards/{card_id}", response_model=TaskCardRead)
 async def read_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
     return await get_card(session, card_id)
+
+
+@router.patch("/cards/{card_id}", response_model=TaskCardRead)
+async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: SessionDep) -> TaskCard:
+    """Edit title/description and link, switch or unlink the delivery of a card idle in the Backlog."""
+    return await card_service.update_card(session, await get_card(session, card_id), data)
+
+
+@router.delete("/cards/{card_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> None:
+    """Permanent: removes the card, its runs and its logs."""
+    await card_service.delete_card(session, await get_card(session, card_id), user)
 
 
 @router.get("/cards/{card_id}/logs", response_model=list[AgentRunLogRead])
@@ -94,24 +119,24 @@ async def read_card_runs(card_id: uuid.UUID, session: SessionDep) -> list[AgentR
 
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)
 async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep) -> TaskCard:
-    card = await _get_card_of_active_delivery(session, card_id)
+    card = await _get_active_card(session, card_id)
     return await orchestrator.move_card(session, card, data.column, position=data.position, force=data.force)
 
 
 @router.post("/cards/{card_id}/retry", response_model=TaskCardRead)
 async def retry_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
-    return await orchestrator.retry_card(session, await _get_card_of_active_delivery(session, card_id))
+    return await orchestrator.retry_card(session, await _get_active_card(session, card_id))
 
 
 @router.post("/cards/{card_id}/cancel", response_model=TaskCardRead)
 async def cancel_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
-    return await orchestrator.cancel_card(session, await _get_card_of_active_delivery(session, card_id))
+    return await orchestrator.cancel_card(session, await _get_active_card(session, card_id))
 
 
 @router.post("/cards/{card_id}/archive", response_model=TaskCardRead)
 async def archive_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
     """Manual deploy confirmation for cards in Production."""
-    card = await _get_card_of_active_delivery(session, card_id)
+    card = await _get_active_card(session, card_id)
     if card.column != KanbanColumn.PRODUCTION:
         raise ConflictError("Only cards in Production can be archived")
     return await orchestrator.archive_card(session, card)

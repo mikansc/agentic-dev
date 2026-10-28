@@ -1,7 +1,9 @@
-import { act, screen } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeCard, makeRun, renderWithProviders } from '../../test/utils';
 import { LogViewer } from './LogViewer';
@@ -36,5 +38,62 @@ describe('LogViewer', () => {
     renderWithProviders(<LogViewer card={makeCard({ column: 'review' })} onClose={() => {}} />);
     expect(await screen.findByTestId('run-output')).toHaveTextContent('LGTM');
     expect(screen.getByText('Skills chamadas: review')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['todo', 'idle'],
+    ['backlog', 'running'],
+    ['backlog', 'queued'],
+  ] as const)('hides edit and delete for a %s card that is %s', (column, status) => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ column, status })} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();
+  });
+
+  it('hides edit and delete for archived cards', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ is_archived: true })} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+  });
+
+  it('opens the edit form for an idle Backlog card', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'listDeliveries').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ delivery_id: null })} onClose={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: /editar/i }));
+    expect(screen.getByRole('heading', { name: 'Editar card' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/título/i)).toHaveValue('Setup auth');
+  });
+
+  it('deletes after confirmation and closes', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const remove = vi.spyOn(api, 'deleteCard').mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    renderWithProviders(<LogViewer card={makeCard({ delivery_id: null })} onClose={onClose} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /excluir/i }));
+    const dialog = screen.getByRole('heading', { name: /excluir card/i }).closest('[role="dialog"]') as HTMLElement;
+    expect(within(dialog).getByText(/definitiva/i)).toBeInTheDocument();
+    expect(remove).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: /^excluir$/i }));
+    expect(remove).toHaveBeenCalledWith('card-1');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('closes when the card is deleted by someone else', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.board('p1'), [makeCard({ delivery_id: null })]);
+    const onClose = vi.fn();
+    renderWithProviders(<LogViewer card={makeCard({ delivery_id: null })} onClose={onClose} />, client);
+
+    act(() => client.setQueryData(queryKeys.board('p1'), []));
+    expect(onClose).toHaveBeenCalled();
   });
 });

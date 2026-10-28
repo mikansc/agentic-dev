@@ -127,7 +127,7 @@ export interface Pipeline {
 export interface TaskCard {
   id: string;
   project_id: string;
-  delivery_id: string;
+  delivery_id: string | null;
   title: string;
   description: string;
   column: KanbanColumn;
@@ -142,6 +142,14 @@ export interface TaskCard {
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Body of the card form: creating a card, or the fields of an edit (feature 014). */
+export interface CardInput {
+  title: string;
+  description: string;
+  /** null = standalone card. */
+  delivery_id: string | null;
 }
 
 export interface Stage {
@@ -445,6 +453,7 @@ export type ServerEvent =
   | { type: 'DELIVERY_UPDATED'; delivery_id: string; phase: DeliveryPhase; archived: boolean }
   | { type: 'PHASES_UPDATED'; project_id: string; version: number }
   | { type: 'DELIVERY_DELETED'; delivery_id: string }
+  | { type: 'CARD_DELETED'; card_id: string; delivery_id: string | null }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'PONG' };

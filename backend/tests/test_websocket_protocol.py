@@ -1,17 +1,20 @@
 import time
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings
 from app.services.sessions import SESSION_COOKIE
 from app.main import create_app
+from app.models import TaskCard
 from app.services.connection_manager import manager
-from tests.conftest import AGENT, make_project, put_inline_pipeline, sign_in
+from tests.conftest import AGENT, make_project, put_inline_pipeline, run_db, sign_in
 
 
 def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
@@ -612,3 +615,49 @@ def test_stage_dispatch_carries_phase_names(client: TestClient) -> None:
     assert dispatch["type"] == "STAGE_DISPATCH"
     assert (dispatch["phase"], dispatch["phase_name"]) == (review, "Revisão de Segurança")
     assert dispatch["context"] == {"Descoberta": "Scope"}
+
+
+def _make_standalone(card_id: str) -> None:
+    """Detaches a card from its delivery straight in the database (standalone cards, feature 014)."""
+
+    async def work(session: AsyncSession) -> None:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        card.delivery_id = None
+
+    run_db(work)
+
+
+def test_standalone_card_dispatches_without_delivery(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    _make_standalone(card["id"])
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()
+        assert moved["status"] == "running" and moved["delivery_id"] is None
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "JOB_DISPATCH" and dispatch["task_id"] == card["id"]
+        assert dispatch["delivery_id"] is None
+
+
+def test_queued_standalone_card_runs_when_runner_connects(client: TestClient) -> None:
+    project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
+    _make_standalone(card["id"])
+    assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()["status"] == "queued"
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "JOB_DISPATCH" and dispatch["task_id"] == card["id"]
+
+
+def test_card_edits_and_deletions_reach_clients(client: TestClient) -> None:
+    project = make_project(client)
+    card = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix typo"}).json()
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        assert client.patch(f"/api/v1/cards/{card['id']}", json={"title": "Renamed"}).status_code == 200
+        updated = receive_until(browser, lambda m: m["type"] == "CARD_UPDATED")
+        assert updated["card"]["title"] == "Renamed"
+
+        assert client.delete(f"/api/v1/cards/{card['id']}").status_code == 204
+        deleted = receive_until(browser, lambda m: m["type"] == "CARD_DELETED")
+        assert deleted == {"type": "CARD_DELETED", "card_id": card["id"], "delivery_id": None}

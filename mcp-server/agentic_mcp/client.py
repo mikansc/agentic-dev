@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any, Literal
 
 import httpx
@@ -87,8 +87,11 @@ def error_from_response(response: httpx.Response) -> ToolError:
     return ToolError(categoria, str(detail or f"HTTP {status}"), code=code, status=status, detalhes=extras)
 
 
-def _without_none(data: dict[str, Any] | None) -> dict[str, Any] | None:
-    return None if data is None else {key: value for key, value in data.items() if value is not None}
+def _without_none(data: dict[str, Any] | None, keep: Collection[str] = ()) -> dict[str, Any] | None:
+    """Drops unset (None) values, except for the keys in `keep`, where null is meaningful."""
+    if data is None:
+        return None
+    return {key: value for key, value in data.items() if value is not None or key in keep}
 
 
 class ApiClient:
@@ -133,12 +136,18 @@ class ApiClient:
         await self._http.aclose()
 
     async def request(
-        self, method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
+        keep_null: Collection[str] = (),
     ) -> Any:
         headers = {"Authorization": f"Bearer {self._token()}"}
         try:
             response = await self._http.request(
-                method, path, params=_without_none(params), json=_without_none(json), headers=headers
+                method, path, params=_without_none(params), json=_without_none(json, keep_null), headers=headers
             )
         except httpx.TimeoutException:
             logger.warning("%s %s timed out after %ss", method, path, self.settings.timeout)
@@ -164,8 +173,8 @@ class ApiClient:
     async def put(self, path: str, *, json: dict[str, Any] | None = None) -> Any:
         return await self.request("PUT", path, json=json)
 
-    async def patch(self, path: str, *, json: dict[str, Any] | None = None) -> Any:
-        return await self.request("PATCH", path, json=json)
+    async def patch(self, path: str, *, json: dict[str, Any] | None = None, keep_null: Collection[str] = ()) -> Any:
+        return await self.request("PATCH", path, json=json, keep_null=keep_null)
 
     async def delete(self, path: str) -> Any:
         return await self.request("DELETE", path)

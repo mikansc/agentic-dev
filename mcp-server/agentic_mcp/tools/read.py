@@ -175,18 +175,24 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Quadro Kanban do projeto: cards ativos das entregas ativas, ordenados por coluna e posição, com "
-            "status e branch. Filtre por entrega (delivery_id) e/ou por coluna (column)."
+            "Quadro Kanban do projeto: cards ativos das entregas ativas e cards avulsos (sem entrega), ordenados por "
+            "coluna e posição, com status e branch. Filtre por entrega (delivery_id), só avulsos (standalone) e/ou "
+            "por coluna (column); include_archived=true inclui os cards já implantados."
         ),
     )
     async def get_kanban_board(
         project_id: ProjectId,
         delivery_id: Annotated[str | None, Field(description="Mostra só os cards desta entrega (UUID).")] = None,
         column: Annotated[ColumnParam | None, Field(description="Mostra só os cards desta coluna.")] = None,
+        standalone: Annotated[bool, Field(description="true para mostrar só os cards avulsos (sem entrega).")] = False,
+        include_archived: Annotated[
+            bool, Field(description="true para incluir os cards arquivados (já implantados em Production).")
+        ] = False,
         limit: Limit = None,
         offset: Offset = 0,
     ) -> dict[str, Any]:
-        cards = await client.get(f"/projects/{project_id}/board", params={"delivery_id": delivery_id})
+        params = {"delivery_id": delivery_id, "standalone": standalone or None, "include_archived": include_archived or None}
+        cards = await client.get(f"/projects/{project_id}/board", params=params)
         if column is not None:
             cards = [card for card in cards if card.get("column") == column]
         return paginate(sorted(cards, key=_board_order), limit, offset)

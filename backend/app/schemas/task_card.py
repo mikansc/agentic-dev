@@ -1,9 +1,16 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import CardStatus, KanbanColumn, LogStream
+
+
+def _clean_title(title: str) -> str:
+    title = title.strip()
+    if not title:
+        raise ValueError("must not be blank")
+    return title
 
 
 class TaskCardCreate(BaseModel):
@@ -11,6 +18,37 @@ class TaskCardCreate(BaseModel):
 
     title: str = Field(min_length=1, max_length=300)
     description: str = ""
+    # None = standalone card (feature 014); otherwise an active delivery of the same project.
+    delivery_id: uuid.UUID | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, title: str) -> str:
+        return _clean_title(title)
+
+
+class TaskCardUpdate(BaseModel):
+    """Partial edit: absent fields stay as they are; `delivery_id: null` unlinks the card."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    description: str | None = None
+    delivery_id: uuid.UUID | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, title: str | None) -> str | None:
+        return None if title is None else _clean_title(title)
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "TaskCardUpdate":
+        if not self.model_fields_set:
+            raise ValueError("at least one field is required")
+        for field in ("title", "description"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
 
 
 class TaskCardRead(BaseModel):
@@ -18,7 +56,7 @@ class TaskCardRead(BaseModel):
 
     id: uuid.UUID
     project_id: uuid.UUID
-    delivery_id: uuid.UUID
+    delivery_id: uuid.UUID | None
     title: str
     description: str
     column: KanbanColumn

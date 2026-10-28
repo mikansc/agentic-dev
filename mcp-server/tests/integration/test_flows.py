@@ -174,8 +174,8 @@ async def test_us2_leaving_task_breakdown_creates_backlog_cards(env: Env) -> Non
     board = await env.read.call("get_kanban_board", project_id=project["id"], column="backlog")
     assert sorted(card["title"] for card in board["items"]) == [f"Tarefa {n}" for n in range(1, 6)]
 
-    card = await env.write.call("create_card", delivery_id=delivery["id"], title="Avulso")
-    assert card["column"] == "backlog"
+    card = await env.write.call("create_card", project_id=project["id"], delivery_id=delivery["id"], title="Avulso")
+    assert card["column"] == "backlog" and card["delivery_id"] == delivery["id"]
 
 
 async def test_us2_run_phase_pipeline_reports_the_conflict(env: Env) -> None:
@@ -299,7 +299,7 @@ async def test_us3_running_job_needs_force(env: Env) -> None:
 async def test_us3_archive_card_only_in_production(env: Env) -> None:
     project = await env.project()
     delivery = await env.delivery(project["id"])
-    card = await env.write.call("create_card", delivery_id=delivery["id"], title="Deploy")
+    card = await env.write.call("create_card", project_id=project["id"], delivery_id=delivery["id"], title="Deploy")
     failure = await env.write.fail("archive_card", card_id=card["id"])
     assert failure.categoria == "conflito"
     moved = await env.write.call("move_card", card_id=card["id"], column="production")
@@ -418,3 +418,33 @@ async def test_reads_are_fast_with_50_deliveries_and_500_cards(env: Env) -> None
     page, elapsed = await timed("list_delivery_cards", delivery_id=deliveries[0]["id"])
     assert elapsed < 2
     assert (page["total"], page["next_offset"]) == (10, None)
+
+
+# ---------- feature 014: standalone cards ----------
+
+
+async def test_standalone_card_lifecycle(env: Env) -> None:
+    project = await env.project()
+    delivery = await env.delivery(project["id"])
+    card = await env.write.call("create_card", project_id=project["id"], title="Avulso")
+    assert card["delivery_id"] is None and card["column"] == "backlog"
+
+    updated = await env.write.call("update_card", card_id=card["id"], title="Renomeado", delivery_id=delivery["id"])
+    assert (updated["title"], updated["delivery_id"]) == ("Renomeado", delivery["id"])
+    unlinked = await env.write.call("update_card", card_id=card["id"], unlink=True)
+    assert unlinked["delivery_id"] is None
+
+    standalone = await env.read.call("get_kanban_board", project_id=project["id"], standalone=True)
+    assert [c["id"] for c in standalone["items"]] == [card["id"]]
+
+    failure = await env.write.fail("delete_card", card_id=card["id"])
+    assert failure.categoria == "validacao"
+    await env.write.call("delete_card", card_id=card["id"], confirm=True)
+    board = await env.read.call("get_kanban_board", project_id=project["id"])
+    assert card["id"] not in {c["id"] for c in board["items"]}
+
+
+async def test_read_token_cannot_create_cards(env: Env) -> None:
+    project = await env.project()
+    failure = await env.read.fail("create_card", project_id=project["id"], title="Avulso")
+    assert failure.categoria == "sem_permissao"

@@ -109,7 +109,7 @@ def test_lists_the_same_tools_as_stdio(client: TestClient) -> None:
     _, token = issue()
     remote = {tool["name"]: tool for tool in rpc(client, "tools/list", token=token).json()["result"]["tools"]}
     local = asyncio.run(build_server(ApiClient(Settings(url="http://x", token="t"))).list_tools())
-    assert len(remote) == len(local) == 36
+    assert len(remote) == len(local) == 38
     for tool in local:
         assert remote[tool.name]["description"] == tool.description
         assert remote[tool.name]["inputSchema"] == tool.input_schema
@@ -152,7 +152,7 @@ def test_trailing_slash_is_served_without_redirect(client: TestClient) -> None:
     _, token = issue()
     response = rpc(client, "tools/list", token=token, path="/mcp/")
     assert response.status_code == 200
-    assert len(response.json()["result"]["tools"]) == 36
+    assert len(response.json()["result"]["tools"]) == 38
 
 
 @pytest.mark.parametrize("method", ["GET", "DELETE"])
