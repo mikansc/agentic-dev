@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from agentic_runner.executor import (
+    AGENTIC_MCP_DENIED,
     DEFAULT_AGENT_COMMAND,
     MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
@@ -93,10 +94,12 @@ def test_render_prefers_explicit_command() -> None:
 
 
 def test_read_only_agents_get_no_write_permissions() -> None:
-    assert READ_ONLY_TOOL_FLAGS == '--disallowedTools "Edit,Write,NotebookEdit"'
+    assert shlex.split(READ_ONLY_TOOL_FLAGS) == [
+        "--allowedTools", "mcp__agentic-dev", "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED
+    ]
     for step in ({"name": "a", "can_write": False}, {"name": "a"}):
         command = render_command(DEFAULT_AGENT_COMMAND, step, "p")
-        assert not any(flag in command for flag in ("--permission-mode", "--allowedTools", "--setting-sources"))
+        assert not any(flag in command for flag in ("--permission-mode", "Bash", "--setting-sources"))
 
 
 def test_read_only_agents_get_edit_tools_disabled() -> None:
@@ -107,8 +110,15 @@ def test_read_only_agents_get_edit_tools_disabled() -> None:
 def test_writable_agents_get_accept_edits_and_any_shell_command() -> None:
     args = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p"))
     assert args == [
-        "claude", "--setting-sources", "project,local", "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "--", "p"
+        "claude", "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
+        "--allowedTools", "Bash", "mcp__agentic-dev", "--disallowedTools", *AGENTIC_MCP_DENIED, "--", "p",
     ]
+
+
+def test_agents_never_get_irreversible_mcp_tools() -> None:
+    assert set(AGENTIC_MCP_DENIED) == {
+        "mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_delivery"
+    }
 
 
 def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:

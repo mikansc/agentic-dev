@@ -33,12 +33,23 @@ PromptBuilder = Callable[[dict[str, Any], str | None], str]
 
 # `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
 DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} -- {prompt}"
+# Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
+# nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
+AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
+AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_delivery"]
 # Added to the default command for agents without write access (the guard still reverts anything else).
-READ_ONLY_TOOL_FLAGS = '--disallowedTools "Edit,Write,NotebookEdit"'
+READ_ONLY_TOOL_FLAGS = shlex.join(
+    ["--allowedTools", AGENTIC_MCP_ALLOWED, "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED]
+)
 # Agents with write access: `claude -p` has nobody to approve prompts, so edits inside the repository are
 # auto-accepted and every shell command is allowed.
 # User settings are skipped because user hooks may rewrite commands (e.g. `git` -> `rtk git`).
-WRITE_TOOL_FLAGS = shlex.join(["--setting-sources", "project,local", "--permission-mode", "acceptEdits", "--allowedTools", "Bash"])
+WRITE_TOOL_FLAGS = shlex.join(
+    [
+        "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
+        "--allowedTools", "Bash", AGENTIC_MCP_ALLOWED, "--disallowedTools", *AGENTIC_MCP_DENIED,
+    ]
+)
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 
