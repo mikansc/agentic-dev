@@ -181,6 +181,50 @@ async def test_chaining_passes_previous_answer_only_when_enabled(repo: Path) -> 
     assert [r["chained_input"] for r in runs] == [None, "alpha", None]
 
 
+def restarted_job(step_specs: list[dict[str, object]], first_index: int, **extra: object) -> dict[str, object]:
+    """A restart from `first_index`: steps keep their original chain index (feature 016)."""
+    job = card_job(step_specs, **extra)
+    for offset, step in enumerate(job["steps"]):
+        step["step_index"] = first_index + offset
+    return job
+
+
+async def test_previous_output_feeds_the_first_chained_step(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        restarted_job(
+            [
+                {"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c "planned-X" || true', "chain_previous": True},
+                {"name": "C", "command": "echo done"},
+            ],
+            1,
+            previous_output="planned-X",
+        )
+    )
+    runs = rec.of("AGENT_RUN_FINISHED")
+    assert [(r["step_index"], r["status"], r["output"]) for r in runs] == [(1, "success", "1"), (2, "success", "done")]
+    assert runs[0]["chained_input"] == "planned-X"
+    assert [m["step_index"] for m in rec.of("AGENT_RUN_STARTED")] == [1, 2]
+
+
+async def test_previous_output_is_ignored_by_an_unchained_first_step(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        restarted_job([{"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c "planned-X" || true'}], 1, previous_output="planned-X")
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["output"], run["chained_input"]) == ("0", None)
+
+
+async def test_without_previous_output_the_first_step_gets_no_input(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        restarted_job([{"name": "B", "command": "echo ok", "chain_previous": True}], 1)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["chained_input"]) == ("success", None)
+
+
 async def test_long_chained_answer_is_truncated_with_warning(repo: Path) -> None:
     rec = Recorder()
     big = MAX_CHAIN_CHARS + 50

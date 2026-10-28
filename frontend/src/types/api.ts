@@ -138,6 +138,8 @@ export interface TaskCard {
   last_summary: string | null;
   last_error: string | null;
   current_job_id: string | null;
+  /** Chain step a queued restart resumes from (feature 016); null = the whole chain. */
+  resume_step_index: number | null;
   is_archived: boolean;
   archived_at: string | null;
   created_at: string;
@@ -434,6 +436,31 @@ export interface AgentRun {
   error: string | null;
   started_at: string | null;
   finished_at: string | null;
+}
+
+export type ChainStepStatus = AgentRunStatus | 'not_run';
+
+/** One agent of the card's column chain, with its latest run and the actions allowed on it (feature 016). */
+export interface ChainStep {
+  step_index: number;
+  agent_id: string;
+  agent: AgentSummary;
+  agent_version: number;
+  chain_previous: boolean;
+  latest_run: AgentRun | null;
+  status: ChainStepStatus;
+  can_restart: boolean;
+  can_stop: boolean;
+  restart_blocked_reason: string | null;
+}
+
+export interface CardChain {
+  card_id: string;
+  column: KanbanColumn;
+  card_status: CardStatus;
+  current_job_id: string | null;
+  resume_step_index: number | null;
+  steps: ChainStep[];
 }
 
 /** Human label of a pipeline position, e.g. "Discovery #1" or "Doing #2". */

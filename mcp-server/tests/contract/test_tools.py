@@ -29,6 +29,7 @@ READ_TOOLS = {
     "list_delivery_cards",
     "get_card",
     "list_card_runs",
+    "get_card_chain",
     "get_card_logs",
     "list_agents",
     "get_agent",
@@ -44,7 +45,17 @@ DELIVERY_TOOLS = {
     "run_phase_pipeline",
     "archive_delivery",
 }
-KANBAN_TOOLS = {"create_card", "update_card", "delete_card", "move_card", "retry_card", "cancel_card", "archive_card"}
+KANBAN_TOOLS = {
+    "create_card",
+    "update_card",
+    "delete_card",
+    "move_card",
+    "retry_card",
+    "cancel_card",
+    "archive_card",
+    "restart_card_agent",
+    "stop_card_agent",
+}
 CONFIG_TOOLS = {
     "create_project",
     "update_project",
@@ -129,6 +140,7 @@ READ_CALLS = [
     ),
     Call("get_card", {"card_id": C}, "GET", f"/cards/{C}"),
     Call("list_card_runs", {"card_id": C}, "GET", f"/cards/{C}/runs", response=[]),
+    Call("get_card_chain", {"card_id": C}, "GET", f"/cards/{C}/chain", response={"steps": []}),
     Call("get_card_logs", {"card_id": C}, "GET", f"/cards/{C}/logs", params={"limit": "2000"}, response=[]),
     Call(
         "get_card_logs",
@@ -201,6 +213,20 @@ KANBAN_CALLS = [
     Call("retry_card", {"card_id": C}, "POST", f"/cards/{C}/retry"),
     Call("cancel_card", {"card_id": C}, "POST", f"/cards/{C}/cancel"),
     Call("archive_card", {"card_id": C}, "POST", f"/cards/{C}/archive"),
+    Call(
+        "restart_card_agent",
+        {"card_id": C, "step_index": 1, "agent_id": A},
+        "POST",
+        f"/cards/{C}/steps/1/restart",
+        body={"agent_id": A},
+    ),
+    Call(
+        "stop_card_agent",
+        {"card_id": C, "step_index": 0, "agent_id": A},
+        "POST",
+        f"/cards/{C}/steps/0/stop",
+        body={"agent_id": A},
+    ),
 ]
 CONFIG_CALLS = [
     Call(
@@ -408,8 +434,47 @@ async def test_move_card_accepts_only_kanban_columns(mcp: Client, mock_api: Mock
     assert mock_api.requests == []
 
 
-async def test_catalog_has_38_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 38
+async def test_catalog_has_41_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 41
+
+
+async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    for name in ("restart_card_agent", "stop_card_agent"):
+        schema = catalog[name].input_schema
+        assert set(schema["required"]) == {"card_id", "step_index", "agent_id"}, name
+        assert schema["properties"]["step_index"]["minimum"] == 0, name
+        is_error, _ = await call(mcp, name, {"card_id": C, "step_index": -1, "agent_id": A})
+        assert is_error, name
+    assert mock_api.requests == []
+    assert "restart_card_agent" in (catalog["retry_card"].description or "")
+
+
+async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: MockApi) -> None:
+    chain = {
+        "card_id": C,
+        "card_status": "failed",
+        "steps": [
+            {
+                "step_index": 0,
+                "agent_id": A,
+                "can_restart": True,
+                "latest_run": {"job_id": "j", "agent_snapshot": {"name": "Dev"}, "output": "ok", "status": "failed"},
+            },
+            {"step_index": 1, "agent_id": "a2", "can_restart": False, "latest_run": None},
+        ],
+    }
+    mock_api.respond(f"GET /cards/{C}/chain", chain)
+    _, text = await call(mcp, "get_card_chain", {"card_id": C})
+    steps = json.loads(text)["steps"]
+    assert (steps[0]["latest_run"]["agent"], steps[0]["latest_run"]["response"]) == ("Dev", "ok")
+    assert steps[1]["latest_run"] is None
+
+
+async def test_instructions_mention_the_card_agent_tools() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    assert "get_card_chain" in INSTRUCTIONS and "restart_card_agent" in INSTRUCTIONS
 
 
 @pytest.mark.parametrize("confirm", [None, False])

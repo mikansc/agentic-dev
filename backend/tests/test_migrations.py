@@ -96,3 +96,22 @@ def test_0008_makes_card_delivery_optional(tmp_path: Path) -> None:
         assert conn.execute("SELECT id FROM task_cards").fetchall() == [("c1",)]
         notnull = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(task_cards)")}
         assert notnull["delivery_id"] == 1
+
+
+def test_0009_adds_card_resume_step(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0008")
+    with sqlite3.connect(db) as conn:
+        conn.execute(_CARD_INSERT, ("c1", "p1", None))
+
+    command.upgrade(cfg, "0009")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(task_cards)")}
+        assert columns["resume_step_index"][3] == 0  # nullable
+        assert conn.execute("SELECT resume_step_index FROM task_cards WHERE id = 'c1'").fetchone() == (None,)
+
+    command.downgrade(cfg, "0008")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(task_cards)")}
+        assert "resume_step_index" not in columns

@@ -24,6 +24,7 @@ export const queryKeys = {
   agents: (projectId: string) => ['agents', projectId] as const,
   agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
   cardRuns: (cardId: string) => ['cardRuns', cardId] as const,
+  cardChain: (cardId: string) => ['cardChain', cardId] as const,
   stageRuns: (deliveryId: string, phase: DeliveryPhase) => ['stageRuns', deliveryId, phase] as const,
 };
 
@@ -74,6 +75,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
           old ? { ...old, cards: upsert(old.cards, card, true) ?? [] } : old,
         );
       }
+      // The chain view's statuses and allowed actions follow the card (feature 016).
+      void client.invalidateQueries({ queryKey: queryKeys.cardChain(card.id) });
       break;
     }
     case 'CARD_DELETED':
@@ -83,6 +86,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       dropFromDeliveries(client, projectId, event.card_id, null);
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
+      client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
       break;
     case 'LOG_STREAM':
       logStore.append(taskLogKey(event.task_id), { stream: event.stream, chunk: event.chunk });
@@ -110,7 +114,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       break;
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;
-      if (run.card_id) client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));
+      if (run.card_id) {
+        client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));
+        void client.invalidateQueries({ queryKey: queryKeys.cardChain(run.card_id) });
+      }
       if (run.delivery_id && run.scope === 'phase') {
         const key = queryKeys.stageRuns(run.delivery_id, run.target as DeliveryPhase);
         client.setQueryData<AgentRun[]>(key, (old) => upsertRun(old, run));
@@ -126,6 +133,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'AGENTS_CHANGED':
       void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
+      // Agent versions and the column chains shown in an open card change too.
+      void client.invalidateQueries({ queryKey: ['cardChain'] });
       break;
     case 'RUNNER_STATUS': {
       const patch = (p: Project): Project =>

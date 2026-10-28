@@ -271,3 +271,86 @@ def put_inline_pipeline(
     response = client.put(f"/api/v1/projects/{project_id}/pipeline", json=body)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+# ---------- card chains (feature 016) ----------
+
+
+def make_chain(
+    client: TestClient,
+    project_id: str,
+    names: tuple[str, ...] = ("Planner", "Coder", "Reviewer"),
+    *,
+    column: str = "doing",
+    chain_previous: bool = True,
+    auto_advance: bool = False,
+) -> list[dict[str, Any]]:
+    """Catalog agents set as the column's chain, in order; every step after the first chains the
+    previous output unless `chain_previous=False`. Replaces the project's other pipelines."""
+    agents = [make_agent(client, project_id, name=name, model=None, skills=[]) for name in names]
+    steps = [{"agent_id": a["id"], "chain_previous": chain_previous and i > 0} for i, a in enumerate(agents)]
+    body = {"phases": {}, "columns": {column: {"steps": steps, "auto_advance": auto_advance}}}
+    response = client.put(f"/api/v1/projects/{project_id}/pipeline", json=body)
+    assert response.status_code == 200, response.text
+    return agents
+
+
+def set_card(card_id: str, **values: Any) -> None:
+    """Writes card fields straight in the database (state the API only reaches through a runner)."""
+    from app.models import CardStatus, KanbanColumn, TaskCard
+
+    async def work(session: AsyncSession) -> None:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        for key, value in values.items():
+            if key == "status":
+                value = CardStatus(value)
+            elif key == "column":
+                value = KanbanColumn(value)
+            setattr(card, key, value)
+
+    run_db(work)
+
+
+def add_card_run(
+    card: dict[str, Any],
+    step_index: int,
+    agent_id: str,
+    status: str,
+    *,
+    output: str = "",
+    job_id: uuid.UUID | None = None,
+    column: str = "doing",
+) -> uuid.UUID:
+    """An AgentRun of the card's column chain, as a dispatched job leaves it; returns its job id."""
+    from app.models import AgentRun, AgentRunStatus, PipelineScope
+
+    job = job_id or uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(card["project_id"]),
+                job_id=job,
+                card_id=uuid.UUID(card["id"]),
+                scope=PipelineScope.COLUMN,
+                target=column,
+                step_index=step_index,
+                agent_id=uuid.UUID(agent_id),
+                agent_snapshot={"name": "agent", "version": 1},
+                output=output,
+                status=AgentRunStatus(status),
+            )
+        )
+
+    run_db(work)
+    return job
+
+
+def chain_card(client: TestClient, project_id: str, status: str = "failed", **values: Any) -> dict[str, Any]:
+    """A standalone card placed in Doing with `status`, without dispatching anything."""
+    response = client.post(f"/api/v1/projects/{project_id}/cards", json={"title": "Fix login"})
+    assert response.status_code == 201, response.text
+    card: dict[str, Any] = response.json()
+    set_card(card["id"], column="doing", status=status, branch_name="feature/fix-login", **values)
+    return card

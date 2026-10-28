@@ -1,0 +1,163 @@
+import { act, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyServerEvent } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import { makeCard, makeRun, renderWithProviders } from '../../test/utils';
+import type { CardChain as Chain, ChainStep } from '../../types/api';
+import { CardChain } from './CardChain';
+
+function step(overrides: Partial<ChainStep> = {}): ChainStep {
+  const index = overrides.step_index ?? 0;
+  return {
+    step_index: index,
+    agent_id: `agent-${index}`,
+    agent: { name: `Agent ${index}`, model: null, skills: [], can_write: false },
+    agent_version: 1,
+    chain_previous: index > 0,
+    latest_run: null,
+    status: 'not_run',
+    can_restart: false,
+    can_stop: false,
+    restart_blocked_reason: 'previous_step_not_done',
+    ...overrides,
+  };
+}
+
+function chain(steps: ChainStep[], overrides: Partial<Chain> = {}): Chain {
+  return {
+    card_id: 'card-1',
+    column: 'doing',
+    card_status: 'failed',
+    current_job_id: null,
+    resume_step_index: null,
+    steps,
+    ...overrides,
+  };
+}
+
+function conflict(detail: string, code: string): AxiosError {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, null, {
+    status: 409,
+    statusText: '',
+    headers: {},
+    config,
+    data: { detail, code },
+  });
+}
+
+const FAILED_AT_SECOND = [
+  step({ step_index: 0, agent: { name: 'Planner', model: null, skills: [], can_write: false }, status: 'success', can_restart: true, restart_blocked_reason: null }),
+  step({ step_index: 1, agent: { name: 'Coder', model: null, skills: [], can_write: true }, status: 'failed', can_restart: true, restart_blocked_reason: null }),
+  step({ step_index: 2, agent: { name: 'Reviewer', model: null, skills: [], can_write: false }, status: 'skipped' }),
+];
+
+describe('CardChain', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows only "Parar agente" on the running step and stops it', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain(
+        [
+          step({ step_index: 0, status: 'running', can_stop: true, restart_blocked_reason: 'card_busy' }),
+          step({ step_index: 1, status: 'pending', restart_blocked_reason: 'card_busy' }),
+        ],
+        { card_status: 'running', current_job_id: 'job-1' },
+      ),
+    );
+    const stop = vi.spyOn(api, 'stopCardStep').mockResolvedValue(makeCard({ status: 'cancelled' }));
+    renderWithProviders(<CardChain cardId="card-1" />);
+
+    const running = await screen.findByTestId('chain-step-0');
+    const button = within(running).getByRole('button', { name: 'Parar agente' });
+    expect(button).toHaveAttribute('title', 'Parar agente');
+    expect(within(running).queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('chain-step-1')).queryByRole('button')).not.toBeInTheDocument();
+
+    await userEvent.click(button);
+    expect(stop).toHaveBeenCalledWith('card-1', 0, 'agent-0');
+  });
+
+  it('restarts a failed step and hides actions on blocked ones', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(chain(FAILED_AT_SECOND));
+    const restart = vi.spyOn(api, 'restartCardStep').mockResolvedValue(makeCard({ status: 'running' }));
+    renderWithProviders(<CardChain cardId="card-1" />);
+
+    const failed = await screen.findByTestId('chain-step-1');
+    expect(within(failed).getByText('Falhou')).toBeInTheDocument();
+    expect(within(failed).getByText('2. Coder')).toBeInTheDocument();
+    expect(within(failed).queryByRole('button', { name: 'Parar agente' })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('chain-step-2')).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('chain-step-2')).getByText('Não executado')).toBeInTheDocument();
+
+    const button = within(failed).getByRole('button', { name: 'Reiniciar agente' });
+    expect(button).toHaveAttribute('title', 'Reiniciar agente');
+    await userEvent.click(button);
+    expect(restart).toHaveBeenCalledWith('card-1', 1, 'agent-1');
+  });
+
+  it('offers restart on a single failed agent', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([step({ status: 'failed', can_restart: true, restart_blocked_reason: null })]),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+    expect(await screen.findByRole('button', { name: 'Reiniciar agente' })).toBeEnabled();
+  });
+
+  it('disables the actions while a request is pending', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(chain(FAILED_AT_SECOND));
+    const restart = vi.spyOn(api, 'restartCardStep').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<CardChain cardId="card-1" />);
+
+    const [first, second] = await screen.findAllByRole('button', { name: 'Reiniciar agente' });
+    await userEvent.click(second!);
+    expect(second).toBeDisabled();
+    expect(first).toBeDisabled();
+    await userEvent.click(second!);
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the server message of a conflict and reloads the chain', async () => {
+    const load = vi.spyOn(api, 'getCardChain').mockResolvedValue(chain(FAILED_AT_SECOND));
+    const message = 'A cadeia da coluna mudou desde a última leitura.';
+    vi.spyOn(api, 'restartCardStep').mockRejectedValue(conflict(message, 'chain_changed'));
+    renderWithProviders(<CardChain cardId="card-1" />);
+
+    const [, coder] = await screen.findAllByRole('button', { name: 'Reiniciar agente' });
+    await userEvent.click(coder!);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(load.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('explains where a queued restart resumes', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain(FAILED_AT_SECOND, { card_status: 'queued', resume_step_index: 1 }),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+    expect(await screen.findByText('Na fila: retoma a partir de Coder quando o runner conectar.')).toBeInTheDocument();
+  });
+
+  it('renders nothing for a column without agents', async () => {
+    const load = vi.spyOn(api, 'getCardChain').mockResolvedValue(chain([]));
+    const { container } = renderWithProviders(<CardChain cardId="card-1" />);
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('refreshes the versions when the agents change', async () => {
+    const run = makeRun({ step_index: 0, status: 'cancelled' });
+    vi.spyOn(api, 'getCardChain')
+      .mockResolvedValueOnce(chain([step({ status: 'cancelled', latest_run: run, can_restart: true })]))
+      .mockResolvedValue(chain([step({ status: 'cancelled', latest_run: run, can_restart: true, agent_version: 2 })]));
+    const { client } = renderWithProviders(<CardChain cardId="card-1" />);
+    expect(await screen.findByText('v1')).toBeInTheDocument();
+
+    act(() => applyServerEvent(client, 'p1', { type: 'AGENTS_CHANGED', project_id: 'p1' }));
+    expect(await screen.findByText('v2')).toBeInTheDocument();
+    expect(screen.getByText('última execução: v1')).toHaveAttribute('title', 'O próximo reinício usará a versão atual');
+  });
+});

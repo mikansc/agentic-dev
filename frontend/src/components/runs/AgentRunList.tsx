@@ -5,7 +5,7 @@ import styled, { keyframes, type DefaultTheme } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
-import type { AgentRun, AgentRunStatus, DeliveryPhase } from '../../types/api';
+import type { AgentRun, AgentRunStatus, ChainStepStatus, DeliveryPhase } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 
 export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
@@ -17,7 +17,7 @@ export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   skipped: 'Não executado',
 };
 
-function color(status: AgentRunStatus, theme: DefaultTheme): string {
+function color(status: ChainStepStatus, theme: DefaultTheme): string {
   switch (status) {
     case 'running':
       return theme.colors.info;
@@ -34,7 +34,7 @@ function color(status: AgentRunStatus, theme: DefaultTheme): string {
 
 const pulse = keyframes`50% { opacity: 0.35; }`;
 
-const Status = styled.span<{ $status: AgentRunStatus }>`
+export const Status = styled.span<{ $status: ChainStepStatus }>`
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -173,6 +173,7 @@ export function AgentRunList({ runs, loading, error }: { runs: AgentRun[] | unde
         <section key={list[0]!.job_id} aria-label={i === 0 ? 'Execução mais recente' : 'Execução anterior'}>
           <Muted>
             {i === 0 ? 'Execução mais recente' : 'Execução anterior'}
+            {list[0]!.step_index > 0 ? ` · retomada a partir do passo ${list[0]!.step_index + 1}` : ''}
             {startedAt(list) ? ` · ${new Date(startedAt(list)!).toLocaleString()}` : ''}
           </Muted>
           <Steps>

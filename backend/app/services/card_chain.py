@@ -1,0 +1,201 @@
+"""Restart / stop rules for the agents of a card's column chain (feature 016, research R5).
+
+The REST API, and the MCP server through it, use these rules both to show which step can be
+restarted or stopped (`GET /cards/{id}/chain`) and to validate those requests, so the buttons
+and the API never disagree.
+
+The "latest run" of step `i` is the newest `AgentRun` of the card in its current column with
+`step_index = i`. When that run belongs to another agent than the one now at step `i` (the chain
+was reordered or changed), the step counts as never run.
+"""
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, PipelineStep, TaskCard
+from app.schemas.agents import AgentRunRead, AgentSummary
+from app.schemas.card_chain import CardChainRead, ChainStepRead
+from app.services import projects as project_service
+from app.services.errors import (
+    AgentNotRunningError,
+    CardBusyError,
+    CardNotRestartableError,
+    ChainChangedError,
+    ConflictError,
+    PreviousStepNotDoneError,
+)
+
+# A restart starts a new job: the card must have run (or tried to run) in this column and not run now.
+RESTARTABLE = {
+    CardStatus.FAILED,
+    CardStatus.CANCELLED,
+    CardStatus.RUNNER_DISCONNECTED,
+    CardStatus.QUEUED,
+    CardStatus.SUCCESS,
+    CardStatus.READY_FOR_REVIEW,
+}
+
+CHAIN_CHANGED = (
+    'A cadeia da coluna mudou desde a última leitura. Atualize o card ou use "Tentar novamente" '
+    "para rodar a cadeia inteira."
+)
+PREVIOUS_STEP_NOT_DONE = "Só é possível reiniciar um agente cujos agentes anteriores concluíram com sucesso."
+CARD_BUSY = "Já existe uma execução em andamento neste card."
+AGENT_NOT_RUNNING = "Este agente não está em execução."
+CARD_IDLE = "Nenhuma execução desta coluna para retomar."
+CARD_ARCHIVED = "Cards arquivados não podem ser executados."
+
+# Latest run of each step index, whatever its agent.
+LatestRuns = dict[int, AgentRun]
+
+
+async def load_chain(session: AsyncSession, card: TaskCard) -> tuple[list[PipelineStep], LatestRuns]:
+    """Current steps of the card's column (agents loaded fresh) and the latest run of each step index."""
+    steps = await project_service.get_steps(session, card.project_id, PipelineScope.COLUMN, card.column.value)
+    # A restart dispatches the agents as they are now (FR-009): never reuse a stale identity-map copy.
+    for step in steps:
+        await session.refresh(step.agent)
+    runs = (
+        await session.scalars(
+            select(AgentRun)
+            .where(
+                AgentRun.card_id == card.id,
+                AgentRun.scope == PipelineScope.COLUMN,
+                AgentRun.target == card.column.value,
+            )
+            .order_by(AgentRun.created_at)
+        )
+    ).all()
+    latest: LatestRuns = {}
+    for run in runs:
+        latest[run.step_index] = run
+    return steps, latest
+
+
+def valid_run(steps: list[PipelineStep], latest: LatestRuns, i: int) -> AgentRun | None:
+    """Latest run of step `i`, only if it ran the agent that is at step `i` now."""
+    run = latest.get(i)
+    if run is None or i >= len(steps) or run.agent_id != steps[i].agent_id:
+        return None
+    return run
+
+
+def restart_blocker(card: TaskCard) -> ConflictError | None:
+    """Card-level reason why no step can restart, if any."""
+    if card.is_archived:
+        return CardNotRestartableError(CARD_ARCHIVED)
+    if card.status == CardStatus.RUNNING:
+        return CardBusyError(CARD_BUSY)
+    if card.status not in RESTARTABLE:
+        return CardNotRestartableError(CARD_IDLE)
+    return None
+
+
+def previous_steps_done(steps: list[PipelineStep], latest: LatestRuns, i: int) -> bool:
+    return all(
+        (run := valid_run(steps, latest, j)) is not None and run.status == AgentRunStatus.SUCCESS for j in range(i)
+    )
+
+
+def can_stop(card: TaskCard, run: AgentRun | None) -> bool:
+    return (
+        card.status == CardStatus.RUNNING
+        and run is not None
+        and run.job_id == card.current_job_id
+        and run.status == AgentRunStatus.RUNNING
+    )
+
+
+def restart_blocked_reason(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, i: int) -> str | None:
+    if (blocker := restart_blocker(card)) is not None:
+        return blocker.code
+    if not previous_steps_done(steps, latest, i):
+        return PreviousStepNotDoneError.code
+    return None
+
+
+def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns) -> CardChainRead:
+    items = []
+    for i, step in enumerate(steps):
+        run = valid_run(steps, latest, i)
+        reason = restart_blocked_reason(card, steps, latest, i)
+        items.append(
+            ChainStepRead(
+                step_index=i,
+                agent_id=step.agent_id,
+                agent=AgentSummary.model_validate(step.agent),
+                agent_version=step.agent.version,
+                chain_previous=step.chain_previous and i > 0,
+                latest_run=None if run is None else AgentRunRead.model_validate(run),
+                status="not_run" if run is None else run.status,
+                can_restart=reason is None,
+                can_stop=can_stop(card, run),
+                restart_blocked_reason=reason,
+            )
+        )
+    return CardChainRead(
+        card_id=card.id,
+        column=card.column,
+        card_status=card.status,
+        current_job_id=card.current_job_id,
+        resume_step_index=card.resume_step_index,
+        steps=items,
+    )
+
+
+async def build_chain_view(session: AsyncSession, card: TaskCard) -> CardChainRead:
+    steps, latest = await load_chain(session, card)
+    return build_view(card, steps, latest)
+
+
+def previous_output_for(steps: list[PipelineStep], latest: LatestRuns, n: int) -> str | None:
+    """Input of step `n` when the chain restarts there: the output of step `n - 1`, if `n` chains."""
+    if n == 0 or n >= len(steps) or not steps[n].chain_previous:
+        return None
+    run = valid_run(steps, latest, n - 1)
+    return run.output if run is not None and run.status == AgentRunStatus.SUCCESS else None
+
+
+def _ensure_step(steps: list[PipelineStep], step_index: int, agent_id: uuid.UUID) -> None:
+    if not 0 <= step_index < len(steps) or steps[step_index].agent_id != agent_id:
+        raise ChainChangedError(CHAIN_CHANGED)
+
+
+async def validate_restart(
+    session: AsyncSession, card: TaskCard, step_index: int, agent_id: uuid.UUID
+) -> tuple[list[PipelineStep], LatestRuns]:
+    """Raises the contract's errors in order; returns the loaded chain for the dispatch."""
+    if (blocker := restart_blocker(card)) is not None:
+        raise blocker
+    steps, latest = await load_chain(session, card)
+    _ensure_step(steps, step_index, agent_id)
+    if not previous_steps_done(steps, latest, step_index):
+        raise PreviousStepNotDoneError(PREVIOUS_STEP_NOT_DONE)
+    return steps, latest
+
+
+async def validate_stop(
+    session: AsyncSession, card: TaskCard, step_index: int, agent_id: uuid.UUID
+) -> tuple[list[PipelineStep], LatestRuns]:
+    steps, latest = await load_chain(session, card)
+    _ensure_step(steps, step_index, agent_id)
+    if not can_stop(card, valid_run(steps, latest, step_index)):
+        raise AgentNotRunningError(AGENT_NOT_RUNNING)
+    return steps, latest
+
+
+def validate_resume(steps: list[PipelineStep], latest: LatestRuns, start: int) -> None:
+    """Re-checks a queued restart when it is finally dispatched: the chain may have changed meanwhile.
+
+    The agent originally asked for is not stored, so the latest run of the resumed step (of any
+    agent) must belong to the agent now there; this catches a removed step whose successor moved in.
+    """
+    if start >= len(steps):
+        raise ChainChangedError(CHAIN_CHANGED)
+    run = latest.get(start)
+    if run is not None and run.agent_id != steps[start].agent_id:
+        raise ChainChangedError(CHAIN_CHANGED)
+    if not previous_steps_done(steps, latest, start):
+        raise PreviousStepNotDoneError(PREVIOUS_STEP_NOT_DONE)

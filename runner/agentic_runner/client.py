@@ -19,8 +19,9 @@ from agentic_runner.executor import Executor
 logger = logging.getLogger(__name__)
 
 AUTH_FAILURE_CLOSE_CODE = 1008
-# Version of the runner <-> cloud protocol this runner speaks (v2: catalog steps, AGENT_RUN_* events).
-PROTOCOL_VERSION = 2
+# Version of the runner <-> cloud protocol this runner speaks (v2: catalog steps, AGENT_RUN_* events;
+# v3: `previous_output` of restarted chains).
+PROTOCOL_VERSION = 3
 
 
 class AuthenticationError(RuntimeError):

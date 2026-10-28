@@ -123,3 +123,32 @@ class RepoAccessDeniedError(DomainError):
 
     status_code = 403
     code = "repo_access_denied"
+
+
+# ---------- restart / stop of one chain step (feature 016, research R10) ----------
+
+
+class ChainChangedError(ConflictError):
+    """The step does not exist in the column's current chain or holds another agent."""
+
+    code = "chain_changed"
+
+
+class PreviousStepNotDoneError(ConflictError):
+    code = "previous_step_not_done"
+
+
+class CardBusyError(ConflictError):
+    """The card already runs a job, or another restart won the compare-and-set."""
+
+    code = "card_busy"
+
+
+class AgentNotRunningError(ConflictError):
+    code = "agent_not_running"
+
+
+class CardNotRestartableError(ConflictError):
+    """Idle (nothing ran in this column yet) or archived card."""
+
+    code = "card_not_restartable"

@@ -241,6 +241,23 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
+            "Agentes da coluna atual do card, na ordem da cadeia, com o status da execução mais recente de cada um "
+            "e se podem ser reiniciados (can_restart) ou parados (can_stop). Use antes de restart_card_agent / "
+            "stop_card_agent."
+        ),
+    )
+    async def get_card_chain(card_id: CardId) -> dict[str, Any]:
+        chain: dict[str, Any] = await client.get(f"/cards/{card_id}/chain")
+        steps = [
+            {**step, "latest_run": None if step.get("latest_run") is None else _run_view(step["latest_run"])}
+            for step in chain.get("steps", [])
+        ]
+        result: dict[str, Any] = truncate_fields({**chain, "steps": steps}, hint=UI_HINT)
+        return result
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
             "Logs (stdout, stderr e sistema) das execuções de um card, em ordem. Traz as 2000 linhas mais recentes, "
             "paginadas de 200 em 200; filtre por job_id para uma execução. older_available=true indica que há "
             "linhas mais antigas, visíveis só na interface."

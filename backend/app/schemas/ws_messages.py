@@ -16,8 +16,9 @@ from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 # Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
 PhaseKey = Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)]
 
-# Runners speaking an older protocol are refused at registration (they would ignore `steps`).
-RUNNER_PROTOCOL_VERSION = 2
+# Runners speaking an older protocol are refused at registration: v1 would ignore `steps`,
+# v2 would ignore `previous_output` of a restarted chain (feature 016).
+RUNNER_PROTOCOL_VERSION = 3
 
 
 class _Msg(BaseModel):
@@ -133,6 +134,9 @@ class JobDispatch(_Msg):
     steps: list[StepSpec]
     # Column-specific built-in actions the runner performs before the agents (e.g. ensure a PR exists).
     actions: list[str] = Field(default_factory=list)
+    # Restarts from step N > 0: output of the last successful run of step N-1, the chain's
+    # initial input (feature 016). `steps` then starts at that step's original index.
+    previous_output: str | None = None
 
 
 class JobCancel(_Msg):
