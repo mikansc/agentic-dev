@@ -361,3 +361,35 @@ def test_board_refuses_standalone_with_a_delivery_filter(client: TestClient) -> 
         f"{API}/projects/{project_id}/board", params={"standalone": "true", "delivery_id": delivery["id"]}
     )
     assert response.status_code == 422
+
+
+# ---------- feature 016: chain of the card ----------
+
+
+def test_card_chain_view(client: TestClient) -> None:
+    from tests.conftest import add_card_run, chain_card, make_chain
+
+    project_id = _project(client)
+    agents = make_chain(client, project_id, ("Planner", "Coder"))
+    card = chain_card(client, project_id, "failed")
+    job = add_card_run(card, 0, agents[0]["id"], "success", output="plan")
+    add_card_run(card, 1, agents[1]["id"], "failed", job_id=job)
+
+    response = client.get(f"{API}/cards/{card['id']}/chain")
+    assert response.status_code == 200, response.text
+    chain = response.json()
+    assert {k: chain[k] for k in ("card_id", "column", "card_status", "current_job_id", "resume_step_index")} == {
+        "card_id": card["id"],
+        "column": "doing",
+        "card_status": "failed",
+        "current_job_id": None,
+        "resume_step_index": None,
+    }
+    first, second = chain["steps"]
+    assert (first["step_index"], first["agent_id"], first["agent"]["name"]) == (0, agents[0]["id"], "Planner")
+    assert first["agent_version"] == 1 and first["chain_previous"] is False
+    assert first["latest_run"]["output"] == "plan" and first["latest_run"]["job_id"] == str(job)
+    assert (second["status"], second["can_restart"], second["chain_previous"]) == ("failed", True, True)
+
+    assert client.get(f"{API}/cards/{uuid.uuid4()}/chain").status_code == 404
+    assert client.get(f"{API}/cards/{card['id']}").json()["resume_step_index"] is None

@@ -12,6 +12,7 @@ import { CardFormDialog } from '../kanban/CardFormDialog';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { StatusBadge } from '../kanban/StatusBadge';
 import { CardRuns } from '../runs/AgentRunList';
+import { CardChain } from '../runs/CardChain';
 import { Modal } from '../layout/Modal';
 import { Terminal } from './Terminal';
 
@@ -99,6 +100,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       {card.description && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{card.description}</p>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}
+      <CardChain cardId={card.id} />
       <Tabs role="tablist">
         <Tab role="tab" aria-selected={view === 'answers'} $active={view === 'answers'} onClick={() => setView('answers')}>
           Respostas

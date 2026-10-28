@@ -24,9 +24,11 @@ class FakeServer:
         self.received: list[dict[str, Any]] = []
         self.connections: list[ServerConnection] = []
         self.registrations = 0
+        self.registers: list[dict[str, Any]] = []
 
     async def handler(self, ws: ServerConnection) -> None:
         register = json.loads(await ws.recv())
+        self.registers.append(register)
         if register.get("token") != "good":
             await ws.send(json.dumps({"type": "ERROR", "detail": "Invalid runner token"}))
             await ws.close(code=1008, reason="Invalid runner token")
@@ -65,6 +67,8 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
+        # Protocol 3: understands `previous_output` of restarted chains (feature 016).
+        assert fake.registers[0]["protocol_version"] == 3
         await wait_until(lambda: fake.of("HEARTBEAT"))
 
         await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo hello"}])))

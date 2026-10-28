@@ -35,6 +35,22 @@ describe('AgentRunList', () => {
     expect(within(previous!).getByText('exit 1')).toBeInTheDocument();
   });
 
+  it('labels jobs restarted from a later step', () => {
+    renderWithProviders(
+      <AgentRunList
+        runs={[
+          makeRun({ id: 'n1', job_id: 'new', step_index: 1, status: 'running' }),
+          makeRun({ id: 'n2', job_id: 'new', step_index: 2 }),
+          makeRun({ id: 'o1', job_id: 'old', step_index: 0, status: 'success' }),
+          makeRun({ id: 'o2', job_id: 'old', step_index: 1, status: 'failed' }),
+        ]}
+      />,
+    );
+    const [latest, previous] = screen.getAllByRole('region');
+    expect(latest).toHaveTextContent('Execução mais recente · retomada a partir do passo 2');
+    expect(previous).not.toHaveTextContent('retomada');
+  });
+
   it('explains denied permissions with the denied actions', () => {
     const warnings = [{ code: 'permission_denied', detail: 'Denied 1 action(s): Bash git push origin main' }];
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'failed', warnings })]} />);

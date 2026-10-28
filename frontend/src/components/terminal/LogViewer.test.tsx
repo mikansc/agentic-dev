@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
@@ -9,6 +9,17 @@ import { makeCard, makeRun, renderWithProviders } from '../../test/utils';
 import { LogViewer } from './LogViewer';
 
 describe('LogViewer', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue({
+      card_id: 'card-1',
+      column: 'doing',
+      card_status: 'idle',
+      current_job_id: null,
+      resume_step_index: null,
+      steps: [],
+    });
+  });
+
   it('shows persisted logs followed by live chunks, and retries failed cards', async () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([
       { job_id: 'j', column: 'doing', seq: 1, stream: 'stdout', chunk: 'old line\n', created_at: '' },
@@ -28,6 +39,37 @@ describe('LogViewer', () => {
     await userEvent.click(screen.getByRole('button', { name: /tentar novamente/i }));
     expect(retry).toHaveBeenCalledWith('card-1');
     expect(await screen.findByRole('button', { name: /interromper/i })).toBeInTheDocument();
+  });
+
+  it('shows the agents of the column above the card actions', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardChain').mockResolvedValue({
+      card_id: 'card-1',
+      column: 'doing',
+      card_status: 'failed',
+      current_job_id: null,
+      resume_step_index: null,
+      steps: [
+        {
+          step_index: 0,
+          agent_id: 'agent-1',
+          agent: { name: 'Coder', model: null, skills: [], can_write: true },
+          agent_version: 3,
+          chain_previous: false,
+          latest_run: null,
+          status: 'failed',
+          can_restart: true,
+          can_stop: false,
+          restart_blocked_reason: null,
+        },
+      ],
+    });
+    renderWithProviders(<LogViewer card={makeCard({ status: 'failed', column: 'doing' })} onClose={() => {}} />);
+    const agents = await screen.findByRole('list', { name: 'Agentes da coluna' });
+    expect(within(agents).getByRole('button', { name: 'Reiniciar agente' })).toBeInTheDocument();
+    // The card-level actions stay (FR-015).
+    expect(screen.getByRole('button', { name: /tentar novamente/i })).toBeInTheDocument();
   });
 
   it('opens on the agent answers of the card', async () => {

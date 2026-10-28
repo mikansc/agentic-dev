@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import { makeCard } from '../test/utils';
+import { makeCard, makeRun } from '../test/utils';
 import type { Delivery, Project, ServerEvent, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { applyServerEvent, queryKeys } from './useWebSocket';
@@ -70,6 +70,29 @@ describe('applyServerEvent', () => {
     expect(client.getQueryData<Delivery>(queryKeys.delivery('p1', 'd1'))?.cards).toEqual([]);
     expect(client.getQueryData(queryKeys.cardLogs('card-1'))).toBeUndefined();
     expect(client.getQueryData(queryKeys.cardRuns('card-1'))).toBeUndefined();
+  });
+
+  it('refreshes the chain view of a card on its events', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.cardChain('card-1'), { steps: [] });
+    client.setQueryData(queryKeys.cardChain('other'), { steps: [] });
+    const invalidated = (id: string) => client.getQueryState(queryKeys.cardChain(id))?.isInvalidated;
+
+    applyServerEvent(client, 'p1', { type: 'AGENT_RUN_UPDATED', run: makeRun({ card_id: 'card-1' }) });
+    expect(invalidated('card-1')).toBe(true);
+    expect(invalidated('other')).toBe(false);
+
+    client.setQueryData(queryKeys.cardChain('other'), { steps: [] });
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ id: 'other' }) });
+    expect(invalidated('other')).toBe(true);
+
+    client.setQueryData(queryKeys.cardChain('card-1'), { steps: [] });
+    client.setQueryData(queryKeys.cardChain('other'), { steps: [] });
+    applyServerEvent(client, 'p1', { type: 'AGENTS_CHANGED', project_id: 'p1' });
+    expect([invalidated('card-1'), invalidated('other')]).toEqual([true, true]);
+
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', delivery_id: null });
+    expect(client.getQueryData(queryKeys.cardChain('card-1'))).toBeUndefined();
   });
 
   it('tracks runner status and live logs', () => {

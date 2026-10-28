@@ -12,7 +12,9 @@ projeto, em ordem: o conteúdo da fase atual é gravado, aprovado e só então a
 Lista de Tarefas, cada tarefa vira um card no Backlog do Kanban (colunas backlog, todo, doing, review, \
 staging, production). Cards também podem ser criados direto no Kanban com `create_card`, avulsos (sem \
 entrega) ou vinculados a uma entrega ativa; `update_card` e `delete_card` só valem para cards no Backlog sem \
-execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto.
+execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto. Para \
+reexecutar ou parar um agente específico do card, consulte `get_card_chain` e use `restart_card_agent` / \
+`stop_card_agent`.
 
 Comece por `list_projects` para obter IDs; use `get_phases` para as chaves das fases e `get_kanban_board` \
 para os cards. As listas são paginadas (`limit`, `offset`, `next_offset`). Erros vêm como \

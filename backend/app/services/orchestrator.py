@@ -49,9 +49,10 @@ from app.schemas.ws_messages import (
     StageLogEvent,
 )
 from app.services import projects as project_service
+from app.services import card_chain
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
 from app.services.delivery_phases import ordered_phases
-from app.services.errors import ConflictError, JobRunningError, NoRunnerError, NotFoundError
+from app.services.errors import CardBusyError, ConflictError, JobRunningError, NoRunnerError, NotFoundError
 from app.services.task_parser import parse_tasks
 
 logger = logging.getLogger(__name__)
@@ -64,11 +65,15 @@ COLUMN_ACTIONS: dict[KanbanColumn, list[str]] = {
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
 
 
-def step_specs(steps: list[PipelineStep]) -> list[StepSpec]:
-    """Snapshots each step's agent as it is now: later edits only affect later dispatches."""
+def step_specs(steps: list[PipelineStep], start_index: int = 0) -> list[StepSpec]:
+    """Snapshots each step's agent as it is now: later edits only affect later dispatches.
+
+    From `start_index` on (a restarted chain), keeping each step's original index.
+    """
     return [
         StepSpec(step_index=i, agent_id=s.agent_id, chain_previous=s.chain_previous and i > 0, **s.agent.snapshot())
         for i, s in enumerate(steps)
+        if i >= start_index
     ]
 
 
@@ -143,12 +148,19 @@ class Orchestrator:
         card.status = CardStatus.IDLE
         card.current_job_id = None
         card.last_error = None
+        card.resume_step_index = None
         await session.commit()
         await self.trigger_column(session, card)
         return card
 
     async def trigger_column(self, session: AsyncSession, card: TaskCard) -> None:
-        """Reacts to a card entering (or being retried in) its current column."""
+        """Reacts to a card entering (or being retried in) its current column.
+
+        A card queued by a restart (`resume_step_index`) resumes from that step if the chain still allows it.
+        """
+        if card.resume_step_index is not None:
+            await self._resume_card_job(session, card, card.resume_step_index)
+            return
         steps = await project_service.get_steps(session, card.project_id, PipelineScope.COLUMN, card.column.value)
         if steps:
             await self._dispatch_card_job(session, card, steps)
@@ -158,10 +170,36 @@ class Orchestrator:
             await session.commit()
             await self.broadcast_card(card)
 
-    async def _dispatch_card_job(self, session: AsyncSession, card: TaskCard, steps: list[PipelineStep]) -> None:
+    async def _resume_card_job(self, session: AsyncSession, card: TaskCard, start: int) -> None:
+        """Dispatches a queued restart; fails the card if the chain changed while it waited (research R4)."""
+        steps, latest = await card_chain.load_chain(session, card)
+        try:
+            card_chain.validate_resume(steps, latest, start)
+        except ConflictError as exc:
+            hint = "" if "Tentar novamente" in exc.detail else ' Use "Tentar novamente" para rodar a cadeia inteira.'
+            card.status = CardStatus.FAILED
+            card.last_error = f"Não foi possível retomar a partir do agente {start + 1}: {exc.detail}{hint}"
+            card.resume_step_index = None
+            await session.commit()
+            await self.broadcast_card(card)
+            return
+        previous_output = card_chain.previous_output_for(steps, latest, start)
+        await self._dispatch_card_job(session, card, steps, start, previous_output)
+
+    async def _dispatch_card_job(
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        steps: list[PipelineStep],
+        start_index: int = 0,
+        previous_output: str | None = None,
+    ) -> None:
+        """Dispatches the chain from `start_index`; without a runner the card waits in the queue
+        and remembers where to resume."""
         runner = self.connections.pick_runner(card.project_id)
         if runner is None:
             card.status = CardStatus.QUEUED
+            card.resume_step_index = start_index or None
             await session.commit()
             await self.broadcast_card(card)
             return
@@ -171,8 +209,9 @@ class Orchestrator:
         card.current_job_id = job_id
         card.status = CardStatus.RUNNING
         card.last_error = None
+        card.resume_step_index = None
         card.branch_name = card.branch_name or branch_name_for(card)
-        specs = step_specs(steps)
+        specs = step_specs(steps, start_index)
         runs = self._pending_runs(
             card.project_id, job_id, PipelineScope.COLUMN, card.column.value, specs, card_id=card.id
         )
@@ -190,6 +229,7 @@ class Orchestrator:
             description=card.description,
             steps=specs,
             actions=COLUMN_ACTIONS.get(card.column, []),
+            previous_output=previous_output,
         )
         runner.active_jobs[job_id] = card.id
         if not await self.connections.send_to_runner(runner, message):
@@ -212,9 +252,13 @@ class Orchestrator:
     async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         if card.status != CardStatus.RUNNING:
             raise ConflictError("No job is running for this card")
+        return await self._cancel_running(session, card)
+
+    async def _cancel_running(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         await self._cancel_job(card)
         card.status = CardStatus.CANCELLED
         card.current_job_id = None
+        card.resume_step_index = None
         await session.commit()
         await self.broadcast_card(card)
         return card
@@ -222,8 +266,40 @@ class Orchestrator:
     async def retry_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         if card.status not in RETRYABLE:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
+        # Retry always runs the whole chain, even over a queued restart.
+        card.resume_step_index = None
         await self.trigger_column(session, card)
         return card
+
+    async def restart_step(
+        self, session: AsyncSession, card: TaskCard, step_index: int, agent_id: uuid.UUID
+    ) -> TaskCard:
+        """Runs the chain again from `step_index` as the automatic flow would (feature 016, R1):
+        a new job with steps `step_index..end`, fed the output of the previous step."""
+        steps, latest = await card_chain.validate_restart(session, card, step_index, agent_id)
+        # Compare-and-set on the status read above: of two concurrent restarts only one matches
+        # the row (R8). The update stays in the dispatch's transaction, so no one sees it half done.
+        claimed = await session.execute(
+            update(TaskCard)
+            .where(TaskCard.id == card.id, TaskCard.status == card.status)
+            .values(status=CardStatus.QUEUED)
+            .execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount == 0:  # type: ignore[attr-defined]
+            await session.rollback()
+            raise CardBusyError(card_chain.CARD_BUSY)
+        card.status = CardStatus.QUEUED
+        card.last_error = None
+        previous_output = card_chain.previous_output_for(steps, latest, step_index)
+        await self._dispatch_card_job(session, card, steps, step_index, previous_output)
+        return card
+
+    async def stop_step(
+        self, session: AsyncSession, card: TaskCard, step_index: int, agent_id: uuid.UUID
+    ) -> TaskCard:
+        """Stops the running agent and the rest of the chain: the card's job is cancelled (R7)."""
+        await card_chain.validate_stop(session, card, step_index, agent_id)
+        return await self._cancel_running(session, card)
 
     async def archive_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         card.is_archived = True

@@ -33,6 +33,8 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     last_error: Mapped[str | None] = mapped_column(Text, default=None)
     # Identifies the in-flight job so stale JOB_FINISHED messages (from a cancelled run) are ignored.
     current_job_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    # Chain step a queued restart resumes from (feature 016); None = the whole chain.
+    resume_step_index: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 

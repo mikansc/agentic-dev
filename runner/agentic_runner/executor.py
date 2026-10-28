@@ -227,7 +227,8 @@ class Executor:
             await self.emit(result)
 
     async def _run_steps(self, job: dict[str, Any], build_prompt: PromptBuilder, log: Log) -> str:
-        answer: str | None = None
+        # A chain restarted from step N > 0 starts with the saved output of step N-1 (protocol 3).
+        answer: str | None = job.get("previous_output")
         for step in job["steps"]:
             answer = await self._run_step(str(job["job_id"]), step, answer, build_prompt, log)
         return answer or ""

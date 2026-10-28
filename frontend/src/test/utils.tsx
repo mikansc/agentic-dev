@@ -88,6 +88,7 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
     last_summary: null,
     last_error: null,
     current_job_id: null,
+    resume_step_index: null,
     is_archived: false,
     archived_at: null,
     created_at: '2026-10-23T00:00:00Z',

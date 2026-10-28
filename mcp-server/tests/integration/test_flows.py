@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from app.core.database import db
-from app.models import AgentRun, AgentRunStatus, KanbanColumn, PipelineScope, TaskCard
+from app.models import AgentRun, AgentRunStatus, CardStatus, KanbanColumn, PipelineScope, TaskCard
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -448,3 +448,67 @@ async def test_read_token_cannot_create_cards(env: Env) -> None:
     project = await env.project()
     failure = await env.read.fail("create_card", project_id=project["id"], title="Avulso")
     assert failure.categoria == "sem_permissao"
+
+
+# ---------- feature 016: restart and stop one agent of the card ----------
+
+
+async def _card_failed_at_second_agent(env: Env) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Planner → Coder → Reviewer in Doing; the last job failed at Coder."""
+    project = await env.project()
+    agents = []
+    for name in ("Planner", "Coder", "Reviewer"):
+        response = await env.rest.post(f"/api/v1/projects/{project['id']}/agents", json={"name": name, "prompt": "Faça."})
+        assert response.status_code == 201, response.text
+        agents.append(response.json()["id"])
+    steps = [{"agent_id": agent, "chain_previous": i > 0} for i, agent in enumerate(agents)]
+    body = {"columns": {"doing": {"steps": steps, "auto_advance": False}}}
+    assert (await env.rest.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)).status_code == 200
+    card = (await env.rest.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Login"})).json()
+    job = uuid.uuid4()
+    async with db.session() as session:
+        stored = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert stored is not None
+        stored.column = KanbanColumn.DOING
+        stored.status = CardStatus.FAILED
+        for i, status in enumerate((AgentRunStatus.SUCCESS, AgentRunStatus.FAILED, AgentRunStatus.SKIPPED)):
+            session.add(
+                AgentRun(
+                    project_id=uuid.UUID(project["id"]),
+                    job_id=job,
+                    card_id=stored.id,
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    step_index=i,
+                    agent_id=uuid.UUID(agents[i]),
+                    output="plano" if i == 0 else "",
+                    status=status,
+                )
+            )
+        await session.commit()
+    return project, card, agents
+
+
+async def test_restart_and_stop_a_card_agent(env: Env) -> None:
+    project, card, agents = await _card_failed_at_second_agent(env)
+    chain = await env.read.call("get_card_chain", card_id=card["id"])
+    assert [(s["status"], s["can_restart"], s["restart_blocked_reason"]) for s in chain["steps"]] == [
+        ("success", True, None),
+        ("failed", True, None),
+        ("skipped", False, "previous_step_not_done"),
+    ]
+    assert chain["steps"][0]["latest_run"]["response"] == "plano"
+
+    failure = await env.write.fail("restart_card_agent", card_id=card["id"], step_index=2, agent_id=agents[2])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "previous_step_not_done")
+    failure = await env.read.fail("restart_card_agent", card_id=card["id"], step_index=1, agent_id=agents[1])
+    assert failure.categoria == "sem_permissao"
+
+    runner = await _connect_runner(project["id"])
+    restarted = await env.write.call("restart_card_agent", card_id=card["id"], step_index=1, agent_id=agents[1])
+    assert restarted["status"] == "running"
+    dispatch = next(m for m in runner.sent if m.get("type") == "JOB_DISPATCH")
+    assert [s["step_index"] for s in dispatch["steps"]] == [1, 2] and dispatch["previous_output"] == "plano"
+
+    failure = await env.write.fail("stop_card_agent", card_id=card["id"], step_index=2, agent_id=agents[2])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "agent_not_running")

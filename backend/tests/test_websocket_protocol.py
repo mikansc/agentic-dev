@@ -13,6 +13,8 @@ from app.core.config import get_settings
 from app.services.sessions import SESSION_COOKIE
 from app.main import create_app
 from app.models import TaskCard
+from app.schemas.agents import StepSpec
+from app.schemas.ws_messages import JobDispatch
 from app.services.connection_manager import manager
 from tests.conftest import AGENT, make_project, put_inline_pipeline, run_db, sign_in
 
@@ -24,7 +26,7 @@ def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> 
             "token": token,
             "runner_name": name,
             "system_info": {"os": "darwin"},
-            "protocol_version": 2,
+            "protocol_version": 3,
         }
     )
     reply = ws.receive_json()
@@ -72,7 +74,7 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 2})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 3})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
@@ -85,12 +87,43 @@ def test_outdated_runner_protocol_is_refused(client: TestClient) -> None:
         ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old"})
         assert ws.receive_json() == {
             "type": "ERROR",
-            "detail": "Runner outdated: upgrade agentic-runner (protocol 2 required)",
+            "detail": "Runner outdated: upgrade agentic-runner (protocol 3 required)",
         }
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
     assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is False
+
+
+def test_protocol_2_runner_is_refused(client: TestClient) -> None:
+    """v2 runners would ignore `previous_output` and run a restarted chained step without its input."""
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as ws:
+        ws.send_json(
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 2}
+        )
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 3 required)"
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == 4426
+
+
+def test_job_dispatch_carries_previous_output_and_partial_steps() -> None:
+    step = StepSpec(step_index=1, agent_id=uuid.uuid4(), version=2, name="Coder", prompt="Code", chain_previous=True)
+    base = {
+        "task_id": uuid.uuid4(),
+        "job_id": uuid.uuid4(),
+        "column": "doing",
+        "branch_name": "feature/x",
+        "base_branch": "main",
+        "title": "T",
+        "description": "",
+        "steps": [step],
+    }
+    assert JobDispatch(**base).model_dump(mode="json")["previous_output"] is None
+    dumped = JobDispatch(**base, previous_output="plan").model_dump(mode="json")
+    assert dumped["previous_output"] == "plan"
+    assert [s["step_index"] for s in dumped["steps"]] == [1]
 
 
 def test_first_message_must_be_register(client: TestClient) -> None:
@@ -104,7 +137,7 @@ def test_revoked_token_is_rejected(client: TestClient) -> None:
     client.post(f"/api/v1/projects/{project['id']}/runner-token")
     with client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 2}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 3}
         )
         assert ws.receive_json()["detail"] == "Invalid runner token"
 
@@ -661,3 +694,11 @@ def test_card_edits_and_deletions_reach_clients(client: TestClient) -> None:
         assert client.delete(f"/api/v1/cards/{card['id']}").status_code == 204
         deleted = receive_until(browser, lambda m: m["type"] == "CARD_DELETED")
         assert deleted == {"type": "CARD_DELETED", "card_id": card["id"], "delivery_id": None}
+
+
+def test_saving_the_pipeline_notifies_clients(client: TestClient) -> None:
+    """Open cards refresh their chain view (feature 016) on AGENTS_CHANGED."""
+    project = make_project(client)
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        put_inline_pipeline(client, project["id"], columns={"doing": {"agents": [AGENT]}})
+        receive_until(browser, lambda m: m["type"] == "AGENTS_CHANGED" and m["project_id"] == project["id"])

@@ -107,6 +107,26 @@ falhar, para que a fase ou o card não avance sem o trabalho feito. Se você dep
 pessoais, use um `--agent-command` sem `{tool_flags}` e cuide das permissões nele. A coluna
 **Review** garante um Pull Request via `gh` antes dos agentes.
 
+### Reiniciar ou parar um agente do card
+
+O detalhe do card mostra os agentes da coluna atual, na ordem da cadeia, com o status da execução mais
+recente de cada um. Cada agente tem no máximo um ícone:
+
+- **Parar agente** (■) no agente em execução: interrompe o agente e o restante da cadeia; o card fica
+  `cancelled` e os agentes seguintes, "Não executado".
+- **Reiniciar agente** (↺) num agente parado, com falha ou concluído, desde que todos os anteriores tenham
+  concluído com sucesso: cria uma nova execução que começa nele, recebe a resposta do agente anterior
+  (se o passo usa "resposta do passo anterior"), segue com os próximos e aplica as ações e o avanço
+  automático da coluna, como no fluxo normal. Os agentes anteriores não rodam de novo, o histórico anterior
+  fica intacto e a configuração usada é a **atual** do catálogo (dá para parar, ajustar o prompt e reiniciar).
+
+Sem runner online, o reinício fica na fila e retoma a partir do agente escolhido quando o runner conectar;
+se a cadeia da coluna mudou enquanto esperava, o card vai para `failed` explicando o motivo. "Tentar
+novamente" continua rodando a cadeia inteira. Pelo MCP: `get_card_chain`, `restart_card_agent` e
+`stop_card_agent`, com as mesmas regras. Requer runner com protocolo 3 (veja [Protocolo do Runner](#protocolo-do-runner)).
+Decisão registrada em
+[`specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`](specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md).
+
 ## Navegação e URLs
 
 A navbar traz o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por nome),
@@ -293,12 +313,13 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (38).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
+**Operações (41).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
 arquivadas), `get_delivery`, `get_delivery_report`, `list_phase_runs`, `get_kanban_board`,
-`list_delivery_cards`, `get_card`, `list_card_runs`, `get_card_logs`, `list_agents`, `get_agent`,
+`list_delivery_cards`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `list_agents`, `get_agent`,
 `get_pipeline`, `get_phases`, `get_global_settings`. Entregas: `create_delivery`, `update_phase_content`,
 `approve_phase`, `advance_delivery`, `run_phase_pipeline`, `archive_delivery`. Kanban: `create_card` (avulso
-ou numa entrega ativa), `update_card`, `delete_card`, `move_card`, `retry_card`, `cancel_card`, `archive_card`. Configuração: `create_project`, `update_project`,
+ou numa entrega ativa), `update_card`, `delete_card`, `move_card`, `retry_card`, `cancel_card`, `archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar
+um agente específico da cadeia do card). Configuração: `create_project`, `update_project`,
 `create_agent`, `update_agent`, `delete_agent`, `set_pipeline`, `set_column_auto_advance`, `update_phases`.
 
 As regras são as da interface (aprovar antes de avançar, fases bloqueadas com entregas ativas, runner
@@ -325,9 +346,10 @@ Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 
 ## Protocolo do Runner
 
-O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 2`; nenhuma
+O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 3`; nenhuma
 porta é aberta localmente. Runners de versões anteriores são recusados ("Runner outdated") — atualize o runner
-junto com o backend. Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH` com os `steps` do pipeline
+junto com o backend. Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
+reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH` com os `steps` do pipeline
 (nuvem → runner); `HEARTBEAT`, `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`,
 `STAGE_FINISHED` (runner → nuvem). Detalhes em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e

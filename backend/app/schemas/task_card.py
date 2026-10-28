@@ -67,6 +67,7 @@ class TaskCardRead(BaseModel):
     last_summary: str | None
     last_error: str | None
     current_job_id: uuid.UUID | None
+    resume_step_index: int | None
     is_archived: bool
     archived_at: datetime | None
     created_at: datetime
@@ -80,6 +81,14 @@ class CardMove(BaseModel):
     position: int | None = None
     # Required to interrupt a running agent job (the UI asks the user to confirm first).
     force: bool = False
+
+
+class StepActionRequest(BaseModel):
+    """Restart / stop of one chain step: the agent expected at that position (feature 016, R6)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: uuid.UUID
 
 
 class AgentRunLogRead(BaseModel):

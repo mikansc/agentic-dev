@@ -9,9 +9,11 @@ from app.models import KanbanColumn, Project
 from app.schemas.github import RepositoryAccess
 from app.schemas.project import ProjectCreate, ProjectCreated, ProjectRead, ProjectUpdate, RunnerTokenIssued
 from app.schemas.stage_config import AutoAdvanceUpdate, PipelineRead, PipelineUpdate
+from app.schemas.ws_messages import AgentsChanged
 from app.core.security import display_prefix
 from app.services import projects as service
 from app.services import repo_access
+from app.services.connection_manager import manager
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -67,7 +69,10 @@ async def get_pipeline(project_id: uuid.UUID, session: SessionDep) -> PipelineRe
 @router.put("/{project_id}/pipeline", response_model=PipelineRead)
 async def update_pipeline(project_id: uuid.UUID, data: PipelineUpdate, session: SessionDep) -> PipelineRead:
     await service.get_project(session, project_id)
-    return await service.update_pipeline(session, project_id, data)
+    pipeline = await service.update_pipeline(session, project_id, data)
+    # Agent usages and the column chains shown in open cards changed (feature 016).
+    await manager.broadcast(project_id, AgentsChanged(project_id=project_id))
+    return pipeline
 
 
 @router.put("/{project_id}/columns/{column_name}/auto-advance", response_model=PipelineRead)

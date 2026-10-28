@@ -7,6 +7,7 @@ import type {
   AgentRunLog,
   AppSettings,
   AppSettingsUpdate,
+  CardChain,
   CardInput,
   Delivery,
   DeliveryPhase,
@@ -198,6 +199,11 @@ export const api = {
   archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),
   getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),
   getCardRuns: (cardId: string) => data<AgentRun[]>(http.get(`/cards/${cardId}/runs`)),
+  getCardChain: (cardId: string) => data<CardChain>(http.get(`/cards/${cardId}/chain`)),
+  restartCardStep: (cardId: string, stepIndex: number, agentId: string) =>
+    data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/restart`, { agent_id: agentId })),
+  stopCardStep: (cardId: string, stepIndex: number, agentId: string) =>
+    data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/stop`, { agent_id: agentId })),
   getStageRuns: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
     data<AgentRun[]>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/runs`)),
 };

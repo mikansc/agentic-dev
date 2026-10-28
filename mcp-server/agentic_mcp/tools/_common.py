@@ -21,6 +21,11 @@ AgentId = Annotated[str, Field(description="ID (UUID) do agente. Use list_agents
 PhaseKey = Annotated[
     str, Field(description="Chave da fase (ex.: discovery, task_breakdown). Use get_phases para ver as chaves.")
 ]
+StepIndex = Annotated[int, Field(ge=0, description="Posição do agente na cadeia da coluna (de get_card_chain).")]
+ChainAgentId = Annotated[
+    str,
+    Field(description="ID do agente esperado nessa posição (de get_card_chain); protege contra cadeia alterada."),
+]
 Limit = Annotated[int | None, Field(description="Máximo de itens por página (padrão 50, máximo 200).")]
 Offset = Annotated[int, Field(description="Posição inicial da página; use o next_offset da página anterior.")]
 Column = Literal["backlog", "todo", "doing", "review", "staging", "production"]

@@ -7,8 +7,17 @@ from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import AgentRun, AgentRunLog, Delivery, KanbanColumn, TaskCard
 from app.schemas.agents import AgentRunRead
-from app.schemas.task_card import AgentRunLogRead, CardMove, TaskCardCreate, TaskCardRead, TaskCardUpdate
+from app.schemas.card_chain import CardChainRead
+from app.schemas.task_card import (
+    AgentRunLogRead,
+    CardMove,
+    StepActionRequest,
+    TaskCardCreate,
+    TaskCardRead,
+    TaskCardUpdate,
+)
 from app.services import agents as agent_service
+from app.services import card_chain
 from app.services import cards as card_service
 from app.services import deliveries as delivery_service
 from app.services import projects as project_service
@@ -115,6 +124,28 @@ async def read_card_runs(card_id: uuid.UUID, session: SessionDep) -> list[AgentR
     """Response, skills and warnings of every agent step run for this card."""
     await get_card(session, card_id)
     return await agent_service.list_runs(session, AgentRun.card_id == card_id)
+
+
+@router.get("/cards/{card_id}/chain", response_model=CardChainRead)
+async def read_card_chain(card_id: uuid.UUID, session: SessionDep) -> CardChainRead:
+    """Agents of the card's current column, each with its latest run and whether it can restart or stop."""
+    return await card_chain.build_chain_view(session, await get_card(session, card_id))
+
+
+@router.post("/cards/{card_id}/steps/{step_index}/restart", response_model=TaskCardRead)
+async def restart_card_step(
+    card_id: uuid.UUID, step_index: int, data: StepActionRequest, session: SessionDep
+) -> TaskCard:
+    """Runs the chain again from this agent, with the previous agent's output and current agent versions."""
+    card = await _get_active_card(session, card_id)
+    return await orchestrator.restart_step(session, card, step_index, data.agent_id)
+
+
+@router.post("/cards/{card_id}/steps/{step_index}/stop", response_model=TaskCardRead)
+async def stop_card_step(card_id: uuid.UUID, step_index: int, data: StepActionRequest, session: SessionDep) -> TaskCard:
+    """Stops the running agent; the following agents of the chain do not run."""
+    card = await _get_active_card(session, card_id)
+    return await orchestrator.stop_step(session, card, step_index, data.agent_id)
 
 
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)

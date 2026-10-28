@@ -8,7 +8,16 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, CardId, ColumnParam, ProjectId, tool
+from agentic_mcp.tools._common import (
+    DESTRUCTIVE,
+    WRITE,
+    CardId,
+    ChainAgentId,
+    ColumnParam,
+    ProjectId,
+    StepIndex,
+    tool,
+)
 
 CONFIRM_DELETE = "excluir é definitivo; confirme com confirm=true após verificar com o usuário"
 NOT_EDITABLE = "só cards no Backlog, sem execução em andamento ou em fila; caso contrário a resposta é conflito/card_not_editable"
@@ -123,7 +132,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Executa de novo os agentes da coluna atual do card (após falha, cancelamento ou runner desconectado). "
-            "Cria uma nova execução no histórico (veja list_card_runs)."
+            "Cria uma nova execução no histórico (veja list_card_runs). Para reexecutar só a partir de um agente, "
+            "use restart_card_agent."
         ),
     )
     async def retry_card(card_id: CardId) -> dict[str, Any]:
@@ -137,6 +147,37 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     )
     async def cancel_card(card_id: CardId) -> dict[str, Any]:
         result: dict[str, Any] = await client.post(f"/cards/{card_id}/cancel")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Executa de novo um agente da cadeia do card e continua a cadeia a partir dele, como no fluxo "
+            "automático: recebe a saída do agente anterior, usa a configuração atual dos agentes e aplica o avanço "
+            "automático da coluna. Os agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card "
+            "e todos os agentes anteriores concluíram com sucesso; sem runner, o card fica na fila. Para rodar a "
+            "cadeia inteira, use retry_card."
+        ),
+    )
+    async def restart_card_agent(card_id: CardId, step_index: StepIndex, agent_id: ChainAgentId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(
+            f"/cards/{card_id}/steps/{step_index}/restart", json={"agent_id": agent_id}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Interrompe o agente em execução no card; os agentes seguintes da cadeia não rodam e o card fica "
+            "cancelled. Depois, use restart_card_agent para retomar a partir dele."
+        ),
+    )
+    async def stop_card_agent(card_id: CardId, step_index: StepIndex, agent_id: ChainAgentId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(
+            f"/cards/{card_id}/steps/{step_index}/stop", json={"agent_id": agent_id}
+        )
         return result
 
     @tool(
