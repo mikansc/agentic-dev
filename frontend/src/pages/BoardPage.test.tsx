@@ -12,6 +12,7 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'listDeliveries').mockResolvedValue([]);
     renderWithProviders(withProject(<BoardPage />), { route: '/projects/p1/board' });
 
+    expect(await screen.findByText(/acompanhe os cards do projeto/i)).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', { name: /novo card/i }));
     expect(screen.getByRole('heading', { name: 'Novo card' })).toBeInTheDocument();
   });
