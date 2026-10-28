@@ -10,13 +10,15 @@ INSTRUCTIONS = """\
 O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). Cada entrega percorre as fases do \
 projeto, em ordem: o conteúdo da fase atual é gravado, aprovado e só então a entrega avança. Ao avançar da \
 Lista de Tarefas, cada tarefa vira um card no Backlog do Kanban (colunas backlog, todo, doing, review, \
-staging, production). Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto.
+staging, production). Cards também podem ser criados direto no Kanban com `create_card`, avulsos (sem \
+entrega) ou vinculados a uma entrega ativa; `update_card` e `delete_card` só valem para cards no Backlog sem \
+execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto.
 
 Comece por `list_projects` para obter IDs; use `get_phases` para as chaves das fases e `get_kanban_board` \
 para os cards. As listas são paginadas (`limit`, `offset`, `next_offset`). Erros vêm como \
 "<categoria>: <mensagem>" (nao_encontrado, validacao, conflito, sem_permissao, nao_autenticado, \
-indisponivel); em `conflito/phases_changed`, leia de novo e repita. Arquivar entrega e excluir agente são \
-irreversíveis: confirme com o usuário antes de enviar `confirm=true`.\
+indisponivel); em `conflito/phases_changed`, leia de novo e repita. Arquivar entrega, excluir agente e \
+excluir card são irreversíveis: confirme com o usuário antes de enviar `confirm=true`.\
 """
 
 

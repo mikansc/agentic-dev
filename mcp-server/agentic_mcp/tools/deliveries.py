@@ -106,21 +106,3 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             raise ToolError("validacao", CONFIRM_ARCHIVE, detalhes={"campos": [{"campo": "confirm", "regra": "deve ser true"}]})
         result: dict[str, Any] = await client.post(f"{_base(project_id, delivery_id)}/archive", json={"reason": reason})
         return result
-
-    @tool(
-        mcp,
-        annotations=WRITE,
-        description=(
-            "Cria um card avulso no Backlog do Kanban da entrega. Para gerar os cards a partir da Lista de Tarefas, "
-            "use update_phase_content + approve_phase + advance_delivery na fase task_breakdown."
-        ),
-    )
-    async def create_card(
-        delivery_id: DeliveryId,
-        title: Annotated[str, Field(description="Título do card (1 a 300 caracteres).")],
-        description: Annotated[str | None, Field(description="Descrição do card, em markdown.")] = None,
-    ) -> dict[str, Any]:
-        result: dict[str, Any] = await client.post(
-            f"/deliveries/{delivery_id}/cards", json={"title": title, "description": description}
-        )
-        return result

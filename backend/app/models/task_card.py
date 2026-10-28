@@ -18,7 +18,10 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "task_cards"
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    delivery_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("deliveries.id", ondelete="CASCADE"), index=True)
+    # None = standalone card, created straight on the board (feature 014).
+    delivery_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("deliveries.id", ondelete="CASCADE"), index=True, default=None
+    )
     title: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text, default="")
     column: Mapped[KanbanColumn] = mapped_column(str_enum(KanbanColumn), default=KanbanColumn.BACKLOG)
@@ -33,7 +36,7 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
-    delivery: Mapped["Delivery"] = relationship(back_populates="cards")
+    delivery: Mapped["Delivery | None"] = relationship(back_populates="cards")
     logs: Mapped[list["AgentRunLog"]] = relationship(
         back_populates="card", cascade="all, delete-orphan", order_by="AgentRunLog.seq"
     )

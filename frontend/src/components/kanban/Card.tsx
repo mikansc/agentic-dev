@@ -1,7 +1,8 @@
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { GitBranch } from 'lucide-react';
+import { GitBranch, Package } from 'lucide-react';
 import styled from 'styled-components';
+import { useDeliveryTitle } from '../../hooks/useDeliveryTitle';
 import type { TaskCard } from '../../types/api';
 import { StatusBadge } from './StatusBadge';
 
@@ -23,6 +24,31 @@ const Title = styled.h4`
   font-size: 13px;
   font-weight: 600;
 `;
+
+const Heading = styled.div`
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  ${Title} { flex: 1; }
+`;
+
+const DeliveryIcon = styled.span`
+  display: inline-flex;
+  margin-top: 2px;
+  color: ${({ theme }) => theme.colors.textMuted};
+`;
+
+/** Linked cards show which delivery they belong to; standalone cards show nothing (FR-012). */
+function DeliveryBadge({ card }: { card: TaskCard }) {
+  const title = useDeliveryTitle(card.project_id, card.delivery_id);
+  if (card.delivery_id === null) return null;
+  const label = title ? `Entrega: ${title}` : 'Entrega';
+  return (
+    <DeliveryIcon title={label} aria-label={label} role="img">
+      <Package size={12} />
+    </DeliveryIcon>
+  );
+}
 
 const Meta = styled.div`
   display: flex;
@@ -49,7 +75,10 @@ const Error = styled.p`
 export function CardContent({ card }: { card: TaskCard }) {
   return (
     <>
-      <Title>{card.title}</Title>
+      <Heading>
+        <Title>{card.title}</Title>
+        <DeliveryBadge card={card} />
+      </Heading>
       <StatusBadge status={card.status} />
       {card.branch_name && (
         <Meta title={card.branch_name}>

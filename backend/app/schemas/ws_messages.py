@@ -123,7 +123,8 @@ class JobDispatch(_Msg):
     type: Literal["JOB_DISPATCH"] = "JOB_DISPATCH"
     task_id: uuid.UUID
     job_id: uuid.UUID
-    delivery_id: uuid.UUID
+    # None for standalone cards; the runner does not read it for card jobs.
+    delivery_id: uuid.UUID | None = None
     column: KanbanColumn
     branch_name: str
     base_branch: str
@@ -172,6 +173,12 @@ class RunnerStatusEvent(_Msg):
 class CardEvent(_Msg):
     type: Literal["CARD_UPDATED"] = "CARD_UPDATED"
     card: dict[str, Any]
+
+
+class CardDeletedEvent(_Msg):
+    type: Literal["CARD_DELETED"] = "CARD_DELETED"
+    card_id: uuid.UUID
+    delivery_id: uuid.UUID | None
 
 
 class CardLogEvent(_Msg):

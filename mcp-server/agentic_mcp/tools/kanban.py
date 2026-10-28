@@ -1,16 +1,99 @@
 """Operate the Kanban (US3, FR-005). Moving a card goes through the same route as the UI, so the
-column's agents are dispatched and auto-advance applies exactly as on the web."""
+column's agents are dispatched and auto-advance applies exactly as on the web. Cards can also be
+created, edited and deleted straight on the board, with or without a delivery (feature 014)."""
 
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
-from agentic_mcp.client import ApiClient
-from agentic_mcp.tools._common import WRITE, CardId, ColumnParam, tool
+from agentic_mcp.client import ApiClient, ToolError
+from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, CardId, ColumnParam, ProjectId, tool
+
+CONFIRM_DELETE = "excluir é definitivo; confirme com confirm=true após verificar com o usuário"
+NOT_EDITABLE = "só cards no Backlog, sem execução em andamento ou em fila; caso contrário a resposta é conflito/card_not_editable"
 
 
 def register(mcp: MCPServer, client: ApiClient) -> None:
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Cria um card no Backlog do Kanban do projeto. Informe delivery_id para vinculá-lo a uma entrega ativa; "
+            "sem ele, o card é avulso. Para gerar cards a partir da Lista de Tarefas, use update_phase_content + "
+            "approve_phase + advance_delivery na fase task_breakdown."
+        ),
+    )
+    async def create_card(
+        project_id: ProjectId,
+        title: Annotated[str, Field(description="Título do card (1 a 300 caracteres).")],
+        description: Annotated[str | None, Field(description="Descrição do card, em markdown.")] = None,
+        delivery_id: Annotated[
+            str | None, Field(description="Entrega ativa do projeto à qual vincular o card (UUID); omita para card avulso.")
+        ] = None,
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(
+            f"/projects/{project_id}/cards", json={"title": title, "description": description, "delivery_id": delivery_id}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Edita título e descrição de um card e cria, troca ou remove o vínculo com uma entrega ativa. Vale "
+            f"{NOT_EDITABLE}. Envie só o que muda."
+        ),
+    )
+    async def update_card(
+        card_id: CardId,
+        title: Annotated[str | None, Field(description="Novo título (1 a 300 caracteres).")] = None,
+        description: Annotated[str | None, Field(description="Nova descrição, em markdown.")] = None,
+        delivery_id: Annotated[
+            str | None, Field(description="Entrega ativa do mesmo projeto à qual vincular o card (UUID).")
+        ] = None,
+        unlink: Annotated[
+            bool, Field(description="true para desvincular o card da entrega (vira card avulso).")
+        ] = False,
+    ) -> dict[str, Any]:
+        if unlink and delivery_id is not None:
+            raise ToolError(
+                "validacao",
+                "use delivery_id ou unlink=true, não os dois",
+                detalhes={"campos": [{"campo": "unlink", "regra": "não combina com delivery_id"}]},
+            )
+        body: dict[str, Any] = {"title": title, "description": description, "delivery_id": delivery_id}
+        if unlink:
+            body["delivery_id"] = None
+        if not unlink and all(value is None for value in body.values()):
+            raise ToolError(
+                "validacao",
+                "informe ao menos um de title, description, delivery_id ou unlink=true",
+                detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
+            )
+        result: dict[str, Any] = await client.patch(
+            f"/cards/{card_id}", json=body, keep_null=("delivery_id",) if unlink else ()
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=DESTRUCTIVE,
+        description=(
+            "Exclui um card definitivamente, com suas execuções e logs (irreversível). Vale "
+            f"{NOT_EDITABLE}. Confirme com o usuário e só então chame com confirm=true."
+        ),
+    )
+    async def delete_card(
+        card_id: CardId,
+        confirm: Annotated[
+            bool, Field(description="Precisa ser true, depois de o usuário confirmar que quer excluir.")
+        ] = False,
+    ) -> None:
+        if not confirm:
+            raise ToolError("validacao", CONFIRM_DELETE, detalhes={"campos": [{"campo": "confirm", "regra": "deve ser true"}]})
+        await client.delete(f"/cards/{card_id}")
+
     @tool(
         mcp,
         annotations=WRITE,

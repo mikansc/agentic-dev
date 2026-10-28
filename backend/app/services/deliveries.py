@@ -102,7 +102,8 @@ async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Deliver
 
     new_cards: list[TaskCard] = []
     if following.key == EXECUTION:
-        for position, task in enumerate(parse_tasks(current.content, current.artifacts)):
+        start = await orchestrator._next_position(session, delivery.project_id, KanbanColumn.BACKLOG)
+        for position, task in enumerate(parse_tasks(current.content, current.artifacts), start=start):
             new_cards.append(
                 TaskCard(
                     project_id=delivery.project_id,

@@ -1,0 +1,363 @@
+"""Standalone cards and card editing on the board (feature 014, contracts/cards-api.md)."""
+
+import uuid
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import AgentRun, AgentRunLog, AgentRunStatus, CardStatus, KanbanColumn, PipelineScope, TaskCard
+from tests.conftest import AGENT, bearer, issue, make_project, put_inline_pipeline, run_db
+
+API = "/api/v1"
+
+
+def _project(client: TestClient) -> str:
+    return str(make_project(client)["id"])
+
+
+def _delivery(client: TestClient, project_id: str, title: str = "Auth") -> dict[str, Any]:
+    response = client.post(f"{API}/projects/{project_id}/deliveries", json={"title": title})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _create(client: TestClient, project_id: str, **body: Any) -> dict[str, Any]:
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "Fix typo", **body})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _delivery_card(client: TestClient, delivery_id: str, title: str = "Setup auth") -> dict[str, Any]:
+    response = client.post(f"{API}/deliveries/{delivery_id}/cards", json={"title": title})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _archive_delivery(client: TestClient, project_id: str, delivery_id: str) -> None:
+    response = client.post(f"{API}/projects/{project_id}/deliveries/{delivery_id}/archive", json={"reason": "Done"})
+    assert response.status_code == 200, response.text
+
+
+def _board_ids(client: TestClient, project_id: str, **params: Any) -> set[str]:
+    response = client.get(f"{API}/projects/{project_id}/board", params=params)
+    assert response.status_code == 200, response.text
+    return {card["id"] for card in response.json()}
+
+
+def _set_card(card_id: str, **values: Any) -> None:
+    async def work(session: AsyncSession) -> None:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        for key, value in values.items():
+            setattr(card, key, value)
+
+    run_db(work)
+
+
+# ---------- US1: create standalone cards ----------
+
+
+def test_create_standalone_card_goes_to_the_end_of_the_backlog(client: TestClient) -> None:
+    project_id = _project(client)
+    delivery = _delivery(client, project_id)
+    first = _delivery_card(client, delivery["id"])
+
+    card = _create(client, project_id, description="README")
+
+    assert card["delivery_id"] is None
+    assert card["project_id"] == project_id
+    assert card["column"] == "backlog" and card["status"] == "idle"
+    assert card["description"] == "README"
+    # The board mixes deliveries and standalone cards: positions are per project.
+    assert card["position"] == first["position"] + 1
+    assert card["id"] in _board_ids(client, project_id)
+
+
+@pytest.mark.parametrize("body", [{"title": ""}, {"title": "   "}, {"title": "x" * 301}, {"title": "T", "extra": 1}])
+def test_create_card_validates_the_body(client: TestClient, body: dict[str, Any]) -> None:
+    project_id = _project(client)
+    response = client.post(f"{API}/projects/{project_id}/cards", json=body)
+    assert response.status_code == 422
+
+
+def test_create_card_trims_the_title(client: TestClient) -> None:
+    assert _create(client, _project(client), title="  Fix typo  ")["title"] == "Fix typo"
+
+
+def test_create_card_in_unknown_project_is_not_found(client: TestClient) -> None:
+    response = client.post(f"{API}/projects/{uuid.uuid4()}/cards", json={"title": "T"})
+    assert response.status_code == 404
+
+
+def test_read_only_token_cannot_create_cards(client: TestClient) -> None:
+    project_id = _project(client)
+    _, token = issue(scope="read")
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T"}, headers=bearer(token))
+    assert response.status_code == 403 and response.json()["code"] == "token_read_only"
+
+
+def test_standalone_card_runs_the_column_pipeline(client: TestClient) -> None:
+    project_id = _project(client)
+    put_inline_pipeline(client, project_id, columns={"todo": {"agents": [AGENT]}})
+    card = _create(client, project_id)
+
+    moved = client.post(f"{API}/cards/{card['id']}/move", json={"column": "todo"})
+    assert moved.status_code == 200, moved.text
+    # No runner connected: the job waits in the queue, exactly like a delivery card.
+    assert moved.json()["status"] == "queued"
+
+    retried = client.post(f"{API}/cards/{card['id']}/retry")
+    assert retried.status_code == 200, retried.text
+
+
+def test_standalone_card_can_be_archived_in_production(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _create(client, project_id)
+    _set_card(card["id"], column=KanbanColumn.PRODUCTION)
+    archived = client.post(f"{API}/cards/{card['id']}/archive")
+    assert archived.status_code == 200 and archived.json()["is_archived"] is True
+    assert card["id"] not in _board_ids(client, project_id)
+
+
+def test_archiving_or_deleting_a_delivery_keeps_standalone_cards(client: TestClient) -> None:
+    project_id = _project(client)
+    archived = _delivery(client, project_id, "Old")
+    deleted = _delivery(client, project_id, "Gone")
+    linked = _delivery_card(client, archived["id"])
+    standalone = _create(client, project_id)
+
+    _archive_delivery(client, project_id, archived["id"])
+    response = client.request(
+        "DELETE", f"{API}/projects/{project_id}/deliveries/{deleted['id']}", json={"confirm_title": "Gone"}
+    )
+    assert response.status_code == 204, response.text
+
+    assert _board_ids(client, project_id) == {standalone["id"]}
+    assert linked["id"] not in _board_ids(client, project_id)
+    assert client.get(f"{API}/cards/{standalone['id']}").status_code == 200
+
+
+def test_delivery_route_still_creates_linked_cards(client: TestClient) -> None:
+    project_id = _project(client)
+    delivery = _delivery(client, project_id)
+    card = _delivery_card(client, delivery["id"])
+    assert card["delivery_id"] == delivery["id"]
+    response = client.post(f"{API}/deliveries/{delivery['id']}/cards", json={"title": "   "})
+    assert response.status_code == 422
+
+
+
+# ---------- US2: create cards linked to a delivery ----------
+
+
+def _report_card_ids(client: TestClient, project_id: str, delivery_id: str) -> set[str]:
+    response = client.get(f"{API}/projects/{project_id}/deliveries/{delivery_id}/report")
+    assert response.status_code == 200, response.text
+    return {card["id"] for card in response.json()["cards"]}
+
+
+def test_create_card_linked_to_an_active_delivery_in_any_phase(client: TestClient) -> None:
+    project_id = _project(client)
+    delivery = _delivery(client, project_id)  # still in its first refinement phase
+
+    card = _create(client, project_id, delivery_id=delivery["id"])
+
+    assert card["delivery_id"] == delivery["id"]
+    listed = client.get(f"{API}/deliveries/{delivery['id']}/cards").json()
+    assert [c["id"] for c in listed] == [card["id"]]
+    assert _report_card_ids(client, project_id, delivery["id"]) == {card["id"]}
+
+
+def test_create_card_in_archived_delivery_is_refused(client: TestClient) -> None:
+    project_id = _project(client)
+    delivery = _delivery(client, project_id)
+    _archive_delivery(client, project_id, delivery["id"])
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "delivery_id": delivery["id"]})
+    assert response.status_code == 409 and response.json()["code"] == "delivery_archived"
+
+
+@pytest.mark.parametrize("other_project", [True, False])
+def test_create_card_in_foreign_or_unknown_delivery_is_not_found(client: TestClient, other_project: bool) -> None:
+    project_id = _project(client)
+    delivery_id = _delivery(client, _project(client))["id"] if other_project else str(uuid.uuid4())
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "delivery_id": delivery_id})
+    assert response.status_code == 404
+
+def _count(model: type[AgentRun] | type[AgentRunLog], card_id: str) -> int:
+    async def work(session: AsyncSession) -> int:
+        return int(await session.scalar(select(func.count()).select_from(model).where(model.card_id == uuid.UUID(card_id))) or 0)
+
+    return run_db(work)
+
+
+# ---------- US3: edit, (un)link and delete cards in the Backlog ----------
+
+
+def _patch(client: TestClient, card_id: str, **body: Any) -> Any:
+    return client.patch(f"{API}/cards/{card_id}", json=body)
+
+
+def _add_history(project_id: str, card_id: str) -> None:
+    """One agent run and one log chunk for the card, as a finished job would leave them."""
+
+    async def work(session: AsyncSession) -> None:
+        job_id = uuid.uuid4()
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(project_id),
+                job_id=job_id,
+                card_id=uuid.UUID(card_id),
+                scope=PipelineScope.COLUMN,
+                target="backlog",
+                step_index=0,
+                agent_snapshot={"name": "Dev"},
+                status=AgentRunStatus.SUCCESS,
+            )
+        )
+        session.add(AgentRunLog(card_id=uuid.UUID(card_id), job_id=job_id, column=KanbanColumn.BACKLOG, chunk="ok\n"))
+
+    run_db(work)
+
+
+def test_edit_title_and_description(client: TestClient) -> None:
+    card = _create(client, _project(client))
+    response = _patch(client, card["id"], title="  Renamed ", description="More detail")
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == "Renamed" and response.json()["description"] == "More detail"
+    assert _patch(client, card["id"], description="Only this").json()["title"] == "Renamed"
+
+
+def test_link_switch_and_unlink_a_card(client: TestClient) -> None:
+    project_id = _project(client)
+    first = _delivery(client, project_id, "First")
+    second = _delivery(client, project_id, "Second")
+    card = _create(client, project_id)
+
+    linked = _patch(client, card["id"], delivery_id=first["id"]).json()
+    assert linked["delivery_id"] == first["id"]
+    assert _report_card_ids(client, project_id, first["id"]) == {card["id"]}
+
+    switched = _patch(client, card["id"], delivery_id=second["id"]).json()
+    assert switched["delivery_id"] == second["id"]
+    assert _report_card_ids(client, project_id, first["id"]) == set()
+    assert [c["id"] for c in client.get(f"{API}/deliveries/{second['id']}/cards").json()] == [card["id"]]
+
+    unlinked = _patch(client, card["id"], delivery_id=None).json()
+    assert unlinked["delivery_id"] is None
+    assert (unlinked["column"], unlinked["position"]) == (card["column"], card["position"])
+    assert client.get(f"{API}/deliveries/{second['id']}/cards").json() == []
+
+
+def test_unlinking_a_delivery_card_keeps_it(client: TestClient) -> None:
+    project_id = _project(client)
+    delivery = _delivery(client, project_id)
+    card = _delivery_card(client, delivery["id"])
+    client.get(f"{API}/projects/{project_id}/deliveries/{delivery['id']}")  # loads the delivery with its cards
+
+    assert _patch(client, card["id"], delivery_id=None).status_code == 200
+    assert client.get(f"{API}/cards/{card['id']}").json()["delivery_id"] is None
+    assert card["id"] in _board_ids(client, project_id)
+
+
+@pytest.mark.parametrize("body", [{}, {"title": None}, {"title": "  "}, {"column": "todo"}])
+def test_edit_validates_the_body(client: TestClient, body: dict[str, Any]) -> None:
+    card = _create(client, _project(client))
+    assert _patch(client, card["id"], **body).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"column": KanbanColumn.TODO},
+        {"status": CardStatus.RUNNING},
+        {"status": CardStatus.QUEUED},
+        {"is_archived": True},
+    ],
+)
+def test_only_idle_backlog_cards_can_be_edited_or_deleted(client: TestClient, state: dict[str, Any]) -> None:
+    card = _create(client, _project(client))
+    _set_card(card["id"], **state)
+
+    edit = _patch(client, card["id"], title="New")
+    assert edit.status_code == 409 and edit.json()["code"] == "card_not_editable"
+    delete = client.delete(f"{API}/cards/{card['id']}")
+    assert delete.status_code == 409 and delete.json()["code"] == "card_not_editable"
+
+
+def test_cards_of_archived_deliveries_cannot_be_edited_or_deleted(client: TestClient) -> None:
+    project_id = _project(client)
+    delivery = _delivery(client, project_id)
+    card = _delivery_card(client, delivery["id"])
+    _archive_delivery(client, project_id, delivery["id"])
+
+    assert _patch(client, card["id"], title="New").json()["code"] == "delivery_archived"
+    assert client.delete(f"{API}/cards/{card['id']}").json()["code"] == "delivery_archived"
+
+
+def test_cannot_link_to_archived_foreign_or_unknown_deliveries(client: TestClient) -> None:
+    project_id = _project(client)
+    archived = _delivery(client, project_id)
+    _archive_delivery(client, project_id, archived["id"])
+    foreign = _delivery(client, _project(client))
+    card = _create(client, project_id)
+
+    assert _patch(client, card["id"], delivery_id=archived["id"]).json()["code"] == "delivery_archived"
+    assert _patch(client, card["id"], delivery_id=foreign["id"]).status_code == 404
+    assert _patch(client, card["id"], delivery_id=str(uuid.uuid4())).status_code == 404
+    assert _patch(client, str(uuid.uuid4()), title="T").status_code == 404
+
+
+def test_delete_removes_the_card_its_runs_and_logs(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _create(client, project_id)
+    _add_history(project_id, card["id"])
+    assert (_count(AgentRun, card["id"]), _count(AgentRunLog, card["id"])) == (1, 1)
+
+    response = client.delete(f"{API}/cards/{card['id']}")
+    assert response.status_code == 204, response.text
+
+    assert (_count(AgentRun, card["id"]), _count(AgentRunLog, card["id"])) == (0, 0)
+    assert client.get(f"{API}/cards/{card['id']}").status_code == 404
+    assert client.delete(f"{API}/cards/{card['id']}").status_code == 404
+    assert card["id"] not in _board_ids(client, project_id)
+
+
+def test_read_only_token_cannot_edit_or_delete(client: TestClient) -> None:
+    card = _create(client, _project(client))
+    _, token = issue(scope="read")
+    assert client.patch(f"{API}/cards/{card['id']}", json={"title": "T"}, headers=bearer(token)).status_code == 403
+    assert client.delete(f"{API}/cards/{card['id']}", headers=bearer(token)).status_code == 403
+
+
+# ---------- US4: board filters for standalone and archived cards ----------
+
+
+def test_board_filters_standalone_and_archived_cards(client: TestClient) -> None:
+    project_id = _project(client)
+    active = _delivery(client, project_id, "Active")
+    archived = _delivery(client, project_id, "Archived")
+    linked = _delivery_card(client, active["id"])
+    hidden = _delivery_card(client, archived["id"])
+    standalone = _create(client, project_id)
+    shipped = _create(client, project_id, title="Shipped")
+    _set_card(shipped["id"], column=KanbanColumn.PRODUCTION)
+    assert client.post(f"{API}/cards/{shipped['id']}/archive").status_code == 200
+    _set_card(hidden["id"], column=KanbanColumn.TODO)
+    _archive_delivery(client, project_id, archived["id"])
+
+    assert _board_ids(client, project_id) == {linked["id"], standalone["id"]}
+    assert _board_ids(client, project_id, standalone="true") == {standalone["id"]}
+    assert _board_ids(client, project_id, include_archived="true") == {linked["id"], standalone["id"], shipped["id"]}
+    assert _board_ids(client, project_id, standalone="true", include_archived="true") == {standalone["id"], shipped["id"]}
+
+
+def test_board_refuses_standalone_with_a_delivery_filter(client: TestClient) -> None:
+    project_id = _project(client)
+    delivery = _delivery(client, project_id)
+    response = client.get(
+        f"{API}/projects/{project_id}/board", params={"standalone": "true", "delivery_id": delivery["id"]}
+    )
+    assert response.status_code == 422

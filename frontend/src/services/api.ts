@@ -7,6 +7,7 @@ import type {
   AgentRunLog,
   AppSettings,
   AppSettingsUpdate,
+  CardInput,
   Delivery,
   DeliveryPhase,
   DeliveryReport,
@@ -184,10 +185,14 @@ export const api = {
   getBoard: (projectId: string, deliveryId?: string) =>
     data<TaskCard[]>(http.get(`/projects/${projectId}/board`, { params: deliveryId ? { delivery_id: deliveryId } : {} })),
   listDeliveryCards: (deliveryId: string) => data<TaskCard[]>(http.get(`/deliveries/${deliveryId}/cards`)),
+  createProjectCard: (projectId: string, body: CardInput) =>
+    data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
   createCard: (deliveryId: string, body: { title: string; description: string }) =>
     data<TaskCard>(http.post(`/deliveries/${deliveryId}/cards`, body)),
   moveCard: (cardId: string, column: KanbanColumn, opts: { position?: number; force?: boolean } = {}) =>
     data<TaskCard>(http.post(`/cards/${cardId}/move`, { column, ...opts })),
+  updateCard: (cardId: string, body: Partial<CardInput>) => data<TaskCard>(http.patch(`/cards/${cardId}`, body)),
+  deleteCard: (cardId: string) => http.delete(`/cards/${cardId}`).then(() => undefined),
   retryCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/retry`)),
   cancelCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/cancel`)),
   archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),

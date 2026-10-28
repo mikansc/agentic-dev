@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { makeCard } from '../test/utils';
-import type { Project, ServerEvent, TaskCard } from '../types/api';
+import type { Delivery, Project, ServerEvent, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { applyServerEvent, queryKeys } from './useWebSocket';
 
@@ -25,6 +25,51 @@ describe('applyServerEvent', () => {
     client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'other'), []);
     applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard() });
     expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'other'))).toEqual([]);
+  });
+
+  it('keeps standalone cards on the unfiltered board only', () => {
+    const client = new QueryClient();
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1'), []);
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'd1'), []);
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ delivery_id: null }) });
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1'))).toHaveLength(1);
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'd1'))).toEqual([]);
+    expect(client.getQueryCache().findAll({ queryKey: ['deliveryCards'] })).toEqual([]);
+    expect(client.getQueryCache().findAll({ queryKey: ['delivery'] })).toEqual([]);
+  });
+
+  it('drops a relinked card from the delivery it left', () => {
+    const client = new QueryClient();
+    client.setQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'), [makeCard()]);
+    client.setQueryData<Delivery>(queryKeys.delivery('p1', 'd1'), { id: 'd1', cards: [makeCard()] } as unknown as Delivery);
+    client.setQueryData(queryKeys.deliveryReport('p1', 'd1'), {});
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ delivery_id: 'd2' }) });
+    expect(client.getQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'))).toEqual([]);
+    expect(client.getQueryData<Delivery>(queryKeys.delivery('p1', 'd1'))?.cards).toEqual([]);
+    expect(client.getQueryState(queryKeys.deliveryReport('p1', 'd1'))?.isInvalidated).toBe(true);
+
+    client.setQueryData<TaskCard[]>(queryKeys.deliveryCards('d2'), [makeCard({ delivery_id: 'd2' })]);
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ delivery_id: null }) });
+    expect(client.getQueryData<TaskCard[]>(queryKeys.deliveryCards('d2'))).toEqual([]);
+  });
+
+  it('removes deleted cards everywhere', () => {
+    const client = new QueryClient();
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1'), [makeCard(), makeCard({ id: 'other' })]);
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'd1'), [makeCard()]);
+    client.setQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'), [makeCard()]);
+    client.setQueryData<Delivery>(queryKeys.delivery('p1', 'd1'), { id: 'd1', cards: [makeCard()] } as unknown as Delivery);
+    client.setQueryData(queryKeys.cardLogs('card-1'), []);
+    client.setQueryData(queryKeys.cardRuns('card-1'), []);
+
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', delivery_id: 'd1' });
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1'))?.map((c) => c.id)).toEqual(['other']);
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'd1'))).toEqual([]);
+    expect(client.getQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'))).toEqual([]);
+    expect(client.getQueryData<Delivery>(queryKeys.delivery('p1', 'd1'))?.cards).toEqual([]);
+    expect(client.getQueryData(queryKeys.cardLogs('card-1'))).toBeUndefined();
+    expect(client.getQueryData(queryKeys.cardRuns('card-1'))).toBeUndefined();
   });
 
   it('tracks runner status and live logs', () => {
