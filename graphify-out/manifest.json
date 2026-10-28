@@ -780,10 +780,10 @@
     "semantic_hash": "185073d6784337bc53b1a18918013c50"
   },
   ".agents/skills/grill-me/SKILL.md": {
-    "mtime": 1792810125.5683277,
-    "seen": 1792880278.563825,
-    "ast_hash": "51ba9306293963bb76680d5e41525aea",
-    "semantic_hash": "51ba9306293963bb76680d5e41525aea"
+    "mtime": 1793147279.5010278,
+    "seen": 1793147365.3181,
+    "ast_hash": "30dc7601963dff56798f0c96900e4c33",
+    "semantic_hash": ""
   },
   ".agents/skills/grilling/SKILL.md": {
     "mtime": 1792810125.5694852,
@@ -2664,9 +2664,15 @@
     "semantic_hash": ""
   },
   "specs/013-settings-shell/tasks.md": {
-    "mtime": 1793146556.1242588,
-    "seen": 1793146568.536621,
-    "ast_hash": "49431493f5c8e4a8e95006b552f1380a",
+    "mtime": 1793146624.0239885,
+    "seen": 1793146625.930929,
+    "ast_hash": "7c880d9ef3ec249a61c7d09520966e0d",
+    "semantic_hash": ""
+  },
+  ".claude/skills/start-discover/SKILL.md": {
+    "mtime": 1793147040.6910415,
+    "seen": 1793147365.31811,
+    "ast_hash": "8e6a6c0055b4a972ff916f9391064f0e",
     "semantic_hash": ""
   }
 }
