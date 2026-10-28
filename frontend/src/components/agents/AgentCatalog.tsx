@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, ErrorText, Input, Muted, Panel, Row } from '../../styles/ui';
 import { usageLabel, type Agent, type AgentUsage } from '../../types/api';
 import { AgentForm } from './AgentForm';
+import { filterAgents } from './agentSearch';
 
 const List = styled.ul`
   list-style: none;
@@ -98,6 +99,8 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
   const [editing, setEditing] = useState<Agent | 'new' | null>(null);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(() => filterAgents(agents.data ?? [], query), [agents.data, query]);
 
   const remove = useMutation({
     mutationFn: (agent: Agent) => api.deleteAgent(projectId, agent.id),
@@ -126,11 +129,25 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
         </Button>
       </Row>
       {remove.error && !blocked && <ErrorText role="alert">{errorMessage(remove.error)}</ErrorText>}
+      {list.length > 0 && (
+        <Input
+          type="search"
+          aria-label="Buscar agentes"
+          placeholder="Buscar por nome, descrição, modelo ou skill…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setQuery('');
+          }}
+        />
+      )}
       {list.length === 0 ? (
         <Muted>Nenhum agente cadastrado ainda.</Muted>
+      ) : filtered.length === 0 ? (
+        <Muted role="status">Nenhum agente encontrado para "{query.trim()}"</Muted>
       ) : (
         <List>
-          {list.map((agent) => (
+          {filtered.map((agent) => (
             <AgentItem
               key={agent.id}
               agent={agent}
