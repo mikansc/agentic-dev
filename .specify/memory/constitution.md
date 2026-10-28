@@ -1,12 +1,13 @@
 <!--
 Sync Impact Report
-- Version change: 1.0.0 → 1.1.0 (MINOR: Principle III materially expanded)
-- Modified principles: III. Delivery Phasing & Spec-Driven Workflow (title unchanged) — the five
-  phases become the per-project default; refinement phases are configurable; Task Breakdown and
-  Execution are mandatory, last, rename-only; phase config frozen while Deliveries are active.
+- Version change: 1.1.0 → 1.2.0 (MINOR: Principles II and III materially expanded)
+- Modified principles: II. Event-Driven Reactive Kanban — cards MAY exist without a Delivery
+  (standalone cards) and follow the same column pipelines; archived cards stay linked to their
+  Delivery only when they have one. III. Delivery Phasing & Spec-Driven Workflow — Task Breakdown
+  still generates cards but is no longer their only origin.
 - Added sections: none
 - Removed sections: none
-- Source: specs/007-editable-delivery-phases (research R11, ADR-0005)
+- Source: specs/014-standalone-cards (research R13, ADR-0010)
 - Templates: none require changes (they read the constitution at runtime)
 - Deferred TODOs: none
 -->
@@ -25,7 +26,8 @@ Sync Impact Report
 - Every column and project supports an `auto_advance` boolean toggle:
   - If `auto_advance = True`, successful completion of an agent's run advances the card to the next column.
   - If `auto_advance = False`, the card remains in the column awaiting explicit human approval.
-- Cards deployed to `Production` are automatically archived from the active Kanban view, but remain queryable and linked to their parent `Delivery`.
+- Cards deployed to `Production` are automatically archived from the active Kanban view, but remain queryable and linked to their parent `Delivery` when they have one.
+- Cards MAY be created directly on the board without a Delivery (standalone cards); they follow the same column pipelines.
 
 ### III. Delivery Phasing & Spec-Driven Workflow
 - Every Delivery MUST follow the structured refinement lifecycle configured for its project, approving
@@ -40,6 +42,8 @@ Sync Impact Report
   or reordered, because Task Breakdown generates the Kanban cards and Execution is the Kanban itself.
 - The phase configuration MUST NOT change while the project has active (non-archived) Deliveries, and
   archived Deliveries MUST keep the report of the lifecycle they actually went through.
+- Task Breakdown is how a Delivery generates its cards, but not the only origin of cards: cards MAY
+  also be created directly on the board (Principle II), optionally linked to an active Delivery.
 - Agent pipelines and skills assigned to each phase must be fully configurable and orderable per project.
 
 ### IV. Strict Technology Stack Constraints
@@ -61,4 +65,4 @@ Sync Impact Report
 - This Constitution supersedes informal requirements. Any structural change to the Runner protocol, database schema, or technology stack must be documented in a formal Architecture Decision Record (ADR).
 - All AI coding agents assisting with this repository must adhere to the principles stated above.
 
-**Version**: 1.1.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-10-25
+**Version**: 1.2.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-10-27
