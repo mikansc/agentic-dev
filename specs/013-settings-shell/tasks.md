@@ -152,7 +152,7 @@ description: "Lista de tarefas da feature 013 — Área de Configurações da Co
 - [X] T037 Procurar referências restantes à rota antiga e aos ícones removidos (`rg "'/tokens'|TOKENS_PATH|GLOBAL_SETTINGS_PATH|USERS_LABEL|Sidebar\b" frontend/src`) e corrigir as que sobrarem
 - [X] T038 Rodar `cd frontend && npm run typecheck && npm test` e corrigir falhas
 - [ ] T039 Executar o roteiro manual de `specs/013-settings-shell/quickstart.md` no navegador — **pulado na implementação** (login exige GitHub; sem modo de desenvolvimento): rodar antes do merge
-- [ ] T040 Atualizar o grafo do graphify (`graphify-out/`) antes de abrir o PR e commitá-lo com a mensagem "chore: update graphify" (CLAUDE.md do projeto)
+- [X] T040 Atualizar o grafo do graphify (`graphify-out/`) antes de abrir o PR e commitá-lo com a mensagem "chore: update graphify" (CLAUDE.md do projeto)
 
 ---
 
