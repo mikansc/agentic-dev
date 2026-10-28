@@ -15,18 +15,26 @@ describe('UserMenu', () => {
     expect(screen.getByText('@octocat')).toBeInTheDocument();
   });
 
-  it('links admins to user management', async () => {
-    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['users.manage'] }));
+  it.each([
+    ['admins', ['users.manage' as const]],
+    ['members', []],
+  ])('links %s to the settings area, right before signing out', async (_, permissions) => {
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions }));
     renderWithProviders(<UserMenu />, { route: '/' });
     await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
-    expect(screen.getByRole('menuitem', { name: /Usuários/ })).toHaveAttribute('href', '/settings/users');
+    const items = screen.getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['Configurações', 'Sair']);
+    expect(screen.getByRole('menuitem', { name: 'Configurações' })).toHaveAttribute('href', '/settings');
+    expect(screen.queryByRole('menuitem', { name: /Usuários/ })).not.toBeInTheDocument();
   });
 
-  it('hides user management from members', async () => {
+  it('closes the menu when opening the settings', async () => {
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     renderWithProviders(<UserMenu />, { route: '/' });
     await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
-    expect(screen.queryByRole('menuitem', { name: /Usuários/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Configurações' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/settings');
   });
 
   it('signs out and goes to /login', async () => {

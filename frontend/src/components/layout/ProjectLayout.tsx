@@ -4,13 +4,13 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router';
 import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
-import { queryKeys, useWebSocket } from '../../hooks/useWebSocket';
+import { useProjectStatusSync } from '../../hooks/useProjectStatusSync';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { ErrorText, Muted } from '../../styles/ui';
 import type { Project, TaskCard } from '../../types/api';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
 import { LogViewer } from '../terminal/LogViewer';
-import { useShell } from './ShellContext';
 
 export interface ProjectContextValue {
   project: Project;
@@ -47,7 +47,6 @@ export function ProjectLayout() {
   const { projectId = '' } = useParams();
   const { pathname } = useLocation();
   const project = useQuery({ queryKey: queryKeys.project(projectId), queryFn: () => api.getProject(projectId) });
-  const { connected } = useWebSocket(projectId);
   // Informational only (FR-029): "unknown" (GitHub down, no authorization) shows nothing.
   const repoAccess = useQuery({
     queryKey: ['repositoryAccess', projectId],
@@ -57,10 +56,10 @@ export function ProjectLayout() {
     retry: false,
   });
   const { ready, touch, remove } = useRecentProjects(undefined);
-  const { setProjectStatus } = useShell();
   const [openCard, setOpenCard] = useState<TaskCard | null>(null);
   const notFound = isAxiosError(project.error) && project.error.response?.status === 404;
   const loaded = project.data;
+  const { connected } = useProjectStatusSync(projectId, loaded);
 
   useEffect(() => setOpenCard(null), [pathname]);
 
@@ -69,11 +68,6 @@ export function ProjectLayout() {
     if (loaded) touch(projectId);
     else if (notFound) remove(projectId);
   }, [ready, loaded, notFound, projectId, touch, remove]);
-
-  useEffect(() => {
-    setProjectStatus(loaded ? { project: loaded, connected } : null);
-  }, [loaded, connected, setProjectStatus]);
-  useEffect(() => () => setProjectStatus(null), [setProjectStatus]);
 
   if (notFound) return <ProjectNotFound />;
   if (project.error) return <ErrorText>{errorMessage(project.error)}</ErrorText>;

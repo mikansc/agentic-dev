@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, FolderGit2, List } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router';
 import styled from 'styled-components';
+import { useOpenProject } from '../../hooks/useOpenProject';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
+import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { parseProjectPath, switchProjectPath } from '../../routes/paths';
 import { api } from '../../services/api';
 
 const Wrapper = styled.div`
@@ -84,16 +84,14 @@ const Dot = styled.span<{ $on: boolean }>`
 /** Navbar project selector: the five most recently opened projects plus "Visualizar todos". */
 export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
   const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
-  const { pathname } = useLocation();
-  const navigate = useNavigate();
+  const openProject = useOpenProject();
   const { recent } = useRecentProjects(projects.data);
   const [open, setOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
 
-  const currentId = parseProjectPath(pathname)?.projectId;
-  const current = projects.data?.find((p) => p.id === currentId);
+  const { projectId: currentId, project: current } = useSelectedProject();
   // Recents can be empty when storage is unavailable; the current project is then the only entry.
   const listed = recent.length > 0 ? recent : current ? [current] : [];
 
@@ -129,7 +127,7 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
 
   const select = (projectId: string) => {
     close(false);
-    void navigate(switchProjectPath(pathname, projectId));
+    openProject(projectId);
   };
 
   const label = current?.name ?? 'Nenhum projeto';

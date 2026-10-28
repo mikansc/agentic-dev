@@ -18,28 +18,13 @@ describe('Navbar', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    ['with a project', '/projects/p1/board', true],
-    ['without a project', '/', false],
-  ])('links to the global settings %s', (_, route, withProject) => {
+    ['in a project', '/projects/p1/board', true],
+    ['in the settings area', '/settings/globals', false],
+    ['at the root', '/', false],
+  ])('has no shortcuts to account pages %s (the avatar menu leads there)', (_, route, withProject) => {
     renderNavbar(route, withProject);
-    const link = screen.getByRole('link', { name: 'Configurações globais' });
-    expect(link).toHaveAttribute('href', '/settings');
-    expect(link).not.toHaveAttribute('aria-current');
-  });
-
-  it('marks the global settings link as current on /settings', () => {
-    renderNavbar('/settings', false);
-    expect(screen.getByRole('link', { name: 'Configurações globais' })).toHaveAttribute('aria-current', 'page');
-  });
-
-  it('links to the access tokens page', () => {
-    renderNavbar('/', false);
-    expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('href', '/tokens');
-  });
-
-  it('marks the access tokens link as current on /tokens', () => {
-    renderNavbar('/tokens', false);
-    expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('link', { name: 'Tokens de acesso' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Configurações globais' })).not.toBeInTheDocument();
   });
 
   it('shows the instance name in the brand', async () => {

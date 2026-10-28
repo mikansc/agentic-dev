@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
 import styled from 'styled-components';
+import { useOpenProject } from '../../hooks/useOpenProject';
+import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { parseProjectPath, switchProjectPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Muted, Row } from '../../styles/ui';
 import { Modal } from '../layout/Modal';
@@ -76,10 +76,9 @@ interface Props {
 export function AllProjectsModal({ onClose, onCreateProject }: Props) {
   const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
-  const { pathname } = useLocation();
-  const navigate = useNavigate();
+  const openProject = useOpenProject();
   const [query, setQuery] = useState('');
-  const currentId = parseProjectPath(pathname)?.projectId;
+  const currentId = useSelectedProject().projectId;
 
   // The WebSocket only follows the current project: refresh the others' runner status.
   useEffect(() => {
@@ -93,7 +92,7 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
 
   const open = (projectId: string) => {
     onClose();
-    void navigate(switchProjectPath(pathname, projectId));
+    openProject(projectId);
   };
 
   return (

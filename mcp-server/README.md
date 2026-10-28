@@ -19,7 +19,7 @@ memória (`mcp.Client(build_server(client))`); não precisam de rede nem de Post
 
 ## Teste manual
 
-Com o backend local rodando (`http://localhost:8000`) e um token gerado em `/tokens`:
+Com o backend local rodando (`http://localhost:8000`) e um token gerado em **Configurações → Tokens de acesso** (`/settings/tokens`, no menu do avatar):
 
 ```bash
 AGENTIC_MCP_URL=http://localhost:8000 AGENTIC_MCP_TOKEN=agd_pat_... \
