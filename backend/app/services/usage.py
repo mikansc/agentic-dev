@@ -134,7 +134,7 @@ OTHERS = "others"
 DELETED_PREFIX = "deleted:"
 
 
-def parse_query(date_from: date, date_to: date, tz_name: str, agent: str | None) -> tuple[ZoneInfo, AgentKey | None]:
+def parse_query(date_from: date, date_to: date, tz_name: str, agent: str | None) -> "tuple[ZoneInfo, AgentKey | None]":
     errors: list[dict[str, Any]] = []
     tz: ZoneInfo | None = None
     try:
