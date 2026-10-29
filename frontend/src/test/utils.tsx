@@ -116,12 +116,12 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
 }
 
 /** The default lifecycle every project starts with (backend DEFAULT_PHASES). */
-export const DEFAULT_PHASES: [key: string, name: string][] = [
-  ['discovery', 'Discovery'],
-  ['technical_studies', 'Estudos Técnicos'],
-  ['technical_decisions', 'Decisões Técnicas'],
-  ['task_breakdown', 'Lista de Tarefas'],
-  ['execution', 'Execução'],
+export const DEFAULT_PHASES: [key: string, name: string, description: string][] = [
+  ['discovery', 'Discovery', 'Requisitos, escopo e critérios de aceite'],
+  ['technical_studies', 'Estudos Técnicos', 'Inspeção do código e provas de viabilidade'],
+  ['technical_decisions', 'Decisões Técnicas', 'Decisões de arquitetura registradas em ADRs'],
+  ['task_breakdown', 'Lista de Tarefas', 'Quebra em tarefas que viram cards no Kanban'],
+  ['execution', 'Execução', 'Implementação das tarefas no Kanban'],
 ];
 
 export function makePhaseConfig(overrides: Partial<PhaseConfig> = {}): PhaseConfig {
@@ -129,9 +129,10 @@ export function makePhaseConfig(overrides: Partial<PhaseConfig> = {}): PhaseConf
     version: 0,
     editable: true,
     active_deliveries: 0,
-    phases: DEFAULT_PHASES.map(([key, name], position) => ({
+    phases: DEFAULT_PHASES.map(([key, name, description], position) => ({
       key,
       name,
+      description,
       position,
       fixed: key === 'task_breakdown' || key === 'execution',
       agent_count: 0,

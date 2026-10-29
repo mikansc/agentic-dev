@@ -342,9 +342,21 @@ async def test_us4_phases_locked_with_active_deliveries(env: Env) -> None:
     project = await env.project()
     await env.delivery(project["id"])
     phases = await env.read.call("get_phases", project_id=project["id"])
+    assert phases["phases"][0]["description"] == "Requisitos, escopo e critérios de aceite"
     names = [{"key": p["key"], "name": p["name"]} for p in phases["phases"]]
-    failure = await env.write.fail("update_phases", project_id=project["id"], version=phases["version"], phases=names)
+    reordered = [names[1], names[0], *names[2:]]
+    failure = await env.write.fail("update_phases", project_id=project["id"], version=phases["version"], phases=reordered)
     assert (failure.categoria, failure.payload["code"]) == ("conflito", "phases_locked")
+
+    # Renaming and describing keep the key sequence, so active deliveries do not lock them.
+    texts = [{**names[0], "name": "Descoberta", "description": "Escopo"}, *names[1:]]
+    saved = await env.write.call("update_phases", project_id=project["id"], version=phases["version"], phases=texts)
+    assert (saved["phases"][0]["name"], saved["phases"][0]["description"]) == ("Descoberta", "Escopo")
+    assert saved["phases"][1]["description"] == phases["phases"][1]["description"]
+
+    texts[0]["description"] = "x" * 81
+    failure = await env.write.fail("update_phases", project_id=project["id"], version=saved["version"], phases=texts)
+    assert failure.categoria == "validacao"
 
 
 async def test_us4_stale_phase_version(env: Env) -> None:

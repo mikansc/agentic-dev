@@ -300,6 +300,20 @@ CONFIG_CALLS = [
         f"/projects/{P}/phases",
         body={"version": 3, "phases": [{"key": "discovery", "name": "Descoberta"}, {"name": "Nova"}]},
     ),
+    Call(
+        "update_phases",
+        {
+            "project_id": P,
+            "version": 3,
+            "phases": [{"key": "discovery", "name": "Descoberta", "description": None}, {"name": "Nova", "description": "Curta"}],
+        },
+        "PUT",
+        f"/projects/{P}/phases",
+        body={
+            "version": 3,
+            "phases": [{"key": "discovery", "name": "Descoberta", "description": None}, {"name": "Nova", "description": "Curta"}],
+        },
+    ),
 ]
 DISCOVER_CALLS = [
     Call("list_ideas", {"project_id": P}, "GET", f"/projects/{P}/ideas", response={"items": [], "next_offset": None}),
@@ -624,3 +638,12 @@ async def test_instructions_mention_the_idea_to_delivery_flow() -> None:
 
     assert "create_idea" in INSTRUCTIONS and "confirm_idea" in INSTRUCTIONS
     assert "ideia → PRD → Entrega" in INSTRUCTIONS
+
+
+async def test_update_phases_exposes_the_optional_description(mcp: Client) -> None:
+    tool = (await tools(mcp))["update_phases"]
+    phase = tool.input_schema["$defs"]["Phase"]
+    assert "description" not in phase.get("required", [])
+    types = {option.get("type") for option in phase["properties"]["description"]["anyOf"]}
+    assert types == {"string", "null"}
+    assert "reordenadas" in (tool.description or "") and "renomear e editar descrições" in (tool.description or "")

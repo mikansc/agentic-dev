@@ -4,7 +4,7 @@ from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-from app.models.enums import FIXED_PHASES, PHASE_KEY_MAX, PHASE_NAME_MAX
+from app.models.enums import FIXED_PHASES, PHASE_DESCRIPTION_MAX, PHASE_KEY_MAX, PHASE_NAME_MAX
 from app.models.mixins import Timestamps, UUIDPrimaryKey
 
 
@@ -25,6 +25,8 @@ class DeliveryPhaseConfig(UUIDPrimaryKey, Timestamps, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     key: Mapped[str] = mapped_column(String(PHASE_KEY_MAX))
     name: Mapped[str] = mapped_column(String(PHASE_NAME_MAX))
+    # Short text shown on the phase card in Pipelines only (feature 023).
+    description: Mapped[str | None] = mapped_column(String(PHASE_DESCRIPTION_MAX), nullable=True)
     position: Mapped[int] = mapped_column(Integer)
 
     @property

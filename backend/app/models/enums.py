@@ -20,16 +20,17 @@ class KanbanColumn(StrEnum):
 TASK_BREAKDOWN = "task_breakdown"  # leaving it generates the Kanban cards
 EXECUTION = "execution"  # the Kanban board itself
 FIXED_PHASES: tuple[str, ...] = (TASK_BREAKDOWN, EXECUTION)
-# (key, name) of the phases every project starts with.
-DEFAULT_PHASES: tuple[tuple[str, str], ...] = (
-    ("discovery", "Discovery"),
-    ("technical_studies", "Estudos Técnicos"),
-    ("technical_decisions", "Decisões Técnicas"),
-    (TASK_BREAKDOWN, "Lista de Tarefas"),
-    (EXECUTION, "Execução"),
+# (key, name, description) of the phases every project starts with.
+DEFAULT_PHASES: tuple[tuple[str, str, str], ...] = (
+    ("discovery", "Discovery", "Requisitos, escopo e critérios de aceite"),
+    ("technical_studies", "Estudos Técnicos", "Inspeção do código e provas de viabilidade"),
+    ("technical_decisions", "Decisões Técnicas", "Decisões de arquitetura registradas em ADRs"),
+    (TASK_BREAKDOWN, "Lista de Tarefas", "Quebra em tarefas que viram cards no Kanban"),
+    (EXECUTION, "Execução", "Implementação das tarefas no Kanban"),
 )
 PHASE_KEY_MAX = 40
 PHASE_NAME_MAX = 60
+PHASE_DESCRIPTION_MAX = 80
 MAX_PHASES = 12
 
 

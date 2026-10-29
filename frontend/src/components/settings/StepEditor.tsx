@@ -75,10 +75,11 @@ interface Props {
   onChange: (step: StepDraft) => void;
   onRemove: () => void;
   onOpenAgent: () => void;
+  disabled?: boolean;
 }
 
-export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgent }: Props) {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: step.uid });
+export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgent, disabled = false }: Props) {
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: step.uid, disabled });
   const agent = agents.find((a) => a.id === step.agent_id);
   const label = agent?.name ?? 'agente';
 
@@ -91,6 +92,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
         <Order>{index + 1}.</Order>
         <Select
           aria-label={`Agente do passo ${index + 1}`}
+          disabled={disabled}
           value={agent ? step.agent_id : ''}
           onChange={(e) => onChange({ ...step, agent_id: e.target.value })}
         >
@@ -108,7 +110,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
         <Button $variant="ghost" type="button" onClick={onOpenAgent} aria-label={`Abrir ${label}`} title="Abrir na aba Agentes">
           <ExternalLink size={14} />
         </Button>
-        <Button $variant="ghost" type="button" onClick={onRemove} aria-label={`Remover ${label}`}>
+        <Button $variant="ghost" type="button" onClick={onRemove} disabled={disabled} aria-label={`Remover ${label}`}>
           <Trash2 size={14} />
         </Button>
       </Head>
@@ -126,6 +128,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
               type="checkbox"
               aria-label={`Usar resposta do passo anterior no passo ${index + 1}`}
               checked={step.chain_previous}
+              disabled={disabled}
               onChange={(e) => onChange({ ...step, chain_previous: e.target.checked })}
             />
             <Link2 size={12} /> Usar resposta do passo anterior

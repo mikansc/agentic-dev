@@ -91,7 +91,7 @@ export function errorField<T>(error: unknown, field: string): T | undefined {
   return error instanceof AxiosError ? ((error.response?.data as ApiErrorBody | undefined)?.[field] as T) : undefined;
 }
 
-type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
+export type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
 export interface PipelineUpdate {
   /** Keyed by phase key. */
   phases?: Partial<Record<DeliveryPhase, StepWrite[]>>;
@@ -103,7 +103,8 @@ export interface PipelineUpdate {
 /** Body of PUT /phases: the whole ordered list; items without `key` are new phases. */
 export interface PhaseConfigUpdate {
   version: number;
-  phases: { key?: string; name: string }[];
+  /** `description` omitted on an existing phase keeps it; `null` clears it. */
+  phases: { key?: string; name: string; description?: string | null }[];
 }
 
 /** The user has no usable GitHub authorization: they must sign in with GitHub again (409). */

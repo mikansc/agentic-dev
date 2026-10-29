@@ -39,7 +39,7 @@ def test_existing_projects_get_the_default_phases(tmp_path: Path) -> None:
             rows = conn.execute(
                 "SELECT key, name, position FROM delivery_phases WHERE project_id = ? ORDER BY position", (pid,)
             ).fetchall()
-            assert rows == [(key, name, i) for i, (key, name) in enumerate(DEFAULT_PHASES)]
+            assert rows == [(key, name, i) for i, (key, name, _description) in enumerate(DEFAULT_PHASES)]
         assert conn.execute("SELECT phases_version FROM projects").fetchall() == [(0,), (0,)]
         # Existing keys stay valid: nothing in deliveries is rewritten, and the snapshot comes later.
         assert conn.execute("SELECT phase, report_snapshot FROM deliveries").fetchall() == [

@@ -2,14 +2,15 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from app.models.enums import MAX_PHASES, PHASE_KEY_MAX, PHASE_NAME_MAX
+from app.models.enums import MAX_PHASES, PHASE_DESCRIPTION_MAX, PHASE_KEY_MAX, PHASE_NAME_MAX
 
 
 class PhaseRead(BaseModel):
     key: str
     name: str
+    description: str | None
     position: int
     # Task Breakdown and Execution: renamable, never removed or moved.
     fixed: bool
@@ -31,6 +32,13 @@ class PhaseWrite(BaseModel):
     # Existing phase (possibly renamed); omitted for a new phase, whose key the server generates.
     key: Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)] | None = None
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PHASE_NAME_MAX)]
+    # Omitted on an existing phase keeps the current text; null clears it (research R3).
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=PHASE_DESCRIPTION_MAX)] | None = None
+
+    @field_validator("description")
+    @classmethod
+    def _blank_is_none(cls, value: str | None) -> str | None:
+        return value or None
 
 
 class PhaseConfigUpdate(BaseModel):

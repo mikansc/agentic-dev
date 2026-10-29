@@ -22,7 +22,7 @@ const archived = makeDelivery({
 describe('DeliveriesView', () => {
   it('shows the project phases from the server, in their configured order', async () => {
     const config = makePhaseConfig();
-    config.phases.splice(1, 0, { key: 'p_sec', name: 'Revisão de Segurança', position: 1, fixed: false, agent_count: 0 });
+    config.phases.splice(1, 0, { key: 'p_sec', name: 'Revisão de Segurança', description: null, position: 1, fixed: false, agent_count: 0 });
     vi.spyOn(api, 'getPhases').mockResolvedValue(config);
     vi.spyOn(api, 'listDeliveries').mockResolvedValue([{ ...active, phase: 'p_sec', phase_name: 'Revisão de Segurança' }]);
     vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([]);
