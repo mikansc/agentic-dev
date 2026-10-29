@@ -10,7 +10,6 @@ import type { ProjectPhase } from '../../types/api';
 import { tabElementId, TabPanel } from '../layout/RouteTabs';
 import { PhaseCardRow, RemoveDialog } from './PhaseCardRow';
 import { PhaseFormModal } from './PhaseFormModal';
-import { Grid, LockedPhaseBox, PipelineBox } from './PipelineBox';
 import { PIPELINES_PANEL } from './PipelineSettings';
 import { lockedMessage, MAX_PHASES } from './phaseRules';
 
@@ -40,7 +39,10 @@ interface Props {
   onGoToColumns: () => void;
 }
 
-/** The "Fases da entrega" tab: phase cards and their agents, every action saved on the spot (feature 023). */
+/**
+ * The "Fases da entrega" tab: one card per phase with its title, description and steps (feature 024),
+ * every action saved on the spot (feature 023).
+ */
 export function DeliveryPhasesTab({ projectId, tabs, onOpenAgents, onGoToColumns }: Props) {
   const autosave = usePhaseAutosave(projectId);
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
@@ -64,8 +66,9 @@ export function DeliveryPhasesTab({ projectId, tabs, onOpenAgents, onGoToColumns
               <strong id="phase-list-title">Fases da entrega</strong>
               <div>
                 <Muted>
-                  Adicione, renomeie ou remova fases de refinamento. <Lock size={11} /> Lista de Tarefas e Execução são
-                  fixas no fim: podem ser renomeadas, mas não removidas.
+                  Adicione, renomeie, reordene ou remova fases e escolha os agentes de cada uma. Os passos rodam em
+                  sequência: um só inicia se o anterior concluir com sucesso. <Lock size={11} /> Lista de Tarefas e
+                  Execução são fixas no fim.
                 </Muted>
               </div>
             </div>
@@ -91,19 +94,7 @@ export function DeliveryPhasesTab({ projectId, tabs, onOpenAgents, onGoToColumns
           )}
           {autosave.notice && <Notice role="status">{autosave.notice}</Notice>}
           {autosave.error && <ErrorText role="alert">{autosave.error}</ErrorText>}
-
-          <PhaseCardRow
-            phases={phases}
-            disabledStructure={locked}
-            pendingKeys={pendingKeys}
-            onEdit={(phase) => setEditing({ mode: 'edit', phase })}
-            onRemove={setRemoving}
-            onMove={(key, toIndex) => dispatch({ kind: 'movePhase', key, toIndex })}
-          />
-        </Panel>
-
-        {catalog.length === 0 ? (
-          <Panel>
+          {catalog.length === 0 && (
             <EmptyState>
               <strong>Nenhum agente cadastrado</strong>
               <Muted>
@@ -114,32 +105,22 @@ export function DeliveryPhasesTab({ projectId, tabs, onOpenAgents, onGoToColumns
                 <BrainCircuit size={14} /> Cadastrar agente
               </Button>
             </EmptyState>
-          </Panel>
-        ) : (
-          <>
-            <Muted>
-              Escolha os agentes de cada etapa. A ordem define a sequência: um passo só inicia se o anterior concluir com
-              sucesso.
-            </Muted>
-            <Grid>
-              {phases.map((phase) =>
-                phase.key === 'execution' ? (
-                  <LockedPhaseBox key={phase.key} title={phase.name} onGoToColumns={onGoToColumns} />
-                ) : (
-                  <PipelineBox
-                    key={phase.key}
-                    title={phase.name}
-                    entries={stepsByKey[phase.key] ?? []}
-                    agents={catalog}
-                    disabled={pendingKeys.has(phase.key)}
-                    onChange={(steps) => dispatch({ kind: 'setSteps', phaseKey: phase.key, steps })}
-                    onOpenAgents={onOpenAgents}
-                  />
-                ),
-              )}
-            </Grid>
-          </>
-        )}
+          )}
+
+          <PhaseCardRow
+            phases={phases}
+            disabledStructure={locked}
+            pendingKeys={pendingKeys}
+            stepsByKey={stepsByKey}
+            agents={catalog}
+            onEdit={(phase) => setEditing({ mode: 'edit', phase })}
+            onRemove={setRemoving}
+            onMove={(key, toIndex) => dispatch({ kind: 'movePhase', key, toIndex })}
+            onStepsChange={(phaseKey, steps) => dispatch({ kind: 'setSteps', phaseKey, steps })}
+            onOpenAgents={onOpenAgents}
+            onGoToColumns={onGoToColumns}
+          />
+        </Panel>
 
         {editing && (
           <PhaseFormModal

@@ -1,5 +1,7 @@
 # Contract: UI — aba "Fases da entrega" (Pipelines)
 
+> **Estrutura substituída** por [specs/024-unified-phase-cards/contracts/ui-phases-tab.md](../../024-unified-phase-cards/contracts/ui-phases-tab.md): os passos passaram para dentro dos cards de fase. Modal, intenções e autosave continuam valendo como descritos aqui.
+
 Rota: `/projects/:id/pipelines` (aba `phases`). Componentes em `frontend/src/components/settings/`.
 
 ## Estrutura
