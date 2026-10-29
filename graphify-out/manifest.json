@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   ".specify/feature.json": {
-    "mtime": 1793295768.029169,
-    "seen": 1793296395.042939,
-    "ast_hash": "d11ed39f356624179fa753884c45600c",
+    "mtime": 1793297876.4194984,
+    "seen": 1793311655.7995992,
+    "ast_hash": "65de7847c393437cd65b1bc4ab0d60bf",
     "semantic_hash": ""
   },
   ".specify/init-options.json": {
@@ -198,9 +198,9 @@
     "semantic_hash": ""
   },
   "backend/app/models/__init__.py": {
-    "mtime": 1793295308.423583,
-    "seen": 1793295316.012361,
-    "ast_hash": "b7efa589f4b2ddf3fd013e7df2249ffb",
+    "mtime": 1793298514.6800437,
+    "seen": 1793311655.799648,
+    "ast_hash": "42784e26de6c4da2aeb4a863e25613f6",
     "semantic_hash": ""
   },
   "backend/app/models/agent.py": {
@@ -216,9 +216,9 @@
     "semantic_hash": ""
   },
   "backend/app/models/enums.py": {
-    "mtime": 1793295308.4242144,
-    "seen": 1793295316.012367,
-    "ast_hash": "e74bb6c787013dc44815c9cabde1d240",
+    "mtime": 1793298502.4132082,
+    "seen": 1793311655.799655,
+    "ast_hash": "f56ca2364564b8ab005c759820c01faf",
     "semantic_hash": ""
   },
   "backend/app/models/mixins.py": {
@@ -540,22 +540,22 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PipelineSettings.test.tsx": {
-    "mtime": 1793291008.5069559,
-    "seen": 1793295316.0124958,
-    "ast_hash": "8ea642d996bfa410b262ea8babfb9f04",
+    "mtime": 1793311333.5100763,
+    "seen": 1793311655.799801,
+    "ast_hash": "fbaf4b4100d21e57b60757cc29e7e848",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PipelineSettings.tsx": {
-    "mtime": 1793291008.5073414,
-    "seen": 1793295316.012497,
-    "ast_hash": "206bf5c5d0756657e4abdead015dd7c6",
+    "mtime": 1793311166.500838,
+    "seen": 1793311655.799802,
+    "ast_hash": "84487a73bd4a7c800e03269c8e2f8681",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/StepEditor.tsx": {
-    "mtime": 1792812724.5653527,
-    "seen": 1793295316.012498,
-    "ast_hash": "53ea8d91fb316b2afd07536783b96b91",
-    "semantic_hash": "53ea8d91fb316b2afd07536783b96b91"
+    "mtime": 1793311150.4410493,
+    "seen": 1793311655.7998028,
+    "ast_hash": "c58e607dde2db2d0379020cfceb12768",
+    "semantic_hash": ""
   },
   "frontend/src/components/terminal/LogViewer.test.tsx": {
     "mtime": 1793153652.9165351,
@@ -600,9 +600,9 @@
     "semantic_hash": "a63f87ebd5545bf1e5f15275f488e9ae"
   },
   "frontend/src/services/api.ts": {
-    "mtime": 1793295308.4349728,
-    "seen": 1793295316.0125482,
-    "ast_hash": "43ff247b0fe10a8d64bc8b18c6d98f1f",
+    "mtime": 1793311078.357822,
+    "seen": 1793311655.799863,
+    "ast_hash": "04ded920b9404382ea67c5c889a0cbec",
     "semantic_hash": ""
   },
   "frontend/src/styles/GlobalStyles.ts": {
@@ -636,15 +636,15 @@
     "semantic_hash": "b6047cb48430aab17d0c9a3cec1e4bb5"
   },
   "frontend/src/test/utils.tsx": {
-    "mtime": 1793296269.2845883,
-    "seen": 1793296395.043205,
-    "ast_hash": "16820cde40bdc40d31ed7450034f4b12",
+    "mtime": 1793311078.3581932,
+    "seen": 1793311655.799874,
+    "ast_hash": "aee20ad7001155ae443e42ffa923f135",
     "semantic_hash": ""
   },
   "frontend/src/types/api.ts": {
-    "mtime": 1793295308.4354472,
-    "seen": 1793295316.012568,
-    "ast_hash": "5465490c93a47332ba8a025b0132528c",
+    "mtime": 1793311078.357667,
+    "seen": 1793311655.799874,
+    "ast_hash": "d86950c57c9d0d6f218ed7e3c11c5f3f",
     "semantic_hash": ""
   },
   "frontend/src/vite-env.d.ts": {
@@ -852,9 +852,9 @@
     "semantic_hash": "dafcf4aa9720801a8621bf181dc1a4ce"
   },
   ".specify/memory/constitution.md": {
-    "mtime": 1793150636.6845896,
-    "seen": 1793295316.012618,
-    "ast_hash": "b9fa4ef9c6fd8f27e444e95b96fdd177",
+    "mtime": 1793298487.2606347,
+    "seen": 1793311655.799941,
+    "ast_hash": "293d20a2090e1e56e09b3fa7f45361ce",
     "semantic_hash": ""
   },
   ".specify/templates/checklist-template.md": {
@@ -1080,9 +1080,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/delivery/DeliveriesView.test.tsx": {
-    "mtime": 1793291008.4961963,
-    "seen": 1793295316.012449,
-    "ast_hash": "90ff85f383b390826567dbabe6c517ff",
+    "mtime": 1793311087.179481,
+    "seen": 1793311655.799746,
+    "ast_hash": "211e45cacbe064753b86a13eac0250a1",
     "semantic_hash": ""
   },
   "frontend/src/components/delivery/DeliveryActions.test.tsx": {
@@ -1374,9 +1374,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/PipelinesPage.tsx": {
-    "mtime": 1793291008.5120556,
-    "seen": 1793295316.0125382,
-    "ast_hash": "c6f8e08a78cb6a738f87a9c9930175c4",
+    "mtime": 1793311308.8288817,
+    "seen": 1793311655.799854,
+    "ast_hash": "a6d51ad667e16cadb1fa2abd3f94e2a9",
     "semantic_hash": ""
   },
   "frontend/src/pages/RunnerPage.tsx": {
@@ -1584,33 +1584,33 @@
     "semantic_hash": ""
   },
   "backend/app/models/delivery_phase.py": {
-    "mtime": 1792935248.994825,
-    "seen": 1793295316.012365,
-    "ast_hash": "900d9701ec28f3644df3d403567e301a",
+    "mtime": 1793298514.6807785,
+    "seen": 1793311655.799653,
+    "ast_hash": "0a51695ce0d33fab76966ca4b3fa407b",
     "semantic_hash": ""
   },
   "backend/app/schemas/phases.py": {
-    "mtime": 1792935248.996658,
-    "seen": 1793295316.012384,
-    "ast_hash": "c8d114784265e545dee6515e4085d236",
+    "mtime": 1793298529.4099264,
+    "seen": 1793311655.799673,
+    "ast_hash": "5ece9631e13b021d7de12b1c398f2a8d",
     "semantic_hash": ""
   },
   "backend/app/services/delivery_phases.py": {
-    "mtime": 1792935248.9991822,
-    "seen": 1793295316.012397,
-    "ast_hash": "9b8069de1c46e560cefd9bbd7810ebd4",
+    "mtime": 1793298533.244534,
+    "seen": 1793311655.799687,
+    "ast_hash": "63a2e81e251b229278b3820189b0a541",
     "semantic_hash": ""
   },
   "backend/tests/test_delivery_phases.py": {
-    "mtime": 1793150636.7074428,
-    "seen": 1793295316.012418,
-    "ast_hash": "6cc9be2f31f460b3b61790a9bb6d1812",
+    "mtime": 1793298568.5420372,
+    "seen": 1793311655.79971,
+    "ast_hash": "0e1c57aa7079bba7c082fcf4a5fa9671",
     "semantic_hash": ""
   },
   "backend/tests/test_migration_0004_data.py": {
-    "mtime": 1792935249.003617,
-    "seen": 1793295316.012424,
-    "ast_hash": "99c197206ff4320c7786e3d0b469ca9d",
+    "mtime": 1793298514.6812701,
+    "seen": 1793311655.7997172,
+    "ast_hash": "55ccfa99fe149004735d2e8de578c824",
     "semantic_hash": ""
   },
   "frontend/src/hooks/useProjectPhases.ts": {
@@ -1677,18 +1677,6 @@
     "mtime": 1792935249.026557,
     "seen": 1793295316.01267,
     "ast_hash": "e3c56b355bed57e5b40ad090190ac5ce",
-    "semantic_hash": ""
-  },
-  "frontend/src/components/settings/PhaseListEditor.test.tsx": {
-    "mtime": 1792935249.0124943,
-    "seen": 1793295316.012495,
-    "ast_hash": "a40eae3c32dcc9cd2ef7384e9b7885d8",
-    "semantic_hash": ""
-  },
-  "frontend/src/components/settings/PhaseListEditor.tsx": {
-    "mtime": 1792935249.0128098,
-    "seen": 1793295316.0124958,
-    "ast_hash": "4afcd6b794a3ffb307e28d706ce8d40d",
     "semantic_hash": ""
   },
   "frontend/src/components/layout/ProjectLayout.test.tsx": {
@@ -1962,9 +1950,9 @@
     "semantic_hash": ""
   },
   "mcp-server/agentic_mcp/tools/config.py": {
-    "mtime": 1792979514.009783,
-    "seen": 1793295316.012581,
-    "ast_hash": "f5b0a217621809dfee698fe9f1586dea",
+    "mtime": 1793298688.7250464,
+    "seen": 1793311655.799888,
+    "ast_hash": "6fc67bc5afb5e0a5931288924a11c6ae",
     "semantic_hash": ""
   },
   "mcp-server/agentic_mcp/tools/deliveries.py": {
@@ -2010,9 +1998,9 @@
     "semantic_hash": ""
   },
   "mcp-server/tests/contract/test_tools.py": {
-    "mtime": 1793291008.5408785,
-    "seen": 1793295316.012587,
-    "ast_hash": "11465c2aea89630765b9bf8756136331",
+    "mtime": 1793298688.725582,
+    "seen": 1793311655.799896,
+    "ast_hash": "8cf360e361e3259327d4861a5b9ed0f9",
     "semantic_hash": ""
   },
   "mcp-server/tests/integration/__init__.py": {
@@ -2028,9 +2016,9 @@
     "semantic_hash": ""
   },
   "mcp-server/tests/integration/test_flows.py": {
-    "mtime": 1793291008.541297,
-    "seen": 1793295316.0125902,
-    "ast_hash": "d263dc79502cccc48ce1ff0b083d47d9",
+    "mtime": 1793298688.7259912,
+    "seen": 1793311655.7998981,
+    "ast_hash": "eb099d94e17039817fda76926eb9d98c",
     "semantic_hash": ""
   },
   "mcp-server/tests/unit/__init__.py": {
@@ -3705,6 +3693,138 @@
     "mtime": 1793296366.432305,
     "seen": 1793296395.043434,
     "ast_hash": "ac9295f787b754dae9a687e4beda7f22",
+    "semantic_hash": ""
+  },
+  "backend/alembic/versions/0012_phase_description.py": {
+    "mtime": 1793298514.691405,
+    "seen": 1793311655.799624,
+    "ast_hash": "77b157a6c24d62ffd7b3549a380885fb",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_migration_0012_data.py": {
+    "mtime": 1793298541.5109987,
+    "seen": 1793311655.79972,
+    "ast_hash": "eaa89a2365b0bfe4def10257b2dfb626",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/settings/DeliveryPhasesTab.test.tsx": {
+    "mtime": 1793311585.3742948,
+    "seen": 1793311655.7997959,
+    "ast_hash": "68782222c51c8a4ca0234147a921954e",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/settings/DeliveryPhasesTab.tsx": {
+    "mtime": 1793311308.8235366,
+    "seen": 1793311655.7997959,
+    "ast_hash": "203cd94739342ca2f725614dcb85d637",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/settings/PhaseCardRow.tsx": {
+    "mtime": 1793311278.7131462,
+    "seen": 1793311655.799799,
+    "ast_hash": "a2f232ce58b6400c350761312d0a04f9",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/settings/PhaseFormModal.test.tsx": {
+    "mtime": 1793311398.17704,
+    "seen": 1793311655.799799,
+    "ast_hash": "6824d6c955623b3ed75d1604816b17f7",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/settings/PhaseFormModal.tsx": {
+    "mtime": 1793311240.6703534,
+    "seen": 1793311655.7998002,
+    "ast_hash": "c0f5fc6a33fd785d48ecd4ab75041cdf",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/settings/PipelineBox.tsx": {
+    "mtime": 1793311144.837937,
+    "seen": 1793311655.799801,
+    "ast_hash": "85e4de23af3582e3ff4dc554416ad68b",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/settings/phaseRules.ts": {
+    "mtime": 1793311093.5243886,
+    "seen": 1793311655.799804,
+    "ast_hash": "d7782b14e65882ac325677ca3fb3dfe0",
+    "semantic_hash": ""
+  },
+  "frontend/src/hooks/usePhaseAutosave.test.ts": {
+    "mtime": 1793311382.3448782,
+    "seen": 1793311655.79983,
+    "ast_hash": "52d7afdab552a27ad41380e0584acb4f",
+    "semantic_hash": ""
+  },
+  "frontend/src/hooks/usePhaseAutosave.ts": {
+    "mtime": 1793311382.3446686,
+    "seen": 1793311655.7998312,
+    "ast_hash": "60b8f67ba7f338e243d41296588284c0",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/adr-0014-phase-cards-autosave.md": {
+    "mtime": 1793298487.2610056,
+    "seen": 1793311655.800131,
+    "ast_hash": "50743260a9213f9f3a1a5d2f4800061a",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/checklists/requirements.md": {
+    "mtime": 1793297944.6324728,
+    "seen": 1793311655.800132,
+    "ast_hash": "66b85de63c9339197ab66fa6e724b2d7",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/contracts/mcp-tools.md": {
+    "mtime": 1793298189.512961,
+    "seen": 1793311655.800132,
+    "ast_hash": "bbc111aa578b5345f66785b8d0e8b43d",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/contracts/rest-api.md": {
+    "mtime": 1793298182.2723284,
+    "seen": 1793311655.8001332,
+    "ast_hash": "e98b0970b422db37f0b4c74d6ab07d84",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/contracts/ui-phases-tab.md": {
+    "mtime": 1793298207.1536162,
+    "seen": 1793311655.800134,
+    "ast_hash": "7da46e6810adf1238b53f6880529567c",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/data-model.md": {
+    "mtime": 1793298165.2892928,
+    "seen": 1793311655.800134,
+    "ast_hash": "b127e05e3210b47785ded3231f3fa264",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/plan.md": {
+    "mtime": 1793298273.8093522,
+    "seen": 1793311655.800135,
+    "ast_hash": "a4d559c897cdfd38f23ce7ce02434ca6",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/quickstart.md": {
+    "mtime": 1793298226.5477934,
+    "seen": 1793311655.8001359,
+    "ast_hash": "07a0190ea1afd68abfe947a2ba241014",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/research.md": {
+    "mtime": 1793298147.0811963,
+    "seen": 1793311655.800137,
+    "ast_hash": "e3dcecdb45795ed6ea89d8d9fcd28b0f",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/spec.md": {
+    "mtime": 1793297937.8781629,
+    "seen": 1793311655.800137,
+    "ast_hash": "65c050e753679939d5b28487821780c6",
+    "semantic_hash": ""
+  },
+  "specs/023-phase-cards-autosave/tasks.md": {
+    "mtime": 1793311627.0728974,
+    "seen": 1793311655.800138,
+    "ast_hash": "6ec211b2c4eec95e771d3a4e879e0597",
     "semantic_hash": ""
   }
 }
