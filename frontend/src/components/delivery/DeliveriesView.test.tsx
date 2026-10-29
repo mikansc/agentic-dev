@@ -116,4 +116,22 @@ describe('DeliveriesView', () => {
     expect(await screen.findByRole('list', { name: 'Entregas ativas' })).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/projects\/p1\/deliveries$/);
   });
+
+  it('opens the delivery named in ?delivery= and links back to its Discover conversation', async () => {
+    const other = makeDelivery({ id: 'a2', title: 'Da ideia' });
+    vi.spyOn(api, 'listDeliveries').mockResolvedValue([active, other]);
+    vi.spyOn(api, 'listArchivedDeliveries').mockResolvedValue([]);
+    const get = vi
+      .spyOn(api, 'getDelivery')
+      .mockImplementation(async (_p, id) =>
+        ({ ...(id === 'a2' ? other : active), stages: [], cards: [], source_idea_id: id === 'a2' ? 'i5' : null }) as Delivery,
+      );
+
+    renderPage('/projects/p1/deliveries?delivery=a2');
+
+    const link = await screen.findByRole('link', { name: /ver conversa de origem/i });
+    expect(link).toHaveAttribute('href', '/projects/p1/discover/i5');
+    expect(get).toHaveBeenCalledWith('p1', 'a2');
+  });
 });
+

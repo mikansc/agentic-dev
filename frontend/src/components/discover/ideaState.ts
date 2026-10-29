@@ -1,0 +1,87 @@
+import type {
+  AnswersPayload,
+  Idea,
+  IdeaMessage,
+  IdeaStatus,
+  PrdStatus,
+  PrdStatusPayload,
+  QuestionsPayload,
+} from '../../types/api';
+
+export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
+  refining: 'Em refinamento',
+  closed: 'Fechada',
+  discarded: 'Descartada',
+};
+
+export const BLOCK_TURN = 'Aguardando o agente…';
+export const BLOCK_QUESTIONS = 'Responda às perguntas acima';
+export const BLOCK_RUNNER = 'Runner offline: conecte um runner ao projeto para conversar com o agente.';
+export const AGENT_MISSING = 'Nenhum agente de Discover configurado';
+
+export const questionsOf = (m: IdeaMessage): QuestionsPayload | null =>
+  m.kind === 'questions' && m.payload && 'questions' in m.payload ? m.payload : null;
+
+export const answersOf = (m: IdeaMessage): AnswersPayload | null =>
+  m.kind === 'answers' && m.payload && 'answers' in m.payload ? m.payload : null;
+
+export const prdStatusOf = (m: IdeaMessage): PrdStatus | null =>
+  m.kind === 'prd_status' && m.payload && 'status' in m.payload ? (m.payload as PrdStatusPayload).status : null;
+
+/** The questions card still waiting for answers (the most recent one), if any. */
+export function pendingQuestions(idea: Idea): IdeaMessage | null {
+  for (let i = idea.messages.length - 1; i >= 0; i -= 1) {
+    const m = idea.messages[i]!;
+    const q = questionsOf(m);
+    if (q && !q.answered) return m;
+  }
+  return null;
+}
+
+/** The user's latest message, when it failed: the only one that can be resent. */
+export function retryableMessage(idea: Idea): IdeaMessage | null {
+  for (let i = idea.messages.length - 1; i >= 0; i -= 1) {
+    const m = idea.messages[i]!;
+    if (m.author === 'user') return m.state === 'failed' ? m : null;
+  }
+  return null;
+}
+
+/** Status of the latest PRD generation, if the idea was ever closed. */
+export function latestPrdStatus(idea: Idea): PrdStatus | null {
+  for (let i = idea.messages.length - 1; i >= 0; i -= 1) {
+    const status = prdStatusOf(idea.messages[i]!);
+    if (status) return status;
+  }
+  return null;
+}
+
+/** Answers sent for each questions card, by the card's message id. */
+export function answersByQuestion(idea: Idea): Map<string, AnswersPayload> {
+  const map = new Map<string, AnswersPayload>();
+  for (const m of idea.messages) {
+    const a = answersOf(m);
+    if (a) map.set(a.question_message_id, a);
+  }
+  return map;
+}
+
+/** Why the free-text input is blocked, or null when the user can write. Closed ideas show a banner instead. */
+export function chatBlockReason(idea: Idea, runnerOnline: boolean): string | null {
+  if (idea.active_turn) return BLOCK_TURN;
+  if (pendingQuestions(idea)) return BLOCK_QUESTIONS;
+  if (!runnerOnline) return BLOCK_RUNNER;
+  return null;
+}
+
+/** "há 5 minutos", "ontem"… relative to `now`. */
+export function relativeTime(iso: string, now: number = Date.now()): string {
+  const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
+  const rtf = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto' });
+  const abs = Math.abs(seconds);
+  if (abs < 45) return 'agora';
+  if (abs < 3600) return rtf.format(Math.round(seconds / 60), 'minute');
+  if (abs < 86400) return rtf.format(Math.round(seconds / 3600), 'hour');
+  if (abs < 86400 * 30) return rtf.format(Math.round(seconds / 86400), 'day');
+  return new Date(iso).toLocaleDateString('pt-BR');
+}

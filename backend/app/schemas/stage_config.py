@@ -37,6 +37,8 @@ class PhasePipelineRead(BaseModel):
 class PipelineRead(BaseModel):
     phases: list[PhasePipelineRead]
     columns: dict[KanbanColumn, ColumnPipelineRead]
+    # The discover agent (feature 019): at most one step, empty when none is linked.
+    discover: list[StepRead] = []
 
 
 class PipelineUpdate(BaseModel):
@@ -47,6 +49,8 @@ class PipelineUpdate(BaseModel):
     # Keyed by phase key; keys are checked against the project's phases by the service.
     phases: dict[str, list[StepWrite]] = {}
     columns: dict[KanbanColumn, ColumnPipelineWrite] = {}
+    # Omitted: unchanged; []: unlinks the discover agent. At most one step (checked by the service).
+    discover: list[StepWrite] | None = None
 
     @field_validator("phases")
     @classmethod

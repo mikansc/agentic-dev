@@ -4,15 +4,23 @@ from app.models.agent import Agent, AgentRun, PipelineStep
 from app.models.delivery import Delivery, DeliveryStageData
 from app.models.delivery_archive import DeliveryArchiveEvent, DeliveryDeletion
 from app.models.delivery_phase import DeliveryPhaseConfig
+from app.models.discover import DiscoverIdea, DiscoverMessage, DiscoverTurn
 from app.models.enums import (
     AgentRunStatus,
     AuditEventType,
     CardStatus,
     DEFAULT_PHASES,
+    DISCOVER_TARGET,
     EXECUTION,
     FIXED_PHASES,
     TASK_BREAKDOWN,
     DeliveryArchiveAction,
+    DiscoverAuthor,
+    DiscoverMessageKind,
+    DiscoverMessageState,
+    DiscoverTurnKind,
+    DiscoverTurnStatus,
+    IdeaStatus,
     KanbanColumn,
     LogStream,
     PipelineScope,
@@ -32,6 +40,7 @@ from app.models.user import User
 
 __all__ = [
     "DEFAULT_PHASES",
+    "DISCOVER_TARGET",
     "EXECUTION",
     "FIXED_PHASES",
     "TASK_BREAKDOWN",
@@ -50,7 +59,16 @@ __all__ = [
     "DeliveryDeletion",
     "DeliveryPhaseConfig",
     "DeliveryStageData",
+    "DiscoverAuthor",
+    "DiscoverIdea",
+    "DiscoverMessage",
+    "DiscoverMessageKind",
+    "DiscoverMessageState",
+    "DiscoverTurn",
+    "DiscoverTurnKind",
+    "DiscoverTurnStatus",
     "GitHubAuthorization",
+    "IdeaStatus",
     "KanbanColumn",
     "LogStream",
     "PersonalAccessToken",

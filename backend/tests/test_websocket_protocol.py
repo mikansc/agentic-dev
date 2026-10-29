@@ -14,7 +14,14 @@ from app.services.sessions import SESSION_COOKIE
 from app.main import create_app
 from app.models import TaskCard
 from app.schemas.agents import StepSpec
-from app.schemas.ws_messages import JobDispatch
+from app.schemas.ws_messages import (
+    RUNNER_PROTOCOL_VERSION,
+    DiscoverFinished,
+    JobCancel,
+    JobDispatch,
+    LogStreamMsg,
+    runner_message_adapter,
+)
 from app.services.connection_manager import manager
 from tests.conftest import AGENT, make_project, put_inline_pipeline, run_db, sign_in
 
@@ -26,7 +33,7 @@ def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> 
             "token": token,
             "runner_name": name,
             "system_info": {"os": "darwin"},
-            "protocol_version": 3,
+            "protocol_version": 4,
         }
     )
     reply = ws.receive_json()
@@ -74,7 +81,7 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 3})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 4})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
@@ -87,7 +94,7 @@ def test_outdated_runner_protocol_is_refused(client: TestClient) -> None:
         ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old"})
         assert ws.receive_json() == {
             "type": "ERROR",
-            "detail": "Runner outdated: upgrade agentic-runner (protocol 3 required)",
+            "detail": "Runner outdated: upgrade agentic-runner (protocol 4 required)",
         }
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
@@ -102,10 +109,66 @@ def test_protocol_2_runner_is_refused(client: TestClient) -> None:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 2}
         )
-        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 3 required)"
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 4 required)"
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
+
+
+def test_protocol_3_runner_is_refused(client: TestClient) -> None:
+    """v3 runners would take a DISCOVER_DISPATCH for a stage job (feature 019, R2)."""
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as ws:
+        ws.send_json(
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 3}
+        )
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 4 required)"
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == 4426
+
+
+def test_protocol_4_runner_is_accepted(client: TestClient) -> None:
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as ws:
+        assert register(ws, project["runner_token"])["project_id"] == project["id"]
+    assert RUNNER_PROTOCOL_VERSION == 4
+
+
+def test_discover_finished_is_parsed_by_the_runner_union() -> None:
+    job, idea, turn = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    msg = runner_message_adapter.validate_python(
+        {
+            "type": "DISCOVER_FINISHED",
+            "job_id": str(job),
+            "idea_id": str(idea),
+            "turn_id": str(turn),
+            "status": "success",
+            "output": '{"type":"text","text":"Oi"}',
+            "session_id": "abc",
+        }
+    )
+    assert isinstance(msg, DiscoverFinished)
+    assert (msg.job_id, msg.idea_id, msg.turn_id, msg.session_id) == (job, idea, turn, "abc")
+    assert (msg.error, msg.session_reset) == (None, False)
+
+
+def test_job_cancel_without_task_id() -> None:
+    job = uuid.uuid4()
+    assert JobCancel(task_id=None, job_id=job).model_dump(mode="json") == {
+        "type": "JOB_CANCEL",
+        "task_id": None,
+        "job_id": str(job),
+    }
+
+
+def test_log_stream_accepts_idea_id() -> None:
+    idea, job = uuid.uuid4(), uuid.uuid4()
+    msg = runner_message_adapter.validate_python(
+        {"type": "LOG_STREAM", "job_id": str(job), "idea_id": str(idea), "stream": "system", "chunk": "fetch failed"}
+    )
+    assert isinstance(msg, LogStreamMsg)
+    assert (msg.idea_id, msg.job_id, msg.task_id, msg.delivery_id) == (idea, job, None, None)
 
 
 def test_job_dispatch_carries_previous_output_and_partial_steps() -> None:
@@ -137,7 +200,7 @@ def test_revoked_token_is_rejected(client: TestClient) -> None:
     client.post(f"/api/v1/projects/{project['id']}/runner-token")
     with client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 3}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 4}
         )
         assert ws.receive_json()["detail"] == "Invalid runner token"
 

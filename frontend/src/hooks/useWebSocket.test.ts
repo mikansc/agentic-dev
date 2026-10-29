@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { makeCard, makeRun } from '../test/utils';
 import type { Delivery, Project, ServerEvent, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
+import { discoverLogStore, MAX_DISCOVER_LOG_LINES } from './useDiscoverLog';
 import { applyServerEvent, queryKeys } from './useWebSocket';
 
 describe('applyServerEvent', () => {
@@ -127,5 +128,26 @@ describe('applyServerEvent', () => {
       applyServerEvent(client, 'p1', { type, delivery_id: 'd1' } as ServerEvent);
       expect(client.getQueryState(queryKeys.phases('p1'))?.isInvalidated).toBe(true);
     }
+  });
+
+  it('refreshes the idea list and the idea on DISCOVER_UPDATED', () => {
+    const client = new QueryClient();
+    for (const key of [queryKeys.ideas('p1'), queryKeys.idea('i1'), queryKeys.idea('i2')]) client.setQueryData(key, {});
+    applyServerEvent(client, 'p1', { type: 'DISCOVER_UPDATED', idea_id: 'i1' });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+    expect([stale(queryKeys.ideas('p1')), stale(queryKeys.idea('i1')), stale(queryKeys.idea('i2'))]).toEqual([true, true, false]);
+  });
+
+  it('publishes DISCOVER_LOG lines per idea, keeping the last ones', () => {
+    const client = new QueryClient();
+    applyServerEvent(client, 'p1', { type: 'DISCOVER_LOG', idea_id: 'log-idea', turn_id: 't1', chunk: 'lendo README\n' });
+    expect(discoverLogStore.get('log-idea')).toEqual([{ turn_id: 't1', chunk: 'lendo README\n' }]);
+    for (let i = 0; i < MAX_DISCOVER_LOG_LINES + 5; i += 1) {
+      applyServerEvent(client, 'p1', { type: 'DISCOVER_LOG', idea_id: 'log-idea', turn_id: 't1', chunk: `${i}` });
+    }
+    const lines = discoverLogStore.get('log-idea');
+    expect(lines).toHaveLength(MAX_DISCOVER_LOG_LINES);
+    expect(lines.at(-1)?.chunk).toBe(`${MAX_DISCOVER_LOG_LINES + 4}`);
+    expect(discoverLogStore.get('other-idea')).toEqual([]);
   });
 });

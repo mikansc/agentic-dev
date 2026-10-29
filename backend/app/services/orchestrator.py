@@ -22,6 +22,10 @@ from app.models import (
     TASK_BREAKDOWN,
     Delivery,
     DeliveryStageData,
+    DiscoverIdea,
+    DiscoverMessage,
+    DiscoverTurn,
+    DiscoverTurnStatus,
     KanbanColumn,
     PipelineScope,
     PipelineStep,
@@ -39,6 +43,10 @@ from app.schemas.ws_messages import (
     CardEvent,
     CardLogEvent,
     DeliveryEvent,
+    DiscoverDispatch,
+    DiscoverFinished,
+    DiscoverLogEvent,
+    DiscoverUpdatedEvent,
     JobCancel,
     JobDispatch,
     JobFinished,
@@ -50,8 +58,10 @@ from app.schemas.ws_messages import (
 )
 from app.services import projects as project_service
 from app.services import card_chain
+from app.services import discover as discover_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
 from app.services.delivery_phases import ordered_phases
+from app.services.discover_envelope import render_transcript
 from app.services.errors import CardBusyError, ConflictError, JobRunningError, NoRunnerError, NotFoundError
 from app.services.task_parser import parse_tasks
 
@@ -339,6 +349,15 @@ class Orchestrator:
             await session.execute(
                 update(AgentRun).where(AgentRun.status == AgentRunStatus.PENDING).values(status=AgentRunStatus.SKIPPED)
             )
+            running_turns = await session.scalars(
+                select(DiscoverTurn).where(DiscoverTurn.status == DiscoverTurnStatus.RUNNING)
+            )
+            for turn in running_turns.all():
+                idea = await session.get(DiscoverIdea, turn.idea_id)
+                if idea is not None:
+                    await discover_service.finish_turn(
+                        session, idea, turn, DiscoverTurnStatus.FAILED, error="Servidor reiniciado durante o turno"
+                    )
             await session.commit()
 
     async def on_runner_online(self, project_id: uuid.UUID) -> None:
@@ -381,6 +400,8 @@ class Orchestrator:
                     )
                     if stage is not None and stage.status == StageStatus.RUNNING:
                         await self._finish_stage(session, stage, StageStatus.FAILED, None, "Runner disconnected")
+                    elif stage is None:
+                        await self._fail_discover_job(session, job_id, discover_service.RUNNER_LOST)
             conn.active_jobs.clear()
         await self.broadcast_runner_status(conn.project_id)
 
@@ -523,6 +544,8 @@ class Orchestrator:
                 conn.project_id,
                 StageLogEvent(delivery_id=msg.delivery_id, phase=msg.phase, stream=msg.stream, chunk=msg.chunk),
             )
+        elif msg.idea_id is not None:
+            await self._relay_discover_log(conn, msg)
 
     async def handle_job_finished(self, conn: RunnerConnection, msg: JobFinished) -> None:
         if msg.job_id is not None:
@@ -661,6 +684,128 @@ class Orchestrator:
                 await self._finish_stage(session, stage, StageStatus.DRAFT, msg.output, None)
             else:
                 await self._finish_stage(session, stage, StageStatus.FAILED, None, msg.error or msg.status)
+
+
+    # ---------- discover turns (feature 019) ----------
+
+    async def broadcast_idea(self, project_id: uuid.UUID, idea_id: uuid.UUID) -> None:
+        await self.connections.broadcast(project_id, DiscoverUpdatedEvent(idea_id=idea_id))
+
+    async def dispatch_discover_turn(self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn) -> bool:
+        """Sends a committed running turn to the project's runner and broadcasts DISCOVER_UPDATED.
+
+        Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
+        False is returned; the outcome is committed either way.
+        """
+        runner = self.connections.pick_runner(idea.project_id)
+        project = await session.get(Project, idea.project_id)
+        assert project is not None
+        trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
+        earlier = [
+            m
+            for m in await discover_service.list_messages(session, idea.id)
+            if trigger is None or m.seq < trigger.seq
+        ]
+        message = DiscoverDispatch(
+            job_id=turn.job_id,
+            idea_id=idea.id,
+            turn_id=turn.id,
+            kind=turn.kind.value,
+            project_name=project.name,
+            base_branch=project.default_branch,
+            session_id=turn.resumed_session_id,
+            message=discover_service.turn_content(turn, trigger),
+            transcript=render_transcript(earlier),
+            step=StepSpec(
+                step_index=0,
+                agent_id=turn.agent_id or uuid.UUID(int=0),
+                chain_previous=False,
+                **{k: v for k, v in turn.agent_snapshot.items() if k in StepSpec.model_fields},
+            ),
+        )
+        sent = False
+        if runner is not None:
+            runner.active_jobs[turn.job_id] = None
+            sent = await self.connections.send_to_runner(runner, message)
+            if not sent:
+                runner.active_jobs.pop(turn.job_id, None)
+        if not sent:
+            error = "Falha ao contatar o Local Runner" if runner is not None else discover_service.NO_RUNNER
+            await self._fail_discover_job(session, turn.job_id, error, broadcast=False)
+        await self.broadcast_idea(idea.project_id, idea.id)
+        return sent
+
+    async def cancel_discover_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> None:
+        """Asks the runner running `job_id` to stop it (JOB_CANCEL without a card). The turn itself is
+        finished by the caller: a late DISCOVER_FINISHED is then ignored as stale (R14)."""
+        runner = self.connections.find_job(project_id, job_id)
+        if runner is not None:
+            runner.active_jobs.pop(job_id, None)
+            await self.connections.send_to_runner(runner, JobCancel(task_id=None, job_id=job_id))
+
+    async def _fail_discover_job(
+        self, session: AsyncSession, job_id: uuid.UUID, error: str, *, broadcast: bool = True
+    ) -> None:
+        """Fails the running turn of `job_id`, if any, and commits."""
+        turn = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.job_id == job_id))
+        if turn is None:
+            return
+        idea = await discover_service.lock_idea(session, turn.idea_id)
+        await session.refresh(turn)
+        if turn.status != DiscoverTurnStatus.RUNNING:
+            return
+        await discover_service.finish_turn(session, idea, turn, DiscoverTurnStatus.FAILED, error=error)
+        await session.commit()
+        if broadcast:
+            await self.broadcast_idea(idea.project_id, idea.id)
+
+    async def handle_discover_finished(self, conn: RunnerConnection, msg: DiscoverFinished) -> None:
+        conn.active_jobs.pop(msg.job_id, None)
+        async with db.session() as session:
+            turn = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.job_id == msg.job_id))
+            if turn is None or turn.id != msg.turn_id or turn.idea_id != msg.idea_id:
+                logger.info("Ignoring DISCOVER_FINISHED of unknown job %s", msg.job_id)
+                return
+            idea = await discover_service.lock_idea(session, turn.idea_id)
+            if idea.project_id != conn.project_id:
+                return
+            await session.refresh(turn)
+            if turn.status != DiscoverTurnStatus.RUNNING:
+                logger.info("Ignoring stale DISCOVER_FINISHED for idea %s", idea.id)
+                return
+            status = {
+                "success": DiscoverTurnStatus.SUCCEEDED,
+                "failed": DiscoverTurnStatus.FAILED,
+                "cancelled": DiscoverTurnStatus.CANCELLED,
+            }[msg.status]
+            await discover_service.finish_turn(
+                session,
+                idea,
+                turn,
+                status,
+                output=msg.output,
+                error=msg.error,
+                session_id=msg.session_id,
+                session_reset=msg.session_reset,
+            )
+            await session.commit()
+        await self.broadcast_idea(idea.project_id, idea.id)
+
+    async def _relay_discover_log(self, conn: RunnerConnection, msg: LogStreamMsg) -> None:
+        """Turn activity goes to browsers only (DISCOVER_LOG); it is not stored."""
+        assert msg.idea_id is not None
+        async with db.session() as session:
+            idea = await session.get(DiscoverIdea, msg.idea_id)
+            if idea is None or idea.project_id != conn.project_id:
+                return
+            turn_id = idea.active_turn_id
+            if msg.job_id is not None:
+                turn_id = await session.scalar(
+                    select(DiscoverTurn.id).where(DiscoverTurn.job_id == msg.job_id, DiscoverTurn.idea_id == idea.id)
+                )
+        await self.connections.broadcast(
+            conn.project_id, DiscoverLogEvent(idea_id=msg.idea_id, turn_id=turn_id, chunk=msg.chunk)
+        )
 
 
 async def get_card(session: AsyncSession, card_id: uuid.UUID) -> TaskCard:

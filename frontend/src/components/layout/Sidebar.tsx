@@ -4,6 +4,7 @@ import {
   KanbanSquare,
   KeyRound,
   Layers,
+  Lightbulb,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -30,6 +31,7 @@ import {
 
 const PROJECT_ITEMS: { section: Section; icon: LucideIcon }[] = [
   { section: 'board', icon: KanbanSquare },
+  { section: 'discover', icon: Lightbulb },
   { section: 'deliveries', icon: Layers },
   { section: 'pipelines', icon: Settings2 },
   { section: 'agents', icon: BrainCircuit },

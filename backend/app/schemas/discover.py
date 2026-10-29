@@ -1,0 +1,156 @@
+"""Discover REST API (contracts/discover-api.md)."""
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Any
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from app.models.discover import IDEA_TEXT_MAX
+from app.models.enums import (
+    DiscoverAuthor,
+    DiscoverMessageKind,
+    DiscoverMessageState,
+    DiscoverTurnKind,
+    DiscoverTurnStatus,
+    IdeaStatus,
+)
+
+
+def _stripped(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
+
+
+def _within_text_limit(value: str) -> str:
+    if len(value) > IDEA_TEXT_MAX:
+        raise ValueError(f"must have at most {IDEA_TEXT_MAX} characters")
+    return value
+
+
+# 1 to 20,000 characters after strip.
+IdeaText = Annotated[str, AfterValidator(_stripped), AfterValidator(_within_text_limit)]
+NonBlank = Annotated[str, AfterValidator(_stripped)]
+
+
+# ---------- questions and answers ----------
+
+
+class DiscoverOption(BaseModel):
+    label: str
+    description: str = ""
+    recommended: bool = False
+
+
+class DiscoverQuestion(BaseModel):
+    question: str
+    header: str
+    options: list[DiscoverOption]
+    multiSelect: bool = False  # noqa: N815 - the AskUserQuestion field name, kept for the agent and the UI
+
+
+class DiscoverAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(ge=0)
+    selected: list[str] = Field(default_factory=list)
+    other: str | None = None
+
+
+# ---------- reads ----------
+
+
+class IdeaMessageRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    seq: int
+    author: DiscoverAuthor
+    kind: DiscoverMessageKind
+    body: str | None
+    payload: dict[str, Any] | None
+    state: DiscoverMessageState
+    turn_id: uuid.UUID | None
+    created_at: datetime
+
+
+class IdeaTurnRead(BaseModel):
+    id: uuid.UUID
+    kind: DiscoverTurnKind
+    status: DiscoverTurnStatus
+    agent_name: str | None
+    started_at: datetime
+    finished_at: datetime | None
+
+
+class IdeaDraft(BaseModel):
+    title: str
+    objective: str
+    prd: str
+    drafted_at: datetime
+
+
+class IdeaSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    title: str
+    status: IdeaStatus
+    created_at: datetime
+    updated_at: datetime  # last activity
+    delivery_id: uuid.UUID | None
+    has_active_turn: bool
+
+
+class IdeaRead(IdeaSummary):
+    initial_text: str
+    messages: list[IdeaMessageRead]  # ordered by seq
+    active_turn: IdeaTurnRead | None
+    draft: IdeaDraft | None
+    closed_at: datetime | None
+    discarded_at: datetime | None
+
+
+class IdeaPage(BaseModel):
+    items: list[IdeaSummary]
+    next_offset: int | None
+
+
+# ---------- requests ----------
+
+
+class IdeaCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: IdeaText
+
+
+class IdeaMessageCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: IdeaText
+
+
+class IdeaAnswersCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_message_id: uuid.UUID
+    answers: list[DiscoverAnswer]
+
+
+class IdeaConfirm(BaseModel):
+    """The values edited on the review screen, not the stored draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[NonBlank, Field(max_length=300)]
+    objective: str = ""
+    prd: NonBlank
+
+
+class IdeaConfirmed(BaseModel):
+    idea: IdeaRead
+    delivery_id: uuid.UUID

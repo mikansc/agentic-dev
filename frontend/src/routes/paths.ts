@@ -1,11 +1,12 @@
-export type Section = 'board' | 'deliveries' | 'pipelines' | 'agents' | 'runner' | 'settings';
+export type Section = 'board' | 'discover' | 'deliveries' | 'pipelines' | 'agents' | 'runner' | 'settings';
 export type DeliveriesTab = 'active' | 'archive';
-export type PipelinesTab = 'phases' | 'columns';
+export type PipelinesTab = 'phases' | 'columns' | 'discover';
 
 export const DEFAULT_SECTION: Section = 'board';
 
 export const SECTION_LABELS: Record<Section, string> = {
   board: 'Kanban',
+  discover: 'Discover',
   deliveries: 'Entregas',
   pipelines: 'Pipelines',
   agents: 'Agentes',
@@ -57,10 +58,26 @@ export function parseProjectPath(pathname: string): { projectId: string; section
   };
 }
 
-/** Same section and tab, other project. */
+/** Same section and tab, other project. An idea belongs to its project, so Discover goes back to the idea list. */
 export function switchProjectPath(pathname: string, projectId: string): string {
   const current = parseProjectPath(pathname);
-  return current ? projectPath(projectId, current.section, current.tab) : projectPath(projectId);
+  if (!current) return projectPath(projectId);
+  return projectPath(projectId, current.section, current.section === 'discover' ? null : current.tab);
+}
+
+/** Chat of one Discover idea. */
+export function ideaPath(projectId: string, ideaId: string): string {
+  return `${projectPath(projectId, 'discover')}/${ideaId}`;
+}
+
+/** PRD review of an idea, before it becomes a delivery. */
+export function ideaReviewPath(projectId: string, ideaId: string): string {
+  return `${ideaPath(projectId, ideaId)}/review`;
+}
+
+/** The active deliveries list with one delivery selected. */
+export function deliveryPath(projectId: string, deliveryId: string): string {
+  return `${projectPath(projectId, 'deliveries')}?delivery=${encodeURIComponent(deliveryId)}`;
 }
 
 export function parseDeliveriesTab(raw: string | undefined): DeliveriesTab {
@@ -68,5 +85,5 @@ export function parseDeliveriesTab(raw: string | undefined): DeliveriesTab {
 }
 
 export function parsePipelinesTab(raw: string | undefined): PipelinesTab {
-  return raw === 'columns' ? 'columns' : 'phases';
+  return raw === 'columns' || raw === 'discover' ? raw : 'phases';
 }

@@ -66,13 +66,23 @@ CONFIG_TOOLS = {
     "set_column_auto_advance",
     "update_phases",
 }
-DESTRUCTIVE_TOOLS = {"archive_delivery", "delete_agent", "delete_card"}
+DISCOVER_READ_TOOLS = {"list_ideas", "get_idea"}
+DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
+    "create_idea",
+    "send_idea_message",
+    "answer_idea_questions",
+    "cancel_idea_turn",
+    "close_idea",
+    "confirm_idea",
+    "discard_idea",
+}
+DESTRUCTIVE_TOOLS = {"archive_delivery", "delete_agent", "delete_card", "discard_idea"}
 OUT_OF_SCOPE = {"delete_delivery", "unarchive_delivery", "rotate_runner_token", "delete_project"}
 
 # Rough check that a text is Portuguese: accents or frequent short words.
 PORTUGUESE = re.compile(r"[ãõçáéíóúâêô]|\b(de|do|da|dos|das|para|com|uma?|não|que)\b", re.IGNORECASE)
 
-P, D, C, A = "p1", "d1", "c1", "a1"
+P, D, C, A, I = "p1", "d1", "c1", "a1", "i1"
 
 
 @dataclass
@@ -291,7 +301,46 @@ CONFIG_CALLS = [
         body={"version": 3, "phases": [{"key": "discovery", "name": "Descoberta"}, {"name": "Nova"}]},
     ),
 ]
-CALLS = READ_CALLS + DELIVERY_CALLS + KANBAN_CALLS + CONFIG_CALLS
+DISCOVER_CALLS = [
+    Call("list_ideas", {"project_id": P}, "GET", f"/projects/{P}/ideas", response={"items": [], "next_offset": None}),
+    Call(
+        "list_ideas",
+        {"project_id": P, "status": "refining", "limit": 10, "offset": 20},
+        "GET",
+        f"/projects/{P}/ideas",
+        params={"status": "refining", "limit": "10", "offset": "20"},
+        response={"items": [], "next_offset": None},
+    ),
+    Call("get_idea", {"idea_id": I}, "GET", f"/ideas/{I}"),
+    Call("create_idea", {"project_id": P, "text": "Login com GitHub"}, "POST", f"/projects/{P}/ideas", body={"text": "Login com GitHub"}),
+    Call("send_idea_message", {"idea_id": I, "text": "Só web"}, "POST", f"/ideas/{I}/messages", body={"text": "Só web"}),
+    Call(
+        "answer_idea_questions",
+        {
+            "idea_id": I,
+            "question_message_id": "m1",
+            "answers": [{"index": 0, "selected": ["Web"]}, {"index": 1, "selected": [], "other": "Ambos"}],
+        },
+        "POST",
+        f"/ideas/{I}/answers",
+        body={
+            "question_message_id": "m1",
+            "answers": [{"index": 0, "selected": ["Web"]}, {"index": 1, "selected": [], "other": "Ambos"}],
+        },
+    ),
+    Call("cancel_idea_turn", {"idea_id": I, "turn_id": "t1"}, "POST", f"/ideas/{I}/turns/t1/cancel"),
+    Call("close_idea", {"idea_id": I}, "POST", f"/ideas/{I}/close"),
+    Call(
+        "confirm_idea",
+        {"idea_id": I, "title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login"},
+        "POST",
+        f"/ideas/{I}/confirm",
+        body={"title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login"},
+        response={"idea": {}, "delivery_id": D},
+    ),
+    Call("discard_idea", {"idea_id": I, "confirm": True}, "POST", f"/ideas/{I}/discard"),
+]
+CALLS = READ_CALLS + DELIVERY_CALLS + KANBAN_CALLS + CONFIG_CALLS + DISCOVER_CALLS
 
 
 @pytest.fixture
@@ -311,7 +360,7 @@ async def call(mcp: Client, name: str, arguments: dict[str, Any]) -> tuple[bool,
 
 async def test_catalog_has_exactly_the_contracted_operations(mcp: Client) -> None:
     names = set(await tools(mcp))
-    assert names == READ_TOOLS | DELIVERY_TOOLS | KANBAN_TOOLS | CONFIG_TOOLS
+    assert names == READ_TOOLS | DELIVERY_TOOLS | KANBAN_TOOLS | CONFIG_TOOLS | DISCOVER_TOOLS
     assert not names & OUT_OF_SCOPE
 
 
@@ -325,7 +374,7 @@ async def test_every_operation_and_parameter_is_described_in_portuguese(mcp: Cli
 async def test_annotations(mcp: Client) -> None:
     for name, tool in (await tools(mcp)).items():
         assert tool.annotations is not None, name
-        assert tool.annotations.read_only_hint is (name in READ_TOOLS), name
+        assert tool.annotations.read_only_hint is (name in READ_TOOLS | DISCOVER_READ_TOOLS), name
         assert bool(tool.annotations.destructive_hint) is (name in DESTRUCTIVE_TOOLS), name
 
 
@@ -434,8 +483,8 @@ async def test_move_card_accepts_only_kanban_columns(mcp: Client, mock_api: Mock
     assert mock_api.requests == []
 
 
-async def test_catalog_has_41_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 41
+async def test_catalog_has_50_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 50
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -517,3 +566,61 @@ async def test_update_card_refuses_invalid_combinations(mcp: Client, mock_api: M
     is_error, text = await call(mcp, "update_card", arguments)
     assert is_error and text.startswith("validacao:")
     assert mock_api.requests == []
+
+
+# ---------- Discover (feature 019) ----------
+
+
+@pytest.mark.parametrize("confirm", [None, False])
+async def test_discard_idea_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
+    arguments: dict[str, Any] = {"idea_id": I}
+    if confirm is not None:
+        arguments["confirm"] = confirm
+    is_error, text = await call(mcp, "discard_idea", arguments)
+    assert is_error
+    assert text.startswith("validacao: descartar é definitivo; confirme com confirm=true após verificar com o usuário")
+    assert mock_api.requests == []
+
+
+async def test_send_idea_message_with_pending_questions_is_a_conflict(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(
+        f"POST /ideas/{I}/messages",
+        {"detail": "Responda as perguntas pendentes", "code": "questions_pending"},
+        status=409,
+    )
+    is_error, text = await call(mcp, "send_idea_message", {"idea_id": I, "text": "Oi"})
+    assert is_error
+    assert text.startswith("conflito: Responda as perguntas pendentes\n")
+    payload = json.loads(text.partition("\n")[2])
+    assert (payload["code"], payload["status"]) == ("questions_pending", 409)
+
+
+async def test_list_ideas_filters_by_status(mcp: Client, mock_api: MockApi) -> None:
+    status = (await tools(mcp))["list_ideas"].input_schema["properties"]["status"]
+    assert "refining" in json.dumps(status) and "discarded" in json.dumps(status)
+    is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": "open"})
+    assert is_error
+    assert mock_api.requests == []
+
+
+async def test_answer_idea_questions_validates_the_answers(mcp: Client, mock_api: MockApi) -> None:
+    schema = (await tools(mcp))["answer_idea_questions"].input_schema
+    assert set(schema["required"]) == {"idea_id", "question_message_id", "answers"}
+    is_error, _ = await call(
+        mcp, "answer_idea_questions", {"idea_id": I, "question_message_id": "m1", "answers": [{"index": -1}]}
+    )
+    assert is_error
+    assert mock_api.requests == []
+
+
+async def test_turn_starting_tools_explain_the_polling(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    for name in ("create_idea", "send_idea_message", "answer_idea_questions"):
+        assert "active_turn" in (catalog[name].description or ""), name
+
+
+async def test_instructions_mention_the_idea_to_delivery_flow() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    assert "create_idea" in INSTRUCTIONS and "confirm_idea" in INSTRUCTIONS
+    assert "ideia → PRD → Entrega" in INSTRUCTIONS

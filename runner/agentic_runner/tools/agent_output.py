@@ -21,6 +21,9 @@ class AgentOutputParser:
         self.skills_called: list[str] = []
         self.is_error = False
         self.permission_denials: list[dict[str, Any]] = []
+        # Claude Code session of this run (from the `system`/`init` event); used to `--resume` it later.
+        self.session_id: str | None = None
+        self.has_result = False
         self._raw: list[str] = []
         self._texts: list[str] = []
         self._result: str | None = None
@@ -30,6 +33,11 @@ class AgentOutputParser:
         if self.mode == "json":
             return (self._result if self._result is not None else "\n".join(self._texts)).strip()
         return "".join(self._raw).strip()
+
+    @property
+    def error_text(self) -> str | None:
+        """The `result` text of a run that reported an error (e.g. "No conversation found ...")."""
+        return self._result if self.is_error else None
 
     def feed(self, line: str) -> str | None:
         """Consumes one stdout line; returns the text to show in the live log (None to hide it)."""
@@ -47,6 +55,10 @@ class AgentOutputParser:
 
     def _handle(self, event: dict[str, Any]) -> str | None:
         kind = event.get("type")
+        if kind == "system":
+            if event.get("subtype") == "init" and event.get("session_id"):
+                self.session_id = str(event["session_id"])
+            return None
         if kind == "assistant":
             lines: list[str] = []
             for block in (event.get("message") or {}).get("content") or []:
@@ -64,6 +76,7 @@ class AgentOutputParser:
                         lines.append(f"⚙ {name}")
             return "".join(f"{text}\n" for text in lines) or None
         if kind == "result":
+            self.has_result = True
             self._result = str(event.get("result") or "")
             self.is_error = bool(event.get("is_error")) or event.get("subtype", "success") != "success"
             self.permission_denials = [d for d in event.get("permission_denials") or [] if isinstance(d, dict)]

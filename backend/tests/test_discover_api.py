@@ -1,0 +1,659 @@
+"""Discover REST API (feature 019, contracts/discover-api.md): ideas, messages, answers, close / confirm, list, discard."""
+
+import uuid
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Delivery, DiscoverIdea, DiscoverTurn, StageStatus
+from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
+from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
+from tests.conftest import (
+    finish_discover_turn,
+    make_agent,
+    make_idea,
+    make_project,
+    run_db,
+    runner_online,
+    sync_runner,
+)
+from tests.test_websocket_protocol import receive_until
+
+TEXT_REPLY = {"type": "text", "text": "Entendi. Quem vai exportar?"}
+QUESTIONS = {
+    "type": "questions",
+    "text": "Duas decisões:",
+    "questions": [
+        {
+            "question": "Qual formato?",
+            "header": "Formato",
+            "multiSelect": False,
+            "options": [
+                {"label": "PDF", "description": "Documento", "recommended": True},
+                {"label": "CSV", "description": "Planilha"},
+            ],
+        },
+        {
+            "question": "Quem acessa?",
+            "header": "Acesso",
+            "multiSelect": True,
+            "options": [
+                {"label": "Admins", "description": "Só administradores"},
+                {"label": "Todos", "description": "Qualquer membro"},
+            ],
+        },
+    ],
+}
+PRD = {"type": "prd", "title": "Exportar PDF", "objective": "Relatórios em PDF.", "prd": "# PRD\n\n## Problema"}
+
+
+def ideas_url(project: dict[str, Any]) -> str:
+    return f"/api/v1/projects/{project['id']}/ideas"
+
+
+def create(client: TestClient, project: dict[str, Any], text: str = "Quero exportar relatórios em PDF") -> dict[str, Any]:
+    response = client.post(ideas_url(project), json={"text": text})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def dispatches(runner: Any) -> list[dict[str, Any]]:
+    return [m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH"]
+
+
+def idea_count(project_id: str) -> int:
+    async def work(session: AsyncSession) -> int:
+        return int(
+            await session.scalar(
+                select(func.count()).select_from(DiscoverIdea).where(DiscoverIdea.project_id == uuid.UUID(project_id))
+            )
+            or 0
+        )
+
+    return run_db(work)
+
+
+def stored_turn(turn_id: str) -> DiscoverTurn:
+    async def work(session: AsyncSession) -> DiscoverTurn:
+        turn = await session.get(DiscoverTurn, uuid.UUID(turn_id))
+        assert turn is not None
+        return turn
+
+    return run_db(work)
+
+
+def error_code(response: Any) -> str:
+    body = response.json()
+    code: str = body["code"]
+    return code
+
+
+# ---------- US1: create, chat, cancel, retry ----------
+
+
+def test_create_idea_starts_the_first_turn(client: TestClient) -> None:
+    project = make_project(client)
+    long_first_line = "x" * 150
+    with runner_online(client, project) as runner:
+        idea = create(client, project, f"\n  {long_first_line}  \nresto da ideia")
+        sent = dispatches(runner)
+
+    assert idea["title"] == "x" * 120
+    assert idea["status"] == "refining" and idea["project_id"] == project["id"]
+    assert idea["initial_text"] == f"{long_first_line}  \nresto da ideia"
+    assert [(m["author"], m["kind"], m["seq"]) for m in idea["messages"]] == [("user", "text", 1)]
+    assert idea["active_turn"]["status"] == "running" and idea["active_turn"]["kind"] == "chat"
+    assert idea["has_active_turn"] is True
+    assert idea["messages"][0]["turn_id"] == idea["active_turn"]["id"]
+    assert len(sent) == 1 and sent[0]["idea_id"] == idea["id"] and sent[0]["turn_id"] == idea["active_turn"]["id"]
+
+
+def test_create_idea_records_its_author(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project):
+        idea = create(client, project)
+
+    async def work(session: AsyncSession) -> uuid.UUID | None:
+        found = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+        assert found is not None
+        return found.created_by_id
+
+    assert run_db(work) is not None
+
+
+def test_create_idea_without_runner_creates_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    response = client.post(ideas_url(project), json={"text": "Ideia"})
+    assert response.status_code == 409
+    assert error_code(response) == "runner_offline"
+    assert idea_count(project["id"]) == 0
+
+
+@pytest.mark.parametrize("text", ["", "   \n ", "x" * 20_001])
+def test_create_idea_rejects_blank_or_long_text(client: TestClient, text: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project):
+        assert client.post(ideas_url(project), json={"text": text}).status_code == 422
+    assert idea_count(project["id"]) == 0
+
+
+def test_create_idea_in_unknown_project_is_404(client: TestClient) -> None:
+    assert client.post(f"/api/v1/projects/{uuid.uuid4()}/ideas", json={"text": "x"}).status_code == 404
+
+
+def test_get_idea_returns_the_active_turn(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project):
+        idea = create(client, project)
+        response = client.get(f"/api/v1/ideas/{idea['id']}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["active_turn"]["id"] == idea["active_turn"]["id"]
+    assert body["active_turn"]["agent_name"] == "Discover"
+    assert body["draft"] is None and body["closed_at"] is None
+    assert client.get(f"/api/v1/ideas/{uuid.uuid4()}").status_code == 404
+
+
+def test_message_during_a_turn_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project):
+        idea = create(client, project)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "E mais"})
+    assert response.status_code == 409
+    assert error_code(response) == "turn_in_progress"
+
+
+def test_message_after_the_reply_starts_a_new_turn(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project)
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "  Só admins  "})
+        sent = dispatches(runner)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert [(m["author"], m["kind"]) for m in body["messages"]] == [("user", "text"), ("agent", "text"), ("user", "text")]
+    assert body["messages"][-1]["body"] == "Só admins"
+    assert body["active_turn"]["status"] == "running"
+    assert sent[-1]["message"] == "Só admins"
+    assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": " "}).status_code == 422
+
+
+def test_cancel_interrupts_the_turn_and_cancels_the_job(client: TestClient) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        idea = create(client, project)
+        sync_runner(runner)
+        turn_id = idea["active_turn"]["id"]
+        response = client.post(f"/api/v1/ideas/{idea['id']}/turns/{turn_id}/cancel")
+        received = sync_runner(runner)
+        update = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["active_turn"] is None and body["has_active_turn"] is False
+    assert body["messages"][0]["state"] == "interrupted"
+    assert stored_turn(turn_id).status == "cancelled"
+    cancels = [m for m in received if m["type"] == "JOB_CANCEL"]
+    assert len(cancels) == 1 and cancels[0]["task_id"] is None
+    assert cancels[0]["job_id"] == str(stored_turn(turn_id).job_id)
+    assert update["idea_id"] == idea["id"]
+
+    again = client.post(f"/api/v1/ideas/{idea['id']}/turns/{turn_id}/cancel")
+    assert again.status_code == 409 and error_code(again) == "turn_not_running"
+
+
+def test_retry_only_the_last_failed_message(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        first = idea["messages"][0]
+        finished = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        assert finished["messages"][0]["state"] == "failed"
+        assert (finished["messages"][-1]["author"], finished["messages"][-1]["kind"]) == ("system", "error")
+
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages/{first['id']}/retry")
+        sent = dispatches(runner)
+        assert response.status_code == 202, response.text
+        body = response.json()
+        assert body["messages"][0]["state"] == "normal"
+        assert body["messages"][0]["turn_id"] == body["active_turn"]["id"] != idea["active_turn"]["id"]
+        assert len([m for m in body["messages"] if m["author"] == "user"]) == 1
+        assert sent[-1]["message"] == "Primeira"
+
+        # A message that did not fail cannot be retried.
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        refused = client.post(f"/api/v1/ideas/{idea['id']}/messages/{first['id']}/retry")
+        assert refused.status_code == 409 and error_code(refused) == "not_retryable"
+
+
+def test_retry_of_an_older_failed_message_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        # The user moves on: a new message after the failed one.
+        assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Segunda"}).status_code == 202
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages/{idea['messages'][0]['id']}/retry")
+    assert response.status_code == 409 and error_code(response) == "not_retryable"
+
+
+def test_retry_unknown_message_is_404(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project):
+        idea = create(client, project)
+    assert client.post(f"/api/v1/ideas/{idea['id']}/messages/{uuid.uuid4()}/retry").status_code == 404
+
+
+# ---------- US2: questions and answers ----------
+
+
+def questions_idea(client: TestClient, project: dict[str, Any], runner: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    idea = create(client, project)
+    sync_runner(runner)
+    finished = finish_discover_turn(client, idea, QUESTIONS, runner=runner)
+    card = finished["messages"][-1]
+    assert card["kind"] == "questions" and card["payload"]["answered"] is False
+    return idea, card
+
+
+def test_pending_questions_block_messages(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, _ = questions_idea(client, project, runner)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Ignora"})
+    assert response.status_code == 409 and error_code(response) == "questions_pending"
+
+
+def test_valid_answers_start_a_turn_with_rendered_text(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, card = questions_idea(client, project, runner)
+        answers = [
+            {"index": 0, "selected": ["PDF"]},
+            {"index": 1, "selected": [], "other": "  Só o financeiro  "},
+        ]
+        response = client.post(
+            f"/api/v1/ideas/{idea['id']}/answers", json={"question_message_id": card["id"], "answers": answers}
+        )
+        sent = dispatches(runner)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    stored_card = next(m for m in body["messages"] if m["id"] == card["id"])
+    assert stored_card["payload"]["answered"] is True
+    reply = body["messages"][-1]
+    assert (reply["author"], reply["kind"]) == ("user", "answers")
+    assert reply["payload"]["question_message_id"] == card["id"]
+    assert [a["index"] for a in reply["payload"]["answers"]] == [0, 1]
+    expected = "Respostas:\n1. [Formato] Qual formato? → PDF\n2. [Acesso] Quem acessa? → Outro: Só o financeiro"
+    assert reply["body"] == expected
+    assert body["active_turn"]["status"] == "running" and reply["turn_id"] == body["active_turn"]["id"]
+    assert sent[-1]["message"] == expected
+
+
+def test_multi_select_answer_lists_every_label(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, card = questions_idea(client, project, runner)
+        answers = [{"index": 0, "selected": ["CSV"]}, {"index": 1, "selected": ["Admins", "Todos"]}]
+        response = client.post(
+            f"/api/v1/ideas/{idea['id']}/answers", json={"question_message_id": card["id"], "answers": answers}
+        )
+    assert response.status_code == 202, response.text
+    assert response.json()["messages"][-1]["body"].endswith("Quem acessa? → Admins, Todos")
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        pytest.param([{"index": 0, "selected": ["PDF"]}], id="missing-question"),
+        pytest.param([{"index": 0, "selected": ["DOCX"]}, {"index": 1, "selected": ["Todos"]}], id="unknown-label"),
+        pytest.param(
+            [{"index": 0, "selected": ["PDF", "CSV"]}, {"index": 1, "selected": ["Todos"]}], id="two-on-single-select"
+        ),
+        pytest.param([{"index": 0, "selected": [], "other": "   "}, {"index": 1, "selected": ["Todos"]}], id="blank-other"),
+        pytest.param([{"index": 0, "selected": ["PDF"]}, {"index": 0, "selected": ["CSV"]}], id="repeated-index"),
+        pytest.param([{"index": 0, "selected": ["PDF"]}, {"index": 2, "selected": ["Todos"]}], id="index-out-of-range"),
+    ],
+)
+def test_invalid_answers_are_refused(client: TestClient, answers: list[dict[str, Any]]) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, card = questions_idea(client, project, runner)
+        response = client.post(
+            f"/api/v1/ideas/{idea['id']}/answers", json={"question_message_id": card["id"], "answers": answers}
+        )
+        after = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert response.status_code == 422, response.text
+    assert error_code(response) == "answers_invalid"
+    assert after["active_turn"] is None and after["messages"][-1]["payload"]["answered"] is False
+
+
+def test_answers_must_target_the_latest_pending_card(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, card = questions_idea(client, project, runner)
+        user_message = idea["messages"][0]
+        for target in (user_message["id"], str(uuid.uuid4())):
+            response = client.post(
+                f"/api/v1/ideas/{idea['id']}/answers",
+                json={"question_message_id": target, "answers": [{"index": 0, "selected": ["PDF"]}]},
+            )
+            assert response.status_code == 422 and error_code(response) == "answers_invalid"
+        # Once answered, the card is no longer pending.
+        valid = [{"index": 0, "selected": ["PDF"]}, {"index": 1, "selected": ["Todos"]}]
+        url = f"/api/v1/ideas/{idea['id']}/answers"
+        assert client.post(url, json={"question_message_id": card["id"], "answers": valid}).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        again = client.post(url, json={"question_message_id": card["id"], "answers": valid})
+    assert again.status_code == 422 and error_code(again) == "answers_invalid"
+
+
+def test_answers_during_a_turn_are_refused(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project):
+        idea = create(client, project)
+        response = client.post(
+            f"/api/v1/ideas/{idea['id']}/answers",
+            json={"question_message_id": idea["messages"][0]["id"], "answers": []},
+        )
+    assert response.status_code == 409 and error_code(response) == "turn_in_progress"
+
+
+# ---------- US3: close and confirm ----------
+
+
+def replied_idea(client: TestClient, project: dict[str, Any], runner: Any) -> dict[str, Any]:
+    idea = create(client, project)
+    sync_runner(runner)
+    return finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+
+def test_close_starts_a_close_turn(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/close")
+        sent = dispatches(runner)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    status = body["messages"][-1]
+    assert (status["author"], status["kind"], status["payload"]) == ("system", "prd_status", {"status": "generating"})
+    assert body["active_turn"]["kind"] == "close" and status["turn_id"] == body["active_turn"]["id"]
+    assert sent[-1]["kind"] == "close" and sent[-1]["message"] == DISCOVER_CLOSE_INSTRUCTION
+
+
+def test_close_turn_with_prd_fills_the_draft(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        finished = finish_discover_turn(client, idea, PRD, runner=runner)
+
+    assert finished["draft"]["title"] == "Exportar PDF" and finished["draft"]["prd"] == PRD["prd"]
+    assert finished["messages"][-1]["payload"] == {"status": "ready"}
+    assert finished["active_turn"] is None
+
+
+def test_close_turn_with_invalid_reply_fails(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        turn_id = client.post(f"/api/v1/ideas/{idea['id']}/close").json()["active_turn"]["id"]
+        finished = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+    assert stored_turn(turn_id).status == "failed"
+    assert finished["draft"] is None
+    status = next(m for m in finished["messages"] if m["kind"] == "prd_status")
+    assert status["payload"] == {"status": "failed"}
+
+
+def test_close_with_pending_questions_or_running_turn_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        running = create(client, project)
+        busy = client.post(f"/api/v1/ideas/{running['id']}/close")
+        sync_runner(runner)
+        idea, _ = questions_idea(client, project, runner)
+        pending = client.post(f"/api/v1/ideas/{idea['id']}/close")
+    assert busy.status_code == 409 and error_code(busy) == "turn_in_progress"
+    assert pending.status_code == 409 and error_code(pending) == "questions_pending"
+
+
+def drafted_idea(client: TestClient, project: dict[str, Any], runner: Any) -> dict[str, Any]:
+    idea = replied_idea(client, project, runner)
+    client.post(f"/api/v1/ideas/{idea['id']}/close")
+    return finish_discover_turn(client, idea, PRD, runner=runner)
+
+
+def test_confirm_creates_the_delivery_with_the_prd_as_draft(client: TestClient) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        idea = drafted_idea(client, project, runner)
+        edited = {"title": "Exportar (revisado)", "objective": "Objetivo editado", "prd": PRD["prd"] + "\n\nEditado."}
+        response = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json=edited)
+        delivery_event = receive_until(browser, lambda m: m["type"] == "DELIVERY_UPDATED")
+        idea_event = receive_until(
+            browser, lambda m: m["type"] == "DISCOVER_UPDATED" and m["idea_id"] == idea["id"], limit=40
+        )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    delivery_id = body["delivery_id"]
+    assert body["idea"]["status"] == "closed" and body["idea"]["delivery_id"] == delivery_id
+    assert body["idea"]["closed_at"] is not None
+    assert delivery_event["delivery_id"] == delivery_id and idea_event["idea_id"] == idea["id"]
+
+    delivery = client.get(f"/api/v1/projects/{project['id']}/deliveries/{delivery_id}").json()
+    assert (delivery["title"], delivery["objective"]) == (edited["title"], edited["objective"])
+    assert delivery["source_idea_id"] == idea["id"]
+    stage = next(s for s in delivery["stages"] if s["phase"] == delivery["phase"])
+    assert (stage["content"], stage["status"]) == (edited["prd"], StageStatus.DRAFT.value)
+
+
+def test_delivery_without_idea_has_no_source(client: TestClient) -> None:
+    project = make_project(client)
+    response = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "Manual"})
+    assert response.status_code == 201
+    assert response.json()["source_idea_id"] is None
+
+
+def test_confirm_without_draft_or_during_a_turn_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    payload = {"title": "T", "objective": "", "prd": "P"}
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        no_draft = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json=payload)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        finish_discover_turn(client, idea, PRD, runner=runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais um detalhe"})
+        busy = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json=payload)
+    assert no_draft.status_code == 409 and error_code(no_draft) == "no_draft"
+    assert busy.status_code == 409 and error_code(busy) == "turn_in_progress"
+
+
+@pytest.mark.parametrize("payload", [{"title": " ", "prd": "P"}, {"title": "T", "prd": "  "}])
+def test_confirm_requires_title_and_prd(client: TestClient, payload: dict[str, Any]) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+    assert client.post(f"/api/v1/ideas/{idea['id']}/confirm", json=payload).status_code == 422
+
+
+def test_confirm_is_atomic(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import deliveries
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("simulated failure")
+
+    monkeypatch.setattr(deliveries, "apply_stage_draft", broken)
+    with pytest.raises(RuntimeError):
+        client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "objective": "", "prd": "P"})
+
+    after = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert after["status"] == "refining" and after["delivery_id"] is None
+
+    async def count(session: AsyncSession) -> int:
+        return int(
+            await session.scalar(
+                select(func.count()).select_from(Delivery).where(Delivery.project_id == uuid.UUID(project["id"]))
+            )
+            or 0
+        )
+
+    assert run_db(count) == 0
+
+
+def test_closed_idea_is_read_only(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+        confirm = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "objective": "", "prd": "P"})
+        assert confirm.status_code == 201
+        base = f"/api/v1/ideas/{idea['id']}"
+        responses = [
+            client.post(f"{base}/messages", json={"text": "Mais"}),
+            client.post(f"{base}/answers", json={"question_message_id": str(uuid.uuid4()), "answers": []}),
+            client.post(f"{base}/close"),
+            client.post(f"{base}/discard"),
+            client.post(f"{base}/confirm", json={"title": "T", "objective": "", "prd": "P"}),
+        ]
+    for response in responses:
+        assert response.status_code == 409, response.text
+        assert error_code(response) == "idea_not_refining"
+
+
+# ---------- US4: list, resume, discard ----------
+
+
+def test_list_ideas_by_last_activity_with_filter_and_pages(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        first = create(client, project, "Primeira")
+        sync_runner(runner)
+        finish_discover_turn(client, first, TEXT_REPLY, runner=runner)
+        second = create(client, project, "Segunda")
+        sync_runner(runner)
+        third = create(client, project, "Terceira")
+        sync_runner(runner)
+        finish_discover_turn(client, third, TEXT_REPLY, runner=runner)
+        client.post(f"/api/v1/ideas/{third['id']}/discard")
+        # New activity on the first idea puts it back on top.
+        client.post(f"/api/v1/ideas/{first['id']}/messages", json={"text": "Atualizando"})
+
+        page = client.get(ideas_url(project)).json()
+        refining = client.get(ideas_url(project), params={"status": "refining"}).json()
+        first_page = client.get(ideas_url(project), params={"limit": 2}).json()
+        second_page = client.get(ideas_url(project), params={"limit": 2, "offset": first_page["next_offset"]}).json()
+
+    assert [i["id"] for i in page["items"]] == [first["id"], third["id"], second["id"]]
+    assert page["next_offset"] is None
+    assert [i["has_active_turn"] for i in page["items"]] == [True, False, True]
+    assert [i["status"] for i in page["items"]] == ["refining", "discarded", "refining"]
+    assert [i["id"] for i in refining["items"]] == [first["id"], second["id"]]
+    assert [i["id"] for i in first_page["items"]] == [first["id"], third["id"]]
+    assert first_page["next_offset"] == 2
+    assert [i["id"] for i in second_page["items"]] == [second["id"]] and second_page["next_offset"] is None
+    assert set(page["items"][0]) == {
+        "id", "project_id", "title", "status", "created_at", "updated_at", "delivery_id", "has_active_turn"
+    }
+
+
+def test_list_ideas_of_unknown_project_is_404(client: TestClient) -> None:
+    assert client.get(f"/api/v1/projects/{uuid.uuid4()}/ideas").status_code == 404
+
+
+def test_discard_idea(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project)
+        busy = client.post(f"/api/v1/ideas/{idea['id']}/discard")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/discard")
+    assert busy.status_code == 409 and error_code(busy) == "turn_in_progress"
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "discarded" and body["discarded_at"] is not None
+
+
+def test_second_turn_resumes_the_session_with_the_transcript(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Exportar PDF")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-77")
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Só admins"})
+        dispatch = dispatches(runner)[-1]
+
+    assert dispatch["session_id"] == "sess-77"
+    assert dispatch["message"] == "Só admins"
+    assert "Exportar PDF" in dispatch["transcript"] and TEXT_REPLY["text"] in dispatch["transcript"]
+    assert "Só admins" not in dispatch["transcript"]
+
+
+def test_long_transcript_is_truncated_with_a_marker(client: TestClient) -> None:
+    project = make_project(client)
+    chunk = "y" * 60_000
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Ideia longa")
+        sync_runner(runner)
+        for i in range(4):
+            finish_discover_turn(client, idea, {"type": "text", "text": f"{i}{chunk}"}, runner=runner)
+            client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": f"Mensagem {i}"})
+        dispatch = dispatches(runner)[-1]
+
+    transcript = dispatch["transcript"]
+    assert transcript.startswith(TRANSCRIPT_CUT_MARKER)
+    assert len(transcript) <= TRANSCRIPT_LIMIT
+    assert "Mensagem 2" in transcript and "Mensagem 3" not in transcript
+
+
+# ---------- US5: discover agent ----------
+
+
+def test_without_discover_agent_ideas_are_refused(client: TestClient) -> None:
+    project = make_project(client)
+    response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"discover": []})
+    assert response.status_code == 200, response.text
+    with runner_online(client, project):
+        refused = client.post(ideas_url(project), json={"text": "Ideia"})
+    assert refused.status_code == 409 and error_code(refused) == "discover_agent_missing"
+    assert idea_count(project["id"]) == 0
+
+
+def test_turn_uses_the_linked_discover_agent(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Grill", can_write=False, model=None, skills=[])
+    client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"discover": [{"agent_id": agent["id"]}]})
+    with runner_online(client, project) as runner:
+        idea = create(client, project)
+        dispatch = dispatches(runner)[-1]
+    assert idea["active_turn"]["agent_name"] == "Grill" and dispatch["step"]["name"] == "Grill"
+
+
+def test_make_idea_helper_goes_through_the_route(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project):
+        idea = make_idea(client, project["id"])
+    assert idea["active_turn"] is not None and idea["messages"][0]["kind"] == "text"

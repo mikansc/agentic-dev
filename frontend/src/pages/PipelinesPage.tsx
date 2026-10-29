@@ -25,6 +25,7 @@ export function PipelinesPage() {
           tabs={[
             { id: 'phases', label: 'Fases da entrega', to: projectPath(project.id, 'pipelines') },
             { id: 'columns', label: 'Colunas do Kanban', to: projectPath(project.id, 'pipelines', 'columns') },
+            { id: 'discover', label: 'Discover', to: projectPath(project.id, 'pipelines', 'discover') },
           ]}
         />
       }

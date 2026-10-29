@@ -1,0 +1,85 @@
+import { Square } from 'lucide-react';
+import styled, { keyframes } from 'styled-components';
+import { useDiscoverLog } from '../../hooks/useDiscoverLog';
+import { Button, Row } from '../../styles/ui';
+import type { IdeaTurn } from '../../types/api';
+
+const blink = keyframes`
+  0%, 80%, 100% { opacity: 0.2; }
+  40% { opacity: 1; }
+`;
+
+const Bubble = styled.div`
+  align-self: flex-start;
+  max-width: min(720px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: ${({ theme }) => theme.radii.md};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  background: ${({ theme }) => theme.colors.surface};
+`;
+
+const Thinking = styled.span`
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: 13px;
+  span {
+    display: inline-block;
+    animation: ${blink} 1.4s infinite both;
+  }
+  span:nth-child(2) { animation-delay: 0.2s; }
+  span:nth-child(3) { animation-delay: 0.4s; }
+  @media (prefers-reduced-motion: reduce) {
+    span { animation: none; opacity: 1; }
+  }
+`;
+
+const Activity = styled.details`
+  font-size: 12px;
+  color: ${({ theme }) => theme.colors.textMuted};
+  summary { cursor: pointer; }
+  pre {
+    margin: 6px 0 0;
+    max-height: 200px;
+    overflow: auto;
+    padding: 8px;
+    border-radius: ${({ theme }) => theme.radii.sm};
+    background: ${({ theme }) => theme.colors.terminalBg};
+    font-family: ${({ theme }) => theme.font.mono};
+    white-space: pre-wrap;
+  }
+`;
+
+interface Props {
+  ideaId: string;
+  turn: IdeaTurn;
+  onCancel: () => void;
+  cancelling?: boolean;
+}
+
+/** The agent's "typing" bubble while a turn runs (from `idea.active_turn`), with stop and live activity. */
+export function ThinkingIndicator({ ideaId, turn, onCancel, cancelling = false }: Props) {
+  const lines = useDiscoverLog(ideaId, turn.id);
+  return (
+    <Bubble data-testid="thinking-indicator">
+      <Row $justify="space-between">
+        <Thinking role="status" aria-label={turn.kind === 'close' ? 'Gerando PRD…' : 'Pensando…'}>
+          {turn.kind === 'close' ? 'Gerando PRD' : 'Pensando'}
+          <span aria-hidden>.</span>
+          <span aria-hidden>.</span>
+          <span aria-hidden>.</span>
+        </Thinking>
+        <Button type="button" $variant="ghost" onClick={onCancel} disabled={cancelling}>
+          <Square size={12} aria-hidden /> Interromper
+        </Button>
+      </Row>
+      {lines.length > 0 && (
+        <Activity>
+          <summary>Atividade ({lines.length})</summary>
+          <pre>{lines.map((l) => l.chunk).join('')}</pre>
+        </Activity>
+      )}
+    </Bubble>
+  );
+}

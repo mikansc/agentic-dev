@@ -99,3 +99,33 @@ def test_denial_list_is_capped(tmp_path: Path) -> None:
     many = format_denials([denial("Bash", command=f"cmd{i}") for i in range(25)], tmp_path)
     assert many.startswith("Denied 25 action(s): Bash cmd0; ")
     assert many.endswith("; Bash cmd19; … (+5 more)")
+
+
+def test_init_event_exposes_the_session_id_without_changing_the_rest() -> None:
+    parser = AgentOutputParser()
+    shown = feed(
+        parser,
+        {"type": "system", "subtype": "init", "session_id": "abc"},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Hi"}]}},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "done", "session_id": "abc"},
+    )
+    assert parser.session_id == "abc"
+    assert shown == [None, "Hi\n", None]
+    assert (parser.output, parser.is_error, parser.error_text) == ("done", False, None)
+
+
+def test_session_id_is_none_without_init_event() -> None:
+    parser = AgentOutputParser()
+    feed(parser, {"type": "system", "subtype": "other", "session_id": "x"}, {"type": "result", "result": "ok"})
+    assert parser.session_id is None
+    raw = AgentOutputParser()
+    feed(raw, "plain\n")
+    assert raw.session_id is None
+
+
+def test_error_result_exposes_its_text() -> None:
+    parser = AgentOutputParser()
+    feed(parser, {"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "No conversation found with session ID: x"})
+    assert parser.has_result is True
+    assert parser.error_text == "No conversation found with session ID: x"
+    assert AgentOutputParser().has_result is False

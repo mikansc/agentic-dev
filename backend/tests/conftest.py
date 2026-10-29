@@ -1,5 +1,7 @@
 import tests.settings_env  # noqa: F401  (must run before the app is built)
 import asyncio
+import contextlib
+import json
 import os
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
@@ -354,3 +356,165 @@ def chain_card(client: TestClient, project_id: str, status: str = "failed", **va
     card: dict[str, Any] = response.json()
     set_card(card["id"], column="doing", status=status, branch_name="feature/fix-login", **values)
     return card
+
+
+# ---------- discover (feature 019) ----------
+
+
+def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, Any]:
+    """Registers a fake Local Runner speaking the current protocol on an open /ws/runners session."""
+    from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+
+    ws.send_json(
+        {
+            "type": "RUNNER_REGISTER",
+            "token": token,
+            "runner_name": name,
+            "system_info": {"os": "darwin"},
+            "protocol_version": RUNNER_PROTOCOL_VERSION,
+        }
+    )
+    reply: dict[str, Any] = ws.receive_json()
+    assert reply["type"] == "RUNNER_REGISTERED", reply
+    return reply
+
+
+@contextlib.contextmanager
+def runner_online(client: TestClient, project: dict[str, Any], name: str = "dev-laptop") -> Iterator[Any]:
+    """A fake runner connected to `project` for the duration of the block; yields its socket."""
+    with client.websocket_connect("/ws/runners") as ws:
+        register_runner(ws, project["runner_token"], name)
+        yield ws
+
+
+def sync_runner(ws: Any) -> list[dict[str, Any]]:
+    """Round-trips a heartbeat, so every message the runner sent before is handled; returns what
+    the cloud sent meanwhile (dispatches, cancels)."""
+    ws.send_json({"type": "HEARTBEAT"})
+    received: list[dict[str, Any]] = []
+    while (msg := ws.receive_json())["type"] != "HEARTBEAT_ACK":
+        received.append(msg)
+    return received
+
+
+def run_in_app[T](client: TestClient, work: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    """Like `run_db`, but on the app's event loop: needed when `work` talks to connected sockets
+    (dispatching to a runner, broadcasting to browsers)."""
+
+    async def run() -> T:
+        async with db.session() as session:
+            result = await work(session)
+            await session.commit()
+            return result
+
+    assert client.portal is not None, "use inside the `client` fixture"
+    return client.portal.call(run)
+
+
+def get_idea(client: TestClient, idea_id: str) -> dict[str, Any]:
+    """The idea as GET /ideas/{id} returns it (IdeaRead)."""
+    from app.services import discover
+
+    async def work(session: AsyncSession) -> dict[str, Any]:
+        return (await discover.get_idea_read(session, uuid.UUID(idea_id))).model_dump(mode="json")
+
+    return run_in_app(client, work)
+
+
+def make_idea(
+    client: TestClient,
+    project_id: str,
+    text: str = "Quero exportar relatórios em PDF",
+    *,
+    dispatch: bool = True,
+    direct: bool = False,
+) -> dict[str, Any]:
+    """An idea created through POST /projects/{pid}/ideas (a runner must be online): the user's first
+    message and a running chat turn sent to the runner.
+
+    `direct` writes it straight in the database instead, skipping the route's checks: with `dispatch`
+    the turn is still sent (and failed at once when no runner is online); `dispatch=False` (implies
+    `direct`) leaves the idea without any turn."""
+    if dispatch and not direct:
+        response = client.post(f"/api/v1/projects/{project_id}/ideas", json={"text": text})
+        assert response.status_code == 201, response.text
+        created: dict[str, Any] = response.json()
+        return created
+
+    from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurnKind
+    from app.services import discover
+    from app.services.orchestrator import orchestrator
+
+    async def work(session: AsyncSession) -> dict[str, Any]:
+        idea = DiscoverIdea(project_id=uuid.UUID(project_id), title=discover.idea_title(text), initial_text=text)
+        session.add(idea)
+        await session.flush()
+        message = await discover.add_message(
+            session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text
+        )
+        turn = await discover.start_turn(session, idea, DiscoverTurnKind.CHAT, message) if dispatch else None
+        await session.commit()
+        if turn is not None:
+            await orchestrator.dispatch_discover_turn(session, idea, turn)
+        return (await discover.get_idea_read(session, idea.id)).model_dump(mode="json")
+
+    return run_in_app(client, work)
+
+
+def finish_discover_turn(
+    client: TestClient,
+    idea: dict[str, Any],
+    envelope: dict[str, Any] | str,
+    *,
+    runner: Any = None,
+    status: str = "success",
+    error: str | None = None,
+    session_id: str | None = "sess-1",
+    session_reset: bool = False,
+) -> dict[str, Any]:
+    """Finishes the idea's active turn as the runner would (DISCOVER_FINISHED) and returns the idea.
+
+    Through `runner`'s socket when given; otherwise straight into the orchestrator, as a runner
+    of the idea's project."""
+    from app.models import DiscoverIdea, DiscoverTurn
+    from app.schemas.ws_messages import DiscoverFinished
+    from app.services.connection_manager import RunnerConnection
+    from app.services.orchestrator import orchestrator
+
+    async def active_turn(session: AsyncSession) -> DiscoverTurn:
+        found = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+        assert found is not None and found.active_turn_id is not None, "the idea has no active turn"
+        turn = await session.get(DiscoverTurn, found.active_turn_id)
+        assert turn is not None
+        return turn
+
+    turn = run_in_app(client, active_turn)
+    msg = DiscoverFinished(
+        type="DISCOVER_FINISHED",
+        job_id=turn.job_id,
+        idea_id=turn.idea_id,
+        turn_id=turn.id,
+        status=status,  # type: ignore[arg-type]
+        output=envelope if isinstance(envelope, str) else json.dumps(envelope),
+        error=error,
+        session_id=session_id,
+        session_reset=session_reset,
+    )
+    if runner is not None:
+        runner.send_json(msg.model_dump(mode="json"))
+        sync_runner(runner)
+    else:
+        conn = RunnerConnection(
+            socket=_NullSocket(), runner_id=uuid.uuid4(), project_id=uuid.UUID(idea["project_id"]), name="fake"
+        )
+        assert client.portal is not None
+        client.portal.call(orchestrator.handle_discover_finished, conn, msg)
+    return get_idea(client, idea["id"])
+
+
+class _NullSocket:
+    async def send_json(self, data: Any) -> None:
+        pass
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        pass

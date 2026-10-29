@@ -1,0 +1,265 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../services/api';
+import {
+  emptyPipeline,
+  makeIdea,
+  makeIdeaMessage,
+  makeIdeaTurn,
+  makeProject,
+  renderWithProviders,
+  withProject,
+} from '../test/utils';
+import type { Idea, Pipeline } from '../types/api';
+import { IdeaChatPage } from './IdeaChatPage';
+
+function pipelineWithDiscover(linked = true): Pipeline {
+  return { ...emptyPipeline(), discover: linked ? [{ agent_id: 'disc', chain_previous: false }] : [] };
+}
+
+function renderPage(idea: Idea, { online = true, pipeline = pipelineWithDiscover() } = {}) {
+  vi.spyOn(api, 'getIdea').mockResolvedValue(idea);
+  vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
+  return renderWithProviders(withProject(<IdeaChatPage />, makeProject({ runner_online: online })), {
+    route: `/projects/p1/discover/${idea.id}`,
+    path: '/projects/:projectId/discover/:ideaId',
+  });
+}
+
+function conflict(code: string) {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('409', 'ERR_BAD_REQUEST', config, null, {
+    status: 409,
+    statusText: 'Conflict',
+    headers: {},
+    config,
+    data: { detail: 'conflito', code },
+  });
+}
+
+const input = () => screen.getByLabelText('Mensagem para o agente');
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('IdeaChatPage', () => {
+  it('shows "Pensando…" and blocks the input while a turn runs', async () => {
+    renderPage(makeIdea({ active_turn: makeIdeaTurn(), has_active_turn: true }));
+    expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
+    expect(input()).toBeDisabled();
+    expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent('Aguardando o agente…');
+    expect(screen.getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
+  });
+
+  it('renders agent text as Markdown and the user text as plain text', async () => {
+    renderPage(
+      makeIdea({
+        messages: [
+          makeIdeaMessage({ body: '**não** é markdown' }),
+          makeIdeaMessage({ id: 'm2', seq: 2, author: 'agent', body: 'Ótimo. **Quem** vai usar?\n\n- Admins\n- Membros' }),
+        ],
+      }),
+    );
+    const strong = await screen.findByText('Quem');
+    expect(strong.tagName).toBe('STRONG');
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Admins', 'Membros']);
+    expect(screen.getByText('**não** é markdown')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Pensando…' })).not.toBeInTheDocument();
+  });
+
+  it('sends a message and shows the turn the API started', async () => {
+    const idea = makeIdea();
+    const sent = vi.spyOn(api, 'sendIdeaMessage').mockResolvedValue(
+      makeIdea({
+        messages: [...idea.messages, makeIdeaMessage({ id: 'm2', seq: 2, body: 'Admins' })],
+        active_turn: makeIdeaTurn({ id: 't2' }),
+      }),
+    );
+    renderPage(idea);
+    await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
+    expect(sent).toHaveBeenCalledWith('i1', 'Admins');
+    expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
+  });
+
+  it('stops the running turn with "Interromper"', async () => {
+    const turn = makeIdeaTurn({ id: 't9' });
+    const cancel = vi.spyOn(api, 'cancelIdeaTurn').mockResolvedValue(makeIdea());
+    renderPage(makeIdea({ active_turn: turn }));
+    await userEvent.click(await screen.findByRole('button', { name: /interromper/i }));
+    expect(cancel).toHaveBeenCalledWith('i1', 't9');
+  });
+
+  it('blocks the input with a notice when the runner is offline', async () => {
+    renderPage(makeIdea(), { online: false });
+    expect(await screen.findByTestId('chat-input-blocked')).toHaveTextContent(/runner offline/i);
+    expect(input()).toBeDisabled();
+    expect(screen.getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
+  });
+
+  it('offers "Reenviar" on the latest failed message only', async () => {
+    const retry = vi.spyOn(api, 'retryIdeaMessage').mockResolvedValue(makeIdea({ active_turn: makeIdeaTurn() }));
+    renderPage(
+      makeIdea({
+        messages: [
+          makeIdeaMessage({ id: 'm1', seq: 1, state: 'interrupted', body: 'primeira' }),
+          makeIdeaMessage({ id: 'm2', seq: 2, state: 'failed', body: 'segunda' }),
+          makeIdeaMessage({ id: 'm3', seq: 3, author: 'system', kind: 'error', body: 'Runner desconectado' }),
+        ],
+      }),
+    );
+    expect(await screen.findByText('interrompida')).toBeInTheDocument();
+    expect(screen.getByText('falhou')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Runner desconectado');
+    const buttons = screen.getAllByRole('button', { name: /reenviar/i });
+    expect(buttons).toHaveLength(1);
+    await userEvent.click(buttons[0]!);
+    expect(retry).toHaveBeenCalledWith('i1', 'm2');
+  });
+
+  it('blocks the input while questions are pending and sends the answers', async () => {
+    const answer = vi.spyOn(api, 'answerIdeaQuestions').mockResolvedValue(makeIdea({ active_turn: makeIdeaTurn() }));
+    renderPage(
+      makeIdea({
+        messages: [
+          makeIdeaMessage(),
+          makeIdeaMessage({
+            id: 'q1',
+            seq: 2,
+            author: 'agent',
+            kind: 'questions',
+            body: 'Antes, duas perguntas:',
+            payload: {
+              answered: false,
+              questions: [
+                {
+                  header: 'Formato',
+                  question: 'Qual formato?',
+                  multiSelect: false,
+                  options: [
+                    { label: 'PDF', description: '' },
+                    { label: 'CSV', description: '' },
+                  ],
+                },
+              ],
+            },
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByText('Antes, duas perguntas:')).toBeInTheDocument();
+    expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent('Responda às perguntas acima');
+    await userEvent.click(screen.getByRole('radio', { name: 'PDF' }));
+    await userEvent.click(screen.getByRole('button', { name: /enviar respostas/i }));
+    expect(answer).toHaveBeenCalledWith('i1', 'q1', [{ index: 0, selected: ['PDF'], other: null }]);
+  });
+
+  it('shows answered cards in read mode from the answers message', async () => {
+    renderPage(
+      makeIdea({
+        messages: [
+          makeIdeaMessage({
+            id: 'q1',
+            seq: 1,
+            author: 'agent',
+            kind: 'questions',
+            payload: {
+              answered: true,
+              questions: [{ header: 'Formato', question: 'Qual?', multiSelect: false, options: [{ label: 'PDF', description: '' }, { label: 'CSV', description: '' }] }],
+            },
+          }),
+          makeIdeaMessage({
+            id: 'a1',
+            seq: 2,
+            kind: 'answers',
+            body: 'Formato: CSV',
+            payload: { question_message_id: 'q1', answers: [{ index: 0, selected: ['CSV'] }] },
+          }),
+        ],
+      }),
+    );
+    const card = await screen.findByTestId('question-card-answered');
+    expect(within(card).getByText('CSV')).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(input()).toBeEnabled();
+  });
+
+  it('shows the missing-agent notice when the pipeline has no discover agent', async () => {
+    renderPage(makeIdea(), { pipeline: pipelineWithDiscover(false) });
+    const notice = await screen.findByText(/nenhum agente de discover configurado/i);
+    expect(within(notice).getByRole('link')).toHaveAttribute('href', '/projects/p1/pipelines/discover');
+    expect(input()).toBeDisabled();
+  });
+
+  it('shows the missing-agent notice after a 409 discover_agent_missing', async () => {
+    vi.spyOn(api, 'sendIdeaMessage').mockRejectedValue(conflict('discover_agent_missing'));
+    // An API without the discover field leaves the agent unknown until it answers.
+    const pipeline = emptyPipeline();
+    renderPage(makeIdea(), { pipeline });
+    await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'oi{Enter}');
+    expect(await screen.findByText(/nenhum agente de discover configurado/i)).toBeInTheDocument();
+  });
+
+  it('closes the idea and shows the PRD banner when it is ready', async () => {
+    const generating = makeIdea({
+      messages: [
+        makeIdeaMessage(),
+        makeIdeaMessage({ id: 's1', seq: 2, author: 'system', kind: 'prd_status', body: null, payload: { status: 'generating' } }),
+      ],
+      active_turn: makeIdeaTurn({ id: 't2', kind: 'close' }),
+    });
+    const close = vi.spyOn(api, 'closeIdea').mockResolvedValue(generating);
+    const { client } = renderPage(makeIdea());
+    await userEvent.click(await screen.findByRole('button', { name: /fechar ideia/i }));
+    expect(close).toHaveBeenCalledWith('i1');
+    expect(await screen.findByText('Gerando PRD…')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Gerando PRD…' })).toBeInTheDocument();
+
+    const ready = makeIdea({
+      messages: [
+        makeIdeaMessage(),
+        makeIdeaMessage({ id: 's1', seq: 2, author: 'system', kind: 'prd_status', body: null, payload: { status: 'ready' } }),
+      ],
+      draft: { title: 'Exportar PDF', objective: 'Relatórios', prd: '# PRD', drafted_at: '2026-10-28T11:00:00Z' },
+    });
+    client.setQueryData(['idea', 'i1'], ready);
+    expect(await screen.findByText('PRD gerado.')).toBeInTheDocument();
+    for (const link of screen.getAllByRole('link', { name: /revisar/i })) {
+      expect(link).toHaveAttribute('href', '/projects/p1/discover/i1/review');
+    }
+  });
+
+  it('replaces the input with a read-only banner once closed', async () => {
+    renderPage(makeIdea({ status: 'closed', delivery_id: 'd7' }));
+    const banner = await screen.findByTestId('read-only-banner');
+    expect(within(banner).getByRole('link', { name: 'Ver Entrega' })).toHaveAttribute(
+      'href',
+      '/projects/p1/deliveries?delivery=d7',
+    );
+    expect(screen.queryByLabelText('Mensagem para o agente')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /fechar ideia/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /descartar/i })).not.toBeInTheDocument();
+  });
+
+  it('asks for confirmation before discarding', async () => {
+    const discard = vi.spyOn(api, 'discardIdea').mockResolvedValue(makeIdea({ status: 'discarded' }));
+    renderPage(makeIdea());
+    await userEvent.click(await screen.findByRole('button', { name: /^descartar$/i }));
+    expect(discard).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Descartar ideia?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Descartar ideia' }));
+    expect(discard).toHaveBeenCalledWith('i1');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
+  });
+
+  it('cancels the discard without calling the API', async () => {
+    const discard = vi.spyOn(api, 'discardIdea');
+    renderPage(makeIdea());
+    await userEvent.click(await screen.findByRole('button', { name: /^descartar$/i }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    expect(discard).not.toHaveBeenCalled();
+  });
+});

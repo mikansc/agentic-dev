@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.security import display_prefix, generate_runner_token, hash_token
 from app.models import (
+    DISCOVER_TARGET,
     Agent,
     ColumnConfig,
     EXECUTION,
@@ -20,8 +21,16 @@ from app.schemas.agents import AgentSummary, StepRead, StepWrite
 from app.schemas.stage_config import ColumnPipelineRead, PhasePipelineRead, PipelineRead, PipelineUpdate
 from app.services import app_settings
 from app.services.delivery_phases import ordered_phases, seed_defaults
+from app.services.discover_defaults import ensure_discover_defaults
 from app.services.connection_manager import manager
-from app.services.errors import NotFoundError, UnknownPhaseError, ValidationFailed
+from app.services.errors import (
+    DiscoverAgentCanWriteError,
+    DiscoverAgentCustomCommandError,
+    DiscoverTooManyStepsError,
+    NotFoundError,
+    UnknownPhaseError,
+    ValidationFailed,
+)
 
 
 async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
@@ -39,6 +48,7 @@ async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Pr
     seed_defaults(project)
     session.add(project)
     await session.flush()
+    await ensure_discover_defaults(session, project)
     token = await issue_runner_token(session, project)
     await session.commit()
     return project, token
@@ -127,6 +137,7 @@ async def get_pipeline(session: AsyncSession, project_id: uuid.UUID) -> Pipeline
             )
             for col in KanbanColumn
         },
+        discover=grouped.get((PipelineScope.DISCOVER, DISCOVER_TARGET), []),
     )
 
 
@@ -158,8 +169,37 @@ async def _validate_agents(session: AsyncSession, project_id: uuid.UUID, data: P
             for i, s in enumerate(pipeline.steps)
             if s.agent_id not in known
         ]
+    if data.discover is not None:
+        errors += [
+            {"loc": ["discover", i, "agent_id"], "msg": "Agent not found in project"}
+            for i, s in enumerate(data.discover)
+            if s.agent_id not in known
+        ]
     if errors:
         raise ValidationFailed("Pipeline references unknown agents", errors=errors)
+
+
+async def _validate_discover(session: AsyncSession, data: PipelineUpdate) -> None:
+    """One read-only agent with the default CLI, whose session can be resumed (R10)."""
+    if not data.discover:
+        return
+    if len(data.discover) > 1:
+        raise DiscoverTooManyStepsError(
+            "O Discover aceita um único agente", errors=[{"loc": ["discover"], "msg": "at most one step"}]
+        )
+    agent = await session.get(Agent, data.discover[0].agent_id)
+    assert agent is not None  # checked by _validate_agents
+    loc = ["discover", 0, "agent_id"]
+    if agent.can_write:
+        raise DiscoverAgentCanWriteError(
+            "O agente de Discover não pode ter permissão de escrita",
+            errors=[{"loc": loc, "msg": "the discover agent must not write"}],
+        )
+    if agent.command:
+        raise DiscoverAgentCustomCommandError(
+            "O agente de Discover não pode ter comando próprio",
+            errors=[{"loc": loc, "msg": "the discover agent must use the default command"}],
+        )
 
 
 async def _replace_steps(
@@ -199,12 +239,17 @@ async def _validate_phase_keys(session: AsyncSession, project_id: uuid.UUID, dat
 async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> PipelineRead:
     await _validate_phase_keys(session, project_id, data)
     await _validate_agents(session, project_id, data)
+    await _validate_discover(session, data)
     for phase, steps in data.phases.items():
         await _replace_steps(session, project_id, PipelineScope.PHASE, phase, steps)
     for column, pipeline in data.columns.items():
         await _replace_steps(session, project_id, PipelineScope.COLUMN, column.value, pipeline.steps)
         col = await get_column_config(session, project_id, column)
         col.auto_advance = pipeline.auto_advance
+    if data.discover is not None:
+        # The discover agent never chains a previous output.
+        steps = [s.model_copy(update={"chain_previous": False}) for s in data.discover]
+        await _replace_steps(session, project_id, PipelineScope.DISCOVER, DISCOVER_TARGET, steps)
     await session.commit()
     session.expire_all()
     return await get_pipeline(session, project_id)

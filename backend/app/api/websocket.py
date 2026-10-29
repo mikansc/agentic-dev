@@ -21,6 +21,7 @@ from app.schemas.ws_messages import (
     RUNNER_PROTOCOL_VERSION,
     AgentRunFinished,
     AgentRunStarted,
+    DiscoverFinished,
     ErrorMsg,
     Heartbeat,
     JobFinished,
@@ -123,11 +124,14 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                 case Heartbeat():
                     await websocket.send_json({"type": "HEARTBEAT_ACK"})
                 case LogStreamMsg():
+                    # Card logs, stage logs, or discover activity (`idea_id`) relayed as DISCOVER_LOG.
                     await orchestrator.handle_log(conn, msg)
                 case JobFinished():
                     await orchestrator.handle_job_finished(conn, msg)
                 case StageFinished():
                     await orchestrator.handle_stage_finished(conn, msg)
+                case DiscoverFinished():
+                    await orchestrator.handle_discover_finished(conn, msg)
                 case AgentRunStarted():
                     await orchestrator.handle_agent_run_started(conn, msg)
                 case AgentRunFinished():

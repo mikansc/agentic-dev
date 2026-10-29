@@ -1,0 +1,121 @@
+"""Discover ideas: a chat with the project's discover agent that may end as a Delivery (feature 019, R1).
+
+Turns do not create AgentRuns: the chat history is the source of truth of the conversation.
+"""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+from app.models.enums import (
+    DiscoverAuthor,
+    DiscoverMessageKind,
+    DiscoverMessageState,
+    DiscoverTurnKind,
+    DiscoverTurnStatus,
+    IdeaStatus,
+)
+from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
+from app.models.types import JSONType, str_enum
+
+IDEA_TITLE_MAX = 120
+IDEA_TEXT_MAX = 20_000
+
+
+class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
+    """`updated_at` is the idea's last activity: touched by every message and turn."""
+
+    __tablename__ = "discover_ideas"
+    __table_args__ = (Index("ix_discover_ideas_project_updated", "project_id", "updated_at"),)
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(200))
+    initial_text: Mapped[str] = mapped_column(Text)
+    status: Mapped[IdeaStatus] = mapped_column(str_enum(IdeaStatus), default=IdeaStatus.REFINING)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    # Last session id the runner reported: the next turn resumes it (R3).
+    agent_session_id: Mapped[str | None] = mapped_column(String(100), default=None)
+    # The turn in progress; at most one per idea (R6). use_alter: turns reference ideas too.
+    active_turn_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("discover_turns.id", ondelete="SET NULL", use_alter=True), default=None
+    )
+    # Draft of the last successful close turn, edited on the review screen before confirming.
+    draft_title: Mapped[str | None] = mapped_column(String(200), default=None)
+    draft_objective: Mapped[str | None] = mapped_column(Text, default=None)
+    draft_prd: Mapped[str | None] = mapped_column(Text, default=None)
+    drafted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    delivery_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("deliveries.id", ondelete="SET NULL"), unique=True, default=None
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+    messages: Mapped[list["DiscoverMessage"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="DiscoverMessage.seq", lazy="raise"
+    )
+    turns: Mapped[list["DiscoverTurn"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="DiscoverTurn.idea_id",
+        lazy="raise",
+    )
+
+    def touch(self) -> None:
+        self.updated_at = utcnow()
+
+
+class DiscoverMessage(UUIDPrimaryKey, Base):
+    __tablename__ = "discover_messages"
+    __table_args__ = (UniqueConstraint("idea_id", "seq"),)
+
+    idea_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discover_ideas.id", ondelete="CASCADE"))
+    # Order within the idea: max(seq) + 1 under the idea's lock.
+    seq: Mapped[int] = mapped_column(Integer)
+    author: Mapped[DiscoverAuthor] = mapped_column(str_enum(DiscoverAuthor))
+    kind: Mapped[DiscoverMessageKind] = mapped_column(str_enum(DiscoverMessageKind))
+    # text: Markdown; answers: the text sent to the agent (R8); error / prd_status: system text.
+    body: Mapped[str | None] = mapped_column(Text, default=None)
+    # questions: {questions, answered}; answers: {question_message_id, answers}; prd_status: {status}.
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+    state: Mapped[DiscoverMessageState] = mapped_column(
+        str_enum(DiscoverMessageState), default=DiscoverMessageState.NORMAL
+    )
+    # The turn this message started (user / prd_status) or produced (agent / error).
+    turn_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("discover_turns.id", ondelete="SET NULL"), default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DiscoverTurn(UUIDPrimaryKey, Base):
+    """One run of the discover agent for an idea (a DISCOVER_DISPATCH job)."""
+
+    __tablename__ = "discover_turns"
+
+    idea_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discover_ideas.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[uuid.UUID] = mapped_column(unique=True)
+    kind: Mapped[DiscoverTurnKind] = mapped_column(str_enum(DiscoverTurnKind))
+    # use_alter: messages reference turns too.
+    trigger_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("discover_messages.id", ondelete="SET NULL", use_alter=True), default=None
+    )
+    status: Mapped[DiscoverTurnStatus] = mapped_column(
+        str_enum(DiscoverTurnStatus), default=DiscoverTurnStatus.RUNNING
+    )
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"), default=None)
+    # Agent.snapshot() at dispatch: later edits of the agent never change what this turn ran.
+    agent_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict)
+    # Session id sent in the dispatch (None on the first turn).
+    resumed_session_id: Mapped[str | None] = mapped_column(String(100), default=None)
+    # The runner could not resume the session and replayed the transcript (R3).
+    session_reset: Mapped[bool] = mapped_column(Boolean, default=False)
+    output: Mapped[str | None] = mapped_column(Text, default=None)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

@@ -199,3 +199,103 @@ def test_pipeline_rejects_unknown_step_fields(client: TestClient) -> None:
     project = make_project(client)
     body = {"columns": {"doing": {"steps": [{"agent_id": "00000000-0000-0000-0000-000000000000", "bogus": 1}]}}}
     assert client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body).status_code == 422
+
+
+def test_create_project_seeds_the_discover_agent(client: TestClient) -> None:
+    import uuid
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import PipelineScope, PipelineStep
+    from tests.conftest import run_db
+
+    project = make_project(client)
+    agents = client.get(f"/api/v1/projects/{project['id']}/agents").json()
+    assert [(a["name"], a["can_write"], a["command"], a["skills"]) for a in agents] == [("Discover", False, None, [])]
+    assert "## Critérios de aceite" in agents[0]["prompt"]
+
+    async def steps(session: AsyncSession) -> list[tuple[str, str, int, uuid.UUID]]:
+        rows = await session.scalars(
+            select(PipelineStep).where(
+                PipelineStep.project_id == uuid.UUID(project["id"]), PipelineStep.scope == PipelineScope.DISCOVER
+            )
+        )
+        return [(s.scope.value, s.target, s.position, s.agent_id) for s in rows]
+
+    assert run_db(steps) == [("discover", "discover", 0, uuid.UUID(agents[0]["id"]))]
+
+
+# ---------- discover pipeline (feature 019, US5) ----------
+
+
+def _discover_pipeline(client: TestClient, project_id: str) -> list[dict[str, Any]]:
+    response = client.get(f"/api/v1/projects/{project_id}/pipeline")
+    assert response.status_code == 200
+    steps: list[dict[str, Any]] = response.json()["discover"]
+    return steps
+
+
+def test_pipeline_returns_the_discover_step(client: TestClient) -> None:
+    project = make_project(client)
+    steps = _discover_pipeline(client, project["id"])
+    assert len(steps) == 1 and steps[0]["agent"]["name"] == "Discover"
+    assert steps[0]["chain_previous"] is False
+
+
+def test_pipeline_put_replaces_or_removes_the_discover_step(client: TestClient) -> None:
+    project = make_project(client)
+    url = f"/api/v1/projects/{project['id']}/pipeline"
+    seeded = _discover_pipeline(client, project["id"])[0]["agent_id"]
+    other = make_agent(client, project["id"], name="Grill", model=None, skills=[])
+
+    replaced = client.put(url, json={"discover": [{"agent_id": other["id"], "chain_previous": True}]})
+    assert replaced.status_code == 200, replaced.text
+    assert [(s["agent_id"], s["chain_previous"]) for s in replaced.json()["discover"]] == [(other["id"], False)]
+
+    # Omitted: nothing changes.
+    assert client.put(url, json={"phases": {}}).json()["discover"][0]["agent_id"] == other["id"]
+
+    removed = client.put(url, json={"discover": []})
+    assert removed.status_code == 200 and removed.json()["discover"] == []
+    assert client.put(url, json={"discover": [{"agent_id": seeded}]}).json()["discover"][0]["agent_id"] == seeded
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"can_write": True}, "discover_agent_can_write"),
+        ({"command": "/grill"}, "discover_agent_custom_command"),
+    ],
+)
+def test_pipeline_rejects_incompatible_discover_agents(client: TestClient, fields: dict[str, Any], code: str) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Writer", model=None, skills=[], **fields)
+    response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"discover": [{"agent_id": agent["id"]}]})
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == code
+    assert _discover_pipeline(client, project["id"])[0]["agent"]["name"] == "Discover"
+
+
+def test_pipeline_rejects_two_discover_steps(client: TestClient) -> None:
+    project = make_project(client)
+    seeded = _discover_pipeline(client, project["id"])[0]["agent_id"]
+    other = make_agent(client, project["id"], name="Grill", model=None, skills=[])
+    body = {"discover": [{"agent_id": seeded}, {"agent_id": other["id"]}]}
+    response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)
+    assert response.status_code == 422 and response.json()["code"] == "discover_too_many_steps"
+
+
+def test_pipeline_rejects_unknown_discover_agent(client: TestClient) -> None:
+    project = make_project(client)
+    body = {"discover": [{"agent_id": "00000000-0000-0000-0000-000000000000"}]}
+    response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)
+    assert response.status_code == 422
+
+
+def test_agent_used_by_discover_cannot_be_deleted(client: TestClient) -> None:
+    project = make_project(client)
+    seeded = _discover_pipeline(client, project["id"])[0]["agent_id"]
+    response = client.delete(f"/api/v1/projects/{project['id']}/agents/{seeded}")
+    assert response.status_code == 409
+    assert [(u["scope"], u["target"]) for u in response.json()["usages"]] == [("discover", "discover")]

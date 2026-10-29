@@ -1,5 +1,8 @@
 import {
   BACK_TO_DASHBOARD_LABEL,
+  deliveryPath,
+  ideaPath,
+  ideaReviewPath,
   GLOBAL_SETTINGS_PATH,
   isSettingsPath,
   parseDeliveriesTab,
@@ -53,6 +56,9 @@ describe('switchProjectPath', () => {
     ['/projects/a/agents', '/projects/b/agents'],
     ['/projects/a/runner', '/projects/b/runner'],
     ['/projects/a/settings', '/projects/b/settings'],
+    ['/projects/a/discover', '/projects/b/discover'],
+    ['/projects/a/discover/i1', '/projects/b/discover'],
+    ['/projects/a/discover/i1/review', '/projects/b/discover'],
     ['/', '/projects/b/board'],
   ])('%s → %s', (from, to) => {
     expect(switchProjectPath(from, 'b')).toBe(to);
@@ -65,6 +71,7 @@ describe('tab parsing', () => {
     expect(parseDeliveriesTab('xyz')).toBe('active');
     expect(parseDeliveriesTab(undefined)).toBe('active');
     expect(parsePipelinesTab('columns')).toBe('columns');
+    expect(parsePipelinesTab('discover')).toBe('discover');
     expect(parsePipelinesTab('xyz')).toBe('phases');
   });
 });
@@ -88,5 +95,15 @@ describe('settings area', () => {
 
   it.each(['/', '/projects/a/settings', '/settingsx', '/tokens', '/login'])('%s is outside it', (path) => {
     expect(isSettingsPath(path)).toBe(false);
+  });
+});
+
+describe('discover paths', () => {
+  it('builds idea, review and delivery addresses', () => {
+    expect(projectPath('a', 'discover')).toBe('/projects/a/discover');
+    expect(ideaPath('a', 'i1')).toBe('/projects/a/discover/i1');
+    expect(ideaReviewPath('a', 'i1')).toBe('/projects/a/discover/i1/review');
+    expect(deliveryPath('a', 'd1')).toBe('/projects/a/deliveries?delivery=d1');
+    expect(parseProjectPath('/projects/a/discover/i1')).toEqual({ projectId: 'a', section: 'discover', tab: 'i1' });
   });
 });

@@ -6,7 +6,21 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ProjectContext } from '../components/layout/ProjectLayout';
 import { theme } from '../styles/theme';
-import type { Agent, AgentRun, AppSettings, DeliverySummary, Me, PhaseConfig, Pipeline, PipelineStep, Project, TaskCard } from '../types/api';
+import type {
+  Agent,
+  AgentRun,
+  AppSettings,
+  DeliverySummary,
+  Idea,
+  IdeaMessage,
+  IdeaTurn,
+  Me,
+  PhaseConfig,
+  Pipeline,
+  PipelineStep,
+  Project,
+  TaskCard,
+} from '../types/api';
 
 interface RenderOptions {
   client?: QueryClient;
@@ -240,4 +254,51 @@ export function unauthorized() {
     config,
     data: { detail: 'Authentication required', code: 'unauthenticated' },
   });
+}
+
+export function makeIdeaMessage(overrides: Partial<IdeaMessage> = {}): IdeaMessage {
+  return {
+    id: 'm1',
+    seq: 1,
+    author: 'user',
+    kind: 'text',
+    body: 'Quero exportar relatórios em PDF',
+    payload: null,
+    state: 'normal',
+    turn_id: 't1',
+    created_at: '2026-10-28T10:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeIdeaTurn(overrides: Partial<IdeaTurn> = {}): IdeaTurn {
+  return {
+    id: 't1',
+    kind: 'chat',
+    status: 'running',
+    agent_name: 'Discover',
+    started_at: '2026-10-28T10:00:00Z',
+    finished_at: null,
+    ...overrides,
+  };
+}
+
+export function makeIdea(overrides: Partial<Idea> = {}): Idea {
+  return {
+    id: 'i1',
+    project_id: 'p1',
+    title: 'Exportar relatórios em PDF',
+    status: 'refining',
+    created_at: '2026-10-28T10:00:00Z',
+    updated_at: '2026-10-28T10:00:00Z',
+    delivery_id: null,
+    has_active_turn: false,
+    initial_text: 'Quero exportar relatórios em PDF',
+    messages: [makeIdeaMessage()],
+    active_turn: null,
+    draft: null,
+    closed_at: null,
+    discarded_at: null,
+    ...overrides,
+  };
 }

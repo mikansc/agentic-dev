@@ -1,0 +1,298 @@
+"""Discover turns on the runner: DISCOVER_DISPATCH / DISCOVER_FINISHED, LOG_STREAM and runner loss (feature 019)."""
+
+import uuid
+
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurn, DiscoverTurnKind
+from app.services import discover
+from app.services.connection_manager import manager
+from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
+from app.services.orchestrator import orchestrator
+from tests.conftest import (
+    finish_discover_turn,
+    get_idea,
+    make_idea,
+    make_project,
+    run_db,
+    run_in_app,
+    runner_online,
+    sync_runner,
+)
+from tests.test_websocket_protocol import receive_until, wait_for
+
+TEXT_REPLY = {"type": "text", "text": "Entendi. **Quem** vai exportar?"}
+
+
+def stored_idea(idea_id: str) -> DiscoverIdea:
+    async def work(session: AsyncSession) -> DiscoverIdea:
+        idea = await session.get(DiscoverIdea, uuid.UUID(idea_id))
+        assert idea is not None
+        return idea
+
+    return run_db(work)
+
+
+def stored_turn(turn_id: str) -> DiscoverTurn:
+    async def work(session: AsyncSession) -> DiscoverTurn:
+        turn = await session.get(DiscoverTurn, uuid.UUID(turn_id))
+        assert turn is not None
+        return turn
+
+    return run_db(work)
+
+
+def start_close_turn(client: TestClient, idea_id: str) -> None:
+    """What POST /ideas/{id}/close does: a prd_status message and a close turn sent to the runner."""
+
+    async def work(session: AsyncSession) -> None:
+        idea = await discover.lock_idea(session, uuid.UUID(idea_id))
+        step = await discover.check_can_start_turn(session, idea)
+        status = await discover.add_message(
+            session,
+            idea,
+            author=DiscoverAuthor.SYSTEM,
+            kind=DiscoverMessageKind.PRD_STATUS,
+            body=discover.PRD_STATUS_TEXT["generating"],
+            payload={"status": "generating"},
+        )
+        turn = await discover.start_turn(session, idea, DiscoverTurnKind.CLOSE, status, step)
+        await session.commit()
+        await orchestrator.dispatch_discover_turn(session, idea, turn)
+
+    run_in_app(client, work)
+
+
+def test_turn_is_dispatched_with_the_discover_agent(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar relatórios\nem PDF")
+        dispatch = runner.receive_json()
+
+    assert idea["title"] == "Exportar relatórios"
+    assert idea["active_turn"]["status"] == "running" and idea["active_turn"]["kind"] == "chat"
+    assert idea["active_turn"]["agent_name"] == "Discover"
+    assert dispatch["type"] == "DISCOVER_DISPATCH"
+    assert (dispatch["idea_id"], dispatch["turn_id"], dispatch["kind"]) == (idea["id"], idea["active_turn"]["id"], "chat")
+    assert (dispatch["project_name"], dispatch["base_branch"]) == ("Demo", "main")
+    assert (dispatch["session_id"], dispatch["transcript"]) == (None, "")
+    assert dispatch["message"] == "Exportar relatórios\nem PDF"
+    step = dispatch["step"]
+    assert (step["name"], step["can_write"], step["command"], step["step_index"]) == ("Discover", False, None, 0)
+    assert stored_turn(idea["active_turn"]["id"]).agent_snapshot["name"] == "Discover"
+
+
+def test_successful_turn_records_reply_and_session(client: TestClient) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        idea = make_idea(client, project["id"])
+        runner.receive_json()
+        receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+        finished = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-42")
+        update = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+        assert update == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"]}
+
+    assert finished["active_turn"] is None and finished["has_active_turn"] is False
+    reply = finished["messages"][-1]
+    assert (reply["author"], reply["kind"], reply["body"]) == ("agent", "text", TEXT_REPLY["text"])
+    assert reply["turn_id"] == idea["active_turn"]["id"]
+    assert [m["seq"] for m in finished["messages"]] == [1, 2]
+    assert stored_idea(idea["id"]).agent_session_id == "sess-42"
+    turn = stored_turn(idea["active_turn"]["id"])
+    assert (turn.status, turn.session_reset, turn.finished_at is not None) == ("succeeded", False, True)
+
+
+def test_second_turn_resumes_the_session_with_the_transcript(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar PDF")
+        runner.receive_json()
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-1")
+
+        async def second(session: AsyncSession) -> None:
+            locked = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+            step = await discover.check_can_start_turn(session, locked)
+            message = await discover.add_message(
+                session, locked, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body="Só admins"
+            )
+            turn = await discover.start_turn(session, locked, DiscoverTurnKind.CHAT, message, step)
+            await session.commit()
+            await orchestrator.dispatch_discover_turn(session, locked, turn)
+
+        run_in_app(client, second)
+        dispatch = runner.receive_json()
+
+    assert dispatch["session_id"] == "sess-1"
+    assert dispatch["message"] == "Só admins"
+    assert dispatch["transcript"] == f"### Usuário\nExportar PDF\n\n### Agente\n{TEXT_REPLY['text']}"
+
+
+def test_questions_reply_creates_a_pending_card(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    questions = {
+        "type": "questions",
+        "text": "Preciso decidir duas coisas:",
+        "questions": [
+            {
+                "question": "Qual formato?",
+                "header": "Formato",
+                "multiSelect": False,
+                "options": [{"label": "PDF", "description": "", "recommended": True}, {"label": "CSV", "description": ""}],
+            }
+        ],
+    }
+    finished = finish_discover_turn(client, idea, questions)
+    card = finished["messages"][-1]
+    assert (card["author"], card["kind"], card["body"]) == ("agent", "questions", "Preciso decidir duas coisas:")
+    assert card["payload"]["answered"] is False
+    assert [o["label"] for o in card["payload"]["questions"][0]["options"]] == ["PDF", "CSV"]
+
+
+def test_invalid_envelope_falls_back_to_raw_text(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finished = finish_discover_turn(client, idea, "Resposta solta, sem envelope")
+    reply = finished["messages"][-1]
+    assert (reply["kind"], reply["body"]) == ("text", "Resposta solta, sem envelope")
+
+
+def test_failed_turn_marks_the_message_and_adds_an_error(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finished = finish_discover_turn(client, idea, "", status="failed", error="claude: rate limited", session_id=None)
+    origin, error = finished["messages"]
+    assert (origin["author"], origin["state"]) == ("user", "failed")
+    assert (error["author"], error["kind"]) == ("system", "error")
+    assert "claude: rate limited" in error["body"]
+    assert finished["active_turn"] is None
+    assert stored_idea(idea["id"]).agent_session_id is None
+
+
+def test_cancelled_finish_marks_the_message_interrupted(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finished = finish_discover_turn(client, idea, "", status="cancelled")
+    assert [m["state"] for m in finished["messages"]] == ["interrupted"]
+    assert finished["active_turn"] is None
+
+
+def test_stale_finish_is_ignored(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"])
+        dispatch = runner.receive_json()
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        late = {
+            "type": "DISCOVER_FINISHED",
+            "job_id": dispatch["job_id"],
+            "idea_id": idea["id"],
+            "turn_id": dispatch["turn_id"],
+            "status": "failed",
+            "output": "",
+            "error": "late",
+        }
+        runner.send_json(late)
+        runner.send_json({**late, "job_id": str(uuid.uuid4()), "turn_id": str(uuid.uuid4())})  # unknown job
+        sync_runner(runner)
+    after = get_idea(client, idea["id"])
+    assert [(m["author"], m["state"]) for m in after["messages"]] == [("user", "normal"), ("agent", "normal")]
+    assert stored_turn(dispatch["turn_id"]).status == "succeeded"
+
+
+def test_session_reset_is_recorded(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"])
+        runner.receive_json()
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-new", session_reset=True)
+    assert stored_turn(idea["active_turn"]["id"]).session_reset is True
+    assert stored_idea(idea["id"]).agent_session_id == "sess-new"
+
+
+def test_runner_loss_fails_active_turns(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"])
+        runner.receive_json()
+        assert manager.runners_for(uuid.UUID(project["id"]))[0].active_jobs != {}
+
+    wait_for(lambda: get_idea(client, idea["id"])["active_turn"] is None)
+    after = get_idea(client, idea["id"])
+    origin, error = after["messages"]
+    assert origin["state"] == "failed"
+    assert (error["kind"], error["body"]) == ("error", "Runner desconectado")
+    assert stored_turn(idea["active_turn"]["id"]).status == "failed"
+
+
+def test_dispatch_without_runner_fails_the_turn(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], direct=True)
+    assert idea["active_turn"] is None
+    assert [(m["kind"], m["state"]) for m in idea["messages"]] == [("text", "failed"), ("error", "normal")]
+
+
+def test_log_stream_with_idea_id_is_broadcast(client: TestClient) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        idea = make_idea(client, project["id"])
+        dispatch = runner.receive_json()
+        runner.send_json(
+            {"type": "LOG_STREAM", "job_id": dispatch["job_id"], "idea_id": idea["id"], "stream": "stdout", "chunk": "Lendo src/"}
+        )
+        log = receive_until(browser, lambda m: m["type"] == "DISCOVER_LOG")
+    assert log == {"type": "DISCOVER_LOG", "idea_id": idea["id"], "turn_id": dispatch["turn_id"], "chunk": "Lendo src/"}
+
+
+def test_close_turn_stores_the_draft(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar PDF")
+        runner.receive_json()
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        start_close_turn(client, idea["id"])
+        dispatch = runner.receive_json()
+        assert (dispatch["kind"], dispatch["message"]) == ("close", DISCOVER_CLOSE_INSTRUCTION)
+        assert get_idea(client, idea["id"])["messages"][-1]["payload"] == {"status": "generating"}
+        prd = {"type": "prd", "title": "Exportar PDF", "objective": "Permitir exportar.", "prd": "# Exportar PDF"}
+        finished = finish_discover_turn(client, idea, prd, runner=runner)
+
+    status = finished["messages"][-1]
+    assert (status["kind"], status["payload"], status["body"]) == ("prd_status", {"status": "ready"}, "PRD gerado")
+    draft = finished["draft"]
+    assert (draft["title"], draft["objective"], draft["prd"]) == ("Exportar PDF", "Permitir exportar.", "# Exportar PDF")
+    assert draft["drafted_at"] is not None
+
+
+def test_invalid_close_reply_fails_the_close(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finish_discover_turn(client, idea, TEXT_REPLY)
+    with runner_online(client, project) as runner:
+        start_close_turn(client, idea["id"])
+        runner.receive_json()
+        finished = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+    status = [m for m in finished["messages"] if m["kind"] == "prd_status"][-1]
+    assert status["payload"] == {"status": "failed"}
+    assert finished["messages"][-1]["body"] == "Resposta de fechamento inválida"
+    assert finished["draft"] is None
+    assert stored_turn(status["turn_id"]).status == "failed"
+
+
+async def _start_chat(session: AsyncSession, idea_id: str) -> None:
+    """Starts a chat turn for the idea's last message without dispatching it (no runner involved)."""
+    idea = await discover.lock_idea(session, uuid.UUID(idea_id))
+    message = (await discover.list_messages(session, idea.id))[-1]
+    await discover.start_turn(session, idea, DiscoverTurnKind.CHAT, message)
