@@ -7,6 +7,7 @@ import { ChatInput } from '../components/discover/ChatInput';
 import { ChatThread } from '../components/discover/ChatThread';
 import { AgentMissingNotice, isAgentMissing, Notice, useDiscoverAgentMissing } from '../components/discover/DiscoverNotices';
 import { IdeaHeader } from '../components/discover/IdeaHeader';
+import { IdeaSideCard } from '../components/discover/IdeaSideCard';
 import {
   answersByQuestion,
   chatBlockReason,
@@ -29,7 +30,29 @@ const Page = styled.div`
   display: flex;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(4)};
-  max-width: 900px;
+  max-width: 1200px;
+`;
+
+// The card comes first in the DOM; only the grid areas change at the breakpoint, so the chat never remounts.
+const Layout = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-areas: 'chat side';
+  gap: ${({ theme }) => theme.space(4)};
+  align-items: start;
+
+  @media (max-width: 900px) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'side' 'chat';
+  }
+`;
+
+const ChatColumn = styled.div`
+  grid-area: chat;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: ${({ theme }) => theme.space(4)};
 `;
 
 const Banner = styled.div`
@@ -117,63 +140,68 @@ export function IdeaChatPage() {
 
   return (
     <Page>
-      <IdeaHeader
-        idea={current}
-        runnerOnline={online}
-        onClose={() => close.mutate()}
-        closing={close.isPending}
-        onDiscard={() => discard.mutateAsync()}
-        discarding={discard.isPending}
-        discardError={discard.error ? actionError(discard.error) : null}
-      />
-      {prdReady && current.draft && refining && (
-        <Banner role="status">
-          PRD gerado.
-          <Link to={reviewHref}>Revisar PRD</Link>
-        </Banner>
-      )}
-      <ChatThread
-        messages={current.messages}
-        renderMessage={(m) => (
-          <MessageBubble
-            message={m}
-            answers={answers.get(m.id)}
-            canRetry={refining && !turn && retryable?.id === m.id}
-            onRetry={() => retry.mutate(m.id)}
-            retrying={retry.isPending}
-            onAnswer={
-              refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
-            }
-            answerDisabled={!online || Boolean(turn) || answer.isPending || missing}
-            reviewHref={refining && current.draft ? reviewHref : undefined}
-          />
-        )}
-      >
-        {turn && (
-          <ThinkingIndicator
-            ideaId={current.id}
-            turn={turn}
-            onCancel={() => cancel.mutate(turn.id)}
-            cancelling={cancel.isPending}
-          />
-        )}
-      </ChatThread>
-      {lastError && !isAgentMissing(lastError) && <ErrorText role="alert">{actionError(lastError)}</ErrorText>}
-      {refining ? (
-        <ChatInput onSend={(text) => send.mutateAsync(text)} blockedReason={blockedReason} pending={send.isPending} />
-      ) : (
-        <Notice $tone="muted" role="status" data-testid="read-only-banner">
-          {current.status === 'closed'
-            ? 'Ideia fechada: a conversa fica disponível somente para leitura.'
-            : 'Ideia descartada: a conversa fica disponível somente para leitura.'}
-          {current.delivery_id && (
-            <>
-              {' '}
-              <Link to={deliveryPath(project.id, current.delivery_id)}>Ver Entrega</Link>
-            </>
+      <IdeaHeader idea={current} />
+      <Layout>
+        <IdeaSideCard
+          idea={current}
+          runnerOnline={online}
+          onClose={() => close.mutate()}
+          closing={close.isPending}
+          onDiscard={() => discard.mutateAsync()}
+          discarding={discard.isPending}
+          discardError={discard.error ? actionError(discard.error) : null}
+        />
+        <ChatColumn>
+          {prdReady && current.draft && refining && (
+            <Banner role="status">
+              PRD gerado.
+              <Link to={reviewHref}>Revisar PRD</Link>
+            </Banner>
           )}
-        </Notice>
-      )}
+          <ChatThread
+            messages={current.messages}
+            renderMessage={(m) => (
+              <MessageBubble
+                message={m}
+                answers={answers.get(m.id)}
+                canRetry={refining && !turn && retryable?.id === m.id}
+                onRetry={() => retry.mutate(m.id)}
+                retrying={retry.isPending}
+                onAnswer={
+                  refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
+                }
+                answerDisabled={!online || Boolean(turn) || answer.isPending || missing}
+                reviewHref={refining && current.draft ? reviewHref : undefined}
+              />
+            )}
+          >
+            {turn && (
+              <ThinkingIndicator
+                ideaId={current.id}
+                turn={turn}
+                onCancel={() => cancel.mutate(turn.id)}
+                cancelling={cancel.isPending}
+              />
+            )}
+          </ChatThread>
+          {lastError && !isAgentMissing(lastError) && <ErrorText role="alert">{actionError(lastError)}</ErrorText>}
+          {refining ? (
+            <ChatInput onSend={(text) => send.mutateAsync(text)} blockedReason={blockedReason} pending={send.isPending} />
+          ) : (
+            <Notice $tone="muted" role="status" data-testid="read-only-banner">
+              {current.status === 'closed'
+                ? 'Ideia fechada: a conversa fica disponível somente para leitura.'
+                : 'Ideia descartada: a conversa fica disponível somente para leitura.'}
+              {current.delivery_id && (
+                <>
+                  {' '}
+                  <Link to={deliveryPath(project.id, current.delivery_id)}>Ver Entrega</Link>
+                </>
+              )}
+            </Notice>
+          )}
+        </ChatColumn>
+      </Layout>
     </Page>
   );
 }
