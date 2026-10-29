@@ -14,8 +14,10 @@ import { GripVertical, Lock, MoreHorizontal, Pencil, Trash2 } from 'lucide-react
 import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Muted, Row } from '../../styles/ui';
-import type { ProjectPhase } from '../../types/api';
+import type { Agent, ProjectPhase } from '../../types/api';
 import { Modal } from '../layout/Modal';
+import { StepList } from './PipelineBox';
+import type { StepDraft } from './StepEditor';
 
 const CardRow = styled.ol`
   list-style: none;
@@ -23,16 +25,17 @@ const CardRow = styled.ol`
   padding: 2px 2px 8px;
   display: flex;
   flex-wrap: nowrap;
+  align-items: flex-start;
   overflow-x: auto;
   gap: ${({ theme }) => theme.space(2)};
 `;
 
 const Card = styled.li<{ $pending?: boolean }>`
-  flex: 0 0 220px;
+  flex: 0 0 320px;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   padding: 8px 10px;
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.md};
@@ -117,12 +120,32 @@ export function RemoveDialog({ phase, onConfirm, onClose }: { phase: ProjectPhas
   );
 }
 
-interface CardProps {
+/** What every card needs to show and change its phase's steps. */
+interface StepProps {
+  stepsByKey: Record<string, StepDraft[]>;
+  agents: Agent[];
+  onStepsChange: (phaseKey: string, steps: StepDraft[]) => void;
+  onOpenAgents: () => void;
+}
+
+interface CardProps extends StepProps {
   phase: ProjectPhase;
   disabledStructure: boolean;
   pending: boolean;
   onEdit: (phase: ProjectPhase) => void;
   onRemove: (phase: ProjectPhase) => void;
+}
+
+function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, disabled }: StepProps & { phase: ProjectPhase; disabled: boolean }) {
+  return (
+    <StepList
+      entries={stepsByKey[phase.key] ?? []}
+      agents={agents}
+      disabled={disabled}
+      onChange={(steps) => onStepsChange(phase.key, steps)}
+      onOpenAgents={onOpenAgents}
+    />
+  );
 }
 
 function MoreMenu({ phase, disabled, onRemove }: { phase: ProjectPhase; disabled: boolean; onRemove: () => void }) {
@@ -173,7 +196,7 @@ function MoreMenu({ phase, disabled, onRemove }: { phase: ProjectPhase; disabled
   );
 }
 
-function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove }: CardProps) {
+function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...steps }: CardProps) {
   const disabled = disabledStructure || pending;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } = useSortable({
     id: phase.key,
@@ -201,11 +224,18 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove }: CardP
         <MoreMenu phase={phase} disabled={disabled} onRemove={() => onRemove(phase)} />
       </Head>
       {phase.description && <Description>{phase.description}</Description>}
+      <PhaseSteps phase={phase} disabled={pending} {...steps} />
     </Card>
   );
 }
 
-function FixedCard({ phase, onEdit }: Pick<CardProps, 'phase' | 'onEdit'>) {
+/** Execution's agents live in the Kanban columns, so its card only points there (research R8 of feature 023). */
+function FixedCard({
+  phase,
+  onEdit,
+  onGoToColumns,
+  ...steps
+}: StepProps & Pick<CardProps, 'phase' | 'onEdit'> & { onGoToColumns: () => void }) {
   return (
     <Card data-testid={`phase-card-${phase.key}`}>
       <Head>
@@ -218,11 +248,23 @@ function FixedCard({ phase, onEdit }: Pick<CardProps, 'phase' | 'onEdit'>) {
         </Button>
       </Head>
       {phase.description && <Description>{phase.description}</Description>}
+      {phase.key === 'execution' ? (
+        <>
+          <Muted>Os agentes da Execução são configurados nas colunas do Kanban.</Muted>
+          <div>
+            <Button type="button" $variant="ghost" onClick={onGoToColumns}>
+              Colunas do Kanban
+            </Button>
+          </div>
+        </>
+      ) : (
+        <PhaseSteps phase={phase} disabled={false} {...steps} />
+      )}
     </Card>
   );
 }
 
-interface Props {
+interface Props extends StepProps {
   phases: ProjectPhase[];
   /** Active deliveries: adding, moving and removing are off; editing the texts stays on. */
   disabledStructure: boolean;
@@ -232,13 +274,16 @@ interface Props {
   onRemove: (phase: ProjectPhase) => void;
   /** `toIndex` counts the free phases only. */
   onMove: (key: string, toIndex: number) => void;
+  onGoToColumns: () => void;
 }
 
 /**
- * One horizontal row of phase cards. Only the free phases are sortable; the fixed ones are rendered
- * after the sortable context, so nothing can be dropped after them (FR-010).
+ * One horizontal row of phase cards, each with its title, description and steps (feature 024).
+ * Phases and steps sort in separate dnd-kit contexts, each started only from its own handle.
+ * Only the free phases are sortable; the fixed ones are rendered after the sortable context,
+ * so nothing can be dropped after them (FR-010).
  */
-export function PhaseCardRow({ phases, disabledStructure, pendingKeys, onEdit, onRemove, onMove }: Props) {
+export function PhaseCardRow({ phases, disabledStructure, pendingKeys, onEdit, onRemove, onMove, onGoToColumns, ...steps }: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -285,11 +330,12 @@ export function PhaseCardRow({ phases, disabledStructure, pendingKeys, onEdit, o
               pending={pendingKeys.has(phase.key)}
               onEdit={onEdit}
               onRemove={onRemove}
+              {...steps}
             />
           ))}
         </SortableContext>
         {fixed.map((phase) => (
-          <FixedCard key={phase.key} phase={phase} onEdit={onEdit} />
+          <FixedCard key={phase.key} phase={phase} onEdit={onEdit} onGoToColumns={onGoToColumns} {...steps} />
         ))}
       </CardRow>
     </DndContext>

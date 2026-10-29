@@ -90,7 +90,7 @@ describe('PipelineSettings', () => {
   it('shows one tab at a time, phases first', async () => {
     mockApi();
     renderPage();
-    expect(await screen.findByTestId('pipeline-Discovery')).toBeInTheDocument();
+    expect(await screen.findByTestId('phase-card-discovery')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Fases da entrega' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByTestId('pipeline-Doing')).not.toBeInTheDocument();
     // The phases tab is autosaved.
@@ -100,7 +100,7 @@ describe('PipelineSettings', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/columns');
     expect(screen.getByRole('tab', { name: 'Colunas do Kanban' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('pipeline-Doing')).toBeInTheDocument();
-    expect(screen.queryByTestId('pipeline-Discovery')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('phase-card-discovery')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /salvar pipeline/i })).toBeInTheDocument();
   });
 
@@ -113,7 +113,7 @@ describe('PipelineSettings', () => {
   it('falls back to the phases tab for an unknown tab', async () => {
     mockApi();
     renderPage('/projects/p1/pipelines/xyz');
-    expect(await screen.findByTestId('pipeline-Discovery')).toBeInTheDocument();
+    expect(await screen.findByTestId('phase-card-discovery')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines');
   });
 
@@ -144,7 +144,7 @@ describe('PipelineSettings', () => {
     it('lists only read-only agents without a command, plus "Nenhum"', async () => {
       mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent, scripted]);
       renderPage();
-      await screen.findByTestId('pipeline-Discovery');
+      await screen.findByTestId('phase-card-discovery');
       await showDiscover();
       expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/discover');
       const select = await screen.findByLabelText('Agente de Discover');

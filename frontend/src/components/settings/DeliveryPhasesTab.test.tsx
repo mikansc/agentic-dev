@@ -53,29 +53,31 @@ function setup({
 }
 
 const row = () => screen.findByRole('list', { name: 'Fases da entrega' });
-const cardNames = () =>
-  within(screen.getByRole('list', { name: 'Fases da entrega' }))
-    .getAllByRole('listitem')
-    .map((li) => li.querySelector('strong')!.textContent);
-const gridTitles = () => screen.getAllByTestId(/^pipeline-/).map((box) => box.querySelector('strong')!.textContent);
+/** The phase cards only: each card holds its own list of steps. */
+const cards = () => [...screen.getByRole('list', { name: 'Fases da entrega' }).children] as HTMLElement[];
+const cardNames = () => cards().map((li) => li.querySelector('strong')!.textContent);
+const card = (key: string) => within(screen.getByTestId(`phase-card-${key}`));
 
-/** jsdom has no layout: give each free card a slot on a horizontal line so the keyboard sensor can move. */
+function mockRect(el: Element, x: number, y: number, width: number, height: number) {
+  const rect = { x, y, left: x, top: y, right: x + width, bottom: y + height, width, height };
+  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ ...rect, toJSON: () => rect } as DOMRect);
+}
+
+/** jsdom has no layout: give each card a slot on a horizontal line so the keyboard sensor can move. */
 function layOutCards() {
-  const cards = within(screen.getByRole('list', { name: 'Fases da entrega' })).getAllByRole('listitem');
-  cards.forEach((card, i) => {
-    const rect = { x: i * 230, y: 0, left: i * 230, top: 0, right: i * 230 + 220, bottom: 60, width: 220, height: 60 };
-    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ ...rect, toJSON: () => rect } as DOMRect);
-  });
+  cards().forEach((li, i) => mockRect(li, i * 330, 0, 320, 200));
 }
 
 describe('DeliveryPhasesTab', () => {
   describe('cards (US1)', () => {
-    it('keeps the header text and has no manual save buttons', async () => {
+    it('has one header text for phases and steps and no manual save buttons', async () => {
       setup();
       await row();
       expect(screen.getByText('Fases da entrega', { selector: 'strong' })).toBeInTheDocument();
-      expect(screen.getByText(/Adicione, renomeie ou remova fases de refinamento\./)).toBeInTheDocument();
-      expect(screen.getByText(/Lista de Tarefas e Execução são fixas no fim: podem ser renomeadas, mas não removidas\./)).toBeInTheDocument();
+      expect(screen.getByText(/Adicione, renomeie, reordene ou remova fases e escolha os agentes de cada uma\./)).toBeInTheDocument();
+      expect(screen.getByText(/Os passos rodam em sequência: um só inicia se o anterior concluir com sucesso\./)).toBeInTheDocument();
+      expect(screen.getByText(/Lista de Tarefas e Execução são fixas no fim\./)).toBeInTheDocument();
+      expect(screen.queryByText(/Escolha os agentes de cada etapa/)).not.toBeInTheDocument();
       for (const name of [/descartar/i, /salvar fases/i, /salvar pipeline/i]) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
       }
@@ -129,7 +131,9 @@ describe('DeliveryPhasesTab', () => {
     });
 
     it('reorders with the keyboard and ignores a drop on the same place', async () => {
-      const { updatePhases } = setup();
+      const pipeline = emptyPipeline();
+      phaseSteps(pipeline, 'discovery').push({ agent_id: 'dev', chain_previous: false });
+      const { updatePhases, updatePipeline } = setup({ pipeline });
       await row();
       layOutCards();
       const handle = screen.getByRole('button', { name: 'Reordenar Discovery' });
@@ -157,9 +161,10 @@ describe('DeliveryPhasesTab', () => {
         'task_breakdown',
         'execution',
       ]);
-      expect(cardNames()[0]).toBe('Estudos Técnicos');
-      // The grid follows the cards.
-      expect(gridTitles().slice(0, 2)).toEqual(['Estudos Técnicos', 'Discovery']);
+      expect(cardNames().slice(0, 2)).toEqual(['Estudos Técnicos', 'Discovery']);
+      // The steps move with their card, and moving a phase saves no steps.
+      expect(card('discovery').getByLabelText('Agente do passo 1')).toHaveValue('dev');
+      expect(updatePipeline).not.toHaveBeenCalled();
     });
 
     it('removes a phase after the confirmation dialog', async () => {
@@ -199,35 +204,39 @@ describe('DeliveryPhasesTab', () => {
     });
   });
 
-  describe('agents grid (US2)', () => {
-    it('has one box per phase, Execução pointing to the columns', async () => {
-      setup();
+  describe('unified cards (feature 024)', () => {
+    it('shows title, description and steps in the same card and no separate grid', async () => {
+      const pipeline = emptyPipeline();
+      phaseSteps(pipeline, 'discovery').push({ agent_id: 'dev', chain_previous: false });
+      setup({ pipeline });
       await row();
-      expect(gridTitles()).toEqual(['Discovery', 'Estudos Técnicos', 'Decisões Técnicas', 'Lista de Tarefas', 'Execução']);
-      const execution = screen.getByTestId('pipeline-Execução');
-      expect(execution).toHaveTextContent('Os agentes da Execução são configurados nas colunas do Kanban.');
-      await userEvent.click(within(execution).getByRole('button', { name: 'Colunas do Kanban' }));
-      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/columns');
+      const discovery = card('discovery');
+      expect(discovery.getByText('Discovery')).toBeInTheDocument();
+      expect(discovery.getByText('Requisitos, escopo e critérios de aceite')).toBeInTheDocument();
+      expect(discovery.getByLabelText('Agente do passo 1')).toHaveValue('dev');
+      expect(discovery.getByRole('button', { name: /passo/i })).toBeEnabled();
+      expect(screen.queryAllByTestId(/^pipeline-/)).toHaveLength(0);
     });
 
     it('autosaves each step change with only that phase', async () => {
       const { updatePipeline } = setup();
-      const tasks = await screen.findByTestId('pipeline-Lista de Tarefas');
-      await userEvent.click(within(tasks).getByRole('button', { name: /passo/i }));
+      await row();
+      const discovery = card('discovery');
+      await userEvent.click(discovery.getByRole('button', { name: /passo/i }));
       await waitFor(() => expect(updatePipeline).toHaveBeenCalledTimes(1));
       expect(updatePipeline.mock.calls[0]![1]).toEqual({
-        phases: { task_breakdown: [{ agent_id: 'dev', chain_previous: false }] },
+        phases: { discovery: [{ agent_id: 'dev', chain_previous: false }] },
       });
 
-      await userEvent.click(within(tasks).getByRole('button', { name: /passo/i }));
+      await userEvent.click(discovery.getByRole('button', { name: /passo/i }));
       await waitFor(() => expect(updatePipeline).toHaveBeenCalledTimes(2));
-      await userEvent.selectOptions(within(tasks).getByLabelText('Agente do passo 2'), 'rev');
+      await userEvent.selectOptions(discovery.getByLabelText('Agente do passo 2'), 'rev');
       await waitFor(() => expect(updatePipeline).toHaveBeenCalledTimes(3));
-      await userEvent.click(within(tasks).getByLabelText('Usar resposta do passo anterior no passo 2'));
+      await userEvent.click(discovery.getByLabelText('Usar resposta do passo anterior no passo 2'));
       await waitFor(() => expect(updatePipeline).toHaveBeenCalledTimes(4));
       expect(updatePipeline.mock.calls[3]![1]).toEqual({
         phases: {
-          task_breakdown: [
+          discovery: [
             { agent_id: 'dev', chain_previous: false },
             { agent_id: 'rev', chain_previous: true },
           ],
@@ -239,14 +248,55 @@ describe('DeliveryPhasesTab', () => {
       const pipeline = emptyPipeline();
       phaseSteps(pipeline, 'discovery').push({ agent_id: 'dev', chain_previous: false }, { agent_id: 'rev', chain_previous: true });
       const { updatePipeline } = setup({ pipeline });
-      const discovery = await screen.findByTestId('pipeline-Discovery');
-      await userEvent.click(within(discovery).getByRole('button', { name: 'Remover Backend Dev' }));
+      await row();
+      await userEvent.click(card('discovery').getByRole('button', { name: 'Remover Backend Dev' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       await waitFor(() => expect(updatePipeline).toHaveBeenCalledTimes(1));
       expect(updatePipeline.mock.calls[0]![1]).toEqual({ phases: { discovery: [{ agent_id: 'rev', chain_previous: false }] } });
     });
 
-    it('disables the box of a phase until the server returns its key', async () => {
+    it('reorders steps inside a card without touching the phase order', async () => {
+      const pipeline = emptyPipeline();
+      phaseSteps(pipeline, 'discovery').push({ agent_id: 'dev', chain_previous: false }, { agent_id: 'rev', chain_previous: false });
+      const { updatePhases, updatePipeline } = setup({ pipeline });
+      await row();
+      layOutCards();
+      const steps = screen.getByTestId('phase-card-discovery').querySelectorAll('ol > li');
+      steps.forEach((li, i) => mockRect(li, 10, 100 + i * 60, 300, 50));
+      const handle = card('discovery').getByLabelText('Reordenar Backend Dev');
+
+      fireEvent.pointerDown(handle, { isPrimary: true, button: 0, clientX: 20, clientY: 110 });
+      fireEvent.pointerMove(document, { isPrimary: true, clientX: 20, clientY: 140 });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      fireEvent.pointerMove(document, { isPrimary: true, clientX: 20, clientY: 175 });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      fireEvent.pointerUp(document, { isPrimary: true, clientX: 20, clientY: 175 });
+
+      await waitFor(() => expect(updatePipeline).toHaveBeenCalledTimes(1));
+      expect(updatePipeline.mock.calls[0]![1]).toEqual({
+        phases: {
+          discovery: [
+            { agent_id: 'rev', chain_previous: false },
+            { agent_id: 'dev', chain_previous: false },
+          ],
+        },
+      });
+      expect(updatePhases).not.toHaveBeenCalled();
+      expect(cardNames()[0]).toBe('Discovery');
+    });
+
+    it('fixed cards: Lista de Tarefas takes steps, Execução points to the columns', async () => {
+      setup();
+      await row();
+      expect(card('task_breakdown').getByRole('button', { name: /passo/i })).toBeEnabled();
+      const execution = card('execution');
+      expect(execution.getByText('Os agentes da Execução são configurados nas colunas do Kanban.')).toBeInTheDocument();
+      expect(execution.queryByRole('button', { name: /passo/i })).not.toBeInTheDocument();
+      await userEvent.click(execution.getByRole('button', { name: 'Colunas do Kanban' }));
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/columns');
+    });
+
+    it('disables the steps of a phase until the server returns its key', async () => {
       const { updatePhases } = setup();
       let finish!: (value: PhaseConfig) => void;
       updatePhases.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
@@ -255,20 +305,27 @@ describe('DeliveryPhasesTab', () => {
       await userEvent.type(screen.getByRole('textbox', { name: 'Título' }), 'Nova');
       await userEvent.click(screen.getByRole('button', { name: 'Adicionar' }));
       expect(screen.getByText('Salvando…')).toBeInTheDocument();
-      expect(within(screen.getByTestId('pipeline-Nova')).getByRole('button', { name: /passo/i })).toBeDisabled();
+      const added = () => within(cards().find((li) => li.querySelector('strong')!.textContent === 'Nova')!);
+      expect(added().getByRole('button', { name: /passo/i })).toBeDisabled();
       await act(async () => finish(saved(updatePhases.mock.calls[0]![1], makePhaseConfig())));
-      await waitFor(() => expect(within(screen.getByTestId('pipeline-Nova')).getByRole('button', { name: /passo/i })).toBeEnabled());
+      await waitFor(() => expect(added().getByRole('button', { name: /passo/i })).toBeEnabled());
     });
 
-    it('replaces only the grid when there are no agents', async () => {
+    it('warns once when there are no agents and keeps the cards', async () => {
       setup({ agents: [] });
       await row();
-      expect(screen.getByText('Nenhum agente cadastrado')).toBeInTheDocument();
-      expect(screen.queryByTestId('pipeline-Discovery')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Nenhum agente cadastrado')).toHaveLength(1);
+      const panel = screen.getByRole('region', { name: 'Fases da entrega' });
+      expect(within(panel).getByText('Nenhum agente cadastrado')).toBeInTheDocument();
+      expect(within(panel).getByRole('list', { name: 'Fases da entrega' })).toBeInTheDocument();
       expect(cardNames()).toHaveLength(5);
+      for (const key of ['discovery', 'technical_studies', 'technical_decisions', 'task_breakdown']) {
+        expect(card(key).getByRole('button', { name: /passo/i })).toBeDisabled();
+      }
+      await userEvent.click(within(panel).getByRole('button', { name: /cadastrar agente/i }));
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
     });
   });
-
   describe('save feedback (US3)', () => {
     it('undoes a failed action and shows the error', async () => {
       const { updatePhases } = setup();
@@ -319,6 +376,8 @@ describe('DeliveryPhasesTab', () => {
       expect(screen.getByRole('button', { name: /adicionar fase/i })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Reordenar Discovery' })).toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByRole('button', { name: 'Mais ações de Discovery' })).toBeDisabled();
+      expect(card('discovery').getByRole('button', { name: /passo/i })).toBeEnabled();
+      expect(card('task_breakdown').getByRole('button', { name: /passo/i })).toBeEnabled();
 
       const edit = screen.getByRole('button', { name: 'Editar Execução' });
       expect(edit).toBeEnabled();
