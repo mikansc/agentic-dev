@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatDate } from '../components/tokens/TokenList';
 import { api } from '../services/api';
 import {
   emptyPipeline,
@@ -40,6 +41,7 @@ function conflict(code: string) {
 }
 
 const input = () => screen.getByLabelText('Mensagem para o agente');
+const card = () => screen.getByRole('complementary', { name: 'Detalhes da ideia' });
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -51,7 +53,7 @@ describe('IdeaChatPage', () => {
     expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
     expect(input()).toBeDisabled();
     expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent('Aguardando o agente…');
-    expect(screen.getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
+    expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
   });
 
   it('renders agent text as Markdown and the user text as plain text', async () => {
@@ -96,7 +98,7 @@ describe('IdeaChatPage', () => {
     renderPage(makeIdea(), { online: false });
     expect(await screen.findByTestId('chat-input-blocked')).toHaveTextContent(/runner offline/i);
     expect(input()).toBeDisabled();
-    expect(screen.getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
+    expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
   });
 
   it('offers "Reenviar" on the latest failed message only', async () => {
@@ -212,7 +214,8 @@ describe('IdeaChatPage', () => {
     });
     const close = vi.spyOn(api, 'closeIdea').mockResolvedValue(generating);
     const { client } = renderPage(makeIdea());
-    await userEvent.click(await screen.findByRole('button', { name: /fechar ideia/i }));
+    await screen.findByText('Exportar relatórios em PDF');
+    await userEvent.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
     expect(close).toHaveBeenCalledWith('i1');
     expect(await screen.findByText('Gerando PRD…')).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Gerando PRD…' })).toBeInTheDocument();
@@ -246,7 +249,8 @@ describe('IdeaChatPage', () => {
   it('asks for confirmation before discarding', async () => {
     const discard = vi.spyOn(api, 'discardIdea').mockResolvedValue(makeIdea({ status: 'discarded' }));
     renderPage(makeIdea());
-    await userEvent.click(await screen.findByRole('button', { name: /^descartar$/i }));
+    await screen.findByText('Exportar relatórios em PDF');
+    await userEvent.click(within(card()).getByRole('button', { name: /^descartar$/i }));
     expect(discard).not.toHaveBeenCalled();
     const dialog = screen.getByRole('dialog', { name: 'Descartar ideia?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Descartar ideia' }));
@@ -258,8 +262,68 @@ describe('IdeaChatPage', () => {
   it('cancels the discard without calling the API', async () => {
     const discard = vi.spyOn(api, 'discardIdea');
     renderPage(makeIdea());
-    await userEvent.click(await screen.findByRole('button', { name: /^descartar$/i }));
+    await screen.findByText('Exportar relatórios em PDF');
+    await userEvent.click(within(card()).getByRole('button', { name: /^descartar$/i }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
     expect(discard).not.toHaveBeenCalled();
+  });
+
+  it('keeps the idea actions in the side card, not in the header', async () => {
+    const { container } = renderPage(makeIdea());
+    await screen.findByText('Exportar relatórios em PDF');
+    expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeInTheDocument();
+    expect(within(card()).getByRole('button', { name: /^descartar$/i })).toBeInTheDocument();
+    const header = container.querySelector('header')!;
+    expect(within(header).getByRole('heading', { name: 'Exportar relatórios em PDF' })).toBeInTheDocument();
+    expect(within(header).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('shows "Revisar PRD" in the side card when a draft exists', async () => {
+    renderPage(
+      makeIdea({ draft: { title: 'Exportar PDF', objective: 'Relatórios', prd: '# PRD', drafted_at: '2026-10-28T11:00:00Z' } }),
+    );
+    await screen.findByText('Exportar relatórios em PDF');
+    expect(within(card()).getByRole('link', { name: /revisar prd/i })).toHaveAttribute(
+      'href',
+      '/projects/p1/discover/i1/review',
+    );
+  });
+
+  it('shows the status and the creation/update dates in the side card', async () => {
+    renderPage(makeIdea({ created_at: '2026-10-20T09:00:00Z', updated_at: '2026-10-28T15:30:00Z' }));
+    await screen.findByText('Exportar relatórios em PDF');
+    const side = within(card());
+    expect(side.getByText('Em refinamento')).toBeInTheDocument();
+    expect(side.getByText('Criada em')).toBeInTheDocument();
+    expect(side.getByText('Atualizada em')).toBeInTheDocument();
+    expect(side.getByText(formatDate('2026-10-20T09:00:00Z'))).toHaveAttribute('dateTime', '2026-10-20T09:00:00Z');
+    expect(side.getByText(formatDate('2026-10-28T15:30:00Z'))).toHaveAttribute('dateTime', '2026-10-28T15:30:00Z');
+  });
+
+  it('shows "Ver Entrega" and no actions in the card of a closed idea', async () => {
+    renderPage(makeIdea({ status: 'closed', delivery_id: 'd7' }));
+    await screen.findByTestId('read-only-banner');
+    const side = within(card());
+    expect(side.getByText('Fechada')).toBeInTheDocument();
+    expect(side.getByRole('link', { name: /ver entrega/i })).toHaveAttribute('href', '/projects/p1/deliveries?delivery=d7');
+    expect(side.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('shows the status and dates but no actions for a discarded idea', async () => {
+    renderPage(makeIdea({ status: 'discarded' }));
+    await screen.findByTestId('read-only-banner');
+    const side = within(card());
+    expect(side.getByText('Descartada')).toBeInTheDocument();
+    expect(side.getByText('Criada em')).toBeInTheDocument();
+    expect(side.queryByRole('button')).not.toBeInTheDocument();
+    expect(side.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('updates the card date after a mutation returns a newer idea', async () => {
+    const idea = makeIdea();
+    vi.spyOn(api, 'sendIdeaMessage').mockResolvedValue(makeIdea({ updated_at: '2026-10-29T08:45:00Z' }));
+    renderPage(idea);
+    await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
+    expect(await within(card()).findByText(formatDate('2026-10-29T08:45:00Z'))).toBeInTheDocument();
   });
 });
