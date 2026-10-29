@@ -154,10 +154,11 @@ Decisão registrada em
 
 ## Consumo do Claude
 
-A página **Consumo** (`/usage`, item na sidebar do projeto, que já abre filtrada por ele) mostra os tokens e o
-custo estimado das execuções do Claude feitas pelo runner: passos de agente em cards e fases de entrega, e
-turnos do Discover. Os filtros (período, projeto, agente, origem e status) ficam na URL e as datas seguem o
-fuso do navegador. A página traz:
+A aba **Consumo** das **Propriedades** do projeto (`/projects/<id>/settings/usage`) mostra os tokens e o custo
+estimado das execuções do Claude feitas pelo runner naquele projeto: passos de agente em cards e fases de
+entrega, e turnos do Discover. O consumo é sempre do projeto aberto, sem filtro de projeto. Os filtros
+(período, agente, origem e status) ficam na URL e as datas seguem o fuso do navegador. Links antigos para
+`/usage` redirecionam para essa aba (do projeto do link ou do último usado). A aba traz:
 
 - **Cartões**: custo estimado, tokens (input, output, cache read e cache write), número de runs e custo médio por run.
 - **Gráfico**: custo ou tokens por dia (por semana ou mês em períodos maiores), empilhado pelos 5 agentes que mais gastaram.
@@ -187,7 +188,7 @@ do projeto e pode ser recolhida. Cada seção tem endereço próprio:
 | `/projects/<id>/pipelines` · `/pipelines/columns` | Pipelines: abas Fases da entrega e Colunas do Kanban |
 | `/projects/<id>/agents` | Agentes |
 | `/projects/<id>/runner` | Configuração do runner |
-| `/projects/<id>/settings` | Propriedades: nome e descrição editáveis; repositório somente leitura |
+| `/projects/<id>/settings` · `/settings/usage` | Propriedades: abas Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
 
 As configurações da conta ficam numa área própria, aberta por **Configurações** no menu do avatar. Ela tem
 sidebar própria, cujo primeiro item, **Voltar ao dashboard**, volta ao Kanban do projeto selecionado. A navbar
@@ -199,8 +200,6 @@ projeto ali não sai das configurações.
 | `/settings/globals` | Configurações globais: nome da instância e avanço automático padrão de novos projetos (`/settings` abre esta) |
 | `/settings/tokens` | Tokens de acesso pessoais (servidor MCP) |
 | `/settings/users` | Usuários e auditoria (administradores) |
-
-`/usage` (Consumo do Claude) é global, com a mesma navbar e uma sidebar com **Voltar ao dashboard**.
 
 `/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
 usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o

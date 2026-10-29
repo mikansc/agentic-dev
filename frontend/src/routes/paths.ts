@@ -1,6 +1,7 @@
 export type Section = 'board' | 'discover' | 'deliveries' | 'pipelines' | 'agents' | 'runner' | 'settings';
 export type DeliveriesTab = 'active' | 'archive';
 export type PipelinesTab = 'phases' | 'columns' | 'discover';
+export type SettingsTab = 'general' | 'usage';
 
 export const DEFAULT_SECTION: Section = 'board';
 
@@ -27,18 +28,11 @@ export function isSettingsPath(pathname: string): boolean {
 export const GLOBAL_SETTINGS_PATH = '/settings/globals';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
 
-/** Claude usage of every project (feature 020): a global page, reached from the project sidebar. */
-export const USAGE_PATH = '/usage';
+/** Claude usage of the project (feature 020): a tab of the project properties. */
 export const USAGE_LABEL = 'Consumo';
 
-export function isUsagePath(pathname: string): boolean {
-  return pathname === USAGE_PATH || pathname.startsWith(`${USAGE_PATH}/`);
-}
-
-/** The usage page, already filtered by `projectId` when given. */
-export function usagePath(projectId?: string | null): string {
-  return projectId ? `${USAGE_PATH}?project=${encodeURIComponent(projectId)}` : USAGE_PATH;
-}
+/** Address of the old global usage page: it only redirects to the usage tab of a project. */
+export const LEGACY_USAGE_PATH = '/usage';
 
 /** Sign in with GitHub; outside the app shell. */
 export const LOGIN_PATH = '/login';
@@ -52,8 +46,8 @@ export const TOKENS_PATH = '/settings/tokens';
 export const TOKENS_LABEL = 'Tokens de acesso';
 
 const SECTIONS = Object.keys(SECTION_LABELS) as Section[];
-// Default tabs are left out of the URL so /deliveries and /pipelines stay canonical.
-const DEFAULT_TABS = new Set(['active', 'phases']);
+// Default tabs are left out of the URL so /deliveries, /pipelines and /settings stay canonical.
+const DEFAULT_TABS = new Set(['active', 'phases', 'general']);
 
 export function projectPath(projectId: string, section: Section = DEFAULT_SECTION, tab?: string | null): string {
   const base = `/projects/${projectId}/${section}`;
@@ -99,4 +93,8 @@ export function parseDeliveriesTab(raw: string | undefined): DeliveriesTab {
 
 export function parsePipelinesTab(raw: string | undefined): PipelinesTab {
   return raw === 'columns' || raw === 'discover' ? raw : 'phases';
+}
+
+export function parseSettingsTab(raw: string | undefined): SettingsTab {
+  return raw === 'usage' ? 'usage' : 'general';
 }

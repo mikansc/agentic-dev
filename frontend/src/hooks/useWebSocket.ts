@@ -30,7 +30,7 @@ export const queryKeys = {
   ideas: (projectId: string) => ['ideas', projectId] as const,
   idea: (ideaId: string) => ['idea', ideaId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
-  usageAgents: ['usage', 'agents'] as const,
+  usageAgents: (projectId: string) => ['usage', 'agents', projectId] as const,
 };
 
 /** Replaces a run in place, or appends it (the list component orders runs itself). */

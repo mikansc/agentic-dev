@@ -6,12 +6,12 @@ import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { queryKeys } from '../../hooks/useWebSocket';
 import type { RunnerPageState } from '../../pages/RunnerPage';
-import { isSettingsPath, isUsagePath, parseProjectPath, projectPath } from '../../routes/paths';
+import { isSettingsPath, parseProjectPath, projectPath } from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { Navbar } from './Navbar';
 import { ShellContext, type ProjectStatus } from './ShellContext';
-import { ProjectSidebar, SettingsSidebar, UsageSidebar } from './Sidebar';
+import { ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 const Shell = styled.div`
   display: grid;
@@ -57,8 +57,6 @@ export function AppShell() {
             <ProjectSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
           ) : isSettingsPath(pathname) ? (
             <SettingsSidebar collapsed={collapsed} onToggle={toggleSidebar} />
-          ) : isUsagePath(pathname) ? (
-            <UsageSidebar collapsed={collapsed} onToggle={toggleSidebar} />
           ) : (
             <div />
           )}

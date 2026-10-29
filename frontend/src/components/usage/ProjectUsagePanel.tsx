@@ -1,26 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import styled from 'styled-components';
-import { UsageAgentTable } from '../components/usage/UsageAgentTable';
-import { UsageCards } from '../components/usage/UsageCards';
-import { UsageFilters } from '../components/usage/UsageFilters';
-import { UsageModelTable } from '../components/usage/UsageModelTable';
-import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { useUsageFilters } from '../hooks/useUsageFilters';
-import { queryKeys } from '../hooks/useWebSocket';
-import { USAGE_LABEL } from '../routes/paths';
-import { api, errorMessage } from '../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../styles/ui';
+import { useUsageFilters } from '../../hooks/useUsageFilters';
+import { queryKeys } from '../../hooks/useWebSocket';
+import { api, errorMessage } from '../../services/api';
+import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { UsageAgentTable } from './UsageAgentTable';
+import { UsageCards } from './UsageCards';
+import { UsageFilters } from './UsageFilters';
+import { UsageModelTable } from './UsageModelTable';
 
 // Recharts is only needed here: kept out of the initial bundle.
-const UsageChart = lazy(() => import('../components/usage/UsageChart'));
-
-const Header = styled.header`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  h1 { margin: 0; font-size: 20px; }
-`;
+const UsageChart = lazy(() => import('./UsageChart'));
 
 const Notice = styled.p`
   margin: 0;
@@ -36,28 +27,18 @@ function formatDay(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR');
 }
 
-export function UsagePage() {
-  useDocumentTitle(USAGE_LABEL);
-  const { filters, query, update, setProject } = useUsageFilters();
-  const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
-  const agents = useQuery({ queryKey: queryKeys.usageAgents, queryFn: () => api.getUsageAgents() });
+/** Claude usage of one project (feature 020), in the usage tab of the project properties. */
+export function ProjectUsagePanel({ projectId }: { projectId: string }) {
+  const { filters, query, update } = useUsageFilters(projectId);
+  const agents = useQuery({ queryKey: queryKeys.usageAgents(projectId), queryFn: () => api.getUsageAgents(projectId) });
   const summary = useQuery({ queryKey: queryKeys.usageSummary(query), queryFn: () => api.getUsageSummary(query) });
   const data = summary.data;
   const empty = data !== undefined && data.totals.runs === 0 && data.totals.no_data_runs === 0;
 
   return (
     <>
-      <Header>
-        <h1>{USAGE_LABEL}</h1>
-        <Muted>Tokens e custo estimado das execuções do Claude disparadas pela plataforma.</Muted>
-      </Header>
-      <UsageFilters
-        filters={filters}
-        projects={projects.data ?? []}
-        agents={agents.data ?? []}
-        onChange={update}
-        onProjectChange={(project) => setProject(project, agents.data ?? [])}
-      />
+      <Muted>Tokens e custo estimado das execuções do Claude disparadas pela plataforma neste projeto.</Muted>
+      <UsageFilters filters={filters} agents={agents.data ?? []} onChange={update} />
       {summary.isPending && <Muted>Carregando…</Muted>}
       {summary.error && (
         <Row $gap={2}>
