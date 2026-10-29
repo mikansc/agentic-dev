@@ -11,13 +11,14 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from app.core.database import db
-from app.models import Delivery, Project
+from app.models import DEFAULT_PHASES, Delivery, Project
 from app.schemas.delivery import DeliveryCreate
 from app.schemas.phases import PhaseConfigUpdate, PhaseWrite
 from app.services.deliveries import create_delivery
 from app.services.delivery_phases import ordered_phases, replace_phases
 from app.services.errors import PhasesLockedError
 from tests.conftest import make_agent, make_project, put_inline_pipeline, run_db
+from tests.test_websocket_protocol import receive_until
 
 
 def test_new_project_reads_the_default_phases(client: TestClient) -> None:
@@ -28,11 +29,8 @@ def test_new_project_reads_the_default_phases(client: TestClient) -> None:
         "editable": True,
         "active_deliveries": 0,
         "phases": [
-            {"key": "discovery", "name": "Discovery", "position": 0, "fixed": False, "agent_count": 0},
-            {"key": "technical_studies", "name": "Estudos Técnicos", "position": 1, "fixed": False, "agent_count": 0},
-            {"key": "technical_decisions", "name": "Decisões Técnicas", "position": 2, "fixed": False, "agent_count": 0},
-            {"key": "task_breakdown", "name": "Lista de Tarefas", "position": 3, "fixed": True, "agent_count": 0},
-            {"key": "execution", "name": "Execução", "position": 4, "fixed": True, "agent_count": 0},
+            {"key": key, "name": name, "description": description, "position": i, "fixed": i >= 3, "agent_count": 0}
+            for i, (key, name, description) in enumerate(DEFAULT_PHASES)
         ],
     }
 
@@ -108,7 +106,6 @@ def test_add_rename_and_remove_in_one_save(client: TestClient) -> None:
         ([DEFAULTS[0], DEFAULTS[4]], ["body", "phases"]),  # no task_breakdown
         ([DEFAULTS[0], DEFAULTS[4], DEFAULTS[3]], ["body", "phases"]),  # execution not last
         ([DEFAULTS[0], DEFAULTS[3], {"name": "Depois"}, DEFAULTS[4]], ["body", "phases"]),  # new phase after the fixed ones
-        ([DEFAULTS[1], DEFAULTS[0], *DEFAULTS[3:]], ["body", "phases"]),  # reordered existing phases
         ([{"key": "nope", "name": "Nope"}, *DEFAULTS[3:]], ["body", "phases", 0, "key"]),
         ([DEFAULTS[0], {"key": "discovery", "name": "Again"}, *DEFAULTS[3:]], ["body", "phases", 1, "key"]),
     ],
@@ -182,6 +179,68 @@ def test_new_delivery_follows_the_configured_phases(client: TestClient) -> None:
     assert sorted(c["title"] for c in done["cards"]) == ["First", "Second"]
 
 
+def test_free_phases_can_be_reordered(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    make_agent(client, pid, name="Architect")
+    put_inline_pipeline(client, pid, phases={"discovery": [{"name": "Architect"}]})
+    response = _put(client, pid, [DEFAULTS[2], DEFAULTS[0], DEFAULTS[1], *DEFAULTS[3:]])
+    assert response.status_code == 200, response.text
+    phases = response.json()["phases"]
+    assert [(p["key"], p["position"]) for p in phases] == [
+        ("technical_decisions", 0),
+        ("discovery", 1),
+        ("technical_studies", 2),
+        ("task_breakdown", 3),
+        ("execution", 4),
+    ]
+    # Pipelines follow the key, not the position.
+    assert phases[1]["agent_count"] == 1
+    assert _pipeline_targets(client, pid) == ["technical_decisions", "discovery", "technical_studies", "task_breakdown"]
+
+
+# ---------- description (feature 023) ----------
+
+
+def _descriptions(client: TestClient, project_id: str) -> dict[str, str | None]:
+    phases = client.get(f"/api/v1/projects/{project_id}/phases").json()["phases"]
+    return {p["key"]: p["description"] for p in phases}
+
+
+def test_description_rules(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    seeded = {key: description for key, _name, description in DEFAULT_PHASES}
+    assert _descriptions(client, pid) == seeded
+
+    too_long = _put(client, pid, [{**DEFAULTS[0], "description": "x" * 81}, *DEFAULTS[1:]])
+    assert too_long.status_code == 422
+    assert ["body", "phases", 0, "description"] in [e["loc"] for e in too_long.json()["detail"]]
+
+    response = _put(
+        client,
+        pid,
+        [
+            {**DEFAULTS[0], "description": "   "},  # blank -> null
+            {**DEFAULTS[1], "description": None},  # explicit null clears
+            DEFAULTS[2],  # omitted on an existing phase: kept
+            {"name": "Nova"},  # omitted on a new phase: null
+            {**DEFAULTS[3], "description": "  Tarefas atômicas  "},
+            DEFAULTS[4],
+        ],
+    )
+    assert response.status_code == 200, response.text
+    by_name = {p["name"]: p["description"] for p in response.json()["phases"]}
+    assert by_name == {
+        "Discovery": None,
+        "Estudos Técnicos": None,
+        "Decisões Técnicas": seeded["technical_decisions"],
+        "Nova": None,
+        "Lista de Tarefas": "Tarefas atômicas",
+        "Execução": seeded["execution"],
+    }
+
+
 # ---------- lock while deliveries are active (US2) ----------
 
 
@@ -210,8 +269,62 @@ def test_active_delivery_locks_the_phases(client: TestClient) -> None:
 def test_lock_is_reported_before_a_stale_version(client: TestClient) -> None:
     project = make_project(client)
     _new_delivery(client, project["id"])
-    response = _put(client, project["id"], DEFAULTS, version=7)
+    structural = _put(client, project["id"], [DEFAULTS[0], *DEFAULTS[3:]], version=7)
+    assert (structural.status_code, structural.json()["code"]) == (409, "phases_locked")
+    # Text changes are not locked, so the stale version is what refuses them.
+    textual = _put(client, project["id"], [{**DEFAULTS[0], "name": "Descoberta"}, *DEFAULTS[1:]], version=7)
+    assert (textual.status_code, textual.json()["code"]) == (409, "phases_changed")
+
+
+@pytest.mark.parametrize(
+    "phases",
+    [
+        [DEFAULTS[0], *DEFAULTS[3:]],  # remove
+        [DEFAULTS[0], {"name": "Nova"}, *DEFAULTS[1:]],  # add
+        [DEFAULTS[1], DEFAULTS[0], *DEFAULTS[2:]],  # reorder
+    ],
+)
+def test_structural_changes_are_locked(client: TestClient, phases: list[dict[str, Any]]) -> None:
+    project = make_project(client)
+    _new_delivery(client, project["id"])
+    response = _put(client, project["id"], phases)
     assert (response.status_code, response.json()["code"]) == (409, "phases_locked")
+    assert response.json()["active_deliveries"] == 1
+
+
+def test_renaming_and_describing_while_locked(client: TestClient) -> None:
+    project = make_project(client)
+    pid = project["id"]
+    delivery = _new_delivery(client, pid)
+
+    async def row_ids(session: Any) -> list[uuid.UUID]:
+        return [phase.id for phase in await ordered_phases(session, uuid.UUID(pid))]
+
+    before = run_db(row_ids)
+    with client.websocket_connect(f"/ws/clients?project_id={pid}") as ws:
+        response = _put(
+            client,
+            pid,
+            [
+                {**DEFAULTS[0], "name": "Descoberta", "description": "Escopo"},
+                *DEFAULTS[1:3],
+                {**DEFAULTS[3], "name": "Tarefas"},
+                {**DEFAULTS[4], "description": None},
+            ],
+        )
+        assert response.status_code == 200, response.text
+        event = receive_until(ws, lambda m: m["type"] == "PHASES_UPDATED")
+    assert event == {"type": "PHASES_UPDATED", "project_id": pid, "version": 1}
+    config = response.json()
+    assert (config["version"], config["editable"]) == (1, False)
+    assert [(p["key"], p["name"], p["description"]) for p in config["phases"]][::4] == [
+        ("discovery", "Descoberta", "Escopo"),
+        ("execution", "Execução", None),
+    ]
+    assert config["phases"][3]["name"] == "Tarefas"
+    assert run_db(row_ids) == before
+    current = client.get(f"/api/v1/projects/{pid}/deliveries/{delivery['id']}").json()
+    assert (current["phase"], current["phase_name"]) == ("discovery", "Descoberta")
 
 
 def test_agents_can_still_be_configured_while_locked(client: TestClient) -> None:

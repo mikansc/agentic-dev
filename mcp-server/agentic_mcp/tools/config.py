@@ -32,6 +32,10 @@ class ColumnPipeline(BaseModel):
 class Phase(BaseModel):
     key: str | None = Field(default=None, description="Chave de uma fase existente; omitida para criar uma fase nova.")
     name: str = Field(description="Nome exibido da fase (1 a 60 caracteres).")
+    description: str | None = Field(
+        default=None,
+        description="Descrição curta (até 80 caracteres). Omitida numa fase existente, mantém a atual; null limpa.",
+    )
 
 
 AgentName = Annotated[str, Field(description="Nome do agente, único no projeto.")]
@@ -223,10 +227,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Salva a lista de fases do projeto: envie a lista completa e ordenada (fases omitidas são removidas; "
-            "task_breakdown e execution são fixas e ficam no fim) e a version lida em get_phases. Com entregas "
-            "ativas, a resposta é conflito/phases_locked; com version desatualizada, conflito/phases_changed "
-            "(leia de novo e repita)."
+            "Salva a lista de fases do projeto: envie a lista completa e ordenada e a version lida em get_phases. "
+            "Fases omitidas são removidas; as fases de refinamento podem ser reordenadas; task_breakdown e "
+            "execution são fixas e ficam no fim. Com entregas ativas, só é aceito renomear e editar descrições "
+            "(mesmas chaves, mesma ordem); adicionar, remover ou reordenar dá conflito/phases_locked. Com version "
+            "desatualizada, a resposta é conflito/phases_changed (leia de novo e repita)."
         ),
     )
     async def update_phases(
@@ -234,6 +239,6 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         version: Annotated[int, Field(description="O version devolvido por get_phases.")],
         phases: Annotated[list[Phase], Field(description="Todas as fases, na ordem desejada.")],
     ) -> dict[str, Any]:
-        body = {"version": version, "phases": [phase.model_dump(exclude_none=True) for phase in phases]}
+        body = {"version": version, "phases": [phase.model_dump(exclude_unset=True) for phase in phases]}
         result: dict[str, Any] = await client.put(f"/projects/{project_id}/phases", json=body)
         return result

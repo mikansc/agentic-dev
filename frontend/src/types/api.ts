@@ -18,6 +18,8 @@ export const EXECUTION = 'execution';
 export interface ProjectPhase {
   key: DeliveryPhase;
   name: string;
+  /** Short text shown on the phase card in Pipelines only (feature 023). */
+  description: string | null;
   position: number;
   /** Task Breakdown and Execution: renamable, never removed or moved. */
   fixed: boolean;

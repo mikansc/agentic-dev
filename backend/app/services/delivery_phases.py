@@ -52,8 +52,8 @@ def next_phase(phases: Sequence[DeliveryPhaseConfig], current_key: str) -> Deliv
 def seed_defaults(project: Project) -> None:
     """Every project starts with the default lifecycle (FR-002)."""
     project.phases = [
-        DeliveryPhaseConfig(key=key, name=name, position=position)
-        for position, (key, name) in enumerate(DEFAULT_PHASES)
+        DeliveryPhaseConfig(key=key, name=name, description=description, position=position)
+        for position, (key, name, description) in enumerate(DEFAULT_PHASES)
     ]
 
 
@@ -97,6 +97,7 @@ async def get_config(session: AsyncSession, project_id: uuid.UUID) -> PhaseConfi
             PhaseRead(
                 key=phase.key,
                 name=phase.name,
+                description=phase.description,
                 position=phase.position,
                 fixed=phase.fixed,
                 agent_count=agent_counts.get(phase.key, 0),
@@ -127,36 +128,59 @@ def _validate(current: Sequence[DeliveryPhaseConfig], phases: list[PhaseWrite]) 
         errors.append(
             {"loc": ["body", "phases"], "msg": f"'{TASK_BREAKDOWN}' and '{EXECUTION}' must be the last two phases"}
         )
-    # Existing phases keep their relative order: only new phases are inserted between them.
-    order = {phase.key: phase.position for phase in current}
-    kept = [order[phase.key] for phase in phases if phase.key in order]
-    if kept != sorted(kept):
-        errors.append({"loc": ["body", "phases"], "msg": "Existing phases cannot be reordered"})
     if errors:
         raise ValidationFailed("Invalid phase configuration", errors=errors)
 
 
+def _description(phase: PhaseWrite, existing: DeliveryPhaseConfig | None) -> str | None:
+    """Omitted on an existing phase keeps its text, so older clients do not wipe it (research R3)."""
+    if existing is not None and "description" not in phase.model_fields_set:
+        return existing.description
+    return phase.description
+
+
 async def replace_phases(session: AsyncSession, project_id: uuid.UUID, data: PhaseConfigUpdate) -> PhaseConfigRead:
-    """Saves the whole ordered list at once (FR-007): adds, renames and removes phases."""
+    """Saves the whole ordered list at once (FR-007): adds, renames, describes, reorders and removes phases.
+
+    With active deliveries only text changes are accepted: the same key sequence with other names
+    or descriptions (research R1). Deliveries store the immutable key, so renaming moves nothing.
+    """
     project = await lock_project(session, project_id)
-    active = await active_delivery_count(session, project_id)
-    if active:
-        raise PhasesLockedError("Archive or delete the active deliveries to edit the phases", active_deliveries=active)
+    current = await ordered_phases(session, project_id)
+    structural = [phase.key for phase in data.phases] != [phase.key for phase in current]
+    if structural:
+        active = await active_delivery_count(session, project_id)
+        if active:
+            raise PhasesLockedError(
+                "Archive or delete the active deliveries to add, remove or reorder phases", active_deliveries=active
+            )
     if data.version != project.phases_version:
         raise PhasesChangedError("The phase configuration changed; reload it", version=project.phases_version)
-    current = await ordered_phases(session, project_id)
     _validate(current, data.phases)
 
-    removed = {phase.key for phase in current} - {phase.key for phase in data.phases if phase.key}
-    await session.execute(delete(DeliveryPhaseConfig).where(DeliveryPhaseConfig.project_id == project_id))
-    # Flush the delete first so the (project, key) and (project, position) unique keys are free again.
-    await session.flush()
-    session.add_all(
-        DeliveryPhaseConfig(
-            project_id=project_id, key=phase.key or f"p_{secrets.token_hex(4)}", name=phase.name, position=position
-        )
-        for position, phase in enumerate(data.phases)
-    )
+    by_key = {phase.key: phase for phase in current}
+    if not structural:
+        # Same rows in the same positions: update in place, ids and unique keys untouched.
+        for phase in data.phases:
+            row = by_key[phase.key or ""]
+            row.name, row.description = phase.name, _description(phase, row)
+        removed: set[str] = set()
+    else:
+        removed = set(by_key) - {phase.key for phase in data.phases if phase.key}
+        rows = [
+            DeliveryPhaseConfig(
+                project_id=project_id,
+                key=phase.key or f"p_{secrets.token_hex(4)}",
+                name=phase.name,
+                description=_description(phase, by_key.get(phase.key or "")),
+                position=position,
+            )
+            for position, phase in enumerate(data.phases)
+        ]
+        await session.execute(delete(DeliveryPhaseConfig).where(DeliveryPhaseConfig.project_id == project_id))
+        # Flush the delete first so the (project, key) and (project, position) unique keys are free again.
+        await session.flush()
+        session.add_all(rows)
     if removed:
         # Only the pipelines go: stages, runs and archive events of removed phases stay (FR-026).
         await session.execute(

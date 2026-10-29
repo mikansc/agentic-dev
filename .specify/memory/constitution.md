@@ -1,13 +1,12 @@
 <!--
 Sync Impact Report
-- Version change: 1.1.0 → 1.2.0 (MINOR: Principles II and III materially expanded)
-- Modified principles: II. Event-Driven Reactive Kanban — cards MAY exist without a Delivery
-  (standalone cards) and follow the same column pipelines; archived cards stay linked to their
-  Delivery only when they have one. III. Delivery Phasing & Spec-Driven Workflow — Task Breakdown
-  still generates cards but is no longer their only origin.
+- Version change: 1.2.0 → 1.3.0 (MINOR: Principle III materially changed)
+- Modified principles: III. Delivery Phasing & Spec-Driven Workflow — refinement phases MAY be
+  reordered; while the project has active Deliveries only structural changes (add, remove, reorder)
+  are forbidden, renaming phases and editing their descriptions remain allowed.
 - Added sections: none
 - Removed sections: none
-- Source: specs/014-standalone-cards (research R13, ADR-0010)
+- Source: specs/023-phase-cards-autosave (research R1/R10, ADR-0014)
 - Templates: none require changes (they read the constitution at runtime)
 - Deferred TODOs: none
 -->
@@ -37,11 +36,13 @@ Sync Impact Report
   3. **Technical Decisions** (formal ADRs approved by the developer)
   4. **Task Breakdown** (atomic task decomposition generating cards)
   5. **Execution** (Kanban board)
-- Projects MAY add, remove and rename refinement phases. The lifecycle MUST always end with
+- Projects MAY add, remove, rename and reorder refinement phases. The lifecycle MUST always end with
   **Task Breakdown** followed by **Execution**: these two phases MAY be renamed but MUST NOT be removed
   or reordered, because Task Breakdown generates the Kanban cards and Execution is the Kanban itself.
-- The phase configuration MUST NOT change while the project has active (non-archived) Deliveries, and
-  archived Deliveries MUST keep the report of the lifecycle they actually went through.
+- While the project has active (non-archived) Deliveries, phases MUST NOT be added, removed or
+  reordered; renaming phases and editing their descriptions remain allowed, because deliveries
+  reference phases by their immutable key. Archived Deliveries MUST keep the report of the lifecycle
+  they actually went through.
 - Task Breakdown is how a Delivery generates its cards, but not the only origin of cards: cards MAY
   also be created directly on the board (Principle II), optionally linked to an active Delivery.
 - Agent pipelines and skills assigned to each phase must be fully configurable and orderable per project.
@@ -65,4 +66,4 @@ Sync Impact Report
 - This Constitution supersedes informal requirements. Any structural change to the Runner protocol, database schema, or technology stack must be documented in a formal Architecture Decision Record (ADR).
 - All AI coding agents assisting with this repository must adhere to the principles stated above.
 
-**Version**: 1.2.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-10-27
+**Version**: 1.3.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-10-29
