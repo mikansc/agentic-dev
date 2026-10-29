@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   ".specify/feature.json": {
-    "mtime": 1793297876.4194984,
-    "seen": 1793311655.7995992,
-    "ast_hash": "65de7847c393437cd65b1bc4ab0d60bf",
+    "mtime": 1793316714.1211123,
+    "seen": 1793317060.114261,
+    "ast_hash": "1adf018ce04b1ec2a7c8aaa172c31525",
     "semantic_hash": ""
   },
   ".specify/init-options.json": {
@@ -540,9 +540,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PipelineSettings.test.tsx": {
-    "mtime": 1793311333.5100763,
-    "seen": 1793311655.799801,
-    "ast_hash": "fbaf4b4100d21e57b60757cc29e7e848",
+    "mtime": 1793316714.1251528,
+    "seen": 1793317060.114506,
+    "ast_hash": "1e3d3faa6cbb7c2d28ce2731e580e91e",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PipelineSettings.tsx": {
@@ -3708,21 +3708,21 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/DeliveryPhasesTab.test.tsx": {
-    "mtime": 1793311585.3742948,
-    "seen": 1793311655.7997959,
-    "ast_hash": "68782222c51c8a4ca0234147a921954e",
+    "mtime": 1793316714.1218936,
+    "seen": 1793317060.114499,
+    "ast_hash": "4097505ec04bcbc4c6199a2011a5ecc7",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/DeliveryPhasesTab.tsx": {
-    "mtime": 1793311308.8235366,
-    "seen": 1793311655.7997959,
-    "ast_hash": "203cd94739342ca2f725614dcb85d637",
+    "mtime": 1793316714.122469,
+    "seen": 1793317060.1145,
+    "ast_hash": "5cf145ed8e0960364b6be283254049bf",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PhaseCardRow.tsx": {
-    "mtime": 1793311278.7131462,
-    "seen": 1793311655.799799,
-    "ast_hash": "a2f232ce58b6400c350761312d0a04f9",
+    "mtime": 1793316714.1236303,
+    "seen": 1793317060.114503,
+    "ast_hash": "7be984738f765c3bea5b98b6262565b2",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PhaseFormModal.test.tsx": {
@@ -3738,9 +3738,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PipelineBox.tsx": {
-    "mtime": 1793311144.837937,
-    "seen": 1793311655.799801,
-    "ast_hash": "85e4de23af3582e3ff4dc554416ad68b",
+    "mtime": 1793316714.1242192,
+    "seen": 1793317060.114505,
+    "ast_hash": "e82e1c9515ccd5225269fd06a4be5af5",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/phaseRules.ts": {
@@ -3786,9 +3786,9 @@
     "semantic_hash": ""
   },
   "specs/023-phase-cards-autosave/contracts/ui-phases-tab.md": {
-    "mtime": 1793298207.1536162,
-    "seen": 1793311655.800134,
-    "ast_hash": "7da46e6810adf1238b53f6880529567c",
+    "mtime": 1793316714.125913,
+    "seen": 1793317060.114866,
+    "ast_hash": "332c697e35b87cdec186d5e01ad622e1",
     "semantic_hash": ""
   },
   "specs/023-phase-cards-autosave/data-model.md": {
@@ -3825,6 +3825,54 @@
     "mtime": 1793311627.0728974,
     "seen": 1793311655.800138,
     "ast_hash": "6ec211b2c4eec95e771d3a4e879e0597",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/checklists/requirements.md": {
+    "mtime": 1793315123.0118766,
+    "seen": 1793317060.1148732,
+    "ast_hash": "e194fa631a4a32ab75a3ba06e0b10282",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/contracts/ui-phases-tab.md": {
+    "mtime": 1793315468.9284782,
+    "seen": 1793317060.1148732,
+    "ast_hash": "c855a674b50ee65960880c851dc7d793",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/data-model.md": {
+    "mtime": 1793315468.8759046,
+    "seen": 1793317060.1148741,
+    "ast_hash": "ecee6a547b6932f8ef2577d7cbeff71f",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/plan.md": {
+    "mtime": 1793315418.2079258,
+    "seen": 1793317060.1148748,
+    "ast_hash": "2143b3c81c1968a98fe2e0e0167c726f",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/quickstart.md": {
+    "mtime": 1793315468.9649374,
+    "seen": 1793317060.1148758,
+    "ast_hash": "f3755551d6e2025f7b78cffdc22f1621",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/research.md": {
+    "mtime": 1793315436.8972878,
+    "seen": 1793317060.114877,
+    "ast_hash": "b1f5f0bc3c4e3d3dbd286a1e53aa5990",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/spec.md": {
+    "mtime": 1793315115.1972616,
+    "seen": 1793317060.114877,
+    "ast_hash": "35dba9e79bdef182c02280e2c32da77f",
+    "semantic_hash": ""
+  },
+  "specs/024-unified-phase-cards/tasks.md": {
+    "mtime": 1793316724.0814154,
+    "seen": 1793317060.114878,
+    "ast_hash": "d19644bfe5c936489e6c5e332780a7ff",
     "semantic_hash": ""
   }
 }
