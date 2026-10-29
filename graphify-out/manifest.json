@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   ".specify/feature.json": {
-    "mtime": 1793275763.3442535,
-    "seen": 1793284325.557931,
-    "ast_hash": "6632b7d51ca2693ea1ed7266d656ef7c",
+    "mtime": 1793286072.9413042,
+    "seen": 1793286476.505425,
+    "ast_hash": "50ec486c40011cb358e23eef9b79646e",
     "semantic_hash": ""
   },
   ".specify/init-options.json": {
@@ -3186,9 +3186,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/discover/IdeaHeader.tsx": {
-    "mtime": 1793274257.856573,
-    "seen": 1793284325.5580852,
-    "ast_hash": "5dc4acc461670a4d58a1e2f7f538da03",
+    "mtime": 1793286397.5509512,
+    "seen": 1793286476.505586,
+    "ast_hash": "5fb08b14f3d5024d4215762297640399",
     "semantic_hash": ""
   },
   "frontend/src/components/discover/IdeaList.tsx": {
@@ -3258,15 +3258,15 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/IdeaChatPage.test.tsx": {
-    "mtime": 1793274428.9313142,
-    "seen": 1793284325.5581582,
-    "ast_hash": "9eb436062f36689c6c1e7e6dee0030d5",
+    "mtime": 1793286359.4133124,
+    "seen": 1793286476.505665,
+    "ast_hash": "ca93c499890bfc5b6104051527e8d59a",
     "semantic_hash": ""
   },
   "frontend/src/pages/IdeaChatPage.tsx": {
-    "mtime": 1793274287.4200926,
-    "seen": 1793284325.558159,
-    "ast_hash": "8492885ff9837fca7e0e89f9cf005a94",
+    "mtime": 1793286405.1856303,
+    "seen": 1793286476.505666,
+    "ast_hash": "30d8206656adfd5b996d776c46fa86a5",
     "semantic_hash": ""
   },
   "frontend/src/pages/IdeaReviewPage.test.tsx": {
@@ -3378,9 +3378,123 @@
     "semantic_hash": ""
   },
   "specs/020-claude-usage-dashboard/prd.md": {
-    "mtime": 1793235638.3922617,
-    "seen": 1793284325.558388,
-    "ast_hash": "3ddb6ab56156b8300d6b9c9eb3905dd4",
+    "mtime": 1793285808.7871728,
+    "seen": 1793286476.5059159,
+    "ast_hash": "98fd9c31e2aa6563a5d28f555e06d0bd",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/checklists/requirements.md": {
+    "mtime": 1793284630.4685373,
+    "seen": 1793284771.349934,
+    "ast_hash": "8cf3647f96cceb4b9055b0aa811a93a2",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/plan.md": {
+    "mtime": 1793285979.196121,
+    "seen": 1793286476.505915,
+    "ast_hash": "373eac6d019095e8b0f0f0b633ca0237",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/spec.md": {
+    "mtime": 1793285808.7867377,
+    "seen": 1793286476.505919,
+    "ast_hash": "2b452f5c2e00503d747d362cfcc7a0da",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/discover/IdeaSideCard.tsx": {
+    "mtime": 1793286393.3267486,
+    "seen": 1793286476.505588,
+    "ast_hash": "8872b1ddb3e7d4c7f9c17a4550492283",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/adr-0013-usage-records.md": {
+    "mtime": 1793285945.927232,
+    "seen": 1793286476.505911,
+    "ast_hash": "ad0dfa2a49b3ff55d6df0dff9cfe3a8a",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/contracts/runner-protocol.md": {
+    "mtime": 1793285923.1392288,
+    "seen": 1793286476.505912,
+    "ast_hash": "2f700ea25e1c7ad10e90c4594e423fd2",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/contracts/ui-usage-page.md": {
+    "mtime": 1793285923.2170506,
+    "seen": 1793286476.505913,
+    "ast_hash": "118874ed94a68a17e12e9a3647180df6",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/contracts/usage-api.md": {
+    "mtime": 1793285923.184942,
+    "seen": 1793286476.5059142,
+    "ast_hash": "79b01f2f69cba5b73c2aaefcd2b20fc2",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/data-model.md": {
+    "mtime": 1793285874.7897367,
+    "seen": 1793286476.505915,
+    "ast_hash": "3ece781b7fe057dda42b167c71223dd3",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/quickstart.md": {
+    "mtime": 1793285945.9001195,
+    "seen": 1793286476.5059168,
+    "ast_hash": "ad06ce8edc013a81053cc4723476b702",
+    "semantic_hash": ""
+  },
+  "specs/020-claude-usage-dashboard/research.md": {
+    "mtime": 1793285852.6225815,
+    "seen": 1793286476.505918,
+    "ast_hash": "d20471fbbf3f4906a51bab74737b4f0c",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/checklists/requirements.md": {
+    "mtime": 1793286072.2428517,
+    "seen": 1793286476.505919,
+    "ast_hash": "343a8885e6ac88db27cf15b429b87147",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/contracts/ui-idea-page.md": {
+    "mtime": 1793286184.4689527,
+    "seen": 1793286476.50592,
+    "ast_hash": "ece847ed36cc5331fc7b7e1495bda698",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/data-model.md": {
+    "mtime": 1793286174.009506,
+    "seen": 1793286476.5059211,
+    "ast_hash": "f545573f542fcb3c28887cb9e6c852e4",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/plan.md": {
+    "mtime": 1793286142.4376314,
+    "seen": 1793286476.505922,
+    "ast_hash": "5e6a815ba71abc377f687d0a353fed89",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/quickstart.md": {
+    "mtime": 1793286201.5182269,
+    "seen": 1793286476.505922,
+    "ast_hash": "1d68ac6937e321b2ecf3dfc5e96e561c",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/research.md": {
+    "mtime": 1793286166.6560917,
+    "seen": 1793286476.505923,
+    "ast_hash": "bd8537045ee59b8cf5222cf84cc95c93",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/spec.md": {
+    "mtime": 1793286068.0686703,
+    "seen": 1793286476.505924,
+    "ast_hash": "7776c4d025b3d78c8786e3c1f4a32a18",
+    "semantic_hash": ""
+  },
+  "specs/021-discover-two-column-layout/tasks.md": {
+    "mtime": 1793286443.245425,
+    "seen": 1793286476.505924,
+    "ast_hash": "c11093eb110fcce0ca8061200eb32825",
     "semantic_hash": ""
   }
 }
