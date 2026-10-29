@@ -12,6 +12,7 @@ from app.models.types import JSONType, str_enum
 
 if TYPE_CHECKING:
     from app.models.project import Project
+    from app.models.usage import UsageRecord
 
 # Fields whose change alters what the runner executes; editing any of them bumps `Agent.version`.
 EXECUTION_FIELDS = ("model", "prompt", "skills", "command", "can_write")
@@ -96,3 +97,7 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     error: Mapped[str | None] = mapped_column(Text, default=None)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+    # Claude usage reported when the run finished (feature 020); None before it, or for older runs.
+    # Never loaded implicitly: readers that show it ask for it (selectinload / refresh).
+    usage: Mapped["UsageRecord | None"] = relationship(viewonly=True, lazy="raise")

@@ -5,7 +5,8 @@ import styled, { keyframes, type DefaultTheme } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
-import type { AgentRun, AgentRunStatus, ChainStepStatus, DeliveryPhase } from '../../types/api';
+import type { AgentRun, AgentRunStatus, ChainStepStatus, DeliveryPhase, RunUsage } from '../../types/api';
+import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 
 export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
@@ -103,6 +104,59 @@ export const WARNING_TEXT: Record<string, string> = {
   permission_denied: 'O agente teve ações negadas por falta de permissão.',
 };
 
+const UsageLine = styled.span`
+  font-size: 12px;
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-variant-numeric: tabular-nums;
+`;
+
+const UsageTag = styled.span`
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: ${({ theme }) => theme.colors.bg};
+  color: ${({ theme }) => theme.colors.warning};
+`;
+
+const USAGE_TAGS: Partial<Record<RunUsage['state'], string>> = { partial: 'consumo parcial', none: 'sem dados de uso' };
+
+const runTokens = (u: RunUsage) => u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens;
+
+/** `US$ 0,42 · 9,8 mil tokens`, with the breakdown and models in the tooltip (feature 020). */
+function RunUsageLine({ usage }: { usage: RunUsage }) {
+  const tag = USAGE_TAGS[usage.state];
+  const detail = [
+    `input ${usage.input_tokens} · output ${usage.output_tokens} · cache read ${usage.cache_read_tokens} · cache write ${usage.cache_write_tokens}`,
+    ...usage.models.map((m) => `${m.model}: ${formatUsd(m.cost_usd)}`),
+    'Custo estimado (preço de API)',
+  ].join('\n');
+  return (
+    <Row $gap={2}>
+      <UsageLine data-testid="run-usage" title={usage.state === 'none' ? undefined : detail}>
+        {usage.cost_usd !== null && `${formatUsd(usage.cost_usd)} · `}
+        {usage.state !== 'none' && `${formatTokens(runTokens(usage))} tokens`}
+      </UsageLine>
+      {tag && <UsageTag>{tag}</UsageTag>}
+    </Row>
+  );
+}
+
+/** Sum of every run of the card, earlier jobs and restarts included. */
+function CardUsageTotal({ runs }: { runs: AgentRun[] }) {
+  const usages = runs.map((r) => r.usage).filter((u): u is RunUsage => !!u && u.state !== 'none');
+  if (!usages.length) return null;
+  const costs = usages.filter((u) => u.cost_usd !== null);
+  const cost = costs.reduce((sum, u) => sum + (u.cost_usd ?? 0), 0);
+  const tokens = usages.reduce((sum, u) => sum + runTokens(u), 0);
+  return (
+    <UsageLine data-testid="card-usage-total" title="Custo estimado (preço de API)">
+      Total do card: {costs.length > 0 && `${formatUsd(cost)} · `}
+      {formatTokens(tokens)} tokens
+      {usages.some((u) => u.state === 'partial') && ' (inclui consumo parcial)'}
+    </UsageLine>
+  );
+}
+
 function Collapsible({ label, children, initiallyOpen = false }: { label: string; children: React.ReactNode; initiallyOpen?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen);
   return (
@@ -115,7 +169,7 @@ function Collapsible({ label, children, initiallyOpen = false }: { label: string
   );
 }
 
-function RunStep({ run }: { run: AgentRun }) {
+function RunStep({ run, showUsage }: { run: AgentRun; showUsage: boolean }) {
   const { agent_snapshot: agent } = run;
   return (
     <Step data-testid={`run-step-${run.step_index}`}>
@@ -137,6 +191,7 @@ function RunStep({ run }: { run: AgentRun }) {
           </span>
         </Warning>
       ))}
+      {showUsage && run.usage && <RunUsageLine usage={run.usage} />}
       {run.error && <ErrorText>{run.error}</ErrorText>}
       {run.skills_called.length > 0 && <Muted>Skills chamadas: {run.skills_called.join(', ')}</Muted>}
       {run.chained_input !== null && (
@@ -155,8 +210,19 @@ function RunStep({ run }: { run: AgentRun }) {
   );
 }
 
-/** Agent step runs grouped by job (most recent job first), each with its answer, skills and warnings. */
-export function AgentRunList({ runs, loading, error }: { runs: AgentRun[] | undefined; loading?: boolean; error?: unknown }) {
+/** Agent step runs grouped by job (most recent job first), each with its answer, skills and warnings.
+ * `showUsage` adds each run's Claude usage and the total (cards only: deliveries do not show usage in v1). */
+export function AgentRunList({
+  runs,
+  loading,
+  error,
+  showUsage = false,
+}: {
+  runs: AgentRun[] | undefined;
+  loading?: boolean;
+  error?: unknown;
+  showUsage?: boolean;
+}) {
   if (error) return <ErrorText>{errorMessage(error)}</ErrorText>;
   if (loading) return <Muted>Carregando execuções…</Muted>;
   if (!runs?.length) return <Muted>Nenhuma execução de agente ainda.</Muted>;
@@ -169,6 +235,7 @@ export function AgentRunList({ runs, loading, error }: { runs: AgentRun[] | unde
 
   return (
     <Jobs data-testid="agent-runs">
+      {showUsage && <CardUsageTotal runs={runs} />}
       {ordered.map((list, i) => (
         <section key={list[0]!.job_id} aria-label={i === 0 ? 'Execução mais recente' : 'Execução anterior'}>
           <Muted>
@@ -178,7 +245,7 @@ export function AgentRunList({ runs, loading, error }: { runs: AgentRun[] | unde
           </Muted>
           <Steps>
             {list.map((run) => (
-              <RunStep key={run.id} run={run} />
+              <RunStep key={run.id} run={run} showUsage={showUsage} />
             ))}
           </Steps>
         </section>
@@ -189,7 +256,7 @@ export function AgentRunList({ runs, loading, error }: { runs: AgentRun[] | unde
 
 export function CardRuns({ cardId }: { cardId: string }) {
   const runs = useQuery({ queryKey: queryKeys.cardRuns(cardId), queryFn: () => api.getCardRuns(cardId) });
-  return <AgentRunList runs={runs.data} loading={runs.isLoading} error={runs.error} />;
+  return <AgentRunList runs={runs.data} loading={runs.isLoading} error={runs.error} showUsage />;
 }
 
 export function StageRuns({ projectId, deliveryId, phase }: { projectId: string; deliveryId: string; phase: DeliveryPhase }) {

@@ -27,6 +27,19 @@ export function isSettingsPath(pathname: string): boolean {
 export const GLOBAL_SETTINGS_PATH = '/settings/globals';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
 
+/** Claude usage of every project (feature 020): a global page, reached from the project sidebar. */
+export const USAGE_PATH = '/usage';
+export const USAGE_LABEL = 'Consumo';
+
+export function isUsagePath(pathname: string): boolean {
+  return pathname === USAGE_PATH || pathname.startsWith(`${USAGE_PATH}/`);
+}
+
+/** The usage page, already filtered by `projectId` when given. */
+export function usagePath(projectId?: string | null): string {
+  return projectId ? `${USAGE_PATH}?project=${encodeURIComponent(projectId)}` : USAGE_PATH;
+}
+
 /** Sign in with GitHub; outside the app shell. */
 export const LOGIN_PATH = '/login';
 

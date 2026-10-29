@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
 from app.models.enums import PHASE_KEY_MAX, CardStatus, KanbanColumn, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
@@ -27,6 +27,53 @@ class _Msg(BaseModel):
 
 
 # ---------- Runner -> Cloud ----------
+
+
+# Usage numbers come from the agent's own output: anything invalid is dropped, never fails the run.
+def _count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        return None
+    return int(value)
+
+
+def _cost(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        return None
+    return float(value)
+
+
+TokenCount = Annotated[int, BeforeValidator(lambda v: _count(v) or 0)]
+OptionalCount = Annotated[int | None, BeforeValidator(_count)]
+CostUsd = Annotated[float | None, BeforeValidator(_cost)]
+
+
+class RunModelUsage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    model: str = Field(min_length=1, max_length=200)
+    input_tokens: TokenCount = 0
+    output_tokens: TokenCount = 0
+    cache_read_tokens: TokenCount = 0
+    cache_write_tokens: TokenCount = 0
+    cost_usd: CostUsd = None
+
+
+class RunUsage(BaseModel):
+    """Claude usage of one execution, as the runner normalizes it (feature 020, contracts/runner-protocol.md).
+
+    Absent from a FINISHED message when the agent reported nothing (custom command, older runner)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    state: Literal["complete", "partial"]
+    input_tokens: TokenCount = 0
+    output_tokens: TokenCount = 0
+    cache_read_tokens: TokenCount = 0
+    cache_write_tokens: TokenCount = 0
+    cost_usd: CostUsd = None
+    duration_ms: OptionalCount = None
+    num_turns: OptionalCount = None
+    models: list[RunModelUsage] = Field(default_factory=list)
 
 
 class RunnerRegister(_Msg):
@@ -92,6 +139,7 @@ class DiscoverFinished(_Msg):
     session_id: str | None = None
     # The session could not be resumed and the turn was replayed from the transcript (R3).
     session_reset: bool = False
+    usage: RunUsage | None = None
 
 
 class AgentRunStarted(_Msg):
@@ -112,6 +160,7 @@ class AgentRunFinished(_Msg):
     chained_input: str | None = None
     error: str | None = None
     finished_at: datetime | None = None
+    usage: RunUsage | None = None
 
 
 RunnerMessage = Annotated[

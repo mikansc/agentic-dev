@@ -440,6 +440,8 @@ export interface AgentRun {
   error: string | null;
   started_at: string | null;
   finished_at: string | null;
+  /** Claude usage (feature 020); null or absent when the run has none recorded. */
+  usage?: RunUsage | null;
 }
 
 export type ChainStepStatus = AgentRunStatus | 'not_run';
@@ -629,4 +631,112 @@ export interface DiscoverLogEvent {
   idea_id: string;
   turn_id: string;
   chunk: string;
+}
+
+// ---------- usage (feature 020, contracts/usage-api.md) ----------
+
+export type UsageState = 'complete' | 'partial' | 'none';
+export type UsageSource = 'card' | 'stage' | 'discover';
+export type UsageRunStatus = 'success' | 'failed' | 'cancelled';
+export type UsageGranularity = 'day' | 'week' | 'month';
+
+export interface TokenTotals {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  total: number;
+}
+
+export interface UsageTotals {
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  runs_with_cost: number;
+  avg_cost_per_run: number | null;
+  no_data_runs: number;
+}
+
+export interface UsageBucket {
+  start: string;
+  cost_usd: Record<string, number>;
+  tokens: Record<string, number>;
+}
+
+export interface UsageAgentVersion {
+  version: number | null;
+  runs: number;
+  avg_cost_per_run: number | null;
+}
+
+export interface UsageAgentRow {
+  key: string;
+  agent_id: string | null;
+  name: string;
+  project_id: string;
+  project_name: string;
+  deleted: boolean;
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  avg_cost_per_run: number | null;
+  avg_duration_ms: number | null;
+  avg_num_turns: number | null;
+  no_data_runs: number;
+  versions: UsageAgentVersion[];
+}
+
+export interface UsageModelRow {
+  model: string;
+  cost_usd: number | null;
+  tokens: TokenTotals;
+}
+
+export interface UsageSummary {
+  data_since: string | null;
+  range: { from: string; to: string; tz: string; granularity: UsageGranularity };
+  totals: UsageTotals;
+  series: { series_keys: string[]; buckets: UsageBucket[] };
+  agents: UsageAgentRow[];
+  models: UsageModelRow[];
+}
+
+export interface UsageAgentOption {
+  key: string;
+  name: string;
+  project_id: string;
+  project_name: string;
+  deleted: boolean;
+}
+
+export interface UsageQuery {
+  from: string;
+  to: string;
+  tz: string;
+  project_id?: string;
+  agent?: string;
+  source?: UsageSource;
+  status?: UsageRunStatus[];
+}
+
+export interface RunModelUsage {
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number | null;
+}
+
+/** Usage of one agent run (US3); null when the run has no record (pending, skipped, older). */
+export interface RunUsage {
+  state: UsageState;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  num_turns: number | null;
+  models: RunModelUsage[];
 }

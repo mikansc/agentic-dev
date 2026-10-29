@@ -1,0 +1,440 @@
+"""Claude usage of executions: recording what the runner reports and aggregating it (feature 020, ADR-0013)."""
+
+import logging
+import uuid
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (
+    Agent,
+    AgentRun,
+    DiscoverTurn,
+    Project,
+    UsageRecord,
+    UsageRecordModel,
+    UsageSource,
+    UsageState,
+)
+from app.models.mixins import utcnow
+from app.schemas.usage import (
+    Granularity,
+    TokenTotals,
+    UsageAgentOption,
+    UsageAgentRow,
+    UsageAgentVersion,
+    UsageBucket,
+    UsageModelRow,
+    UsageRange,
+    UsageSeries,
+    UsageSummaryRead,
+    UsageTotals,
+)
+from app.schemas.ws_messages import RunUsage
+from app.services.errors import ValidationFailed
+
+logger = logging.getLogger(__name__)
+
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+
+def _decimal(value: float | None) -> Decimal | None:
+    return None if value is None else Decimal(str(value))
+
+
+async def record_usage(
+    session: AsyncSession,
+    *,
+    run_status: str,
+    usage: RunUsage | None,
+    run: AgentRun | None = None,
+    turn: DiscoverTurn | None = None,
+    project_id: uuid.UUID | None = None,
+) -> UsageRecord | None:
+    """Adds the usage record of a finished run or turn (once); returns None if it already had one.
+
+    A run with nothing reported is still recorded (`none`), so the dashboard can count it."""
+    assert (run is None) != (turn is None)
+    if run is not None:
+        existing = select(UsageRecord.id).where(UsageRecord.agent_run_id == run.id)
+        source = UsageSource.CARD if run.card_id is not None else UsageSource.STAGE
+        owner_project, agent_id, snapshot = run.project_id, run.agent_id, run.agent_snapshot
+        started: datetime | None = run.started_at or run.finished_at
+    else:
+        assert turn is not None and project_id is not None
+        existing = select(UsageRecord.id).where(UsageRecord.discover_turn_id == turn.id)
+        source = UsageSource.DISCOVER
+        owner_project, agent_id, snapshot = project_id, turn.agent_id, turn.agent_snapshot
+        started = turn.started_at or turn.finished_at
+    if await session.scalar(existing) is not None:
+        return None
+
+    state = UsageState(usage.state) if usage is not None else UsageState.NONE
+    cost = usage.cost_usd if usage is not None else None
+    # A complete run without a valid cost cannot be told apart from a partial one.
+    if state == UsageState.COMPLETE and cost is None:
+        state = UsageState.PARTIAL
+    if state != UsageState.COMPLETE:
+        cost = None
+    version = snapshot.get("version")
+    record = UsageRecord(
+        agent_run_id=run.id if run is not None else None,
+        discover_turn_id=turn.id if turn is not None else None,
+        project_id=owner_project,
+        source=source,
+        agent_id=agent_id,
+        agent_name=str(snapshot.get("name") or "?")[:200],
+        agent_version=version if isinstance(version, int) else None,
+        run_status=run_status,
+        occurred_at=started or utcnow(),
+        state=state,
+        cost_usd=_decimal(cost),
+        duration_ms=usage.duration_ms if usage is not None else None,
+        num_turns=usage.num_turns if usage is not None else None,
+        **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
+    )
+    if usage is not None:
+        seen: set[str] = set()
+        for model in usage.models:
+            if model.model in seen:
+                continue
+            seen.add(model.model)
+            record.models.append(
+                UsageRecordModel(
+                    model=model.model,
+                    cost_usd=_decimal(model.cost_usd) if state == UsageState.COMPLETE else None,
+                    **{field: getattr(model, field) for field in TOKEN_FIELDS},
+                )
+            )
+    session.add(record)
+    return record
+
+
+async def record_usage_safely(session: AsyncSession, **kwargs: object) -> None:
+    """`record_usage` in a savepoint: a usage problem is logged and never fails the run (FR-005)."""
+    try:
+        async with session.begin_nested():
+            await record_usage(session, **kwargs)  # type: ignore[arg-type]
+    except Exception:
+        logger.exception("Could not record usage")
+
+
+# ---------- dashboard (contracts/usage-api.md) ----------
+
+MAX_RANGE_DAYS = 731
+TOP_SERIES = 5
+OTHERS = "others"
+DELETED_PREFIX = "deleted:"
+
+
+def parse_query(date_from: date, date_to: date, tz_name: str, agent: str | None) -> tuple[ZoneInfo, AgentKey | None]:
+    errors: list[dict[str, Any]] = []
+    tz: ZoneInfo | None = None
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        errors.append({"loc": ["query", "tz"], "msg": "Unknown time zone"})
+    if date_from > date_to:
+        errors.append({"loc": ["query", "from"], "msg": "`from` is after `to`"})
+    elif (date_to - date_from).days + 1 > MAX_RANGE_DAYS:
+        errors.append({"loc": ["query", "to"], "msg": f"Range longer than {MAX_RANGE_DAYS} days"})
+    key = None
+    if agent is not None:
+        key = AgentKey.parse(agent)
+        if key is None:
+            errors.append({"loc": ["query", "agent"], "msg": "Invalid agent key"})
+    if errors or tz is None:
+        raise ValidationFailed("Invalid usage query", errors=errors)
+    return tz, key
+
+
+@dataclass(frozen=True)
+class AgentKey:
+    """An agent of the dashboard: its id, or project + name once it was deleted (research R6)."""
+
+    agent_id: uuid.UUID | None
+    project_id: uuid.UUID | None = None
+    name: str | None = None
+
+    @staticmethod
+    def parse(text: str) -> "AgentKey | None":
+        if text.startswith(DELETED_PREFIX):
+            project, _, name = text.removeprefix(DELETED_PREFIX).partition(":")
+            try:
+                return AgentKey(None, uuid.UUID(project), name) if name else None
+            except ValueError:
+                return None
+        try:
+            return AgentKey(uuid.UUID(text))
+        except ValueError:
+            return None
+
+    @staticmethod
+    def of(agent_id: uuid.UUID | None, project_id: uuid.UUID, name: str) -> str:
+        return str(agent_id) if agent_id is not None else f"{DELETED_PREFIX}{project_id}:{name}"
+
+    def condition(self) -> ColumnElement[bool]:
+        if self.agent_id is not None:
+            return UsageRecord.agent_id == self.agent_id
+        return and_(
+            UsageRecord.agent_id.is_(None), UsageRecord.project_id == self.project_id, UsageRecord.agent_name == self.name
+        )
+
+
+def granularity_of(date_from: date, date_to: date) -> Granularity:
+    days = (date_to - date_from).days + 1
+    return "day" if days <= 90 else "week" if days <= 366 else "month"
+
+
+def bucket_start(day: date, granularity: Granularity) -> date:
+    if granularity == "week":
+        return day - timedelta(days=day.weekday())
+    if granularity == "month":
+        return day.replace(day=1)
+    return day
+
+
+def _next_bucket(start: date, granularity: Granularity) -> date:
+    if granularity == "day":
+        return start + timedelta(days=1)
+    if granularity == "week":
+        return start + timedelta(days=7)
+    return (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def _utc(value: datetime) -> datetime:
+    """SQLite hands back naive datetimes; they are stored in UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _money(value: Decimal | None) -> float | None:
+    return None if value is None else round(float(value), 6)
+
+
+def _ratio(cost: Decimal | None, count: int) -> float | None:
+    return None if cost is None or count == 0 else round(float(cost / count), 6)
+
+
+@dataclass
+class _Acc:
+    """Running sums of a group of usage records."""
+
+    cost: Decimal | None = None
+    tokens: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    runs: int = 0
+    with_cost: int = 0
+    no_data: int = 0
+    duration: list[int] = field(default_factory=list)
+    turns: list[int] = field(default_factory=list)
+
+    def add(self, row: Any) -> None:
+        if row.state == UsageState.NONE:
+            self.no_data += 1
+            return
+        self.runs += 1
+        for i, name in enumerate(TOKEN_FIELDS):
+            self.tokens[i] += getattr(row, name)
+        if row.cost_usd is not None:
+            self.with_cost += 1
+            self.cost = (self.cost or Decimal(0)) + row.cost_usd
+        if row.duration_ms is not None:
+            self.duration.append(row.duration_ms)
+        if row.num_turns is not None:
+            self.turns.append(row.num_turns)
+
+    def token_totals(self) -> TokenTotals:
+        return _token_totals(self.tokens)
+
+    @property
+    def total_tokens(self) -> int:
+        return sum(self.tokens)
+
+
+def _token_totals(tokens: list[int]) -> TokenTotals:
+    i, o, r, w = tokens
+    return TokenTotals(input=i, output=o, cache_read=r, cache_write=w, total=i + o + r + w)
+
+
+def _filters(
+    start: datetime, end: datetime, project_id: uuid.UUID | None, agent: AgentKey | None,
+    source: UsageSource | None, statuses: Sequence[str] | None,
+) -> list[ColumnElement[bool]]:
+    conditions = [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]
+    if project_id is not None:
+        conditions.append(UsageRecord.project_id == project_id)
+    if agent is not None:
+        conditions.append(agent.condition())
+    if source is not None:
+        conditions.append(UsageRecord.source == source)
+    if statuses:
+        conditions.append(UsageRecord.run_status.in_(statuses))
+    return conditions
+
+
+async def _names(session: AsyncSession, project_ids: set[uuid.UUID], agent_ids: set[uuid.UUID]) -> tuple[
+    dict[uuid.UUID, str], dict[uuid.UUID, str]
+]:
+    projects = dict((await session.execute(select(Project.id, Project.name).where(Project.id.in_(project_ids)))).all())
+    agents = dict((await session.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all())
+    return projects, agents
+
+
+async def summarize(
+    session: AsyncSession,
+    *,
+    date_from: date,
+    date_to: date,
+    tz_name: str,
+    project_id: uuid.UUID | None = None,
+    agent: str | None = None,
+    source: UsageSource | None = None,
+    statuses: Sequence[str] | None = None,
+) -> UsageSummaryRead:
+    """Aggregates the usage records of the range in Python, by local day of `tz_name` (research R5)."""
+    tz, agent_key = parse_query(date_from, date_to, tz_name, agent)
+    start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
+    end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
+    conditions = _filters(start, end, project_id, agent_key, source, statuses)
+    rows = (
+        await session.execute(
+            select(
+                UsageRecord.project_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
+                UsageRecord.occurred_at, UsageRecord.state, UsageRecord.cost_usd, UsageRecord.duration_ms,
+                UsageRecord.num_turns, *(getattr(UsageRecord, name) for name in TOKEN_FIELDS),
+            ).where(*conditions)
+        )
+    ).all()
+    model_rows = (
+        await session.execute(
+            select(UsageRecordModel.model, UsageRecordModel.cost_usd, *(getattr(UsageRecordModel, n) for n in TOKEN_FIELDS))
+            .join(UsageRecord, UsageRecord.id == UsageRecordModel.usage_record_id)
+            .where(*conditions)
+        )
+    ).all()
+    data_since = await session.scalar(select(func.min(UsageRecord.occurred_at)).where(UsageRecord.state != UsageState.NONE))
+
+    granularity = granularity_of(date_from, date_to)
+    totals = _Acc()
+    by_agent: dict[str, _Acc] = defaultdict(_Acc)
+    by_version: dict[str, dict[int | None, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
+    by_bucket: dict[date, dict[str, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
+    identity: dict[str, tuple[uuid.UUID | None, uuid.UUID, str]] = {}
+    for row in rows:
+        key = AgentKey.of(row.agent_id, row.project_id, row.agent_name)
+        identity.setdefault(key, (row.agent_id, row.project_id, row.agent_name))
+        totals.add(row)
+        by_agent[key].add(row)
+        by_version[key][row.agent_version].add(row)
+        local_day = _utc(row.occurred_at).astimezone(tz).date()
+        by_bucket[bucket_start(local_day, granularity)][key].add(row)
+
+    projects, agent_names = await _names(
+        session, {p for _, p, _ in identity.values()}, {a for a, _, _ in identity.values() if a is not None}
+    )
+    agents = [
+        UsageAgentRow(
+            key=key,
+            agent_id=agent_id,
+            name=agent_names.get(agent_id, name) if agent_id is not None else name,
+            project_id=pid,
+            project_name=projects.get(pid, "?"),
+            deleted=agent_id is None,
+            cost_usd=_money(acc.cost),
+            tokens=acc.token_totals(),
+            runs=acc.runs,
+            avg_cost_per_run=_ratio(acc.cost, acc.with_cost),
+            avg_duration_ms=round(sum(acc.duration) / len(acc.duration)) if acc.duration else None,
+            avg_num_turns=round(sum(acc.turns) / len(acc.turns), 1) if acc.turns else None,
+            no_data_runs=acc.no_data,
+            versions=[
+                UsageAgentVersion(version=version, runs=v.runs, avg_cost_per_run=_ratio(v.cost, v.with_cost))
+                for version, v in sorted(by_version[key].items(), key=lambda item: -(item[0] or 0))
+                if v.runs
+            ],
+        )
+        for key, acc in by_agent.items()
+        for agent_id, pid, name in [identity[key]]
+    ]
+    agents.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.name))
+
+    ranked = [r.key for r in agents if r.runs]
+    if not any(r.cost_usd for r in agents):
+        ranked.sort(key=lambda k: -by_agent[k].total_tokens)
+    top = ranked[:TOP_SERIES]
+    series_keys = top + ([OTHERS] if len(ranked) > TOP_SERIES else [])
+    buckets: list[UsageBucket] = []
+    current = bucket_start(date_from, granularity)
+    while current <= date_to:
+        costs: dict[str, Decimal] = defaultdict(Decimal)
+        tokens: dict[str, int] = defaultdict(int)
+        for key, acc in by_bucket.get(current, {}).items():
+            if not acc.runs:
+                continue
+            series = key if key in top else OTHERS
+            if acc.cost is not None:
+                costs[series] += acc.cost
+            tokens[series] += acc.total_tokens
+        buckets.append(
+            UsageBucket(start=current, cost_usd={k: round(float(v), 6) for k, v in costs.items()}, tokens=dict(tokens))
+        )
+        current = _next_bucket(current, granularity)
+
+    models: dict[str, list[Any]] = {}
+    for m in model_rows:
+        entry = models.setdefault(m.model, [None, [0, 0, 0, 0]])
+        if m.cost_usd is not None:
+            entry[0] = (entry[0] or Decimal(0)) + m.cost_usd
+        for i, name in enumerate(TOKEN_FIELDS):
+            entry[1][i] += getattr(m, name)
+    model_list = [
+        UsageModelRow(model=name, cost_usd=_money(cost), tokens=_token_totals(tokens))
+        for name, (cost, tokens) in models.items()
+    ]
+    model_list.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.model))
+
+    return UsageSummaryRead(
+        data_since=_utc(data_since) if data_since is not None else None,
+        range=UsageRange(from_=date_from, to=date_to, tz=tz_name, granularity=granularity),
+        totals=UsageTotals(
+            cost_usd=_money(totals.cost),
+            tokens=totals.token_totals(),
+            runs=totals.runs,
+            runs_with_cost=totals.with_cost,
+            avg_cost_per_run=_ratio(totals.cost, totals.with_cost),
+            no_data_runs=totals.no_data,
+        ),
+        series=UsageSeries(series_keys=series_keys, buckets=buckets),
+        agents=agents,
+        models=model_list,
+    )
+
+
+async def list_agent_options(session: AsyncSession, project_id: uuid.UUID | None = None) -> list[UsageAgentOption]:
+    """Agents with any usage record, of all time: the dashboard's agent filter."""
+    query = select(UsageRecord.agent_id, UsageRecord.project_id, UsageRecord.agent_name).distinct()
+    if project_id is not None:
+        query = query.where(UsageRecord.project_id == project_id)
+    seen: dict[str, tuple[uuid.UUID | None, uuid.UUID, str]] = {}
+    for agent_id, pid, name in (await session.execute(query)).all():
+        seen.setdefault(AgentKey.of(agent_id, pid, name), (agent_id, pid, name))
+    projects, agent_names = await _names(
+        session, {p for _, p, _ in seen.values()}, {a for a, _, _ in seen.values() if a is not None}
+    )
+    options = [
+        UsageAgentOption(
+            key=key,
+            name=agent_names.get(agent_id, name) if agent_id is not None else name,
+            project_id=pid,
+            project_name=projects.get(pid, "?"),
+            deleted=agent_id is None,
+        )
+        for key, (agent_id, pid, name) in seen.items()
+    ]
+    return sorted(options, key=lambda o: (o.project_name.lower(), o.name.lower(), o.key))

@@ -1,0 +1,29 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderWithProviders } from '../../test/utils';
+import { makeUsageAgent } from '../../test/usage';
+import { UsageAgentTable } from './UsageAgentTable';
+
+describe('UsageAgentTable', () => {
+  it('shows each agent with its project and expands its versions', async () => {
+    renderWithProviders(
+      <UsageAgentTable agents={[makeUsageAgent(), makeUsageAgent({ key: 'd', agent_id: null, name: 'Old', deleted: true, no_data_runs: 2 })]} />,
+    );
+    const rows = screen.getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('Implementer · Alpha');
+    expect(rows[1]).toHaveTextContent('US$ 7,10');
+    expect(rows[2]).toHaveTextContent('Old · Alpha (excluído)');
+    expect(within(rows[2]!).getAllByRole('cell').at(-1)).toHaveTextContent('2');
+
+    const toggle = screen.getByRole('button', { name: 'Versões de Implementer · Alpha' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const versions = screen.getByRole('table', { name: 'Versões de Implementer' });
+    expect(within(versions).getAllByRole('row').map((r) => r.textContent)).toEqual([
+      'VersãoRunsCusto médio',
+      'v325US$ 0,16',
+      'v215US$ 0,21',
+    ]);
+  });
+});

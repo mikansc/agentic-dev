@@ -81,6 +81,20 @@ class AgentRunStatus(StrEnum):
     SKIPPED = "skipped"
 
 
+class UsageState(StrEnum):
+    """How much of an execution's Claude usage is known (feature 020, ADR-0013)."""
+
+    COMPLETE = "complete"  # the final `result` event arrived: tokens and cost
+    PARTIAL = "partial"  # interrupted: tokens seen so far, cost unknown
+    NONE = "none"  # nothing reported (custom command, older runner)
+
+
+class UsageSource(StrEnum):
+    CARD = "card"
+    STAGE = "stage"
+    DISCOVER = "discover"
+
+
 class TokenScope(StrEnum):
     """What a personal access token may do: `read` is limited to GET/HEAD/OPTIONS (ADR-0007)."""
 
