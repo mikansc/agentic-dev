@@ -2,9 +2,11 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import inspect as sa_inspect
 
 from app.models.enums import AgentRunStatus, PipelineScope
+from app.schemas.usage import RunUsageRead
 
 
 def _strip_required(value: str) -> str:
@@ -165,3 +167,14 @@ class AgentRunRead(BaseModel):
     error: str | None
     started_at: datetime | None
     finished_at: datetime | None
+    # Claude usage (feature 020): only when the query loaded it, else None.
+    usage: RunUsageRead | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _usage_if_loaded(cls, data: Any) -> Any:
+        """`AgentRun.usage` never loads implicitly (lazy="raise"): read it only when it was loaded."""
+        if isinstance(data, dict) or not hasattr(data, "__mapper__"):
+            return data
+        unloaded = sa_inspect(data).unloaded
+        return {name: None if name in unloaded else getattr(data, name) for name in cls.model_fields}

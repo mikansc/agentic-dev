@@ -35,6 +35,9 @@ import type {
   RepositoryAccess,
   Stage,
   TaskCard,
+  UsageAgentOption,
+  UsageQuery,
+  UsageSummary,
   User,
   UserCreate,
   UserUpdate,
@@ -214,6 +217,12 @@ export const api = {
   getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),
   getCardRuns: (cardId: string) => data<AgentRun[]>(http.get(`/cards/${cardId}/runs`)),
   getCardChain: (cardId: string) => data<CardChain>(http.get(`/cards/${cardId}/chain`)),
+
+  // Usage dashboard (feature 020): repeated `status` params, as FastAPI reads lists.
+  getUsageSummary: (query: UsageQuery) =>
+    data<UsageSummary>(http.get('/usage/summary', { params: query, paramsSerializer: { indexes: null } })),
+  getUsageAgents: (projectId?: string) =>
+    data<UsageAgentOption[]>(http.get('/usage/agents', { params: projectId ? { project_id: projectId } : {} })),
   restartCardStep: (cardId: string, stepIndex: number, agentId: string) =>
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/restart`, { agent_id: agentId })),
   stopCardStep: (cardId: string, stepIndex: number, agentId: string) =>

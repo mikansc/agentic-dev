@@ -152,6 +152,28 @@ novamente" continua rodando a cadeia inteira. Pelo MCP: `get_card_chain`, `resta
 Decisão registrada em
 [`specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`](specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md).
 
+## Consumo do Claude
+
+A página **Consumo** (`/usage`, item na sidebar do projeto, que já abre filtrada por ele) mostra os tokens e o
+custo estimado das execuções do Claude feitas pelo runner: passos de agente em cards e fases de entrega, e
+turnos do Discover. Os filtros (período, projeto, agente, origem e status) ficam na URL e as datas seguem o
+fuso do navegador. A página traz:
+
+- **Cartões**: custo estimado, tokens (input, output, cache read e cache write), número de runs e custo médio por run.
+- **Gráfico**: custo ou tokens por dia (por semana ou mês em períodos maiores), empilhado pelos 5 agentes que mais gastaram.
+- **Tabela por agente**: "Agente · Projeto", com o custo médio de cada versão do agente.
+- **Quebra por modelo**: o modelo que de fato rodou.
+
+O detalhe do card mostra o consumo de cada run e o total do card.
+
+O custo é o `total_cost_usd` que o próprio Claude Code calcula com **preços de API**. Em assinatura Pro/Max
+ele não é o valor cobrado, por isso aparece sempre como **custo estimado**. Uma run interrompida antes do
+fim registra os tokens consumidos até ali, sem custo ("consumo parcial"). Agentes com comando customizado, ou
+runners anteriores a esta versão, aparecem como "sem dados de uso". Só execuções a partir desta versão entram
+na conta. Excluir um projeto apaga o consumo dele; excluir um agente mantém o consumo, com o nome que o agente
+tinha. Decisão registrada em
+[`specs/020-claude-usage-dashboard/adr-0013-usage-records.md`](specs/020-claude-usage-dashboard/adr-0013-usage-records.md).
+
 ## Navegação e URLs
 
 A navbar traz o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por nome),
@@ -177,6 +199,8 @@ projeto ali não sai das configurações.
 | `/settings/globals` | Configurações globais: nome da instância e avanço automático padrão de novos projetos (`/settings` abre esta) |
 | `/settings/tokens` | Tokens de acesso pessoais (servidor MCP) |
 | `/settings/users` | Usuários e auditoria (administradores) |
+
+`/usage` (Consumo do Claude) é global, com a mesma navbar e uma sidebar com **Voltar ao dashboard**.
 
 `/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
 usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o
@@ -378,7 +402,8 @@ reiniciado (com o `step_index` original) e `previous_output`, a resposta do agen
 acrescenta os turnos de Discover: `DISCOVER_DISPATCH` (nuvem → runner) e `DISCOVER_FINISHED` (runner → nuvem), `LOG_STREAM`
 com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH`,
 `DISCOVER_DISPATCH` (nuvem → runner); `HEARTBEAT`, `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`,
-`STAGE_FINISHED`, `DISCOVER_FINISHED` (runner → nuvem). Detalhes em
+`STAGE_FINISHED`, `DISCOVER_FINISHED` (runner → nuvem). `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED` levam o campo
+opcional `usage` (tokens, custo estimado e consumo por modelo; ADR-0013): é aditivo, então a versão continua 4. Detalhes em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
 os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
 

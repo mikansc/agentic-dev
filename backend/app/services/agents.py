@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models import Agent, AgentRun, KanbanColumn, PipelineScope, PipelineStep
 from app.models.agent import EXECUTION_FIELDS
@@ -100,7 +101,7 @@ async def delete_agent(session: AsyncSession, agent: Agent) -> None:
 
 async def list_runs(session: AsyncSession, *conditions: ColumnElement[bool]) -> list[AgentRun]:
     """Runs grouped by job (most recent job first), steps in pipeline order within each job."""
-    runs = (await session.scalars(select(AgentRun).where(*conditions))).all()
+    runs = (await session.scalars(select(AgentRun).where(*conditions).options(selectinload(AgentRun.usage)))).all()
     job_started: dict[uuid.UUID, datetime] = {}
     for run in runs:
         job_started[run.job_id] = min(job_started.get(run.job_id, run.created_at), run.created_at)

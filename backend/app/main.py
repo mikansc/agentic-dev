@@ -24,6 +24,7 @@ from app.api.v1 import (
     projects,
     settings as app_settings,
     tokens,
+    usage,
     users,
 )
 from app.core.auth import AuthMiddleware
@@ -135,6 +136,7 @@ def create_app() -> FastAPI:
         auth.router,
         users.router,
         github.router,
+        usage.router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)

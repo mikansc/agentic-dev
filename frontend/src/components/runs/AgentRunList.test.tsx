@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeRun, renderWithProviders } from '../../test/utils';
+import type { RunUsage } from '../../types/api';
 import { AgentRunList, CardRuns } from './AgentRunList';
 
 describe('AgentRunList', () => {
@@ -76,5 +77,47 @@ describe('AgentRunList', () => {
     );
     expect(await screen.findByTestId('run-output')).toHaveTextContent('Done!');
     expect(screen.getByText('Concluído')).toBeInTheDocument();
+  });
+
+  describe('usage (feature 020)', () => {
+    const usage = (overrides: Partial<RunUsage> = {}): RunUsage => ({
+      state: 'complete',
+      input_tokens: 1000,
+      output_tokens: 2000,
+      cache_read_tokens: 6000,
+      cache_write_tokens: 800,
+      cost_usd: 0.4213,
+      duration_ms: 1000,
+      num_turns: 3,
+      models: [{ model: 'claude-opus-5-5', input_tokens: 1000, output_tokens: 2000, cache_read_tokens: 6000, cache_write_tokens: 800, cost_usd: 0.4213 }],
+      ...overrides,
+    });
+
+    it("shows each run's usage and the card total, including earlier jobs", () => {
+      const runs = [
+        makeRun({ id: 'n1', job_id: 'new', status: 'success', usage: usage() }),
+        makeRun({ id: 'n2', job_id: 'new', step_index: 1, status: 'cancelled', usage: usage({ state: 'partial', cost_usd: null }) }),
+        makeRun({ id: 'n3', job_id: 'new', step_index: 2, status: 'success', usage: usage({ state: 'none', input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null }) }),
+        makeRun({ id: 'o1', job_id: 'old', status: 'failed', usage: usage({ cost_usd: 0.1 }) }),
+        makeRun({ id: 'o2', job_id: 'old', step_index: 1, status: 'skipped', usage: null }),
+      ];
+      renderWithProviders(<AgentRunList runs={runs} showUsage />);
+      const first = screen.getAllByTestId('run-usage')[0]!;
+      expect(first).toHaveTextContent('US$ 0,42 · 9,8 mil tokens');
+      expect(first).toHaveAttribute('title', expect.stringContaining('cache read 6000'));
+      expect(first).toHaveAttribute('title', expect.stringContaining('claude-opus-5-5'));
+      expect(screen.getByText('consumo parcial')).toBeInTheDocument();
+      expect(screen.getByText('sem dados de uso')).toBeInTheDocument();
+      expect(screen.getAllByTestId('run-usage')).toHaveLength(4);
+      const total = screen.getByTestId('card-usage-total');
+      expect(total).toHaveTextContent('Total do card: US$ 0,52 · 29,4 mil tokens');
+      expect(total).toHaveTextContent('inclui consumo parcial');
+    });
+
+    it('stays hidden unless asked (delivery phases do not show usage)', () => {
+      renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', usage: usage() })]} />);
+      expect(screen.queryByTestId('run-usage')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('card-usage-total')).not.toBeInTheDocument();
+    });
   });
 });

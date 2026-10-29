@@ -4,6 +4,10 @@ The default agent command runs Claude Code with `--output-format stream-json`: o
 per line, ending with a `result` event that carries the final answer and the actions denied for
 lack of permission. Any other output (custom commands, other CLIs) falls back to "the whole stdout
 is the answer", with no denials.
+
+The parser also collects the run's Claude usage (feature 020, ADR-0013): the `result` event's
+tokens, cost and per-model breakdown ("complete"), or, when the run never reached it, the tokens of
+the `assistant` events seen so far ("partial", cost unknown). Other output reports no usage.
 """
 
 import json
@@ -13,6 +17,21 @@ from typing import Any
 # Bounds of the permission_denied warning: it lists what was denied without flooding the run history.
 MAX_DENIALS_LISTED = 20
 MAX_DENIAL_TARGET_CHARS = 200
+
+# Claude Code's token fields → the names sent to the control plane.
+TOKEN_FIELDS = {
+    "input_tokens": "input_tokens",
+    "output_tokens": "output_tokens",
+    "cache_read_input_tokens": "cache_read_tokens",
+    "cache_creation_input_tokens": "cache_write_tokens",
+}
+# `modelUsage` uses camelCase.
+MODEL_TOKEN_FIELDS = {
+    "inputTokens": "input_tokens",
+    "outputTokens": "output_tokens",
+    "cacheReadInputTokens": "cache_read_tokens",
+    "cacheCreationInputTokens": "cache_write_tokens",
+}
 
 
 class AgentOutputParser:
@@ -27,12 +46,29 @@ class AgentOutputParser:
         self._raw: list[str] = []
         self._texts: list[str] = []
         self._result: str | None = None
+        # message id → (model, usage): Claude Code repeats a message's usage on each of its events.
+        self._message_usage: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._final_usage: dict[str, Any] | None = None
 
     @property
     def output(self) -> str:
         if self.mode == "json":
             return (self._result if self._result is not None else "\n".join(self._texts)).strip()
         return "".join(self._raw).strip()
+
+    @property
+    def usage(self) -> dict[str, Any] | None:
+        """The run's usage in the protocol's `RunUsage` shape, or None when nothing was reported."""
+        if self._final_usage is not None:
+            return self._final_usage
+        if not self._message_usage:
+            return None
+        models: dict[str, dict[str, Any]] = {}
+        for model, usage in self._message_usage.values():
+            entry = models.setdefault(model, _model_entry(model, {}, None))
+            for key, value in _tokens(usage, TOKEN_FIELDS).items():
+                entry[key] += value
+        return _usage("partial", _sum_tokens(models.values()), None, None, None, list(models.values()))
 
     @property
     def error_text(self) -> str | None:
@@ -60,8 +96,12 @@ class AgentOutputParser:
                 self.session_id = str(event["session_id"])
             return None
         if kind == "assistant":
+            message = event.get("message") or {}
+            if isinstance(message.get("usage"), dict):
+                key = str(message.get("id") or f"anonymous-{len(self._message_usage)}")
+                self._message_usage[key] = (str(message.get("model") or "unknown"), message["usage"])
             lines: list[str] = []
-            for block in (event.get("message") or {}).get("content") or []:
+            for block in message.get("content") or []:
                 if block.get("type") == "text" and block.get("text"):
                     self._texts.append(block["text"])
                     lines.append(block["text"])
@@ -80,8 +120,90 @@ class AgentOutputParser:
             self._result = str(event.get("result") or "")
             self.is_error = bool(event.get("is_error")) or event.get("subtype", "success") != "success"
             self.permission_denials = [d for d in event.get("permission_denials") or [] if isinstance(d, dict)]
+            if isinstance(event.get("usage"), dict):
+                self._final_usage = _result_usage(event)
             return None
         return None
+
+
+def merge_usage(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Usage of two runs that count as one (a discover turn replayed after a lost session)."""
+    if a is None or b is None:
+        return a or b
+    complete = a["state"] == "complete" and b["state"] == "complete"
+    models: dict[str, dict[str, Any]] = {}
+    for m in [*a["models"], *b["models"]]:
+        entry = models.setdefault(m["model"], _model_entry(m["model"], {}, None))
+        for key in TOKEN_FIELDS.values():
+            entry[key] += m[key]
+        entry["cost_usd"] = _add(entry["cost_usd"], m["cost_usd"]) if complete else None
+    return _usage(
+        "complete" if complete else "partial",
+        {key: a[key] + b[key] for key in TOKEN_FIELDS.values()},
+        _add(a["cost_usd"], b["cost_usd"]) if complete else None,
+        _add(a["duration_ms"], b["duration_ms"]),
+        _add(a["num_turns"], b["num_turns"]),
+        list(models.values()),
+    )
+
+
+def _result_usage(event: dict[str, Any]) -> dict[str, Any]:
+    model_usage = event.get("modelUsage")
+    models = [
+        _model_entry(str(name), _tokens(values, MODEL_TOKEN_FIELDS), _cost(values.get("costUSD")))
+        for name, values in (model_usage.items() if isinstance(model_usage, dict) else [])
+        if isinstance(values, dict)
+    ]
+    return _usage(
+        "complete",
+        _tokens(event["usage"], TOKEN_FIELDS),
+        _cost(event.get("total_cost_usd")),
+        _count(event.get("duration_ms")),
+        _count(event.get("num_turns")),
+        models,
+    )
+
+
+def _usage(
+    state: str,
+    tokens: dict[str, int],
+    cost: float | None,
+    duration_ms: int | None,
+    num_turns: int | None,
+    models: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {"state": state, **tokens, "cost_usd": cost, "duration_ms": duration_ms, "num_turns": num_turns, "models": models}
+
+
+def _model_entry(model: str, tokens: dict[str, int], cost: float | None) -> dict[str, Any]:
+    return {"model": model, **{key: tokens.get(key, 0) for key in TOKEN_FIELDS.values()}, "cost_usd": cost}
+
+
+def _tokens(values: dict[str, Any], fields: dict[str, str]) -> dict[str, int]:
+    return {ours: _count(values.get(theirs)) or 0 for theirs, ours in fields.items()}
+
+
+def _sum_tokens(models: Any) -> dict[str, int]:
+    return {key: sum(m[key] for m in models) for key in TOKEN_FIELDS.values()}
+
+
+def _count(value: Any) -> int | None:
+    """A non-negative integer, or None for anything else (invalid numbers never fail a run)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        return None
+    return int(value)
+
+
+def _cost(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        return None
+    return float(value)
+
+
+def _add(a: Any, b: Any) -> Any:
+    if a is None or b is None:
+        return a if b is None else b
+    return round(a + b, 6) if isinstance(a, float) or isinstance(b, float) else a + b
 
 
 def format_denials(denials: list[dict[str, Any]], repo: Path) -> str:

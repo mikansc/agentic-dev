@@ -16,6 +16,7 @@ import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TokensPage } from '../pages/TokensPage';
+import { UsagePage } from '../pages/UsagePage';
 import { UsersPage } from '../pages/UsersPage';
 import { LOGIN_PATH, projectPath } from './paths';
 
@@ -63,6 +64,10 @@ export function AppRoutes() {
           <Route path="globals" element={<GlobalSettingsPage />} />
           <Route path="tokens" element={<TokensPage />} />
           <Route path="users" element={<UsersPage />} />
+        </Route>
+        {/* Usage of every project (feature 020); same layout as the settings: the navbar keeps the selected project. */}
+        <Route path="usage" element={<SettingsLayout />}>
+          <Route index element={<UsagePage />} />
         </Route>
         <Route path="*" element={<Navigate replace to="/" />} />
       </Route>

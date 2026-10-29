@@ -471,6 +471,7 @@ def finish_discover_turn(
     error: str | None = None,
     session_id: str | None = "sess-1",
     session_reset: bool = False,
+    usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Finishes the idea's active turn as the runner would (DISCOVER_FINISHED) and returns the idea.
 
@@ -499,6 +500,7 @@ def finish_discover_turn(
         error=error,
         session_id=session_id,
         session_reset=session_reset,
+        usage=usage,
     )
     if runner is not None:
         runner.send_json(msg.model_dump(mode="json"))

@@ -26,6 +26,8 @@ from app.models.enums import (
     PipelineScope,
     StageStatus,
     TokenScope,
+    UsageSource,
+    UsageState,
     UserRole,
     UserStatus,
 )
@@ -36,6 +38,7 @@ from app.models.runner import Runner
 from app.models.session import UserSession
 from app.models.stage_config import ColumnConfig
 from app.models.task_card import AgentRunLog, TaskCard
+from app.models.usage import UsageRecord, UsageRecordModel
 from app.models.user import User
 
 __all__ = [
@@ -80,6 +83,10 @@ __all__ = [
     "StageStatus",
     "TaskCard",
     "TokenScope",
+    "UsageRecord",
+    "UsageRecordModel",
+    "UsageSource",
+    "UsageState",
     "User",
     "UserRole",
     "UserSession",

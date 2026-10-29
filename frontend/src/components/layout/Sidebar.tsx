@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   BrainCircuit,
+  Gauge,
   KanbanSquare,
   KeyRound,
   Layers,
@@ -25,7 +26,10 @@ import {
   TOKENS_LABEL,
   TOKENS_PATH,
   USERS_LABEL,
+  USAGE_LABEL,
+  USAGE_PATH,
   USERS_PATH,
+  usagePath,
   type Section,
 } from '../../routes/paths';
 
@@ -143,9 +147,15 @@ interface CollapseProps {
   onToggle: () => void;
 }
 
-/** Project sections. The runner page is reached from the navbar instead. */
+/** Project sections, plus the global usage page filtered by the project. The runner page is reached from the navbar instead. */
 export function ProjectSidebar({ projectId, ...collapse }: CollapseProps & { projectId: string }) {
-  const items = PROJECT_ITEMS.map(({ section, icon }) => ({ to: projectPath(projectId, section), label: SECTION_LABELS[section], icon }));
+  const items: SidebarItem[] = PROJECT_ITEMS.map(({ section, icon }) => ({
+    to: projectPath(projectId, section),
+    label: SECTION_LABELS[section],
+    icon,
+  }));
+  // Before the project properties, which stay last.
+  items.splice(items.length - 1, 0, { to: usagePath(projectId), label: USAGE_LABEL, icon: Gauge });
   return <Sidebar items={items} ariaLabel="Seções do projeto" listId="project-sections" {...collapse} />;
 }
 
@@ -160,4 +170,14 @@ export function SettingsSidebar(collapse: CollapseProps) {
     ...(can('users.manage') ? [{ to: USERS_PATH, label: USERS_LABEL, icon: Users }] : []),
   ];
   return <Sidebar items={items} ariaLabel="Configurações" listId="settings-sections" {...collapse} />;
+}
+
+/** The usage page: the way back to the selected project, and the page itself. */
+export function UsageSidebar(collapse: CollapseProps) {
+  const { projectId } = useSelectedProject();
+  const items: SidebarItem[] = [
+    { to: projectId ? projectPath(projectId) : '/', label: BACK_TO_DASHBOARD_LABEL, icon: ArrowLeft },
+    { to: USAGE_PATH, label: USAGE_LABEL, icon: Gauge },
+  ];
+  return <Sidebar items={items} ariaLabel="Consumo" listId="usage-sections" {...collapse} />;
 }

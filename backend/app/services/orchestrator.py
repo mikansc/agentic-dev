@@ -59,6 +59,7 @@ from app.schemas.ws_messages import (
 from app.services import projects as project_service
 from app.services import card_chain
 from app.services import discover as discover_service
+from app.services import usage as usage_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
 from app.services.delivery_phases import ordered_phases
 from app.services.discover_envelope import render_transcript
@@ -512,7 +513,9 @@ class Orchestrator:
             run.error = msg.error
             run.started_at = run.started_at or utcnow()
             run.finished_at = msg.finished_at or utcnow()
+            await usage_service.record_usage_safely(session, run=run, run_status=msg.status, usage=msg.usage)
             await session.commit()
+            await session.refresh(run, ["usage"])  # browsers show the run's usage right away (US3)
         await self._broadcast_runs(conn.project_id, [run])
 
     # ---------- runner messages ----------
@@ -787,6 +790,9 @@ class Orchestrator:
                 error=msg.error,
                 session_id=msg.session_id,
                 session_reset=msg.session_reset,
+            )
+            await usage_service.record_usage_safely(
+                session, turn=turn, project_id=idea.project_id, run_status=msg.status, usage=msg.usage
             )
             await session.commit()
         await self.broadcast_idea(idea.project_id, idea.id)

@@ -31,7 +31,7 @@ describe('ProjectSidebar', () => {
   it('lists the project sections without the runner and marks the current page', () => {
     renderAt('/projects/p1/deliveries/archive');
     const links = screen.getAllByRole('link');
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Entregas', 'Pipelines', 'Agentes', 'Propriedades']);
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Entregas', 'Pipelines', 'Agentes', 'Consumo', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Entregas' })).toHaveAttribute('aria-current', 'page');
   });
 
@@ -44,6 +44,11 @@ describe('ProjectSidebar', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
     expect(screen.getByRole('link', { name: 'Propriedades' })).toHaveAttribute('title', 'Propriedades');
+  });
+
+  it('links to the usage page filtered by the project', () => {
+    renderAt('/projects/p1/board');
+    expect(screen.getByRole('link', { name: 'Consumo' })).toHaveAttribute('href', '/usage?project=p1');
   });
 
   it('marks nothing on the runner page', () => {

@@ -17,6 +17,7 @@ tree; discover turns run in their own worktree and never wait for them.
 
 import asyncio
 import contextlib
+import functools
 import logging
 import shlex
 from collections.abc import Awaitable, Callable
@@ -26,7 +27,7 @@ from typing import Any
 
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.tools import git, github, workspace_guard
-from agentic_runner.tools.agent_output import AgentOutputParser, format_denials
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
 from agentic_runner.tools.process import run_streaming
 
 logger = logging.getLogger(__name__)
@@ -233,6 +234,7 @@ class Executor:
         cwd: Path | None = None,
         command: str | None = None,
         stderr: list[str] | None = None,
+        parser: AgentOutputParser | None = None,
     ) -> AgentOutputParser:
         env = {
             "AGENTIC_AGENT_NAME": step["name"],
@@ -241,7 +243,8 @@ class Executor:
             "AGENTIC_PROMPT": prompt,
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") else "0",
         }
-        parser = AgentOutputParser()
+        # The caller may own the parser, so a cancelled run still reports what it consumed.
+        parser = parser or AgentOutputParser()
 
         async def on_output(stream: str, chunk: str) -> None:
             if stream == "stderr" and stderr is not None:
@@ -279,15 +282,15 @@ class Executor:
         }
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         snap: workspace_guard.Snapshot | None = None
+        parser = AgentOutputParser()
         try:
             if not step.get("can_write"):
                 try:
                     snap = await workspace_guard.snapshot(self.repo_path)
                 except workspace_guard.NotAGitRepository as exc:
                     raise AgentFailed("Read-only agent requires a git repository") from exc
-            parser: AgentOutputParser | None = None
             try:
-                parser = await self._run_agent(step, build_prompt(step, chained), log)
+                await self._run_agent(step, build_prompt(step, chained), log, parser=parser)
             finally:
                 if snap is not None:
                     reverted = await workspace_guard.restore(self.repo_path, snap)
@@ -315,6 +318,8 @@ class Executor:
             raise
         finally:
             result["finished_at"] = _now()
+            if (usage := parser.usage) is not None:
+                result["usage"] = usage
             await self.emit(result)
 
     async def _run_steps(self, job: dict[str, Any], build_prompt: PromptBuilder, log: Log) -> str:
@@ -392,9 +397,19 @@ class Executor:
         return self._worktrees[project_id]
 
     async def _discover_attempt(
-        self, job: dict[str, Any], cwd: Path, session_id: str | None, log: Log, *, transcript: bool = False
+        self,
+        job: dict[str, Any],
+        cwd: Path,
+        session_id: str | None,
+        log: Log,
+        parsers: list[AgentOutputParser],
+        *,
+        transcript: bool = False,
     ) -> AgentOutputParser:
-        """One run of the discover agent, read-only: whatever it changes in the worktree is reverted."""
+        """One run of the discover agent, read-only: whatever it changes in the worktree is reverted.
+
+        Its parser is appended to `parsers` before it runs, so the turn reports the usage of every attempt.
+        """
         step = job["step"]
         prompt = build_discover_prompt(job, with_context=session_id is None, transcript=transcript)
         command = render_discover_command(self.discover_command, step, prompt, session_id)
@@ -403,8 +418,10 @@ class Executor:
         except workspace_guard.NotAGitRepository as exc:
             raise AgentFailed("Discover worktree is not a git repository") from exc
         stderr: list[str] = []
+        parser = AgentOutputParser()
+        parsers.append(parser)
         try:
-            parser = await self._run_agent(step, prompt, log, cwd=cwd, command=command, stderr=stderr)
+            await self._run_agent(step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser)
         except AgentFailed as exc:
             texts = ["".join(stderr), (exc.parser.error_text or "") if exc.parser else ""]
             if session_id and any(SESSION_NOT_FOUND in text for text in texts):
@@ -435,6 +452,7 @@ class Executor:
             "session_id": None,
             "session_reset": False,
         }
+        parsers: list[AgentOutputParser] = []
         try:
             # No _repo_lock: the turn reads its own worktree and never waits for a card job (R4).
             worktree = self._discover_worktree(job)
@@ -442,12 +460,12 @@ class Executor:
             async with worktree.turn():
                 session_id = job.get("session_id") or None
                 try:
-                    parser = await self._discover_attempt(job, worktree.path, session_id, log)
+                    parser = await self._discover_attempt(job, worktree.path, session_id, log, parsers)
                 except SessionNotFound:
                     # Resuming failed: redo the turn once from the transcript in a new session (R3).
                     await log("system", f"Session {session_id} not found; restarting the conversation from its history\n")
                     result["session_reset"] = True
-                    parser = await self._discover_attempt(job, worktree.path, None, log, transcript=True)
+                    parser = await self._discover_attempt(job, worktree.path, None, log, parsers, transcript=True)
             result.update(status="success", output=parser.output, session_id=parser.session_id)
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Turn cancelled")
@@ -457,4 +475,6 @@ class Executor:
                 result.update(output=exc.parser.output, session_id=exc.parser.session_id)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
+        if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
+            result["usage"] = usage
         await self.emit(result)

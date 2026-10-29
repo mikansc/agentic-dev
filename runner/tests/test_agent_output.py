@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.tools.agent_output import AgentOutputParser, format_denials
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
 
 
 def feed(parser: AgentOutputParser, *events: dict[str, Any] | str) -> list[str | None]:
@@ -129,3 +129,98 @@ def test_error_result_exposes_its_text() -> None:
     assert parser.has_result is True
     assert parser.error_text == "No conversation found with session ID: x"
     assert AgentOutputParser().has_result is False
+
+
+# ---------- usage (feature 020) ----------
+
+
+def assistant(message_id: str, model: str = "claude-opus-5-5", **usage: int) -> dict[str, Any]:
+    return {
+        "type": "assistant",
+        "message": {"id": message_id, "model": model, "content": [{"type": "text", "text": "…"}], "usage": usage},
+    }
+
+
+RESULT_WITH_USAGE: dict[str, Any] = {
+    "type": "result", "subtype": "success", "is_error": False, "result": "done",
+    "usage": {"input_tokens": 1200, "output_tokens": 3400, "cache_read_input_tokens": 85000,
+              "cache_creation_input_tokens": 9100},
+    "total_cost_usd": 0.4213, "duration_ms": 61234, "num_turns": 7,
+    "modelUsage": {
+        "claude-opus-5-5": {"inputTokens": 1100, "outputTokens": 3300, "cacheReadInputTokens": 85000,
+                            "cacheCreationInputTokens": 9100, "costUSD": 0.4101, "contextWindow": 200000},
+        "claude-haiku-5-5": {"inputTokens": 100, "outputTokens": 100, "costUSD": 0.0112},
+    },
+}
+
+
+def test_result_usage_is_complete_and_normalized() -> None:
+    parser = AgentOutputParser()
+    feed(parser, assistant("m1", input_tokens=5, output_tokens=5), RESULT_WITH_USAGE)
+    assert parser.usage == {
+        "state": "complete",
+        "input_tokens": 1200, "output_tokens": 3400, "cache_read_tokens": 85000, "cache_write_tokens": 9100,
+        "cost_usd": 0.4213, "duration_ms": 61234, "num_turns": 7,
+        "models": [
+            {"model": "claude-opus-5-5", "input_tokens": 1100, "output_tokens": 3300,
+             "cache_read_tokens": 85000, "cache_write_tokens": 9100, "cost_usd": 0.4101},
+            {"model": "claude-haiku-5-5", "input_tokens": 100, "output_tokens": 100,
+             "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0112},
+        ],
+    }
+
+
+def test_without_result_usage_is_partial_and_each_message_counts_once() -> None:
+    parser = AgentOutputParser()
+    tokens = {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 40}
+    # Claude Code repeats a message's usage on every event of that message (one per content block).
+    feed(parser, assistant("m1", **tokens), assistant("m1", **tokens), assistant("m1", **tokens),
+         assistant("m2", model="claude-haiku-5-5", input_tokens=1, output_tokens=2))
+    assert parser.usage == {
+        "state": "partial",
+        "input_tokens": 11, "output_tokens": 22, "cache_read_tokens": 30, "cache_write_tokens": 40,
+        "cost_usd": None, "duration_ms": None, "num_turns": None,
+        "models": [
+            {"model": "claude-opus-5-5", "input_tokens": 10, "output_tokens": 20,
+             "cache_read_tokens": 30, "cache_write_tokens": 40, "cost_usd": None},
+            {"model": "claude-haiku-5-5", "input_tokens": 1, "output_tokens": 2,
+             "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": None},
+        ],
+    }
+
+
+def test_raw_output_and_json_without_usage_have_no_usage() -> None:
+    raw = AgentOutputParser()
+    feed(raw, "hello\n")
+    assert raw.usage is None
+    plain = AgentOutputParser()
+    feed(plain, {"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}},
+         {"type": "result", "subtype": "success", "result": "hi"})
+    assert plain.usage is None
+
+
+def test_invalid_numbers_are_sanitized() -> None:
+    parser = AgentOutputParser()
+    feed(parser, {**RESULT_WITH_USAGE, "usage": {"input_tokens": -5, "output_tokens": "x"},
+                  "total_cost_usd": -1, "modelUsage": None})
+    usage = parser.usage
+    assert usage is not None
+    assert (usage["input_tokens"], usage["output_tokens"], usage["cost_usd"], usage["models"]) == (0, 0, None, [])
+
+
+def test_merge_usage_sums_attempts() -> None:
+    complete = AgentOutputParser()
+    feed(complete, RESULT_WITH_USAGE)
+    partial = AgentOutputParser()
+    feed(partial, assistant("m1", input_tokens=1, output_tokens=1))
+    assert merge_usage(None, None) is None
+    assert merge_usage(complete.usage, None) == complete.usage
+    both = merge_usage(complete.usage, complete.usage)
+    assert both is not None
+    assert (both["state"], both["input_tokens"], both["cost_usd"], both["num_turns"]) == ("complete", 2400, 0.8426, 14)
+    assert both["models"][0]["cost_usd"] == 0.8202
+    mixed = merge_usage(partial.usage, complete.usage)
+    assert mixed is not None
+    assert (mixed["state"], mixed["input_tokens"], mixed["cost_usd"]) == ("partial", 1201, None)
+    assert all(m["cost_usd"] is None for m in mixed["models"])
+    assert mixed["models"][0]["input_tokens"] == 1101
