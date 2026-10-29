@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
 import type { AgentRun, Delivery, DeliveryPhase, Project, ServerEvent, TaskCard } from '../types/api';
 import { logStore, stageLogKey, taskLogKey } from './logStore';
+import { discoverLogStore } from './useDiscoverLog';
 
 export const queryKeys = {
   me: ['me'] as const,
@@ -26,6 +27,8 @@ export const queryKeys = {
   cardRuns: (cardId: string) => ['cardRuns', cardId] as const,
   cardChain: (cardId: string) => ['cardChain', cardId] as const,
   stageRuns: (deliveryId: string, phase: DeliveryPhase) => ['stageRuns', deliveryId, phase] as const,
+  ideas: (projectId: string) => ['ideas', projectId] as const,
+  idea: (ideaId: string) => ['idea', ideaId] as const,
 };
 
 /** Replaces a run in place, or appends it (the list component orders runs itself). */
@@ -143,6 +146,13 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.setQueryData<Project[]>(queryKeys.projects, (old) => old?.map(patch));
       break;
     }
+    case 'DISCOVER_UPDATED':
+      void client.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.idea(event.idea_id) });
+      break;
+    case 'DISCOVER_LOG':
+      discoverLogStore.append(event.idea_id, { turn_id: event.turn_id, chunk: event.chunk });
+      break;
     case 'PONG':
       break;
   }

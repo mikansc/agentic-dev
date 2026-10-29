@@ -44,7 +44,7 @@ export type CardStatus =
 export type StageStatus = 'draft' | 'running' | 'approved' | 'failed';
 export type LogStream = 'stdout' | 'stderr' | 'system';
 
-export type PipelineScope = 'phase' | 'column';
+export type PipelineScope = 'phase' | 'column' | 'discover';
 
 export interface AgentInput {
   name: string;
@@ -122,6 +122,8 @@ export interface Pipeline {
   /** Refinement phases in the project's order (Execution's agents live in the columns). */
   phases: { key: DeliveryPhase; name: string; steps: PipelineStep[] }[];
   columns: Record<KanbanColumn, ColumnPipeline>;
+  /** Agent that refines ideas in Discover (feature 019): at most one step; empty = none linked. */
+  discover?: PipelineStep[];
 }
 
 export interface TaskCard {
@@ -184,6 +186,8 @@ export interface DeliverySummary {
 export interface Delivery extends DeliverySummary {
   stages: Stage[];
   cards: TaskCard[];
+  /** Idea whose Discover conversation produced this delivery (feature 019). */
+  source_idea_id?: string | null;
 }
 
 export interface AgentRunLog {
@@ -465,6 +469,7 @@ export interface CardChain {
 
 /** Human label of a pipeline position, e.g. "Discovery #1" or "Doing #2". */
 export function usageLabel(usage: AgentUsage): string {
+  if (usage.scope === 'discover') return 'Discover';
   const name =
     usage.scope === 'phase'
       ? usage.target_name
@@ -483,6 +488,8 @@ export type ServerEvent =
   | { type: 'CARD_DELETED'; card_id: string; delivery_id: string | null }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
+  | DiscoverUpdatedEvent
+  | DiscoverLogEvent
   | { type: 'PONG' };
 
 /** Columns that have a next column, so auto-advance applies (every one but production). */
@@ -498,3 +505,128 @@ export interface AppSettings {
 
 /** Body of PUT /settings: both fields, always. */
 export type AppSettingsUpdate = AppSettings;
+
+// --- Discover (feature 019): ideas refined in a chat with the project's discover agent. ---
+
+export type IdeaStatus = 'refining' | 'closed' | 'discarded';
+
+export interface IdeaSummary {
+  id: string;
+  project_id: string;
+  title: string;
+  status: IdeaStatus;
+  created_at: string;
+  /** Last activity. */
+  updated_at: string;
+  delivery_id: string | null;
+  has_active_turn: boolean;
+}
+
+export interface IdeaPage {
+  items: IdeaSummary[];
+  next_offset: number | null;
+}
+
+export interface DiscoverOption {
+  label: string;
+  description: string;
+  recommended?: boolean;
+}
+
+export interface DiscoverQuestion {
+  question: string;
+  header: string;
+  options: DiscoverOption[];
+  multiSelect: boolean;
+}
+
+export interface DiscoverAnswer {
+  /** Position of the question in the card. */
+  index: number;
+  selected: string[];
+  other?: string | null;
+}
+
+export type IdeaMessageAuthor = 'user' | 'agent' | 'system';
+export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status';
+export type IdeaMessageState = 'normal' | 'interrupted' | 'failed';
+export type PrdStatus = 'generating' | 'ready' | 'failed';
+
+export interface QuestionsPayload {
+  questions: DiscoverQuestion[];
+  answered: boolean;
+}
+
+export interface AnswersPayload {
+  question_message_id: string;
+  answers: DiscoverAnswer[];
+}
+
+export interface PrdStatusPayload {
+  status: PrdStatus;
+}
+
+export interface IdeaMessage {
+  id: string;
+  seq: number;
+  author: IdeaMessageAuthor;
+  kind: IdeaMessageKind;
+  body: string | null;
+  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | null;
+  state: IdeaMessageState;
+  turn_id: string | null;
+  created_at: string;
+}
+
+export type IdeaTurnKind = 'chat' | 'close';
+export type IdeaTurnStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+export interface IdeaTurn {
+  id: string;
+  kind: IdeaTurnKind;
+  status: IdeaTurnStatus;
+  agent_name: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface IdeaDraft {
+  title: string;
+  objective: string;
+  prd: string;
+  drafted_at: string;
+}
+
+export interface Idea extends IdeaSummary {
+  initial_text: string;
+  /** Ordered by seq. */
+  messages: IdeaMessage[];
+  /** The turn the agent is working on; the only source of the "thinking" state. */
+  active_turn: IdeaTurn | null;
+  draft: IdeaDraft | null;
+  closed_at: string | null;
+  discarded_at: string | null;
+}
+
+export interface IdeaConfirm {
+  title: string;
+  objective: string;
+  prd: string;
+}
+
+export interface IdeaConfirmed {
+  idea: Idea;
+  delivery_id: string;
+}
+
+export interface DiscoverUpdatedEvent {
+  type: 'DISCOVER_UPDATED';
+  idea_id: string;
+}
+
+export interface DiscoverLogEvent {
+  type: 'DISCOVER_LOG';
+  idea_id: string;
+  turn_id: string;
+  chunk: string;
+}

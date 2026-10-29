@@ -11,7 +11,7 @@ from rich.logging import RichHandler
 
 from agentic_runner import __version__
 from agentic_runner.client import AuthenticationError, RunnerClient, RunnerOutdatedError
-from agentic_runner.executor import DEFAULT_AGENT_COMMAND, Executor
+from agentic_runner.executor import DEFAULT_AGENT_COMMAND, DEFAULT_DATA_DIR, Executor
 
 app = typer.Typer(help="Agentic Dev Local Runner — executes agent jobs on this machine.", no_args_is_help=True)
 console = Console()
@@ -41,6 +41,15 @@ def start(
             ),
         ),
     ] = DEFAULT_AGENT_COMMAND,
+    data_dir: Annotated[
+        Path,
+        typer.Option(
+            "--data-dir",
+            envvar="AGENTIC_RUNNER_DATA_DIR",
+            help="Runner data directory (holds the discover worktrees, one per project).",
+            file_okay=False,
+        ),
+    ] = DEFAULT_DATA_DIR,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
 ) -> None:
     """Connect to the control plane (outbound WebSocket only) and execute dispatched jobs."""
@@ -61,7 +70,9 @@ def start(
         await client.send(message)
 
     def make_executor(client: RunnerClient) -> Executor:
-        return Executor(repo, lambda m: emit_logs_locally(client, m), agent_command=agent_command)
+        return Executor(
+            repo, lambda m: emit_logs_locally(client, m), agent_command=agent_command, data_dir=data_dir.expanduser().resolve()
+        )
 
     async def main() -> None:
         stop = asyncio.Event()

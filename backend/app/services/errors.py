@@ -152,3 +152,68 @@ class CardNotRestartableError(ConflictError):
     """Idle (nothing ran in this column yet) or archived card."""
 
     code = "card_not_restartable"
+
+
+# ---------- discover (feature 019, contracts/discover-api.md) ----------
+
+
+class IdeaNotRefiningError(ConflictError):
+    """Any write to a closed or discarded idea, which is read-only."""
+
+    code = "idea_not_refining"
+
+
+class TurnInProgressError(ConflictError):
+    """One turn at a time per idea (R6)."""
+
+    code = "turn_in_progress"
+
+
+class QuestionsPendingError(ConflictError):
+    """The agent's last questions must be answered before anything else is sent."""
+
+    code = "questions_pending"
+
+
+class DiscoverAgentMissingError(ConflictError):
+    """The project has no agent in its discover pipeline (FR-028)."""
+
+    code = "discover_agent_missing"
+
+
+class NotRetryableError(ConflictError):
+    """Only the last failed user message can be sent again."""
+
+    code = "not_retryable"
+
+
+class TurnNotRunningError(ConflictError):
+    code = "turn_not_running"
+
+
+class NoDraftError(ConflictError):
+    """Confirm before any close turn produced a PRD."""
+
+    code = "no_draft"
+
+
+class AnswersInvalidError(ValidationFailed):
+    """The answers do not match the pending questions card (422)."""
+
+    code = "answers_invalid"
+
+
+class DiscoverAgentCanWriteError(ValidationFailed):
+    """The discover agent only talks: it must not write to the repository (R10)."""
+
+    code = "discover_agent_can_write"
+
+
+class DiscoverAgentCustomCommandError(ValidationFailed):
+    """Resuming the session needs the default CLI: the discover agent cannot have its own command (R10)."""
+
+    code = "discover_agent_custom_command"
+
+
+class DiscoverTooManyStepsError(ValidationFailed):
+    code = "discover_too_many_steps"

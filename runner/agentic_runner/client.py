@@ -20,8 +20,8 @@ logger = logging.getLogger(__name__)
 
 AUTH_FAILURE_CLOSE_CODE = 1008
 # Version of the runner <-> cloud protocol this runner speaks (v2: catalog steps, AGENT_RUN_* events;
-# v3: `previous_output` of restarted chains).
-PROTOCOL_VERSION = 3
+# v3: `previous_output` of restarted chains; v4: DISCOVER_DISPATCH / DISCOVER_FINISHED).
+PROTOCOL_VERSION = 4
 
 
 class AuthenticationError(RuntimeError):
@@ -143,6 +143,8 @@ class RunnerClient:
                     raise RunnerOutdatedError(detail)
                 raise AuthenticationError(detail)
 
+            if reply.get("project_id"):
+                self.executor.project_id = str(reply["project_id"])
             self._ws = ws
             self.registered.set()
             self.on_status("online")
@@ -172,8 +174,11 @@ class RunnerClient:
             target = message.get("task_id") or f"{message.get('phase')} of delivery {message.get('delivery_id')}"
             self.on_status(f"job received: {target}")
             self.executor.submit(message)
+        elif kind == "DISCOVER_DISPATCH":
+            self.on_status(f"discover turn received: idea {message.get('idea_id')}")
+            self.executor.submit(message)
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
-            self.on_status(f"job cancelled: {message.get('task_id')}")
+            self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")
         elif kind == "ERROR":
             logger.error("Server error: %s", message.get("detail"))

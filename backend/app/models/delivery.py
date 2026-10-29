@@ -12,6 +12,7 @@ from app.models.types import JSONType, str_enum
 
 if TYPE_CHECKING:
     from app.models.delivery_archive import DeliveryArchiveEvent
+    from app.models.discover import DiscoverIdea
     from app.models.project import Project
     from app.models.task_card import TaskCard
 
@@ -51,6 +52,15 @@ class Delivery(UUIDPrimaryKey, Timestamps, Base):
     archive_events: Mapped[list["DeliveryArchiveEvent"]] = relationship(
         cascade="all, delete-orphan", order_by="DeliveryArchiveEvent.created_at"
     )
+    # The discover idea this delivery was confirmed from (feature 019); load it explicitly.
+    source_idea: Mapped["DiscoverIdea | None"] = relationship(
+        primaryjoin="Delivery.id == foreign(DiscoverIdea.delivery_id)", viewonly=True, uselist=False
+    )
+
+    @property
+    def source_idea_id(self) -> uuid.UUID | None:
+        """Id of `source_idea`, which must be loaded (deliveries.get_delivery does)."""
+        return self.source_idea.id if self.source_idea is not None else None
 
 
 class DeliveryStageData(UUIDPrimaryKey, Timestamps, Base):

@@ -14,6 +14,12 @@ import type {
   DeliveryReport,
   DeliverySummary,
   GitHubRepositoryList,
+  Idea,
+  IdeaConfirm,
+  IdeaConfirmed,
+  IdeaPage,
+  IdeaStatus,
+  DiscoverAnswer,
   KanbanColumn,
   AuditEventPage,
   Me,
@@ -71,7 +77,8 @@ export function wsUrl(path: string): string {
 }
 
 export interface ApiErrorBody {
-  detail: string | { msg: string }[];
+  /** Domain errors may also nest the code: `{detail: {code, message}}`. */
+  detail: string | { msg: string }[] | { code?: string; message?: string };
   code?: string;
   [extra: string]: unknown;
 }
@@ -86,6 +93,8 @@ export interface PipelineUpdate {
   /** Keyed by phase key. */
   phases?: Partial<Record<DeliveryPhase, StepWrite[]>>;
   columns?: Partial<Record<KanbanColumn, { steps: StepWrite[]; auto_advance: boolean }>>;
+  /** Discover agent (feature 019): omitted = unchanged, [] = unlinked, at most one item. */
+  discover?: { agent_id: string }[];
 }
 
 /** Body of PUT /phases: the whole ordered list; items without `key` are new phases. */
@@ -100,7 +109,11 @@ export function isGitHubAuthorizationRequired(error: unknown): boolean {
 }
 
 export function errorCode(error: unknown): string | undefined {
-  return error instanceof AxiosError ? (error.response?.data as ApiErrorBody | undefined)?.code : undefined;
+  if (!(error instanceof AxiosError)) return undefined;
+  const body = error.response?.data as ApiErrorBody | undefined;
+  if (body?.code) return body.code;
+  const detail = body?.detail;
+  return detail && typeof detail === 'object' && !Array.isArray(detail) ? detail.code : undefined;
 }
 
 export function errorMessage(error: unknown): string {
@@ -108,6 +121,7 @@ export function errorMessage(error: unknown): string {
     const detail = (error.response?.data as ApiErrorBody | undefined)?.detail;
     if (typeof detail === 'string') return detail;
     if (Array.isArray(detail)) return detail.map((d) => d.msg).join('; ');
+    if (detail && typeof detail === 'object' && detail.message) return detail.message;
     return error.message;
   }
   return error instanceof Error ? error.message : String(error);
@@ -206,4 +220,19 @@ export const api = {
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/stop`, { agent_id: agentId })),
   getStageRuns: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
     data<AgentRun[]>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/runs`)),
+
+  // Discover (feature 019, contracts/discover-api.md).
+  listIdeas: (projectId: string, params: { status?: IdeaStatus; limit?: number; offset?: number } = {}) =>
+    data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params })),
+  getIdea: (ideaId: string) => data<Idea>(http.get(`/ideas/${ideaId}`)),
+  createIdea: (projectId: string, text: string) => data<Idea>(http.post(`/projects/${projectId}/ideas`, { text })),
+  sendIdeaMessage: (ideaId: string, text: string) => data<Idea>(http.post(`/ideas/${ideaId}/messages`, { text })),
+  answerIdeaQuestions: (ideaId: string, questionMessageId: string, answers: DiscoverAnswer[]) =>
+    data<Idea>(http.post(`/ideas/${ideaId}/answers`, { question_message_id: questionMessageId, answers })),
+  retryIdeaMessage: (ideaId: string, messageId: string) =>
+    data<Idea>(http.post(`/ideas/${ideaId}/messages/${messageId}/retry`)),
+  cancelIdeaTurn: (ideaId: string, turnId: string) => data<Idea>(http.post(`/ideas/${ideaId}/turns/${turnId}/cancel`)),
+  closeIdea: (ideaId: string) => data<Idea>(http.post(`/ideas/${ideaId}/close`)),
+  confirmIdea: (ideaId: string, body: IdeaConfirm) => data<IdeaConfirmed>(http.post(`/ideas/${ideaId}/confirm`, body)),
+  discardIdea: (ideaId: string) => data<Idea>(http.post(`/ideas/${ideaId}/discard`)),
 };

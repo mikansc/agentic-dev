@@ -1,7 +1,9 @@
 """Acceptance scenarios of US1–US4 through an MCP session against the real backend app."""
 
+import json
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -364,7 +366,8 @@ async def test_us4_stale_phase_version(env: Env) -> None:
 
 async def test_us4_delete_agent_in_use_lists_usages(env: Env) -> None:
     project, _ = await _card_with_doing_agent(env)
-    [agent] = (await env.read.call("list_agents", project_id=project["id"]))["items"]
+    # Every project also has the seeded "Discover" agent (feature 019).
+    [agent] = [a for a in (await env.read.call("list_agents", project_id=project["id"]))["items"] if a["name"] != "Discover"]
     failure = await env.write.fail("delete_agent", project_id=project["id"], agent_id=agent["id"], confirm=True)
     assert failure.categoria == "conflito"
     assert failure.payload["detalhes"]["usages"]
@@ -512,3 +515,217 @@ async def test_restart_and_stop_a_card_agent(env: Env) -> None:
 
     failure = await env.write.fail("stop_card_agent", card_id=card["id"], step_index=2, agent_id=agents[2])
     assert (failure.categoria, failure.payload["code"]) == ("conflito", "agent_not_running")
+
+
+
+# ---------- Discover: idea -> PRD -> delivery (feature 019, contracts/mcp-tools.md) ----------
+#
+# These flows need the backend's Discover routes (contracts/discover-api.md) and the runner protocol v4
+# handling (`DISCOVER_DISPATCH` / `orchestrator.handle_discover_finished`). Until the backend has them,
+# they are skipped (not failed) by `requires_discover_backend`.
+
+
+def _backend_has_discover() -> bool:
+    from app.main import create_app
+
+    # The OpenAPI paths, not `app.routes`: recent FastAPI versions list included routers without their paths.
+    return any(path.startswith("/api/v1/ideas/") for path in create_app().openapi()["paths"])
+
+
+requires_discover_backend = pytest.mark.skipif(
+    not _backend_has_discover(), reason="backend Discover routes (feature 019, T020-T040) not implemented yet"
+)
+
+
+@dataclass
+class DiscoverRunner:
+    conn: RunnerConnection
+    socket: FakeSocket
+
+    def last_dispatch(self) -> dict[str, Any]:
+        return [m for m in self.socket.sent if m.get("type") == "DISCOVER_DISPATCH"][-1]
+
+    async def finish(self, envelope: dict[str, Any], *, status: str = "success") -> None:
+        """Answers the last DISCOVER_DISPATCH like the runner would, with the agent's envelope as output."""
+        from app.schemas.ws_messages import DiscoverFinished
+        from app.services.orchestrator import orchestrator
+
+        dispatch = self.last_dispatch()
+        msg = DiscoverFinished(
+            type="DISCOVER_FINISHED",
+            job_id=dispatch["job_id"],
+            idea_id=dispatch["idea_id"],
+            turn_id=dispatch["turn_id"],
+            status=status,
+            output=json.dumps(envelope, ensure_ascii=False),
+            error=None,
+            session_id="session-1",
+            session_reset=False,
+        )
+        await orchestrator.handle_discover_finished(self.conn, msg)
+
+
+async def _discover_runner(project_id: str) -> DiscoverRunner:
+    socket = FakeSocket()
+    conn = RunnerConnection(socket=socket, runner_id=uuid.uuid4(), project_id=uuid.UUID(project_id), name="fake")
+    await manager.add_runner(conn)
+    return DiscoverRunner(conn, socket)
+
+
+async def _until_idle(env: Env, idea_id: str, attempts: int = 20) -> dict[str, Any]:
+    """Polls get_idea until the agent's turn is over, as an MCP client would."""
+    for _ in range(attempts):
+        idea: dict[str, Any] = await env.read.call("get_idea", idea_id=idea_id)
+        if idea["active_turn"] is None:
+            return idea
+    raise AssertionError("the turn never finished")
+
+
+QUESTIONS = {
+    "type": "questions",
+    "text": "Preciso decidir uma coisa.",
+    "questions": [
+        {
+            "question": "Qual plataforma?",
+            "header": "Plataforma",
+            "multiSelect": False,
+            "options": [
+                {"label": "Web", "description": "Só navegador", "recommended": True},
+                {"label": "Mobile", "description": "Apps nativos"},
+            ],
+        }
+    ],
+}
+PRD = {"type": "prd", "title": "Login com GitHub", "objective": "Entrar com a conta do GitHub.", "prd": "# Login\n\n## Problema"}
+
+
+async def _idea(env: Env) -> tuple[dict[str, Any], DiscoverRunner, dict[str, Any]]:
+    project = await env.project()
+    runner = await _discover_runner(project["id"])
+    idea = await env.write.call("create_idea", project_id=project["id"], text="Quero login com GitHub")
+    return project, runner, idea
+
+
+@requires_discover_backend
+async def test_discover_create_then_poll_until_the_agent_answers(env: Env) -> None:
+    project, runner, idea = await _idea(env)
+    assert idea["status"] == "refining" and idea["active_turn"]["status"] == "running"
+    assert runner.last_dispatch()["idea_id"] == idea["id"]
+
+    await runner.finish({"type": "text", "text": "Entendi a ideia."})
+    idea = await _until_idle(env, idea["id"])
+    last = idea["messages"][-1]
+    assert (last["author"], last["kind"], last["body"]) == ("agent", "text", "Entendi a ideia.")
+
+    page = await env.read.call("list_ideas", project_id=project["id"])
+    assert [i["id"] for i in page["items"]] == [idea["id"]]
+    assert page["items"][0]["has_active_turn"] is False
+    assert (await env.read.call("list_ideas", project_id=project["id"], status="closed"))["items"] == []
+
+
+@requires_discover_backend
+async def test_discover_pending_questions_block_messages_until_answered(env: Env) -> None:
+    _, runner, idea = await _idea(env)
+    await runner.finish(QUESTIONS)
+    idea = await _until_idle(env, idea["id"])
+    questions = idea["messages"][-1]
+    assert questions["kind"] == "questions" and questions["payload"]["answered"] is False
+
+    failure = await env.write.fail("send_idea_message", idea_id=idea["id"], text="E agora?")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "questions_pending")
+
+    failure = await env.write.fail(
+        "answer_idea_questions",
+        idea_id=idea["id"],
+        question_message_id=questions["id"],
+        answers=[{"index": 0, "selected": ["Desktop"]}],
+    )
+    assert (failure.categoria, failure.payload["code"]) == ("validacao", "answers_invalid")
+
+    answered = await env.write.call(
+        "answer_idea_questions",
+        idea_id=idea["id"],
+        question_message_id=questions["id"],
+        answers=[{"index": 0, "selected": ["Web"]}],
+    )
+    assert answered["active_turn"] is not None
+    assert answered["messages"][-1]["kind"] == "answers"
+
+
+@requires_discover_backend
+async def test_discover_close_then_confirm_creates_the_delivery(env: Env) -> None:
+    project, runner, idea = await _idea(env)
+    await runner.finish({"type": "text", "text": "Ok."})
+    await _until_idle(env, idea["id"])
+
+    failure = await env.write.fail("confirm_idea", idea_id=idea["id"], title="x", objective="y", prd="z")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "no_draft")
+
+    closing = await env.write.call("close_idea", idea_id=idea["id"])
+    assert closing["active_turn"]["kind"] == "close"
+    await runner.finish(PRD)
+    idea = await _until_idle(env, idea["id"])
+    assert idea["draft"]["title"] == "Login com GitHub"
+
+    prd = idea["draft"]["prd"] + "\n\nEditado na revisão."
+    confirmed = await env.write.call(
+        "confirm_idea", idea_id=idea["id"], title="Login (revisado)", objective=idea["draft"]["objective"], prd=prd
+    )
+    delivery_id = confirmed["delivery_id"]
+    assert confirmed["idea"]["status"] == "closed" and confirmed["idea"]["delivery_id"] == delivery_id
+
+    delivery = await env.read.call("get_delivery", project_id=project["id"], delivery_id=delivery_id)
+    assert delivery["title"] == "Login (revisado)" and delivery["phase"] == "discovery"
+    assert delivery["source_idea_id"] == idea["id"]
+    stage = next(s for s in delivery["stages"] if s["phase"] == "discovery")
+    assert stage["content"] == prd
+
+    failure = await env.write.fail("send_idea_message", idea_id=idea["id"], text="Mais uma")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_not_refining")
+
+
+@requires_discover_backend
+async def test_discover_discard_requires_confirmation(env: Env) -> None:
+    project, runner, idea = await _idea(env)
+    failure = await env.write.fail("discard_idea", idea_id=idea["id"], confirm=True)
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "turn_in_progress")
+    await runner.finish({"type": "text", "text": "Ok."})
+    await _until_idle(env, idea["id"])
+
+    failure = await env.write.fail("discard_idea", idea_id=idea["id"])
+    assert failure.categoria == "validacao"
+    assert (await env.read.call("get_idea", idea_id=idea["id"]))["status"] == "refining"
+
+    discarded = await env.write.call("discard_idea", idea_id=idea["id"], confirm=True)
+    assert discarded["status"] == "discarded"
+    failure = await env.write.fail("close_idea", idea_id=idea["id"])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_not_refining")
+
+
+@requires_discover_backend
+async def test_discover_cancel_the_running_turn(env: Env) -> None:
+    _, runner, idea = await _idea(env)
+    turn_id = idea["active_turn"]["id"]
+    cancelled = await env.write.call("cancel_idea_turn", idea_id=idea["id"], turn_id=turn_id)
+    assert cancelled["active_turn"] is None
+    assert cancelled["messages"][0]["state"] == "interrupted"
+    assert "JOB_CANCEL" in runner.socket.types()
+
+    failure = await env.write.fail("cancel_idea_turn", idea_id=idea["id"], turn_id=turn_id)
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "turn_not_running")
+
+
+@requires_discover_backend
+async def test_discover_without_runner_no_idea_is_created(env: Env) -> None:
+    project = await env.project()
+    failure = await env.write.fail("create_idea", project_id=project["id"], text="Ideia")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "runner_offline")
+    assert (await env.read.call("list_ideas", project_id=project["id"]))["items"] == []
+
+
+@requires_discover_backend
+async def test_discover_read_token_cannot_create_ideas(env: Env) -> None:
+    project = await env.project()
+    await _discover_runner(project["id"])
+    failure = await env.read.fail("create_idea", project_id=project["id"], text="Ideia")
+    assert (failure.categoria, failure.payload["code"]) == ("sem_permissao", "token_read_only")

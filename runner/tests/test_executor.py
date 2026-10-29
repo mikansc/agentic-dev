@@ -2,14 +2,21 @@ import asyncio
 import json
 import shlex
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from agentic_runner.executor import (
     AGENTIC_MCP_DENIED,
     DEFAULT_AGENT_COMMAND,
+    DISCOVER_AGENT_COMMAND,
+    DISCOVER_MCP_DENIED,
     MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
     Executor,
+    build_discover_prompt,
     build_stage_prompt,
     render_command,
 )
@@ -372,3 +379,197 @@ def test_stage_prompt_falls_back_to_the_key_without_phase_name() -> None:
 def test_task_breakdown_is_still_recognised_by_key_after_a_rename() -> None:
     job = stage_job([], phase="task_breakdown", phase_name="Tarefas")
     assert "Markdown checklist" in build_stage_prompt(job, {"name": "Planner"})
+
+
+# ---------- discover turns ----------
+
+FAKE_CLAUDE = r'''
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as log:
+    log.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+resume = args[args.index("--resume") + 1] if "--resume" in args else None
+if resume == "gone":
+    print("No conversation found with session ID: gone", file=sys.stderr)
+    sys.exit(1)
+prompt = args[args.index("--") + 1]
+if "WRITE" in prompt:
+    open("scribble.txt", "w").write("x")
+session = resume or "new-session"
+for event in (
+    {"type": "system", "subtype": "init", "session_id": session},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "thinking"}]}},
+    {"type": "result", "subtype": "success", "is_error": False, "result": '{"type":"text","text":"ok"}', "session_id": session},
+):
+    print(json.dumps(event), flush=True)
+'''
+
+
+def discover_job(**extra: object) -> dict[str, Any]:
+    return {
+        "type": "DISCOVER_DISPATCH",
+        "job_id": "dj-1",
+        "idea_id": "idea-1",
+        "turn_id": "turn-1",
+        "kind": "chat",
+        "project_name": "Shop",
+        "base_branch": "main",
+        "session_id": None,
+        "message": "Quero um carrinho",
+        "transcript": "### Usuário\nOi\n\n### Agente\nOlá",
+        "step": {"agent_id": "a-1", "version": 1, "name": "Discover", "prompt": "You refine ideas.", "skills": ["grill"],
+                 "can_write": False, "chain_previous": False, "command": None, "step_index": 0},
+        **extra,
+    }
+
+
+class FakeClaude:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        script = tmp_path / "fake_claude.py"
+        script.write_text(FAKE_CLAUDE)
+        self.log = tmp_path / "fake_claude.jsonl"
+        monkeypatch.setenv("FAKE_CLAUDE_LOG", str(self.log))
+        self.command = DISCOVER_AGENT_COMMAND.replace("claude -p --output-format stream-json --verbose", f"python3 {script}")
+
+    def calls(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+
+def discover_executor(repo: Path, tmp_path: Path, rec: Recorder, fake: FakeClaude) -> Executor:
+    executor = Executor(repo, rec, data_dir=tmp_path / "data", discover_command=fake.command)
+    executor.project_id = "proj-1"
+    return executor
+
+
+async def wait_for(predicate: Callable[[], object], timeout: float = 10.0) -> None:
+    for _ in range(int(timeout / 0.05)):
+        if predicate():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+def test_discover_command_template() -> None:
+    assert DISCOVER_AGENT_COMMAND == "claude -p --output-format stream-json --verbose {tool_flags} {session_flags} -- {prompt}"
+
+
+def test_discover_prompt_with_and_without_context() -> None:
+    job = discover_job()
+    full = build_discover_prompt(job, with_context=True)
+    assert full.startswith("You refine ideas.")
+    assert "Allowed skills: grill" in full and "Shop" in full and "main" in full
+    assert full.rstrip().endswith("## Mensagem do usuário\nQuero um carrinho")
+    assert "### Agente" not in full  # the transcript is only for the fallback
+    with_transcript = build_discover_prompt(job, with_context=True, transcript=True)
+    assert "### Agente\nOlá" in with_transcript
+    assert with_transcript.index("### Agente") < with_transcript.index("## Mensagem do usuário")
+    assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
+
+
+async def test_submit_routes_discover_dispatch(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    executor.submit(discover_job())
+    await wait_for(lambda: rec.of("DISCOVER_FINISHED"))
+    assert not rec.of("STAGE_FINISHED") and not rec.of("JOB_FINISHED")
+
+
+async def test_first_turn_has_full_prompt_without_resume(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job())
+    [call] = fake.calls()
+    args = call["args"]
+    assert "--resume" not in args
+    prompt = args[args.index("--") + 1]
+    assert "You refine ideas." in prompt and "Quero um carrinho" in prompt
+    assert Path(str(call["cwd"])).resolve() == (tmp_path / "data" / "worktrees" / "proj-1" / "discover").resolve()
+    [finished] = rec.of("DISCOVER_FINISHED")
+    assert finished == {
+        "type": "DISCOVER_FINISHED", "job_id": "dj-1", "idea_id": "idea-1", "turn_id": "turn-1", "status": "success",
+        "output": '{"type":"text","text":"ok"}', "error": None, "session_id": "new-session", "session_reset": False,
+    }
+    logs = rec.of("LOG_STREAM")
+    assert logs and all(m["job_id"] == "dj-1" and m["idea_id"] == "idea-1" and "task_id" not in m for m in logs)
+    assert "thinking" in rec.output()
+
+
+async def test_known_session_resumes_with_only_the_message(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="sess-9"))
+    [call] = fake.calls()
+    args = call["args"]
+    assert args[args.index("--resume") + 1] == "sess-9"
+    assert args[args.index("--") + 1] == "Quero um carrinho"
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert (finished["status"], finished["session_id"], finished["session_reset"]) == ("success", "sess-9", False)
+
+
+async def test_missing_session_retries_once_with_transcript(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="gone"))
+    first, second = fake.calls()
+    assert "--resume" in first["args"] and "--resume" not in second["args"]
+    prompt = second["args"][second["args"].index("--") + 1]
+    assert "You refine ideas." in prompt and "### Agente\nOlá" in prompt and "Quero um carrinho" in prompt
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert (finished["status"], finished["session_id"], finished["session_reset"]) == ("success", "new-session", True)
+    assert any(m["stream"] == "system" and "sess" in m["chunk"].lower() for m in rec.of("LOG_STREAM"))
+
+
+async def test_other_failures_are_not_retried(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec, data_dir=tmp_path / "data", discover_command=": {tool_flags} {session_flags} {prompt}; echo boom >&2; exit 2")
+    executor.project_id = "proj-1"
+    await executor.run_discover_job(discover_job(session_id="sess-9"))
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert finished["status"] == "failed" and "code 2" in finished["error"]
+    assert finished["session_reset"] is False and finished["session_id"] is None
+
+
+async def test_discover_does_not_wait_for_the_repo_lock(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    await asyncio.wait_for(executor.run_discover_job(discover_job()), 10)
+    assert rec.of("DISCOVER_FINISHED")[0]["status"] == "success"
+    assert not rec.of("JOB_FINISHED")
+    executor.cancel("job-1")
+    await wait_for(lambda: rec.of("JOB_FINISHED"))
+
+
+async def test_cancel_reports_cancelled(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec, data_dir=tmp_path / "data", discover_command=": {tool_flags} {session_flags} {prompt}; echo go; sleep 30")
+    executor.project_id = "proj-1"
+    executor.submit(discover_job())
+    await wait_for(lambda: "go" in rec.output())
+    assert executor.cancel("dj-1")
+    await wait_for(lambda: rec.of("DISCOVER_FINISHED"))
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert (finished["status"], finished["turn_id"], finished["idea_id"]) == ("cancelled", "turn-1", "idea-1")
+    await wait_for(lambda: executor.active_jobs == [])
+
+
+async def test_discover_disallows_idea_tools(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "mcp__agentic-dev__*idea*" in DISCOVER_MCP_DENIED
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job())
+    args = fake.calls()[0]["args"]
+    denied = args[args.index("--disallowedTools") + 1 : args.index("--")]
+    assert "mcp__agentic-dev__*idea*" in denied
+    assert "Edit,Write,NotebookEdit" in denied and set(AGENTIC_MCP_DENIED) <= set(denied)
+    assert "--permission-mode" not in args
+
+
+async def test_discover_writes_are_reverted(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(message="WRITE please"))
+    assert rec.of("DISCOVER_FINISHED")[0]["status"] == "success"
+    assert not (tmp_path / "data" / "worktrees" / "proj-1" / "discover" / "scribble.txt").exists()
+
+
+async def test_unknown_dispatch_type_is_ignored(repo: Path, tmp_path: Path) -> None:
+    executor = Executor(repo, Recorder(), data_dir=tmp_path / "data")
+    executor.submit({"type": "SOMETHING_ELSE", "job_id": "x"})
+    assert executor.active_jobs == []

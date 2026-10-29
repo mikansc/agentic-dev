@@ -115,3 +115,24 @@ def test_0009_adds_card_resume_step(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(task_cards)")}
         assert "resume_step_index" not in columns
+
+
+def test_0010_creates_the_discover_tables(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0010")
+    with sqlite3.connect(db) as conn:
+        columns = {
+            table: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            for table in ("discover_ideas", "discover_messages", "discover_turns")
+        }
+        assert {"active_turn_id", "agent_session_id", "draft_prd", "delivery_id", "closed_at"} <= columns["discover_ideas"]
+        assert {"seq", "author", "kind", "body", "payload", "state", "turn_id"} <= columns["discover_messages"]
+        assert {"job_id", "kind", "trigger_message_id", "agent_snapshot", "session_reset"} <= columns["discover_turns"]
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(discover_ideas)")}
+        assert "ix_discover_ideas_project_updated" in indexes
+
+    command.downgrade(cfg, "0009")
+    with sqlite3.connect(db) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert not tables & {"discover_ideas", "discover_messages", "discover_turns"}

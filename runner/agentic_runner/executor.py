@@ -2,6 +2,8 @@
 
 - JOB_DISPATCH  -> checkout branch, column actions, then the column's steps in order.
 - STAGE_DISPATCH -> the phase's steps in order; the last step's answer is the phase artifact.
+- DISCOVER_DISPATCH -> one turn of an idea's refinement chat, read-only, in the project's discover
+  worktree, resuming the idea's Claude Code session (research R3/R4).
 
 Each step runs one catalog agent and reports AGENT_RUN_STARTED / AGENT_RUN_FINISHED with its
 final answer, the skills it called and any warnings. A step only starts if the previous one
@@ -9,7 +11,8 @@ succeeded, and receives the previous answer only when `chain_previous` is set.
 
 Agents without `can_write` run under the WorkspaceGuard: whatever they change in the repository
 is reverted when they finish. Agents with `can_write` get edits inside the repository and a fixed
-list of shell commands auto-approved. All jobs are serialized because they share one working tree.
+list of shell commands auto-approved. Card and stage jobs are serialized because they share one working
+tree; discover turns run in their own worktree and never wait for them.
 """
 
 import asyncio
@@ -21,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials
 from agentic_runner.tools.process import run_streaming
@@ -50,6 +54,19 @@ WRITE_TOOL_FLAGS = shlex.join(
         "--allowedTools", "Bash", AGENTIC_MCP_ALLOWED, "--disallowedTools", *AGENTIC_MCP_DENIED,
     ]
 )
+# Discover turns: read-only flags plus the discover MCP tools (an agent must not drive its own idea), and
+# `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
+DISCOVER_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} {session_flags} -- {prompt}"
+DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
+DISCOVER_TOOL_FLAGS = shlex.join(
+    [
+        "--allowedTools", AGENTIC_MCP_ALLOWED,
+        "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DISCOVER_MCP_DENIED,
+    ]
+)
+# Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
+SESSION_NOT_FOUND = "No conversation found"
+DEFAULT_DATA_DIR = Path.home() / ".agentic-runner"
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 
@@ -58,6 +75,10 @@ class AgentFailed(Exception):
     def __init__(self, message: str, parser: AgentOutputParser | None = None) -> None:
         super().__init__(message)
         self.parser = parser  # set when the agent ran: its answer is still reported
+
+
+class SessionNotFound(AgentFailed):
+    """`--resume` failed because the Claude Code session does not exist on this machine."""
 
 
 def _now() -> str:
@@ -96,6 +117,33 @@ def build_stage_prompt(job: dict[str, Any], step: dict[str, Any], chained: str |
     return "\n\n".join(parts)
 
 
+def build_discover_prompt(job: dict[str, Any], with_context: bool, transcript: bool = False) -> str:
+    """A resumed session already has the instructions: it only gets the message (research R11)."""
+    if not with_context:
+        return str(job["message"])
+    step = job["step"]
+    parts = [step.get("prompt") or f"You are {step['name']}."]
+    if step.get("skills"):
+        parts.append("Allowed skills: " + ", ".join(step["skills"]))
+    parts.append(f"## Projeto\n{job.get('project_name', '')} (branch padrão: `{job['base_branch']}`)")
+    if transcript and job.get("transcript"):
+        parts.append(f"## Histórico da conversa\n{job['transcript']}")
+    parts.append(f"## Mensagem do usuário\n{job['message']}")
+    return "\n\n".join(parts)
+
+
+def render_discover_command(template: str, step: dict[str, Any], prompt: str, session_id: str | None) -> str:
+    if step.get("command"):
+        return str(step["command"])
+    return template.format(
+        prompt=shlex.quote(prompt),
+        model=shlex.quote(step.get("model") or ""),
+        name=shlex.quote(step["name"]),
+        tool_flags=DISCOVER_TOOL_FLAGS,
+        session_flags=shlex.join(["--resume", session_id]) if session_id else "",
+    )
+
+
 def render_command(template: str, step: dict[str, Any], prompt: str) -> str:
     if step.get("command"):
         return str(step["command"])
@@ -120,12 +168,25 @@ def chained_input(previous: str, warnings: list[dict[str, str]]) -> str:
 
 
 class Executor:
-    def __init__(self, repo_path: Path, emit: Emit, agent_command: str = DEFAULT_AGENT_COMMAND) -> None:
+    def __init__(
+        self,
+        repo_path: Path,
+        emit: Emit,
+        agent_command: str = DEFAULT_AGENT_COMMAND,
+        *,
+        data_dir: Path | None = None,
+        discover_command: str = DISCOVER_AGENT_COMMAND,
+    ) -> None:
         self.repo_path = repo_path
         self.emit = emit
         self.agent_command = agent_command
+        self.data_dir = data_dir or DEFAULT_DATA_DIR
+        self.discover_command = discover_command
+        # Project this runner is registered for (RUNNER_REGISTERED); keys the discover worktree.
+        self.project_id: str | None = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._repo_lock = asyncio.Lock()
+        self._worktrees: dict[str, DiscoverWorktree] = {}
 
     @property
     def active_jobs(self) -> list[str]:
@@ -133,7 +194,15 @@ class Executor:
 
     def submit(self, message: dict[str, Any]) -> None:
         job_id = str(message["job_id"])
-        runner = self.run_card_job if message["type"] == "JOB_DISPATCH" else self.run_stage_job
+        handlers = {
+            "JOB_DISPATCH": self.run_card_job,
+            "STAGE_DISPATCH": self.run_stage_job,
+            "DISCOVER_DISPATCH": self.run_discover_job,
+        }
+        runner = handlers.get(str(message.get("type")))
+        if runner is None:
+            logger.error("Ignoring job %s of unknown type %r", job_id, message.get("type"))
+            return
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
@@ -155,7 +224,16 @@ class Executor:
 
     # ---------- steps ----------
 
-    async def _run_agent(self, step: dict[str, Any], prompt: str, log: Log) -> AgentOutputParser:
+    async def _run_agent(
+        self,
+        step: dict[str, Any],
+        prompt: str,
+        log: Log,
+        *,
+        cwd: Path | None = None,
+        command: str | None = None,
+        stderr: list[str] | None = None,
+    ) -> AgentOutputParser:
         env = {
             "AGENTIC_AGENT_NAME": step["name"],
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
@@ -166,14 +244,16 @@ class Executor:
         parser = AgentOutputParser()
 
         async def on_output(stream: str, chunk: str) -> None:
+            if stream == "stderr" and stderr is not None:
+                stderr.append(chunk)
             if stream != "stdout":
                 await log(stream, chunk)
             elif (shown := parser.feed(chunk)) is not None:
                 await log(stream, shown)
 
         await log("system", f"▶ Agent '{step['name']}' started\n")
-        command = render_command(self.agent_command, step, prompt)
-        code = await run_streaming(command, self.repo_path, on_output, env=env)
+        command = command or render_command(self.agent_command, step, prompt)
+        code = await run_streaming(command, cwd or self.repo_path, on_output, env=env)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
@@ -299,6 +379,82 @@ class Executor:
             result.update(status="cancelled")
         except Exception as exc:  # noqa: BLE001
             logger.exception("Stage job %s failed", job_id)
+            await log("stderr", f"✖ {exc}\n")
+            result.update(status="failed", error=str(exc))
+        await self.emit(result)
+
+    # ---------- discover turns ----------
+
+    def _discover_worktree(self, job: dict[str, Any]) -> DiscoverWorktree:
+        project_id = str(job.get("project_id") or self.project_id or "default")
+        if project_id not in self._worktrees:
+            self._worktrees[project_id] = DiscoverWorktree(self.data_dir, self.repo_path, project_id)
+        return self._worktrees[project_id]
+
+    async def _discover_attempt(
+        self, job: dict[str, Any], cwd: Path, session_id: str | None, log: Log, *, transcript: bool = False
+    ) -> AgentOutputParser:
+        """One run of the discover agent, read-only: whatever it changes in the worktree is reverted."""
+        step = job["step"]
+        prompt = build_discover_prompt(job, with_context=session_id is None, transcript=transcript)
+        command = render_discover_command(self.discover_command, step, prompt, session_id)
+        try:
+            snap = await workspace_guard.snapshot(cwd)
+        except workspace_guard.NotAGitRepository as exc:
+            raise AgentFailed("Discover worktree is not a git repository") from exc
+        stderr: list[str] = []
+        try:
+            parser = await self._run_agent(step, prompt, log, cwd=cwd, command=command, stderr=stderr)
+        except AgentFailed as exc:
+            texts = ["".join(stderr), (exc.parser.error_text or "") if exc.parser else ""]
+            if session_id and any(SESSION_NOT_FOUND in text for text in texts):
+                raise SessionNotFound(f"Session {session_id} not found", exc.parser) from exc
+            raise
+        finally:
+            reverted = await workspace_guard.restore(cwd, snap)
+            if reverted:
+                await log("system", f"↺ Reverted changes of the discover agent: {', '.join(reverted)}\n")
+        if denials := parser.permission_denials:
+            await log("system", f"⛔ {format_denials(denials, cwd)}\n")
+        return parser
+
+    async def run_discover_job(self, job: dict[str, Any]) -> None:
+        job_id, idea_id = job["job_id"], job["idea_id"]
+
+        async def log(stream: str, chunk: str) -> None:
+            await self.emit({"type": "LOG_STREAM", "job_id": job_id, "idea_id": idea_id, "stream": stream, "chunk": chunk})
+
+        result: dict[str, Any] = {
+            "type": "DISCOVER_FINISHED",
+            "job_id": job_id,
+            "idea_id": idea_id,
+            "turn_id": job["turn_id"],
+            "status": "failed",
+            "output": "",
+            "error": None,
+            "session_id": None,
+            "session_reset": False,
+        }
+        try:
+            # No _repo_lock: the turn reads its own worktree and never waits for a card job (R4).
+            worktree = self._discover_worktree(job)
+            await worktree.prepare(job["base_branch"], log)
+            async with worktree.turn():
+                session_id = job.get("session_id") or None
+                try:
+                    parser = await self._discover_attempt(job, worktree.path, session_id, log)
+                except SessionNotFound:
+                    # Resuming failed: redo the turn once from the transcript in a new session (R3).
+                    await log("system", f"Session {session_id} not found; restarting the conversation from its history\n")
+                    result["session_reset"] = True
+                    parser = await self._discover_attempt(job, worktree.path, None, log, transcript=True)
+            result.update(status="success", output=parser.output, session_id=parser.session_id)
+        except asyncio.CancelledError:
+            result.update(status="cancelled", error="Turn cancelled")
+        except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
+            logger.exception("Discover job %s failed", job_id)
+            if isinstance(exc, AgentFailed) and exc.parser is not None:
+                result.update(output=exc.parser.output, session_id=exc.parser.session_id)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
         await self.emit(result)

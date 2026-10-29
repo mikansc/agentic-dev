@@ -76,7 +76,8 @@ def test_inline_agents_become_catalog_agents(tmp_path: Path) -> None:
         )
         second = seed_project(conn, phases={"discovery": [ANALYST]}, columns={})
 
-    command.upgrade(cfg, "head")
+    # Up to the last migration before 0010, which adds a discover agent to every project.
+    command.upgrade(cfg, "0009")
     with sqlite3.connect(db) as conn:
         agents = catalog(conn, first)
         # Identical definitions merged; same name with different content got a suffix.

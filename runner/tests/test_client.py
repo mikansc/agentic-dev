@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
-from agentic_runner.client import AuthenticationError, RunnerClient, runner_endpoint
+from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
 from tests.conftest import card_job
 
@@ -67,8 +67,8 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        # Protocol 3: understands `previous_output` of restarted chains (feature 016).
-        assert fake.registers[0]["protocol_version"] == 3
+        # Protocol 4: discover turns (feature 019).
+        assert fake.registers[0]["protocol_version"] == 4
         await wait_until(lambda: fake.of("HEARTBEAT"))
 
         await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo hello"}])))
@@ -132,3 +132,45 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         stop.set()
         # The server never closes the socket here; the client must do it itself.
         await asyncio.wait_for(task, 1)
+
+
+def test_protocol_version_is_4() -> None:
+    assert PROTOCOL_VERSION == 4
+
+
+async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path) -> None:
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = RunnerClient(
+            f"ws://127.0.0.1:{port}",
+            "good",
+            "test-runner",
+            lambda c: Executor(repo, c.send, data_dir=tmp_path / "data", discover_command="echo answer; : {tool_flags} {session_flags} {prompt}"),
+            max_backoff=0.2,
+        )
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        # The project comes from RUNNER_REGISTERED: the discover worktree is keyed by it.
+        assert client.executor.project_id == "p"
+        dispatch: dict[str, Any] = {
+            "type": "DISCOVER_DISPATCH", "job_id": "dj-1", "idea_id": "i-1", "turn_id": "t-1", "kind": "chat",
+            "project_name": "P", "base_branch": "main", "session_id": None, "message": "hi", "transcript": "",
+            "step": {"name": "Discover", "prompt": "x", "skills": [], "can_write": False, "command": None,
+                     "chain_previous": False, "step_index": 0},
+        }
+        await fake.connections[0].send(json.dumps(dispatch))
+        await wait_until(lambda: fake.of("DISCOVER_FINISHED"))
+        finished = fake.of("DISCOVER_FINISHED")[0]
+        assert (finished["status"], finished["output"], finished["turn_id"]) == ("success", "answer", "t-1")
+        assert (tmp_path / "data" / "worktrees" / "p" / "discover").is_dir()
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_discover_finished_is_queued_while_offline(repo: Path) -> None:
+    client = RunnerClient("ws://127.0.0.1:1", "good", "r", lambda c: Executor(repo, c.send))
+    await client.send({"type": "DISCOVER_FINISHED", "job_id": "dj-1", "status": "success"})
+    assert list(client._pending) == [{"type": "DISCOVER_FINISHED", "job_id": "dj-1", "status": "success"}]

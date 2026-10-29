@@ -81,3 +81,5 @@ class DeliverySummary(BaseModel):
 class DeliveryRead(DeliverySummary):
     stages: list[StageRead]
     cards: list[TaskCardRead] = Field(default_factory=list)
+    # The discover idea this delivery was confirmed from (feature 019); needs `source_idea` loaded.
+    source_idea_id: uuid.UUID | None = None

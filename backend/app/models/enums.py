@@ -65,6 +65,11 @@ class LogStream(StrEnum):
 class PipelineScope(StrEnum):
     PHASE = "phase"
     COLUMN = "column"
+    DISCOVER = "discover"  # at most one step, target DISCOVER_TARGET (feature 019, R10)
+
+
+# The only target of the discover pipeline scope.
+DISCOVER_TARGET = "discover"
 
 
 class AgentRunStatus(StrEnum):
@@ -109,3 +114,46 @@ class AuditEventType(StrEnum):
     USER_DISABLED = "user_disabled"
     USER_REACTIVATED = "user_reactivated"
     ROOT_CREATED = "root_created"
+
+
+# ---------- discover (feature 019) ----------
+
+
+class IdeaStatus(StrEnum):
+    REFINING = "refining"
+    CLOSED = "closed"  # became a Delivery; read-only
+    DISCARDED = "discarded"  # read-only
+
+
+class DiscoverAuthor(StrEnum):
+    USER = "user"
+    AGENT = "agent"
+    SYSTEM = "system"
+
+
+class DiscoverMessageKind(StrEnum):
+    TEXT = "text"
+    QUESTIONS = "questions"
+    ANSWERS = "answers"
+    ERROR = "error"
+    PRD_STATUS = "prd_status"
+
+
+class DiscoverMessageState(StrEnum):
+    """Only user messages (`text`, `answers`) leave `normal`, when the turn they started does not succeed."""
+
+    NORMAL = "normal"
+    INTERRUPTED = "interrupted"
+    FAILED = "failed"
+
+
+class DiscoverTurnKind(StrEnum):
+    CHAT = "chat"
+    CLOSE = "close"  # asks the agent for the PRD
+
+
+class DiscoverTurnStatus(StrEnum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"

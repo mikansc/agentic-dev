@@ -1,0 +1,86 @@
+"""Discover ideas (feature 019, contracts/discover-api.md)."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
+
+from app.api.deps import SessionDep
+from app.core.current_user import CurrentUserDep
+from app.models import IdeaStatus
+from app.schemas.discover import (
+    IdeaAnswersCreate,
+    IdeaConfirm,
+    IdeaConfirmed,
+    IdeaCreate,
+    IdeaMessageCreate,
+    IdeaPage,
+    IdeaRead,
+)
+from app.services import discover as service
+from app.services import projects as project_service
+
+router = APIRouter(tags=["discover"])
+
+
+@router.get("/projects/{project_id}/ideas", response_model=IdeaPage)
+async def list_ideas(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    status_filter: Annotated[IdeaStatus | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> IdeaPage:
+    """Most recent activity first; `next_offset` is null on the last page."""
+    await project_service.get_project(session, project_id)
+    return await service.list_ideas(session, project_id, status_filter, limit, offset)
+
+
+@router.post("/projects/{project_id}/ideas", response_model=IdeaRead, status_code=status.HTTP_201_CREATED)
+async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
+    """The idea with the user's first message, its first turn already running."""
+    return await service.create_idea(session, project_id, data.text, user.id)
+
+
+@router.get("/ideas/{idea_id}", response_model=IdeaRead)
+async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    return await service.get_idea_read(session, idea_id)
+
+
+@router.post("/ideas/{idea_id}/messages", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
+async def send_message(idea_id: uuid.UUID, data: IdeaMessageCreate, session: SessionDep) -> IdeaRead:
+    return await service.send_message(session, idea_id, data.text)
+
+
+@router.post("/ideas/{idea_id}/answers", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
+async def answer_questions(idea_id: uuid.UUID, data: IdeaAnswersCreate, session: SessionDep) -> IdeaRead:
+    return await service.answer_questions(session, idea_id, data.question_message_id, data.answers)
+
+
+@router.post(
+    "/ideas/{idea_id}/messages/{message_id}/retry", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def retry_message(idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    return await service.retry_message(session, idea_id, message_id)
+
+
+@router.post("/ideas/{idea_id}/turns/{turn_id}/cancel", response_model=IdeaRead)
+async def cancel_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    return await service.cancel_turn(session, idea_id, turn_id)
+
+
+@router.post("/ideas/{idea_id}/close", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
+async def close_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    """Starts the close turn; the PRD draft lands on the idea when it finishes."""
+    return await service.close_idea(session, idea_id)
+
+
+@router.post("/ideas/{idea_id}/confirm", response_model=IdeaConfirmed, status_code=status.HTTP_201_CREATED)
+async def confirm_idea(idea_id: uuid.UUID, data: IdeaConfirm, session: SessionDep) -> IdeaConfirmed:
+    """Creates the delivery from the reviewed values (not the stored draft) and closes the idea."""
+    return await service.confirm_idea(session, idea_id, data)
+
+
+@router.post("/ideas/{idea_id}/discard", response_model=IdeaRead)
+async def discard_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    return await service.discard_idea(session, idea_id)

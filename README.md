@@ -57,6 +57,31 @@ renomear e remover fases, salvando a lista inteira de uma vez.
   arquivadas é preservado.
 - Se outra pessoa salvar enquanto você edita, a tela avisa e oferece recarregar, sem perder o rascunho.
 
+## Discover: da ideia à Entrega
+
+A aba **Discover** do projeto transforma uma ideia numa Entrega por meio de uma conversa de refinamento
+(grilling) com um agente rodando no runner local.
+
+- Descreva a ideia e clique em **Iniciar refinamento**. O chat abre com "Pensando…" enquanto o agente
+  trabalha, e **Interromper** cancela o turno.
+- Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
+  marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
+  texto livre fica bloqueado.
+- A conversa fica salva e pode ser retomada pela lista de ideias, mesmo de outra máquina: o runner retoma a
+  sessão do agente (`--resume`) e, se ela não existir mais localmente, reenvia o histórico salvo.
+- **Fechar ideia** pede ao agente um PRD (Problema, Objetivos, Usuários, Escopo, Requisitos, Critérios de
+  aceite, Decisões e Questões em aberto). Você revisa e edita título, objetivo e PRD, ou volta ao chat. Ao
+  confirmar, nasce uma Entrega com o PRD como rascunho da primeira fase, e a ideia fica **Fechada**, com o
+  chat somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**.
+- O agente é o vinculado em **Pipelines → Discover**. Cada projeto recebe um agente "Discover" padrão, que
+  pode ser editado. Ele precisa ser somente leitura e não pode ter comando próprio.
+- O agente lê o código numa git worktree dedicada (`<data-dir>/worktrees/<projeto>/discover`, com
+  `--data-dir` padrão `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
+  atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução.
+- Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, use `create_idea`,
+  `send_idea_message`, `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até
+  `active_turn` ficar nulo.
+
 ## Cards avulsos
 
 Além dos cards gerados pela Lista de Tarefas, dá para criar cards direto no Kanban com **+ Novo card**:
@@ -123,7 +148,7 @@ recente de cada um. Cada agente tem no máximo um ícone:
 Sem runner online, o reinício fica na fila e retoma a partir do agente escolhido quando o runner conectar;
 se a cadeia da coluna mudou enquanto esperava, o card vai para `failed` explicando o motivo. "Tentar
 novamente" continua rodando a cadeia inteira. Pelo MCP: `get_card_chain`, `restart_card_agent` e
-`stop_card_agent`, com as mesmas regras. Requer runner com protocolo 3 (veja [Protocolo do Runner](#protocolo-do-runner)).
+`stop_card_agent`, com as mesmas regras. Requer runner com protocolo 3 ou superior (veja [Protocolo do Runner](#protocolo-do-runner)).
 Decisão registrada em
 [`specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`](specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md).
 
@@ -346,12 +371,14 @@ Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 
 ## Protocolo do Runner
 
-O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 3`; nenhuma
+O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 4`; nenhuma
 porta é aberta localmente. Runners de versões anteriores são recusados ("Runner outdated") — atualize o runner
 junto com o backend. Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
-reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH` com os `steps` do pipeline
-(nuvem → runner); `HEARTBEAT`, `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`,
-`STAGE_FINISHED` (runner → nuvem). Detalhes em
+reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. A versão 4
+acrescenta os turnos de Discover: `DISCOVER_DISPATCH` (nuvem → runner) e `DISCOVER_FINISHED` (runner → nuvem), `LOG_STREAM`
+com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH`,
+`DISCOVER_DISPATCH` (nuvem → runner); `HEARTBEAT`, `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`,
+`STAGE_FINISHED`, `DISCOVER_FINISHED` (runner → nuvem). Detalhes em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
 os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
 

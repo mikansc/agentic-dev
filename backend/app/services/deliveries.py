@@ -1,6 +1,7 @@
 """Delivery lifecycle: the project's configured phases, always ending in Task Breakdown -> Execution."""
 
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +17,7 @@ from app.services.task_parser import parse_tasks
 
 
 async def get_delivery(session: AsyncSession, delivery_id: uuid.UUID, *, with_cards: bool = False) -> Delivery:
-    options = [selectinload(Delivery.stages)]
+    options = [selectinload(Delivery.stages), selectinload(Delivery.source_idea)]
     if with_cards:
         options.append(selectinload(Delivery.cards))
     delivery = await session.scalar(
@@ -37,15 +38,36 @@ def stage_of(delivery: Delivery, phase: str) -> DeliveryStageData:
     raise NotFoundError(f"Phase '{phase}' has not started for this delivery")
 
 
-async def create_delivery(session: AsyncSession, project_id: uuid.UUID, data: DeliveryCreate) -> Delivery:
+async def build_delivery(session: AsyncSession, project_id: uuid.UUID, data: DeliveryCreate) -> Delivery:
+    """A new delivery in the project's first phase, flushed but neither committed nor broadcast,
+    so callers can compose it in a larger transaction (discover confirm, feature 019)."""
     # Same lock as saving phases, so a delivery never starts in a half-saved sequence (research R4).
     await lock_project(session, project_id)
     first = (await ordered_phases(session, project_id))[0].key
     delivery = Delivery(project_id=project_id, title=data.title, objective=data.objective, phase=first)
     delivery.stages = [DeliveryStageData(phase=first, content="", artifacts={})]
     session.add(delivery)
+    await session.flush()
+    return delivery
+
+
+async def create_delivery(session: AsyncSession, project_id: uuid.UUID, data: DeliveryCreate) -> Delivery:
+    delivery = await build_delivery(session, project_id, data)
     await session.commit()
     return await get_delivery(session, delivery.id, with_cards=True)
+
+
+def apply_stage_draft(
+    stage: DeliveryStageData, content: str | None = None, artifacts: dict[str, Any] | None = None
+) -> None:
+    """Writes a phase artifact and leaves it as a draft; no commit, no broadcast (update_stage, confirm)."""
+    if content is not None:
+        stage.content = content
+    if artifacts is not None:
+        stage.artifacts = {**stage.artifacts, **artifacts}
+    if stage.phase == TASK_BREAKDOWN and (content is not None and artifacts is None):
+        stage.artifacts = {**stage.artifacts, "tasks": list(parse_tasks(stage.content))}
+    stage.status = StageStatus.DRAFT
 
 
 async def update_stage(
@@ -58,13 +80,7 @@ async def update_stage(
     stage = stage_of(delivery, phase)
     if stage.status == StageStatus.RUNNING:
         raise ConflictError("Agents are still producing this phase")
-    if data.content is not None:
-        stage.content = data.content
-    if data.artifacts is not None:
-        stage.artifacts = {**stage.artifacts, **data.artifacts}
-    if phase == TASK_BREAKDOWN and (data.content is not None and data.artifacts is None):
-        stage.artifacts = {**stage.artifacts, "tasks": list(parse_tasks(stage.content))}
-    stage.status = StageStatus.DRAFT
+    apply_stage_draft(stage, data.content, data.artifacts)
     await session.commit()
     await _broadcast(delivery)
     return stage

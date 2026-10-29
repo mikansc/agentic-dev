@@ -6,8 +6,11 @@ import { SettingsLayout } from '../components/layout/SettingsLayout';
 import { AgentsPage } from '../pages/AgentsPage';
 import { BoardPage } from '../pages/BoardPage';
 import { DeliveriesPage } from '../pages/DeliveriesPage';
+import { DiscoverPage } from '../pages/DiscoverPage';
 import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
 import { HomeRedirect } from '../pages/HomeRedirect';
+import { IdeaChatPage } from '../pages/IdeaChatPage';
+import { IdeaReviewPage } from '../pages/IdeaReviewPage';
 import { LoginPage } from '../pages/LoginPage';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
@@ -43,6 +46,9 @@ export function AppRoutes() {
         <Route path="projects/:projectId" element={<ProjectLayoutKeyed />}>
           <Route index element={<ToBoard />} />
           <Route path="board" element={<BoardPage />} />
+          <Route path="discover" element={<DiscoverPage />} />
+          <Route path="discover/:ideaId" element={<IdeaChatPage />} />
+          <Route path="discover/:ideaId/review" element={<IdeaReviewPage />} />
           {/* One route per page with tabs, so switching tabs keeps the page (and unsaved edits) mounted. */}
           <Route path="deliveries/:tab?" element={<DeliveriesPage />} />
           <Route path="pipelines/:tab?" element={<PipelinesPage />} />

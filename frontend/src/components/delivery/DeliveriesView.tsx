@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { MessagesSquare, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import styled from 'styled-components';
 import { useProjectPhases } from '../../hooks/useProjectPhases';
 import { queryKeys } from '../../hooks/useWebSocket';
-import type { DeliveriesTab } from '../../routes/paths';
+import { ideaPath, type DeliveriesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
 import { EXECUTION, type DeliveryPhase, type TaskCard } from '../../types/api';
@@ -52,6 +53,15 @@ const Reason = styled(Muted)`
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+`;
+
+const SourceLink = styled(Link)`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: ${({ theme }) => theme.colors.primary};
 `;
 
 const Form = styled.form`
@@ -120,6 +130,13 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
         <div>
           <h2 style={{ margin: 0 }}>{d.title}</h2>
           {d.objective && <Muted>{d.objective}</Muted>}
+          {d.source_idea_id && (
+            <div>
+              <SourceLink to={ideaPath(projectId, d.source_idea_id)}>
+                <MessagesSquare size={13} aria-hidden /> Ver conversa de origem
+              </SourceLink>
+            </div>
+          )}
         </div>
         <DeliveryActions delivery={d} />
       </Row>
@@ -156,7 +173,13 @@ export function DeliveriesView({ projectId, tab, onOpenCard }: Props) {
     queryKey: queryKeys.archivedDeliveries(projectId),
     queryFn: () => api.listArchivedDeliveries(projectId),
   });
-  const [selected, setSelected] = useState<string | null>(null);
+  // "Ver Entrega" links (Discover) open the list with ?delivery=<id> selected.
+  const [searchParams] = useSearchParams();
+  const [selected, setSelected] = useState<string | null>(() => searchParams.get('delivery'));
+  const linked = searchParams.get('delivery');
+  useEffect(() => {
+    if (linked) setSelected(linked);
+  }, [linked]);
   const list = (tab === 'active' ? deliveries.data : archived.data) ?? [];
   // Falls back to the first item when the selection left the list (archived or deleted).
   const current = list.find((d) => d.id === selected) ?? list[0] ?? null;

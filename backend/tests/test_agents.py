@@ -16,8 +16,9 @@ def test_create_and_list_agents(client: TestClient) -> None:
 
     make_agent(client, project["id"], name="Analyst")
     listed = client.get(url).json()
-    assert [a["name"] for a in listed] == ["Analyst", "Reviewer"]
-    assert all(a["usage_count"] == 0 for a in listed)
+    # "Discover" is seeded with every project (feature 019).
+    assert [a["name"] for a in listed] == ["Analyst", "Discover", "Reviewer"]
+    assert [a["usage_count"] for a in listed] == [0, 1, 0]
 
 
 def test_name_must_be_unique_per_project(client: TestClient) -> None:
@@ -29,7 +30,7 @@ def test_name_must_be_unique_per_project(client: TestClient) -> None:
     # Another project can reuse the name, and does not see the first project's agents.
     other = make_project(client, name="Other")
     make_agent(client, other["id"], name="Reviewer")
-    assert [a["name"] for a in client.get(f"/api/v1/projects/{other['id']}/agents").json()] == ["Reviewer"]
+    assert [a["name"] for a in client.get(f"/api/v1/projects/{other['id']}/agents").json()] == ["Discover", "Reviewer"]
 
 
 def test_validation_errors(client: TestClient) -> None:
@@ -93,7 +94,7 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
 
     client.put(f"/api/v1/projects/{pid}/pipeline", json={"phases": {"discovery": []}, "columns": {"doing": {"steps": []}}})
     assert client.delete(f"/api/v1/projects/{pid}/agents/{agent['id']}").status_code == 204
-    assert client.get(f"/api/v1/projects/{pid}/agents").json() == []
+    assert [a["name"] for a in client.get(f"/api/v1/projects/{pid}/agents").json()] == ["Discover"]
 
 
 def test_agent_changes_are_broadcast(client: TestClient) -> None:

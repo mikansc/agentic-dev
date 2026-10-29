@@ -17,8 +17,9 @@ from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 PhaseKey = Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)]
 
 # Runners speaking an older protocol are refused at registration: v1 would ignore `steps`,
-# v2 would ignore `previous_output` of a restarted chain (feature 016).
-RUNNER_PROTOCOL_VERSION = 3
+# v2 would ignore `previous_output` of a restarted chain (feature 016), v3 would run a
+# DISCOVER_DISPATCH as a stage job (feature 019, ADR-0012).
+RUNNER_PROTOCOL_VERSION = 4
 
 
 class _Msg(BaseModel):
@@ -52,6 +53,8 @@ class LogStreamMsg(_Msg):
     job_id: uuid.UUID | None = None
     delivery_id: uuid.UUID | None = None
     phase: PhaseKey | None = None
+    # Activity of a discover turn (with `job_id`), relayed to browsers as DISCOVER_LOG.
+    idea_id: uuid.UUID | None = None
     stream: LogStream = LogStream.STDOUT
     chunk: str
 
@@ -74,6 +77,21 @@ class StageFinished(_Msg):
     status: Literal["success", "failed", "cancelled"]
     output: str = ""
     error: str | None = None
+
+
+class DiscoverFinished(_Msg):
+    type: Literal["DISCOVER_FINISHED"]
+    job_id: uuid.UUID
+    idea_id: uuid.UUID
+    turn_id: uuid.UUID
+    status: Literal["success", "failed", "cancelled"]
+    # The agent's final answer, uninterpreted: the cloud parses the envelope.
+    output: str = ""
+    error: str | None = None
+    # From the `system/init` event of the run that produced `output`; None if it never started.
+    session_id: str | None = None
+    # The session could not be resumed and the turn was replayed from the transcript (R3).
+    session_reset: bool = False
 
 
 class AgentRunStarted(_Msg):
@@ -103,6 +121,7 @@ RunnerMessage = Annotated[
     | LogStreamMsg
     | JobFinished
     | StageFinished
+    | DiscoverFinished
     | AgentRunStarted
     | AgentRunFinished,
     Field(discriminator="type"),
@@ -141,7 +160,8 @@ class JobDispatch(_Msg):
 
 class JobCancel(_Msg):
     type: Literal["JOB_CANCEL"] = "JOB_CANCEL"
-    task_id: uuid.UUID
+    # None for jobs without a card (discover turns): the runner cancels by `job_id`.
+    task_id: uuid.UUID | None
     job_id: uuid.UUID | None
 
 
@@ -157,6 +177,23 @@ class StageDispatch(_Msg):
     # Approved artifacts of earlier phases, keyed by phase name in the project's order, so agents build on prior work.
     context: dict[str, str]
     steps: list[StepSpec]
+
+
+class DiscoverDispatch(_Msg):
+    type: Literal["DISCOVER_DISPATCH"] = "DISCOVER_DISPATCH"
+    job_id: uuid.UUID
+    idea_id: uuid.UUID
+    turn_id: uuid.UUID
+    kind: Literal["chat", "close"]
+    project_name: str
+    base_branch: str
+    # Resumed with `--resume` when set (R3).
+    session_id: str | None = None
+    # chat: the user's text or the rendered answers; close: DISCOVER_CLOSE_INSTRUCTION.
+    message: str
+    # The history without `message`, only used when the session cannot be resumed.
+    transcript: str
+    step: StepSpec
 
 
 class ErrorMsg(_Msg):
@@ -235,3 +272,17 @@ class AgentRunUpdated(_Msg):
 class AgentsChanged(_Msg):
     type: Literal["AGENTS_CHANGED"] = "AGENTS_CHANGED"
     project_id: uuid.UUID
+
+
+class DiscoverUpdatedEvent(_Msg):
+    """An idea, its messages or its turns changed; clients refetch it (R12)."""
+
+    type: Literal["DISCOVER_UPDATED"] = "DISCOVER_UPDATED"
+    idea_id: uuid.UUID
+
+
+class DiscoverLogEvent(_Msg):
+    type: Literal["DISCOVER_LOG"] = "DISCOVER_LOG"
+    idea_id: uuid.UUID
+    turn_id: uuid.UUID | None
+    chunk: str

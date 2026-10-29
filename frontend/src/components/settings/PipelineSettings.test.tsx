@@ -147,4 +147,48 @@ describe('PipelineSettings', () => {
     expect(body.phases?.discovery).toEqual([{ agent_id: 'dev', chain_previous: false }]);
     expect(body.columns?.doing?.steps).toEqual([{ agent_id: 'dev', chain_previous: false }]);
   });
+
+  describe('Discover tab', () => {
+    const discoverAgent = makeAgent({ id: 'disc', name: 'Discover' });
+    const scripted = makeAgent({ id: 'cmd', name: 'Scripted', command: 'make docs' });
+    const showDiscover = () => userEvent.click(screen.getByRole('tab', { name: 'Discover' }));
+
+    it('lists only read-only agents without a command, plus "Nenhum"', async () => {
+      mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent, scripted]);
+      renderPage();
+      await screen.findByTestId('pipeline-Discovery');
+      await showDiscover();
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/discover');
+      const select = await screen.findByLabelText('Agente de Discover');
+      expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Reviewer', 'Discover']);
+      expect(select).toHaveValue('');
+    });
+
+    it('saves the chosen agent in discover', async () => {
+      const save = mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent]);
+      renderPage('/projects/p1/pipelines/discover');
+      await userEvent.selectOptions(await screen.findByLabelText('Agente de Discover'), 'disc');
+      await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+      expect(save.mock.calls[0]![1].discover).toEqual([{ agent_id: 'disc' }]);
+    });
+
+    it('unlinks with "Nenhum"', async () => {
+      const save = mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'disc', chain_previous: false }] }, [dev, discoverAgent]);
+      renderPage('/projects/p1/pipelines/discover');
+      const select = await screen.findByLabelText('Agente de Discover');
+      expect(select).toHaveValue('disc');
+      await userEvent.selectOptions(select, '');
+      await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+      expect(save.mock.calls[0]![1].discover).toEqual([]);
+    });
+
+    it('keeps the link when saving other pipelines', async () => {
+      const save = mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'disc', chain_previous: false }] }, [dev, discoverAgent]);
+      renderPage();
+      const discovery = await screen.findByTestId('pipeline-Discovery');
+      await userEvent.click(within(discovery).getByRole('button', { name: /passo/i }));
+      await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+      expect(save.mock.calls[0]![1].discover).toEqual([{ agent_id: 'disc' }]);
+    });
+  });
 });
