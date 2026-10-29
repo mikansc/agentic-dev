@@ -1,7 +1,7 @@
 import styled from 'styled-components';
 import type { UsageFilters as Filters, UsagePeriod } from '../../hooks/useUsageFilters';
 import { Input, Label } from '../../styles/ui';
-import type { Project, UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
+import type { UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
 import { agentLabel } from './labels';
 
 const PERIOD_LABELS: Record<UsagePeriod, string> = {
@@ -43,14 +43,11 @@ const Statuses = styled.fieldset`
 
 interface Props {
   filters: Filters;
-  projects: Project[];
   agents: UsageAgentOption[];
   onChange: (patch: Partial<Filters>) => void;
-  onProjectChange: (project: string | null) => void;
 }
 
-export function UsageFilters({ filters, projects, agents, onChange, onProjectChange }: Props) {
-  const visibleAgents = filters.project ? agents.filter((a) => a.project_id === filters.project) : agents;
+export function UsageFilters({ filters, agents, onChange }: Props) {
   const toggleStatus = (status: UsageRunStatus) =>
     onChange({
       status: filters.status.includes(status) ? filters.status.filter((s) => s !== status) : [...filters.status, status],
@@ -98,21 +95,10 @@ export function UsageFilters({ filters, projects, agents, onChange, onProjectCha
         </>
       )}
       <Label>
-        Projeto
-        <Select value={filters.project ?? ''} onChange={(e) => onProjectChange(e.target.value || null)}>
-          <option value="">Todos os projetos</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-      </Label>
-      <Label>
         Agente
         <Select value={filters.agent ?? ''} onChange={(e) => onChange({ agent: e.target.value || null })}>
           <option value="">Todos os agentes</option>
-          {visibleAgents.map((a) => (
+          {agents.map((a) => (
             <option key={a.key} value={a.key}>
               {agentLabel(a)}
             </option>

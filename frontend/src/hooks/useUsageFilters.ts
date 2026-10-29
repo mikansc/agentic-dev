@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import type { UsageAgentOption, UsageQuery, UsageRunStatus, UsageSource } from '../types/api';
+import type { UsageQuery, UsageRunStatus, UsageSource } from '../types/api';
 
 export type UsagePeriod = '7d' | '30d' | 'month' | 'custom';
 
@@ -8,7 +8,6 @@ export interface UsageFilters {
   period: UsagePeriod;
   from: string;
   to: string;
-  project: string | null;
   agent: string | null;
   source: UsageSource | null;
   status: UsageRunStatus[];
@@ -38,8 +37,8 @@ export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-/** The usage page's filters, kept in the query string so a copied link shows the same view. */
-export function useUsageFilters() {
+/** Filters of the project's usage tab, kept in the query string so a copied link shows the same view. */
+export function useUsageFilters(projectId: string) {
   const [params, setParams] = useSearchParams();
 
   const filters = useMemo<UsageFilters>(() => {
@@ -53,7 +52,6 @@ export function useUsageFilters() {
     return {
       period,
       ...range,
-      project: params.get('project'),
       agent: params.get('agent'),
       source: source && SOURCES.includes(source) ? source : null,
       status: (params.get('status') ?? '').split(',').filter((s): s is UsageRunStatus => STATUSES.includes(s as UsageRunStatus)),
@@ -69,7 +67,6 @@ export function useUsageFilters() {
         out.set('from', next.from);
         out.set('to', next.to);
       }
-      if (next.project) out.set('project', next.project);
       if (next.agent) out.set('agent', next.agent);
       if (next.source) out.set('source', next.source);
       if (next.status.length) out.set('status', next.status.join(','));
@@ -78,28 +75,18 @@ export function useUsageFilters() {
     [filters, setParams],
   );
 
-  /** Switches project, dropping an agent that belongs to another one. */
-  const setProject = useCallback(
-    (project: string | null, options: UsageAgentOption[]) => {
-      const agent = options.find((o) => o.key === filters.agent);
-      const keep = !project || !agent || agent.project_id === project;
-      update({ project, agent: keep ? filters.agent : null });
-    },
-    [filters.agent, update],
-  );
-
   const query = useMemo<UsageQuery>(
     () => ({
       from: filters.from,
       to: filters.to,
       tz: browserTimeZone(),
-      ...(filters.project ? { project_id: filters.project } : {}),
+      project_id: projectId,
       ...(filters.agent ? { agent: filters.agent } : {}),
       ...(filters.source ? { source: filters.source } : {}),
       ...(filters.status.length ? { status: filters.status } : {}),
     }),
-    [filters],
+    [filters, projectId],
   );
 
-  return { filters, query, update, setProject };
+  return { filters, query, update };
 }

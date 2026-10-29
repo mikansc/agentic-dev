@@ -10,6 +10,7 @@ import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
 import { emptyPipeline, LocationProbe, makeAppSettings, makeMe, makeProject } from '../test/utils';
+import { makeUsageSummary } from '../test/usage';
 import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
 
@@ -17,6 +18,7 @@ vi.mock('../hooks/useWebSocket', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../hooks/useWebSocket')>();
   return { ...actual, useWebSocket: () => ({ connected: true }) };
 });
+vi.mock('../components/usage/UsageChart', () => ({ default: () => <div data-testid="usage-chart" /> }));
 
 const projects = [makeProject({ id: 'p1', name: 'Alpha' }), makeProject({ id: 'p2', name: 'Beta' })];
 
@@ -54,6 +56,7 @@ export function renderApp(route: string | { pathname: string; state: unknown }) 
 }
 
 const location = () => screen.getByTestId('location').textContent;
+const search = () => screen.getByTestId('location').getAttribute('data-search');
 
 describe('AppRoutes', () => {
   beforeEach(() => {
@@ -112,6 +115,78 @@ describe('AppRoutes', () => {
     expect(location()).toBe('/projects/p2/settings');
     await waitFor(() => expect(document.title).toBe('Propriedades · Beta · Agentic Dev'));
     expect(screen.queryByRole('heading', { name: 'Configurações globais' })).not.toBeInTheDocument();
+  });
+
+  describe('project usage', () => {
+    beforeEach(() => {
+      vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
+      vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+    });
+    const lastQuery = () => vi.mocked(api.getUsageSummary).mock.lastCall?.[0];
+
+    it('opens the usage tab of the properties inside the project layout', async () => {
+      renderApp('/projects/p1/settings/usage');
+      expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Consumo' })).toHaveAttribute('aria-selected', 'true');
+      const sections = screen.getByRole('navigation', { name: 'Seções do projeto' });
+      expect(within(sections).getByRole('link', { name: 'Propriedades' })).toHaveAttribute('aria-current', 'page');
+      expect(await screen.findByRole('button', { name: 'Projeto atual: Alpha' })).toBeInTheDocument();
+      expect(lastQuery()).toMatchObject({ project_id: 'p1' });
+    });
+
+    it('sends an unknown properties tab to the general one', async () => {
+      renderApp('/projects/p1/settings/xyz');
+      await waitFor(() => expect(location()).toBe('/projects/p1/settings'));
+      expect(await screen.findByRole('tab', { name: 'Geral' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('goes back to the general tab with the browser back button', async () => {
+      renderApp('/projects/p1/settings');
+      await userEvent.click(await screen.findByRole('tab', { name: 'Consumo' }));
+      expect(location()).toBe('/projects/p1/settings/usage');
+      await screen.findByRole('region', { name: 'Runs' });
+      await userEvent.click(screen.getByRole('button', { name: 'history-back' }));
+      expect(location()).toBe('/projects/p1/settings');
+      expect(screen.getByRole('tab', { name: 'Geral' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('opens a custom period from the URL, and changes filters without adding history entries', async () => {
+      renderApp('/projects/p1/settings/usage?period=custom&from=2026-10-01&to=2026-10-15');
+      await screen.findByRole('region', { name: 'Runs' });
+      expect(screen.getByRole('combobox', { name: 'Período' })).toHaveValue('custom');
+      expect(lastQuery()).toMatchObject({ from: '2026-10-01', to: '2026-10-15', project_id: 'p1' });
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Origem' }), 'card');
+      await waitFor(() => expect(search()).toContain('source=card'));
+      // Replaced, not pushed: going back leaves the usage tab instead of undoing the filter.
+      await userEvent.click(screen.getByRole('button', { name: 'history-back' }));
+      expect(location()).toBe('/projects/p1/settings/usage');
+      expect(search()).toContain('source=card');
+    });
+
+    it('keeps the usage tab when switching project from the navbar, dropping the filters', async () => {
+      renderApp('/projects/p1/settings/usage?period=7d');
+      await screen.findByRole('region', { name: 'Runs' });
+      await userEvent.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+      const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
+      await userEvent.click(await within(modal).findByRole('button', { name: 'Beta' }));
+      await waitFor(() => expect(location()).toBe('/projects/p2/settings/usage'));
+      expect(search()).toBe('');
+      await waitFor(() => expect(lastQuery()).toMatchObject({ project_id: 'p2' }));
+    });
+
+    it('redirects the old usage page to the usage tab of the linked project, keeping the filters', async () => {
+      renderApp('/usage?project=p2&period=7d');
+      await waitFor(() => expect(location()).toBe('/projects/p2/settings/usage'));
+      expect(search()).toBe('?period=7d');
+      expect(await screen.findByRole('tab', { name: 'Consumo' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('navigation', { name: 'Seções do projeto' })).toBeInTheDocument();
+    });
+
+    it('sends unknown pages under /usage to the home page', async () => {
+      renderApp('/usage/qualquer');
+      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+    });
   });
 
   describe('settings area', () => {

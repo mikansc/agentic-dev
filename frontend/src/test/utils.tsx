@@ -30,10 +30,14 @@ interface RenderOptions {
   path?: string;
 }
 
-/** Renders the current location as text, so tests can assert where navigation ended up. */
+/** Renders the current location as text (query string in `data-search`), so tests can assert where navigation ended up. */
 export function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="location">{location.pathname}</output>;
+  return (
+    <output data-testid="location" data-search={location.search}>
+      {location.pathname}
+    </output>
+  );
 }
 
 export function renderWithProviders(ui: ReactElement, options: QueryClient | RenderOptions = {}) {

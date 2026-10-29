@@ -7,6 +7,7 @@ import {
   isSettingsPath,
   parseDeliveriesTab,
   parsePipelinesTab,
+  parseSettingsTab,
   parseProjectPath,
   projectPath,
   SETTINGS_LABEL,
@@ -24,6 +25,8 @@ describe('projectPath', () => {
     expect(projectPath('a', 'pipelines', 'phases')).toBe('/projects/a/pipelines');
     expect(projectPath('a', 'pipelines', 'columns')).toBe('/projects/a/pipelines/columns');
     expect(projectPath('a', 'settings')).toBe('/projects/a/settings');
+    expect(projectPath('a', 'settings', 'general')).toBe('/projects/a/settings');
+    expect(projectPath('a', 'settings', 'usage')).toBe('/projects/a/settings/usage');
   });
 });
 
@@ -32,6 +35,7 @@ describe('parseProjectPath', () => {
     expect(parseProjectPath('/projects/a/pipelines/columns')).toEqual({ projectId: 'a', section: 'pipelines', tab: 'columns' });
     expect(parseProjectPath('/projects/a/board')).toEqual({ projectId: 'a', section: 'board', tab: null });
     expect(parseProjectPath('/projects/a/settings')).toEqual({ projectId: 'a', section: 'settings', tab: null });
+    expect(parseProjectPath('/projects/a/settings/usage')).toEqual({ projectId: 'a', section: 'settings', tab: 'usage' });
   });
 
   it('falls back to the board for unknown or missing sections', () => {
@@ -56,6 +60,7 @@ describe('switchProjectPath', () => {
     ['/projects/a/agents', '/projects/b/agents'],
     ['/projects/a/runner', '/projects/b/runner'],
     ['/projects/a/settings', '/projects/b/settings'],
+    ['/projects/a/settings/usage', '/projects/b/settings/usage'],
     ['/projects/a/discover', '/projects/b/discover'],
     ['/projects/a/discover/i1', '/projects/b/discover'],
     ['/projects/a/discover/i1/review', '/projects/b/discover'],
@@ -73,6 +78,10 @@ describe('tab parsing', () => {
     expect(parsePipelinesTab('columns')).toBe('columns');
     expect(parsePipelinesTab('discover')).toBe('discover');
     expect(parsePipelinesTab('xyz')).toBe('phases');
+    expect(parseSettingsTab('usage')).toBe('usage');
+    expect(parseSettingsTab('general')).toBe('general');
+    expect(parseSettingsTab('xyz')).toBe('general');
+    expect(parseSettingsTab(undefined)).toBe('general');
   });
 });
 

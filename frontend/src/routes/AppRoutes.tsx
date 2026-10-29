@@ -11,14 +11,14 @@ import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
 import { HomeRedirect } from '../pages/HomeRedirect';
 import { IdeaChatPage } from '../pages/IdeaChatPage';
 import { IdeaReviewPage } from '../pages/IdeaReviewPage';
+import { LegacyUsageRedirect } from '../pages/LegacyUsageRedirect';
 import { LoginPage } from '../pages/LoginPage';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TokensPage } from '../pages/TokensPage';
-import { UsagePage } from '../pages/UsagePage';
 import { UsersPage } from '../pages/UsersPage';
-import { LOGIN_PATH, projectPath } from './paths';
+import { LEGACY_USAGE_PATH, LOGIN_PATH, projectPath } from './paths';
 
 /** Remounts the layout (and reconnects the WebSocket) only when the project changes, not per page. */
 function ProjectLayoutKeyed() {
@@ -55,7 +55,7 @@ export function AppRoutes() {
           <Route path="pipelines/:tab?" element={<PipelinesPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="runner" element={<RunnerPage />} />
-          <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/:tab?" element={<SettingsPage />} />
           <Route path="*" element={<ToBoard />} />
         </Route>
         {/* Account settings: sibling of the project layout, with its own sidebar. Unknown pages fall through to "*". */}
@@ -65,10 +65,8 @@ export function AppRoutes() {
           <Route path="tokens" element={<TokensPage />} />
           <Route path="users" element={<UsersPage />} />
         </Route>
-        {/* Usage of every project (feature 020); same layout as the settings: the navbar keeps the selected project. */}
-        <Route path="usage" element={<SettingsLayout />}>
-          <Route index element={<UsagePage />} />
-        </Route>
+        {/* Links to the old global usage page (feature 020) open the usage tab of the project properties. */}
+        <Route path={LEGACY_USAGE_PATH} element={<LegacyUsageRedirect />} />
         <Route path="*" element={<Navigate replace to="/" />} />
       </Route>
     </Routes>
