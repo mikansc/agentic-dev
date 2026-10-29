@@ -3522,8 +3522,8 @@
     "semantic_hash": ""
   },
   "backend/app/services/usage.py": {
-    "mtime": 1793295313.4112957,
-    "seen": 1793295316.012407,
+    "mtime": 1793295331.1457667,
+    "seen": 1793295368.1659038,
     "ast_hash": "84378b9722bab752cdc39279096392d4",
     "semantic_hash": ""
   },
