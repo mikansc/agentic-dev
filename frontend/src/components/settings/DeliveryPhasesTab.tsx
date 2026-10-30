@@ -36,14 +36,15 @@ interface Props {
   projectId: string;
   tabs?: ReactNode;
   onOpenAgents: () => void;
-  onGoToColumns: () => void;
+  /** Execution's agents are configured in the columns of each board (feature 026). */
+  onGoToBoards: () => void;
 }
 
 /**
  * The "Fases da entrega" tab: one card per phase with its title, description and steps (feature 024),
  * every action saved on the spot (feature 023).
  */
-export function DeliveryPhasesTab({ projectId, tabs, onOpenAgents, onGoToColumns }: Props) {
+export function DeliveryPhasesTab({ projectId, tabs, onOpenAgents, onGoToBoards }: Props) {
   const autosave = usePhaseAutosave(projectId);
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -118,7 +119,7 @@ export function DeliveryPhasesTab({ projectId, tabs, onOpenAgents, onGoToColumns
             onMove={(key, toIndex) => dispatch({ kind: 'movePhase', key, toIndex })}
             onStepsChange={(phaseKey, steps) => dispatch({ kind: 'setSteps', phaseKey, steps })}
             onOpenAgents={onOpenAgents}
-            onGoToColumns={onGoToColumns}
+            onGoToBoards={onGoToBoards}
           />
         </Panel>
 

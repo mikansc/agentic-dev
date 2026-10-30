@@ -10,11 +10,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
-from app.models.enums import PHASE_KEY_MAX, CardStatus, KanbanColumn, LogStream
+from app.models.enums import COLUMN_KEY_MAX, PHASE_KEY_MAX, CardStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 
 # Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
 PhaseKey = Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)]
+ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 
 # Runners speaking an older protocol are refused at registration: v1 would ignore `steps`,
 # v2 would ignore `previous_output` of a restarted chain (feature 016), v3 would run a
@@ -194,7 +195,11 @@ class JobDispatch(_Msg):
     job_id: uuid.UUID
     # None for standalone cards; the runner does not read it for card jobs.
     delivery_id: uuid.UUID | None = None
-    column: KanbanColumn
+    # Key of the card's column on its board; the names are optional for the runner, which
+    # falls back to the key (feature 026, contracts/runner-protocol.md).
+    column: ColumnKey
+    column_name: str | None = None
+    board_name: str | None = None
     branch_name: str
     base_branch: str
     title: str
@@ -320,6 +325,13 @@ class AgentRunUpdated(_Msg):
 
 class AgentsChanged(_Msg):
     type: Literal["AGENTS_CHANGED"] = "AGENTS_CHANGED"
+    project_id: uuid.UUID
+
+
+class BoardsUpdatedEvent(_Msg):
+    """A board of the project was created, edited, made default or deleted, or its columns changed."""
+
+    type: Literal["BOARDS_UPDATED"] = "BOARDS_UPDATED"
     project_id: uuid.UUID
 
 

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, PipelineStep, TaskCard
 from app.schemas.agents import AgentRunRead, AgentSummary
 from app.schemas.card_chain import CardChainRead, ChainStepRead
-from app.services import projects as project_service
+from app.services import boards as board_service
 from app.services.errors import (
     AgentNotRunningError,
     CardBusyError,
@@ -53,7 +53,7 @@ LatestRuns = dict[int, AgentRun]
 
 async def load_chain(session: AsyncSession, card: TaskCard) -> tuple[list[PipelineStep], LatestRuns]:
     """Current steps of the card's column (agents loaded fresh) and the latest run of each step index."""
-    steps = await project_service.get_steps(session, card.project_id, PipelineScope.COLUMN, card.column.value)
+    steps = await board_service.get_column_steps(session, card.board_id, card.column)
     # A restart dispatches the agents as they are now (FR-009): never reuse a stale identity-map copy.
     for step in steps:
         await session.refresh(step.agent)
@@ -63,7 +63,7 @@ async def load_chain(session: AsyncSession, card: TaskCard) -> tuple[list[Pipeli
             .where(
                 AgentRun.card_id == card.id,
                 AgentRun.scope == PipelineScope.COLUMN,
-                AgentRun.target == card.column.value,
+                AgentRun.target == card.column,
             )
             .order_by(AgentRun.created_at)
         )
@@ -116,7 +116,7 @@ def restart_blocked_reason(card: TaskCard, steps: list[PipelineStep], latest: La
     return None
 
 
-def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns) -> CardChainRead:
+def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, column_name: str) -> CardChainRead:
     items = []
     for i, step in enumerate(steps):
         run = valid_run(steps, latest, i)
@@ -138,6 +138,7 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns) ->
     return CardChainRead(
         card_id=card.id,
         column=card.column,
+        column_name=column_name,
         card_status=card.status,
         current_job_id=card.current_job_id,
         resume_step_index=card.resume_step_index,
@@ -147,7 +148,7 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns) ->
 
 async def build_chain_view(session: AsyncSession, card: TaskCard) -> CardChainRead:
     steps, latest = await load_chain(session, card)
-    return build_view(card, steps, latest)
+    return build_view(card, steps, latest, await board_service.column_name(session, card.board_id, card.column))
 
 
 def previous_output_for(steps: list[PipelineStep], latest: LatestRuns, n: int) -> str | None:

@@ -15,7 +15,12 @@ export const queryKeys = {
   project: (id: string) => ['project', id] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
   phases: (id: string) => ['phases', id] as const,
-  board: (projectId: string, deliveryId?: string) => ['board', projectId, deliveryId ?? 'all'] as const,
+  /** Cards of one board of the project, optionally of one delivery only (feature 026). */
+  board: (projectId: string, boardId: string, deliveryId?: string) =>
+    ['board', projectId, boardId, deliveryId ?? 'all'] as const,
+  boards: (projectId: string) => ['boards', projectId] as const,
+  boardColumns: (boardId: string) => ['boardColumns', boardId] as const,
+  boardPipeline: (boardId: string) => ['boardPipeline', boardId] as const,
   deliveries: (projectId: string) => ['deliveries', projectId] as const,
   archivedDeliveries: (projectId: string) => ['archivedDeliveries', projectId] as const,
   delivery: (projectId: string, deliveryId: string) => ['delivery', projectId, deliveryId] as const,
@@ -32,6 +37,12 @@ export const queryKeys = {
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
   usageAgents: (projectId: string) => ['usage', 'agents', projectId] as const,
 };
+
+/** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching delivery, not archived. */
+export function boardShowsCard(key: readonly unknown[], card: TaskCard): boolean {
+  const [, , boardId, filter] = key;
+  return !card.is_archived && boardId === card.board_id && (filter === 'all' || filter === card.delivery_id);
+}
 
 /** Replaces a run in place, or appends it (the list component orders runs itself). */
 function upsertRun(runs: AgentRun[] | undefined, run: AgentRun): AgentRun[] | undefined {
@@ -67,9 +78,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'CARD_UPDATED': {
       const { card } = event;
       for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: ['board', projectId] })) {
-        const filter = key[2];
-        const visible = !card.is_archived && (filter === 'all' || filter === card.delivery_id);
-        client.setQueryData<TaskCard[]>(key, (old) => upsert(old, card, visible));
+        client.setQueryData<TaskCard[]>(key, (old) => upsert(old, card, boardShowsCard(key, card)));
       }
       const deliveryId = card.delivery_id;
       // Relinking (feature 014) moves the card out of the delivery it belonged to.
@@ -135,9 +144,16 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       break;
+    case 'BOARDS_UPDATED':
+      // A board was created, renamed, made default or deleted, or its columns changed (feature 026).
+      void client.invalidateQueries({ queryKey: queryKeys.boards(projectId) });
+      void client.invalidateQueries({ queryKey: ['boardColumns'] });
+      void client.invalidateQueries({ queryKey: ['boardPipeline'] });
+      break;
     case 'AGENTS_CHANGED':
       void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
+      void client.invalidateQueries({ queryKey: ['boardPipeline'] });
       // Agent versions and the column chains shown in an open card change too.
       void client.invalidateQueries({ queryKey: ['cardChain'] });
       break;

@@ -1,5 +1,6 @@
 from app.models.app_settings import AppSettings
 from app.models.audit_event import AuditEvent
+from app.models.board import BoardColumn, KanbanBoard
 from app.models.agent import Agent, AgentRun, PipelineStep
 from app.models.delivery import Delivery, DeliveryStageData
 from app.models.delivery_archive import DeliveryArchiveEvent, DeliveryDeletion
@@ -9,10 +10,14 @@ from app.models.enums import (
     AgentRunStatus,
     AuditEventType,
     CardStatus,
+    ColumnRole,
+    DEFAULT_COLUMNS,
     DEFAULT_PHASES,
     DISCOVER_TARGET,
     EXECUTION,
+    FINAL_KEY,
     FIXED_PHASES,
+    INITIAL_KEY,
     PHASE_DESCRIPTION_MAX,
     TASK_BREAKDOWN,
     DeliveryArchiveAction,
@@ -22,7 +27,6 @@ from app.models.enums import (
     DiscoverTurnKind,
     DiscoverTurnStatus,
     IdeaStatus,
-    KanbanColumn,
     LogStream,
     PipelineScope,
     StageStatus,
@@ -37,16 +41,18 @@ from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project, RunnerToken
 from app.models.runner import Runner
 from app.models.session import UserSession
-from app.models.stage_config import ColumnConfig
 from app.models.task_card import AgentRunLog, TaskCard
 from app.models.usage import UsageRecord, UsageRecordModel
 from app.models.user import User
 
 __all__ = [
+    "DEFAULT_COLUMNS",
     "DEFAULT_PHASES",
     "DISCOVER_TARGET",
     "EXECUTION",
+    "FINAL_KEY",
     "FIXED_PHASES",
+    "INITIAL_KEY",
     "PHASE_DESCRIPTION_MAX",
     "TASK_BREAKDOWN",
     "Agent",
@@ -56,8 +62,9 @@ __all__ = [
     "AppSettings",
     "AuditEvent",
     "AuditEventType",
+    "BoardColumn",
     "CardStatus",
-    "ColumnConfig",
+    "ColumnRole",
     "Delivery",
     "DeliveryArchiveAction",
     "DeliveryArchiveEvent",
@@ -74,7 +81,7 @@ __all__ = [
     "DiscoverTurnStatus",
     "GitHubAuthorization",
     "IdeaStatus",
-    "KanbanColumn",
+    "KanbanBoard",
     "LogStream",
     "PersonalAccessToken",
     "PipelineScope",

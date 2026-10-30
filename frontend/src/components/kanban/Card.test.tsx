@@ -27,4 +27,9 @@ describe('CardContent', () => {
     renderWithProviders(<CardContent card={makeCard({ delivery_id: null })} />, client());
     expect(screen.queryByLabelText(/^Entrega/)).not.toBeInTheDocument();
   });
+
+  it('shows the readable key of the card above its title (feature 026)', () => {
+    renderWithProviders(<CardContent card={makeCard({ key: 'SPEC-7', delivery_id: null })} />, client());
+    expect(screen.getByText('SPEC-7')).toBeInTheDocument();
+  });
 });

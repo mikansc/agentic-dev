@@ -19,7 +19,6 @@ from app.models import (
     DeliveryArchiveEvent,
     DeliveryDeletion,
     DeliveryStageData,
-    KanbanColumn,
     PipelineScope,
     StageStatus,
     TaskCard,
@@ -490,8 +489,10 @@ def test_delete_removes_everything_and_keeps_a_trace(client: TestClient, archive
     _add_run(project_id, AgentRunStatus.FAILED, card_id=cards[0])
 
     async def add_log(session: AsyncSession) -> None:
+        card = await session.get(TaskCard, uuid.UUID(cards[0]))
+        assert card is not None
         session.add(
-            AgentRunLog(card_id=uuid.UUID(cards[0]), job_id=uuid.uuid4(), column=KanbanColumn.DOING, chunk="hello")
+            AgentRunLog(card_id=card.id, board_id=card.board_id, job_id=uuid.uuid4(), column="doing", chunk="hello")
         )
 
     run_db(add_log)

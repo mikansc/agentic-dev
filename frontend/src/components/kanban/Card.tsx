@@ -25,6 +25,15 @@ const Title = styled.h4`
   font-weight: 600;
 `;
 
+/** Readable key of the card, e.g. SPEC-7 (feature 026). */
+export const CardKey = styled.span`
+  display: block;
+  font-family: ${({ theme }) => theme.font.mono};
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: ${({ theme }) => theme.colors.textMuted};
+`;
+
 const Heading = styled.div`
   display: flex;
   align-items: flex-start;
@@ -75,6 +84,7 @@ const Error = styled.p`
 export function CardContent({ card }: { card: TaskCard }) {
   return (
     <>
+      <CardKey>{card.key}</CardKey>
       <Heading>
         <Title>{card.title}</Title>
         <DeliveryBadge card={card} />

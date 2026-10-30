@@ -30,7 +30,7 @@ def effective(row: AppSettings) -> AppSettingsRead:
     saved = row.new_project_auto_advance or {}
     return AppSettingsRead(
         instance_name=row.instance_name or get_settings().app_name,
-        new_project_auto_advance={c: bool(saved.get(c.value, False)) for c in advanceable_columns()},
+        new_project_auto_advance={key: bool(saved.get(key, False)) for key in advanceable_columns()},
     )
 
 

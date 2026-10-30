@@ -8,7 +8,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, type ApiErrorBody } from '../../services/api';
 import { Modal } from '../layout/Modal';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row } from '../../styles/ui';
-import { COLUMN_LABELS, type AdvanceableColumn, type AppSettings } from '../../types/api';
+import { DEFAULT_COLUMN_LABELS, type AdvanceableColumn, type AppSettings } from '../../types/api';
 
 const NAME_MAX = 60;
 const ADVANCEABLE_COLUMNS: AdvanceableColumn[] = ['backlog', 'todo', 'doing', 'review', 'staging'];
@@ -184,7 +184,7 @@ export function GlobalSettingsForm({ settings }: Props) {
                     edited();
                   }}
                 />
-                {COLUMN_LABELS[column]}
+                {DEFAULT_COLUMN_LABELS[column]}
               </Switch>
             ))}
           </Switches>

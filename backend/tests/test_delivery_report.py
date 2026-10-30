@@ -222,8 +222,9 @@ def test_report_of_a_large_delivery_is_fast_and_uses_few_queries(client: TestCli
     elapsed, queries, total = run_db(measure)
     assert total == 500
     assert elapsed < 3.0
-    # Delivery+project, stages, archive events, cards, runs, project phases: constant, not one per card.
-    assert queries <= 6
+    # Delivery+project, stages, archive events, cards, runs, project phases, board columns:
+    # constant, not one per card.
+    assert queries <= 7
 
 
 # ---------- self-contained report (007 US3) ----------
@@ -272,9 +273,10 @@ def test_runs_and_archive_history_carry_names(client: TestClient) -> None:
     report = _report(client, project_id, d)
     assert {(s["target"], s["target_name"]) for s in report["run_summary"]} == {
         ("discovery", "Discovery"),
-        ("doing", "doing"),
+        ("doing", "Doing"),
     }
     assert report["stages"][0]["latest_runs"][0]["target_name"] == "Discovery"
-    assert report["cards"][0]["latest_runs"][0]["target_name"] == "doing"
+    assert report["cards"][0]["latest_runs"][0]["target_name"] == "Doing"
+    assert (report["cards"][0]["column"], report["cards"][0]["column_name"]) == ("backlog", "Backlog")
     assert [(e["phase"], e["phase_name"]) for e in report["archive_history"]] == [("discovery", "Discovery")]
     assert report["archive"]["phase_name"] == "Discovery"

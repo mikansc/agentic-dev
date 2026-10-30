@@ -15,6 +15,7 @@ from app.api import websocket
 from app.api.v1 import (
     agents,
     auth,
+    boards,
     cards,
     deliveries,
     discover,
@@ -125,6 +126,7 @@ def create_app() -> FastAPI:
 
     for router in (
         projects.router,
+        boards.router,
         phases.router,
         agents.router,
         deliveries.router,

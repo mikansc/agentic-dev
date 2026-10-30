@@ -4,7 +4,9 @@ import { AppShell } from '../components/layout/AppShell';
 import { ProjectLayout } from '../components/layout/ProjectLayout';
 import { SettingsLayout } from '../components/layout/SettingsLayout';
 import { AgentsPage } from '../pages/AgentsPage';
+import { BoardEditPage } from '../pages/BoardEditPage';
 import { BoardPage } from '../pages/BoardPage';
+import { BoardsSettingsPage } from '../pages/BoardsSettingsPage';
 import { DeliveriesPage } from '../pages/DeliveriesPage';
 import { DiscoverPage } from '../pages/DiscoverPage';
 import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
@@ -52,10 +54,14 @@ export function AppRoutes() {
           <Route path="discover/:ideaId/review" element={<IdeaReviewPage />} />
           {/* One route per page with tabs, so switching tabs keeps the page (and unsaved edits) mounted. */}
           <Route path="deliveries/:tab?" element={<DeliveriesPage />} />
-          <Route path="pipelines/:tab?" element={<PipelinesPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="runner" element={<RunnerPage />} />
-          <Route path="settings/:tab?" element={<SettingsPage />} />
+          {/* Project properties (feature 026): pages of their own sidebar. Old /pipelines URLs are not redirected. */}
+          <Route path="settings" element={<SettingsPage page="general" />} />
+          <Route path="settings/usage" element={<SettingsPage page="usage" />} />
+          <Route path="settings/pipelines/:tab?" element={<PipelinesPage />} />
+          <Route path="settings/boards" element={<BoardsSettingsPage />} />
+          <Route path="settings/boards/:prefix" element={<BoardEditPage />} />
           <Route path="*" element={<ToBoard />} />
         </Route>
         {/* Account settings: sibling of the project layout, with its own sidebar. Unknown pages fall through to "*". */}

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { projectPath } from '../../routes/paths';
+import { projectSettingsPath } from '../../routes/paths';
 import { api, errorCode } from '../../services/api';
 import { AGENT_MISSING } from './ideaState';
 
@@ -20,7 +20,7 @@ export const Notice = styled.p<{ $tone?: 'warning' | 'muted' }>`
 export function AgentMissingNotice({ projectId }: { projectId: string }) {
   return (
     <Notice role="status">
-      {AGENT_MISSING}. <Link to={projectPath(projectId, 'pipelines', 'discover')}>Configurar em Pipelines → Discover</Link>
+      {AGENT_MISSING}. <Link to={projectSettingsPath(projectId, 'pipelines', 'discover')}>Configurar em Propriedades → Pipelines → Discover</Link>
     </Notice>
   );
 }

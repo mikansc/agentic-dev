@@ -10,7 +10,6 @@ from app.models.enums import (
     AgentRunStatus,
     CardStatus,
     DeliveryArchiveAction,
-    KanbanColumn,
     PipelineScope,
     StageStatus,
 )
@@ -63,7 +62,9 @@ class RunSummaryItem(BaseModel):
 class CardReport(BaseModel):
     id: uuid.UUID
     title: str
-    column: KanbanColumn
+    column: str
+    # Display name of `column` on the card's board (feature 026); None in snapshots archived before it.
+    column_name: str | None = None
     status: CardStatus
     branch_name: str | None
     commit_hash: str | None

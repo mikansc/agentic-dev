@@ -5,9 +5,10 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Agent, AgentRun, KanbanColumn, PipelineScope, PipelineStep
+from app.models import Agent, AgentRun, BoardColumn, PipelineScope, PipelineStep
 from app.models.agent import EXECUTION_FIELDS
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
+from app.services import boards as board_service
 from app.services.delivery_phases import ordered_phases
 from app.services.errors import ConflictError, NotFoundError
 
@@ -40,18 +41,39 @@ async def usages_for(session: AsyncSession, agent_id: uuid.UUID) -> list[Usage]:
         return []
     phases = await ordered_phases(session, steps[0].project_id)
     names = {p.key: p.name for p in phases}
-    # Lifecycle order (the project's phases, then columns) so usages read "Discovery #1, Doing #2".
-    order = {v: i for i, v in enumerate([p.key for p in phases] + [c.value for c in KanbanColumn])}
-    usages = [
-        Usage(
+    boards = {b.id: b for b in await board_service.list_boards(session, steps[0].project_id)}
+    columns = {
+        (c.board_id, c.key): c
+        for c in (
+            await session.scalars(select(BoardColumn).where(BoardColumn.board_id.in_(list(boards))))
+        ).all()
+    }
+    board_rank = {board_id: i for i, board_id in enumerate(boards)}
+    phase_rank = {p.key: i for i, p in enumerate(phases)}
+
+    def usage(s: PipelineStep) -> Usage:
+        if s.scope != PipelineScope.COLUMN or s.board_id is None:
+            return Usage(scope=s.scope, target=s.target, target_name=names.get(s.target, s.target), position=s.position)
+        board = boards[s.board_id]
+        column = columns.get((s.board_id, s.target))
+        return Usage(
             scope=s.scope,
             target=s.target,
-            target_name=names.get(s.target, s.target) if s.scope == PipelineScope.PHASE else s.target,
+            target_name=column.name if column is not None else s.target,
             position=s.position,
+            board_id=board.id,
+            board_prefix=board.prefix,
+            board_name=board.name,
         )
-        for s in steps
-    ]
-    return sorted(usages, key=lambda u: (order.get(u.target, len(order)), u.position))
+
+    def order(s: PipelineStep) -> tuple[int, int, int, int]:
+        # Lifecycle order: the project's phases, then each board's columns, so usages read "Discovery #1, Doing #2".
+        if s.scope != PipelineScope.COLUMN or s.board_id is None:
+            return (0, phase_rank.get(s.target, len(phase_rank)), 0, s.position)
+        column = columns.get((s.board_id, s.target))
+        return (1, board_rank.get(s.board_id, len(board_rank)), column.position if column else 0, s.position)
+
+    return [usage(s) for s in sorted(steps, key=order)]
 
 
 async def to_detail(session: AsyncSession, agent: Agent) -> AgentDetail:

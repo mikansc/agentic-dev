@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  BarChart3,
   BrainCircuit,
   KanbanSquare,
   KeyRound,
@@ -21,6 +22,8 @@ import {
   GLOBAL_SETTINGS_LABEL,
   GLOBAL_SETTINGS_PATH,
   projectPath,
+  projectSettingsPath,
+  PROPERTIES_LABELS,
   SECTION_LABELS,
   TOKENS_LABEL,
   TOKENS_PATH,
@@ -33,7 +36,6 @@ const PROJECT_ITEMS: { section: Section; icon: LucideIcon }[] = [
   { section: 'board', icon: KanbanSquare },
   { section: 'discover', icon: Lightbulb },
   { section: 'deliveries', icon: Layers },
-  { section: 'pipelines', icon: Settings2 },
   { section: 'agents', icon: BrainCircuit },
   { section: 'settings', icon: Settings },
 ];
@@ -98,6 +100,8 @@ export interface SidebarItem {
   to: string;
   label: string;
   icon: LucideIcon;
+  /** Active only on exactly `to`, not on the pages below it. */
+  end?: boolean;
 }
 
 interface Props {
@@ -115,10 +119,11 @@ export function Sidebar({ items, ariaLabel, listId, collapsed, onToggle }: Props
     <Aside $collapsed={collapsed}>
       <nav aria-label={ariaLabel} style={{ display: 'contents' }}>
         <List id={listId}>
-          {items.map(({ to, label, icon: Icon }) => (
+          {items.map(({ to, label, icon: Icon, end }) => (
             <li key={label}>
               <Item
                 to={to}
+                end={end}
                 // Collapsed items show only the icon: the native tooltip and aria-label carry the name.
                 title={collapsed ? label : undefined}
                 aria-label={collapsed ? label : undefined}
@@ -151,6 +156,18 @@ export function ProjectSidebar({ projectId, ...collapse }: CollapseProps & { pro
     icon,
   }));
   return <Sidebar items={items} ariaLabel="Seções do projeto" listId="project-sections" {...collapse} />;
+}
+
+/** Project properties pages (feature 026), led by the way back to the project's dashboard. */
+export function ProjectSettingsSidebar({ projectId, ...collapse }: CollapseProps & { projectId: string }) {
+  const items: SidebarItem[] = [
+    { to: projectPath(projectId), label: BACK_TO_DASHBOARD_LABEL, icon: ArrowLeft },
+    { to: projectSettingsPath(projectId), label: PROPERTIES_LABELS.general, icon: Settings, end: true },
+    { to: projectSettingsPath(projectId, 'usage'), label: PROPERTIES_LABELS.usage, icon: BarChart3 },
+    { to: projectSettingsPath(projectId, 'pipelines'), label: PROPERTIES_LABELS.pipelines, icon: Settings2 },
+    { to: projectSettingsPath(projectId, 'boards'), label: PROPERTIES_LABELS.boards, icon: KanbanSquare },
+  ];
+  return <Sidebar items={items} ariaLabel={SECTION_LABELS.settings} listId="properties-sections" {...collapse} />;
 }
 
 /** Account settings pages, led by the way back to the selected project. */

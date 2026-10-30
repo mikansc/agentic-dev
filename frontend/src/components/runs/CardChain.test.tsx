@@ -29,6 +29,7 @@ function chain(steps: ChainStep[], overrides: Partial<Chain> = {}): Chain {
   return {
     card_id: 'card-1',
     column: 'doing',
+    column_name: 'Doing',
     card_status: 'failed',
     current_job_id: null,
     resume_step_index: null,

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
-from tests.conftest import make_project
+from tests.conftest import default_board, make_project
 
 DEFAULT_NAME = "Agentic Dev Control Plane"
 ALL_OFF = {"backlog": False, "todo": False, "doing": False, "review": False, "staging": False}
@@ -98,8 +98,9 @@ def test_put_without_permission_is_forbidden(client: TestClient, login_as: Login
 
 
 def _auto_advance_of(client: TestClient, project_id: str) -> dict[str, bool]:
-    columns = client.get(f"/api/v1/projects/{project_id}/pipeline").json()["columns"]
-    return {column: config["auto_advance"] for column, config in columns.items()}
+    board = default_board(client, project_id)
+    columns = client.get(f"/api/v1/boards/{board['id']}/columns").json()["columns"]
+    return {column["key"]: column["auto_advance"] for column in columns}
 
 
 def test_new_projects_copy_the_default_auto_advance(client: TestClient) -> None:

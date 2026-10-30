@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.enums import CardStatus, KanbanColumn, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, LogStream
 
 
 def _clean_title(title: str) -> str:
@@ -20,6 +20,8 @@ class TaskCardCreate(BaseModel):
     description: str = ""
     # None = standalone card (feature 014); otherwise an active delivery of the same project.
     delivery_id: uuid.UUID | None = None
+    # None = the project's default board (feature 026). Delivery cards only go to the default board.
+    board_id: uuid.UUID | None = None
 
     @field_validator("title")
     @classmethod
@@ -57,9 +59,13 @@ class TaskCardRead(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
     delivery_id: uuid.UUID | None
+    board_id: uuid.UUID
+    number: int
+    # Readable key, e.g. SPEC-7 (feature 026).
+    key: str
     title: str
     description: str
-    column: KanbanColumn
+    column: str
     position: int
     status: CardStatus
     branch_name: str | None
@@ -77,7 +83,7 @@ class TaskCardRead(BaseModel):
 class CardMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    column: KanbanColumn
+    column: str = Field(min_length=1, max_length=COLUMN_KEY_MAX)
     position: int | None = None
     # Required to interrupt a running agent job (the UI asks the user to confirm first).
     force: bool = False
@@ -95,7 +101,7 @@ class AgentRunLogRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     job_id: uuid.UUID
-    column: KanbanColumn
+    column: str
     seq: int
     stream: LogStream
     chunk: str

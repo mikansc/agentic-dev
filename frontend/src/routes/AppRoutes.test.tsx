@@ -9,7 +9,15 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import { emptyPipeline, LocationProbe, makeAppSettings, makeMe, makeProject } from '../test/utils';
+import {
+  emptyPipeline,
+  LocationProbe,
+  makeAppSettings,
+  makeBoard,
+  makeBoardColumns,
+  makeMe,
+  makeProject,
+} from '../test/utils';
 import { makeUsageSummary } from '../test/usage';
 import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
@@ -72,6 +80,9 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'getBoard').mockResolvedValue([]);
     vi.spyOn(api, 'getPipeline').mockResolvedValue(emptyPipeline());
     vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -109,12 +120,32 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(readRecent('alice')).toEqual([]));
   });
 
-  it('opens the project properties page by URL', async () => {
+  it('opens the project properties by URL, with their own sidebar instead of the project sections', async () => {
     renderApp('/projects/p2/settings');
     expect(await screen.findByRole('heading', { name: 'Configurações do projeto' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p2/settings');
-    await waitFor(() => expect(document.title).toBe('Propriedades · Beta · Agentic Dev'));
+    await waitFor(() => expect(document.title).toBe('Geral · Beta · Agentic Dev'));
     expect(screen.queryByRole('heading', { name: 'Configurações globais' })).not.toBeInTheDocument();
+    const properties = screen.getByRole('navigation', { name: 'Propriedades' });
+    expect(within(properties).getByRole('link', { name: 'Geral' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
+    await userEvent.click(within(properties).getByRole('link', { name: 'Voltar ao dashboard' }));
+    expect(location()).toBe('/projects/p2/board');
+    expect(screen.getByRole('navigation', { name: 'Seções do projeto' })).toBeInTheDocument();
+  });
+
+  it('opens Quadros Kanban and a board by its prefix (feature 026)', async () => {
+    renderApp('/projects/p1/settings/boards');
+    expect(await screen.findByRole('heading', { name: 'Quadros Kanban' })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('link', { name: /Kanban - Demo/ }));
+    expect(location()).toBe('/projects/p1/settings/boards/DE');
+    expect(await screen.findByRole('list', { name: 'Colunas do quadro' })).toBeInTheDocument();
+  });
+
+  it('sends a board edit page with an unknown prefix back to the list', async () => {
+    renderApp('/projects/p1/settings/boards/NOPE');
+    await waitFor(() => expect(location()).toBe('/projects/p1/settings/boards'));
+    expect(await screen.findByText('Quadro não encontrado.')).toBeInTheDocument();
   });
 
   describe('project usage', () => {
@@ -127,27 +158,26 @@ describe('AppRoutes', () => {
     it('opens the usage tab of the properties inside the project layout', async () => {
       renderApp('/projects/p1/settings/usage');
       expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: 'Consumo' })).toHaveAttribute('aria-selected', 'true');
-      const sections = screen.getByRole('navigation', { name: 'Seções do projeto' });
-      expect(within(sections).getByRole('link', { name: 'Propriedades' })).toHaveAttribute('aria-current', 'page');
+      const properties = screen.getByRole('navigation', { name: 'Propriedades' });
+      expect(within(properties).getByRole('link', { name: 'Consumo' })).toHaveAttribute('aria-current', 'page');
       expect(await screen.findByRole('button', { name: 'Projeto atual: Alpha' })).toBeInTheDocument();
       expect(lastQuery()).toMatchObject({ project_id: 'p1' });
     });
 
-    it('sends an unknown properties tab to the general one', async () => {
+    it('sends an unknown properties page to the board, like any unknown address', async () => {
       renderApp('/projects/p1/settings/xyz');
-      await waitFor(() => expect(location()).toBe('/projects/p1/settings'));
-      expect(await screen.findByRole('tab', { name: 'Geral' })).toHaveAttribute('aria-selected', 'true');
+      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     });
 
-    it('goes back to the general tab with the browser back button', async () => {
+    it('goes back to the general page with the browser back button', async () => {
       renderApp('/projects/p1/settings');
-      await userEvent.click(await screen.findByRole('tab', { name: 'Consumo' }));
+      const properties = await screen.findByRole('navigation', { name: 'Propriedades' });
+      await userEvent.click(within(properties).getByRole('link', { name: 'Consumo' }));
       expect(location()).toBe('/projects/p1/settings/usage');
       await screen.findByRole('region', { name: 'Runs' });
       await userEvent.click(screen.getByRole('button', { name: 'history-back' }));
       expect(location()).toBe('/projects/p1/settings');
-      expect(screen.getByRole('tab', { name: 'Geral' })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('heading', { name: 'Configurações do projeto' })).toBeInTheDocument();
     });
 
     it('opens a custom period from the URL, and changes filters without adding history entries', async () => {
@@ -179,8 +209,8 @@ describe('AppRoutes', () => {
       renderApp('/usage?project=p2&period=7d');
       await waitFor(() => expect(location()).toBe('/projects/p2/settings/usage'));
       expect(search()).toBe('?period=7d');
-      expect(await screen.findByRole('tab', { name: 'Consumo' })).toHaveAttribute('aria-selected', 'true');
-      expect(screen.getByRole('navigation', { name: 'Seções do projeto' })).toBeInTheDocument();
+      const properties = await screen.findByRole('navigation', { name: 'Propriedades' });
+      expect(within(properties).getByRole('link', { name: 'Consumo' })).toHaveAttribute('aria-current', 'page');
     });
 
     it('sends unknown pages under /usage to the home page', async () => {
@@ -307,11 +337,19 @@ describe('AppRoutes', () => {
     });
   });
 
-  it('opens a deep link to a pipelines tab', async () => {
-    renderApp('/projects/p1/pipelines/columns');
-    expect(await screen.findByText('Nenhum agente cadastrado')).toBeInTheDocument();
-    expect(location()).toBe('/projects/p1/pipelines/columns');
+  it('opens a deep link to a pipelines tab of the properties', async () => {
+    renderApp('/projects/p1/settings/pipelines/discover');
+    expect(await screen.findByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true');
+    expect(location()).toBe('/projects/p1/settings/pipelines/discover');
   });
+
+  it.each(['/projects/p1/pipelines', '/projects/p1/pipelines/columns'])(
+    'does not redirect the old pipelines address %s (FR-033): it falls back to the board',
+    async (route) => {
+      renderApp(route);
+      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+    },
+  )
 
   it('shows a fresh runner token from history state once, without putting it in the URL', async () => {
     renderApp({ pathname: '/projects/p1/runner', state: { runnerToken: 'proj_tok_secret' } });

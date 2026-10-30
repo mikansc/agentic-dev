@@ -1,0 +1,116 @@
+"""Kanban boards and their columns (feature 026, contracts/rest-api.md)."""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.models.enums import COLUMN_KEY_MAX, ColumnRole
+from app.schemas.agents import StepRead, StepWrite
+from app.schemas.stage_config import first_step_unchained
+
+
+class BoardRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    prefix: str
+    name: str
+    description: str | None
+    is_default: bool
+    # Non-archived cards on the board: explains why it cannot be deleted.
+    active_cards: int = 0
+    created_at: datetime
+
+
+class BoardRef(BaseModel):
+    """The board a delivery's cards went to (advance to Execution, feature 026)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    prefix: str
+    name: str
+
+
+class BoardCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Length and uniqueness are checked by the service, which reports them as field errors.
+    name: str
+    prefix: str
+    description: str | None = None
+
+
+class BoardUpdate(BaseModel):
+    """Partial update; the prefix never changes, and `is_default` only accepts true."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    description: str | None = None
+    is_default: bool | None = None
+
+
+class BoardColumnRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    key: str
+    name: str
+    description: str | None
+    role: ColumnRole
+    auto_advance: bool
+    active_cards: int = 0
+
+
+class BoardColumnsRead(BaseModel):
+    columns_version: int
+    columns: list[BoardColumnRead]
+
+
+class BoardColumnWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # None = a new column: the server gives it a `c_<8 hex>` key.
+    key: str | None = Field(default=None, max_length=COLUMN_KEY_MAX)
+    name: str
+    description: str | None = None
+    auto_advance: bool = False
+
+
+class BoardColumnsUpdate(BaseModel):
+    """Replaces the board's active columns, in order; a key left out is removed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int
+    columns: list[BoardColumnWrite]
+
+
+class BoardPipelineRead(BaseModel):
+    """Agents of each active column of the board, by column key."""
+
+    columns: dict[str, list[StepRead]]
+
+
+class BoardPipelineUpdate(BaseModel):
+    """Partial update: only the columns present are replaced."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    columns: dict[str, list[StepWrite]]
+
+    @field_validator("columns")
+    @classmethod
+    def _columns_chain(cls, columns: dict[str, list[StepWrite]]) -> dict[str, Any]:
+        for steps in columns.values():
+            first_step_unchained(steps)
+        return columns
+
+
+class AutoAdvanceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auto_advance: bool

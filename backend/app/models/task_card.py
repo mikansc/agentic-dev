@@ -2,29 +2,35 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import CardStatus, KanbanColumn, LogStream
+from app.models.enums import COLUMN_KEY_MAX, INITIAL_KEY, CardStatus, LogStream
 from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
 from app.models.types import str_enum
 
 if TYPE_CHECKING:
+    from app.models.board import KanbanBoard
     from app.models.delivery import Delivery
 
 
 class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "task_cards"
+    __table_args__ = (UniqueConstraint("board_id", "number", name="uq_task_cards_board_number"),)
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     # None = standalone card, created straight on the board (feature 014).
     delivery_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("deliveries.id", ondelete="CASCADE"), index=True, default=None
     )
+    # The card never changes board (feature 026); `number` is sequential per board and never reused.
+    board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kanban_boards.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text, default="")
-    column: Mapped[KanbanColumn] = mapped_column(str_enum(KanbanColumn), default=KanbanColumn.BACKLOG)
+    # Key of a column of the card's board (ADR-0016).
+    column: Mapped[str] = mapped_column(String(COLUMN_KEY_MAX), default=INITIAL_KEY)
     position: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[CardStatus] = mapped_column(str_enum(CardStatus), default=CardStatus.IDLE)
     branch_name: Mapped[str | None] = mapped_column(String(200), default=None)
@@ -38,10 +44,17 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
+    # Always loaded with the card: its readable key needs the board prefix.
+    board: Mapped["KanbanBoard"] = relationship(lazy="joined", innerjoin=True)
     delivery: Mapped["Delivery | None"] = relationship(back_populates="cards")
     logs: Mapped[list["AgentRunLog"]] = relationship(
         back_populates="card", cascade="all, delete-orphan", order_by="AgentRunLog.seq"
     )
+
+    @property
+    def key(self) -> str:
+        """Readable key, e.g. SPEC-7 (derived: the prefix never changes)."""
+        return f"{self.board.prefix}-{self.number}"
 
 
 class AgentRunLog(UUIDPrimaryKey, Base):
@@ -51,7 +64,8 @@ class AgentRunLog(UUIDPrimaryKey, Base):
 
     card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("task_cards.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[uuid.UUID] = mapped_column(index=True)
-    column: Mapped[KanbanColumn] = mapped_column(str_enum(KanbanColumn))
+    board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kanban_boards.id", ondelete="CASCADE"), index=True)
+    column: Mapped[str] = mapped_column(String(COLUMN_KEY_MAX))
     seq: Mapped[int] = mapped_column(Integer, default=0)
     stream: Mapped[LogStream] = mapped_column(str_enum(LogStream), default=LogStream.STDOUT)
     chunk: Mapped[str] = mapped_column(Text)

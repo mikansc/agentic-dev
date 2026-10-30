@@ -75,7 +75,7 @@ describe('DiscoverPage', () => {
   it('points to Pipelines when no discover agent is linked', async () => {
     renderPage({ pipeline: { ...emptyPipeline(), discover: [] } });
     const link = await screen.findByRole('link', { name: /pipelines → discover/i });
-    expect(link).toHaveAttribute('href', '/projects/p1/pipelines/discover');
+    expect(link).toHaveAttribute('href', '/projects/p1/settings/pipelines/discover');
     await userEvent.type(screen.getByLabelText('Descreva sua ideia'), 'Ideia');
     expect(screen.getByRole('button', { name: /iniciar refinamento/i })).toBeDisabled();
   });

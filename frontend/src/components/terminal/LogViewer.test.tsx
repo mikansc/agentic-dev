@@ -5,14 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeCard, makeRun, renderWithProviders } from '../../test/utils';
+import { makeBoardColumns, makeCard, makeRun, renderWithProviders } from '../../test/utils';
 import { LogViewer } from './LogViewer';
 
 describe('LogViewer', () => {
   beforeEach(() => {
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getCardChain').mockResolvedValue({
       card_id: 'card-1',
       column: 'doing',
+      column_name: 'Doing',
       card_status: 'idle',
       current_job_id: null,
       resume_step_index: null,
@@ -47,6 +49,7 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue({
       card_id: 'card-1',
       column: 'doing',
+      column_name: 'Doing',
       card_status: 'failed',
       current_job_id: null,
       resume_step_index: null,
@@ -131,11 +134,11 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(queryKeys.board('p1'), [makeCard({ delivery_id: null })]);
+    client.setQueryData(queryKeys.board('p1', 'b1'), [makeCard({ delivery_id: null })]);
     const onClose = vi.fn();
     renderWithProviders(<LogViewer card={makeCard({ delivery_id: null })} onClose={onClose} />, client);
 
-    act(() => client.setQueryData(queryKeys.board('p1'), []));
+    act(() => client.setQueryData(queryKeys.board('p1', 'b1'), []));
     expect(onClose).toHaveBeenCalled();
   });
 });

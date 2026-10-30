@@ -7,6 +7,9 @@ import type {
   AgentRunLog,
   AppSettings,
   AppSettingsUpdate,
+  Board,
+  BoardColumns,
+  BoardPipeline,
   CardChain,
   CardInput,
   Delivery,
@@ -20,7 +23,8 @@ import type {
   IdeaPage,
   IdeaStatus,
   DiscoverAnswer,
-  KanbanColumn,
+  ColumnKey,
+  ExecutionPreview,
   AuditEventPage,
   Me,
   PersonalToken,
@@ -95,9 +99,27 @@ export type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
 export interface PipelineUpdate {
   /** Keyed by phase key. */
   phases?: Partial<Record<DeliveryPhase, StepWrite[]>>;
-  columns?: Partial<Record<KanbanColumn, { steps: StepWrite[]; auto_advance: boolean }>>;
   /** Discover agent (feature 019): omitted = unchanged, [] = unlinked, at most one item. */
   discover?: { agent_id: string }[];
+}
+
+/** Body of PUT /boards/{id}/columns: the whole ordered list; items without `key` are new columns. */
+export interface BoardColumnsUpdate {
+  expected_version: number;
+  columns: { key: ColumnKey | null; name: string; description: string | null; auto_advance: boolean }[];
+}
+
+export interface BoardCreate {
+  name: string;
+  prefix: string;
+  description: string | null;
+}
+
+/** PATCH /boards/{id}: only what changes; `is_default` only accepts true. */
+export interface BoardUpdate {
+  name?: string;
+  description?: string | null;
+  is_default?: true;
 }
 
 /** Body of PUT /phases: the whole ordered list; items without `key` are new phases. */
@@ -164,8 +186,18 @@ export const api = {
   updatePhases: (id: string, body: PhaseConfigUpdate) => data<PhaseConfig>(http.put(`/projects/${id}/phases`, body)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
-  setAutoAdvance: (id: string, column: KanbanColumn, autoAdvance: boolean) =>
-    data<Pipeline>(http.put(`/projects/${id}/columns/${column}/auto-advance`, { auto_advance: autoAdvance })),
+
+  // Kanban boards (feature 026).
+  listBoards: (projectId: string) => data<Board[]>(http.get(`/projects/${projectId}/boards`)),
+  createBoard: (projectId: string, body: BoardCreate) => data<Board>(http.post(`/projects/${projectId}/boards`, body)),
+  updateBoard: (boardId: string, body: BoardUpdate) => data<Board>(http.patch(`/boards/${boardId}`, body)),
+  deleteBoard: (boardId: string) => http.delete(`/boards/${boardId}`).then(() => undefined),
+  getBoardColumns: (boardId: string) => data<BoardColumns>(http.get(`/boards/${boardId}/columns`)),
+  putBoardColumns: (boardId: string, body: BoardColumnsUpdate) =>
+    data<BoardColumns>(http.put(`/boards/${boardId}/columns`, body)),
+  getBoardPipeline: (boardId: string) => data<BoardPipeline>(http.get(`/boards/${boardId}/pipeline`)),
+  putBoardPipeline: (boardId: string, columns: Record<ColumnKey, StepWrite[]>) =>
+    data<BoardPipeline>(http.put(`/boards/${boardId}/pipeline`, { columns })),
 
   listAgents: (projectId: string) => data<Agent[]>(http.get(`/projects/${projectId}/agents`)),
   getAgent: (projectId: string, agentId: string) =>
@@ -200,15 +232,22 @@ export const api = {
     data<Stage>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/run`)),
   advanceDelivery: (projectId: string, deliveryId: string) =>
     data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/advance`)),
+  getExecutionPreview: (projectId: string, deliveryId: string) =>
+    data<ExecutionPreview>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/execution-preview`)),
 
-  getBoard: (projectId: string, deliveryId?: string) =>
-    data<TaskCard[]>(http.get(`/projects/${projectId}/board`, { params: deliveryId ? { delivery_id: deliveryId } : {} })),
+  /** Cards of one board (`boardId` omitted = the default board), optionally of one delivery. */
+  getBoard: (projectId: string, boardId?: string, deliveryId?: string) =>
+    data<TaskCard[]>(
+      http.get(`/projects/${projectId}/board`, {
+        params: { ...(boardId ? { board_id: boardId } : {}), ...(deliveryId ? { delivery_id: deliveryId } : {}) },
+      }),
+    ),
   listDeliveryCards: (deliveryId: string) => data<TaskCard[]>(http.get(`/deliveries/${deliveryId}/cards`)),
   createProjectCard: (projectId: string, body: CardInput) =>
     data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
   createCard: (deliveryId: string, body: { title: string; description: string }) =>
     data<TaskCard>(http.post(`/deliveries/${deliveryId}/cards`, body)),
-  moveCard: (cardId: string, column: KanbanColumn, opts: { position?: number; force?: boolean } = {}) =>
+  moveCard: (cardId: string, column: ColumnKey, opts: { position?: number; force?: boolean } = {}) =>
     data<TaskCard>(http.post(`/cards/${cardId}/move`, { column, ...opts })),
   updateCard: (cardId: string, body: Partial<CardInput>) => data<TaskCard>(http.patch(`/cards/${cardId}`, body)),
   deleteCard: (cardId: string) => http.delete(`/cards/${cardId}`).then(() => undefined),

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentRun, AgentRunLog, AgentRunStatus, CardStatus, KanbanColumn, PipelineScope, TaskCard
+from app.models import AgentRun, AgentRunLog, AgentRunStatus, CardStatus, PipelineScope, TaskCard
 from tests.conftest import AGENT, bearer, issue, make_project, put_inline_pipeline, run_db
 
 API = "/api/v1"
@@ -116,7 +116,7 @@ def test_standalone_card_runs_the_column_pipeline(client: TestClient) -> None:
 def test_standalone_card_can_be_archived_in_production(client: TestClient) -> None:
     project_id = _project(client)
     card = _create(client, project_id)
-    _set_card(card["id"], column=KanbanColumn.PRODUCTION)
+    _set_card(card["id"], column="production")
     archived = client.post(f"{API}/cards/{card['id']}/archive")
     assert archived.status_code == 200 and archived.json()["is_archived"] is True
     assert card["id"] not in _board_ids(client, project_id)
@@ -217,7 +217,11 @@ def _add_history(project_id: str, card_id: str) -> None:
                 status=AgentRunStatus.SUCCESS,
             )
         )
-        session.add(AgentRunLog(card_id=uuid.UUID(card_id), job_id=job_id, column=KanbanColumn.BACKLOG, chunk="ok\n"))
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        session.add(
+            AgentRunLog(card_id=card.id, board_id=card.board_id, job_id=job_id, column="backlog", chunk="ok\n")
+        )
 
     run_db(work)
 
@@ -271,7 +275,7 @@ def test_edit_validates_the_body(client: TestClient, body: dict[str, Any]) -> No
 @pytest.mark.parametrize(
     "state",
     [
-        {"column": KanbanColumn.TODO},
+        {"column": "todo"},
         {"status": CardStatus.RUNNING},
         {"status": CardStatus.QUEUED},
         {"is_archived": True},
@@ -343,9 +347,9 @@ def test_board_filters_standalone_and_archived_cards(client: TestClient) -> None
     hidden = _delivery_card(client, archived["id"])
     standalone = _create(client, project_id)
     shipped = _create(client, project_id, title="Shipped")
-    _set_card(shipped["id"], column=KanbanColumn.PRODUCTION)
+    _set_card(shipped["id"], column="production")
     assert client.post(f"{API}/cards/{shipped['id']}/archive").status_code == 200
-    _set_card(hidden["id"], column=KanbanColumn.TODO)
+    _set_card(hidden["id"], column="todo")
     _archive_delivery(client, project_id, archived["id"])
 
     assert _board_ids(client, project_id) == {linked["id"], standalone["id"]}

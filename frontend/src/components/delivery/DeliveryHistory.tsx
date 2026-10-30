@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import styled from 'styled-components';
+import { useBoardColumns } from '../../hooks/useBoards';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { ErrorText, Muted, Row } from '../../styles/ui';
-import { COLUMN_LABELS, type TaskCard } from '../../types/api';
+import { columnLabel, type TaskCard } from '../../types/api';
 import { StatusBadge } from '../kanban/StatusBadge';
 
 const Table = styled.table`
@@ -26,6 +27,9 @@ const Table = styled.table`
 export function DeliveryHistory({ deliveryId, onOpenCard }: { deliveryId: string; onOpenCard: (card: TaskCard) => void }) {
   const [onlyArchived, setOnlyArchived] = useState(false);
   const cards = useQuery({ queryKey: queryKeys.deliveryCards(deliveryId), queryFn: () => api.listDeliveryCards(deliveryId) });
+  // A delivery's cards are created together on one board (the default one at the time, feature 026).
+  const columns = useBoardColumns(cards.data?.[0]?.board_id);
+  const names = new Map(columns.data?.columns.map((c) => [c.key, c.name]));
 
   if (cards.isLoading) return <Muted>Carregando histórico…</Muted>;
   if (cards.error) return <ErrorText>{errorMessage(cards.error)}</ErrorText>;
@@ -59,7 +63,7 @@ export function DeliveryHistory({ deliveryId, onOpenCard }: { deliveryId: string
           {rows.map((card) => (
             <tr key={card.id} onClick={() => onOpenCard(card)}>
               <td>{card.title}</td>
-              <td>{COLUMN_LABELS[card.column]}</td>
+              <td>{names.get(card.column) ?? columnLabel(card.column)}</td>
               <td>
                 <StatusBadge status={card.status} />
               </td>

@@ -6,9 +6,8 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import {
-  COLUMN_LABELS,
+  columnLabel,
   type DeliveryReport as Report,
-  type KanbanColumn,
   type RunResult,
   type StageReport,
 } from '../../types/api';
@@ -98,9 +97,11 @@ function formatDuration(seconds: number): string {
   return minutes < 60 ? `${minutes} min ${Math.round(seconds % 60)} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-/** Phase names come with the report, as they were when it was taken (the project's phases may have changed). */
+/** Phase and column names come with the report, as they were when it was taken (the project's phases and
+ * the board's columns may have changed). Older reports only have the column key. */
 function targetLabel({ scope, target, target_name }: { scope: string; target: string; target_name: string }): string {
-  return scope === 'phase' ? target_name || target : COLUMN_LABELS[target as KanbanColumn] ?? target;
+  if (scope === 'phase') return target_name || target;
+  return target_name && target_name !== target ? target_name : columnLabel(target);
 }
 
 /** A long text, collapsed beyond COLLAPSE_LINES lines until the reader asks for all of it. */
@@ -235,7 +236,7 @@ export function ReportView({ report }: { report: Report }) {
           <Item key={card.id} aria-label={`Tarefa ${card.title}`}>
             <Row>
               <h4>{card.title}</h4>
-              <Muted>{COLUMN_LABELS[card.column]}</Muted>
+              <Muted>{card.column_name ?? columnLabel(card.column)}</Muted>
               <StatusBadge status={card.status} />
             </Row>
             {(card.branch_name || card.commit_hash) && (

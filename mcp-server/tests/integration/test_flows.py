@@ -9,12 +9,12 @@ from typing import Any
 
 import pytest
 from app.core.database import db
-from app.models import AgentRun, AgentRunStatus, CardStatus, KanbanColumn, PipelineScope, TaskCard
+from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, TaskCard
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
 from tests.contract.test_tools import READ_TOOLS
-from tests.integration.conftest import Env
+from tests.integration.conftest import Env, ToolFailed
 
 pytestmark = pytest.mark.anyio
 
@@ -237,14 +237,20 @@ async def _connect_runner(project_id: str) -> FakeSocket:
     return socket
 
 
+async def _default_board(env: Env, project_id: str) -> dict[str, Any]:
+    boards = (await env.rest.get(f"/api/v1/projects/{project_id}/boards")).json()
+    return next(b for b in boards if b["is_default"])
+
+
 async def _card_with_doing_agent(env: Env) -> tuple[dict[str, Any], dict[str, Any]]:
     project = await env.project()
     agent = await env.rest.post(
         f"/api/v1/projects/{project['id']}/agents", json={"name": "Dev", "prompt": "Implemente a tarefa."}
     )
     assert agent.status_code == 201, agent.text
-    body = {"columns": {"doing": {"steps": [{"agent_id": agent.json()["id"]}], "auto_advance": False}}}
-    assert (await env.rest.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)).status_code == 200
+    board = await _default_board(env, project["id"])
+    body = {"columns": {"doing": [{"agent_id": agent.json()["id"]}]}}
+    assert (await env.rest.put(f"/api/v1/boards/{board['id']}/pipeline", json=body)).status_code == 200
     delivery = await env.delivery(project["id"])
     card = (await env.rest.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": "Login"})).json()
     return project, card
@@ -401,15 +407,19 @@ async def test_us4_admin_only_setting_is_refused_for_non_admin(env: Env) -> None
 async def test_reads_are_fast_with_50_deliveries_and_500_cards(env: Env) -> None:
     project = await env.project()
     deliveries = [await env.delivery(project["id"], f"Entrega {n}") for n in range(50)]
+    board = await _default_board(env, project["id"])
+    columns = ("backlog", "todo", "doing", "review", "staging")
     async with db.session() as session:
         for n in range(500):
             delivery = deliveries[n % 50]
             session.add(
                 TaskCard(
                     project_id=uuid.UUID(project["id"]),
+                    board_id=uuid.UUID(board["id"]),
+                    number=n + 1,
                     delivery_id=uuid.UUID(delivery["id"]),
                     title=f"Card {n}",
-                    column=list(KanbanColumn)[n % 5],
+                    column=columns[n % 5],
                     position=n // 50,
                 )
             )
@@ -477,14 +487,15 @@ async def _card_failed_at_second_agent(env: Env) -> tuple[dict[str, Any], dict[s
         assert response.status_code == 201, response.text
         agents.append(response.json()["id"])
     steps = [{"agent_id": agent, "chain_previous": i > 0} for i, agent in enumerate(agents)]
-    body = {"columns": {"doing": {"steps": steps, "auto_advance": False}}}
-    assert (await env.rest.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)).status_code == 200
+    board = await _default_board(env, project["id"])
+    body = {"columns": {"doing": steps}}
+    assert (await env.rest.put(f"/api/v1/boards/{board['id']}/pipeline", json=body)).status_code == 200
     card = (await env.rest.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Login"})).json()
     job = uuid.uuid4()
     async with db.session() as session:
         stored = await session.get(TaskCard, uuid.UUID(card["id"]))
         assert stored is not None
-        stored.column = KanbanColumn.DOING
+        stored.column = "doing"
         stored.status = CardStatus.FAILED
         for i, status in enumerate((AgentRunStatus.SUCCESS, AgentRunStatus.FAILED, AgentRunStatus.SKIPPED)):
             session.add(
@@ -741,3 +752,41 @@ async def test_discover_read_token_cannot_create_ideas(env: Env) -> None:
     await _discover_runner(project["id"])
     failure = await env.read.fail("create_idea", project_id=project["id"], text="Ideia")
     assert (failure.categoria, failure.payload["code"]) == ("sem_permissao", "token_read_only")
+
+
+async def test_boards_by_prefix_and_cards_by_key(env: Env) -> None:
+    """Feature 026: a second board, its cards and their keys, all through the MCP tools."""
+    project = await env.project()
+    created = await env.rest.post(
+        f"/api/v1/projects/{project['id']}/boards", json={"name": "Speckit", "prefix": "spec"}
+    )
+    assert created.status_code == 201, created.text
+    boards = (await env.read.call("list_boards", project_id=project["id"]))["boards"]
+    assert [(b["prefix"], b["is_default"]) for b in boards][1] == ("SPEC", False)
+    assert [c["key"] for c in boards[1]["columns"]][0] == "backlog"
+
+    card = await env.write.call("create_card", project_id=project["id"], board_id="SPEC", title="Escrever spec")
+    assert (card["key"], card["board_id"]) == ("SPEC-1", created.json()["id"])
+    page = await env.read.call("get_kanban_board", project_id=project["id"], board_id="spec")
+    assert [c["key"] for c in page["items"]] == ["SPEC-1"]
+    assert (await env.read.call("get_kanban_board", project_id=project["id"]))["items"] == []
+
+    found = await env.read.call("get_card", card_id="SPEC-1", project_id=project["id"])
+    assert found["id"] == card["id"]
+    with pytest.raises(ToolFailed, match="informe project_id"):
+        await env.read.call("get_card", card_id="SPEC-1")
+
+    delivery = await env.delivery(project["id"])
+    with pytest.raises(ToolFailed, match="quadro padrão"):
+        await env.write.call(
+            "create_card", project_id=project["id"], board_id="SPEC", title="x", delivery_id=delivery["id"]
+        )
+    with pytest.raises(ToolFailed, match="validacao"):
+        await env.write.call("move_card", card_id="SPEC-1", project_id=project["id"], column="nope")
+
+    await env.write.call(
+        "set_column_auto_advance", project_id=project["id"], board_id="SPEC", column="todo", auto_advance=True
+    )
+    pipeline = await env.read.call("get_pipeline", project_id=project["id"], board_id="SPEC")
+    assert pipeline["columns"]["todo"]["auto_advance"] is True
+

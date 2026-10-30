@@ -263,16 +263,44 @@ def put_inline_pipeline(
             out.append({"agent_id": ids[spec["name"]], "chain_previous": spec.get("chain_previous", False)})
         return out
 
-    body: dict[str, Any] = {
-        "phases": {phase: steps(specs) for phase, specs in (phases or {}).items()},
-        "columns": {
-            col: {"steps": steps(cfg.get("agents", [])), "auto_advance": cfg.get("auto_advance", False)}
-            for col, cfg in (columns or {}).items()
-        },
-    }
+    body: dict[str, Any] = {"phases": {phase: steps(specs) for phase, specs in (phases or {}).items()}}
     response = client.put(f"/api/v1/projects/{project_id}/pipeline", json=body)
     assert response.status_code == 200, response.text
-    return response.json()
+    result: dict[str, Any] = response.json()
+    if columns:
+        result["columns"] = set_column_pipelines(
+            client,
+            project_id,
+            {col: (steps(cfg.get("agents", [])), cfg.get("auto_advance", False)) for col, cfg in columns.items()},
+        )
+    return result
+
+
+def default_board(client: TestClient, project_id: str) -> dict[str, Any]:
+    boards = client.get(f"/api/v1/projects/{project_id}/boards").json()
+    return next(b for b in boards if b["is_default"])
+
+
+def set_column_pipelines(
+    client: TestClient,
+    project_id: str,
+    columns: dict[str, tuple[list[dict[str, Any]], bool]],
+    *,
+    board_id: str | None = None,
+) -> dict[str, Any]:
+    """Sets the agents and auto-advance of columns of a board (the default one when omitted);
+    returns `{column: {"steps", "auto_advance"}}` as the project pipeline did before feature 026."""
+    board = board_id or default_board(client, project_id)["id"]
+    response = client.put(
+        f"/api/v1/boards/{board}/pipeline", json={"columns": {col: steps for col, (steps, _) in columns.items()}}
+    )
+    assert response.status_code == 200, response.text
+    pipeline = response.json()["columns"]
+    for col, (_, auto_advance) in columns.items():
+        r = client.put(f"/api/v1/boards/{board}/columns/{col}/auto-advance", json={"auto_advance": auto_advance})
+        assert r.status_code == 200, r.text
+    autos = {c["key"]: c["auto_advance"] for c in client.get(f"/api/v1/boards/{board}/columns").json()["columns"]}
+    return {key: {"steps": pipeline[key], "auto_advance": autos[key]} for key in pipeline}
 
 
 # ---------- card chains (feature 016) ----------
@@ -288,18 +316,16 @@ def make_chain(
     auto_advance: bool = False,
 ) -> list[dict[str, Any]]:
     """Catalog agents set as the column's chain, in order; every step after the first chains the
-    previous output unless `chain_previous=False`. Replaces the project's other pipelines."""
+    previous output unless `chain_previous=False`. Replaces that column's chain on the default board."""
     agents = [make_agent(client, project_id, name=name, model=None, skills=[]) for name in names]
     steps = [{"agent_id": a["id"], "chain_previous": chain_previous and i > 0} for i, a in enumerate(agents)]
-    body = {"phases": {}, "columns": {column: {"steps": steps, "auto_advance": auto_advance}}}
-    response = client.put(f"/api/v1/projects/{project_id}/pipeline", json=body)
-    assert response.status_code == 200, response.text
+    set_column_pipelines(client, project_id, {column: (steps, auto_advance)})
     return agents
 
 
 def set_card(card_id: str, **values: Any) -> None:
     """Writes card fields straight in the database (state the API only reaches through a runner)."""
-    from app.models import CardStatus, KanbanColumn, TaskCard
+    from app.models import CardStatus, TaskCard
 
     async def work(session: AsyncSession) -> None:
         card = await session.get(TaskCard, uuid.UUID(card_id))
@@ -307,8 +333,6 @@ def set_card(card_id: str, **values: Any) -> None:
         for key, value in values.items():
             if key == "status":
                 value = CardStatus(value)
-            elif key == "column":
-                value = KanbanColumn(value)
             setattr(card, key, value)
 
     run_db(work)

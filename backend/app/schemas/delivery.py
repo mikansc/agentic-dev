@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models.enums import StageStatus
+from app.schemas.board import BoardRef
 from app.schemas.task_card import TaskCardRead
 
 
@@ -81,5 +82,15 @@ class DeliverySummary(BaseModel):
 class DeliveryRead(DeliverySummary):
     stages: list[StageRead]
     cards: list[TaskCardRead] = Field(default_factory=list)
+    # Only in the answer to the advance into Execution: the board the cards went to (feature 026).
+    execution_board: BoardRef | None = None
     # The discover idea this delivery was confirmed from (feature 019); needs `source_idea` loaded.
     source_idea_id: uuid.UUID | None = None
+
+
+class ExecutionPreview(BaseModel):
+    """What advancing to Execution would do: the default board and how many cards (FR-034)."""
+
+    board: BoardRef
+    card_count: int
+

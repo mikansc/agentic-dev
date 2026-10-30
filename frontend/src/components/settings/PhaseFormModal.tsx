@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
+import { PHASE_NOUN, type RowNoun } from './PhaseCardRow';
 import { Modal } from '../layout/Modal';
 import { MAX_PHASE_DESCRIPTION, MAX_PHASE_NAME, normalizeDescription, validatePhaseForm } from './phaseRules';
 
 export interface PhaseFormValues {
   name: string;
   description: string | null;
+  /** Columns only (feature 026): move the card on when the column's agents succeed. */
+  auto_advance?: boolean;
 }
 
 interface Props {
@@ -13,16 +16,29 @@ interface Props {
   initial?: PhaseFormValues;
   /** Names of the other phases, for the uniqueness rule. */
   otherNames: string[];
+  /** Phases by default; the columns of a board reuse the form (feature 026). */
+  noun?: RowNoun;
+  /** Shows the "Avançar automaticamente" switch (columns other than the final one). */
+  withAutoAdvance?: boolean;
   onSubmit: (values: PhaseFormValues) => void;
   onClose: () => void;
 }
 
 /** Title and description of a phase; nothing is saved until it is confirmed (research R9). */
-export function PhaseFormModal({ mode, initial, otherNames, onSubmit, onClose }: Props) {
+export function PhaseFormModal({
+  mode,
+  initial,
+  otherNames,
+  noun = PHASE_NOUN,
+  withAutoAdvance = false,
+  onSubmit,
+  onClose,
+}: Props) {
   const [name, setName] = useState(initial?.name ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
+  const [autoAdvance, setAutoAdvance] = useState(initial?.auto_advance ?? false);
   const [touched, setTouched] = useState(false);
-  const errors = validatePhaseForm({ name, description, otherNames });
+  const errors = validatePhaseForm({ name, description, otherNames, noun: noun.one });
   const invalid = Boolean(errors.name || errors.description);
   const length = description.trim().length;
   // An empty add form is not an error until the user leaves the field.
@@ -31,8 +47,19 @@ export function PhaseFormModal({ mode, initial, otherNames, onSubmit, onClose }:
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
-    const values = { name: name.trim(), description: normalizeDescription(description) };
-    if (mode === 'edit' && initial && values.name === initial.name && values.description === (initial.description ?? null)) {
+    const values: PhaseFormValues = {
+      name: name.trim(),
+      description: normalizeDescription(description),
+      ...(withAutoAdvance ? { auto_advance: autoAdvance } : {}),
+    };
+    const sameAuto = !withAutoAdvance || autoAdvance === (initial?.auto_advance ?? false);
+    if (
+      mode === 'edit' &&
+      initial &&
+      values.name === initial.name &&
+      values.description === (initial.description ?? null) &&
+      sameAuto
+    ) {
       onClose();
       return;
     }
@@ -40,7 +67,7 @@ export function PhaseFormModal({ mode, initial, otherNames, onSubmit, onClose }:
   };
 
   return (
-    <Modal title={mode === 'add' ? 'Adicionar fase' : 'Editar fase'} onClose={onClose}>
+    <Modal title={`${mode === 'add' ? 'Adicionar' : 'Editar'} ${noun.one}`} onClose={onClose}>
       <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Label>
           Título
@@ -73,6 +100,15 @@ export function PhaseFormModal({ mode, initial, otherNames, onSubmit, onClose }:
           <Muted id="phase-form-description-count">
             {length}/{MAX_PHASE_DESCRIPTION}
           </Muted>
+        )}
+        {withAutoAdvance && (
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <input type="checkbox" checked={autoAdvance} onChange={(e) => setAutoAdvance(e.target.checked)} />
+            Avançar automaticamente
+          </label>
+        )}
+        {withAutoAdvance && (
+          <Muted>Quando os agentes terminam com sucesso, o card vai para a próxima coluna do quadro.</Muted>
         )}
         <Row $justify="flex-end">
           <Button type="button" onClick={onClose}>

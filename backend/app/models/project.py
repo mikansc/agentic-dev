@@ -10,9 +10,9 @@ from app.models.mixins import Timestamps, UUIDPrimaryKey
 
 if TYPE_CHECKING:
     from app.models.agent import Agent, PipelineStep
+    from app.models.board import KanbanBoard
     from app.models.delivery import Delivery
     from app.models.delivery_phase import DeliveryPhaseConfig
-    from app.models.stage_config import ColumnConfig
 
 
 class Project(UUIDPrimaryKey, Timestamps, Base):
@@ -30,9 +30,7 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     )
     agents: Mapped[list["Agent"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     pipeline_steps: Mapped[list["PipelineStep"]] = relationship(cascade="all, delete-orphan")
-    column_configs: Mapped[list["ColumnConfig"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan"
-    )
+    boards: Mapped[list["KanbanBoard"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     deliveries: Mapped[list["Delivery"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )

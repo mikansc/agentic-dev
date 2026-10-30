@@ -2,7 +2,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_project, put_inline_pipeline
+from tests.conftest import default_board, make_project, put_inline_pipeline
 
 
 def _create(client: TestClient) -> tuple[str, dict[str, Any]]:
@@ -85,6 +85,29 @@ def test_full_refinement_generates_backlog_cards(client: TestClient) -> None:
     board = client.get(f"/api/v1/projects/{project_id}/board").json()
     assert len(board) == 3
     assert client.post(f"{base}/advance").status_code == 409
+
+
+def test_execution_preview_and_board_of_the_advance(client: TestClient) -> None:
+    project_id, delivery = _create(client)
+    base = f"/api/v1/projects/{project_id}/deliveries/{delivery['id']}"
+    assert client.get(f"{base}/execution-preview").status_code == 409
+    for phase in ("discovery", "technical_studies", "technical_decisions"):
+        _complete_phase(client, base, phase, "text")
+    client.put(f"{base}/stages/task_breakdown", json={"content": "- [ ] One\n- [ ] Two\n- [ ] Three\n"})
+    # Not approved yet.
+    assert client.get(f"{base}/execution-preview").status_code == 409
+    assert client.post(f"{base}/stages/task_breakdown/approve").status_code == 200
+    client.post(f"/api/v1/projects/{project_id}/cards", json={"title": "Standalone"})  # takes number 1
+
+    board = default_board(client, project_id)
+    preview = client.get(f"{base}/execution-preview").json()
+    assert preview == {"board": {"id": board["id"], "prefix": board["prefix"], "name": board["name"]}, "card_count": 3}
+    advanced = client.post(f"{base}/advance").json()
+    assert advanced["execution_board"] == preview["board"]
+    keys = sorted((c["number"], c["board_id"]) for c in advanced["cards"])
+    assert keys == [(2, board["id"]), (3, board["id"]), (4, board["id"])]
+    # Other phases' advances carry no board.
+    assert _create(client)[1].get("execution_board") is None
 
 
 def test_task_breakdown_requires_tasks(client: TestClient) -> None:

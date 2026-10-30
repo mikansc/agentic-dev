@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import TaskCard
 from app.services import card_chain
-from tests.conftest import add_card_run, chain_card, make_chain, make_project, run_db
+from tests.conftest import add_card_run, chain_card, make_chain, make_project, run_db, set_column_pipelines
 
 API = "/api/v1"
 
@@ -144,21 +144,12 @@ def test_column_without_agents_has_no_steps(client: TestClient) -> None:
 def test_previous_output_for(client: TestClient) -> None:
     project_id = make_project(client)["id"]
     agents = make_chain(client, project_id)
-    client.put(
-        f"{API}/projects/{project_id}/pipeline",
-        json={
-            "phases": {},
-            "columns": {
-                "doing": {
-                    "steps": [
-                        {"agent_id": agents[0]["id"]},
-                        {"agent_id": agents[1]["id"], "chain_previous": True},
-                        {"agent_id": agents[2]["id"], "chain_previous": False},
-                    ]
-                }
-            },
-        },
-    )
+    steps = [
+        {"agent_id": agents[0]["id"]},
+        {"agent_id": agents[1]["id"], "chain_previous": True},
+        {"agent_id": agents[2]["id"], "chain_previous": False},
+    ]
+    set_column_pipelines(client, project_id, {"doing": (steps, False)})
     card = chain_card(client, project_id)
     job = uuid.uuid4()
     add_card_run(card, 0, agents[0]["id"], "success", output="plan", job_id=job)

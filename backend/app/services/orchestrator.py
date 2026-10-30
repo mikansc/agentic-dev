@@ -26,7 +26,7 @@ from app.models import (
     DiscoverMessage,
     DiscoverTurn,
     DiscoverTurnStatus,
-    KanbanColumn,
+    FINAL_KEY,
     PipelineScope,
     PipelineStep,
     Project,
@@ -56,6 +56,7 @@ from app.schemas.ws_messages import (
     StageFinished,
     StageLogEvent,
 )
+from app.services import boards as board_service
 from app.services import projects as project_service
 from app.services import card_chain
 from app.services import discover as discover_service
@@ -68,9 +69,10 @@ from app.services.task_parser import parse_tasks
 
 logger = logging.getLogger(__name__)
 
-# Column -> built-in runner actions executed before the column's agents.
-COLUMN_ACTIONS: dict[KanbanColumn, list[str]] = {
-    KanbanColumn.REVIEW: ["ensure_pull_request"],
+# Column key -> built-in runner actions executed before the column's agents. Only the default
+# columns have them: custom columns (c_<hex>) run just their agents (feature 026, research R8).
+COLUMN_ACTIONS: dict[str, list[str]] = {
+    "review": ["ensure_pull_request"],
 }
 
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
@@ -122,11 +124,11 @@ class Orchestrator:
 
     # ---------- card transitions ----------
 
-    async def _next_position(self, session: AsyncSession, project_id: uuid.UUID, column: KanbanColumn) -> int:
-        """End of the column on the project's board, which mixes cards of every delivery and standalone ones."""
+    async def _next_position(self, session: AsyncSession, board_id: uuid.UUID, column: str) -> int:
+        """End of the column on the board, which mixes cards of every delivery and standalone ones."""
         current = await session.scalar(
             select(func.max(TaskCard.position)).where(
-                TaskCard.project_id == project_id, TaskCard.column == column, TaskCard.is_archived.is_(False)
+                TaskCard.board_id == board_id, TaskCard.column == column, TaskCard.is_archived.is_(False)
             )
         )
         return 0 if current is None else current + 1
@@ -135,13 +137,14 @@ class Orchestrator:
         self,
         session: AsyncSession,
         card: TaskCard,
-        column: KanbanColumn,
+        column: str,
         *,
         position: int | None = None,
         force: bool = False,
     ) -> TaskCard:
         if card.is_archived:
             raise ConflictError("Archived cards cannot be moved")
+        await board_service.get_active_column(session, card.board_id, column)
         if card.column == column:
             if position is not None:
                 card.position = position
@@ -155,7 +158,7 @@ class Orchestrator:
                 )
             await self._cancel_job(card)
         card.column = column
-        card.position = position if position is not None else await self._next_position(session, card.project_id, column)
+        card.position = position if position is not None else await self._next_position(session, card.board_id, column)
         card.status = CardStatus.IDLE
         card.current_job_id = None
         card.last_error = None
@@ -172,10 +175,10 @@ class Orchestrator:
         if card.resume_step_index is not None:
             await self._resume_card_job(session, card, card.resume_step_index)
             return
-        steps = await project_service.get_steps(session, card.project_id, PipelineScope.COLUMN, card.column.value)
+        steps = await board_service.get_column_steps(session, card.board_id, card.column)
         if steps:
             await self._dispatch_card_job(session, card, steps)
-        elif card.column == KanbanColumn.PRODUCTION:
+        elif card.column == FINAL_KEY:
             await self.archive_card(session, card)
         else:
             await session.commit()
@@ -223,8 +226,9 @@ class Orchestrator:
         card.resume_step_index = None
         card.branch_name = card.branch_name or branch_name_for(card)
         specs = step_specs(steps, start_index)
+        column = await board_service.find_column(session, card.board_id, card.column)
         runs = self._pending_runs(
-            card.project_id, job_id, PipelineScope.COLUMN, card.column.value, specs, card_id=card.id
+            card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board_id=card.board_id
         )
         session.add_all(runs)
         await session.commit()
@@ -234,6 +238,8 @@ class Orchestrator:
             job_id=job_id,
             delivery_id=card.delivery_id,
             column=card.column,
+            column_name=column.name if column is not None else None,
+            board_name=card.board.name,
             branch_name=card.branch_name,
             base_branch=project.default_branch,
             title=card.title,
@@ -418,6 +424,7 @@ class Orchestrator:
         *,
         card_id: uuid.UUID | None = None,
         delivery_id: uuid.UUID | None = None,
+        board_id: uuid.UUID | None = None,
     ) -> list[AgentRun]:
         """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs."""
         return [
@@ -427,6 +434,7 @@ class Orchestrator:
                 job_id=job_id,
                 card_id=card_id,
                 delivery_id=delivery_id,
+                board_id=board_id,
                 scope=scope,
                 target=target,
                 step_index=spec.step_index,
@@ -532,6 +540,7 @@ class Orchestrator:
                     AgentRunLog(
                         card_id=card.id,
                         job_id=job_id,
+                        board_id=card.board_id,
                         column=card.column,
                         seq=self._log_seq[job_id],
                         stream=msg.stream,
@@ -579,14 +588,14 @@ class Orchestrator:
                 return
 
             card.status = CardStatus.SUCCESS
-            if card.column == KanbanColumn.PRODUCTION:
-                # Successful production pipeline == deploy confirmed.
+            if card.column == FINAL_KEY:
+                # Successful pipeline in the final column == deploy confirmed.
                 await self.archive_card(session, card)
                 return
-            cfg = await project_service.get_column_config(session, card.project_id, card.column)
-            next_column = card.column.next()
-            if cfg.auto_advance and next_column is not None:
-                await self.move_card(session, card, next_column)
+            column = await board_service.find_column(session, card.board_id, card.column)
+            following = await board_service.next_column(session, card.board_id, card.column)
+            if column is not None and column.auto_advance and following is not None:
+                await self.move_card(session, card, following.key)
             else:
                 card.status = CardStatus.READY_FOR_REVIEW
                 await session.commit()

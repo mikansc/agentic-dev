@@ -13,9 +13,9 @@ from sqlalchemy.orm import joinedload, selectinload
 from app.models import (
     AgentRun,
     AgentRunStatus,
+    BoardColumn,
     Delivery,
     DeliveryArchiveAction,
-    KanbanColumn,
     PipelineScope,
     TaskCard,
 )
@@ -49,17 +49,25 @@ def _agent_key(run: AgentRun) -> str:
 
 
 class _Targets:
-    """Order and display name of pipeline targets: the project's phases, then the columns."""
+    """Order and display name of pipeline targets: the project's phases, then the columns of the
+    boards the delivery's cards are on, by position (removed columns keep their last name, R18)."""
 
-    def __init__(self, phase_keys: list[str], phase_names: dict[str, str]) -> None:
-        self.order = {target: i for i, target in enumerate([*phase_keys, *KanbanColumn])}
+    def __init__(self, phase_keys: list[str], phase_names: dict[str, str], columns: list[BoardColumn]) -> None:
+        ordered = sorted(columns, key=lambda c: (c.removed_at is not None, c.position))
+        column_keys = list(dict.fromkeys(c.key for c in ordered))
+        self.order = {target: i for i, target in enumerate([*phase_keys, *column_keys])}
         self.names = phase_names
+        self.column_names: dict[str, str] = {}
+        for column in ordered:
+            self.column_names.setdefault(column.key, column.name)
 
     def rank(self, target: str) -> int:
         return self.order.get(target, len(self.order))
 
     def name(self, scope: PipelineScope, target: str) -> str:
-        return self.names.get(target, target) if scope == PipelineScope.PHASE else target
+        if scope == PipelineScope.PHASE:
+            return self.names.get(target, target)
+        return self.column_names.get(target, target)
 
 
 def _result(run: AgentRun, targets: _Targets) -> RunResult:
@@ -161,7 +169,13 @@ async def build_report(session: AsyncSession, delivery_id: uuid.UUID) -> Deliver
 
     phases = await ordered_phases(session, delivery.project_id)
     names = {phase.key: phase.name for phase in phases}
-    targets = _Targets([phase.key for phase in phases], names)
+    board_ids = {card.board_id for card in cards}
+    columns = (
+        list((await session.scalars(select(BoardColumn).where(BoardColumn.board_id.in_(board_ids)))).all())
+        if board_ids
+        else []
+    )
+    targets = _Targets([phase.key for phase in phases], names, columns)
     stages_by_phase = {stage.phase: stage for stage in delivery.stages}
     # The project's phases in order, then any stage whose phase is no longer configured, so
     # nothing the delivery produced is left out.
@@ -201,6 +215,7 @@ async def build_report(session: AsyncSession, delivery_id: uuid.UUID) -> Deliver
                 id=card.id,
                 title=card.title,
                 column=card.column,
+                column_name=targets.name(PipelineScope.COLUMN, card.column),
                 status=card.status,
                 branch_name=card.branch_name,
                 commit_hash=card.commit_hash,

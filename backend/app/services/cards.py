@@ -11,12 +11,13 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import AgentRun, Delivery, KanbanColumn, TaskCard
+from app.models import INITIAL_KEY, AgentRun, Delivery, KanbanBoard, TaskCard
 from app.schemas.task_card import TaskCardCreate, TaskCardUpdate
 from app.schemas.ws_messages import CardDeletedEvent
+from app.services import boards as board_service
 from app.services import projects as project_service
 from app.services.delivery_archive import ACTIVE_CARD_STATUSES, ensure_active
-from app.services.errors import CardNotEditableError, NotFoundError
+from app.services.errors import CardNotEditableError, DeliveryCardBoardError, NotFoundError
 from app.services.orchestrator import orchestrator
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ def ensure_editable(card: TaskCard) -> None:
     """Only cards waiting in the Backlog, with no agent job running or queued, change (FR-005)."""
     if card.is_archived:
         raise CardNotEditableError("Archived cards cannot be edited or deleted")
-    if card.column != KanbanColumn.BACKLOG:
+    if card.column != INITIAL_KEY:
         raise CardNotEditableError("Only cards in Backlog can be edited or deleted")
     if card.status in ACTIVE_CARD_STATUSES:
         raise CardNotEditableError("The card has an agent job running or queued")
@@ -51,18 +52,32 @@ async def resolve_delivery(session: AsyncSession, project_id: uuid.UUID, deliver
     return delivery
 
 
+def ensure_delivery_board(board: KanbanBoard) -> None:
+    """Cards linked to a delivery live only on the default board (FR-020)."""
+    if not board.is_default:
+        raise DeliveryCardBoardError(
+            "Cards vinculados a entregas só existem no quadro padrão",
+            errors=[{"loc": ["delivery_id"], "msg": "delivery_card_board"}],
+        )
+
+
 async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCardCreate) -> TaskCard:
-    """New card at the end of the project's Backlog, standalone or linked to `data.delivery_id`."""
+    """New card at the end of the board's Backlog (the default board when none is given), standalone
+    or linked to `data.delivery_id`."""
     await project_service.get_project(session, project_id)
+    board = await board_service.resolve_board(session, project_id, data.board_id)
     if data.delivery_id is not None:
+        ensure_delivery_board(board)
         await resolve_delivery(session, project_id, data.delivery_id)
     card = TaskCard(
         project_id=project_id,
+        board=board,
+        number=await board_service.allocate_card_numbers(session, board),
         delivery_id=data.delivery_id,
         title=data.title,
         description=data.description,
-        column=KanbanColumn.BACKLOG,
-        position=await orchestrator._next_position(session, project_id, KanbanColumn.BACKLOG),
+        column=INITIAL_KEY,
+        position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
     )
     session.add(card)
     await session.commit()
@@ -76,6 +91,7 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
     ensure_editable(card)
     fields = data.model_fields_set
     if "delivery_id" in fields and data.delivery_id is not None:
+        ensure_delivery_board(card.board)
         await resolve_delivery(session, card.project_id, data.delivery_id)
     if "title" in fields and data.title is not None:
         card.title = data.title

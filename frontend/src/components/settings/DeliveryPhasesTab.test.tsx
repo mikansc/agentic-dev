@@ -48,7 +48,10 @@ function setup({
       return steps ? { ...p, steps } : p;
     }),
   }));
-  renderWithProviders(withProject(<PipelinesPage />), { route: '/projects/p1/pipelines', path: '/projects/:projectId/pipelines/:tab?' });
+  renderWithProviders(withProject(<PipelinesPage />), {
+    route: '/projects/p1/settings/pipelines',
+    path: '/projects/:projectId/settings/pipelines/:tab?',
+  });
   return { updatePhases, updatePipeline };
 }
 
@@ -285,15 +288,17 @@ describe('DeliveryPhasesTab', () => {
       expect(cardNames()[0]).toBe('Discovery');
     });
 
-    it('fixed cards: Lista de Tarefas takes steps, Execução points to the columns', async () => {
+    it('fixed cards: Lista de Tarefas takes steps, Execução points to the boards', async () => {
       setup();
       await row();
       expect(card('task_breakdown').getByRole('button', { name: /passo/i })).toBeEnabled();
       const execution = card('execution');
-      expect(execution.getByText('Os agentes da Execução são configurados nas colunas do Kanban.')).toBeInTheDocument();
+      expect(
+        execution.getByText('Os agentes da Execução são configurados nas colunas de cada quadro Kanban.'),
+      ).toBeInTheDocument();
       expect(execution.queryByRole('button', { name: /passo/i })).not.toBeInTheDocument();
-      await userEvent.click(execution.getByRole('button', { name: 'Colunas do Kanban' }));
-      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/columns');
+      // The navigation itself is covered in PipelineSettings.test.tsx.
+      expect(execution.getByRole('button', { name: 'Quadros Kanban' })).toBeEnabled();
     });
 
     it('disables the steps of a phase until the server returns its key', async () => {

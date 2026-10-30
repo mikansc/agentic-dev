@@ -6,18 +6,8 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import type { PipelinesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Label, Muted, Panel, Row } from '../../styles/ui';
-import { COLUMN_LABELS, KANBAN_COLUMNS, type Agent, type KanbanColumn, type Pipeline, type PipelineStep } from '../../types/api';
+import type { Agent } from '../../types/api';
 import { tabElementId, TabPanel } from '../layout/RouteTabs';
-import { Grid, nextStepUid, PipelineBox } from './PipelineBox';
-import type { StepDraft } from './StepEditor';
-
-type Draft = Record<KanbanColumn, StepDraft[]>;
-
-const toEntry = (s: PipelineStep): StepDraft => ({ uid: nextStepUid(), agent_id: s.agent_id, chain_previous: s.chain_previous });
-
-function toDraft(p: Pipeline): Draft {
-  return Object.fromEntries(KANBAN_COLUMNS.map((col) => [col, p.columns[col].steps.map(toEntry)])) as Draft;
-}
 
 /** Discover agents only read the repository and run the platform's own command (feature 019, R10). */
 export const isDiscoverCompatible = (agent: Agent) => !agent.can_write && !agent.command;
@@ -37,73 +27,41 @@ const EmptyState = styled.div`
   gap: ${({ theme }) => theme.space(3)};
 `;
 
-const Toggle = styled.label`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  cursor: pointer;
-`;
-
 export const PIPELINES_PANEL = 'pipelines-panel';
 
 interface Props {
   projectId: string;
   /** Which tab is shown; the page keeps it in the URL. The phases tab is DeliveryPhasesTab (autosaved). */
   tab: Exclude<PipelinesTab, 'phases'>;
-  /** Tab list, rendered below the save bar so saving stays reachable from both tabs. */
+  /** Tab list, rendered below the save bar. */
   tabs?: ReactNode;
   onOpenAgents: () => void;
 }
 
-/** The draft covers columns and discover, so switching between them keeps unsaved edits and one save stores both. */
+/** The discover agent, saved with "Salvar pipeline". Column agents live on each board (feature 026). */
 export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) {
   const queryClient = useQueryClient();
   const pipeline = useQuery({ queryKey: queryKeys.pipeline(projectId), queryFn: () => api.getPipeline(projectId) });
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
-  const [draft, setDraft] = useState<Draft | null>(null);
-  // Discover agent id ('' = none); kept apart because the discover pipeline has a single step without chaining.
+  // Discover agent id ('' = none): the discover pipeline has a single step without chaining.
   const [discover, setDiscover] = useState('');
-  const [discoverTouched, setDiscoverTouched] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
-    if (pipeline.data && !dirty) {
-      setDraft(toDraft(pipeline.data));
-      setDiscover(pipeline.data.discover?.[0]?.agent_id ?? '');
-      setDiscoverTouched(false);
-    }
+    if (pipeline.data && !dirty) setDiscover(pipeline.data.discover?.[0]?.agent_id ?? '');
   }, [pipeline.data, dirty]);
 
   const save = useMutation({
-    mutationFn: (d: Draft) => {
-      const steps = (column: KanbanColumn) => d[column].map(({ agent_id, chain_previous }) => ({ agent_id, chain_previous }));
-      const current = pipeline.data!;
-      // Phases are autosaved by DeliveryPhasesTab: sending them here would overwrite them with a stale draft.
-      return api.updatePipeline(projectId, {
-        columns: Object.fromEntries(
-          KANBAN_COLUMNS.map((c) => [c, { steps: steps(c), auto_advance: current.columns[c].auto_advance }]),
-        ),
-        // Omitted = unchanged (an API without discover support never sees the field unless the user edited it).
-        ...(current.discover !== undefined || discoverTouched ? { discover: discover ? [{ agent_id: discover }] : [] } : {}),
-      });
-    },
+    // Phases are autosaved by DeliveryPhasesTab: sending them here would overwrite them with a stale draft.
+    mutationFn: () => api.updatePipeline(projectId, { discover: discover ? [{ agent_id: discover }] : [] }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.pipeline(projectId), data);
       setDirty(false);
     },
   });
 
-  const autoAdvance = useMutation({
-    mutationFn: ({ column, value }: { column: KanbanColumn; value: boolean }) => api.setAutoAdvance(projectId, column, value),
-    onSuccess: (data) =>
-      queryClient.setQueryData<Pipeline>(queryKeys.pipeline(projectId), (old) =>
-        old ? { ...old, columns: Object.fromEntries(KANBAN_COLUMNS.map((c) => [c, { ...old.columns[c], auto_advance: data.columns[c].auto_advance }])) as Pipeline['columns'] } : data,
-      ),
-  });
-
   if (pipeline.error || agents.error) return <ErrorText>{errorMessage(pipeline.error ?? agents.error)}</ErrorText>;
-  if (pipeline.isLoading || agents.isLoading || !draft) return <Muted>Carregando pipeline…</Muted>;
+  if (pipeline.isLoading || agents.isLoading) return <Muted>Carregando pipeline…</Muted>;
   const catalog = agents.data ?? [];
   if (catalog.length === 0) {
     return (
@@ -122,56 +80,24 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
     );
   }
 
-  const update = (key: KanbanColumn) => (entries: StepDraft[]) => {
-    setDraft({ ...draft, [key]: entries });
-    setDirty(true);
-  };
   const known = new Set(catalog.map((a) => a.id));
-  const invalid =
-    Object.values(draft).some((entries) => entries.some((e) => !known.has(e.agent_id))) ||
-    (discover !== '' && !known.has(discover));
+  const invalid = discover !== '' && !known.has(discover);
   const discoverAgents = catalog.filter(isDiscoverCompatible);
   const linked = catalog.find((a) => a.id === discover);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <Row $justify="space-between">
-        <Muted>Escolha os agentes de cada etapa. A ordem define a sequência: um passo só inicia se o anterior concluir com sucesso.</Muted>
-        <Button $variant="primary" onClick={() => save.mutate(draft)} disabled={!dirty || invalid || save.isPending}>
+        <Muted>Escolha o agente que conversa com você no Discover.</Muted>
+        <Button $variant="primary" onClick={() => save.mutate()} disabled={!dirty || invalid || save.isPending}>
           <Save size={14} /> Salvar pipeline
         </Button>
       </Row>
-      {invalid && <ErrorText>Há passos com um agente que não existe mais: escolha outro agente ou remova o passo.</ErrorText>}
+      {invalid && <ErrorText>O agente vinculado não existe mais: escolha outro agente.</ErrorText>}
       {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
 
       {tabs}
       <TabPanel id={PIPELINES_PANEL} aria-labelledby={tabElementId(PIPELINES_PANEL, tab)}>
-        {tab === 'columns' && (
-          <Grid>
-            {KANBAN_COLUMNS.map((column) => (
-              <PipelineBox
-                key={column}
-                title={COLUMN_LABELS[column]}
-                entries={draft[column]}
-                agents={catalog}
-                onChange={update(column)}
-                onOpenAgents={onOpenAgents}
-                extra={
-                  <Toggle>
-                    <input
-                      type="checkbox"
-                      aria-label={`Auto-advance ${COLUMN_LABELS[column]}`}
-                      checked={pipeline.data?.columns[column].auto_advance ?? false}
-                      disabled={autoAdvance.isPending || column === 'production'}
-                      onChange={(e) => autoAdvance.mutate({ column, value: e.target.checked })}
-                    />
-                    Auto-advance
-                  </Toggle>
-                }
-              />
-            ))}
-          </Grid>
-        )}
         {tab === 'discover' && (
           <Panel data-testid="pipeline-discover" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 560 }}>
             <strong>Agente de Discover</strong>
@@ -185,7 +111,6 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
                 value={discover}
                 onChange={(e) => {
                   setDiscover(e.target.value);
-                  setDiscoverTouched(true);
                   setDirty(true);
                 }}
               >

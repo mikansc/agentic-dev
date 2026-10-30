@@ -1,7 +1,7 @@
 import { useDroppable } from '@dnd-kit/core';
 import { Bot, FastForward } from 'lucide-react';
 import styled from 'styled-components';
-import { COLUMN_LABELS, type ColumnPipeline, type KanbanColumn, type TaskCard } from '../../types/api';
+import type { BoardColumn, PipelineStep, TaskCard } from '../../types/api';
 import { Card } from './Card';
 
 const Wrapper = styled.div<{ $over: boolean }>`
@@ -50,19 +50,18 @@ const List = styled.div`
 `;
 
 interface Props {
-  column: KanbanColumn;
+  column: BoardColumn;
   cards: TaskCard[];
-  pipeline?: ColumnPipeline;
+  steps: PipelineStep[];
   onOpenCard: (card: TaskCard) => void;
 }
 
-export function Column({ column, cards, pipeline, onOpenCard }: Props) {
-  const { setNodeRef, isOver } = useDroppable({ id: column });
-  const steps = pipeline?.steps ?? [];
+export function Column({ column, cards, steps, onOpenCard }: Props) {
+  const { setNodeRef, isOver } = useDroppable({ id: column.key });
   return (
-    <Wrapper ref={setNodeRef} $over={isOver} data-testid={`column-${column}`}>
-      <Header>
-        {COLUMN_LABELS[column]}
+    <Wrapper ref={setNodeRef} $over={isOver} data-testid={`column-${column.key}`}>
+      <Header title={column.description ?? undefined}>
+        {column.name}
         <Count>{cards.length}</Count>
         <Icons>
           {steps.length > 0 && (
@@ -70,7 +69,7 @@ export function Column({ column, cards, pipeline, onOpenCard }: Props) {
               <Bot size={14} />
             </span>
           )}
-          {pipeline?.auto_advance && (
+          {column.auto_advance && (
             <span title="Auto-advance ativo">
               <FastForward size={14} />
             </span>
