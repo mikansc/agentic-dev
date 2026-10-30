@@ -5,6 +5,7 @@ from fastapi import APIRouter, Response, status
 from app.api.deps import SessionDep
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate
 from app.schemas.ws_messages import AgentsChanged
+from app.services import agent_presets
 from app.services import agents as service
 from app.services import projects as project_service
 from app.services.connection_manager import manager
@@ -26,6 +27,15 @@ async def list_agents(project_id: uuid.UUID, session: SessionDep) -> list[AgentR
 async def create_agent(project_id: uuid.UUID, data: AgentCreate, session: SessionDep) -> AgentDetail:
     await project_service.get_project(session, project_id)
     agent = await service.create_agent(session, project_id, data)
+    await _notify(project_id)
+    return await service.to_detail(session, agent)
+
+
+@router.post("/presets/pr-writer", response_model=AgentDetail)
+async def ensure_pr_writer(project_id: uuid.UUID, session: SessionDep) -> AgentDetail:
+    """The project's "PR writer" agent, created from the preset if missing (feature 027). Pipelines are untouched."""
+    await project_service.get_project(session, project_id)
+    agent = await agent_presets.ensure_preset(session, project_id, agent_presets.PR_WRITER)
     await _notify(project_id)
     return await service.to_detail(session, agent)
 

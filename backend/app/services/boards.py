@@ -400,8 +400,11 @@ async def get_columns(session: AsyncSession, board: KanbanBoard) -> BoardColumns
     )
 
 
-def _column_errors(data: BoardColumnsUpdate, current: dict[str, BoardColumn]) -> list[dict[str, object]]:
-    """Checks of research R9: fixed columns in place, unknown keys, names, length."""
+def _column_errors(
+    data: BoardColumnsUpdate, current: dict[str, BoardColumn], step_counts: Mapping[str, int]
+) -> list[dict[str, object]]:
+    """Checks of research R9: fixed columns in place, unknown keys, names, length; and the handoff
+    flags of feature 027 (R11): none on the initial column, producing needs agents."""
     errors: list[dict[str, object]] = []
     items = data.columns
     if not 2 <= len(items) <= MAX_COLUMNS:
@@ -427,7 +430,19 @@ def _column_errors(data: BoardColumnsUpdate, current: dict[str, BoardColumn]) ->
         seen_names.add(name.casefold())
         if item.description is not None and len(item.description.strip()) > COLUMN_DESCRIPTION_MAX:
             errors.append({"loc": ["columns", i, "description"], "msg": f"at most {COLUMN_DESCRIPTION_MAX} characters"})
+        if i == 0 and (item.handoff_produces or item.handoff_consumes):
+            errors.append({"loc": ["columns", i, "handoff"], "msg": "column_handoff_initial"})
+        # A new column has no agents yet: it can produce only after its agents are saved.
+        elif item.handoff_produces and not step_counts.get(item.key or ""):
+            errors.append({"loc": ["columns", i, "handoff_produces"], "msg": "column_handoff_requires_agents"})
     return errors
+
+
+async def _step_counts(session: AsyncSession, board_id: uuid.UUID) -> dict[str, int]:
+    rows = await session.execute(
+        select(PipelineStep.target, func.count()).where(PipelineStep.board_id == board_id).group_by(PipelineStep.target)
+    )
+    return {target: count for target, count in rows.all()}
 
 
 async def replace_columns(session: AsyncSession, board: KanbanBoard, data: BoardColumnsUpdate) -> BoardColumnsRead:
@@ -436,7 +451,7 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
     if data.expected_version != board.columns_version:
         raise ColumnsChangedError("As colunas mudaram desde a última leitura; recarregue e tente de novo")
     current = {c.key: c for c in await active_columns(session, board.id)}
-    errors = _column_errors(data, current)
+    errors = _column_errors(data, current, await _step_counts(session, board.id))
     if errors:
         raise ColumnsInvalidError("Colunas inválidas", errors=errors)
     kept = {item.key for item in data.columns if item.key is not None}
@@ -471,6 +486,8 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
         column.position = position
         # The final column has no next column, so it never auto-advances.
         column.auto_advance = item.auto_advance and position != last
+        column.handoff_produces = item.handoff_produces
+        column.handoff_consumes = item.handoff_consumes
     board.columns_version += 1
     await session.commit()
     await _broadcast(board.project_id)
@@ -534,6 +551,14 @@ async def update_board_pipeline(
     session: AsyncSession, board: KanbanBoard, data: BoardPipelineUpdate
 ) -> BoardPipelineRead:
     await _validate_steps(session, board, data.columns)
+    producing = {c.key for c in await active_columns(session, board.id) if c.handoff_produces}
+    emptied = [
+        {"loc": ["columns", key], "msg": "column_handoff_requires_agents"}
+        for key, steps in data.columns.items()
+        if key in producing and not steps
+    ]
+    if emptied:
+        raise ValidationFailed("Uma coluna que produz handoff precisa de ao menos um agente", errors=emptied)
     for key, steps in data.columns.items():
         await session.execute(
             delete(PipelineStep).where(PipelineStep.board_id == board.id, PipelineStep.target == key)

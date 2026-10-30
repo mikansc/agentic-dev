@@ -11,6 +11,7 @@ from collections import defaultdict
 from typing import Any
 
 from sqlalchemy import ColumnElement, func, or_, select, update
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
@@ -27,6 +28,7 @@ from app.models import (
     DiscoverTurn,
     DiscoverTurnStatus,
     FINAL_KEY,
+    HandoffOrigin,
     PipelineScope,
     PipelineStep,
     Project,
@@ -35,6 +37,7 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.schemas.agents import AgentRunRead, StepSpec
+from app.schemas.handoff import HandoffContent
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
     AgentRunFinished,
@@ -60,6 +63,7 @@ from app.services import boards as board_service
 from app.services import projects as project_service
 from app.services import card_chain
 from app.services import discover as discover_service
+from app.services import handoffs as handoff_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
 from app.services.delivery_phases import ordered_phases
@@ -209,7 +213,23 @@ class Orchestrator:
         previous_output: str | None = None,
     ) -> None:
         """Dispatches the chain from `start_index`; without a runner the card waits in the queue
-        and remembers where to resume."""
+        and remembers where to resume.
+
+        Every card job goes through here (move, retry, restart, queue, recovery), so this is where a
+        consuming column picks the handoff of the moment — or fails when there is none (feature 027, R6).
+        """
+        column = await board_service.find_column(session, card.board_id, card.column)
+        handoff = None
+        if column is not None and column.handoff_consumes:
+            handoff = await handoff_service.latest_for_dispatch(session, card)
+            if handoff is None:
+                card.status = CardStatus.FAILED
+                card.last_error = handoff_service.HANDOFF_UNAVAILABLE
+                card.current_job_id = None
+                card.resume_step_index = None
+                await session.commit()
+                await self.broadcast_card(card)
+                return
         runner = self.connections.pick_runner(card.project_id)
         if runner is None:
             card.status = CardStatus.QUEUED
@@ -226,10 +246,12 @@ class Orchestrator:
         card.resume_step_index = None
         card.branch_name = card.branch_name or branch_name_for(card)
         specs = step_specs(steps, start_index)
-        column = await board_service.find_column(session, card.board_id, card.column)
         runs = self._pending_runs(
             card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board_id=card.board_id
         )
+        # Only the chain's first agent gets the handoff; a restart from step N > 0 does not run it (R7).
+        if handoff is not None and start_index == 0 and runs:
+            runs[0].consumed_handoff_id = handoff.id
         session.add_all(runs)
         await session.commit()
         await self._broadcast_runs(card.project_id, runs)
@@ -247,6 +269,8 @@ class Orchestrator:
             steps=specs,
             actions=COLUMN_ACTIONS.get(card.column, []),
             previous_output=previous_output,
+            produce_handoff=column is not None and column.handoff_produces,
+            handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
         )
         runner.active_jobs[job_id] = card.id
         if not await self.connections.send_to_runner(runner, message):
@@ -519,6 +543,13 @@ class Orchestrator:
             run.warnings = [w.model_dump() for w in msg.warnings]
             run.chained_input = msg.chained_input
             run.error = msg.error
+            if msg.handoff is not None and msg.status == "success":
+                # The runner validated the block; the cloud does not trust it blindly (feature 027, R4).
+                try:
+                    run.produced_handoff = HandoffContent.model_validate(msg.handoff).model_dump()
+                except ValidationError as exc:
+                    run.status = AgentRunStatus.FAILED
+                    run.error = f"Invalid handoff: {exc.errors()[0]['msg']}"
             run.started_at = run.started_at or utcnow()
             run.finished_at = msg.finished_at or utcnow()
             await usage_service.record_usage_safely(session, run=run, run_status=msg.status, usage=msg.usage)
@@ -587,12 +618,35 @@ class Orchestrator:
                 await self.broadcast_card(card)
                 return
 
+            column = await board_service.find_column(session, card.board_id, card.column)
+            if column is not None and column.handoff_produces and msg.job_id is not None:
+                # Before the auto-advance below, so the next column already finds it (feature 027, R4).
+                # Filtered in Python: an unset JSON column may hold JSON null rather than SQL NULL.
+                runs = await session.scalars(
+                    select(AgentRun).where(AgentRun.job_id == msg.job_id).order_by(AgentRun.step_index.desc())
+                )
+                produced = next((r for r in runs if r.produced_handoff is not None), None)
+                if produced is None or produced.produced_handoff is None:
+                    card.status = CardStatus.FAILED
+                    card.last_error = handoff_service.HANDOFF_MISSING
+                    await session.commit()
+                    await self.broadcast_card(card)
+                    return
+                handoff = await handoff_service.create_version(
+                    session,
+                    card,
+                    card.column,
+                    HandoffContent.model_validate(produced.produced_handoff),
+                    origin=HandoffOrigin.AGENT,
+                    agent_run_id=produced.id,
+                )
+                await handoff_service.broadcast(handoff)
+
             card.status = CardStatus.SUCCESS
             if card.column == FINAL_KEY:
                 # Successful pipeline in the final column == deploy confirmed.
                 await self.archive_card(session, card)
                 return
-            column = await board_service.find_column(session, card.board_id, card.column)
             following = await board_service.next_column(session, card.board_id, card.column)
             if column is not None and column.auto_advance and following is not None:
                 await self.move_card(session, card, following.key)

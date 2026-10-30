@@ -1,0 +1,161 @@
+[
+  {
+    "name": "simple",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "text_before",
+    "output": "I changed files.\n\n<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "last_block_wins",
+    "output": "<handoff>{\"summary\": \"old\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>\nmore\n<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "empty_lists",
+    "output": "<handoff>{\"summary\": \"S\", \"decisions\": [], \"pending\": [], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "S",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    }
+  },
+  {
+    "name": "extra_keys_dropped",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": [], \"extra\": 1}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "strings_stripped",
+    "output": "<handoff>{\"summary\": \"  S  \", \"decisions\": [\" a \"], \"pending\": [], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "S",
+      "decisions": [
+        "a"
+      ],
+      "pending": [],
+      "risks": []
+    }
+  },
+  {
+    "name": "multiline_block",
+    "output": "<handoff>\n{\n  \"summary\": \"Did X\",\n  \"decisions\": [\n    \"d1\"\n  ],\n  \"pending\": [\n    \"p1\"\n  ],\n  \"risks\": []\n}\n</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "no_block",
+    "output": "Done.",
+    "valid": false,
+    "reason": "missing"
+  },
+  {
+    "name": "invalid_json",
+    "output": "<handoff>{summary: 'x'}</handoff>",
+    "valid": false,
+    "reason": "JSON"
+  },
+  {
+    "name": "not_an_object",
+    "output": "<handoff>[1,2]</handoff>",
+    "valid": false,
+    "reason": "object"
+  },
+  {
+    "name": "summary_missing",
+    "output": "<handoff>{\"decisions\": [], \"pending\": [], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "summary"
+  },
+  {
+    "name": "summary_empty",
+    "output": "<handoff>{\"summary\": \"\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "summary"
+  },
+  {
+    "name": "summary_blank",
+    "output": "<handoff>{\"summary\": \"   \", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "summary"
+  },
+  {
+    "name": "decisions_missing",
+    "output": "<handoff>{\"summary\": \"S\", \"pending\": [], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "decisions"
+  },
+  {
+    "name": "item_not_string",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [1], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "pending"
+  },
+  {
+    "name": "item_empty_string",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": [\" \"]}</handoff>",
+    "valid": false,
+    "reason": "risks"
+  },
+  {
+    "name": "risks_not_list",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": \"none\"}</handoff>",
+    "valid": false,
+    "reason": "risks"
+  }
+]

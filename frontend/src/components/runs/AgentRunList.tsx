@@ -5,7 +5,7 @@ import styled, { keyframes, type DefaultTheme } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
-import type { AgentRun, AgentRunStatus, ChainStepStatus, DeliveryPhase, RunUsage } from '../../types/api';
+import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type DeliveryPhase, type RunUsage } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 
@@ -102,6 +102,7 @@ export const WARNING_TEXT: Record<string, string> = {
   write_attempt: 'O agente tentou alterar o repositório sem permissão; as alterações foram desfeitas.',
   chain_input_truncated: 'A resposta do passo anterior era longa demais e foi truncada.',
   permission_denied: 'O agente teve ações negadas por falta de permissão.',
+  handoff_truncated: 'O handoff recebido era longo demais e foi truncado no prompt.',
 };
 
 const UsageLine = styled.span`
@@ -191,6 +192,11 @@ function RunStep({ run, showUsage }: { run: AgentRun; showUsage: boolean }) {
           </span>
         </Warning>
       ))}
+      {run.consumed_handoff && (
+        <Muted data-testid="consumed-handoff">
+          <Link2 size={11} /> Recebeu handoff de {columnLabel(run.consumed_handoff.column_key)} (v{run.consumed_handoff.version})
+        </Muted>
+      )}
       {showUsage && run.usage && <RunUsageLine usage={run.usage} />}
       {run.error && <ErrorText>{run.error}</ErrorText>}
       {run.skills_called.length > 0 && <Muted>Skills chamadas: {run.skills_called.join(', ')}</Muted>}

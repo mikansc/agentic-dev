@@ -68,7 +68,7 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
         # Protocol 4: discover turns (feature 019).
-        assert fake.registers[0]["protocol_version"] == 4
+        assert fake.registers[0]["protocol_version"] == 5
         await wait_until(lambda: fake.of("HEARTBEAT"))
 
         await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo hello"}])))
@@ -134,8 +134,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_4() -> None:
-    assert PROTOCOL_VERSION == 4
+def test_protocol_version_is_5() -> None:
+    assert PROTOCOL_VERSION == 5
 
 
 async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path) -> None:

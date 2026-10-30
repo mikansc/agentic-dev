@@ -72,6 +72,13 @@ class CardStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class HandoffOrigin(StrEnum):
+    """Who wrote a version of a card's column handoff (feature 027)."""
+
+    AGENT = "agent"
+    HUMAN = "human"
+
+
 class LogStream(StrEnum):
     STDOUT = "stdout"
     STDERR = "stderr"

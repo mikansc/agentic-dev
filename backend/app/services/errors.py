@@ -286,3 +286,22 @@ class DeliveryCardBoardError(ValidationFailed):
 
 class ColumnNotInBoardError(ValidationFailed):
     code = "column_not_in_board"
+
+
+# ---------- column handoff (feature 027, data-model.md "Mapa de validação → erro") ----------
+
+
+class HandoffNotFoundError(NotFoundError):
+    code = "handoff_not_found"
+
+
+class CardRunningError(ConflictError):
+    """A handoff cannot be written while the card's job runs (research R10)."""
+
+    code = "card_running"
+
+
+class HandoffColumnNotProducerError(ValidationFailed):
+    """A new version for a removed column or one that does not produce a handoff."""
+
+    code = "handoff_column_not_producer"

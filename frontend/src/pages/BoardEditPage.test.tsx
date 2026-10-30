@@ -34,6 +34,8 @@ describe('BoardEditPage (feature 026)', () => {
           description: c.description,
           role: i === 0 ? 'initial' : i === body.columns.length - 1 ? 'final' : 'free',
           auto_advance: c.auto_advance,
+          handoff_produces: c.handoff_produces,
+          handoff_consumes: c.handoff_consumes,
           active_cards: 0,
         })),
       };
@@ -77,7 +79,14 @@ describe('BoardEditPage (feature 026)', () => {
     await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
     const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
     expect(body.expected_version).toBe(0);
-    expect(body.columns.at(-2)).toEqual({ key: null, name: 'Spec review', description: null, auto_advance: true });
+    expect(body.columns.at(-2)).toEqual({
+      key: null,
+      name: 'Spec review',
+      description: null,
+      auto_advance: true,
+      handoff_produces: false,
+      handoff_consumes: false,
+    });
     expect(body.columns.at(-1)!.key).toBe('production');
   });
 

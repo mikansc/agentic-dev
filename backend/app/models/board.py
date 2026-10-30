@@ -71,6 +71,10 @@ class BoardColumn(UUIDPrimaryKey, Timestamps, Base):
     position: Mapped[int] = mapped_column(Integer)
     role: Mapped[ColumnRole] = mapped_column(str_enum(ColumnRole), default=ColumnRole.FREE)
     auto_advance: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Handoff between columns (feature 027, ADR-0017): the last agent leaves a structured summary that
+    # the next consuming column gets in its first agent's prompt.
+    handoff_produces: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    handoff_consumes: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     board: Mapped[KanbanBoard] = relationship(back_populates="columns")

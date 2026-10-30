@@ -60,6 +60,16 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('shows the consumed handoff and its truncation warning', () => {
+    const run = makeRun({
+      consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 },
+      warnings: [{ code: 'handoff_truncated', detail: 'Handoff truncated from 100010 to 100000 characters' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByTestId('consumed-handoff')).toHaveTextContent('Recebeu handoff de Doing (v2)');
+    expect(screen.getByText(/O handoff recebido era longo demais/)).toBeInTheDocument();
+  });
+
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();

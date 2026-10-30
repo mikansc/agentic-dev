@@ -31,6 +31,7 @@ export const queryKeys = {
   agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
   cardRuns: (cardId: string) => ['cardRuns', cardId] as const,
   cardChain: (cardId: string) => ['cardChain', cardId] as const,
+  cardHandoffs: (cardId: string) => ['cardHandoffs', cardId] as const,
   stageRuns: (deliveryId: string, phase: DeliveryPhase) => ['stageRuns', deliveryId, phase] as const,
   ideas: (projectId: string) => ['ideas', projectId] as const,
   idea: (ideaId: string) => ['idea', ideaId] as const,
@@ -101,6 +102,11 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
+      client.removeQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
+      break;
+    case 'CARD_HANDOFF':
+      // A new handoff version of the card (feature 027): its tab and the runs that consumed it refetch.
+      void client.invalidateQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
       break;
     case 'LOG_STREAM':
       logStore.append(taskLogKey(event.task_id), { stream: event.stream, chunk: event.chunk });

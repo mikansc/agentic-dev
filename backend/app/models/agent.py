@@ -11,6 +11,7 @@ from app.models.mixins import Timestamps, UUIDPrimaryKey
 from app.models.types import JSONType, str_enum
 
 if TYPE_CHECKING:
+    from app.models.handoff import CardHandoff
     from app.models.project import Project
     from app.models.usage import UsageRecord
 
@@ -124,9 +125,18 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     warnings: Mapped[list[dict[str, str]]] = mapped_column(JSONType, default=list)
     status: Mapped[AgentRunStatus] = mapped_column(str_enum(AgentRunStatus), default=AgentRunStatus.PENDING)
     error: Mapped[str | None] = mapped_column(Text, default=None)
+    # Feature 027: the validated handoff the last step of a producing column returned (it becomes a
+    # CardHandoff version only if the job succeeds), and the version step 0 received. The latter is a
+    # plain reference: card_handoffs already points here, and both only go away with the card.
+    produced_handoff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+    consumed_handoff_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     # Claude usage reported when the run finished (feature 020); None before it, or for older runs.
     # Never loaded implicitly: readers that show it ask for it (selectinload / refresh).
     usage: Mapped["UsageRecord | None"] = relationship(viewonly=True, lazy="raise")
+    # The handoff version step 0 received (feature 027); loaded only by readers that show it.
+    consumed_handoff: Mapped["CardHandoff | None"] = relationship(
+        viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
+    )
