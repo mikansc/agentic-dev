@@ -1,0 +1,37 @@
+import uuid
+from typing import Any
+
+from sqlalchemy import ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+from app.models.enums import COLUMN_KEY_MAX, HandoffOrigin
+from app.models.mixins import Timestamps, UUIDPrimaryKey
+from app.models.types import JSONType, str_enum
+
+
+class CardHandoff(UUIDPrimaryKey, Timestamps, Base):
+    """One immutable version of the handoff a column left for a card (feature 027, ADR-0017).
+
+    Versions count up per (card, column); editing creates a new one. The next consuming column gets
+    the newest version of any other column of the card's board (research R5).
+    """
+
+    __tablename__ = "card_handoffs"
+    __table_args__ = (
+        UniqueConstraint("card_id", "column_key", "version", name="uq_card_handoffs_card_column_version"),
+        Index("ix_card_handoffs_card_created", "card_id", "created_at"),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("task_cards.id", ondelete="CASCADE"))
+    board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kanban_boards.id", ondelete="CASCADE"))
+    column_key: Mapped[str] = mapped_column(String(COLUMN_KEY_MAX))
+    version: Mapped[int] = mapped_column(Integer)
+    # {summary, decisions, pending, risks}, validated by app.schemas.handoff.HandoffContent.
+    content: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    origin: Mapped[HandoffOrigin] = mapped_column(str_enum(HandoffOrigin))
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"), default=None
+    )
+    edited_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), default=None)

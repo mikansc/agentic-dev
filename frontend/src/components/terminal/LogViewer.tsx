@@ -14,6 +14,7 @@ import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { StatusBadge } from '../kanban/StatusBadge';
 import { CardRuns } from '../runs/AgentRunList';
 import { CardChain } from '../runs/CardChain';
+import { CardHandoff } from '../runs/CardHandoff';
 import { Modal } from '../layout/Modal';
 import { Terminal } from './Terminal';
 
@@ -44,7 +45,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   const queryClient = useQueryClient();
   const [card, setCard] = useState(initial);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<'answers' | 'logs'>('answers');
+  const [view, setView] = useState<'answers' | 'logs' | 'handoff'>('answers');
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
   const key = taskLogKey(card.id);
 
@@ -111,9 +112,14 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         <Tab role="tab" aria-selected={view === 'logs'} $active={view === 'logs'} onClick={() => setView('logs')}>
           Logs
         </Tab>
+        <Tab role="tab" aria-selected={view === 'handoff'} $active={view === 'handoff'} onClick={() => setView('handoff')}>
+          Handoff
+        </Tab>
       </Tabs>
       {view === 'answers' ? (
         <CardRuns cardId={card.id} />
+      ) : view === 'handoff' ? (
+        <CardHandoff card={card} />
       ) : (
         <Terminal lines={lines} emptyText={history.isLoading ? 'Carregando logs…' : 'Nenhum log para este card.'} />
       )}

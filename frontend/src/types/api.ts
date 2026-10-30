@@ -44,6 +44,10 @@ export interface BoardColumn {
   description: string | null;
   role: ColumnRole;
   auto_advance: boolean;
+  /** Handoff between columns (feature 027): the last agent leaves a summary for the next consuming column. */
+  handoff_produces: boolean;
+  /** The first agent receives the handoff of the last other column that produced one. */
+  handoff_consumes: boolean;
   active_cards: number;
 }
 
@@ -269,7 +273,7 @@ export interface AgentRunLog {
 export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
 
 export interface RunWarning {
-  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | string;
+  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | string;
   detail: string;
 }
 
@@ -511,6 +515,45 @@ export interface AgentRun {
   finished_at: string | null;
   /** Claude usage (feature 020); null or absent when the run has none recorded. */
   usage?: RunUsage | null;
+  /** The handoff version the run's first agent received (feature 027). */
+  consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
+}
+
+// ---------- column handoff (feature 027) ----------
+
+export interface HandoffContent {
+  summary: string;
+  decisions: string[];
+  pending: string[];
+  risks: string[];
+}
+
+export type HandoffOrigin = 'agent' | 'human';
+
+export interface CardHandoff {
+  id: string;
+  column_key: ColumnKey;
+  column_name: string;
+  version: number;
+  origin: HandoffOrigin;
+  agent_run_id: string | null;
+  edited_by: { id: string; name: string | null; github_login: string | null } | null;
+  created_at: string;
+  content: HandoffContent;
+}
+
+export interface CardHandoffColumn {
+  column_key: ColumnKey;
+  column_name: string;
+  latest: CardHandoff;
+  versions: { version: number; origin: HandoffOrigin; created_at: string }[];
+}
+
+export interface CardHandoffs {
+  /** Active columns of the card's board that produce a handoff. */
+  producers: { key: ColumnKey; name: string }[];
+  /** One entry per column with a version, most recent first. */
+  columns: CardHandoffColumn[];
 }
 
 export type ChainStepStatus = AgentRunStatus | 'not_run';
@@ -560,6 +603,7 @@ export type ServerEvent =
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'BOARDS_UPDATED'; project_id: string }
+  | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };

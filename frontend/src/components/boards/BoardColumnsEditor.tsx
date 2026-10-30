@@ -8,6 +8,7 @@ import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import { COLUMN_NOUN, PhaseCardRow, RemoveDialog, type RowItem } from '../settings/PhaseCardRow';
 import { PhaseFormModal } from '../settings/PhaseFormModal';
+import { ColumnHandoffSettings } from './ColumnHandoffSettings';
 
 /** At most this many columns per board (backend MAX_COLUMNS). */
 export const MAX_COLUMNS = 12;
@@ -112,6 +113,15 @@ export function BoardColumnsEditor({
         onMove={(key, toIndex) => dispatch({ kind: 'moveColumn', key, toIndex })}
         onStepsChange={(columnKey, steps) => dispatch({ kind: 'setSteps', columnKey, steps })}
         onOpenAgents={onOpenAgents}
+      />
+
+      <ColumnHandoffSettings
+        projectId={projectId}
+        columns={columns}
+        stepsByKey={stepsByKey}
+        pendingKeys={pendingKeys}
+        agents={catalog}
+        dispatch={dispatch}
       />
 
       {editing && (

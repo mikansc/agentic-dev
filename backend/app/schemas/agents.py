@@ -147,8 +147,18 @@ class StepSpec(BaseModel):
 
 
 class RunWarning(BaseModel):
-    code: Literal["write_attempt", "chain_input_truncated", "permission_denied"] | str
+    code: Literal["write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated"] | str
     detail: str = ""
+
+
+class ConsumedHandoffRead(BaseModel):
+    """The handoff version a run's first agent received (feature 027)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    column_key: str
+    version: int
 
 
 class AgentRunRead(BaseModel):
@@ -173,11 +183,13 @@ class AgentRunRead(BaseModel):
     finished_at: datetime | None
     # Claude usage (feature 020): only when the query loaded it, else None.
     usage: RunUsageRead | None = None
+    # Feature 027: only when the query loaded it, else None.
+    consumed_handoff: ConsumedHandoffRead | None = None
 
     @model_validator(mode="before")
     @classmethod
     def _usage_if_loaded(cls, data: Any) -> Any:
-        """`AgentRun.usage` never loads implicitly (lazy="raise"): read it only when it was loaded."""
+        """`AgentRun.usage` and `consumed_handoff` never load implicitly (lazy="raise"): read them only when loaded."""
         if isinstance(data, dict) or not hasattr(data, "__mapper__"):
             return data
         unloaded = sa_inspect(data).unloaded

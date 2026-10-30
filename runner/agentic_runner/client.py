@@ -20,8 +20,9 @@ logger = logging.getLogger(__name__)
 
 AUTH_FAILURE_CLOSE_CODE = 1008
 # Version of the runner <-> cloud protocol this runner speaks (v2: catalog steps, AGENT_RUN_* events;
-# v3: `previous_output` of restarted chains; v4: DISCOVER_DISPATCH / DISCOVER_FINISHED).
-PROTOCOL_VERSION = 4
+# v3: `previous_output` of restarted chains; v4: DISCOVER_DISPATCH / DISCOVER_FINISHED;
+# v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027).
+PROTOCOL_VERSION = 5
 
 
 class AuthenticationError(RuntimeError):

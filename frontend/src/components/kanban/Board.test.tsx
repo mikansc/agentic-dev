@@ -19,6 +19,8 @@ describe('Board', () => {
       description: 'Revisão da spec',
       role: 'free',
       auto_advance: false,
+      handoff_produces: false,
+      handoff_consumes: false,
       active_cards: 1,
     });
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(columns);

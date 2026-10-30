@@ -62,6 +62,8 @@ class BoardColumnRead(BaseModel):
     description: str | None
     role: ColumnRole
     auto_advance: bool
+    handoff_produces: bool = False
+    handoff_consumes: bool = False
     active_cards: int = 0
 
 
@@ -78,6 +80,9 @@ class BoardColumnWrite(BaseModel):
     name: str
     description: str | None = None
     auto_advance: bool = False
+    # Handoff between columns (feature 027): producing needs agents; the initial column takes neither.
+    handoff_produces: bool = False
+    handoff_consumes: bool = False
 
 
 class BoardColumnsUpdate(BaseModel):

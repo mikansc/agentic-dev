@@ -26,6 +26,7 @@ from app.models.enums import (
     DiscoverMessageState,
     DiscoverTurnKind,
     DiscoverTurnStatus,
+    HandoffOrigin,
     IdeaStatus,
     LogStream,
     PipelineScope,
@@ -36,6 +37,7 @@ from app.models.enums import (
     UserRole,
     UserStatus,
 )
+from app.models.handoff import CardHandoff
 from app.models.github_authorization import GitHubAuthorization
 from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project, RunnerToken
@@ -63,6 +65,7 @@ __all__ = [
     "AuditEvent",
     "AuditEventType",
     "BoardColumn",
+    "CardHandoff",
     "CardStatus",
     "ColumnRole",
     "Delivery",
@@ -80,6 +83,7 @@ __all__ = [
     "DiscoverTurnKind",
     "DiscoverTurnStatus",
     "GitHubAuthorization",
+    "HandoffOrigin",
     "IdeaStatus",
     "KanbanBoard",
     "LogStream",

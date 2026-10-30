@@ -37,6 +37,7 @@ READ_TOOLS = {
     "get_phases",
     "list_boards",
     "get_global_settings",
+    "get_card_handoff",
 }
 DELIVERY_TOOLS = {
     "create_delivery",
@@ -56,6 +57,7 @@ KANBAN_TOOLS = {
     "archive_card",
     "restart_card_agent",
     "stop_card_agent",
+    "update_card_handoff",
 }
 CONFIG_TOOLS = {
     "create_project",
@@ -293,6 +295,20 @@ KANBAN_CALLS = [
         "POST",
         f"/cards/{C}/steps/0/stop",
         body={"agent_id": A},
+    ),
+    Call("get_card_handoff", {"card_id": C}, "GET", f"/cards/{C}/handoffs", response={"columns": []}),
+    Call(
+        "get_card_handoff",
+        {"card_id": C, "column_key": "doing", "version": 2},
+        "GET",
+        f"/cards/{C}/handoffs/doing/2",
+    ),
+    Call(
+        "update_card_handoff",
+        {"card_id": C, "column_key": "doing", "summary": "S", "decisions": ["d"], "pending": [], "risks": []},
+        "POST",
+        f"/cards/{C}/handoffs",
+        body={"column_key": "doing", "content": {"summary": "S", "decisions": ["d"], "pending": [], "risks": []}},
     ),
 ]
 CONFIG_CALLS = [
@@ -569,8 +585,8 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     assert is_error and text.startswith("validacao: ")
 
 
-async def test_catalog_has_51_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 51
+async def test_catalog_has_53_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 53
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -738,3 +754,30 @@ async def test_kanban_board_orders_by_the_columns_of_the_cards_board(mcp: Client
     _, text = await call(mcp, "get_kanban_board", {"project_id": P})
     assert [c["id"] for c in json.loads(text)["items"]] == ["1", "2"]
 
+
+async def test_get_card_handoff_picks_the_column(mcp: Client, mock_api: MockApi) -> None:
+    latest = {"column_key": "doing", "version": 3, "content": {"summary": "S"}}
+    mock_api.respond(f"GET /cards/{C}/handoffs", {"producers": [], "columns": [{"column_key": "doing", "latest": latest}]})
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "doing"})
+    assert not is_error and json.loads(text)["version"] == 3
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "review"})
+    assert is_error and text.startswith("nao_encontrado:")
+
+
+async def test_get_card_handoff_version_needs_the_column(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "version": 1})
+    assert is_error and text.startswith("validacao:")
+    assert mock_api.requests == []
+
+
+async def test_update_card_handoff_of_a_running_card_is_a_conflict(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(f"POST /cards/{C}/handoffs", {"detail": "O card está em execução", "code": "card_running"}, status=409)
+    arguments = {"card_id": C, "column_key": "doing", "summary": "S", "decisions": [], "pending": [], "risks": []}
+    is_error, text = await call(mcp, "update_card_handoff", arguments)
+    assert is_error and text.startswith("conflito: O card está em execução")
+
+
+async def test_instructions_mention_the_handoff_tools() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    assert "get_card_handoff" in INSTRUCTIONS and "update_card_handoff" in INSTRUCTIONS

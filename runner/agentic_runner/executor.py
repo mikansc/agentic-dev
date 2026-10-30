@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.discover_worktree import DiscoverWorktree
+from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
 from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
 from agentic_runner.tools.process import run_streaming
@@ -34,7 +35,10 @@ logger = logging.getLogger(__name__)
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Log = Callable[[str, str], Awaitable[None]]
-PromptBuilder = Callable[[dict[str, Any], str | None], str]
+# (step, chained input, the step's warnings) -> prompt; a builder may add warnings (e.g. truncation).
+PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str]
+# (step, its final answer) -> extra fields of its AGENT_RUN_FINISHED; raises AgentFailed to fail the step.
+StepFinisher = Callable[[dict[str, Any], AgentOutputParser], dict[str, Any]]
 
 # `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
 DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} -- {prompt}"
@@ -91,7 +95,17 @@ def column_label(job: dict[str, Any]) -> str:
     return job.get("column_name") or job["column"]
 
 
-def build_card_prompt(job: dict[str, Any], step: dict[str, Any], chained: str | None = None) -> str:
+def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
+    """A chain always runs to its end (restarts too), so the job's last step is the column's last agent."""
+    return bool(job["steps"]) and step["step_index"] == job["steps"][-1]["step_index"]
+
+
+def build_card_prompt(
+    job: dict[str, Any],
+    step: dict[str, Any],
+    chained: str | None = None,
+    warnings: list[dict[str, str]] | None = None,
+) -> str:
     board = f", board: {job['board_name']}" if job.get("board_name") else ""
     parts = [
         step.get("prompt") or f"You are {step['name']}.",
@@ -101,8 +115,14 @@ def build_card_prompt(job: dict[str, Any], step: dict[str, Any], chained: str | 
     ]
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
+    # Feature 027: only the chain's first agent gets the previous column's handoff.
+    if job.get("handoff") and step["step_index"] == 0:
+        section = render_handoff(job["handoff"])
+        parts.append(truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
     if chained is not None:
         parts.append(f"## Output of the previous agent\n{chained}")
+    if job.get("produce_handoff") and is_last_step(job, step):
+        parts.append(HANDOFF_INSTRUCTION)
     return "\n\n".join(p for p in parts if p)
 
 
@@ -162,16 +182,31 @@ def render_command(template: str, step: dict[str, Any], prompt: str) -> str:
     )
 
 
+def truncate_section(text: str, warnings: list[dict[str, str]], code: str, label: str) -> str:
+    if len(text) <= MAX_CHAIN_CHARS:
+        return text
+    warnings.append({"code": code, "detail": f"{label} truncated from {len(text)} to {MAX_CHAIN_CHARS} characters"})
+    return text[:MAX_CHAIN_CHARS]
+
+
 def chained_input(previous: str, warnings: list[dict[str, str]]) -> str:
-    if len(previous) <= MAX_CHAIN_CHARS:
-        return previous
-    warnings.append(
-        {
-            "code": "chain_input_truncated",
-            "detail": f"Previous answer truncated from {len(previous)} to {MAX_CHAIN_CHARS} characters",
-        }
-    )
-    return previous[:MAX_CHAIN_CHARS]
+    return truncate_section(previous, warnings, "chain_input_truncated", "Previous answer")
+
+
+def handoff_finisher(job: dict[str, Any]) -> StepFinisher | None:
+    """For a producing column: the last step's answer must end with a valid handoff (feature 027)."""
+    if not job.get("produce_handoff"):
+        return None
+
+    def finish(step: dict[str, Any], parser: AgentOutputParser) -> dict[str, Any]:
+        if not is_last_step(job, step):
+            return {}
+        try:
+            return {"handoff": extract_handoff(parser.output)}
+        except HandoffError as exc:
+            raise AgentFailed(f"Invalid handoff: {exc}", parser) from exc
+
+    return finish
 
 
 class Executor:
@@ -271,7 +306,13 @@ class Executor:
         return parser
 
     async def _run_step(
-        self, job_id: str, step: dict[str, Any], previous: str | None, build_prompt: PromptBuilder, log: Log
+        self,
+        job_id: str,
+        step: dict[str, Any],
+        previous: str | None,
+        build_prompt: PromptBuilder,
+        log: Log,
+        finish: StepFinisher | None = None,
     ) -> str:
         """Runs one step and reports it; returns the agent's final answer or raises on failure."""
         index = step["step_index"]
@@ -296,7 +337,7 @@ class Executor:
                 except workspace_guard.NotAGitRepository as exc:
                     raise AgentFailed("Read-only agent requires a git repository") from exc
             try:
-                await self._run_agent(step, build_prompt(step, chained), log, parser=parser)
+                await self._run_agent(step, build_prompt(step, chained, warnings), log, parser=parser)
             finally:
                 if snap is not None:
                     reverted = await workspace_guard.restore(self.repo_path, snap)
@@ -312,6 +353,8 @@ class Executor:
                         f"Agent '{step['name']}' was denied {len(denials)} action(s); see the permission_denied warning",
                         parser,
                     )
+            if finish is not None:
+                result.update(finish(step, parser))
             result.update(status="success", output=parser.output, skills_called=parser.skills_called)
             return parser.output
         except asyncio.CancelledError:
@@ -328,11 +371,13 @@ class Executor:
                 result["usage"] = usage
             await self.emit(result)
 
-    async def _run_steps(self, job: dict[str, Any], build_prompt: PromptBuilder, log: Log) -> str:
+    async def _run_steps(
+        self, job: dict[str, Any], build_prompt: PromptBuilder, log: Log, finish: StepFinisher | None = None
+    ) -> str:
         # A chain restarted from step N > 0 starts with the saved output of step N-1 (protocol 3).
         answer: str | None = job.get("previous_output")
         for step in job["steps"]:
-            answer = await self._run_step(str(job["job_id"]), step, answer, build_prompt, log)
+            answer = await self._run_step(str(job["job_id"]), step, answer, build_prompt, log, finish)
         return answer or ""
 
     # ---------- card jobs ----------
@@ -356,7 +401,12 @@ class Executor:
                         self.repo_path, job["branch_name"], job["base_branch"], job["title"], job.get("description", "")
                     )
                     await log("system", f"Pull request: {url}\n")
-                await self._run_steps(job, lambda step, chained: build_card_prompt(job, step, chained), log)
+                await self._run_steps(
+                    job,
+                    lambda step, chained, warnings: build_card_prompt(job, step, chained, warnings),
+                    log,
+                    handoff_finisher(job),
+                )
                 result.update(
                     status="success",
                     commit_hash=await git.head_commit(self.repo_path),
@@ -384,7 +434,7 @@ class Executor:
         try:
             # Stage agents share the working tree too: a guard restore must never race another job's writes.
             async with self._repo_lock:
-                output = await self._run_steps(job, lambda step, chained: build_stage_prompt(job, step, chained), log)
+                output = await self._run_steps(job, lambda step, chained, _warnings: build_stage_prompt(job, step, chained), log)
             result.update(status="success", output=output)
         except asyncio.CancelledError:
             result.update(status="cancelled")

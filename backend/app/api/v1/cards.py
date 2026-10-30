@@ -9,6 +9,7 @@ from app.core.current_user import CurrentUserDep
 from app.models import FINAL_KEY, AgentRun, AgentRunLog, Delivery, KanbanBoard, TaskCard
 from app.schemas.agents import AgentRunRead
 from app.schemas.card_chain import CardChainRead
+from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
 from app.schemas.task_card import (
     AgentRunLogRead,
     CardMove,
@@ -22,6 +23,7 @@ from app.services import boards as board_service
 from app.services import card_chain
 from app.services import cards as card_service
 from app.services import deliveries as delivery_service
+from app.services import handoffs as handoff_service
 from app.services import projects as project_service
 from app.services.errors import CardNotFoundError, ConflictError, ValidationFailed
 from app.services.orchestrator import active_card_filter, get_card, orchestrator
@@ -158,6 +160,27 @@ async def read_card_runs(card_id: uuid.UUID, session: SessionDep) -> list[AgentR
 async def read_card_chain(card_id: uuid.UUID, session: SessionDep) -> CardChainRead:
     """Agents of the card's current column, each with its latest run and whether it can restart or stop."""
     return await card_chain.build_chain_view(session, await get_card(session, card_id))
+
+
+@router.get("/cards/{card_id}/handoffs", response_model=CardHandoffsRead)
+async def read_card_handoffs(card_id: uuid.UUID, session: SessionDep) -> CardHandoffsRead:
+    """Newest handoff version of each column of the card's board, with their history (feature 027)."""
+    return await handoff_service.list_for_card(session, await get_card(session, card_id))
+
+
+@router.get("/cards/{card_id}/handoffs/{column_key}/{version}", response_model=CardHandoffRead)
+async def read_card_handoff_version(
+    card_id: uuid.UUID, column_key: str, version: int, session: SessionDep
+) -> CardHandoffRead:
+    return await handoff_service.get_version(session, await get_card(session, card_id), column_key, version)
+
+
+@router.post("/cards/{card_id}/handoffs", response_model=CardHandoffRead, status_code=status.HTTP_201_CREATED)
+async def create_card_handoff(
+    card_id: uuid.UUID, data: CardHandoffCreate, session: SessionDep, user: CurrentUserDep
+) -> CardHandoffRead:
+    """A new human version of a producing column's handoff; refused while the card's job runs."""
+    return await handoff_service.create_human(session, await get_card(session, card_id), data, user.id)
 
 
 @router.post("/cards/{card_id}/steps/{step_index}/restart", response_model=TaskCardRead)

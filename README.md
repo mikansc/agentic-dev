@@ -175,6 +175,19 @@ novamente" continua rodando a cadeia inteira. Pelo MCP: `get_card_chain`, `resta
 Decisão registrada em
 [`specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`](specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md).
 
+### Handoff entre colunas
+
+Em **Propriedades → Quadros Kanban**, cada coluna pode **produzir** e/ou **consumir** handoff (tudo vem
+desligado). Numa coluna produtora, o último agente recebe a instrução de terminar com um bloco
+`<handoff>{"summary", "decisions", "pending", "risks"}</handoff>`. Se o bloco faltar ou for inválido, a coluna
+falha; se a cadeia terminar com sucesso, uma nova versão do handoff é gravada no card. Uma coluna consumidora
+entrega ao seu **primeiro** agente a versão mais recente da última outra coluna que produziu; sem nenhuma, o
+card fica `failed` ("Handoff indisponível") e nenhum job é enviado. A aba **Handoff** do card mostra as versões
+e permite editar ou criar uma (gera uma versão humana, só com o card parado). Ao ligar o consumo na Review, a
+tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do handoff. Pelo MCP:
+`get_card_handoff` e `update_card_handoff`. Requer runner com protocolo 5. Decisão registrada em
+[`specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`](specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md).
+
 ## Consumo do Claude
 
 A aba **Consumo** das **Propriedades** do projeto (`/projects/<id>/settings/usage`) mostra os tokens e o custo
@@ -421,7 +434,7 @@ Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 
 ## Protocolo do Runner
 
-O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 4`; nenhuma
+O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 5`; nenhuma
 porta é aberta localmente. Runners de versões anteriores são recusados ("Runner outdated") — atualize o runner
 junto com o backend. Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
 reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. A versão 4
@@ -431,7 +444,9 @@ com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). Mensagens: `JOB_
 `STAGE_FINISHED`, `DISCOVER_FINISHED` (runner → nuvem). `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED` levam o campo
 opcional `usage` (tokens, custo estimado e consumo por modelo; ADR-0013): é aditivo, então a versão continua 4. Com vários
 quadros (ADR-0016), `JOB_DISPATCH` traz em `column` a chave da coluna no quadro do card (ex.: `c_1a2b3c4d` em colunas
-criadas pelo usuário) e os campos opcionais `column_name` e `board_name`, também aditivos. Detalhes em
+criadas pelo usuário) e os campos opcionais `column_name` e `board_name`, também aditivos. A versão 5 traz o handoff
+entre colunas (ADR-0017): `JOB_DISPATCH` ganha `produce_handoff` e `handoff` (o handoff consumido), e o último
+`AGENT_RUN_FINISHED` de uma coluna produtora leva o bloco `<handoff>` extraído e validado. Detalhes em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
 os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
 

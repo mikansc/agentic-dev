@@ -12,6 +12,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
 from app.models.enums import COLUMN_KEY_MAX, PHASE_KEY_MAX, CardStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+from app.schemas.handoff import DispatchHandoff
 
 # Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
 PhaseKey = Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)]
@@ -19,8 +20,9 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 
 # Runners speaking an older protocol are refused at registration: v1 would ignore `steps`,
 # v2 would ignore `previous_output` of a restarted chain (feature 016), v3 would run a
-# DISCOVER_DISPATCH as a stage job (feature 019, ADR-0012).
-RUNNER_PROTOCOL_VERSION = 4
+# DISCOVER_DISPATCH as a stage job (feature 019, ADR-0012), v4 would ignore the column handoff
+# (feature 027, ADR-0017).
+RUNNER_PROTOCOL_VERSION = 5
 
 
 class _Msg(BaseModel):
@@ -162,6 +164,9 @@ class AgentRunFinished(_Msg):
     error: str | None = None
     finished_at: datetime | None = None
     usage: RunUsage | None = None
+    # Feature 027: only on the last step of a producing column, status "success" — the block the runner
+    # extracted and validated; the cloud validates it again before keeping it.
+    handoff: dict[str, Any] | None = None
 
 
 RunnerMessage = Annotated[
@@ -210,6 +215,10 @@ class JobDispatch(_Msg):
     # Restarts from step N > 0: output of the last successful run of step N-1, the chain's
     # initial input (feature 016). `steps` then starts at that step's original index.
     previous_output: str | None = None
+    # Feature 027: the last step must end with a valid <handoff> block (the runner adds the instruction).
+    produce_handoff: bool = False
+    # Newest handoff of the last other column that produced one; the runner shows it to step 0 only.
+    handoff: DispatchHandoff | None = None
 
 
 class JobCancel(_Msg):
@@ -333,6 +342,15 @@ class BoardsUpdatedEvent(_Msg):
 
     type: Literal["BOARDS_UPDATED"] = "BOARDS_UPDATED"
     project_id: uuid.UUID
+
+
+class CardHandoffEvent(_Msg):
+    """A new handoff version was saved for a card (feature 027); clients refetch its handoffs."""
+
+    type: Literal["CARD_HANDOFF"] = "CARD_HANDOFF"
+    card_id: uuid.UUID
+    column_key: str
+    version: int
 
 
 class DiscoverUpdatedEvent(_Msg):

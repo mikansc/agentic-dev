@@ -11,6 +11,9 @@ import type {
   BoardColumns,
   BoardPipeline,
   CardChain,
+  CardHandoff,
+  CardHandoffs,
+  HandoffContent,
   CardInput,
   Delivery,
   DeliveryPhase,
@@ -106,7 +109,14 @@ export interface PipelineUpdate {
 /** Body of PUT /boards/{id}/columns: the whole ordered list; items without `key` are new columns. */
 export interface BoardColumnsUpdate {
   expected_version: number;
-  columns: { key: ColumnKey | null; name: string; description: string | null; auto_advance: boolean }[];
+  columns: {
+    key: ColumnKey | null;
+    name: string;
+    description: string | null;
+    auto_advance: boolean;
+    handoff_produces: boolean;
+    handoff_consumes: boolean;
+  }[];
 }
 
 export interface BoardCreate {
@@ -202,6 +212,9 @@ export const api = {
   listAgents: (projectId: string) => data<Agent[]>(http.get(`/projects/${projectId}/agents`)),
   getAgent: (projectId: string, agentId: string) =>
     data<AgentDetail>(http.get(`/projects/${projectId}/agents/${agentId}`)),
+  /** The project's "PR writer" agent, created from the preset when missing (feature 027). */
+  ensurePrWriterAgent: (projectId: string) =>
+    data<AgentDetail>(http.post(`/projects/${projectId}/agents/presets/pr-writer`)),
   createAgent: (projectId: string, body: AgentInput) =>
     data<AgentDetail>(http.post(`/projects/${projectId}/agents`, body)),
   updateAgent: (projectId: string, agentId: string, body: Partial<AgentInput>) =>
@@ -257,6 +270,11 @@ export const api = {
   getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),
   getCardRuns: (cardId: string) => data<AgentRun[]>(http.get(`/cards/${cardId}/runs`)),
   getCardChain: (cardId: string) => data<CardChain>(http.get(`/cards/${cardId}/chain`)),
+  getCardHandoffs: (cardId: string) => data<CardHandoffs>(http.get(`/cards/${cardId}/handoffs`)),
+  getCardHandoffVersion: (cardId: string, columnKey: ColumnKey, version: number) =>
+    data<CardHandoff>(http.get(`/cards/${cardId}/handoffs/${columnKey}/${version}`)),
+  createCardHandoff: (cardId: string, columnKey: ColumnKey, content: HandoffContent) =>
+    data<CardHandoff>(http.post(`/cards/${cardId}/handoffs`, { column_key: columnKey, content })),
 
   // Usage dashboard (feature 020): repeated `status` params, as FastAPI reads lists.
   getUsageSummary: (query: UsageQuery) =>
