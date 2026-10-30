@@ -12,7 +12,7 @@ from app.core.database import db
 from app.models import TaskCard
 from app.services.errors import CardBusyError
 from app.services.orchestrator import orchestrator
-from tests.conftest import add_card_run, bearer, chain_card, issue, make_chain, make_project, set_card
+from tests.conftest import add_card_run, bearer, chain_card, issue, make_chain, make_project, set_card, set_column_pipelines
 from tests.test_websocket_protocol import register
 
 API = "/api/v1"
@@ -226,7 +226,7 @@ def test_queued_restart_fails_when_the_chain_changed(client: TestClient) -> None
     project, agents, card, _ = _failed_at_coder(client)
     assert _restart(client, card["id"], 1, agents[1]["id"]).json()["status"] == "queued"
     steps = [{"agent_id": agents[0]["id"]}, {"agent_id": agents[2]["id"], "chain_previous": True}]
-    client.put(f"{API}/projects/{project['id']}/pipeline", json={"phases": {}, "columns": {"doing": {"steps": steps}}})
+    set_column_pipelines(client, project["id"], {"doing": (steps, False)})
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
         _sync(runner)  # no JOB_DISPATCH before the ack

@@ -7,10 +7,13 @@ from pydantic import Field
 
 from agentic_mcp.client import ApiClient
 from agentic_mcp.results import LOG_LIMITS, paginate, truncate_fields
+from agentic_mcp.tools.boards import resolve_board, resolve_card
 from agentic_mcp.tools._common import (
     READ_ONLY,
     AgentId,
+    BoardRef,
     CardId,
+    CardProjectId,
     ColumnParam,
     DeliveryId,
     Limit,
@@ -21,16 +24,22 @@ from agentic_mcp.tools._common import (
 )
 
 PROJECT_FIELDS = ("id", "name", "description", "repo_url", "default_branch", "runner_online")
-COLUMN_ORDER = ("backlog", "todo", "doing", "review", "staging", "production")
 # The API returns at most this many log lines (the most recent ones).
 LOG_FETCH = 2000
 UI_HINT = "o texto completo está na interface web do Agentic Dev."
+# Column order of a board without custom columns, used when the cards do not say their board.
+DEFAULT_COLUMNS = ("backlog", "todo", "doing", "review", "staging", "production")
 
 
-def _board_order(card: dict[str, Any]) -> tuple[int, int]:
-    column = card.get("column")
-    rank = COLUMN_ORDER.index(column) if column in COLUMN_ORDER else len(COLUMN_ORDER)
-    return rank, int(card.get("position") or 0)
+def _board_order(columns: list[str]) -> Any:
+    """Cards by the position of their column on the board (feature 026), then by position in it."""
+
+    def key(card: dict[str, Any]) -> tuple[int, int]:
+        column = card.get("column")
+        rank = columns.index(column) if column in columns else len(columns)
+        return rank, int(card.get("position") or 0)
+
+    return key
 
 
 def _chronological(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -175,13 +184,15 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Quadro Kanban do projeto: cards ativos das entregas ativas e cards avulsos (sem entrega), ordenados por "
-            "coluna e posição, com status e branch. Filtre por entrega (delivery_id), só avulsos (standalone) e/ou "
-            "por coluna (column); include_archived=true inclui os cards já implantados."
+            "Um quadro Kanban do projeto (board_id; omitido, o quadro padrão): cards ativos das entregas ativas e "
+            "cards avulsos (sem entrega), ordenados por coluna e posição, com chave (ex.: SPEC-7), status e branch. "
+            "Filtre por entrega (delivery_id), só avulsos (standalone) e/ou por coluna (column); "
+            "include_archived=true inclui os cards já implantados."
         ),
     )
     async def get_kanban_board(
         project_id: ProjectId,
+        board_id: BoardRef = None,
         delivery_id: Annotated[str | None, Field(description="Mostra só os cards desta entrega (UUID).")] = None,
         column: Annotated[ColumnParam | None, Field(description="Mostra só os cards desta coluna.")] = None,
         standalone: Annotated[bool, Field(description="true para mostrar só os cards avulsos (sem entrega).")] = False,
@@ -191,11 +202,22 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         limit: Limit = None,
         offset: Offset = 0,
     ) -> dict[str, Any]:
-        params = {"delivery_id": delivery_id, "standalone": standalone or None, "include_archived": include_archived or None}
+        # Omitted, the API answers with the default board.
+        board = await resolve_board(client, project_id, board_id) if board_id is not None else None
+        params = {
+            "board_id": board,
+            "delivery_id": delivery_id,
+            "standalone": standalone or None,
+            "include_archived": include_archived or None,
+        }
         cards = await client.get(f"/projects/{project_id}/board", params=params)
         if column is not None:
             cards = [card for card in cards if card.get("column") == column]
-        return paginate(sorted(cards, key=_board_order), limit, offset)
+        columns = list(DEFAULT_COLUMNS)
+        board_of_cards = board or (cards[0].get("board_id") if cards else None)
+        if board_of_cards is not None:
+            columns = [c["key"] for c in (await client.get(f"/boards/{board_of_cards}/columns"))["columns"]]
+        return paginate(sorted(cards, key=_board_order(columns)), limit, offset)
 
     @tool(
         mcp,
@@ -219,7 +241,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description="Detalhes de um card: título, descrição, coluna, status, branch, commit, último resumo e último erro.",
     )
-    async def get_card(card_id: CardId) -> dict[str, Any]:
+    async def get_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.get(f"/cards/{card_id}")
         return result
 
@@ -231,7 +254,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "avisos e job_id. Use o job_id em get_card_logs para ver os logs de uma execução."
         ),
     )
-    async def list_card_runs(card_id: CardId, limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
+    async def list_card_runs(card_id: CardId, limit: Limit = None, offset: Offset = 0, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         runs = await client.get(f"/cards/{card_id}/runs")
         page = paginate([_run_view(run) for run in _chronological(runs)], limit, offset)
         result: dict[str, Any] = truncate_fields(page, hint=UI_HINT)
@@ -246,7 +270,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "stop_card_agent."
         ),
     )
-    async def get_card_chain(card_id: CardId) -> dict[str, Any]:
+    async def get_card_chain(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         chain: dict[str, Any] = await client.get(f"/cards/{card_id}/chain")
         steps = [
             {**step, "latest_run": None if step.get("latest_run") is None else _run_view(step["latest_run"])}
@@ -265,10 +290,12 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     )
     async def get_card_logs(
         card_id: CardId,
+        project_id: CardProjectId = None,
         job_id: Annotated[str | None, Field(description="Só os logs desta execução (job_id de list_card_runs).")] = None,
         limit: Annotated[int | None, Field(description="Linhas por página (padrão 200, máximo 2000).")] = None,
         offset: Offset = 0,
     ) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         lines = await client.get(f"/cards/{card_id}/logs", params={"limit": LOG_FETCH, "job_id": job_id})
         page = paginate(lines, limit, offset, limits=LOG_LIMITS)
         page["older_available"] = len(lines) >= LOG_FETCH
@@ -299,12 +326,21 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Pipelines do projeto: os agentes de cada fase de refinamento e de cada coluna do Kanban, em ordem, "
-            "e se a coluna avança automaticamente (auto_advance)."
+            "Pipelines do projeto: os agentes de cada fase de refinamento e, de um quadro Kanban (board_id; "
+            "omitido, o quadro padrão), os agentes de cada coluna, em ordem, e se a coluna avança automaticamente "
+            "(auto_advance)."
         ),
     )
-    async def get_pipeline(project_id: ProjectId) -> dict[str, Any]:
+    async def get_pipeline(project_id: ProjectId, board_id: BoardRef = None) -> dict[str, Any]:
         result: dict[str, Any] = await client.get(f"/projects/{project_id}/pipeline")
+        board = await resolve_board(client, project_id, board_id)
+        steps = (await client.get(f"/boards/{board}/pipeline"))["columns"]
+        columns = (await client.get(f"/boards/{board}/columns"))["columns"]
+        result["board_id"] = board
+        result["columns"] = {
+            c["key"]: {"name": c["name"], "steps": steps.get(c["key"], []), "auto_advance": c["auto_advance"]}
+            for c in columns
+        }
         return result
 
     @tool(

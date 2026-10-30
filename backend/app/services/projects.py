@@ -8,9 +8,7 @@ from app.core.security import display_prefix, generate_runner_token, hash_token
 from app.models import (
     DISCOVER_TARGET,
     Agent,
-    ColumnConfig,
     EXECUTION,
-    KanbanColumn,
     PipelineScope,
     PipelineStep,
     Project,
@@ -18,8 +16,8 @@ from app.models import (
 )
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.agents import AgentSummary, StepRead, StepWrite
-from app.schemas.stage_config import ColumnPipelineRead, PhasePipelineRead, PipelineRead, PipelineUpdate
-from app.services import app_settings
+from app.schemas.stage_config import PhasePipelineRead, PipelineRead, PipelineUpdate
+from app.services import boards as board_service
 from app.services.delivery_phases import ordered_phases, seed_defaults
 from app.services.discover_defaults import ensure_discover_defaults
 from app.services.connection_manager import manager
@@ -42,9 +40,8 @@ async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
 
 async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Project, str]:
     project = Project(**data.model_dump())
-    # Copied once: later changes to the global defaults never reach existing projects.
-    auto = (await app_settings.effective_for(session)).new_project_auto_advance
-    project.column_configs = [ColumnConfig(column=col, auto_advance=auto.get(col, False)) for col in KanbanColumn]
+    # The default board copies the global auto-advance once: later changes never reach existing boards.
+    project.boards = [await board_service.new_default_board(session, project)]
     seed_defaults(project)
     session.add(project)
     await session.flush()
@@ -102,12 +99,17 @@ def _step_read(step: PipelineStep) -> StepRead:
 async def get_steps(
     session: AsyncSession, project_id: uuid.UUID, scope: PipelineScope, target: str
 ) -> list[PipelineStep]:
-    """Ordered steps of one pipeline, with their agent loaded."""
+    """Ordered steps of one phase or discover pipeline, with their agent loaded (column steps: boards)."""
     return list(
         (
             await session.scalars(
                 select(PipelineStep)
-                .where(PipelineStep.project_id == project_id, PipelineStep.scope == scope, PipelineStep.target == target)
+                .where(
+                    PipelineStep.project_id == project_id,
+                    PipelineStep.board_id.is_(None),
+                    PipelineStep.scope == scope,
+                    PipelineStep.target == target,
+                )
                 .order_by(PipelineStep.position)
             )
         ).all()
@@ -117,38 +119,22 @@ async def get_steps(
 async def get_pipeline(session: AsyncSession, project_id: uuid.UUID) -> PipelineRead:
     steps = (
         await session.scalars(
-            select(PipelineStep).where(PipelineStep.project_id == project_id).order_by(PipelineStep.position)
+            select(PipelineStep)
+            .where(PipelineStep.project_id == project_id, PipelineStep.board_id.is_(None))
+            .order_by(PipelineStep.position)
         )
     ).all()
-    columns = (await session.scalars(select(ColumnConfig).where(ColumnConfig.project_id == project_id))).all()
     grouped: dict[tuple[PipelineScope, str], list[StepRead]] = {}
     for step in steps:
         grouped.setdefault((step.scope, step.target), []).append(_step_read(step))
-    auto = {c.column: c.auto_advance for c in columns}
     return PipelineRead(
         phases=[
             PhasePipelineRead(key=phase.key, name=phase.name, steps=grouped.get((PipelineScope.PHASE, phase.key), []))
             for phase in await ordered_phases(session, project_id)
             if phase.key != EXECUTION
         ],
-        columns={
-            col: ColumnPipelineRead(
-                steps=grouped.get((PipelineScope.COLUMN, col.value), []), auto_advance=auto.get(col, False)
-            )
-            for col in KanbanColumn
-        },
         discover=grouped.get((PipelineScope.DISCOVER, DISCOVER_TARGET), []),
     )
-
-
-async def get_column_config(session: AsyncSession, project_id: uuid.UUID, column: KanbanColumn) -> ColumnConfig:
-    cfg = await session.scalar(
-        select(ColumnConfig).where(ColumnConfig.project_id == project_id, ColumnConfig.column == column)
-    )
-    if cfg is None:
-        cfg = ColumnConfig(project_id=project_id, column=column, auto_advance=False)
-        session.add(cfg)
-    return cfg
 
 
 async def _validate_agents(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> None:
@@ -161,12 +147,6 @@ async def _validate_agents(session: AsyncSession, project_id: uuid.UUID, data: P
         errors += [
             {"loc": ["phases", phase, i, "agent_id"], "msg": "Agent not found in project"}
             for i, s in enumerate(steps)
-            if s.agent_id not in known
-        ]
-    for column, pipeline in data.columns.items():
-        errors += [
-            {"loc": ["columns", column.value, "steps", i, "agent_id"], "msg": "Agent not found in project"}
-            for i, s in enumerate(pipeline.steps)
             if s.agent_id not in known
         ]
     if data.discover is not None:
@@ -207,7 +187,10 @@ async def _replace_steps(
 ) -> None:
     await session.execute(
         delete(PipelineStep).where(
-            PipelineStep.project_id == project_id, PipelineStep.scope == scope, PipelineStep.target == target
+            PipelineStep.project_id == project_id,
+            PipelineStep.board_id.is_(None),
+            PipelineStep.scope == scope,
+            PipelineStep.target == target,
         )
     )
     # Flush the delete first so the (project, scope, target, position) unique key is free again.
@@ -242,10 +225,6 @@ async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: Pi
     await _validate_discover(session, data)
     for phase, steps in data.phases.items():
         await _replace_steps(session, project_id, PipelineScope.PHASE, phase, steps)
-    for column, pipeline in data.columns.items():
-        await _replace_steps(session, project_id, PipelineScope.COLUMN, column.value, pipeline.steps)
-        col = await get_column_config(session, project_id, column)
-        col.auto_advance = pipeline.auto_advance
     if data.discover is not None:
         # The discover agent never chains a previous output.
         steps = [s.model_copy(update={"chain_previous": False}) for s in data.discover]
@@ -254,11 +233,3 @@ async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: Pi
     session.expire_all()
     return await get_pipeline(session, project_id)
 
-
-async def set_auto_advance(
-    session: AsyncSession, project_id: uuid.UUID, column: KanbanColumn, auto_advance: bool
-) -> PipelineRead:
-    col = await get_column_config(session, project_id, column)
-    col.auto_advance = auto_advance
-    await session.commit()
-    return await get_pipeline(session, project_id)

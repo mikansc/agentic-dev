@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -51,12 +51,37 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
 
 
 class PipelineStep(UUIDPrimaryKey, Timestamps, Base):
-    """One position of a phase or column pipeline. `target` is a phase key or a KanbanColumn value."""
+    """One position of a phase or column pipeline. `target` is a phase key or a column key of `board_id`."""
 
     __tablename__ = "pipeline_steps"
-    __table_args__ = (UniqueConstraint("project_id", "scope", "target", "position"),)
+    __table_args__ = (
+        # Column steps belong to a board (feature 026); phase and discover steps to the project only.
+        CheckConstraint("(scope = 'column') = (board_id IS NOT NULL)", name="column_steps_have_board"),
+        Index(
+            "uq_pipeline_steps_project_target",
+            "project_id",
+            "scope",
+            "target",
+            "position",
+            unique=True,
+            postgresql_where=text("board_id IS NULL"),
+            sqlite_where=text("board_id IS NULL"),
+        ),
+        Index(
+            "uq_pipeline_steps_board_target",
+            "board_id",
+            "target",
+            "position",
+            unique=True,
+            postgresql_where=text("board_id IS NOT NULL"),
+            sqlite_where=text("board_id IS NOT NULL"),
+        ),
+    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    board_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("kanban_boards.id", ondelete="CASCADE"), index=True, default=None
+    )
     scope: Mapped[PipelineScope] = mapped_column(str_enum(PipelineScope))
     target: Mapped[str] = mapped_column(String(40))
     position: Mapped[int] = mapped_column(Integer)
@@ -82,6 +107,10 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     )
     delivery_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("deliveries.id", ondelete="CASCADE"), index=True, default=None
+    )
+    # Board of the card's column for card runs (feature 026); None for phase and discover runs.
+    board_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("kanban_boards.id", ondelete="SET NULL"), default=None
     )
     scope: Mapped[PipelineScope] = mapped_column(str_enum(PipelineScope))
     target: Mapped[str] = mapped_column(String(40))

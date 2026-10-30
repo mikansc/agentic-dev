@@ -6,8 +6,9 @@ import { useProjectPhases } from '../../hooks/useProjectPhases';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row, TextArea } from '../../styles/ui';
-import type { Delivery, Stage } from '../../types/api';
+import { TASK_BREAKDOWN, type Delivery, type ExecutionPreview, type Stage } from '../../types/api';
 import { StageRuns } from '../runs/AgentRunList';
+import { ExecutionConfirmDialog } from './ExecutionConfirmDialog';
 import { Terminal } from '../terminal/Terminal';
 
 // Hints for the default phases; keys never change on rename, and phases added by a project have none.
@@ -35,6 +36,8 @@ export function StageEditor({ delivery, stage, editable }: Props) {
   const queryClient = useQueryClient();
   const [content, setContent] = useState(stage.content);
   const [error, setError] = useState<string | null>(null);
+  // Leaving Task Breakdown creates the cards on the default board: confirmed in a dialog first (FR-034).
+  const [preview, setPreview] = useState<ExecutionPreview | null>(null);
   const liveLogs = useLiveLogs(stageLogKey(delivery.id, stage.phase));
   const dirty = content !== stage.content;
   const p = delivery.project_id;
@@ -59,10 +62,20 @@ export function StageEditor({ delivery, stage, editable }: Props) {
     },
     onSuccess: () => {
       setError(null);
+      setPreview(null);
       refresh();
     },
     onError: (err) => setError(errorMessage(err)),
   });
+  const askExecution = useMutation({
+    mutationFn: () => api.getExecutionPreview(p, delivery.id),
+    onSuccess: (data) => {
+      setError(null);
+      setPreview(data);
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+  const advance = () => (stage.phase === TASK_BREAKDOWN ? askExecution.mutate() : mutation.mutate('advance'));
 
   const running = stage.status === 'running';
   const tasks = stage.artifacts.tasks ?? [];
@@ -114,12 +127,21 @@ export function StageEditor({ delivery, stage, editable }: Props) {
           </Button>
           <Button
             $variant="primary"
-            onClick={() => mutation.mutate('advance')}
-            disabled={stage.status !== 'approved' || dirty || mutation.isPending}
+            onClick={advance}
+            disabled={stage.status !== 'approved' || dirty || mutation.isPending || askExecution.isPending}
           >
             {stage.phase === 'task_breakdown' ? 'Concluir refinamento' : 'Próxima fase'} <ArrowRight size={14} />
           </Button>
         </Row>
+      )}
+      {preview && (
+        <ExecutionConfirmDialog
+          preview={preview}
+          pending={mutation.isPending}
+          error={mutation.error ? errorMessage(mutation.error) : null}
+          onConfirm={() => mutation.mutate('advance')}
+          onCancel={() => setPreview(null)}
+        />
       )}
     </div>
   );

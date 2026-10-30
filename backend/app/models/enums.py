@@ -1,18 +1,33 @@
 from enum import StrEnum
 
 
-class KanbanColumn(StrEnum):
-    BACKLOG = "backlog"
-    TODO = "todo"
-    DOING = "doing"
-    REVIEW = "review"
-    STAGING = "staging"
-    PRODUCTION = "production"
+# Kanban columns are configured per board (table board_columns, ADR-0016). Every board keeps an
+# initial and a final column whose keys never change; the others are added, renamed and removed.
+INITIAL_KEY = "backlog"  # new cards land here; only here can they be edited or deleted
+FINAL_KEY = "production"  # a successful run here (or entering it without agents) archives the card
+# (key, name) of the columns every board starts with.
+DEFAULT_COLUMNS: tuple[tuple[str, str], ...] = (
+    (INITIAL_KEY, "Backlog"),
+    ("todo", "To Do"),
+    ("doing", "Doing"),
+    ("review", "Review"),
+    ("staging", "Staging"),
+    (FINAL_KEY, "Production"),
+)
+COLUMN_KEY_MAX = 40
+COLUMN_NAME_MAX = 60
+COLUMN_DESCRIPTION_MAX = 80
+MAX_COLUMNS = 12
+BOARD_NAME_MAX = 60
+BOARD_DESCRIPTION_MAX = 160
+BOARD_PREFIX_MIN = 2
+BOARD_PREFIX_MAX = 10
 
-    def next(self) -> "KanbanColumn | None":
-        order = list(KanbanColumn)
-        idx = order.index(self)
-        return order[idx + 1] if idx + 1 < len(order) else None
+
+class ColumnRole(StrEnum):
+    INITIAL = "initial"
+    FINAL = "final"
+    FREE = "free"
 
 
 # Delivery phases are configured per project (table delivery_phases, ADR-0005). Columns that

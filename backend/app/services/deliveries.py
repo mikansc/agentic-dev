@@ -7,8 +7,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import EXECUTION, TASK_BREAKDOWN, Delivery, DeliveryStageData, KanbanColumn, StageStatus, TaskCard
+from app.models import (
+    EXECUTION,
+    INITIAL_KEY,
+    TASK_BREAKDOWN,
+    Delivery,
+    DeliveryStageData,
+    KanbanBoard,
+    StageStatus,
+    TaskCard,
+)
 from app.schemas.delivery import DeliveryCreate, StageUpdate
+from app.services import boards as board_service
 from app.services.delivery_archive import broadcast_delivery, ensure_active
 from app.services.delivery_phases import lock_project, next_phase, ordered_phases
 from app.services.errors import ConflictError, NotFoundError
@@ -103,10 +113,11 @@ async def approve_stage(session: AsyncSession, delivery: Delivery, phase: str) -
     return stage
 
 
-async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Delivery:
+async def advance_delivery(session: AsyncSession, delivery: Delivery) -> tuple[Delivery, KanbanBoard | None]:
     """Moves the delivery to its next phase; requires the current phase's artifact to be approved.
 
-    Leaving Task Breakdown generates one Backlog card per task and enters Execution.
+    Leaving Task Breakdown generates one Backlog card per task on the project's default board and
+    enters Execution; that board is returned too (None for other phases).
     """
     ensure_active(delivery)
     following = next_phase(await ordered_phases(session, delivery.project_id), delivery.phase)
@@ -117,17 +128,23 @@ async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Deliver
         raise ConflictError(f"Phase '{delivery.phase}' must be approved before advancing")
 
     new_cards: list[TaskCard] = []
+    board: KanbanBoard | None = None
     if following.key == EXECUTION:
-        start = await orchestrator._next_position(session, delivery.project_id, KanbanColumn.BACKLOG)
-        for position, task in enumerate(parse_tasks(current.content, current.artifacts), start=start):
+        board = await board_service.get_default_board(session, delivery.project_id)
+        tasks = parse_tasks(current.content, current.artifacts)
+        start = await orchestrator._next_position(session, board.id, INITIAL_KEY)
+        first = await board_service.allocate_card_numbers(session, board, len(tasks)) if tasks else 0
+        for i, task in enumerate(tasks):
             new_cards.append(
                 TaskCard(
                     project_id=delivery.project_id,
+                    board=board,
+                    number=first + i,
                     delivery_id=delivery.id,
                     title=task["title"],
                     description=task["description"],
-                    column=KanbanColumn.BACKLOG,
-                    position=position,
+                    column=INITIAL_KEY,
+                    position=start + i,
                 )
             )
         session.add_all(new_cards)
@@ -139,7 +156,19 @@ async def advance_delivery(session: AsyncSession, delivery: Delivery) -> Deliver
     for card in new_cards:
         await orchestrator.trigger_column(session, card)
     await _broadcast(delivery)
-    return await get_delivery(session, delivery.id, with_cards=True)
+    return await get_delivery(session, delivery.id, with_cards=True), board
+
+
+async def execution_preview(session: AsyncSession, delivery: Delivery) -> tuple[KanbanBoard, int]:
+    """Where and how many cards advancing to Execution would create (FR-034); only from an
+    approved Task Breakdown that is followed by Execution."""
+    ensure_active(delivery)
+    following = next_phase(await ordered_phases(session, delivery.project_id), delivery.phase)
+    current = stage_of(delivery, delivery.phase)
+    if following is None or following.key != EXECUTION or current.status != StageStatus.APPROVED:
+        raise ConflictError("A entrega não está pronta para ir para a Execução")
+    board = await board_service.get_default_board(session, delivery.project_id)
+    return board, len(parse_tasks(current.content, current.artifacts))
 
 
 async def _broadcast(delivery: Delivery) -> None:

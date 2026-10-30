@@ -116,7 +116,7 @@ def test_write_token_can_write(client: TestClient) -> None:
 
 
 def test_token_has_the_owners_permissions(client: TestClient) -> None:
-    body = {"instance_name": "Acme", "new_project_auto_advance": {c.value: False for c in advanceable_columns()}}
+    body = {"instance_name": "Acme", "new_project_auto_advance": {key: False for key in advanceable_columns()}}
     _, plain = issue(owner="alice", scope="write")
     response = client.put("/api/v1/settings", json=body, headers=bearer(plain))
     assert response.status_code == 403

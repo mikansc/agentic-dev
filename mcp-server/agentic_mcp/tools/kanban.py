@@ -8,10 +8,13 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from agentic_mcp.client import ApiClient, ToolError
+from agentic_mcp.tools.boards import resolve_board, resolve_card
 from agentic_mcp.tools._common import (
     DESTRUCTIVE,
     WRITE,
+    BoardRef,
     CardId,
+    CardProjectId,
     ChainAgentId,
     ColumnParam,
     ProjectId,
@@ -28,9 +31,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria um card no Backlog do Kanban do projeto. Informe delivery_id para vinculá-lo a uma entrega ativa; "
-            "sem ele, o card é avulso. Para gerar cards a partir da Lista de Tarefas, use update_phase_content + "
-            "approve_phase + advance_delivery na fase task_breakdown."
+            "Cria um card no Backlog de um quadro Kanban do projeto (board_id; omitido, o quadro padrão). Informe "
+            "delivery_id para vinculá-lo a uma entrega ativa, o que só vale no quadro padrão; sem ele, o card é "
+            "avulso. Para gerar cards a partir da Lista de Tarefas, use update_phase_content + approve_phase + "
+            "advance_delivery na fase task_breakdown."
         ),
     )
     async def create_card(
@@ -40,10 +44,12 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         delivery_id: Annotated[
             str | None, Field(description="Entrega ativa do projeto à qual vincular o card (UUID); omita para card avulso.")
         ] = None,
+        board_id: BoardRef = None,
     ) -> dict[str, Any]:
-        result: dict[str, Any] = await client.post(
-            f"/projects/{project_id}/cards", json={"title": title, "description": description, "delivery_id": delivery_id}
-        )
+        # Omitted, the API uses the default board.
+        board = await resolve_board(client, project_id, board_id) if board_id is not None else None
+        body = {"title": title, "description": description, "delivery_id": delivery_id, "board_id": board}
+        result: dict[str, Any] = await client.post(f"/projects/{project_id}/cards", json=body)
         return result
 
     @tool(
@@ -64,6 +70,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         unlink: Annotated[
             bool, Field(description="true para desvincular o card da entrega (vira card avulso).")
         ] = False,
+        project_id: CardProjectId = None,
     ) -> dict[str, Any]:
         if unlink and delivery_id is not None:
             raise ToolError(
@@ -80,6 +87,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "informe ao menos um de title, description, delivery_id ou unlink=true",
                 detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
             )
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.patch(
             f"/cards/{card_id}", json=body, keep_null=("delivery_id",) if unlink else ()
         )
@@ -98,17 +106,19 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         confirm: Annotated[
             bool, Field(description="Precisa ser true, depois de o usuário confirmar que quer excluir.")
         ] = False,
+        project_id: CardProjectId = None,
     ) -> None:
         if not confirm:
             raise ToolError("validacao", CONFIRM_DELETE, detalhes={"campos": [{"campo": "confirm", "regra": "deve ser true"}]})
+        card_id = await resolve_card(client, card_id, project_id)
         await client.delete(f"/cards/{card_id}")
 
     @tool(
         mcp,
         annotations=WRITE,
         description=(
-            "Move um card para outra coluna do Kanban, o que dispara os agentes configurados nessa coluna no runner "
-            "local (sem runner online, o card fica aguardando: status queued). Se houver uma execução em andamento, "
+            "Move um card para outra coluna do seu quadro (chave da coluna, veja list_boards), o que dispara os "
+            "agentes configurados nessa coluna no runner local (sem runner online, o card fica aguardando: status queued). Se houver uma execução em andamento, "
             "a resposta é conflito/job_running: confirme com o usuário e repita com force=true para interrompê-la."
         ),
     )
@@ -121,7 +131,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         force: Annotated[
             bool, Field(description="true para interromper a execução em andamento do card ao mover.")
         ] = False,
+        project_id: CardProjectId = None,
     ) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.post(
             f"/cards/{card_id}/move", json={"column": column, "position": position, "force": force}
         )
@@ -136,7 +148,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "use restart_card_agent."
         ),
     )
-    async def retry_card(card_id: CardId) -> dict[str, Any]:
+    async def retry_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.post(f"/cards/{card_id}/retry")
         return result
 
@@ -145,7 +158,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description="Cancela a execução de agentes em andamento no card; o card fica com status cancelled na mesma coluna.",
     )
-    async def cancel_card(card_id: CardId) -> dict[str, Any]:
+    async def cancel_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.post(f"/cards/{card_id}/cancel")
         return result
 
@@ -160,7 +174,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "cadeia inteira, use retry_card."
         ),
     )
-    async def restart_card_agent(card_id: CardId, step_index: StepIndex, agent_id: ChainAgentId) -> dict[str, Any]:
+    async def restart_card_agent(
+        card_id: CardId, step_index: StepIndex, agent_id: ChainAgentId, project_id: CardProjectId = None
+    ) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.post(
             f"/cards/{card_id}/steps/{step_index}/restart", json={"agent_id": agent_id}
         )
@@ -174,7 +191,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "cancelled. Depois, use restart_card_agent para retomar a partir dele."
         ),
     )
-    async def stop_card_agent(card_id: CardId, step_index: StepIndex, agent_id: ChainAgentId) -> dict[str, Any]:
+    async def stop_card_agent(
+        card_id: CardId, step_index: StepIndex, agent_id: ChainAgentId, project_id: CardProjectId = None
+    ) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.post(
             f"/cards/{card_id}/steps/{step_index}/stop", json={"agent_id": agent_id}
         )
@@ -184,10 +204,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Confirma a implantação de um card em Production e o arquiva (sai do quadro). Só vale para cards na "
-            "coluna production; nas demais, a resposta é conflito."
+            "Confirma a implantação de um card na coluna final do quadro (production) e o arquiva (sai do quadro). "
+            "Só vale para cards na coluna final; nas demais, a resposta é conflito."
         ),
     )
-    async def archive_card(card_id: CardId) -> dict[str, Any]:
+    async def archive_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.post(f"/cards/{card_id}/archive")
         return result

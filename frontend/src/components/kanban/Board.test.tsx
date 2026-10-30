@@ -1,29 +1,49 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { emptyPipeline, makeCard, renderWithProviders } from '../../test/utils';
+import { makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
 import { Board } from './Board';
 
 describe('Board', () => {
-  it('renders the six fixed columns with their cards', async () => {
-    vi.spyOn(api, 'getBoard').mockResolvedValue([
+  it("renders the board's columns, in order, with their cards", async () => {
+    const getBoard = vi.spyOn(api, 'getBoard').mockResolvedValue([
       makeCard({ id: 'a', title: 'Model', column: 'backlog' }),
       makeCard({ id: 'b', title: 'Endpoint', column: 'doing', status: 'running', branch_name: 'feature/x' }),
       makeCard({ id: 'c', title: 'Broken', column: 'doing', status: 'failed', last_error: 'tests failed', position: 1 }),
+      makeCard({ id: 'd', title: 'Spec', column: 'c_1a2b3c4d' }),
     ]);
-    const pipeline = emptyPipeline();
-    pipeline.columns.doing = {
-      steps: [{ agent_id: 'a1', chain_previous: false, agent: { name: 'Dev', model: null, skills: [], can_write: true } }],
-      auto_advance: true,
-    };
-    vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
+    const columns = makeBoardColumns([{}, {}, { auto_advance: true }]);
+    columns.columns.splice(1, 0, {
+      key: 'c_1a2b3c4d',
+      name: 'Spec review',
+      description: 'Revisão da spec',
+      role: 'free',
+      auto_advance: false,
+      active_cards: 1,
+    });
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(columns);
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({
+      columns: {
+        doing: [{ agent_id: 'a1', chain_previous: false, agent: { name: 'Dev', model: null, skills: [], can_write: true } }],
+      },
+    });
 
-    renderWithProviders(<Board projectId="p1" onOpenCard={() => {}} />);
+    renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
 
     expect(await screen.findByText('Model')).toBeInTheDocument();
-    for (const label of ['Backlog', 'To Do', 'Doing', 'Review', 'Staging', 'Production']) {
-      expect(screen.getByText(label)).toBeInTheDocument();
-    }
+    expect(getBoard).toHaveBeenCalledWith('p1', 'b2', undefined);
+    const headers = screen.getAllByTestId(/^column-/).map((c) => c.getAttribute('data-testid'));
+    expect(headers).toEqual([
+      'column-backlog',
+      'column-c_1a2b3c4d',
+      'column-todo',
+      'column-doing',
+      'column-review',
+      'column-staging',
+      'column-production',
+    ]);
+    expect(within(screen.getByTestId('column-c_1a2b3c4d')).getByText('Spec review')).toBeInTheDocument();
+    expect(within(screen.getByTestId('column-c_1a2b3c4d')).getByText('Spec')).toBeInTheDocument();
     const doing = screen.getByTestId('column-doing');
     expect(within(doing).getByText('Endpoint')).toBeInTheDocument();
     expect(within(doing).getByText('Executando')).toBeInTheDocument();

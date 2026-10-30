@@ -45,7 +45,7 @@ uv run agentic-runner start --token <TOKEN> --server-url ws://localhost:8000 --r
 
 ## Fases da entrega
 
-Cada projeto tem sua própria lista de fases, editada em **Pipelines → Fases da entrega**: adicionar,
+Cada projeto tem sua própria lista de fases, editada em **Propriedades → Pipelines → Fases da entrega**: adicionar,
 renomear e remover fases, salvando a lista inteira de uma vez.
 
 - **Lista de Tarefas** (gera os cards) e **Execução** (Kanban) são fixas no fim: podem ser renomeadas, mas não
@@ -82,11 +82,33 @@ A aba **Discover** do projeto transforma uma ideia numa Entrega por meio de uma 
   `send_idea_message`, `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até
   `active_turn` ficar nulo.
 
+## Quadros Kanban
+
+Um projeto pode ter vários quadros Kanban, cada um com suas colunas e os agentes de cada coluna — por exemplo,
+um quadro de movimentação manual e outro para um fluxo executado por speckit. Eles ficam em
+**Propriedades → Quadros Kanban**:
+
+- **Novo quadro**: nome (único no projeto), prefixo e descrição. O prefixo (2 a 10 letras, sugerido a partir do
+  nome e imutável) forma a chave legível dos cards, como `SPEC-7`, numerada por quadro e nunca reaproveitada.
+  O quadro nasce com as 6 colunas padrão, sem agentes, e com o avanço automático das configurações globais.
+- **Edição do quadro** (`/projects/<id>/settings/boards/<PREFIXO>`): título e descrição salvos ao sair do campo,
+  **Tornar padrão** e **Excluir quadro** (só um quadro não padrão e sem cards ativos; os arquivados vão junto).
+  As colunas usam os mesmos cards das fases: renomear, descrever, reordenar, adicionar (até 12), escolher os
+  agentes e ligar o avanço automático, tudo salvo na hora. **Backlog** e a coluna final (**Production**) são
+  fixas; a coluna final arquiva o card ao concluir. Uma coluna com cards ativos não pode ser removida.
+- **Kanban**: o seletor no topo troca o quadro exibido, guardado na URL (`?board=SPEC`; sem a query, o quadro
+  padrão). Um prefixo desconhecido cai no padrão com um aviso.
+- **Entregas** usam sempre o quadro padrão: ao concluir a Lista de Tarefas, a interface confirma em qual quadro
+  os cards serão criados. Cards vinculados a uma entrega só existem no quadro padrão.
+
+Decisão registrada em
+[`specs/026-multiple-kanban-boards/adr-0016-multiple-kanban-boards.md`](specs/026-multiple-kanban-boards/adr-0016-multiple-kanban-boards.md).
+
 ## Cards avulsos
 
 Além dos cards gerados pela Lista de Tarefas, dá para criar cards direto no Kanban com **+ Novo card**:
-título, descrição e, opcionalmente, uma entrega ativa (padrão **Nenhuma**, o card avulso). O card nasce no fim
-do Backlog e percorre as colunas com os mesmos agentes, branch e avanço automático dos cards de entrega.
+título, descrição e, no quadro padrão, opcionalmente uma entrega ativa (padrão **Nenhuma**, o card avulso). O card
+nasce no fim do Backlog do quadro exibido e percorre as colunas com os mesmos agentes, branch e avanço automático dos cards de entrega.
 
 - No Kanban, cards vinculados mostram um ícone com o nome da entrega no tooltip; avulsos não têm ícone.
 - Enquanto está no Backlog, sem agente executando ou em fila, qualquer card pode ser **editado** (título,
@@ -102,7 +124,8 @@ Decisão registrada em
 ## Agentes e pipelines
 
 Os agentes são cadastrados uma vez por projeto na aba **Agentes** (nome, descrição, modelo, prompt, skills) e
-selecionados nos pipelines de cada fase e coluna (aba **Pipelines**). Em cada passo dá para ligar
+selecionados nos pipelines de cada fase (**Propriedades → Pipelines**) e de cada coluna de cada quadro
+(**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
 "usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
 
 Cada execução devolve ao app a **resposta final** do agente, as skills chamadas e eventuais avisos (detalhe do
@@ -179,16 +202,18 @@ tinha. Decisão registrada em
 
 A navbar traz o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por nome),
 o botão **Novo projeto** e o status do runner, que leva à configuração dele. A sidebar lista as seções
-do projeto e pode ser recolhida. Cada seção tem endereço próprio:
+do projeto e pode ser recolhida; **Propriedades** abre uma sidebar própria (Voltar ao dashboard, Geral, Consumo,
+Pipelines e Quadros Kanban). Cada página tem endereço próprio:
 
 | Endereço | Página |
 |----------|--------|
-| `/projects/<id>/board` | Kanban |
+| `/projects/<id>/board` · `?board=<PREFIXO>` | Kanban do quadro padrão, ou do quadro indicado |
 | `/projects/<id>/deliveries` · `/deliveries/archive` | Entregas: abas Ativas e Arquivo |
-| `/projects/<id>/pipelines` · `/pipelines/columns` | Pipelines: abas Fases da entrega e Colunas do Kanban |
 | `/projects/<id>/agents` | Agentes |
 | `/projects/<id>/runner` | Configuração do runner |
-| `/projects/<id>/settings` · `/settings/usage` | Propriedades: abas Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
+| `/projects/<id>/settings` · `/settings/usage` | Propriedades: Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
+| `/projects/<id>/settings/pipelines` · `/pipelines/discover` | Propriedades: Pipelines, abas Fases da entrega e Discover |
+| `/projects/<id>/settings/boards` · `/boards/<PREFIXO>` | Propriedades: Quadros Kanban e a edição de um quadro |
 
 As configurações da conta ficam numa área própria, aberta por **Configurações** no menu do avatar. Ela tem
 sidebar própria, cujo primeiro item, **Voltar ao dashboard**, volta ao Kanban do projeto selecionado. A navbar
@@ -268,7 +293,7 @@ só quem tem `settings.manage` (administradores) altera, descarta ou restaura os
   Enquanto nenhum nome for salvo, vale `AGENTIC_APP_NAME` (padrão `Agentic Dev Control Plane`); o nome
   salvo prevalece sobre a variável. Para manter o nome curto antigo, use `AGENTIC_APP_NAME="Agentic Dev"`.
 - **Avanço automático padrão** (Backlog, To Do, Doing, Review e Staging): copiado para as colunas de cada
-  projeto criado depois. Projetos existentes não mudam.
+  quadro criado depois, inclusive o quadro inicial de novos projetos. Quadros existentes não mudam.
 - **Restaurar padrões**: pede confirmação, volta o nome a seguir `AGENTIC_APP_NAME` e desliga todas as colunas.
 
 API: `GET /api/v1/settings`, `PUT /api/v1/settings` e `POST /api/v1/settings/reset` (as duas últimas
@@ -361,13 +386,15 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (41).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
+**Operações (42).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
 arquivadas), `get_delivery`, `get_delivery_report`, `list_phase_runs`, `get_kanban_board`,
 `list_delivery_cards`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `list_agents`, `get_agent`,
-`get_pipeline`, `get_phases`, `get_global_settings`. Entregas: `create_delivery`, `update_phase_content`,
+`get_pipeline`, `get_phases`, `get_global_settings`, `list_boards`. Entregas: `create_delivery`, `update_phase_content`,
 `approve_phase`, `advance_delivery`, `run_phase_pipeline`, `archive_delivery`. Kanban: `create_card` (avulso
 ou numa entrega ativa), `update_card`, `delete_card`, `move_card`, `retry_card`, `cancel_card`, `archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar
-um agente específico da cadeia do card). Configuração: `create_project`, `update_project`,
+um agente específico da cadeia do card). As operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.:
+`SPEC`; omitido, o quadro padrão) e `card_id` como UUID ou chave legível (`SPEC-7`, com `project_id`).
+Configuração: `create_project`, `update_project`,
 `create_agent`, `update_agent`, `delete_agent`, `set_pipeline`, `set_column_auto_advance`, `update_phases`.
 
 As regras são as da interface (aprovar antes de avançar, fases bloqueadas com entregas ativas, runner
@@ -402,7 +429,9 @@ acrescenta os turnos de Discover: `DISCOVER_DISPATCH` (nuvem → runner) e `DISC
 com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH`,
 `DISCOVER_DISPATCH` (nuvem → runner); `HEARTBEAT`, `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`,
 `STAGE_FINISHED`, `DISCOVER_FINISHED` (runner → nuvem). `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED` levam o campo
-opcional `usage` (tokens, custo estimado e consumo por modelo; ADR-0013): é aditivo, então a versão continua 4. Detalhes em
+opcional `usage` (tokens, custo estimado e consumo por modelo; ADR-0013): é aditivo, então a versão continua 4. Com vários
+quadros (ADR-0016), `JOB_DISPATCH` traz em `column` a chave da coluna no quadro do card (ex.: `c_1a2b3c4d` em colunas
+criadas pelo usuário) e os campos opcionais `column_name` e `board_name`, também aditivos. Detalhes em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
 os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
 

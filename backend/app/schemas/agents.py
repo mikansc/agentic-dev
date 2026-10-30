@@ -70,9 +70,13 @@ class AgentUpdate(BaseModel):
 class Usage(BaseModel):
     scope: PipelineScope
     target: str
-    # Phase name for phase pipelines; columns keep their value (the label lives in the frontend).
+    # Phase name for phase pipelines, column name for column pipelines.
     target_name: str
     position: int
+    # Board of a column usage (feature 026); None for phases and discover.
+    board_id: uuid.UUID | None = None
+    board_prefix: str | None = None
+    board_name: str | None = None
 
 
 class AgentRead(BaseModel):

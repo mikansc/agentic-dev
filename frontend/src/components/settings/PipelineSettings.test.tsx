@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
@@ -16,69 +16,15 @@ function mockApi(pipeline: Pipeline = emptyPipeline(), agents = [dev, reviewer])
   return vi.spyOn(api, 'updatePipeline').mockImplementation(async () => pipeline);
 }
 
-function renderPage(route = '/projects/p1/pipelines') {
-  return renderWithProviders(withProject(<PipelinesPage />), { route, path: '/projects/:projectId/pipelines/:tab?' });
+// Pipelines is a page of the project properties (feature 026).
+function renderPage(route = '/projects/p1/settings/pipelines') {
+  return renderWithProviders(withProject(<PipelinesPage />), {
+    route,
+    path: '/projects/:projectId/settings/pipelines/:tab?',
+  });
 }
 
-const showColumns = () => userEvent.click(screen.getByRole('tab', { name: 'Colunas do Kanban' }));
-
 describe('PipelineSettings', () => {
-  it('toggles auto-advance per column', async () => {
-    mockApi();
-    const updated = emptyPipeline();
-    updated.columns.doing = { steps: [], auto_advance: true };
-    const toggle = vi.spyOn(api, 'setAutoAdvance').mockResolvedValue(updated);
-
-    renderPage('/projects/p1/pipelines/columns');
-    await userEvent.click(await screen.findByLabelText('Auto-advance Doing'));
-    expect(toggle).toHaveBeenCalledWith('p1', 'doing', true);
-    expect(await screen.findByLabelText('Auto-advance Doing')).toBeChecked();
-  });
-
-  it('builds steps by selecting catalog agents, without a prompt field', async () => {
-    const save = mockApi();
-    renderPage('/projects/p1/pipelines/columns');
-
-    const doing = await screen.findByTestId('pipeline-Doing');
-    await userEvent.click(within(doing).getByRole('button', { name: /passo/i }));
-    await userEvent.click(within(doing).getByRole('button', { name: /passo/i }));
-    expect(screen.queryByLabelText('Prompt')).not.toBeInTheDocument();
-
-    const second = within(doing).getByLabelText('Agente do passo 2');
-    expect(within(second).getAllByRole('option').map((o) => o.textContent)).toEqual(['Backend Dev', 'Reviewer']);
-    await userEvent.selectOptions(second, 'rev');
-    // The writable agent is flagged.
-    expect(within(doing).getAllByText('pode gravar')).toHaveLength(1);
-
-    await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
-    expect(save).toHaveBeenCalledTimes(1);
-    const body = save.mock.calls[0]![1];
-    expect(body.columns?.doing?.steps).toEqual([
-      { agent_id: 'dev', chain_previous: false },
-      { agent_id: 'rev', chain_previous: false },
-    ]);
-    expect(body.columns?.review?.steps).toEqual([]);
-    // Phases are autosaved by their own tab: this save must not overwrite them.
-    expect(body).not.toHaveProperty('phases');
-  });
-
-  it('offers chaining from the second step on and clears it on the step that becomes first', async () => {
-    const save = mockApi();
-    renderPage('/projects/p1/pipelines/columns');
-
-    const doing = await screen.findByTestId('pipeline-Doing');
-    const add = within(doing).getByRole('button', { name: /passo/i });
-    await userEvent.click(add);
-    await userEvent.click(add);
-    await userEvent.selectOptions(within(doing).getByLabelText('Agente do passo 2'), 'rev');
-    expect(within(doing).queryByLabelText('Usar resposta do passo anterior no passo 1')).not.toBeInTheDocument();
-    await userEvent.click(within(doing).getByLabelText('Usar resposta do passo anterior no passo 2'));
-    await userEvent.click(within(doing).getByRole('button', { name: 'Remover Backend Dev' }));
-
-    await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
-    expect(save.mock.calls[0]![1].columns?.doing?.steps).toEqual([{ agent_id: 'rev', chain_previous: false }]);
-  });
-
   it('shows an empty state pointing to the Agents page when there are no agents', async () => {
     mockApi(emptyPipeline(), []);
     renderPage();
@@ -87,53 +33,29 @@ describe('PipelineSettings', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
   });
 
-  it('shows one tab at a time, phases first', async () => {
+  it('has the phases and discover tabs only, phases first', async () => {
     mockApi();
     renderPage();
     expect(await screen.findByTestId('phase-card-discovery')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Fases da entrega', 'Discover']);
     expect(screen.getByRole('tab', { name: 'Fases da entrega' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByTestId('pipeline-Doing')).not.toBeInTheDocument();
     // The phases tab is autosaved.
     expect(screen.queryByRole('button', { name: /salvar pipeline/i })).not.toBeInTheDocument();
-
-    await showColumns();
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/columns');
-    expect(screen.getByRole('tab', { name: 'Colunas do Kanban' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('pipeline-Doing')).toBeInTheDocument();
-    expect(screen.queryByTestId('phase-card-discovery')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /salvar pipeline/i })).toBeInTheDocument();
   });
 
-  it('opens the columns tab from its address', async () => {
+  it('points the Execution card to the boards, where its agents now live', async () => {
     mockApi();
-    renderPage('/projects/p1/pipelines/columns');
-    expect(await screen.findByTestId('pipeline-Doing')).toBeInTheDocument();
+    renderPage();
+    const execution = await screen.findByTestId('phase-card-execution');
+    await userEvent.click(within(execution).getByRole('button', { name: 'Quadros Kanban' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/boards'));
   });
 
-  it('falls back to the phases tab for an unknown tab', async () => {
+  it.each(['columns', 'xyz'])('falls back to the phases tab for the %s tab', async (tab) => {
     mockApi();
-    renderPage('/projects/p1/pipelines/xyz');
+    renderPage(`/projects/p1/settings/pipelines/${tab}`);
     expect(await screen.findByTestId('phase-card-discovery')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines');
-  });
-
-  it('keeps unsaved edits across the columns and discover tabs and saves both at once', async () => {
-    const discoverAgent = makeAgent({ id: 'disc', name: 'Discover' });
-    const save = mockApi({ ...emptyPipeline(), discover: [] }, [dev, discoverAgent]);
-    renderPage('/projects/p1/pipelines/columns');
-
-    const doing = await screen.findByTestId('pipeline-Doing');
-    await userEvent.click(within(doing).getByRole('button', { name: /passo/i }));
-    await userEvent.click(screen.getByRole('tab', { name: 'Discover' }));
-    await userEvent.selectOptions(await screen.findByLabelText('Agente de Discover'), 'disc');
-    await showColumns();
-    expect(within(await screen.findByTestId('pipeline-Doing')).getByLabelText('Agente do passo 1')).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
-    const body = save.mock.calls[0]![1];
-    expect(body.columns?.doing?.steps).toEqual([{ agent_id: 'dev', chain_previous: false }]);
-    expect(body.discover).toEqual([{ agent_id: 'disc' }]);
-    expect(body).not.toHaveProperty('phases');
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/pipelines');
   });
 
   describe('Discover tab', () => {
@@ -146,37 +68,28 @@ describe('PipelineSettings', () => {
       renderPage();
       await screen.findByTestId('phase-card-discovery');
       await showDiscover();
-      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines/discover');
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/pipelines/discover');
       const select = await screen.findByLabelText('Agente de Discover');
       expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Reviewer', 'Discover']);
       expect(select).toHaveValue('');
     });
 
-    it('saves the chosen agent in discover', async () => {
+    it('saves the chosen agent in discover, without touching the phases', async () => {
       const save = mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent]);
-      renderPage('/projects/p1/pipelines/discover');
+      renderPage('/projects/p1/settings/pipelines/discover');
       await userEvent.selectOptions(await screen.findByLabelText('Agente de Discover'), 'disc');
       await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
-      expect(save.mock.calls[0]![1].discover).toEqual([{ agent_id: 'disc' }]);
+      expect(save.mock.calls[0]![1]).toEqual({ discover: [{ agent_id: 'disc' }] });
     });
 
     it('unlinks with "Nenhum"', async () => {
       const save = mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'disc', chain_previous: false }] }, [dev, discoverAgent]);
-      renderPage('/projects/p1/pipelines/discover');
+      renderPage('/projects/p1/settings/pipelines/discover');
       const select = await screen.findByLabelText('Agente de Discover');
       expect(select).toHaveValue('disc');
       await userEvent.selectOptions(select, '');
       await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
       expect(save.mock.calls[0]![1].discover).toEqual([]);
-    });
-
-    it('keeps the link when saving other pipelines', async () => {
-      const save = mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'disc', chain_previous: false }] }, [dev, discoverAgent]);
-      renderPage('/projects/p1/pipelines/columns');
-      const doing = await screen.findByTestId('pipeline-Doing');
-      await userEvent.click(within(doing).getByRole('button', { name: /passo/i }));
-      await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
-      expect(save.mock.calls[0]![1].discover).toEqual([{ agent_id: 'disc' }]);
     });
   });
 });

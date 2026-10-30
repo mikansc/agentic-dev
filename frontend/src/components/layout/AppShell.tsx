@@ -11,7 +11,7 @@ import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { Navbar } from './Navbar';
 import { ShellContext, type ProjectStatus } from './ShellContext';
-import { ProjectSidebar, SettingsSidebar } from './Sidebar';
+import { ProjectSettingsSidebar, ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 const Shell = styled.div`
   display: grid;
@@ -46,14 +46,17 @@ export function AppShell() {
   const shell = useMemo(() => ({ setProjectStatus, openAllProjects: () => setViewingAll(true) }), []);
   const [collapsed, toggleSidebar] = useSidebarCollapsed();
   const { pathname } = useLocation();
-  const currentId = parseProjectPath(pathname)?.projectId;
+  const current = parseProjectPath(pathname);
+  const currentId = current?.projectId;
 
   return (
     <ShellContext.Provider value={shell}>
       <Shell>
         <Navbar status={status} onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
         <Body>
-          {currentId ? (
+          {currentId && current?.section === 'settings' ? (
+            <ProjectSettingsSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
+          ) : currentId ? (
             <ProjectSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
           ) : isSettingsPath(pathname) ? (
             <SettingsSidebar collapsed={collapsed} onToggle={toggleSidebar} />

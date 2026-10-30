@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_agent, make_project
+from tests.conftest import default_board, make_agent, make_project
 
 
 def test_create_and_list_agents(client: TestClient) -> None:
@@ -75,16 +75,24 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
     pid = project["id"]
     client.put(
         f"/api/v1/projects/{pid}/pipeline",
-        json={
-            "phases": {"discovery": [{"agent_id": agent["id"]}, {"agent_id": agent["id"]}]},
-            "columns": {"doing": {"steps": [{"agent_id": agent["id"]}]}},
-        },
+        json={"phases": {"discovery": [{"agent_id": agent["id"]}, {"agent_id": agent["id"]}]}},
     )
+    board = default_board(client, pid)
+    client.put(f"/api/v1/boards/{board['id']}/pipeline", json={"columns": {"doing": [{"agent_id": agent["id"]}]}})
     detail = client.get(f"/api/v1/projects/{pid}/agents/{agent['id']}").json()
+    phase = {"board_id": None, "board_prefix": None, "board_name": None}
     expected = [
-        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 0},
-        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 1},
-        {"scope": "column", "target": "doing", "target_name": "doing", "position": 0},
+        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 0, **phase},
+        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 1, **phase},
+        {
+            "scope": "column",
+            "target": "doing",
+            "target_name": "Doing",
+            "position": 0,
+            "board_id": board["id"],
+            "board_prefix": board["prefix"],
+            "board_name": board["name"],
+        },
     ]
     assert (detail["usage_count"], detail["usages"]) == (3, expected)
 
@@ -92,7 +100,8 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
     assert blocked.status_code == 409
     assert blocked.json()["usages"] == expected
 
-    client.put(f"/api/v1/projects/{pid}/pipeline", json={"phases": {"discovery": []}, "columns": {"doing": {"steps": []}}})
+    client.put(f"/api/v1/projects/{pid}/pipeline", json={"phases": {"discovery": []}})
+    client.put(f"/api/v1/boards/{board['id']}/pipeline", json={"columns": {"doing": []}})
     assert client.delete(f"/api/v1/projects/{pid}/agents/{agent['id']}").status_code == 204
     assert [a["name"] for a in client.get(f"/api/v1/projects/{pid}/agents").json()] == ["Discover"]
 

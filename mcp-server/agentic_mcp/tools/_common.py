@@ -2,7 +2,7 @@
 
 import functools
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
@@ -16,7 +16,20 @@ DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempote
 
 ProjectId = Annotated[str, Field(description="ID (UUID) do projeto. Use list_projects para descobrir.")]
 DeliveryId = Annotated[str, Field(description="ID (UUID) da entrega. Use list_deliveries para descobrir.")]
-CardId = Annotated[str, Field(description="ID (UUID) do card. Use get_kanban_board ou list_delivery_cards.")]
+CardId = Annotated[
+    str,
+    Field(
+        description="Card: ID (UUID) ou chave legível (ex.: SPEC-7). Com a chave, informe também project_id. "
+        "Use get_kanban_board ou list_delivery_cards."
+    ),
+]
+CardProjectId = Annotated[
+    str | None, Field(description="ID (UUID) do projeto; obrigatório quando card_id é a chave legível (ex.: SPEC-7).")
+]
+BoardRef = Annotated[
+    str | None,
+    Field(description="Quadro: ID (UUID) ou prefixo (ex.: SPEC). Omitido = quadro padrão. Use list_boards para descobrir."),
+]
 AgentId = Annotated[str, Field(description="ID (UUID) do agente. Use list_agents para descobrir.")]
 PhaseKey = Annotated[
     str, Field(description="Chave da fase (ex.: discovery, task_breakdown). Use get_phases para ver as chaves.")
@@ -28,9 +41,12 @@ ChainAgentId = Annotated[
 ]
 Limit = Annotated[int | None, Field(description="Máximo de itens por página (padrão 50, máximo 200).")]
 Offset = Annotated[int, Field(description="Posição inicial da página; use o next_offset da página anterior.")]
-Column = Literal["backlog", "todo", "doing", "review", "staging", "production"]
 ColumnParam = Annotated[
-    Column, Field(description="Coluna do Kanban: backlog, todo, doing, review, staging ou production.")
+    str,
+    Field(
+        description="Chave da coluna no quadro (ex.: backlog, doing, c_1a2b3c4d). As colunas de cada quadro "
+        "estão em list_boards."
+    ),
 ]
 
 

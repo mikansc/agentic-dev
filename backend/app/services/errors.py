@@ -217,3 +217,72 @@ class DiscoverAgentCustomCommandError(ValidationFailed):
 
 class DiscoverTooManyStepsError(ValidationFailed):
     code = "discover_too_many_steps"
+
+
+# ---------- Kanban boards (feature 026, data-model.md "Mapa de validação → erro") ----------
+
+
+class BoardNotFoundError(NotFoundError):
+    code = "board_not_found"
+
+
+class CardNotFoundError(NotFoundError):
+    code = "card_not_found"
+
+
+class BoardNameInvalidError(ValidationFailed):
+    code = "board_name_invalid"
+
+
+class BoardNameTakenError(ValidationFailed):
+    code = "board_name_taken"
+
+
+class PrefixInvalidError(ValidationFailed):
+    code = "prefix_invalid"
+
+
+class PrefixTakenError(ValidationFailed):
+    code = "prefix_taken"
+
+
+class BoardDescriptionTooLongError(ValidationFailed):
+    code = "board_description_too_long"
+
+
+class BoardIsDefaultError(ConflictError):
+    """Delete of the default board; another board must become the default first."""
+
+    code = "board_is_default"
+
+
+class BoardHasCardsError(ConflictError):
+    """Delete of a board with active cards; `active_cards` says how many."""
+
+    code = "board_has_cards"
+
+
+class ColumnsChangedError(ConflictError):
+    """PUT /columns sent a stale `expected_version`: someone else saved the columns meanwhile."""
+
+    code = "columns_changed"
+
+
+class ColumnHasCardsError(ConflictError):
+    """PUT /columns removes a column with active cards; `active_cards` and `column` say which."""
+
+    code = "column_has_cards"
+
+
+class ColumnsInvalidError(ValidationFailed):
+    code = "columns_invalid"
+
+
+class DeliveryCardBoardError(ValidationFailed):
+    """A card linked to a delivery on a board that is not the default (FR-020)."""
+
+    code = "delivery_card_board"
+
+
+class ColumnNotInBoardError(ValidationFailed):
+    code = "column_not_in_board"

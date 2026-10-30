@@ -1,7 +1,8 @@
-export type Section = 'board' | 'discover' | 'deliveries' | 'pipelines' | 'agents' | 'runner' | 'settings';
+export type Section = 'board' | 'discover' | 'deliveries' | 'agents' | 'runner' | 'settings';
 export type DeliveriesTab = 'active' | 'archive';
-export type PipelinesTab = 'phases' | 'columns' | 'discover';
-export type SettingsTab = 'general' | 'usage';
+export type PipelinesTab = 'phases' | 'discover';
+/** Pages of the project properties, each an item of their own sidebar (feature 026). */
+export type PropertiesPage = 'general' | 'usage' | 'pipelines' | 'boards';
 
 export const DEFAULT_SECTION: Section = 'board';
 
@@ -9,7 +10,6 @@ export const SECTION_LABELS: Record<Section, string> = {
   board: 'Kanban',
   discover: 'Discover',
   deliveries: 'Entregas',
-  pipelines: 'Pipelines',
   agents: 'Agentes',
   runner: 'Runner',
   settings: 'Propriedades',
@@ -28,8 +28,36 @@ export function isSettingsPath(pathname: string): boolean {
 export const GLOBAL_SETTINGS_PATH = '/settings/globals';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
 
-/** Claude usage of the project (feature 020): a tab of the project properties. */
+/** Claude usage of the project (feature 020): a page of the project properties. */
 export const USAGE_LABEL = 'Consumo';
+
+export const PROPERTIES_LABELS: Record<PropertiesPage, string> = {
+  general: 'Geral',
+  usage: USAGE_LABEL,
+  pipelines: 'Pipelines',
+  boards: 'Quadros Kanban',
+};
+
+/**
+ * A page of the project properties: /settings (Geral), /settings/usage, /settings/pipelines[/discover],
+ * /settings/boards[/PREFIX]. `sub` is the pipelines tab or a board prefix.
+ */
+export function projectSettingsPath(projectId: string, page: PropertiesPage = 'general', sub?: string | null): string {
+  const base = projectPath(projectId, 'settings');
+  if (page === 'general') return base;
+  return sub && sub !== 'phases' ? `${base}/${page}/${sub}` : `${base}/${page}`;
+}
+
+/** Edit page of one board, identified by its prefix (feature 026). */
+export function boardSettingsPath(projectId: string, prefix: string): string {
+  return projectSettingsPath(projectId, 'boards', prefix);
+}
+
+/** The Kanban showing one board: `?board=PREFIX`, left out for the default board (feature 026, R13). */
+export function boardPath(projectId: string, prefix?: string | null): string {
+  const base = projectPath(projectId, 'board');
+  return prefix ? `${base}?board=${encodeURIComponent(prefix)}` : base;
+}
 
 /** Address of the old global usage page: it only redirects to the usage tab of a project. */
 export const LEGACY_USAGE_PATH = '/usage';
@@ -46,7 +74,7 @@ export const TOKENS_PATH = '/settings/tokens';
 export const TOKENS_LABEL = 'Tokens de acesso';
 
 const SECTIONS = Object.keys(SECTION_LABELS) as Section[];
-// Default tabs are left out of the URL so /deliveries, /pipelines and /settings stay canonical.
+// Default tabs are left out of the URL so /deliveries and /settings stay canonical.
 const DEFAULT_TABS = new Set(['active', 'phases', 'general']);
 
 export function projectPath(projectId: string, section: Section = DEFAULT_SECTION, tab?: string | null): string {
@@ -92,9 +120,5 @@ export function parseDeliveriesTab(raw: string | undefined): DeliveriesTab {
 }
 
 export function parsePipelinesTab(raw: string | undefined): PipelinesTab {
-  return raw === 'columns' || raw === 'discover' ? raw : 'phases';
-}
-
-export function parseSettingsTab(raw: string | undefined): SettingsTab {
-  return raw === 'usage' ? 'usage' : 'general';
+  return raw === 'discover' ? raw : 'phases';
 }

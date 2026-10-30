@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.api.deps import SessionDep
 from app.models import AgentRun, Delivery, PipelineScope
 from app.schemas.agents import AgentRunRead
+from app.schemas.board import BoardRef
 from app.schemas.delivery_report import SNAPSHOT_SCHEMAS, DeliveryReport
 from app.core.current_user import CurrentUserDep
 from app.core.permissions import Permission, require
@@ -15,6 +16,7 @@ from app.schemas.delivery import (
     DeliveryCreate,
     DeliveryRead,
     DeliverySummary,
+    ExecutionPreview,
     StageRead,
     StageUpdate,
 )
@@ -153,7 +155,18 @@ async def run_stage(
 
 @router.post("/projects/{project_id}/deliveries/{delivery_id}/advance", response_model=DeliveryRead)
 async def advance_delivery(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> DeliveryRead:
-    return await _read(session, await service.advance_delivery(session, await _get(session, project_id, delivery_id)))
+    delivery, board = await service.advance_delivery(session, await _get(session, project_id, delivery_id))
+    read = await _read(session, delivery)
+    return read if board is None else read.model_copy(update={"execution_board": BoardRef.model_validate(board)})
+
+
+@router.get(
+    "/projects/{project_id}/deliveries/{delivery_id}/execution-preview", response_model=ExecutionPreview
+)
+async def execution_preview(project_id: uuid.UUID, delivery_id: uuid.UUID, session: SessionDep) -> ExecutionPreview:
+    """The default board and the number of cards an advance into Execution would create (FR-034)."""
+    board, count = await service.execution_preview(session, await _get(session, project_id, delivery_id))
+    return ExecutionPreview(board=BoardRef.model_validate(board), card_count=count)
 
 
 @router.post("/projects/{project_id}/deliveries/{delivery_id}/archive", response_model=DeliveryRead)

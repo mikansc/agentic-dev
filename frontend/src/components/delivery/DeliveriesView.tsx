@@ -3,12 +3,13 @@ import { MessagesSquare, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import styled from 'styled-components';
+import { defaultBoard, useBoards } from '../../hooks/useBoards';
 import { useProjectPhases } from '../../hooks/useProjectPhases';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath, type DeliveriesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
-import { EXECUTION, type DeliveryPhase, type TaskCard } from '../../types/api';
+import { EXECUTION, type Delivery, type DeliveryPhase, type TaskCard } from '../../types/api';
 import { Board } from '../kanban/Board';
 import { DeliveryActions } from './DeliveryActions';
 import { DeliveryHistory } from './DeliveryHistory';
@@ -143,7 +144,7 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
       <PhaseStepper phases={phases} current={d.phase} selected={phase} onSelect={setSelected} />
       {phase === EXECUTION ? (
         <>
-          <Board projectId={projectId} deliveryId={d.id} onOpenCard={onOpenCard} />
+          <DeliveryBoard projectId={projectId} delivery={d} onOpenCard={onOpenCard} />
           <h3 style={{ margin: 0 }}>Histórico de cards</h3>
           <DeliveryHistory deliveryId={d.id} onOpenCard={onOpenCard} />
         </>
@@ -226,3 +227,20 @@ export function DeliveriesView({ projectId, tab, onOpenCard }: Props) {
     </Layout>
   );
 }
+
+/** The delivery's cards on their board: the one they were created on, else the project's default (feature 026). */
+function DeliveryBoard({
+  projectId,
+  delivery,
+  onOpenCard,
+}: {
+  projectId: string;
+  delivery: Delivery;
+  onOpenCard: (card: TaskCard) => void;
+}) {
+  const boards = useBoards(projectId);
+  const boardId = delivery.cards[0]?.board_id ?? defaultBoard(boards.data)?.id;
+  if (!boardId) return <Muted>Carregando quadro…</Muted>;
+  return <Board projectId={projectId} boardId={boardId} deliveryId={delivery.id} onOpenCard={onOpenCard} />;
+}
+

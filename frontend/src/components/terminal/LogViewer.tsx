@@ -3,11 +3,12 @@ import { Archive, Pencil, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
+import { useBoardColumns } from '../../hooks/useBoards';
 import { useDeliveryTitle } from '../../hooks/useDeliveryTitle';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
-import { COLUMN_LABELS, type TaskCard } from '../../types/api';
+import { columnLabel, FINAL_COLUMN_KEY, INITIAL_COLUMN_KEY, type TaskCard } from '../../types/api';
 import { CardFormDialog } from '../kanban/CardFormDialog';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { StatusBadge } from '../kanban/StatusBadge';
@@ -20,7 +21,7 @@ const RETRYABLE = new Set(['failed', 'runner_disconnected', 'cancelled', 'queued
 
 /** Edit, (un)link and delete only apply to cards waiting in the Backlog (FR-005, FR-013). */
 export function canEdit(card: TaskCard): boolean {
-  return !card.is_archived && card.column === 'backlog' && card.status !== 'running' && card.status !== 'queued';
+  return !card.is_archived && card.column === INITIAL_COLUMN_KEY && card.status !== 'running' && card.status !== 'queued';
 }
 
 const Tabs = styled.div`
@@ -69,6 +70,8 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   }, [queryClient, card.id, card.project_id, card.updated_at, card.is_archived, onClose]);
 
   const deliveryTitle = useDeliveryTitle(card.project_id, card.delivery_id);
+  const columns = useBoardColumns(card.board_id);
+  const columnName = columns.data?.columns.find((c) => c.key === card.column)?.name ?? columnLabel(card.column);
   const history = useQuery({ queryKey: queryKeys.cardLogs(card.id), queryFn: () => api.getCardLogs(card.id), staleTime: Infinity });
   const live = useLiveLogs(key);
   const lines = useMemo<LogLine[]>(
@@ -88,10 +91,10 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   });
 
   return (
-    <Modal title={card.title} onClose={onClose}>
+    <Modal title={`${card.key} · ${card.title}`} onClose={onClose}>
       <Row $gap={3}>
         <StatusBadge status={card.status} />
-        <Muted>Coluna: {COLUMN_LABELS[card.column]}</Muted>
+        <Muted>Coluna: {columnName}</Muted>
         {card.delivery_id && <Muted>Entrega: {deliveryTitle ?? '…'}</Muted>}
         {card.branch_name && <Muted>Branch: {card.branch_name}</Muted>}
         {card.commit_hash && <Muted>Commit: {card.commit_hash}</Muted>}
@@ -136,7 +139,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
             <RotateCcw size={14} /> Tentar novamente
           </Button>
         )}
-        {card.column === 'production' && !card.is_archived && (
+        {card.column === FINAL_COLUMN_KEY && !card.is_archived && (
           <Button $variant="primary" onClick={() => action.mutate('archive')} disabled={action.isPending}>
             <Archive size={14} /> Confirmar deploy e arquivar
           </Button>

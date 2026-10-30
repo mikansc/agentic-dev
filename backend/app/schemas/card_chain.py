@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.models.enums import AgentRunStatus, CardStatus, KanbanColumn
+from app.models.enums import AgentRunStatus, CardStatus
 from app.schemas.agents import AgentRunRead, AgentSummary
 
 
@@ -27,7 +27,9 @@ class ChainStepRead(BaseModel):
 
 class CardChainRead(BaseModel):
     card_id: uuid.UUID
-    column: KanbanColumn
+    column: str
+    # Display name of `column` on the card's board.
+    column_name: str
     card_status: CardStatus
     current_job_id: uuid.UUID | None
     resume_step_index: int | None

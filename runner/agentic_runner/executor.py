@@ -86,12 +86,18 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def column_label(job: dict[str, Any]) -> str:
+    """Display name of the job's column; older servers only send its key (feature 026)."""
+    return job.get("column_name") or job["column"]
+
+
 def build_card_prompt(job: dict[str, Any], step: dict[str, Any], chained: str | None = None) -> str:
+    board = f", board: {job['board_name']}" if job.get("board_name") else ""
     parts = [
         step.get("prompt") or f"You are {step['name']}.",
         f"## Task: {job['title']}",
         job.get("description") or "",
-        f"Work on git branch `{job['branch_name']}` (Kanban column: {job['column']}).",
+        f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
     ]
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
@@ -354,7 +360,7 @@ class Executor:
                 result.update(
                     status="success",
                     commit_hash=await git.head_commit(self.repo_path),
-                    summary=f"{len(job['steps'])} agent(s) completed in column {job['column']}",
+                    summary=f"{len(job['steps'])} agent(s) completed in column {column_label(job)}",
                 )
         except asyncio.CancelledError:
             result.update(status="cancelled", summary="Job cancelled")

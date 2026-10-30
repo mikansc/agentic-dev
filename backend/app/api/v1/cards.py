@@ -1,3 +1,4 @@
+import re
 import uuid
 
 from fastapi import APIRouter, status
@@ -5,7 +6,7 @@ from sqlalchemy import select
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.models import AgentRun, AgentRunLog, Delivery, KanbanColumn, TaskCard
+from app.models import FINAL_KEY, AgentRun, AgentRunLog, Delivery, KanbanBoard, TaskCard
 from app.schemas.agents import AgentRunRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.task_card import (
@@ -17,11 +18,12 @@ from app.schemas.task_card import (
     TaskCardUpdate,
 )
 from app.services import agents as agent_service
+from app.services import boards as board_service
 from app.services import card_chain
 from app.services import cards as card_service
 from app.services import deliveries as delivery_service
 from app.services import projects as project_service
-from app.services.errors import ConflictError, ValidationFailed
+from app.services.errors import CardNotFoundError, ConflictError, ValidationFailed
 from app.services.orchestrator import active_card_filter, get_card, orchestrator
 
 router = APIRouter(tags=["cards"])
@@ -31,15 +33,18 @@ router = APIRouter(tags=["cards"])
 async def get_board(
     project_id: uuid.UUID,
     session: SessionDep,
+    board_id: uuid.UUID | None = None,
     delivery_id: uuid.UUID | None = None,
     standalone: bool = False,
     include_archived: bool = False,
 ) -> list[TaskCard]:
-    """Cards of the project, standalone or of active deliveries; by default only those still on the board.
+    """Cards of one board (the default when `board_id` is omitted), standalone or of active deliveries;
+    by default only those still on the board.
 
     `standalone` keeps only cards without a delivery; `include_archived` adds cards already deployed.
     """
     await project_service.get_project(session, project_id)
+    board = await board_service.resolve_board(session, project_id, board_id)
     if standalone and delivery_id is not None:
         raise ValidationFailed(
             "standalone and delivery_id cannot be combined",
@@ -48,7 +53,7 @@ async def get_board(
     query = (
         select(TaskCard)
         .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
-        .where(TaskCard.project_id == project_id, active_card_filter())
+        .where(TaskCard.project_id == project_id, TaskCard.board_id == board.id, active_card_filter())
     )
     if not include_archived:
         query = query.where(TaskCard.is_archived.is_(False))
@@ -72,8 +77,31 @@ async def list_delivery_cards(
 
 @router.post("/projects/{project_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
 async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
-    """New card in the project's Backlog; `delivery_id` is optional (standalone card)."""
+    """New card in the Backlog of `board_id` (default board when omitted); `delivery_id` is optional."""
     return await card_service.create_card(session, project_id, data)
+
+
+CARD_KEY = re.compile(r"^([A-Za-z]{2,10})-([1-9][0-9]*)$")
+
+
+@router.get("/projects/{project_id}/cards/by-key/{key}", response_model=TaskCardRead)
+async def get_card_by_key(project_id: uuid.UUID, key: str, session: SessionDep) -> TaskCard:
+    """Resolves a readable key such as SPEC-7 within the project (used by the MCP server)."""
+    match = CARD_KEY.match(key.strip())
+    card = None
+    if match:
+        card = await session.scalar(
+            select(TaskCard)
+            .join(KanbanBoard, KanbanBoard.id == TaskCard.board_id)
+            .where(
+                TaskCard.project_id == project_id,
+                KanbanBoard.prefix == match.group(1).upper(),
+                TaskCard.number == int(match.group(2)),
+            )
+        )
+    if card is None:
+        raise CardNotFoundError(f"Card {key} não encontrado")
+    return card
 
 
 @router.post("/deliveries/{delivery_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
@@ -168,6 +196,6 @@ async def cancel_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
 async def archive_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
     """Manual deploy confirmation for cards in Production."""
     card = await _get_active_card(session, card_id)
-    if card.column != KanbanColumn.PRODUCTION:
-        raise ConflictError("Only cards in Production can be archived")
+    if card.column != FINAL_KEY:
+        raise ConflictError("Only cards in the final column can be archived")
     return await orchestrator.archive_card(session, card)

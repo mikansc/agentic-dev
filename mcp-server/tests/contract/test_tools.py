@@ -35,6 +35,7 @@ READ_TOOLS = {
     "get_agent",
     "get_pipeline",
     "get_phases",
+    "list_boards",
     "get_global_settings",
 }
 DELIVERY_TOOLS = {
@@ -95,6 +96,11 @@ class Call:
     body: Any = None
     # What the mock API answers on this route (lists for the paginated operations).
     response: Any = field(default_factory=dict)
+    # Other requests the operation makes first or after (board and card resolution), with their answers.
+    prior: dict[str, Any] = field(default_factory=dict)
+
+
+BOARDS = {f"GET /projects/{P}/boards": [{"id": "b1", "is_default": True}]}
 
 
 READ_CALLS = [
@@ -162,7 +168,42 @@ READ_CALLS = [
     ),
     Call("list_agents", {"project_id": P}, "GET", f"/projects/{P}/agents", response=[]),
     Call("get_agent", {"project_id": P, "agent_id": A}, "GET", f"/projects/{P}/agents/{A}"),
-    Call("get_pipeline", {"project_id": P}, "GET", f"/projects/{P}/pipeline"),
+    Call(
+        "get_pipeline",
+        {"project_id": P},
+        "GET",
+        f"/projects/{P}/pipeline",
+        prior={**BOARDS, "GET /boards/b1/pipeline": {"columns": {}}, "GET /boards/b1/columns": {"columns": []}},
+    ),
+    Call(
+        "get_pipeline",
+        {"project_id": P, "board_id": "SPEC"},
+        "GET",
+        "/boards/b2/columns",
+        response={"columns": [{"key": "doing", "name": "Doing", "auto_advance": True}]},
+        prior={
+            f"GET /projects/{P}/pipeline": {},
+            f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"},
+            "GET /boards/b2/pipeline": {"columns": {"doing": []}},
+        },
+    ),
+    Call("list_boards", {"project_id": P}, "GET", f"/projects/{P}/boards", response=[]),
+    Call(
+        "get_kanban_board",
+        {"project_id": P, "board_id": "SPEC"},
+        "GET",
+        f"/projects/{P}/board",
+        params={"board_id": "b2"},
+        response=[],
+        prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}, "GET /boards/b2/columns": {"columns": []}},
+    ),
+    Call(
+        "get_card",
+        {"card_id": "SPEC-7", "project_id": P},
+        "GET",
+        "/cards/c7",
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
+    ),
     Call("get_phases", {"project_id": P}, "GET", f"/projects/{P}/phases"),
 ]
 BASE = f"/projects/{P}/deliveries/{D}"
@@ -195,6 +236,22 @@ DELIVERY_CALLS = [
 ]
 KANBAN_CALLS = [
     Call("create_card", {"project_id": P, "title": "Login"}, "POST", f"/projects/{P}/cards", body={"title": "Login"}),
+    Call(
+        "create_card",
+        {"project_id": P, "title": "Login", "board_id": "SPEC"},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Login", "board_id": "b2"},
+        prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
+    ),
+    Call(
+        "move_card",
+        {"card_id": "SPEC-7", "project_id": P, "column": "c_1a2b3c4d"},
+        "POST",
+        "/cards/c7/move",
+        body={"column": "c_1a2b3c4d", "force": False},
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
+    ),
     Call(
         "create_card",
         {"project_id": P, "delivery_id": D, "title": "Login", "description": "Com GitHub"},
@@ -272,8 +329,10 @@ CONFIG_CALLS = [
         "set_pipeline",
         {"project_id": P, "columns": {"review": {"steps": [{"agent_id": A}], "auto_advance": True}}},
         "PUT",
-        f"/projects/{P}/pipeline",
-        body={"columns": {"review": {"steps": [{"agent_id": A, "chain_previous": False}], "auto_advance": True}}},
+        "/boards/b1/pipeline",
+        body={"columns": {"review": [{"agent_id": A, "chain_previous": False}]}},
+        response={"columns": {}},
+        prior={**BOARDS, f"PUT /projects/{P}/pipeline": {}, "PUT /boards/b1/columns/review/auto-advance": {}},
     ),
     Call(
         "set_pipeline",
@@ -290,8 +349,16 @@ CONFIG_CALLS = [
         "set_column_auto_advance",
         {"project_id": P, "column": "doing", "auto_advance": True},
         "PUT",
-        f"/projects/{P}/columns/doing/auto-advance",
+        "/boards/b1/columns/doing/auto-advance",
         body={"auto_advance": True},
+        prior=BOARDS,
+    ),
+    Call(
+        "set_column_auto_advance",
+        {"project_id": P, "column": "c_1a2b3c4d", "auto_advance": False, "board_id": "b9"},
+        "PUT",
+        "/boards/b9/columns/c_1a2b3c4d/auto-advance",
+        body={"auto_advance": False},
     ),
     Call(
         "update_phases",
@@ -394,11 +461,13 @@ async def test_annotations(mcp: Client) -> None:
 
 @pytest.mark.parametrize("expected", CALLS, ids=lambda c: f"{c.tool}:{c.path}:{sorted(c.arguments)}")
 async def test_operation_makes_the_contracted_http_call(mcp: Client, mock_api: MockApi, expected: Call) -> None:
+    for route, response in expected.prior.items():
+        mock_api.respond(route, response)
     mock_api.respond(f"{expected.method} {expected.path}", expected.response)
     is_error, text = await call(mcp, expected.tool, expected.arguments)
     assert not is_error, text
-    assert len(mock_api.requests) == 1
-    sent = mock_api.last
+    assert len(mock_api.requests) == 1 + len(expected.prior)
+    sent = next(r for r in mock_api.requests if (r.method, r.path) == (expected.method, expected.path))
     assert (sent.method, sent.path, sent.params) == (expected.method, expected.path, expected.params)
     assert sent.body == expected.body
 
@@ -489,16 +558,19 @@ async def test_archive_delivery_requires_confirmation(mcp: Client, mock_api: Moc
     assert mock_api.requests == []
 
 
-async def test_move_card_accepts_only_kanban_columns(mcp: Client, mock_api: MockApi) -> None:
+async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api: MockApi) -> None:
+    """Columns are configured per board (feature 026): any key goes, and the API rejects unknown ones."""
     column = (await tools(mcp))["move_card"].input_schema["properties"]["column"]
-    assert column["enum"] == ["backlog", "todo", "doing", "review", "staging", "production"]
-    is_error, _ = await call(mcp, "move_card", {"card_id": C, "column": "done"})
-    assert is_error
-    assert mock_api.requests == []
+    assert "enum" not in column and column["type"] == "string"
+    mock_api.respond(
+        f"POST /cards/{C}/move", {"detail": "A coluna 'done' não existe", "code": "column_not_in_board"}, status=422
+    )
+    is_error, text = await call(mcp, "move_card", {"card_id": C, "column": "done"})
+    assert is_error and text.startswith("validacao: ")
 
 
-async def test_catalog_has_50_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 50
+async def test_catalog_has_51_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 51
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -647,3 +719,22 @@ async def test_update_phases_exposes_the_optional_description(mcp: Client) -> No
     types = {option.get("type") for option in phase["properties"]["description"]["anyOf"]}
     assert types == {"string", "null"}
     assert "reordenadas" in (tool.description or "") and "renomear e editar descrições" in (tool.description or "")
+
+
+async def test_card_key_requires_the_project(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "get_card", {"card_id": "SPEC-7"})
+    assert is_error and text.startswith("validacao: informe project_id para usar a chave do card")
+    assert mock_api.requests == []
+
+
+async def test_kanban_board_orders_by_the_columns_of_the_cards_board(mcp: Client, mock_api: MockApi) -> None:
+    cards = [
+        {"id": "2", "board_id": "b1", "column": "doing", "position": 0},
+        {"id": "1", "board_id": "b1", "column": "c_1a2b3c4d", "position": 0},
+    ]
+    mock_api.respond(f"GET /projects/{P}/board", cards)
+    columns = [{"key": k} for k in ("backlog", "c_1a2b3c4d", "doing", "production")]
+    mock_api.respond("GET /boards/b1/columns", {"columns": columns})
+    _, text = await call(mcp, "get_kanban_board", {"project_id": P})
+    assert [c["id"] for c in json.loads(text)["items"]] == ["1", "2"]
+

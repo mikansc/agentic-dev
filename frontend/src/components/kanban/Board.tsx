@@ -10,10 +10,11 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
+import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { ErrorText } from '../../styles/ui';
-import { KANBAN_COLUMNS, type KanbanColumn, type TaskCard } from '../../types/api';
+import type { ColumnKey, TaskCard } from '../../types/api';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
 
@@ -27,6 +28,8 @@ const Columns = styled.div`
 
 interface Props {
   projectId: string;
+  /** The board shown (feature 026): its columns and cards. */
+  boardId: string;
   deliveryId?: string;
   onOpenCard: (card: TaskCard) => void;
   /** Asked before interrupting a running agent job; defaults to window.confirm. */
@@ -36,27 +39,27 @@ interface Props {
 const defaultConfirm = (card: TaskCard) =>
   window.confirm(`Um agente está executando em "${card.title}". Interromper o job atual e mover o card?`);
 
-export function Board({ projectId, deliveryId, onOpenCard, confirmInterrupt = defaultConfirm }: Props) {
+export function Board({ projectId, boardId, deliveryId, onOpenCard, confirmInterrupt = defaultConfirm }: Props) {
   const queryClient = useQueryClient();
-  const boardKey = queryKeys.board(projectId, deliveryId);
-  const board = useQuery({ queryKey: boardKey, queryFn: () => api.getBoard(projectId, deliveryId) });
-  const pipeline = useQuery({ queryKey: queryKeys.pipeline(projectId), queryFn: () => api.getPipeline(projectId) });
+  const boardKey = queryKeys.board(projectId, boardId, deliveryId);
+  const board = useQuery({ queryKey: boardKey, queryFn: () => api.getBoard(projectId, boardId, deliveryId) });
+  const columns = useBoardColumns(boardId);
+  const pipeline = useBoardPipeline(boardId);
   const [active, setActive] = useState<TaskCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   const byColumn = useMemo(() => {
-    const groups = Object.fromEntries(KANBAN_COLUMNS.map((c) => [c, [] as TaskCard[]])) as Record<
-      KanbanColumn,
-      TaskCard[]
-    >;
-    for (const card of board.data ?? []) groups[card.column].push(card);
+    const groups: Record<ColumnKey, TaskCard[]> = Object.fromEntries(
+      (columns.data?.columns ?? []).map((c) => [c.key, [] as TaskCard[]]),
+    );
+    for (const card of board.data ?? []) groups[card.column]?.push(card);
     for (const list of Object.values(groups)) list.sort((a, b) => a.position - b.position);
     return groups;
-  }, [board.data]);
+  }, [board.data, columns.data]);
 
   const move = useMutation({
-    mutationFn: ({ card, column, force }: { card: TaskCard; column: KanbanColumn; force: boolean }) =>
+    mutationFn: ({ card, column, force }: { card: TaskCard; column: ColumnKey; force: boolean }) =>
       api.moveCard(card.id, column, { force }),
     onMutate: ({ card, column }) => {
       setError(null);
@@ -88,25 +91,25 @@ export function Board({ projectId, deliveryId, onOpenCard, confirmInterrupt = de
   const onDragEnd = (event: DragEndEvent) => {
     setActive(null);
     const card = (event.active.data.current as { card: TaskCard } | undefined)?.card;
-    const column = event.over?.id as KanbanColumn | undefined;
+    const column = event.over?.id as ColumnKey | undefined;
     if (!card || !column || card.column === column) return;
     move.mutate({ card, column, force: false });
   };
 
-  if (board.isLoading) return <p>Carregando quadro…</p>;
-  if (board.error) return <ErrorText>{errorMessage(board.error)}</ErrorText>;
+  if (board.isLoading || columns.isLoading) return <p>Carregando quadro…</p>;
+  if (board.error || columns.error) return <ErrorText>{errorMessage(board.error ?? columns.error)}</ErrorText>;
 
   return (
     <>
       {error && <ErrorText role="alert">{error}</ErrorText>}
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>
         <Columns>
-          {KANBAN_COLUMNS.map((column) => (
+          {(columns.data?.columns ?? []).map((column) => (
             <Column
-              key={column}
+              key={column.key}
               column={column}
-              cards={byColumn[column]}
-              pipeline={pipeline.data?.columns[column]}
+              cards={byColumn[column.key] ?? []}
+              steps={pipeline.data?.columns[column.key] ?? []}
               onOpenCard={onOpenCard}
             />
           ))}

@@ -10,7 +10,7 @@ import {
   type UniqueIdentifier,
 } from '@dnd-kit/core';
 import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
-import { GripVertical, Lock, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { FastForward, GripVertical, Lock, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Muted, Row } from '../../styles/ui';
@@ -99,15 +99,50 @@ const Menu = styled.div`
   box-shadow: ${({ theme }) => theme.shadow};
 `;
 
-export function RemoveDialog({ phase, onConfirm, onClose }: { phase: ProjectPhase; onConfirm: () => void; onClose: () => void }) {
+/** An item of the row: a delivery phase, or a board column shaped like one (feature 026). */
+export type RowItem = ProjectPhase & { auto_advance?: boolean };
+
+/** Words of the row's items: delivery phases, or the columns of a board (feature 026). */
+export interface RowNoun {
+  /** "fase" / "coluna". */
+  one: string;
+  /** "Esta fase" / "Esta coluna". */
+  this: string;
+  /** Second line of the remove dialog. */
+  removeNote: string;
+}
+
+export const PHASE_NOUN: RowNoun = {
+  one: 'fase',
+  this: 'Esta fase',
+  removeNote: 'Entregas arquivadas mantêm o relatório com esta fase. A fase é removida ao confirmar.',
+};
+
+export const COLUMN_NOUN: RowNoun = {
+  one: 'coluna',
+  this: 'Esta coluna',
+  removeNote: 'Cards arquivados mantêm a referência a esta coluna. A coluna é removida ao confirmar.',
+};
+
+export function RemoveDialog({
+  phase,
+  noun = PHASE_NOUN,
+  onConfirm,
+  onClose,
+}: {
+  phase: RowItem;
+  noun?: RowNoun;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
   return (
-    <Modal title={`Remover a fase "${phase.name}"`} onClose={onClose}>
+    <Modal title={`Remover a ${noun.one} "${phase.name}"`} onClose={onClose}>
       <Muted>
         {phase.agent_count === 0
-          ? 'Esta fase não tem agentes configurados.'
-          : `Esta fase tem ${phase.agent_count} ${phase.agent_count === 1 ? 'agente configurado' : 'agentes configurados'}; essa configuração será perdida. Os agentes continuam no catálogo.`}
+          ? `${noun.this} não tem agentes configurados.`
+          : `${noun.this} tem ${phase.agent_count} ${phase.agent_count === 1 ? 'agente configurado' : 'agentes configurados'}; essa configuração será perdida. Os agentes continuam no catálogo.`}
       </Muted>
-      <Muted>Entregas arquivadas mantêm o relatório com esta fase. A fase é removida ao confirmar.</Muted>
+      <Muted>{noun.removeNote}</Muted>
       <Row $justify="flex-end">
         <Button type="button" onClick={onClose}>
           Cancelar
@@ -129,14 +164,24 @@ interface StepProps {
 }
 
 interface CardProps extends StepProps {
-  phase: ProjectPhase;
+  phase: RowItem;
   disabledStructure: boolean;
   pending: boolean;
-  onEdit: (phase: ProjectPhase) => void;
-  onRemove: (phase: ProjectPhase) => void;
+  onEdit: (phase: RowItem) => void;
+  onRemove: (phase: RowItem) => void;
 }
 
-function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, disabled }: StepProps & { phase: ProjectPhase; disabled: boolean }) {
+/** Shown on columns that move their cards on when the agents succeed (feature 026). */
+function AutoAdvanceIcon({ phase }: { phase: RowItem }) {
+  if (!phase.auto_advance) return null;
+  return (
+    <LockIcon role="img" aria-label="Avança automaticamente" title="Avança automaticamente">
+      <FastForward size={14} aria-hidden />
+    </LockIcon>
+  );
+}
+
+function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, disabled }: StepProps & { phase: RowItem; disabled: boolean }) {
   return (
     <StepList
       entries={stepsByKey[phase.key] ?? []}
@@ -148,7 +193,7 @@ function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, di
   );
 }
 
-function MoreMenu({ phase, disabled, onRemove }: { phase: ProjectPhase; disabled: boolean; onRemove: () => void }) {
+function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boolean; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -218,6 +263,7 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...step
           <GripVertical size={14} aria-hidden />
         </Handle>
         <Title title={phase.name}>{phase.name}</Title>
+        <AutoAdvanceIcon phase={phase} />
         <Button type="button" $variant="ghost" aria-label={`Editar ${phase.name}`} disabled={pending} onClick={() => onEdit(phase)}>
           <Pencil size={14} />
         </Button>
@@ -229,31 +275,34 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...step
   );
 }
 
-/** Execution's agents live in the Kanban columns, so its card only points there (research R8 of feature 023). */
+/** Execution's agents live in the columns of each board, so its card only points there (research R8 of feature 023). */
 function FixedCard({
   phase,
+  noun,
   onEdit,
-  onGoToColumns,
+  onGoToBoards,
   ...steps
-}: StepProps & Pick<CardProps, 'phase' | 'onEdit'> & { onGoToColumns: () => void }) {
+}: StepProps & Pick<CardProps, 'phase' | 'onEdit'> & { noun: RowNoun; onGoToBoards?: () => void }) {
+  const fixedLabel = `${noun.one[0]!.toUpperCase()}${noun.one.slice(1)} fixa`;
   return (
     <Card data-testid={`phase-card-${phase.key}`}>
       <Head>
-        <LockIcon role="img" aria-label="Fase fixa" title="Fase fixa">
+        <LockIcon role="img" aria-label={fixedLabel} title={fixedLabel}>
           <Lock size={14} aria-hidden />
         </LockIcon>
         <Title title={phase.name}>{phase.name}</Title>
+        <AutoAdvanceIcon phase={phase} />
         <Button type="button" $variant="ghost" aria-label={`Editar ${phase.name}`} onClick={() => onEdit(phase)}>
           <Pencil size={14} />
         </Button>
       </Head>
       {phase.description && <Description>{phase.description}</Description>}
-      {phase.key === 'execution' ? (
+      {noun === PHASE_NOUN && phase.key === 'execution' ? (
         <>
-          <Muted>Os agentes da Execução são configurados nas colunas do Kanban.</Muted>
+          <Muted>Os agentes da Execução são configurados nas colunas de cada quadro Kanban.</Muted>
           <div>
-            <Button type="button" $variant="ghost" onClick={onGoToColumns}>
-              Colunas do Kanban
+            <Button type="button" $variant="ghost" onClick={onGoToBoards}>
+              Quadros Kanban
             </Button>
           </div>
         </>
@@ -265,40 +314,59 @@ function FixedCard({
 }
 
 interface Props extends StepProps {
-  phases: ProjectPhase[];
+  phases: RowItem[];
   /** Active deliveries: adding, moving and removing are off; editing the texts stays on. */
   disabledStructure: boolean;
   /** Phases added on screen whose key the server has not returned yet. */
   pendingKeys: Set<string>;
-  onEdit: (phase: ProjectPhase) => void;
-  onRemove: (phase: ProjectPhase) => void;
+  onEdit: (phase: RowItem) => void;
+  onRemove: (phase: RowItem) => void;
   /** `toIndex` counts the free phases only. */
   onMove: (key: string, toIndex: number) => void;
-  onGoToColumns: () => void;
+  /** Link of the Execution card; phases only. */
+  onGoToBoards?: () => void;
+  /** Phases by default; the columns of a board reuse the row (feature 026). */
+  noun?: RowNoun;
+  ariaLabel?: string;
 }
 
 /**
  * One horizontal row of phase cards, each with its title, description and steps (feature 024).
  * Phases and steps sort in separate dnd-kit contexts, each started only from its own handle.
- * Only the free phases are sortable; the fixed ones are rendered after the sortable context,
- * so nothing can be dropped after them (FR-010).
+ * Only the free phases are sortable; the fixed ones are rendered outside the sortable context — the
+ * leading ones (a board's initial column) before it, the others after it — so nothing can be dropped
+ * past them (FR-010).
  */
-export function PhaseCardRow({ phases, disabledStructure, pendingKeys, onEdit, onRemove, onMove, onGoToColumns, ...steps }: Props) {
+export function PhaseCardRow({
+  phases,
+  disabledStructure,
+  pendingKeys,
+  onEdit,
+  onRemove,
+  onMove,
+  onGoToBoards,
+  noun = PHASE_NOUN,
+  ariaLabel = 'Fases da entrega',
+  ...steps
+}: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const free = phases.filter((p) => !p.fixed);
-  const fixed = phases.filter((p) => p.fixed);
+  const firstFree = phases.findIndex((p) => !p.fixed);
+  const leading = firstFree === -1 ? [] : phases.slice(0, firstFree);
+  const fixed = phases.filter((p) => p.fixed && !leading.includes(p));
+  const Noun = `${noun.one[0]!.toUpperCase()}${noun.one.slice(1)}`;
   const nameOf = (id: UniqueIdentifier) => phases.find((p) => p.key === id)?.name ?? String(id);
   const positionOf = (id: UniqueIdentifier) => free.findIndex((p) => p.key === id) + 1;
   const announcements: Announcements = {
-    onDragStart: ({ active }) => `Fase ${nameOf(active.id)} selecionada, na posição ${positionOf(active.id)}.`,
+    onDragStart: ({ active }) => `${Noun} ${nameOf(active.id)} selecionada, na posição ${positionOf(active.id)}.`,
     onDragOver: ({ active, over }) =>
-      over ? `Fase ${nameOf(active.id)} sobre a posição ${positionOf(over.id)}.` : `Fase ${nameOf(active.id)} fora da lista.`,
+      over ? `${Noun} ${nameOf(active.id)} sobre a posição ${positionOf(over.id)}.` : `${Noun} ${nameOf(active.id)} fora da lista.`,
     onDragEnd: ({ active, over }) =>
-      over ? `Fase ${nameOf(active.id)} solta na posição ${positionOf(over.id)}.` : `Fase ${nameOf(active.id)} solta.`,
-    onDragCancel: ({ active }) => `Movimento cancelado. A fase ${nameOf(active.id)} voltou à posição original.`,
+      over ? `${Noun} ${nameOf(active.id)} solta na posição ${positionOf(over.id)}.` : `${Noun} ${nameOf(active.id)} solta.`,
+    onDragCancel: ({ active }) => `Movimento cancelado. A ${noun.one} ${nameOf(active.id)} voltou à posição original.`,
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -320,7 +388,10 @@ export function PhaseCardRow({ phases, disabledStructure, pendingKeys, onEdit, o
         },
       }}
     >
-      <CardRow aria-label="Fases da entrega">
+      <CardRow aria-label={ariaLabel}>
+        {leading.map((phase) => (
+          <FixedCard key={phase.key} phase={phase} noun={noun} onEdit={onEdit} {...steps} />
+        ))}
         <SortableContext items={free.map((p) => p.key)} strategy={horizontalListSortingStrategy}>
           {free.map((phase) => (
             <FreeCard
@@ -335,7 +406,7 @@ export function PhaseCardRow({ phases, disabledStructure, pendingKeys, onEdit, o
           ))}
         </SortableContext>
         {fixed.map((phase) => (
-          <FixedCard key={phase.key} phase={phase} onEdit={onEdit} onGoToColumns={onGoToColumns} {...steps} />
+          <FixedCard key={phase.key} phase={phase} noun={noun} onEdit={onEdit} onGoToBoards={onGoToBoards} {...steps} />
         ))}
       </CardRow>
     </DndContext>

@@ -16,6 +16,7 @@ from agentic_runner.executor import (
     MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
     Executor,
+    build_card_prompt,
     build_discover_prompt,
     build_stage_prompt,
     render_command,
@@ -637,3 +638,13 @@ async def test_discover_retry_sums_both_attempts(repo: Path, tmp_path: Path, mon
     assert finished["session_reset"] is True
     # The failed attempt never reached its result: the turn's cost is unknown, its tokens add up.
     assert (finished["usage"]["state"], finished["usage"]["input_tokens"], finished["usage"]["cost_usd"]) == ("partial", 20, None)
+
+
+def test_card_prompt_uses_the_column_and_board_names_when_sent() -> None:
+    """Feature 026: custom columns have keys like c_1a2b3c4d; the name reads better to the agent."""
+    step = {"name": "Dev", "prompt": "Implement it", "skills": []}
+    named = card_job([], column="c_1a2b3c4d", column_name="Spec review", board_name="Speckit")
+    assert "(Kanban column: Spec review, board: Speckit)" in build_card_prompt(named, step)
+    # Older servers only send the key.
+    assert "(Kanban column: doing)" in build_card_prompt(card_job([]), step)
+

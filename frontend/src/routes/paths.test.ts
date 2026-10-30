@@ -1,5 +1,7 @@
 import {
   BACK_TO_DASHBOARD_LABEL,
+  boardPath,
+  boardSettingsPath,
   deliveryPath,
   ideaPath,
   ideaReviewPath,
@@ -7,9 +9,9 @@ import {
   isSettingsPath,
   parseDeliveriesTab,
   parsePipelinesTab,
-  parseSettingsTab,
   parseProjectPath,
   projectPath,
+  projectSettingsPath,
   SETTINGS_LABEL,
   SETTINGS_PATH,
   switchProjectPath,
@@ -22,8 +24,6 @@ describe('projectPath', () => {
     expect(projectPath('a')).toBe('/projects/a/board');
     expect(projectPath('a', 'deliveries', 'archive')).toBe('/projects/a/deliveries/archive');
     expect(projectPath('a', 'deliveries', 'active')).toBe('/projects/a/deliveries');
-    expect(projectPath('a', 'pipelines', 'phases')).toBe('/projects/a/pipelines');
-    expect(projectPath('a', 'pipelines', 'columns')).toBe('/projects/a/pipelines/columns');
     expect(projectPath('a', 'settings')).toBe('/projects/a/settings');
     expect(projectPath('a', 'settings', 'general')).toBe('/projects/a/settings');
     expect(projectPath('a', 'settings', 'usage')).toBe('/projects/a/settings/usage');
@@ -32,7 +32,7 @@ describe('projectPath', () => {
 
 describe('parseProjectPath', () => {
   it('reads project, section and tab', () => {
-    expect(parseProjectPath('/projects/a/pipelines/columns')).toEqual({ projectId: 'a', section: 'pipelines', tab: 'columns' });
+    expect(parseProjectPath('/projects/a/settings/boards/SPEC')).toEqual({ projectId: 'a', section: 'settings', tab: 'boards' });
     expect(parseProjectPath('/projects/a/board')).toEqual({ projectId: 'a', section: 'board', tab: null });
     expect(parseProjectPath('/projects/a/settings')).toEqual({ projectId: 'a', section: 'settings', tab: null });
     expect(parseProjectPath('/projects/a/settings/usage')).toEqual({ projectId: 'a', section: 'settings', tab: 'usage' });
@@ -41,6 +41,8 @@ describe('parseProjectPath', () => {
   it('falls back to the board for unknown or missing sections', () => {
     expect(parseProjectPath('/projects/a')).toEqual({ projectId: 'a', section: 'board', tab: null });
     expect(parseProjectPath('/projects/a/xyz')).toEqual({ projectId: 'a', section: 'board', tab: null });
+    // Pipelines moved into the properties (feature 026): the old address is no longer a section.
+    expect(parseProjectPath('/projects/a/pipelines')).toEqual({ projectId: 'a', section: 'board', tab: null });
   });
 
   it('returns null outside a project', () => {
@@ -55,8 +57,10 @@ describe('switchProjectPath', () => {
     ['/projects/a/board', '/projects/b/board'],
     ['/projects/a/deliveries', '/projects/b/deliveries'],
     ['/projects/a/deliveries/archive', '/projects/b/deliveries/archive'],
-    ['/projects/a/pipelines', '/projects/b/pipelines'],
-    ['/projects/a/pipelines/columns', '/projects/b/pipelines/columns'],
+    ['/projects/a/settings/pipelines/discover', '/projects/b/settings/pipelines'],
+    ['/projects/a/settings/boards/SPEC', '/projects/b/settings/boards'],
+    // The board of the Kanban is per project: switching drops `?board=` (FR-025).
+    ['/projects/a/board?board=SPEC', '/projects/b/board'],
     ['/projects/a/agents', '/projects/b/agents'],
     ['/projects/a/runner', '/projects/b/runner'],
     ['/projects/a/settings', '/projects/b/settings'],
@@ -75,13 +79,27 @@ describe('tab parsing', () => {
     expect(parseDeliveriesTab('archive')).toBe('archive');
     expect(parseDeliveriesTab('xyz')).toBe('active');
     expect(parseDeliveriesTab(undefined)).toBe('active');
-    expect(parsePipelinesTab('columns')).toBe('columns');
+    expect(parsePipelinesTab('columns')).toBe('phases');
     expect(parsePipelinesTab('discover')).toBe('discover');
     expect(parsePipelinesTab('xyz')).toBe('phases');
-    expect(parseSettingsTab('usage')).toBe('usage');
-    expect(parseSettingsTab('general')).toBe('general');
-    expect(parseSettingsTab('xyz')).toBe('general');
-    expect(parseSettingsTab(undefined)).toBe('general');
+  });
+});
+
+describe('properties and boards (feature 026)', () => {
+  it('builds the properties pages', () => {
+    expect(projectSettingsPath('a')).toBe('/projects/a/settings');
+    expect(projectSettingsPath('a', 'usage')).toBe('/projects/a/settings/usage');
+    expect(projectSettingsPath('a', 'pipelines')).toBe('/projects/a/settings/pipelines');
+    expect(projectSettingsPath('a', 'pipelines', 'phases')).toBe('/projects/a/settings/pipelines');
+    expect(projectSettingsPath('a', 'pipelines', 'discover')).toBe('/projects/a/settings/pipelines/discover');
+    expect(projectSettingsPath('a', 'boards')).toBe('/projects/a/settings/boards');
+    expect(boardSettingsPath('a', 'SPEC')).toBe('/projects/a/settings/boards/SPEC');
+  });
+
+  it('puts the board of the Kanban in the query, except the default one', () => {
+    expect(boardPath('a')).toBe('/projects/a/board');
+    expect(boardPath('a', null)).toBe('/projects/a/board');
+    expect(boardPath('a', 'SPEC')).toBe('/projects/a/board?board=SPEC');
   });
 });
 

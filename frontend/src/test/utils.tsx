@@ -6,20 +6,25 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ProjectContext } from '../components/layout/ProjectLayout';
 import { theme } from '../styles/theme';
-import type {
-  Agent,
-  AgentRun,
-  AppSettings,
-  DeliverySummary,
-  Idea,
-  IdeaMessage,
-  IdeaTurn,
-  Me,
-  PhaseConfig,
-  Pipeline,
-  PipelineStep,
-  Project,
-  TaskCard,
+import {
+  DEFAULT_COLUMN_KEYS,
+  DEFAULT_COLUMN_LABELS,
+  type Agent,
+  type AgentRun,
+  type AppSettings,
+  type Board,
+  type BoardColumn,
+  type BoardColumns,
+  type DeliverySummary,
+  type Idea,
+  type IdeaMessage,
+  type IdeaTurn,
+  type Me,
+  type PhaseConfig,
+  type Pipeline,
+  type PipelineStep,
+  type Project,
+  type TaskCard,
 } from '../types/api';
 
 interface RenderOptions {
@@ -96,6 +101,9 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
     id: 'card-1',
     project_id: 'p1',
     delivery_id: 'd1',
+    board_id: 'b1',
+    number: 1,
+    key: 'DE-1',
     title: 'Setup auth',
     description: '',
     column: 'backlog',
@@ -147,10 +155,40 @@ export function phaseSteps(pipeline: Pipeline, key: string): PipelineStep[] {
 }
 
 export function emptyPipeline(): Pipeline {
-  const col = { steps: [], auto_advance: false };
   return {
     phases: DEFAULT_PHASES.filter(([key]) => key !== 'execution').map(([key, name]) => ({ key, name, steps: [] })),
-    columns: { backlog: col, todo: col, doing: col, review: col, staging: col, production: col },
+  };
+}
+
+/** A board of project p1 (feature 026); `b1` / DE is the default one. */
+export function makeBoard(overrides: Partial<Board> = {}): Board {
+  return {
+    id: 'b1',
+    project_id: 'p1',
+    prefix: 'DE',
+    name: 'Kanban - Demo',
+    description: null,
+    is_default: true,
+    active_cards: 0,
+    created_at: '2026-10-29T00:00:00Z',
+    ...overrides,
+  };
+}
+
+/** The six columns every board starts with (backend DEFAULT_COLUMNS); `overrides[i]` patches column i. */
+export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardColumns {
+  const last = DEFAULT_COLUMN_KEYS.length - 1;
+  return {
+    columns_version: 0,
+    columns: DEFAULT_COLUMN_KEYS.map((key, i) => ({
+      key,
+      name: DEFAULT_COLUMN_LABELS[key],
+      description: null,
+      role: i === 0 ? 'initial' : i === last ? 'final' : 'free',
+      auto_advance: false,
+      active_cards: 0,
+      ...(overrides[i] ?? {}),
+    })),
   };
 }
 

@@ -191,7 +191,7 @@ describe('IdeaChatPage', () => {
   it('shows the missing-agent notice when the pipeline has no discover agent', async () => {
     renderPage(makeIdea(), { pipeline: pipelineWithDiscover(false) });
     const notice = await screen.findByText(/nenhum agente de discover configurado/i);
-    expect(within(notice).getByRole('link')).toHaveAttribute('href', '/projects/p1/pipelines/discover');
+    expect(within(notice).getByRole('link')).toHaveAttribute('href', '/projects/p1/settings/pipelines/discover');
     expect(input()).toBeDisabled();
   });
 

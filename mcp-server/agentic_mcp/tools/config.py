@@ -6,7 +6,8 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, AgentId, Column, ColumnParam, ProjectId, tool
+from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, AgentId, BoardRef, ColumnParam, ProjectId, tool
+from agentic_mcp.tools.boards import resolve_board
 
 CONFIRM_DELETE = "confirme com confirm=true após verificar com o usuário"
 RUNNER_SETUP = (
@@ -171,7 +172,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Define os pipelines de agentes do projeto. Substitui só as fases e colunas enviadas; as demais ficam "
-            "como estão. Em cada fase ou coluna, a lista de passos enviada substitui a atual."
+            "como estão. Em cada fase ou coluna, a lista de passos enviada substitui a atual. As colunas são as do "
+            "quadro board_id (omitido, o quadro padrão); use as chaves de list_boards."
         ),
     )
     async def set_pipeline(
@@ -181,45 +183,45 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             Field(description="Por chave de fase (get_phases): a lista ordenada de agentes da fase."),
         ] = None,
         columns: Annotated[
-            dict[Column, ColumnPipeline] | None,
-            Field(description="Por coluna do Kanban: os agentes da coluna e, opcionalmente, auto_advance."),
+            dict[str, ColumnPipeline] | None,
+            Field(description="Por chave de coluna do quadro: os agentes da coluna e, opcionalmente, auto_advance."),
         ] = None,
+        board_id: BoardRef = None,
     ) -> dict[str, Any]:
-        body: dict[str, Any] = {}
-        if phases:
-            body["phases"] = {key: [step.model_dump() for step in steps] for key, steps in phases.items()}
+        result: dict[str, Any] = await client.put(
+            f"/projects/{project_id}/pipeline",
+            json={"phases": {key: [step.model_dump() for step in steps] for key, steps in (phases or {}).items()}},
+        )
         if columns:
-            current: dict[str, Any] = {}
-            if any(pipeline.auto_advance is None for pipeline in columns.values()):
-                # The API resets an omitted auto_advance to false; keep what the column has.
-                current = (await client.get(f"/projects/{project_id}/pipeline")).get("columns", {})
-            body["columns"] = {
-                column: {
-                    "steps": [step.model_dump() for step in pipeline.steps],
-                    "auto_advance": pipeline.auto_advance
-                    if pipeline.auto_advance is not None
-                    else bool(current.get(column, {}).get("auto_advance", False)),
-                }
-                for column, pipeline in columns.items()
-            }
-        result: dict[str, Any] = await client.put(f"/projects/{project_id}/pipeline", json=body)
+            # Column agents live on each board (feature 026); auto_advance has its own route.
+            board = await resolve_board(client, project_id, board_id)
+            body = {"columns": {key: [step.model_dump() for step in p.steps] for key, p in columns.items()}}
+            result["columns"] = (await client.put(f"/boards/{board}/pipeline", json=body))["columns"]
+            for key, pipeline in columns.items():
+                if pipeline.auto_advance is not None:
+                    await client.put(
+                        f"/boards/{board}/columns/{key}/auto-advance", json={"auto_advance": pipeline.auto_advance}
+                    )
+            result["board_id"] = board
         return result
 
     @tool(
         mcp,
         annotations=WRITE,
         description=(
-            "Liga ou desliga o avanço automático de uma coluna do Kanban: com ele, o card vai para a próxima coluna "
-            "quando os agentes terminam com sucesso."
+            "Liga ou desliga o avanço automático de uma coluna de um quadro Kanban (board_id; omitido, o quadro "
+            "padrão): com ele, o card vai para a próxima coluna do quadro quando os agentes terminam com sucesso."
         ),
     )
     async def set_column_auto_advance(
         project_id: ProjectId,
         column: ColumnParam,
         auto_advance: Annotated[bool, Field(description="true para avançar automaticamente.")],
+        board_id: BoardRef = None,
     ) -> dict[str, Any]:
+        board = await resolve_board(client, project_id, board_id)
         result: dict[str, Any] = await client.put(
-            f"/projects/{project_id}/columns/{column}/auto-advance", json={"auto_advance": auto_advance}
+            f"/boards/{board}/columns/{column}/auto-advance", json={"auto_advance": auto_advance}
         )
         return result
 

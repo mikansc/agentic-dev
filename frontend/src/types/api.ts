@@ -1,7 +1,14 @@
-export const KANBAN_COLUMNS = ['backlog', 'todo', 'doing', 'review', 'staging', 'production'] as const;
-export type KanbanColumn = (typeof KANBAN_COLUMNS)[number];
+/** Key of a column of a board: a default key below, or `c_<8 hex>` for columns added later (feature 026). */
+export type ColumnKey = string;
 
-export const COLUMN_LABELS: Record<KanbanColumn, string> = {
+/** The columns every board starts with; their keys never change. Other columns come from the server. */
+export const DEFAULT_COLUMN_KEYS = ['backlog', 'todo', 'doing', 'review', 'staging', 'production'] as const;
+export type DefaultColumnKey = (typeof DEFAULT_COLUMN_KEYS)[number];
+export const INITIAL_COLUMN_KEY = 'backlog';
+export const FINAL_COLUMN_KEY = 'production';
+
+/** Names the default columns start with (boards may rename them; the server has the current name). */
+export const DEFAULT_COLUMN_LABELS: Record<DefaultColumnKey, string> = {
   backlog: 'Backlog',
   todo: 'To Do',
   doing: 'Doing',
@@ -9,6 +16,58 @@ export const COLUMN_LABELS: Record<KanbanColumn, string> = {
   staging: 'Staging',
   production: 'Production',
 };
+
+/** Name of a column when only its key is known (archived reports, older snapshots). */
+export function columnLabel(key: ColumnKey): string {
+  return DEFAULT_COLUMN_LABELS[key as DefaultColumnKey] ?? key;
+}
+
+export type ColumnRole = 'initial' | 'final' | 'free';
+
+/** A Kanban board of a project (feature 026); exactly one is the default. */
+export interface Board {
+  id: string;
+  project_id: string;
+  /** Immutable, 2-10 letters A-Z: forms the card keys (SPEC-7) and the board's URLs. */
+  prefix: string;
+  name: string;
+  description: string | null;
+  is_default: boolean;
+  /** Non-archived cards on the board. */
+  active_cards: number;
+  created_at: string;
+}
+
+export interface BoardColumn {
+  key: ColumnKey;
+  name: string;
+  description: string | null;
+  role: ColumnRole;
+  auto_advance: boolean;
+  active_cards: number;
+}
+
+export interface BoardColumns {
+  columns_version: number;
+  columns: BoardColumn[];
+}
+
+/** Agents of each active column of a board, by column key. */
+export interface BoardPipeline {
+  columns: Record<ColumnKey, PipelineStep[]>;
+}
+
+/** The board a delivery's cards go to when it enters Execution. */
+export interface BoardRef {
+  id: string;
+  prefix: string;
+  name: string;
+}
+
+export interface ExecutionPreview {
+  board: BoardRef;
+  card_count: number;
+}
 
 /** Key of a phase in the project's configuration; names come from the server (GET /phases). */
 export type DeliveryPhase = string;
@@ -69,10 +128,14 @@ export interface Agent extends AgentInput {
 
 export interface AgentUsage {
   scope: PipelineScope;
-  target: DeliveryPhase | KanbanColumn;
-  /** Phase name for phase pipelines; the column value otherwise. */
+  target: DeliveryPhase | ColumnKey;
+  /** Phase name for phase pipelines, column name for column pipelines. */
   target_name: string;
   position: number;
+  /** Board of a column usage (feature 026); null for phases and discover. */
+  board_id?: string | null;
+  board_prefix?: string | null;
+  board_name?: string | null;
 }
 
 export interface AgentDetail extends Agent {
@@ -115,15 +178,9 @@ export interface ProjectCreated extends Project {
   runner_token: string;
 }
 
-export interface ColumnPipeline {
-  steps: PipelineStep[];
-  auto_advance: boolean;
-}
-
 export interface Pipeline {
-  /** Refinement phases in the project's order (Execution's agents live in the columns). */
+  /** Refinement phases in the project's order (Execution's agents live in the columns of each board). */
   phases: { key: DeliveryPhase; name: string; steps: PipelineStep[] }[];
-  columns: Record<KanbanColumn, ColumnPipeline>;
   /** Agent that refines ideas in Discover (feature 019): at most one step; empty = none linked. */
   discover?: PipelineStep[];
 }
@@ -132,9 +189,13 @@ export interface TaskCard {
   id: string;
   project_id: string;
   delivery_id: string | null;
+  board_id: string;
+  number: number;
+  /** Readable key, e.g. SPEC-7 (feature 026). */
+  key: string;
   title: string;
   description: string;
-  column: KanbanColumn;
+  column: ColumnKey;
   position: number;
   status: CardStatus;
   branch_name: string | null;
@@ -156,6 +217,8 @@ export interface CardInput {
   description: string;
   /** null = standalone card. */
   delivery_id: string | null;
+  /** Board of a new card (feature 026); omitted = the default board. */
+  board_id?: string;
 }
 
 export interface Stage {
@@ -190,11 +253,13 @@ export interface Delivery extends DeliverySummary {
   cards: TaskCard[];
   /** Idea whose Discover conversation produced this delivery (feature 019). */
   source_idea_id?: string | null;
+  /** Only in the answer to the advance into Execution: the board the cards went to. */
+  execution_board?: BoardRef | null;
 }
 
 export interface AgentRunLog {
   job_id: string;
-  column: KanbanColumn;
+  column: ColumnKey;
   seq: number;
   stream: LogStream;
   chunk: string;
@@ -398,7 +463,9 @@ export interface RunSummaryItem {
 export interface CardReport {
   id: string;
   title: string;
-  column: KanbanColumn;
+  column: ColumnKey;
+  /** Name of the column on the card's board; missing in reports archived before feature 026. */
+  column_name?: string | null;
   status: CardStatus;
   branch_name: string | null;
   commit_hash: string | null;
@@ -464,7 +531,8 @@ export interface ChainStep {
 
 export interface CardChain {
   card_id: string;
-  column: KanbanColumn;
+  column: ColumnKey;
+  column_name: string;
   card_status: CardStatus;
   current_job_id: string | null;
   resume_step_index: number | null;
@@ -474,11 +542,10 @@ export interface CardChain {
 /** Human label of a pipeline position, e.g. "Discovery #1" or "Doing #2". */
 export function usageLabel(usage: AgentUsage): string {
   if (usage.scope === 'discover') return 'Discover';
-  const name =
-    usage.scope === 'phase'
-      ? usage.target_name
-      : COLUMN_LABELS[usage.target as KanbanColumn];
-  return `${name ?? usage.target} #${usage.position + 1}`;
+  const name = usage.target_name || usage.target;
+  // Columns are per board (feature 026): "Speckit · Doing #2".
+  const board = usage.scope === 'column' && usage.board_name ? `${usage.board_name} · ` : '';
+  return `${board}${name} #${usage.position + 1}`;
 }
 
 export type ServerEvent =
@@ -492,18 +559,19 @@ export type ServerEvent =
   | { type: 'CARD_DELETED'; card_id: string; delivery_id: string | null }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
+  | { type: 'BOARDS_UPDATED'; project_id: string }
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };
 
-/** Columns that have a next column, so auto-advance applies (every one but production). */
-export type AdvanceableColumn = Exclude<KanbanColumn, 'production'>;
+/** Default columns that have a next column, so auto-advance applies (every one but production). */
+export type AdvanceableColumn = Exclude<DefaultColumnKey, 'production'>;
 
 /** Instance-wide settings in effect (GET /settings). */
 export interface AppSettings {
   /** The saved name, or AGENTIC_APP_NAME when none is saved. */
   instance_name: string;
-  /** Auto-advance copied into the columns of each project created afterwards. */
+  /** Auto-advance copied into the columns of each board created afterwards (feature 026). */
   new_project_auto_advance: Record<AdvanceableColumn, boolean>;
 }
 

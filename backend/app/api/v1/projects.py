@@ -5,10 +5,10 @@ from sqlalchemy import select
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.models import KanbanColumn, Project
+from app.models import Project
 from app.schemas.github import RepositoryAccess
 from app.schemas.project import ProjectCreate, ProjectCreated, ProjectRead, ProjectUpdate, RunnerTokenIssued
-from app.schemas.stage_config import AutoAdvanceUpdate, PipelineRead, PipelineUpdate
+from app.schemas.stage_config import PipelineRead, PipelineUpdate
 from app.schemas.ws_messages import AgentsChanged
 from app.core.security import display_prefix
 from app.services import projects as service
@@ -73,14 +73,6 @@ async def update_pipeline(project_id: uuid.UUID, data: PipelineUpdate, session: 
     # Agent usages and the column chains shown in open cards changed (feature 016).
     await manager.broadcast(project_id, AgentsChanged(project_id=project_id))
     return pipeline
-
-
-@router.put("/{project_id}/columns/{column_name}/auto-advance", response_model=PipelineRead)
-async def set_auto_advance(
-    project_id: uuid.UUID, column_name: KanbanColumn, data: AutoAdvanceUpdate, session: SessionDep
-) -> PipelineRead:
-    await service.get_project(session, project_id)
-    return await service.set_auto_advance(session, project_id, column_name, data.auto_advance)
 
 
 @router.get("/{project_id}/repository-access", response_model=RepositoryAccess)

@@ -4,7 +4,7 @@ import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { api } from '../../services/api';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '../../services/preferences';
 import { makeMe, makeProject, renderWithProviders } from '../../test/utils';
-import { ProjectSidebar, SettingsSidebar } from './Sidebar';
+import { ProjectSettingsSidebar, ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 function Harness() {
   const [collapsed, toggle] = useSidebarCollapsed();
@@ -31,7 +31,8 @@ describe('ProjectSidebar', () => {
   it('lists the project sections without the runner and marks the current page', () => {
     renderAt('/projects/p1/deliveries/archive');
     const links = screen.getAllByRole('link');
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Entregas', 'Pipelines', 'Agentes', 'Propriedades']);
+    // Pipelines moved into the project properties (feature 026).
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Entregas', 'Agentes', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Entregas' })).toHaveAttribute('aria-current', 'page');
   });
 
@@ -59,8 +60,8 @@ describe('ProjectSidebar', () => {
 
   it('navigates to a section', async () => {
     renderAt('/projects/p1/board');
-    await userEvent.click(screen.getByRole('link', { name: 'Pipelines' }));
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/pipelines');
+    await userEvent.click(screen.getByRole('link', { name: 'Agentes' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
   });
 
   it('collapses to icons with native tooltips and remembers the choice', async () => {
@@ -145,3 +146,49 @@ describe('SettingsSidebar', () => {
     expect(readSidebarCollapsed('anonymous')).toBe(true);
   });
 });
+
+describe('ProjectSettingsSidebar (feature 026)', () => {
+  function PropertiesHarness() {
+    const [collapsed, toggle] = useSidebarCollapsed();
+    return <ProjectSettingsSidebar projectId="p1" collapsed={collapsed} onToggle={toggle} />;
+  }
+  const renderProperties = (route: string) =>
+    renderWithProviders(<PropertiesHarness />, { route, path: '/projects/:projectId/*' });
+
+  beforeEach(() => {
+    localStorage.clear();
+    mockNarrow(false);
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('starts with the way back, then Geral, Consumo, Pipelines and Quadros Kanban', () => {
+    renderProperties('/projects/p1/settings');
+    const links = screen.getAllByRole('link');
+    expect(links.map((l) => [l.textContent, l.getAttribute('href')])).toEqual([
+      ['Voltar ao dashboard', '/projects/p1/board'],
+      ['Geral', '/projects/p1/settings'],
+      ['Consumo', '/projects/p1/settings/usage'],
+      ['Pipelines', '/projects/p1/settings/pipelines'],
+      ['Quadros Kanban', '/projects/p1/settings/boards'],
+    ]);
+    expect(screen.getByRole('navigation', { name: 'Propriedades' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Geral' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('marks only the open page: Geral is not active on the pages below it', () => {
+    renderProperties('/projects/p1/settings/boards/SPEC');
+    expect(screen.getByRole('link', { name: 'Quadros Kanban' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Geral' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('goes back to the dashboard', async () => {
+    renderProperties('/projects/p1/settings/usage');
+    await userEvent.click(screen.getByRole('link', { name: 'Voltar ao dashboard' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/board');
+  });
+});
+
