@@ -16,6 +16,7 @@ from app.models import (
 )
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.agents import AgentSummary, StepRead, StepWrite
+from app.schemas.ws_messages import RunnerConfig
 from app.schemas.stage_config import PhasePipelineRead, PipelineRead, PipelineUpdate
 from app.services import boards as board_service
 from app.services.delivery_phases import ordered_phases, seed_defaults
@@ -52,9 +53,20 @@ async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Pr
 
 
 async def update_project(session: AsyncSession, project: Project, data: ProjectUpdate) -> Project:
+    previous_max_parallel = project.max_parallel
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(project, key, value)
     await session.commit()
+    if project.max_parallel != previous_max_parallel:
+        # Runners apply the new limit without reconnecting (feature 028, contracts/runner-protocol.md).
+        config = RunnerConfig(project_id=project.id, max_parallel=project.max_parallel)
+        for runner in manager.runners_for(project.id):
+            await manager.send_to_runner(runner, config)
+        # A higher limit opens slots right away (contracts/api-and-events.md). Imported here: the
+        # orchestrator depends on this module.
+        from app.services.orchestrator import orchestrator
+
+        await orchestrator.drain_queue(project.id)
     return project
 
 

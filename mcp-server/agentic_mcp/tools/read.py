@@ -23,7 +23,16 @@ from agentic_mcp.tools._common import (
     tool,
 )
 
-PROJECT_FIELDS = ("id", "name", "description", "repo_url", "default_branch", "runner_online")
+PROJECT_FIELDS = (
+    "id",
+    "name",
+    "description",
+    "repo_url",
+    "default_branch",
+    "runner_online",
+    "max_parallel",
+    "worktree_setup_command",
+)
 # The API returns at most this many log lines (the most recent ones).
 LOG_FETCH = 2000
 UI_HINT = "o texto completo está na interface web do Agentic Dev."
@@ -100,7 +109,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=READ_ONLY,
-        description="Detalhes de um projeto: nome, descrição, repositório GitHub, branch padrão e runners conectados.",
+        description=(
+            "Detalhes de um projeto: nome, descrição, repositório GitHub, branch padrão, runners conectados, jobs "
+            "paralelos por runner (max_parallel) e comando de preparo das worktrees."
+        ),
     )
     async def get_project(project_id: ProjectId) -> dict[str, Any]:
         result: dict[str, Any] = await client.get(f"/projects/{project_id}")

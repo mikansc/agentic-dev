@@ -54,9 +54,11 @@ interface Props {
   cards: TaskCard[];
   steps: PipelineStep[];
   onOpenCard: (card: TaskCard) => void;
+  /** Project-wide slot queue position of a card (feature 028); null when it is not waiting. */
+  queuePositionOf?: (cardId: string) => number | null;
 }
 
-export function Column({ column, cards, steps, onOpenCard }: Props) {
+export function Column({ column, cards, steps, onOpenCard, queuePositionOf }: Props) {
   const { setNodeRef, isOver } = useDroppable({ id: column.key });
   return (
     <Wrapper ref={setNodeRef} $over={isOver} data-testid={`column-${column.key}`}>
@@ -78,7 +80,7 @@ export function Column({ column, cards, steps, onOpenCard }: Props) {
       </Header>
       <List>
         {cards.map((card) => (
-          <Card key={card.id} card={card} onOpen={onOpenCard} />
+          <Card key={card.id} card={card} onOpen={onOpenCard} queuePosition={queuePositionOf?.(card.id)} />
         ))}
       </List>
     </Wrapper>

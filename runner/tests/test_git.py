@@ -1,0 +1,90 @@
+import shutil
+from pathlib import Path
+
+import pytest
+
+from agentic_runner.tools import git
+from tests.conftest import git as run_git
+
+
+async def test_branch_exists_and_current_branch(repo: Path) -> None:
+    assert await git.current_branch(repo) == "main"
+    assert await git.branch_exists(repo, "refs/heads/main")
+    assert not await git.branch_exists(repo, "refs/heads/nope")
+    assert not await git.branch_exists(repo, "origin/main")
+
+
+async def test_current_branch_is_none_when_detached_or_not_a_repo(repo: Path, tmp_path: Path) -> None:
+    await git.detach(repo)
+    assert await git.current_branch(repo) is None
+    assert await git.is_clean(repo)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert await git.current_branch(plain) is None
+
+
+async def test_is_clean(repo: Path) -> None:
+    assert await git.is_clean(repo)
+    (repo / "new.txt").write_text("x")
+    assert not await git.is_clean(repo)
+
+
+async def test_worktree_add_existing_and_new_branch(repo: Path, tmp_path: Path) -> None:
+    run_git(repo, "branch", "feature")
+    existing = tmp_path / "wt" / "existing"
+    await git.worktree_add(repo, existing, "feature")
+    assert await git.current_branch(existing) == "feature"
+
+    created = tmp_path / "wt" / "created"
+    await git.worktree_add(repo, created, "card-1", new_branch=True, start="main")
+    assert await git.current_branch(created) == "card-1"
+    assert await git.branch_exists(repo, "refs/heads/card-1")
+    # The user's clone stays on its branch.
+    assert await git.current_branch(repo) == "main"
+
+
+async def test_worktree_add_branch_checked_out_in_the_clone(repo: Path, tmp_path: Path) -> None:
+    with pytest.raises(git.GitError) as info:
+        await git.worktree_add(repo, tmp_path / "wt", "main")
+    where = git.checked_out_at(info.value.output)
+    assert where is not None and where.resolve() == repo.resolve()
+
+    # Detaching the clone frees the branch for the worktree (FR-007).
+    await git.detach(repo)
+    await git.worktree_add(repo, tmp_path / "wt", "main")
+    assert await git.current_branch(tmp_path / "wt") == "main"
+
+
+async def test_worktree_add_new_branch_requires_start(repo: Path, tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        await git.worktree_add(repo, tmp_path / "wt", "x", new_branch=True)
+
+
+async def test_worktree_remove_and_prune(repo: Path, tmp_path: Path) -> None:
+    removed = tmp_path / "removed"
+    await git.worktree_add(repo, removed, "a", new_branch=True, start="HEAD")
+    (removed / "dirty.txt").write_text("pending")
+    await git.worktree_remove(repo, removed)  # --force: pending files don't block it
+    assert not removed.exists()
+
+    gone = tmp_path / "gone"
+    await git.worktree_add(repo, gone, "b", new_branch=True, start="HEAD")
+    shutil.rmtree(gone)
+    assert str(gone.name) in run_git(repo, "worktree", "list")
+    await git.worktree_prune(repo)
+    assert str(gone.name) not in run_git(repo, "worktree", "list")
+    # Once pruned, its branch can be checked out again.
+    await git.worktree_add(repo, tmp_path / "again", "b")
+
+
+@pytest.mark.parametrize(
+    ("stderr", "expected"),
+    [
+        ("fatal: 'card' is already checked out at '/home/u/repo'", Path("/home/u/repo")),
+        ("fatal: 'card' is already used by worktree at '/tmp/wt dir'", Path("/tmp/wt dir")),
+        ("fatal: invalid reference: card", None),
+        ("", None),
+    ],
+)
+def test_checked_out_at(stderr: str, expected: Path | None) -> None:
+    assert git.checked_out_at(stderr) == expected

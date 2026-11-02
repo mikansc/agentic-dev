@@ -40,6 +40,7 @@ import type {
   ProjectCreated,
   ProjectUpdate,
   RepositoryAccess,
+  SlotQueue,
   Stage,
   TaskCard,
   UsageAgentOption,
@@ -192,6 +193,7 @@ export const api = {
   rotateToken: (id: string) =>
     data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 
+  getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
   getPhases: (id: string) => data<PhaseConfig>(http.get(`/projects/${id}/phases`)),
   updatePhases: (id: string, body: PhaseConfigUpdate) => data<PhaseConfig>(http.put(`/projects/${id}/phases`, body)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import AGENT, default_board, make_agent, make_project
+from tests.conftest import AGENT, default_board, make_agent, make_project, register_runner, sync_runner
 
 
 def test_create_project_returns_runner_token(client: TestClient) -> None:
@@ -314,3 +314,68 @@ def test_agent_used_by_discover_cannot_be_deleted(client: TestClient) -> None:
     response = client.delete(f"/api/v1/projects/{project['id']}/agents/{seeded}")
     assert response.status_code == 409
     assert [(u["scope"], u["target"]) for u in response.json()["usages"]] == [("discover", "discover")]
+
+
+# ---------- slots and worktree setup (feature 028, US2) ----------
+
+
+def test_project_exposes_max_parallel_and_setup_command(client: TestClient) -> None:
+    project = make_project(client)
+    assert (project["max_parallel"], project["worktree_setup_command"]) == (2, None)
+    fetched = client.get(f"/api/v1/projects/{project['id']}").json()
+    assert (fetched["max_parallel"], fetched["worktree_setup_command"]) == (2, None)
+
+
+@pytest.mark.parametrize("value", [1, 8])
+def test_update_accepts_max_parallel_in_range(client: TestClient, value: int) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"max_parallel": value})
+    assert response.status_code == 200, response.text
+    assert response.json()["max_parallel"] == value
+    assert client.get(f"/api/v1/projects/{project['id']}").json()["max_parallel"] == value
+
+
+@pytest.mark.parametrize("value", [0, 9, None])
+def test_update_rejects_invalid_max_parallel(client: TestClient, value: int | None) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"max_parallel": value})
+    assert response.status_code == 422
+    assert client.get(f"/api/v1/projects/{project['id']}").json()["max_parallel"] == 2
+
+
+def test_update_sets_and_clears_setup_command(client: TestClient) -> None:
+    project = make_project(client)
+    url = f"/api/v1/projects/{project['id']}"
+    assert client.patch(url, json={"worktree_setup_command": "uv sync && npm ci"}).json()[
+        "worktree_setup_command"
+    ] == "uv sync && npm ci"
+    assert client.patch(url, json={"name": "Other"}).json()["worktree_setup_command"] == "uv sync && npm ci"
+    assert client.patch(url, json={"worktree_setup_command": "   "}).json()["worktree_setup_command"] is None
+    client.patch(url, json={"worktree_setup_command": "make"})
+    assert client.patch(url, json={"worktree_setup_command": None}).json()["worktree_setup_command"] is None
+
+
+def test_update_rejects_setup_command_over_2000_chars(client: TestClient) -> None:
+    project = make_project(client)
+    url = f"/api/v1/projects/{project['id']}"
+    assert client.patch(url, json={"worktree_setup_command": "x" * 2000}).status_code == 200
+    assert client.patch(url, json={"worktree_setup_command": "x" * 2001}).status_code == 422
+
+
+def test_changing_max_parallel_sends_runner_config_to_each_runner(client: TestClient) -> None:
+    project = make_project(client)
+    url = f"/api/v1/projects/{project['id']}"
+    with (
+        client.websocket_connect("/ws/runners") as first,
+        client.websocket_connect("/ws/runners") as second,
+    ):
+        register_runner(first, project["runner_token"], "a")
+        register_runner(second, project["runner_token"], "b")
+        assert client.patch(url, json={"max_parallel": 3}).status_code == 200
+        expected = {"type": "RUNNER_CONFIG", "project_id": project["id"], "max_parallel": 3}
+        assert first.receive_json() == expected
+        assert second.receive_json() == expected
+        # Unchanged limit (or another field): nothing is sent.
+        assert client.patch(url, json={"max_parallel": 3, "name": "Again"}).status_code == 200
+        assert sync_runner(first) == []
+        assert sync_runner(second) == []

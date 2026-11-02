@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router';
 import styled from 'styled-components';
 import { defaultBoard, useBoards } from '../../hooks/useBoards';
 import { useProjectPhases } from '../../hooks/useProjectPhases';
+import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath, type DeliveriesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
@@ -115,6 +116,7 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
     queryFn: () => api.getDelivery(projectId, deliveryId),
   });
   const { phases, nameOf } = useProjectPhases(projectId);
+  const { positionOfStage } = useSlotQueue(projectId);
   const [selected, setSelected] = useState<DeliveryPhase | null>(null);
   const current = delivery.data?.phase;
   useEffect(() => setSelected(null), [current, deliveryId]);
@@ -141,7 +143,14 @@ function DeliveryDetail({ projectId, deliveryId, onOpenCard }: { projectId: stri
         </div>
         <DeliveryActions delivery={d} />
       </Row>
-      <PhaseStepper phases={phases} current={d.phase} selected={phase} onSelect={setSelected} />
+      <PhaseStepper
+        phases={phases}
+        current={d.phase}
+        selected={phase}
+        onSelect={setSelected}
+        stages={d.stages}
+        queuePositionOf={(p) => positionOfStage(d.id, p)}
+      />
       {phase === EXECUTION ? (
         <>
           <DeliveryBoard projectId={projectId} delivery={d} onOpenCard={onOpenCard} />

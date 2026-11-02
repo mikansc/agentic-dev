@@ -327,6 +327,20 @@ CONFIG_CALLS = [
         body={"description": "Novo texto"},
     ),
     Call(
+        "update_project",
+        {"project_id": P, "max_parallel": 3, "worktree_setup_command": "uv sync"},
+        "PATCH",
+        f"/projects/{P}",
+        body={"max_parallel": 3, "worktree_setup_command": "uv sync"},
+    ),
+    Call(
+        "update_project",
+        {"project_id": P, "worktree_setup_command": ""},
+        "PATCH",
+        f"/projects/{P}",
+        body={"worktree_setup_command": ""},
+    ),
+    Call(
         "create_agent",
         {"project_id": P, "name": "Dev", "prompt": "Implemente.", "skills": ["git"]},
         "POST",
@@ -504,6 +518,8 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
         "repo_url": "https://github.com/acme/demo",
         "default_branch": "main",
         "runner_online": True,
+        "max_parallel": 2,
+        "worktree_setup_command": "uv sync && npm ci",
         "runner_token_prefix": "proj_tok_abc",
         "runners": ["r1"],
         "created_at": "2026-10-25T00:00:00Z",
@@ -513,7 +529,17 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
     _, text = await call(mcp, "list_projects", {"limit": 2})
     page = json.loads(text)
     assert (page["total"], page["limit"], page["next_offset"]) == (3, 2, 2)
-    assert page["items"][0] == {k: project[k] for k in ("id", "name", "description", "repo_url", "default_branch", "runner_online")}
+    fields = (
+        "id",
+        "name",
+        "description",
+        "repo_url",
+        "default_branch",
+        "runner_online",
+        "max_parallel",
+        "worktree_setup_command",
+    )
+    assert page["items"][0] == {k: project[k] for k in fields}
 
 
 async def test_kanban_board_filters_by_column_and_sorts(mcp: Client, mock_api: MockApi) -> None:
@@ -620,6 +646,14 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
     steps = json.loads(text)["steps"]
     assert (steps[0]["latest_run"]["agent"], steps[0]["latest_run"]["response"]) == ("Dev", "ok")
     assert steps[1]["latest_run"] is None
+
+
+async def test_instructions_explain_waiting_slot_and_queued() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    assert "`waiting_slot`" in INSTRUCTIONS and "aguardando vaga" in INSTRUCTIONS
+    assert "começa sozinho" in INSTRUCTIONS
+    assert "`queued` continua" in INSTRUCTIONS and "sem runner online" in INSTRUCTIONS
 
 
 async def test_instructions_mention_the_card_agent_tools() -> None:

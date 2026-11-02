@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import shlex
 import subprocess
 from collections.abc import Callable
@@ -36,8 +37,10 @@ async def test_runs_agents_in_order_on_branch_and_streams_logs(repo: Path) -> No
     finished = rec.of("JOB_FINISHED")[0]
     assert finished["status"] == "success" and finished["task_id"] == "task-1"
     assert finished["commit_hash"]
+    # The agents ran on the card's branch in its worktree; the clone stays where it was (SC-001).
+    assert git(executor.worktrees.card_path("task-1"), "branch", "--show-current").strip() == "feature/abc-setup"
     branch = subprocess.run(["git", "branch", "--show-current"], cwd=repo, capture_output=True, text=True).stdout
-    assert branch.strip() == "feature/abc-setup"
+    assert branch.strip() == "main"
 
 
 async def test_reports_each_step_with_its_answer(repo: Path) -> None:
@@ -83,7 +86,7 @@ async def test_cancel_terminates_process(repo: Path) -> None:
     assert rec.of("AGENT_RUN_FINISHED")[0]["status"] == "cancelled"
     assert executor.active_jobs == []
     # A cancelled read-only agent leaves nothing behind either.
-    assert not (repo / "partial.txt").exists()
+    assert not (executor.worktrees.card_path("task-1") / "partial.txt").exists()
 
 
 async def test_agent_command_template_quotes_prompt(repo: Path) -> None:
@@ -136,16 +139,29 @@ def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:
     assert args[-2:] == ["--", "--help me"]
 
 
-async def test_non_git_directory_runs_writable_agents_only(tmp_path: Path) -> None:
+async def test_worktree_failure_fails_the_job_without_agents(tmp_path: Path) -> None:
+    """FR-009: a clone that is not a git repository can't give the card a worktree."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
     rec = Recorder()
-    await Executor(tmp_path, rec).run_card_job(card_job([{"name": "A", "command": "echo ok", "can_write": True}]))
-    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
-    assert "not a git repository" in rec.output()
+    await Executor(plain, rec).run_card_job(card_job([{"name": "A", "command": "echo ok", "can_write": True}]))
+    finished = rec.of("JOB_FINISHED")[0]
+    assert finished["status"] == "failed" and finished["error"]
+    assert not rec.of("AGENT_RUN_STARTED") and not rec.of("JOB_STARTED")
+    assert "ok" not in rec.output()
+    assert any(m["stream"] == "stderr" and finished["error"] in m["chunk"] for m in rec.of("LOG_STREAM"))
 
+
+async def test_dirty_clone_on_the_card_branch_fails_with_instructions(repo: Path) -> None:
+    git(repo, "checkout", "-q", "-b", "feature/abc-setup")
+    (repo / "wip.txt").write_text("wip\n")
     rec = Recorder()
-    await Executor(tmp_path, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
-    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
-    assert rec.of("AGENT_RUN_FINISHED")[0]["error"] == "Read-only agent requires a git repository"
+    await Executor(repo, rec).run_card_job(card_job([{"name": "A", "command": "echo never"}]))
+    finished = rec.of("JOB_FINISHED")[0]
+    assert finished["status"] == "failed"
+    assert "com mudanças pendentes" in finished["error"] and "git switch main" in finished["error"]
+    assert not rec.of("AGENT_RUN_STARTED")
+    assert git(repo, "branch", "--show-current").strip() == "feature/abc-setup"
 
 
 async def test_read_only_agent_changes_are_reverted(repo: Path) -> None:
@@ -153,20 +169,24 @@ async def test_read_only_agent_changes_are_reverted(repo: Path) -> None:
     git(repo, "add", "keep.txt")
     git(repo, "commit", "-q", "-m", "keep")
     rec = Recorder()
-    await Executor(repo, rec).run_card_job(
+    executor = Executor(repo, rec)
+    await executor.run_card_job(
         card_job([{"name": "Reviewer", "command": "echo hacked > keep.txt; echo notes > NOTES.md; echo done"}])
     )
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["output"] == "done"
     assert run["warnings"] == [{"code": "write_attempt", "detail": "Reverted: NOTES.md, keep.txt"}]
+    worktree = executor.worktrees.card_path("task-1")
+    assert git(worktree, "status", "--porcelain") == ""
+    assert (worktree / "keep.txt").read_text() == "v1\n"
     assert git(repo, "status", "--porcelain") == ""
-    assert (repo / "keep.txt").read_text() == "v1\n"
 
 
 async def test_writable_agent_keeps_changes_and_later_reader_sees_them(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_card_job(
+    executor = Executor(repo, rec)
+    await executor.run_card_job(
         card_job(
             [
                 {"name": "Dev", "command": "echo code > app.py", "can_write": True},
@@ -176,7 +196,8 @@ async def test_writable_agent_keeps_changes_and_later_reader_sees_them(repo: Pat
         )
     )
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
-    assert (repo / "app.py").read_text() == "code\n"
+    assert (executor.worktrees.card_path("task-1") / "app.py").read_text() == "code\n"
+    assert not (repo / "app.py").exists()
     runs = rec.of("AGENT_RUN_FINISHED")
     assert runs[0]["warnings"] == []
     assert runs[1]["output"] == "code"
@@ -648,3 +669,247 @@ def test_card_prompt_uses_the_column_and_board_names_when_sent() -> None:
     # Older servers only send the key.
     assert "(Kanban column: doing)" in build_card_prompt(card_job([]), step)
 
+
+
+# ---------- job worktrees (feature 028) ----------
+
+
+def clone_state(repo: Path) -> tuple[str, str, str]:
+    return git(repo, "branch", "--show-current"), git(repo, "rev-parse", "HEAD"), git(repo, "status", "--porcelain")
+
+
+async def test_card_job_runs_in_its_worktree_and_reports_its_head(repo: Path, tmp_path: Path) -> None:
+    before = clone_state(repo)
+    rec = Recorder()
+    executor = Executor(repo, rec, data_dir=tmp_path / "data")
+    executor.project_id = "proj-1"
+    commit = "echo code > app.py && git add app.py && git commit -q -m work && pwd"
+    await executor.run_card_job(card_job([{"name": "Dev", "command": commit, "can_write": True}]))
+    worktree = tmp_path / "data" / "worktrees" / "proj-1" / "cards" / "task-1"
+    finished = rec.of("JOB_FINISHED")[0]
+    assert finished["status"] == "success", rec.messages
+    assert Path(rec.of("AGENT_RUN_FINISHED")[0]["output"]).resolve() == worktree.resolve()
+    assert finished["commit_hash"] == git(worktree, "rev-parse", "--short=12", "HEAD").strip()
+    assert git(worktree, "log", "-1", "--format=%s").strip() == "work"
+    assert clone_state(repo) == before
+
+
+async def test_first_system_line_names_the_worktree(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    first = next(m for m in rec.of("LOG_STREAM") if m["stream"] == "system")
+    assert str(executor.worktrees.card_path("task-1")) in first["chunk"]
+    # JOB_STARTED only once the worktree is ready (R25).
+    kinds = [m["type"] for m in rec.messages if m["type"] != "LOG_STREAM"]
+    assert kinds[0] == "JOB_STARTED"
+
+
+async def test_card_worktree_is_reused_across_columns(repo: Path) -> None:
+    executor = Executor(repo, Recorder())
+    await executor.run_card_job(card_job([{"name": "Dev", "command": "echo code > app.py", "can_write": True}]))
+    rec = Recorder()
+    executor.emit = rec
+    await executor.run_card_job(card_job([{"name": "Reviewer", "command": "cat app.py"}], column="review", job_id="job-2"))
+    assert rec.of("AGENT_RUN_FINISHED")[0]["output"] == "code"
+
+
+async def test_pull_request_is_ensured_from_the_worktree(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[Path] = []
+
+    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str) -> str:
+        calls.append(path)
+        return "https://example.com/pr/1"
+
+    monkeypatch.setattr("agentic_runner.executor.github.ensure_pull_request", fake_ensure)
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}], actions=["ensure_pull_request"]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    assert calls == [executor.worktrees.card_path("task-1")]
+    assert "Pull request: https://example.com/pr/1" in rec.output()
+
+
+async def test_parallel_jobs_only_revert_their_own_worktree(repo: Path) -> None:
+    before = clone_state(repo)
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.slots.set_limit(2)
+    writer = card_job([{"name": "Dev", "command": "sleep 0.3; echo code > app.py", "can_write": True}])
+    reader = card_job(
+        [{"name": "Reviewer", "command": "echo junk > junk.txt; sleep 1; echo done"}],
+        task_id="task-2", job_id="job-2", branch_name="feature/other",
+    )
+    await asyncio.gather(executor.run_card_job(writer), executor.run_card_job(reader))
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success", "success"]
+    mine, other = executor.worktrees.card_path("task-1"), executor.worktrees.card_path("task-2")
+    assert (mine / "app.py").read_text() == "code\n"
+    assert not (other / "junk.txt").exists() and not (other / "app.py").exists()
+    reader_run = next(r for r in rec.of("AGENT_RUN_FINISHED") if r["job_id"] == "job-2")
+    assert reader_run["warnings"] == [{"code": "write_attempt", "detail": "Reverted: junk.txt"}]
+    assert clone_state(repo) == before
+
+
+async def test_stage_jobs_share_the_delivery_worktree(repo: Path) -> None:
+    before = clone_state(repo)
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.run_stage_job(stage_job([{"name": "Writer", "command": "echo reqs > spec.md; echo ok", "can_write": True}]))
+    await executor.run_stage_job(stage_job([{"name": "Reader", "command": "cat spec.md"}], job_id="s-2", phase="planning"))
+    assert [m["status"] for m in rec.of("STAGE_FINISHED")] == ["success", "success"]
+    assert rec.of("STAGE_FINISHED")[1]["output"] == "reqs"
+    worktree = executor.worktrees.delivery_path("d-1")
+    assert (worktree / "spec.md").read_text() == "reqs\n"
+    assert git(worktree, "branch", "--show-current") == ""  # detached HEAD
+    assert str(worktree) in rec.output()
+    assert clone_state(repo) == before
+
+
+async def test_stage_worktree_failure_fails_the_phase(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_stage_job(stage_job([{"name": "A", "command": "echo never"}], base_branch="missing"))
+    finished = rec.of("STAGE_FINISHED")[0]
+    assert finished["status"] == "failed" and "missing" in finished["error"]
+    assert not rec.of("AGENT_RUN_STARTED")
+
+
+async def test_job_waiting_for_a_slot_can_be_cancelled(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.slots.acquire()  # the only slot is taken
+    executor.submit(card_job([{"name": "A", "command": "echo never"}]))
+    await asyncio.sleep(0.1)
+    assert not rec.of("JOB_STARTED")
+    assert executor.cancel("job-1")
+    await wait_for(lambda: rec.of("JOB_FINISHED"))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "cancelled"
+    assert executor.slots.active == 1
+    await executor.slots.release()
+
+
+async def test_discover_does_not_take_a_slot(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-011: a discover turn runs even with every slot taken."""
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    await executor.slots.acquire()
+    await asyncio.wait_for(executor.run_discover_job(discover_job()), 10)
+    assert rec.of("DISCOVER_FINISHED")[0]["status"] == "success"
+    assert executor.slots.active == 1
+
+
+async def test_slot_limit_runs_two_jobs_at_once_and_the_third_waits(repo: Path) -> None:
+    """T034: with max_parallel 2, two card jobs in different worktrees overlap; the third waits for a slot."""
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.slots.set_limit(2)
+    jobs = [
+        card_job([{"name": "A", "command": "sleep 0.5; echo a"}]),
+        card_job([{"name": "B", "command": "sleep 1.5; echo b"}], task_id="task-2", job_id="job-2", branch_name="feature/b"),
+        card_job([{"name": "C", "command": "echo c"}], task_id="task-3", job_id="job-3", branch_name="feature/c"),
+    ]
+    for job in jobs:
+        executor.submit(job)
+    await wait_for(lambda: len(rec.of("AGENT_RUN_STARTED")) == 2)
+    assert executor.slots.active == 2
+    assert {m["job_id"] for m in rec.of("JOB_STARTED")} == {"job-1", "job-2"}
+    await wait_for(lambda: len(rec.of("JOB_FINISHED")) == 3)
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success"] * 3
+
+    def index(kind: str, job_id: str) -> int:
+        return next(i for i, m in enumerate(rec.messages) if m["type"] == kind and m["job_id"] == job_id)
+
+    assert index("JOB_STARTED", "job-2") < index("JOB_FINISHED", "job-1")  # A and B overlapped
+    assert index("JOB_STARTED", "job-3") > index("JOB_FINISHED", "job-1")  # C waited for A's slot
+    assert len({executor.worktrees.card_path(t) for t in ("task-1", "task-2", "task-3")}) == 3
+
+
+# ---------- worktree setup (T064) ----------
+
+
+async def test_failed_setup_fails_the_job_before_any_agent(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.run_card_job(
+        card_job([{"name": "A", "command": "echo never"}], setup_command="echo installing; echo oops >&2; exit 1")
+    )
+    finished = rec.of("JOB_FINISHED")[0]
+    assert finished["status"] == "failed"
+    assert finished["error"] == "Setup da worktree falhou (código 1); veja o log"
+    assert not rec.of("AGENT_RUN_STARTED") and not rec.of("JOB_STARTED")
+    assert "never" not in rec.output()
+    logs = [(m["stream"], m["chunk"]) for m in rec.of("LOG_STREAM")]
+    header = next(i for i, (stream, chunk) in enumerate(logs) if stream == "system" and "Setup da worktree" in chunk)
+    assert logs.index(("stdout", "installing\n")) > header
+    assert ("stderr", "oops\n") in logs
+    path = executor.worktrees.card_path("task-1")
+    assert executor.worktrees.read_state(path) == {"prepared": False, "setup_hash": None}
+
+
+async def test_setup_runs_before_agents_in_card_and_stage_jobs(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "cat ready.txt"}], setup_command="echo card > ready.txt"))
+    await executor.run_stage_job(stage_job([{"name": "S", "command": "cat ready.txt"}], setup_command="echo stage > ready.txt"))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert rec.of("AGENT_RUN_FINISHED")[0]["output"] == "card"
+    assert rec.of("STAGE_FINISHED")[0] == {**rec.of("STAGE_FINISHED")[0], "status": "success", "output": "stage"}
+    # JOB_STARTED only after the setup (R25).
+    started = rec.messages.index(rec.of("JOB_STARTED")[0])
+    setup_done = next(i for i, m in enumerate(rec.messages) if m["type"] == "LOG_STREAM" and "concluído" in m["chunk"])
+    assert setup_done < started
+
+
+async def test_failed_setup_fails_the_stage(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo, rec).run_stage_job(stage_job([{"name": "S", "command": "echo never"}], setup_command="exit 2"))
+    finished = rec.of("STAGE_FINISHED")[0]
+    assert (finished["status"], finished["error"]) == ("failed", "Setup da worktree falhou (código 2); veja o log")
+    assert not rec.of("AGENT_RUN_STARTED")
+
+
+async def test_cancel_during_setup_kills_it_and_keeps_the_worktree(repo: Path, tmp_path: Path) -> None:
+    """FR-035; and a cancelled job releases nothing (R4)."""
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    pid_file = tmp_path / "setup.pid"
+    executor.submit(card_job([{"name": "A", "command": "echo never"}], setup_command=f"echo $$ > {pid_file}; exec sleep 30"))
+    await wait_for(lambda: pid_file.exists() and pid_file.read_text().strip())
+    assert executor.cancel("job-1")
+    await wait_for(lambda: rec.of("JOB_FINISHED"))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "cancelled"
+    assert not rec.of("AGENT_RUN_STARTED")
+    pid = int(pid_file.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    path = executor.worktrees.card_path("task-1")
+    assert (path / ".git").exists()
+    assert executor.worktrees.read_state(path)["prepared"] is False
+
+
+# ---------- worktree release and sync (T074) ----------
+
+
+async def test_release_and_sync_run_in_the_background(repo: Path) -> None:
+    executor = Executor(repo, Recorder())
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    path = executor.worktrees.card_path("task-1")
+    task = executor.release_worktree("card", "task-1")
+    assert task is not None and executor.maintenance_tasks == [task]
+    assert executor.active_jobs == []
+    await asyncio.wait_for(task, 10)
+    assert not path.exists()
+    assert executor.maintenance_tasks == []
+    assert executor.release_worktree("board", "x") is None
+    await asyncio.wait_for(executor.sync_worktrees([], []), 10)
+
+
+async def test_shutdown_cancels_pending_releases(repo: Path) -> None:
+    executor = Executor(repo, Recorder())
+    lock = executor.worktrees.lock(executor.worktrees.card_path("task-1"))
+    await lock.acquire()  # a job holds the worktree: the release waits
+    task = executor.release_worktree("card", "task-1")
+    assert task is not None
+    await asyncio.sleep(0.05)
+    await asyncio.wait_for(executor.shutdown(), 5)
+    assert task.cancelled()
+    assert executor.maintenance_tasks == []

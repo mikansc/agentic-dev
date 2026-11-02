@@ -1,7 +1,7 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
-import type { AgentRun, Delivery, DeliveryPhase, Project, ServerEvent, TaskCard } from '../types/api';
+import type { AgentRun, Delivery, DeliveryPhase, Project, ServerEvent, SlotQueue, TaskCard } from '../types/api';
 import { logStore, stageLogKey, taskLogKey } from './logStore';
 import { discoverLogStore } from './useDiscoverLog';
 
@@ -37,6 +37,7 @@ export const queryKeys = {
   idea: (ideaId: string) => ['idea', ideaId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
   usageAgents: (projectId: string) => ['usage', 'agents', projectId] as const,
+  slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
 };
 
 /** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching delivery, not archived. */
@@ -107,6 +108,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'CARD_HANDOFF':
       // A new handoff version of the card (feature 027): its tab and the runs that consumed it refetch.
       void client.invalidateQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
+      break;
+    case 'SLOT_QUEUE':
+      // Positions of the items waiting for a runner slot (feature 028); statuses come with CARD/DELIVERY_UPDATED.
+      client.setQueryData<SlotQueue>(queryKeys.slotQueue(projectId), { items: event.items });
       break;
     case 'LOG_STREAM':
       logStore.append(taskLogKey(event.task_id), { stream: event.stream, chunk: event.chunk });
@@ -202,6 +207,7 @@ export function useWebSocket(projectId: string | undefined): { connected: boolea
         setConnected(true);
         // Resync anything missed while disconnected.
         void queryClient.invalidateQueries({ queryKey: ['board', projectId] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.slotQueue(projectId) });
         ping = setInterval(() => socket?.readyState === WebSocket.OPEN && socket.send('ping'), 20_000);
       };
       socket.onmessage = (msg: MessageEvent<string>) => {

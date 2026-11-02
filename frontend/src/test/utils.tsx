@@ -87,6 +87,8 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     runner_token_prefix: 'proj_tok_ab',
     runner_online: false,
     runners: [],
+    max_parallel: 2,
+    worktree_setup_command: null,
     ...overrides,
   };
 }

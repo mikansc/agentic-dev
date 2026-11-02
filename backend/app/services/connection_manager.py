@@ -9,12 +9,26 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
+from app.models.enums import JobKind
+
 logger = logging.getLogger(__name__)
 
 
 class JsonSocket(Protocol):
     async def send_json(self, data: Any) -> None: ...
     async def close(self, code: int = 1000, reason: str | None = None) -> None: ...
+
+
+@dataclass(frozen=True)
+class ActiveJob:
+    """A job dispatched to a runner and not yet finished (feature 028, research R9)."""
+
+    kind: JobKind
+    task_id: uuid.UUID | None = None  # only for kind == card
+
+
+# Kinds that take one of the runner's slots; discover turns run outside the limit (FR-011).
+SLOT_KINDS = frozenset({JobKind.CARD, JobKind.STAGE})
 
 
 @dataclass(eq=False)
@@ -24,8 +38,13 @@ class RunnerConnection:
     project_id: uuid.UUID
     name: str
     last_seen: float = field(default_factory=time.monotonic)
-    # Jobs dispatched to this runner and not yet finished (job_id -> task_id or None for stage jobs).
-    active_jobs: dict[uuid.UUID, uuid.UUID | None] = field(default_factory=dict)
+    # Jobs dispatched to this runner and not yet finished.
+    active_jobs: dict[uuid.UUID, ActiveJob] = field(default_factory=dict)
+
+    @property
+    def slot_jobs(self) -> int:
+        """Card and stage jobs in flight: what the project's `max_parallel` limits."""
+        return sum(1 for job in self.active_jobs.values() if job.kind in SLOT_KINDS)
 
     def touch(self) -> None:
         self.last_seen = time.monotonic()
@@ -61,12 +80,25 @@ class ConnectionManager:
     def runners_for(self, project_id: uuid.UUID) -> list[RunnerConnection]:
         return list(self._runners.get(project_id, []))
 
-    def pick_runner(self, project_id: uuid.UUID) -> RunnerConnection | None:
-        """Least-busy runner of the project, if any is online."""
+    def has_runner(self, project_id: uuid.UUID) -> bool:
+        """Whether any runner of the project is online (tells "no runner" from "no free slot")."""
+        return bool(self._runners.get(project_id))
+
+    def pick_runner(self, project_id: uuid.UUID, max_parallel: int | None = None) -> RunnerConnection | None:
+        """Runner of the project to dispatch to.
+
+        Without a limit (discover turns): the least-busy runner online, counting every job.
+        With `max_parallel`: among the runners with `slot_jobs < max_parallel`, the one with the fewest
+        slot jobs; None when every runner is full (or none is online)."""
         conns = self._runners.get(project_id)
         if not conns:
             return None
-        return min(conns, key=lambda c: len(c.active_jobs))
+        if max_parallel is None:
+            return min(conns, key=lambda c: len(c.active_jobs))
+        free = [c for c in conns if c.slot_jobs < max_parallel]
+        if not free:
+            return None
+        return min(free, key=lambda c: c.slot_jobs)
 
     def find_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> RunnerConnection | None:
         for conn in self._runners.get(project_id, []):

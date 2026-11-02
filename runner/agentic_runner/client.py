@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 AUTH_FAILURE_CLOSE_CODE = 1008
 # Version of the runner <-> cloud protocol this runner speaks (v2: catalog steps, AGENT_RUN_* events;
 # v3: `previous_output` of restarted chains; v4: DISCOVER_DISPATCH / DISCOVER_FINISHED;
-# v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027).
-PROTOCOL_VERSION = 5
+# v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027;
+# v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028).
+PROTOCOL_VERSION = 6
 
 
 class AuthenticationError(RuntimeError):
@@ -146,6 +147,7 @@ class RunnerClient:
 
             if reply.get("project_id"):
                 self.executor.project_id = str(reply["project_id"])
+            await self._apply_max_parallel(reply)
             self._ws = ws
             self.registered.set()
             self.on_status("online")
@@ -162,6 +164,19 @@ class RunnerClient:
                 self.registered.clear()
                 heartbeat.cancel()
                 stopper.cancel()
+
+    async def _apply_max_parallel(self, message: dict[str, Any]) -> None:
+        """Follows the project's `max_parallel`; a missing or invalid value keeps the current limit."""
+        value = message.get("max_parallel")
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+            await self.executor.slots.set_limit(value)
+        elif value is not None:
+            logger.warning("Ignoring invalid max_parallel %r", value)
+
+    def _same_project(self, message: dict[str, Any]) -> bool:
+        """A message for another project must not touch this one's worktrees (a missing id is accepted)."""
+        project_id = message.get("project_id")
+        return project_id is None or self.executor.project_id is None or str(project_id) == self.executor.project_id
 
     async def _heartbeat(self, ws: ClientConnection, interval: float) -> None:
         with contextlib.suppress(ConnectionClosed):
@@ -181,5 +196,20 @@ class RunnerClient:
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")
+        elif kind in ("RUNNER_CONFIG", "WORKTREE_RELEASE", "WORKTREE_SYNC") and not self._same_project(message):
+            logger.warning("Ignoring %s for project %s", kind, message.get("project_id"))
+        elif kind == "RUNNER_CONFIG":
+            await self._apply_max_parallel(message)
+            logger.info("max_parallel is now %d", self.executor.slots.limit)
+            self.on_status(f"max_parallel: {self.executor.slots.limit}")
+        elif kind == "WORKTREE_RELEASE":
+            # Background task: waiting for the worktree's job must not block the message loop (FR-038).
+            self.executor.release_worktree(str(message.get("kind")), str(message.get("id") or ""))
+        elif kind == "WORKTREE_SYNC":
+            cards, deliveries = message.get("cards"), message.get("deliveries")
+            if isinstance(cards, list) and isinstance(deliveries, list):
+                self.executor.sync_worktrees([str(c) for c in cards], [str(d) for d in deliveries])
+            else:  # a malformed list would remove every worktree
+                logger.warning("Ignoring WORKTREE_SYNC without card and delivery lists")
         elif kind == "ERROR":
             logger.error("Server error: %s", message.get("detail"))

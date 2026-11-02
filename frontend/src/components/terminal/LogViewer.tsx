@@ -5,10 +5,11 @@ import styled from 'styled-components';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
 import { useBoardColumns } from '../../hooks/useBoards';
 import { useDeliveryTitle } from '../../hooks/useDeliveryTitle';
+import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
-import { columnLabel, FINAL_COLUMN_KEY, INITIAL_COLUMN_KEY, type TaskCard } from '../../types/api';
+import { columnLabel, FINAL_COLUMN_KEY, INITIAL_COLUMN_KEY, type CardStatus, type TaskCard } from '../../types/api';
 import { CardFormDialog } from '../kanban/CardFormDialog';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { StatusBadge } from '../kanban/StatusBadge';
@@ -18,11 +19,15 @@ import { CardHandoff } from '../runs/CardHandoff';
 import { Modal } from '../layout/Modal';
 import { Terminal } from './Terminal';
 
-const RETRYABLE = new Set(['failed', 'runner_disconnected', 'cancelled', 'queued']);
+// `waiting_slot` stays out: the card starts on its own when a slot frees (feature 028); moving it leaves the queue.
+export const RETRYABLE: ReadonlySet<CardStatus> = new Set<CardStatus>(['failed', 'runner_disconnected', 'cancelled', 'queued']);
+
+/** Statuses with a job about to run or running: the card can't be edited or deleted (backend answers 409). */
+const ACTIVE: ReadonlySet<CardStatus> = new Set<CardStatus>(['running', 'queued', 'waiting_slot']);
 
 /** Edit, (un)link and delete only apply to cards waiting in the Backlog (FR-005, FR-013). */
 export function canEdit(card: TaskCard): boolean {
-  return !card.is_archived && card.column === INITIAL_COLUMN_KEY && card.status !== 'running' && card.status !== 'queued';
+  return !card.is_archived && card.column === INITIAL_COLUMN_KEY && !ACTIVE.has(card.status);
 }
 
 const Tabs = styled.div`
@@ -72,6 +77,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
 
   const deliveryTitle = useDeliveryTitle(card.project_id, card.delivery_id);
   const columns = useBoardColumns(card.board_id);
+  const { positionOfCard } = useSlotQueue(card.project_id);
   const columnName = columns.data?.columns.find((c) => c.key === card.column)?.name ?? columnLabel(card.column);
   const history = useQuery({ queryKey: queryKeys.cardLogs(card.id), queryFn: () => api.getCardLogs(card.id), staleTime: Infinity });
   const live = useLiveLogs(key);
@@ -94,7 +100,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   return (
     <Modal title={`${card.key} · ${card.title}`} onClose={onClose}>
       <Row $gap={3}>
-        <StatusBadge status={card.status} />
+        <StatusBadge status={card.status} queuePosition={positionOfCard(card.id)} />
         <Muted>Coluna: {columnName}</Muted>
         {card.delivery_id && <Muted>Entrega: {deliveryTitle ?? '…'}</Muted>}
         {card.branch_name && <Muted>Branch: {card.branch_name}</Muted>}

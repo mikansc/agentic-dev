@@ -14,7 +14,10 @@ vários quadros, cada um com suas colunas e agentes: `list_boards` lista os quad
 das colunas); as tools de Kanban aceitam `board_id` (UUID ou prefixo, ex.: SPEC) e, sem ele, usam o quadro \
 padrão. Cada card tem uma chave legível (ex.: SPEC-7), aceita em `card_id` junto com `project_id`. Cards também podem ser criados direto no Kanban com `create_card`, avulsos (sem \
 entrega) ou vinculados a uma entrega ativa (só no quadro padrão); `update_card` e `delete_card` só valem para cards no Backlog sem \
-execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto. Para \
+execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto. Cada runner executa \
+até `max_parallel` jobs ao mesmo tempo (`update_project`); com todas as vagas ocupadas, o card ou a fase fica \
+em `waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
+significando sem runner online. Para \
 reexecutar ou parar um agente específico do card, consulte `get_card_chain` e use `restart_card_agent` / \
 `stop_card_agent`. Colunas podem produzir e consumir handoff (resumo, decisões, pendências, riscos) entre \
 si; veja `get_card_handoff` e `update_card_handoff`. Para partir de uma ideia de produto (Discover): `create_idea`, converse com o agente \

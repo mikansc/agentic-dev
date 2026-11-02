@@ -8,12 +8,14 @@ from app.core.current_user import CurrentUserDep
 from app.models import Project
 from app.schemas.github import RepositoryAccess
 from app.schemas.project import ProjectCreate, ProjectCreated, ProjectRead, ProjectUpdate, RunnerTokenIssued
+from app.schemas.slot_queue import SlotQueueRead
 from app.schemas.stage_config import PipelineRead, PipelineUpdate
 from app.schemas.ws_messages import AgentsChanged
 from app.core.security import display_prefix
 from app.services import projects as service
 from app.services import repo_access
 from app.services.connection_manager import manager
+from app.services.orchestrator import orchestrator
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -50,6 +52,13 @@ async def update_project(
         data = data.model_copy(update={"repo_url": repo.html_url})
     project = await service.update_project(session, project, data)
     return await service.to_read(session, project)
+
+
+@router.get("/{project_id}/slot-queue", response_model=SlotQueueRead)
+async def get_slot_queue(project_id: uuid.UUID, session: SessionDep) -> SlotQueueRead:
+    """Cards and phases waiting for a free runner slot, in dispatch order (feature 028)."""
+    await service.get_project(session, project_id)
+    return await orchestrator.slot_queue(session, project_id)
 
 
 @router.post("/{project_id}/runner-token", response_model=RunnerTokenIssued)

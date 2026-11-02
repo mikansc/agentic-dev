@@ -13,6 +13,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 from app.models.enums import COLUMN_KEY_MAX, PHASE_KEY_MAX, CardStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 from app.schemas.handoff import DispatchHandoff
+from app.schemas.slot_queue import SlotQueueItem
 
 # Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
 PhaseKey = Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)]
@@ -21,8 +22,9 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # Runners speaking an older protocol are refused at registration: v1 would ignore `steps`,
 # v2 would ignore `previous_output` of a restarted chain (feature 016), v3 would run a
 # DISCOVER_DISPATCH as a stage job (feature 019, ADR-0012), v4 would ignore the column handoff
-# (feature 027, ADR-0017).
-RUNNER_PROTOCOL_VERSION = 5
+# (feature 027, ADR-0017), v5 would run jobs in the user's clone and ignore the slot limit and
+# WORKTREE_* (feature 028, ADR-0018).
+RUNNER_PROTOCOL_VERSION = 6
 
 
 class _Msg(BaseModel):
@@ -192,6 +194,36 @@ class RunnerRegistered(_Msg):
     runner_id: uuid.UUID
     project_id: uuid.UUID
     heartbeat_interval_seconds: float
+    # Card and stage jobs the runner may run at once (feature 028); it calls slots.set_limit with it.
+    max_parallel: int
+
+
+class RunnerConfig(_Msg):
+    """The project's `max_parallel` changed; sent to every connected runner of the project (feature 028)."""
+
+    type: Literal["RUNNER_CONFIG"] = "RUNNER_CONFIG"
+    project_id: uuid.UUID
+    max_parallel: int
+
+
+class WorktreeSync(_Msg):
+    """Sent right after RUNNER_REGISTERED: the runner removes job worktrees of ids not listed (feature 028)."""
+
+    type: Literal["WORKTREE_SYNC"] = "WORKTREE_SYNC"
+    project_id: uuid.UUID
+    # Non-archived cards of the project, from every board.
+    cards: list[uuid.UUID]
+    # Non-archived deliveries of the project.
+    deliveries: list[uuid.UUID]
+
+
+class WorktreeRelease(_Msg):
+    """A card or delivery ended its cycle: the runner removes its worktree (feature 028)."""
+
+    type: Literal["WORKTREE_RELEASE"] = "WORKTREE_RELEASE"
+    project_id: uuid.UUID
+    kind: Literal["card", "delivery"]
+    id: uuid.UUID
 
 
 class JobDispatch(_Msg):
@@ -219,6 +251,8 @@ class JobDispatch(_Msg):
     produce_handoff: bool = False
     # Newest handoff of the last other column that produced one; the runner shows it to step 0 only.
     handoff: DispatchHandoff | None = None
+    # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
+    setup_command: str | None = None
 
 
 class JobCancel(_Msg):
@@ -240,6 +274,9 @@ class StageDispatch(_Msg):
     # Approved artifacts of earlier phases, keyed by phase name in the project's order, so agents build on prior work.
     context: dict[str, str]
     steps: list[StepSpec]
+    # Feature 028: the delivery worktree is checked out (detached) at origin/<base_branch>.
+    base_branch: str
+    setup_command: str | None = None
 
 
 class DiscoverDispatch(_Msg):
@@ -351,6 +388,14 @@ class CardHandoffEvent(_Msg):
     card_id: uuid.UUID
     column_key: str
     version: int
+
+
+class SlotQueueEvent(_Msg):
+    """The project's slot queue changed (feature 028); same items as GET /projects/{id}/slot-queue."""
+
+    type: Literal["SLOT_QUEUE"] = "SLOT_QUEUE"
+    project_id: uuid.UUID
+    items: list[SlotQueueItem]
 
 
 class DiscoverUpdatedEvent(_Msg):
