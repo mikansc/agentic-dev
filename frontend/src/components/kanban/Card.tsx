@@ -81,7 +81,13 @@ const Error = styled.p`
   overflow: hidden;
 `;
 
-export function CardContent({ card }: { card: TaskCard }) {
+interface ContentProps {
+  card: TaskCard;
+  /** Project-wide position in the runner slot queue (feature 028); null/omitted when unknown. */
+  queuePosition?: number | null;
+}
+
+export function CardContent({ card, queuePosition }: ContentProps) {
   return (
     <>
       <CardKey>{card.key}</CardKey>
@@ -89,7 +95,7 @@ export function CardContent({ card }: { card: TaskCard }) {
         <Title>{card.title}</Title>
         <DeliveryBadge card={card} />
       </Heading>
-      <StatusBadge status={card.status} />
+      <StatusBadge status={card.status} queuePosition={queuePosition} />
       {card.branch_name && (
         <Meta title={card.branch_name}>
           <GitBranch size={11} /> {card.branch_name}
@@ -100,7 +106,7 @@ export function CardContent({ card }: { card: TaskCard }) {
   );
 }
 
-export function Card({ card, onOpen }: { card: TaskCard; onOpen: (card: TaskCard) => void }) {
+export function Card({ card, onOpen, queuePosition }: ContentProps & { onOpen: (card: TaskCard) => void }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: card.id, data: { card } });
   return (
     <CardBox
@@ -112,7 +118,7 @@ export function Card({ card, onOpen }: { card: TaskCard; onOpen: (card: TaskCard
       {...attributes}
       {...listeners}
     >
-      <CardContent card={card} />
+      <CardContent card={card} queuePosition={queuePosition} />
     </CardBox>
   );
 }

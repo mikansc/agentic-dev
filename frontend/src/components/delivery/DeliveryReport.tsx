@@ -21,6 +21,7 @@ export const COLLAPSE_LINES = 40;
 
 const STAGE_STATUS: Record<StageReport['status'], string> = {
   draft: 'Rascunho',
+  waiting_slot: 'Aguardando vaga',
   running: 'Em execução',
   approved: 'Aprovada',
   failed: 'Falhou',

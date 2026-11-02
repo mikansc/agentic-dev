@@ -53,6 +53,10 @@ def reset_database(database_url: str) -> None:
     asyncio.run(create_schema())
     manager._runners.clear()
     manager._clients.clear()
+    # Slot locks are bound to the event loop that first waits on them; each test has its own loop.
+    from app.services.orchestrator import orchestrator
+
+    orchestrator._slot_locks.clear()
 
 
 @pytest.fixture
@@ -400,6 +404,9 @@ def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, 
     )
     reply: dict[str, Any] = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
+    # Feature 028: the worktree reconciliation always follows the registration (research R2).
+    sync: dict[str, Any] = ws.receive_json()
+    assert sync["type"] == "WORKTREE_SYNC", sync
     return reply
 
 

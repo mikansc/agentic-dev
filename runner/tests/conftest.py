@@ -5,6 +5,14 @@ from typing import Any
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def default_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Job worktrees of an Executor built without `data_dir` go to the test's tmp dir, not ~/.agentic-runner."""
+    path = tmp_path / "default-data"
+    monkeypatch.setattr("agentic_runner.executor.DEFAULT_DATA_DIR", path)
+    return path
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     path = tmp_path / "repo"
@@ -65,6 +73,7 @@ def stage_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
         "job_id": "s-1",
         "delivery_id": "d-1",
         "phase": "discovery",
+        "base_branch": "main",
         "title": "Auth",
         "objective": "Login",
         "context": {},

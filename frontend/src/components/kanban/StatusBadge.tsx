@@ -4,6 +4,7 @@ import type { CardStatus } from '../../types/api';
 const LABELS: Record<CardStatus, string> = {
   idle: 'Idle',
   queued: 'Aguardando runner',
+  waiting_slot: 'Aguardando vaga',
   running: 'Executando',
   ready_for_review: 'Pronto p/ revisão',
   success: 'Concluído',
@@ -23,6 +24,7 @@ function color(status: CardStatus, theme: DefaultTheme): string {
     case 'runner_disconnected':
       return theme.colors.danger;
     case 'queued':
+    case 'waiting_slot':
     case 'cancelled':
       return theme.colors.warning;
     default:
@@ -49,10 +51,30 @@ const Badge = styled.span<{ $status: CardStatus }>`
   }
 `;
 
-export function StatusBadge({ status }: { status: CardStatus }) {
+export const WAITING_SLOT_HINT =
+  'Todas as vagas de execução do runner estão ocupadas. Começa sozinho quando uma vaga liberar.';
+
+/** Notice of a delivery phase waiting for a runner slot (feature 028), e.g. "Aguardando vaga — posição 2 na fila". */
+export function stageWaitingText(queuePosition: number | null | undefined): string {
+  return queuePosition ? `${LABELS.waiting_slot} — posição ${queuePosition} na fila` : LABELS.waiting_slot;
+}
+
+/** Label of a status; a card waiting for a slot shows its project-wide queue position, e.g. "Aguardando vaga (1º)". */
+export function statusLabel(status: CardStatus, queuePosition?: number | null): string {
+  if (status === 'waiting_slot' && queuePosition) return `${LABELS.waiting_slot} (${queuePosition}º)`;
+  return LABELS[status];
+}
+
+interface Props {
+  status: CardStatus;
+  /** Position in the project's slot queue (feature 028); only used with `waiting_slot`. */
+  queuePosition?: number | null;
+}
+
+export function StatusBadge({ status, queuePosition }: Props) {
   return (
-    <Badge $status={status} data-status={status}>
-      {LABELS[status]}
+    <Badge $status={status} data-status={status} title={status === 'waiting_slot' ? WAITING_SLOT_HINT : undefined}>
+      {statusLabel(status, queuePosition)}
     </Badge>
   );
 }

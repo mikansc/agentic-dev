@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 class Project(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "projects"
+    __table_args__ = (CheckConstraint("max_parallel BETWEEN 1 AND 8", name="max_parallel_range"),)
 
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text, default=None)
@@ -24,6 +25,10 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     default_branch: Mapped[str] = mapped_column(String(200), default="main")
     # Bumped on every save of the phase configuration; PUT /phases must send the current value.
     phases_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Card and phase jobs each runner of the project runs at once (feature 028, 1..8).
+    max_parallel: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    # Run inside every new job worktree before the agents; None = no setup.
+    worktree_setup_command: Mapped[str | None] = mapped_column(Text, default=None)
 
     runner_tokens: Mapped[list["RunnerToken"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"

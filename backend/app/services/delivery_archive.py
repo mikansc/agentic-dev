@@ -29,7 +29,9 @@ from app.services import delivery_report
 from app.services.errors import DeliveryArchivedError, DeliveryBusyError, ValidationFailed
 from app.services.orchestrator import orchestrator
 
-ACTIVE_CARD_STATUSES = (CardStatus.RUNNING, CardStatus.QUEUED)
+ACTIVE_CARD_STATUSES = (CardStatus.RUNNING, CardStatus.QUEUED, CardStatus.WAITING_SLOT)
+# Phases with agent work pending or running; `waiting_slot` starts on its own (feature 028, FR-027).
+ACTIVE_STAGE_STATUSES = (StageStatus.RUNNING, StageStatus.WAITING_SLOT)
 ACTIVE_RUN_STATUSES = (AgentRunStatus.PENDING, AgentRunStatus.RUNNING)
 SNAPSHOT_SCHEMA_VERSION = 1
 
@@ -50,11 +52,11 @@ def ensure_active(delivery: Delivery) -> None:
 
 
 async def active_work(session: AsyncSession, delivery: Delivery) -> dict[str, list[str]]:
-    """Phases and cards with agent work pending or running (queued cards included: they would
-    start on their own once a runner connects)."""
+    """Phases and cards with agent work pending or running (queued and waiting cards and phases
+    included: they would start on their own once a runner or a slot is free)."""
     running_stages = await session.scalars(
         select(DeliveryStageData.phase).where(
-            DeliveryStageData.delivery_id == delivery.id, DeliveryStageData.status == StageStatus.RUNNING
+            DeliveryStageData.delivery_id == delivery.id, DeliveryStageData.status.in_(ACTIVE_STAGE_STATUSES)
         )
     )
     stage_runs = await session.scalars(
@@ -83,6 +85,7 @@ async def _ensure_idle(session: AsyncSession, delivery: Delivery) -> None:
 async def archive_delivery(session: AsyncSession, delivery: Delivery, reason: str, user: CurrentUser) -> None:
     ensure_active(delivery)
     await _ensure_idle(session, delivery)
+    card_ids = await _card_ids(session, delivery.id)
     # Conditional update: of two concurrent archives only one matches the row.
     result = await session.execute(
         update(Delivery)
@@ -110,6 +113,7 @@ async def archive_delivery(session: AsyncSession, delivery: Delivery, reason: st
     await session.commit()
     await session.refresh(delivery)
     await broadcast_delivery(delivery)
+    await _release_worktrees(delivery.project_id, delivery.id, card_ids)
 
 
 def snapshot_envelope(report: DeliveryReport, *, backfilled: bool) -> dict[str, Any]:
@@ -164,6 +168,7 @@ async def delete_delivery(session: AsyncSession, delivery: Delivery, confirm_tit
         )
     await _ensure_idle(session, delivery)
     delivery_id, project_id = delivery.id, delivery.project_id
+    released_cards = await _card_ids(session, delivery_id)
     session.add(
         DeliveryDeletion(delivery_id=delivery_id, project_id=project_id, title=delivery.title, deleted_by=user.username, deleted_by_id=user.id)
     )
@@ -178,3 +183,15 @@ async def delete_delivery(session: AsyncSession, delivery: Delivery, confirm_tit
     await session.delete(delivery)
     await session.commit()
     await orchestrator.connections.broadcast(project_id, DeliveryDeletedEvent(delivery_id=delivery_id))
+    await _release_worktrees(project_id, delivery_id, released_cards)
+
+
+async def _card_ids(session: AsyncSession, delivery_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(await session.scalars(select(TaskCard.id).where(TaskCard.delivery_id == delivery_id)))
+
+
+async def _release_worktrees(project_id: uuid.UUID, delivery_id: uuid.UUID, card_ids: list[uuid.UUID]) -> None:
+    """The delivery ended its cycle: its worktree and those of its cards go away (feature 028, FR-036)."""
+    await orchestrator.release_worktrees(
+        project_id, [("delivery", delivery_id), *(("card", card_id) for card_id in card_ids)]
+    )

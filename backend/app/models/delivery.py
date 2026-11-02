@@ -75,5 +75,7 @@ class DeliveryStageData(UUIDPrimaryKey, Timestamps, Base):
     content: Mapped[str] = mapped_column(Text, default="")
     # Structured artifacts, e.g. {"tasks": [{"title", "description"}]} for the task breakdown.
     artifacts: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict)
+    # Set while the phase is `waiting_slot` (feature 028): orders the project's slot queue.
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     delivery: Mapped[Delivery] = relationship(back_populates="stages")

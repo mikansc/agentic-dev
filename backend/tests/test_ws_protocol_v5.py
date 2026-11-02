@@ -19,8 +19,9 @@ def _dispatch(**extra: object) -> JobDispatch:
     )
 
 
-def test_protocol_is_5() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 5
+def test_protocol_keeps_handoff_from_5() -> None:
+    # v6 (feature 028) keeps every v5 handoff field unchanged.
+    assert RUNNER_PROTOCOL_VERSION >= 5
 
 
 def test_job_dispatch_defaults_to_no_handoff() -> None:

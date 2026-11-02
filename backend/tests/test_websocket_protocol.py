@@ -33,11 +33,12 @@ def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> 
             "token": token,
             "runner_name": name,
             "system_info": {"os": "darwin"},
-            "protocol_version": 5,
+            "protocol_version": 6,
         }
     )
     reply = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
+    assert ws.receive_json()["type"] == "WORKTREE_SYNC"
     return reply
 
 
@@ -81,7 +82,7 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 5})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 6})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
@@ -94,7 +95,7 @@ def test_outdated_runner_protocol_is_refused(client: TestClient) -> None:
         ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old"})
         assert ws.receive_json() == {
             "type": "ERROR",
-            "detail": "Runner outdated: upgrade agentic-runner (protocol 5 required)",
+            "detail": "Runner outdated: upgrade agentic-runner (protocol 6 required)",
         }
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
@@ -109,7 +110,7 @@ def test_protocol_2_runner_is_refused(client: TestClient) -> None:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 2}
         )
-        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 5 required)"
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 6 required)"
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
@@ -122,7 +123,7 @@ def test_protocol_4_runner_is_refused(client: TestClient) -> None:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 4}
         )
-        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 5 required)"
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 6 required)"
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
@@ -135,17 +136,17 @@ def test_protocol_3_runner_is_refused(client: TestClient) -> None:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 3}
         )
-        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 5 required)"
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 6 required)"
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
 
 
-def test_protocol_5_runner_is_accepted(client: TestClient) -> None:
+def test_protocol_6_runner_is_accepted(client: TestClient) -> None:
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
         assert register(ws, project["runner_token"])["project_id"] == project["id"]
-    assert RUNNER_PROTOCOL_VERSION == 5
+    assert RUNNER_PROTOCOL_VERSION == 6
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:
@@ -213,7 +214,7 @@ def test_revoked_token_is_rejected(client: TestClient) -> None:
     client.post(f"/api/v1/projects/{project['id']}/runner-token")
     with client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 5}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 6}
         )
         assert ws.receive_json()["detail"] == "Invalid runner token"
 

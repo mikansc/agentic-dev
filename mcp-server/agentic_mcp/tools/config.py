@@ -73,7 +73,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=WRITE,
-        description="Altera nome, descrição, repositório ou branch padrão de um projeto; só os campos enviados mudam.",
+        description=(
+            "Altera nome, descrição, repositório, branch padrão, jobs paralelos por runner ou comando de preparo das "
+            "worktrees de um projeto; só os campos enviados mudam."
+        ),
     )
     async def update_project(
         project_id: ProjectId,
@@ -81,8 +84,23 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description: Annotated[str | None, Field(description="Nova descrição (texto vazio remove).")] = None,
         repo_url: Annotated[str | None, Field(description="Nova URL do repositório GitHub.")] = None,
         default_branch: Annotated[str | None, Field(description="Nova branch padrão.")] = None,
+        max_parallel: Annotated[
+            int | None,
+            Field(description="Quantos jobs de card e de fase cada runner executa ao mesmo tempo (1 a 8)."),
+        ] = None,
+        worktree_setup_command: Annotated[
+            str | None,
+            Field(description="Comando executado dentro de cada worktree nova, antes dos agentes (texto vazio remove)."),
+        ] = None,
     ) -> dict[str, Any]:
-        body = {"name": name, "description": description, "repo_url": repo_url, "default_branch": default_branch}
+        body = {
+            "name": name,
+            "description": description,
+            "repo_url": repo_url,
+            "default_branch": default_branch,
+            "max_parallel": max_parallel,
+            "worktree_setup_command": worktree_setup_command,
+        }
         result: dict[str, Any] = await client.patch(f"/projects/{project_id}", json=body)
         return result
 

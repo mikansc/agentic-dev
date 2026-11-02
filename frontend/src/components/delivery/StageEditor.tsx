@@ -3,10 +3,12 @@ import { ArrowRight, Bot, CheckCircle2, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { stageLogKey, useLiveLogs } from '../../hooks/logStore';
 import { useProjectPhases } from '../../hooks/useProjectPhases';
+import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row, TextArea } from '../../styles/ui';
 import { TASK_BREAKDOWN, type Delivery, type ExecutionPreview, type Stage } from '../../types/api';
+import { stageWaitingText, WAITING_SLOT_HINT } from '../kanban/StatusBadge';
 import { StageRuns } from '../runs/AgentRunList';
 import { ExecutionConfirmDialog } from './ExecutionConfirmDialog';
 import { Terminal } from '../terminal/Terminal';
@@ -21,6 +23,7 @@ const HINTS: Record<string, string> = {
 
 const STATUS_LABEL: Record<Stage['status'], string> = {
   draft: 'Rascunho',
+  waiting_slot: 'Aguardando vaga',
   running: 'Agentes executando…',
   approved: 'Aprovado',
   failed: 'Falhou',
@@ -42,6 +45,7 @@ export function StageEditor({ delivery, stage, editable }: Props) {
   const dirty = content !== stage.content;
   const p = delivery.project_id;
   const phaseName = useProjectPhases(p).nameOf(stage.phase);
+  const { positionOfStage } = useSlotQueue(p);
 
   // Adopt server-side content whenever it changes (agent output, saves from another tab).
   useEffect(() => setContent(stage.content), [stage.content]);
@@ -77,7 +81,9 @@ export function StageEditor({ delivery, stage, editable }: Props) {
   });
   const advance = () => (stage.phase === TASK_BREAKDOWN ? askExecution.mutate() : mutation.mutate('advance'));
 
-  const running = stage.status === 'running';
+  // Waiting for a runner slot (feature 028) locks the phase exactly like running agents.
+  const waiting = stage.status === 'waiting_slot';
+  const running = stage.status === 'running' || waiting;
   const tasks = stage.artifacts.tasks ?? [];
 
   return (
@@ -95,6 +101,11 @@ export function StageEditor({ delivery, stage, editable }: Props) {
           </Button>
         )}
       </Row>
+      {waiting && (
+        <Muted role="status" title={WAITING_SLOT_HINT}>
+          {stageWaitingText(positionOfStage(delivery.id, stage.phase))}
+        </Muted>
+      )}
       {stage.artifacts.error && <ErrorText>Última execução: {String(stage.artifacts.error)}</ErrorText>}
       <TextArea
         aria-label={`Artefato ${phaseName}`}
@@ -106,7 +117,7 @@ export function StageEditor({ delivery, stage, editable }: Props) {
       {stage.phase === 'task_breakdown' && tasks.length > 0 && !dirty && (
         <Muted>{tasks.length} tarefa(s) detectada(s) — serão criadas no Backlog ao concluir o refinamento.</Muted>
       )}
-      {(running || liveLogs.length > 0) && <Terminal lines={liveLogs} emptyText="Aguardando saída dos agentes…" />}
+      {((running && !waiting) || liveLogs.length > 0) && <Terminal lines={liveLogs} emptyText="Aguardando saída dos agentes…" />}
       <details>
         <summary>
           <Muted>Respostas dos agentes desta fase</Muted>

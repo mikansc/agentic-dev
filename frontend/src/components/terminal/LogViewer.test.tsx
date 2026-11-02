@@ -6,10 +6,11 @@ import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeBoardColumns, makeCard, makeRun, renderWithProviders } from '../../test/utils';
-import { LogViewer } from './LogViewer';
+import { LogViewer, RETRYABLE } from './LogViewer';
 
 describe('LogViewer', () => {
   beforeEach(() => {
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getCardChain').mockResolvedValue({
       card_id: 'card-1',
@@ -95,6 +96,23 @@ describe('LogViewer', () => {
     renderWithProviders(<LogViewer card={makeCard({ column, status })} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();
+  });
+
+  it('offers no retry, edit or delete while the card waits for a runner slot (feature 028)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({
+      items: [{ kind: 'card', card_id: 'card-1', board_id: 'b1', position: 1 }],
+    });
+    renderWithProviders(
+      <LogViewer card={makeCard({ status: 'waiting_slot', column: 'backlog', delivery_id: null })} onClose={() => {}} />,
+    );
+
+    expect(await screen.findByText('Aguardando vaga (1º)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();
+    expect(RETRYABLE.has('waiting_slot')).toBe(false);
   });
 
   it('hides edit and delete for archived cards', () => {

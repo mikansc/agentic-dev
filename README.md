@@ -135,7 +135,8 @@ card → **Respostas**, ou "Respostas dos agentes desta fase" na entrega).
 ferramentas de edição do agente e, ao final, desfaz qualquer arquivo criado, alterado ou apagado (inclusive
 commits e trocas de branch), preservando alterações que você já tinha antes. Ligue **Pode gravar no
 repositório** só para agentes que implementam código (ex.: coluna Doing). Caminhos ignorados pelo
-`.gitignore` ficam fora dessa proteção, e agentes sem escrita exigem que `--repo` seja um repositório git.
+`.gitignore` ficam fora dessa proteção. A proteção vale para a worktree do job (veja
+[Execução em paralelo e worktrees](#execução-em-paralelo-e-worktrees)), nunca para o seu clone.
 
 Por padrão cada agente é executado com
 `claude -p --output-format stream-json --verbose {tool_flags} -- <prompt>`; troque com `--agent-command`
@@ -187,6 +188,33 @@ e permite editar ou criar uma (gera uma versão humana, só com o card parado). 
 tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do handoff. Pelo MCP:
 `get_card_handoff` e `update_card_handoff`. Requer runner com protocolo 5. Decisão registrada em
 [`specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`](specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md).
+
+### Execução em paralelo e worktrees
+
+O clone passado em `--repo` serve **só de origem**: nenhum job troca o branch dele nem grava arquivos nele. Cada
+card roda numa git worktree própria em `<data-dir>/worktrees/<projeto>/cards/<card>` (no branch do card,
+reaproveitada em todas as colunas de qualquer quadro), e cada entrega roda as fases em
+`<data-dir>/worktrees/<projeto>/deliveries/<entrega>`, em detached HEAD de `origin/<branch padrão>`, atualizada
+antes de cada fase sem descartar os arquivos gerados. O caminho aparece na primeira linha do log do job. Se o
+branch do card estiver em checkout no seu clone, o runner desanexa o clone (detached HEAD) quando ele está
+limpo e avisa no log; com mudanças pendentes, o job falha explicando o que fazer.
+
+Em **Propriedades → Geral → Execução no runner**:
+
+- **Jobs em paralelo por runner** (1 a 8, padrão 2): quantos cards e fases cada runner executa ao mesmo
+  tempo. Mudar o valor vale na hora, sem reiniciar o runner. Turnos do Discover não ocupam vaga.
+- **Comando de setup da cópia de trabalho** (opcional): roda dentro de cada worktree nova, antes dos agentes,
+  com a saída no log (ex.: `npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .`). Recebe `AGENTIC_WORKTREE` e
+  `AGENTIC_ORIGIN_REPO`, tem limite de 30 minutos e roda de novo quando o comando muda. Se falhar, o job falha
+  sem rodar agentes e o setup é refeito na próxima tentativa.
+
+Sem vaga, cards (de todos os quadros) e fases ficam **Aguardando vaga (Nº)**, numa fila única do projeto por
+ordem de chegada, e começam sozinhos quando uma vaga libera. O card que avança por auto-avanço usa a vaga que
+acabou de liberar. **Aguardando runner** continua significando que não há runner online. As worktrees são
+removidas quando o card é arquivado ou excluído e quando a entrega é arquivada ou excluída (o branch local
+fica); cancelar um job mantém a worktree para o *Tentar novamente*. Ao conectar, o runner remove as que
+sobraram enquanto estava desligado. Requer runner com protocolo 6 (`cd runner && uv sync`). Decisão registrada
+em [`specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`](specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md).
 
 ## Consumo do Claude
 
@@ -434,7 +462,7 @@ Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 
 ## Protocolo do Runner
 
-O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 5`; nenhuma
+O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 6`; nenhuma
 porta é aberta localmente. Runners de versões anteriores são recusados ("Runner outdated") — atualize o runner
 junto com o backend. Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
 reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. A versão 4
@@ -446,7 +474,11 @@ opcional `usage` (tokens, custo estimado e consumo por modelo; ADR-0013): é adi
 quadros (ADR-0016), `JOB_DISPATCH` traz em `column` a chave da coluna no quadro do card (ex.: `c_1a2b3c4d` em colunas
 criadas pelo usuário) e os campos opcionais `column_name` e `board_name`, também aditivos. A versão 5 traz o handoff
 entre colunas (ADR-0017): `JOB_DISPATCH` ganha `produce_handoff` e `handoff` (o handoff consumido), e o último
-`AGENT_RUN_FINISHED` de uma coluna produtora leva o bloco `<handoff>` extraído e validado. Detalhes em
+`AGENT_RUN_FINISHED` de uma coluna produtora leva o bloco `<handoff>` extraído e validado. A versão 6 roda os jobs em
+worktrees isoladas (ADR-0018): `RUNNER_REGISTERED` traz `max_parallel`, `RUNNER_CONFIG` o reenvia quando muda,
+`WORKTREE_SYNC` (na conexão) e `WORKTREE_RELEASE` removem as worktrees de cards e entregas encerrados, `JOB_DISPATCH`
+ganha `setup_command` e `STAGE_DISPATCH` ganha `base_branch` e `setup_command`. Detalhes em
+[`specs/028-runner-worktree-jobs/contracts/runner-protocol.md`](specs/028-runner-worktree-jobs/contracts/runner-protocol.md) e em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
 os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
 

@@ -53,4 +53,23 @@ describe('Board', () => {
     expect(within(doing).getByTitle('Auto-advance ativo')).toBeInTheDocument();
     expect(within(screen.getByTestId('column-backlog')).queryByText('Endpoint')).not.toBeInTheDocument();
   });
+
+  it('shows the project-wide slot queue position of waiting cards (feature 028)', async () => {
+    vi.spyOn(api, 'getBoard').mockResolvedValue([
+      makeCard({ id: 'w', title: 'Waiting', column: 'doing', status: 'waiting_slot' }),
+    ]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    const queue = vi.spyOn(api, 'getSlotQueue').mockResolvedValue({
+      items: [
+        { kind: 'card', card_id: 'other', board_id: 'b1', position: 1 },
+        { kind: 'card', card_id: 'w', board_id: 'b2', position: 2 },
+      ],
+    });
+
+    renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
+
+    expect(await screen.findByText('Aguardando vaga (2º)')).toBeInTheDocument();
+    expect(queue).toHaveBeenCalledWith('p1');
+  });
 });

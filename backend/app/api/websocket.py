@@ -45,7 +45,8 @@ REGISTER_TIMEOUT_SECONDS = 10.0
 WS_RUNNER_OUTDATED = 4426
 
 
-async def _authenticate(websocket: WebSocket) -> RunnerConnection | None:
+async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | None:
+    """Validates RUNNER_REGISTER; returns the connection and the project's `max_parallel` (feature 028)."""
     try:
         raw = await asyncio.wait_for(websocket.receive_text(), REGISTER_TIMEOUT_SECONDS)
         msg = runner_message_adapter.validate_json(raw)
@@ -79,7 +80,8 @@ async def _authenticate(websocket: WebSocket) -> RunnerConnection | None:
         runner.online = True
         runner.last_seen_at = utcnow()
         await session.commit()
-        return RunnerConnection(socket=websocket, runner_id=runner.id, project_id=project.id, name=runner.name)
+        conn = RunnerConnection(socket=websocket, runner_id=runner.id, project_id=project.id, name=runner.name)
+        return conn, project.max_parallel
 
 
 async def disconnect_runner(conn: RunnerConnection) -> None:
@@ -97,9 +99,10 @@ async def disconnect_runner(conn: RunnerConnection) -> None:
 @router.websocket("/ws/runners")
 async def runners_endpoint(websocket: WebSocket) -> None:
     await websocket.accept()
-    conn = await _authenticate(websocket)
-    if conn is None:
+    registered = await _authenticate(websocket)
+    if registered is None:
         return
+    conn, max_parallel = registered
     settings = get_settings()
     await manager.add_runner(conn)
     await websocket.send_json(
@@ -107,9 +110,12 @@ async def runners_endpoint(websocket: WebSocket) -> None:
             runner_id=conn.runner_id,
             project_id=conn.project_id,
             heartbeat_interval_seconds=max(1.0, settings.heartbeat_timeout_seconds / 3),
+            max_parallel=max_parallel,
         ).model_dump(mode="json")
     )
     logger.info("Runner %s online for project %s", conn.name, conn.project_id)
+    # Worktrees of cards and deliveries gone while the runner was offline (research R2), then the queue.
+    await orchestrator.send_worktree_sync(conn)
     await orchestrator.on_runner_online(conn.project_id)
     try:
         while True:
@@ -127,9 +133,11 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     # Card logs, stage logs, or discover activity (`idea_id`) relayed as DISCOVER_LOG.
                     await orchestrator.handle_log(conn, msg)
                 case JobFinished():
-                    await orchestrator.handle_job_finished(conn, msg)
+                    # Shielded: a job that finished frees a slot, and the queue drain that follows must
+                    # not be cut short by the runner closing the connection (feature 028).
+                    await asyncio.shield(orchestrator.handle_job_finished(conn, msg))
                 case StageFinished():
-                    await orchestrator.handle_stage_finished(conn, msg)
+                    await asyncio.shield(orchestrator.handle_stage_finished(conn, msg))
                 case DiscoverFinished():
                     await orchestrator.handle_discover_finished(conn, msg)
                 case AgentRunStarted():

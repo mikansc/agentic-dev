@@ -59,17 +59,27 @@ class StageStatus(StrEnum):
     RUNNING = "running"
     APPROVED = "approved"
     FAILED = "failed"
+    WAITING_SLOT = "waiting_slot"  # runner online but no free slot (feature 028)
 
 
 class CardStatus(StrEnum):
     IDLE = "idle"
     QUEUED = "queued"  # column has agents but no runner online yet
+    WAITING_SLOT = "waiting_slot"  # runner online but no free slot
     RUNNING = "running"
     READY_FOR_REVIEW = "ready_for_review"  # success without auto_advance
     SUCCESS = "success"
     FAILED = "failed"
     RUNNER_DISCONNECTED = "runner_disconnected"
     CANCELLED = "cancelled"
+
+
+class JobKind(StrEnum):
+    """Kind of a job in flight on a runner (feature 028); only card and stage jobs take a slot."""
+
+    CARD = "card"
+    STAGE = "stage"
+    DISCOVER = "discover"
 
 
 class HandoffOrigin(StrEnum):

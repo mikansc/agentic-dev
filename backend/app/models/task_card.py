@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -17,7 +17,10 @@ if TYPE_CHECKING:
 
 class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "task_cards"
-    __table_args__ = (UniqueConstraint("board_id", "number", name="uq_task_cards_board_number"),)
+    __table_args__ = (
+        UniqueConstraint("board_id", "number", name="uq_task_cards_board_number"),
+        Index("ix_task_cards_project_queued", "project_id", "queued_at"),
+    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     # None = standalone card, created straight on the board (feature 014).
@@ -43,6 +46,8 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     resume_step_index: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Set while the card is `queued` or `waiting_slot` (feature 028): orders the project's slot queue.
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     # Always loaded with the card: its readable key needs the board prefix.
     board: Mapped["KanbanBoard"] = relationship(lazy="joined", innerjoin=True)

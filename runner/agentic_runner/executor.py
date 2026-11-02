@@ -1,7 +1,8 @@
 """Runs dispatched jobs locally and reports progress through `emit` (sent over the WebSocket).
 
-- JOB_DISPATCH  -> checkout branch, column actions, then the column's steps in order.
-- STAGE_DISPATCH -> the phase's steps in order; the last step's answer is the phase artifact.
+- JOB_DISPATCH  -> in the card's worktree (on its branch): column actions, then the column's steps in order.
+- STAGE_DISPATCH -> in the delivery's worktree (detached on origin/<base>): the phase's steps in order; the
+  last step's answer is the phase artifact.
 - DISCOVER_DISPATCH -> one turn of an idea's refinement chat, read-only, in the project's discover
   worktree, resuming the idea's Claude Code session (research R3/R4).
 
@@ -11,8 +12,11 @@ succeeded, and receives the previous answer only when `chain_previous` is set.
 
 Agents without `can_write` run under the WorkspaceGuard: whatever they change in the repository
 is reverted when they finish. Agents with `can_write` get edits inside the repository and a fixed
-list of shell commands auto-approved. Card and stage jobs are serialized because they share one working
-tree; discover turns run in their own worktree and never wait for them.
+list of shell commands auto-approved.
+
+Card and stage jobs run in their own worktrees (`JobWorktrees`, feature 028), never in the `--repo`
+clone, and at most `slots.limit` of them at once (the project's `max_parallel`). Discover turns run in
+their own worktree too and take no slot (FR-011).
 """
 
 import asyncio
@@ -20,13 +24,15 @@ import contextlib
 import functools
 import logging
 import shlex
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
+from agentic_runner.job_worktrees import JobWorktrees, WorktreeKind
+from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
 from agentic_runner.tools.process import run_streaming
@@ -92,7 +98,7 @@ def _now() -> str:
 
 def column_label(job: dict[str, Any]) -> str:
     """Display name of the job's column; older servers only send its key (feature 026)."""
-    return job.get("column_name") or job["column"]
+    return str(job.get("column_name") or job["column"])
 
 
 def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
@@ -224,11 +230,36 @@ class Executor:
         self.agent_command = agent_command
         self.data_dir = data_dir or DEFAULT_DATA_DIR
         self.discover_command = discover_command
-        # Project this runner is registered for (RUNNER_REGISTERED); keys the discover worktree.
-        self.project_id: str | None = None
+        self._project_id: str | None = None
+        self._job_worktrees: JobWorktrees | None = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._repo_lock = asyncio.Lock()
+        # WORKTREE_RELEASE / WORKTREE_SYNC run in the background, apart from jobs: JOB_CANCEL never
+        # targets them and a cancelled job releases nothing (R4). Cancelled on shutdown.
+        self._maintenance: set[asyncio.Task[None]] = set()
+        # Card and stage jobs running at once; follows the project's max_parallel (feature 028, R11).
+        self.slots = SlotLimiter()
         self._worktrees: dict[str, DiscoverWorktree] = {}
+
+    @property
+    def project_id(self) -> str | None:
+        """Project this runner is registered for (RUNNER_REGISTERED); keys the discover and job worktrees (R21)."""
+        return self._project_id
+
+    @project_id.setter
+    def project_id(self, value: str | None) -> None:
+        if value != self._project_id:
+            self._project_id = value
+            self._job_worktrees = None  # rebuilt for the new project on first use
+
+    @property
+    def worktrees(self) -> JobWorktrees:
+        """Card and delivery worktrees of the registered project, created once the project is known.
+
+        A dispatch only arrives after RUNNER_REGISTERED; "default" only keys an executor used without it.
+        """
+        if self._job_worktrees is None:
+            self._job_worktrees = JobWorktrees(self.data_dir, self.repo_path, self._project_id or "default")
+        return self._job_worktrees
 
     @property
     def active_jobs(self) -> list[str]:
@@ -256,8 +287,32 @@ class Executor:
         task.cancel()
         return True
 
+    @property
+    def maintenance_tasks(self) -> list[asyncio.Task[None]]:
+        return list(self._maintenance)
+
+    def _background(self, coro: Coroutine[Any, Any, None], name: str) -> asyncio.Task[None]:
+        task = asyncio.create_task(coro, name=name)
+        self._maintenance.add(task)
+        task.add_done_callback(self._maintenance.discard)
+        return task
+
+    def release_worktree(self, kind: str, worktree_id: str) -> asyncio.Task[None] | None:
+        """WORKTREE_RELEASE: removes the worktree in the background once its job (if any) ends (FR-038)."""
+        if kind not in ("card", "delivery") or not worktree_id:
+            logger.warning("Ignoring WORKTREE_RELEASE of %r %r", kind, worktree_id)
+            return None
+        resolved: WorktreeKind = "card" if kind == "card" else "delivery"
+        logger.info("Releasing %s worktree %s", kind, worktree_id)
+        return self._background(self.worktrees.release(resolved, worktree_id), f"release-{kind}-{worktree_id}")
+
+    def sync_worktrees(self, cards: list[str], deliveries: list[str]) -> asyncio.Task[None]:
+        """WORKTREE_SYNC: removes, in the background, the worktrees of cards and deliveries no longer active (R2)."""
+        logger.info("Syncing worktrees: %d active card(s), %d active delivery(ies)", len(cards), len(deliveries))
+        return self._background(self.worktrees.sync(cards, deliveries), "worktree-sync")
+
     async def shutdown(self) -> None:
-        tasks = list(self._tasks.values())
+        tasks = [*self._tasks.values(), *self._maintenance]
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -272,7 +327,7 @@ class Executor:
         prompt: str,
         log: Log,
         *,
-        cwd: Path | None = None,
+        cwd: Path,
         command: str | None = None,
         stderr: list[str] | None = None,
         parser: AgentOutputParser | None = None,
@@ -297,7 +352,7 @@ class Executor:
 
         await log("system", f"▶ Agent '{step['name']}' started\n")
         command = command or render_command(self.agent_command, step, prompt)
-        code = await run_streaming(command, cwd or self.repo_path, on_output, env=env)
+        code = await run_streaming(command, cwd, on_output, env=env)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
@@ -313,8 +368,10 @@ class Executor:
         build_prompt: PromptBuilder,
         log: Log,
         finish: StepFinisher | None = None,
+        *,
+        cwd: Path,
     ) -> str:
-        """Runs one step and reports it; returns the agent's final answer or raises on failure."""
+        """Runs one step in `cwd` (the job's worktree) and reports it; returns its final answer or raises."""
         index = step["step_index"]
         warnings: list[dict[str, str]] = []
         chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
@@ -333,19 +390,19 @@ class Executor:
         try:
             if not step.get("can_write"):
                 try:
-                    snap = await workspace_guard.snapshot(self.repo_path)
+                    snap = await workspace_guard.snapshot(cwd)
                 except workspace_guard.NotAGitRepository as exc:
                     raise AgentFailed("Read-only agent requires a git repository") from exc
             try:
-                await self._run_agent(step, build_prompt(step, chained, warnings), log, parser=parser)
+                await self._run_agent(step, build_prompt(step, chained, warnings), log, cwd=cwd, parser=parser)
             finally:
                 if snap is not None:
-                    reverted = await workspace_guard.restore(self.repo_path, snap)
+                    reverted = await workspace_guard.restore(cwd, snap)
                     if reverted:
                         warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
                         await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
             if denials := parser.permission_denials:
-                warnings.append({"code": "permission_denied", "detail": format_denials(denials, self.repo_path)})
+                warnings.append({"code": "permission_denied", "detail": format_denials(denials, cwd)})
                 await log("system", f"⛔ Agent '{step['name']}' was denied {len(denials)} action(s)\n")
                 if step.get("can_write"):
                     # A write agent that was blocked did not finish its work: fail rather than auto-advance.
@@ -372,15 +429,26 @@ class Executor:
             await self.emit(result)
 
     async def _run_steps(
-        self, job: dict[str, Any], build_prompt: PromptBuilder, log: Log, finish: StepFinisher | None = None
+        self,
+        job: dict[str, Any],
+        build_prompt: PromptBuilder,
+        log: Log,
+        finish: StepFinisher | None = None,
+        *,
+        cwd: Path,
     ) -> str:
         # A chain restarted from step N > 0 starts with the saved output of step N-1 (protocol 3).
         answer: str | None = job.get("previous_output")
         for step in job["steps"]:
-            answer = await self._run_step(str(job["job_id"]), step, answer, build_prompt, log, finish)
+            answer = await self._run_step(str(job["job_id"]), step, answer, build_prompt, log, finish, cwd=cwd)
         return answer or ""
 
     # ---------- card jobs ----------
+
+    async def _prepare_worktree(self, job: dict[str, Any], path: Path, log: Log) -> None:
+        """Runs the project's setup command if needed (feature 028, US4): inside the job's slot and worktree
+        lock, outside the `origin_lock`, before JOB_STARTED. A failure ends the job before any agent."""
+        await self.worktrees.prepare(path, job.get("setup_command"), log)
 
     async def run_card_job(self, job: dict[str, Any]) -> None:
         task_id, job_id = job["task_id"], job["job_id"]
@@ -390,28 +458,31 @@ class Executor:
 
         result: dict[str, Any] = {"type": "JOB_FINISHED", "task_id": task_id, "job_id": job_id}
         try:
-            async with self._repo_lock:
-                await self.emit({"type": "JOB_STARTED", "task_id": task_id, "job_id": job_id})
-                if await git.is_repo(self.repo_path):
-                    await log("system", (await git.checkout_branch(self.repo_path, job["branch_name"], job["base_branch"])) + "\n")
-                else:
-                    await log("system", f"{self.repo_path} is not a git repository; skipping checkout\n")
-                if "ensure_pull_request" in job.get("actions", []):
-                    url = await github.ensure_pull_request(
-                        self.repo_path, job["branch_name"], job["base_branch"], job["title"], job.get("description", "")
+            # Order of contracts/runner-protocol.md: slot -> worktree lock -> worktree -> JOB_STARTED -> steps.
+            async with self.slots:
+                worktrees = self.worktrees
+                path = worktrees.card_path(str(task_id))
+                async with worktrees.lock(path):
+                    await worktrees.ensure_card_worktree(str(task_id), job["branch_name"], job["base_branch"], log)
+                    await self._prepare_worktree(job, path, log)
+                    await self.emit({"type": "JOB_STARTED", "task_id": task_id, "job_id": job_id})
+                    if "ensure_pull_request" in job.get("actions", []):
+                        url = await github.ensure_pull_request(
+                            path, job["branch_name"], job["base_branch"], job["title"], job.get("description", "")
+                        )
+                        await log("system", f"Pull request: {url}\n")
+                    await self._run_steps(
+                        job,
+                        lambda step, chained, warnings: build_card_prompt(job, step, chained, warnings),
+                        log,
+                        handoff_finisher(job),
+                        cwd=path,
                     )
-                    await log("system", f"Pull request: {url}\n")
-                await self._run_steps(
-                    job,
-                    lambda step, chained, warnings: build_card_prompt(job, step, chained, warnings),
-                    log,
-                    handoff_finisher(job),
-                )
-                result.update(
-                    status="success",
-                    commit_hash=await git.head_commit(self.repo_path),
-                    summary=f"{len(job['steps'])} agent(s) completed in column {column_label(job)}",
-                )
+                    result.update(
+                        status="success",
+                        commit_hash=await git.head_commit(path),
+                        summary=f"{len(job['steps'])} agent(s) completed in column {column_label(job)}",
+                    )
         except asyncio.CancelledError:
             result.update(status="cancelled", summary="Job cancelled")
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
@@ -432,9 +503,15 @@ class Executor:
 
         result: dict[str, Any] = {"type": "STAGE_FINISHED", "delivery_id": delivery_id, "phase": phase, "job_id": job_id}
         try:
-            # Stage agents share the working tree too: a guard restore must never race another job's writes.
-            async with self._repo_lock:
-                output = await self._run_steps(job, lambda step, chained, _warnings: build_stage_prompt(job, step, chained), log)
+            async with self.slots:
+                worktrees = self.worktrees
+                path = worktrees.delivery_path(str(delivery_id))
+                async with worktrees.lock(path):
+                    await worktrees.ensure_delivery_worktree(str(delivery_id), job["base_branch"], log)
+                    await self._prepare_worktree(job, path, log)
+                    output = await self._run_steps(
+                        job, lambda step, chained, _warnings: build_stage_prompt(job, step, chained), log, cwd=path
+                    )
             result.update(status="success", output=output)
         except asyncio.CancelledError:
             result.update(status="cancelled")
@@ -510,7 +587,7 @@ class Executor:
         }
         parsers: list[AgentOutputParser] = []
         try:
-            # No _repo_lock: the turn reads its own worktree and never waits for a card job (R4).
+            # No slot: the turn reads its own worktree and never waits for a card or stage job (R4, FR-011).
             worktree = self._discover_worktree(job)
             await worktree.prepare(job["base_branch"], log)
             async with worktree.turn():

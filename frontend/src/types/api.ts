@@ -99,6 +99,8 @@ export interface PhaseConfig {
 export type CardStatus =
   | 'idle'
   | 'queued'
+  /** Runner online but every slot busy (feature 028): starts on its own when a slot frees. */
+  | 'waiting_slot'
   | 'running'
   | 'ready_for_review'
   | 'success'
@@ -106,7 +108,7 @@ export type CardStatus =
   | 'runner_disconnected'
   | 'cancelled';
 
-export type StageStatus = 'draft' | 'running' | 'approved' | 'failed';
+export type StageStatus = 'draft' | 'waiting_slot' | 'running' | 'approved' | 'failed';
 export type LogStream = 'stdout' | 'stderr' | 'system';
 
 export type PipelineScope = 'phase' | 'column' | 'discover';
@@ -170,12 +172,35 @@ export interface Project {
   runner_token_prefix: string | null;
   runner_online: boolean;
   runners: string[];
+  /** Card and phase jobs each runner executes at once, each in its own worktree (feature 028, 1..8). */
+  max_parallel: number;
+  /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
+  worktree_setup_command: string | null;
 }
 
 /** Fields editable after creation (PATCH /projects/{id}). */
 export interface ProjectUpdate {
   name?: string;
   description?: string | null;
+  max_parallel?: number;
+  /** Empty text or null removes the command. */
+  worktree_setup_command?: string | null;
+}
+
+/** One item waiting for a free runner slot (feature 028); `position` starts at 1 and is project-wide. */
+export type SlotQueueItem =
+  | { kind: 'card'; card_id: string; board_id: string; position: number }
+  | { kind: 'stage'; delivery_id: string; phase: DeliveryPhase; position: number };
+
+/** GET /projects/{id}/slot-queue. */
+export interface SlotQueue {
+  items: SlotQueueItem[];
+}
+
+/** Broadcast to the project whenever the slot queue changes; same items as GET /slot-queue. */
+export interface SlotQueueEvent extends SlotQueue {
+  type: 'SLOT_QUEUE';
+  project_id: string;
 }
 
 export interface ProjectCreated extends Project {
@@ -604,6 +629,7 @@ export type ServerEvent =
   | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'BOARDS_UPDATED'; project_id: string }
   | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
+  | SlotQueueEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };

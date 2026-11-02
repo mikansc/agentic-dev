@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
+import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { ErrorText } from '../../styles/ui';
@@ -45,6 +46,8 @@ export function Board({ projectId, boardId, deliveryId, onOpenCard, confirmInter
   const board = useQuery({ queryKey: boardKey, queryFn: () => api.getBoard(projectId, boardId, deliveryId) });
   const columns = useBoardColumns(boardId);
   const pipeline = useBoardPipeline(boardId);
+  // The slot queue is project-wide: a card shows its position among every waiting item (research R24).
+  const { positionOfCard } = useSlotQueue(projectId);
   const [active, setActive] = useState<TaskCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -111,13 +114,14 @@ export function Board({ projectId, boardId, deliveryId, onOpenCard, confirmInter
               cards={byColumn[column.key] ?? []}
               steps={pipeline.data?.columns[column.key] ?? []}
               onOpenCard={onOpenCard}
+              queuePositionOf={positionOfCard}
             />
           ))}
         </Columns>
         <DragOverlay>
           {active && (
             <CardBox style={{ cursor: 'grabbing' }}>
-              <CardContent card={active} />
+              <CardContent card={active} queuePosition={positionOfCard(active.id)} />
             </CardBox>
           )}
         </DragOverlay>

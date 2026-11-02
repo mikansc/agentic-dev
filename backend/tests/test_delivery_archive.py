@@ -171,6 +171,27 @@ def _queued_card(project_id: str, delivery: dict[str, Any], client: TestClient) 
     return [], [card["id"]]
 
 
+def _waiting_stage(project_id: str, delivery: dict[str, Any], client: TestClient) -> tuple[list[str], list[str]]:
+    """A phase waiting for a free runner slot starts on its own (feature 028, T056)."""
+
+    async def work(session: AsyncSession) -> None:
+        stage = await session.scalar(
+            select(DeliveryStageData).where(DeliveryStageData.delivery_id == uuid.UUID(delivery["id"]))
+        )
+        assert stage is not None
+        stage.status = StageStatus.WAITING_SLOT
+        stage.queued_at = datetime.now()
+
+    run_db(work)
+    return ["discovery"], []
+
+
+def _waiting_card(project_id: str, delivery: dict[str, Any], client: TestClient) -> tuple[list[str], list[str]]:
+    card = _add_card(client, delivery["id"])
+    _set_card(card["id"], status=CardStatus.WAITING_SLOT, queued_at=datetime.now())
+    return [], [card["id"]]
+
+
 def _running_card(project_id: str, delivery: dict[str, Any], client: TestClient) -> tuple[list[str], list[str]]:
     card = _add_card(client, delivery["id"])
     _set_card(card["id"], status=CardStatus.RUNNING)
@@ -189,7 +210,8 @@ def _running_card_run(project_id: str, delivery: dict[str, Any], client: TestCli
 
 
 @pytest.mark.parametrize(
-    "make_busy", [_busy_stage, _queued_card, _running_card, _pending_stage_run, _running_card_run]
+    "make_busy",
+    [_busy_stage, _queued_card, _running_card, _pending_stage_run, _running_card_run, _waiting_stage, _waiting_card],
 )
 def test_archive_is_blocked_while_agents_work(client: TestClient, make_busy: Any) -> None:
     project_id, delivery = _create(client)
@@ -200,6 +222,15 @@ def test_archive_is_blocked_while_agents_work(client: TestClient, make_busy: Any
     assert body["code"] == "delivery_busy"
     assert body["active"] == {"stages": stages, "cards": cards}
     assert client.get(_base(project_id, delivery["id"])).json()["archived_at"] is None
+
+
+@pytest.mark.parametrize("make_busy", [_waiting_stage, _waiting_card])
+def test_delete_is_blocked_while_items_wait_for_a_slot(client: TestClient, make_busy: Any) -> None:
+    project_id, delivery = _create(client)
+    stages, cards = make_busy(project_id, delivery, client)
+    response = client.request("DELETE", _base(project_id, delivery["id"]), json={"confirm_title": delivery["title"]})
+    assert response.status_code == 409, response.text
+    assert response.json()["active"] == {"stages": stages, "cards": cards}
 
 
 # ---------- read-only ----------
