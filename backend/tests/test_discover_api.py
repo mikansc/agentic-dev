@@ -8,10 +8,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Delivery, DiscoverIdea, DiscoverTurn, StageStatus
+from app.models import DiscoverIdea, DiscoverTurn, Epic, IdeaKind
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
 from tests.conftest import (
+    ADMIN_LOGIN,
     finish_discover_turn,
     make_agent,
     make_idea,
@@ -439,7 +440,7 @@ def drafted_idea(client: TestClient, project: dict[str, Any], runner: Any) -> di
     return finish_discover_turn(client, idea, PRD, runner=runner)
 
 
-def test_confirm_creates_the_delivery_with_the_prd_as_draft(client: TestClient) -> None:
+def test_confirm_creates_the_epic_with_the_prd_approved(client: TestClient) -> None:
     project = make_project(client)
     with (
         client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
@@ -448,28 +449,29 @@ def test_confirm_creates_the_delivery_with_the_prd_as_draft(client: TestClient) 
         idea = drafted_idea(client, project, runner)
         edited = {"title": "Exportar (revisado)", "objective": "Objetivo editado", "prd": PRD["prd"] + "\n\nEditado."}
         response = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json=edited)
-        delivery_event = receive_until(browser, lambda m: m["type"] == "DELIVERY_UPDATED")
+        epic_event = receive_until(browser, lambda m: m["type"] == "EPIC_UPDATED")
         idea_event = receive_until(
             browser, lambda m: m["type"] == "DISCOVER_UPDATED" and m["idea_id"] == idea["id"], limit=40
         )
 
     assert response.status_code == 201, response.text
     body = response.json()
-    delivery_id = body["delivery_id"]
-    assert body["idea"]["status"] == "closed" and body["idea"]["delivery_id"] == delivery_id
+    epic_id = body["epic_id"]
+    assert body["idea"]["status"] == "closed" and body["idea"]["epic_id"] == epic_id
     assert body["idea"]["closed_at"] is not None
-    assert delivery_event["delivery_id"] == delivery_id and idea_event["idea_id"] == idea["id"]
+    assert epic_event["epic_id"] == epic_id and idea_event["idea_id"] == idea["id"]
 
-    delivery = client.get(f"/api/v1/projects/{project['id']}/deliveries/{delivery_id}").json()
-    assert (delivery["title"], delivery["objective"]) == (edited["title"], edited["objective"])
-    assert delivery["source_idea_id"] == idea["id"]
-    stage = next(s for s in delivery["stages"] if s["phase"] == delivery["phase"])
-    assert (stage["content"], stage["status"]) == (edited["prd"], StageStatus.DRAFT.value)
+    epic = client.get(f"/api/v1/projects/{project['id']}/epics/{epic_id}").json()
+    assert (epic["title"], epic["objective"], epic["prd"]) == (edited["title"], edited["objective"], edited["prd"])
+    assert epic["source_idea_id"] == idea["id"]
+    # Confirming is the PRD's approval (feature 029).
+    assert epic["status"] == "planning"
+    assert epic["prd_approved_at"] is not None and epic["prd_approved_by"] == ADMIN_LOGIN
 
 
-def test_delivery_without_idea_has_no_source(client: TestClient) -> None:
+def test_epic_without_idea_has_no_source(client: TestClient) -> None:
     project = make_project(client)
-    response = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "Manual"})
+    response = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "Manual"})
     assert response.status_code == 201
     assert response.json()["source_idea_id"] is None
 
@@ -497,26 +499,28 @@ def test_confirm_requires_title_and_prd(client: TestClient, payload: dict[str, A
 
 
 def test_confirm_is_atomic(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import deliveries
+    from app.services import epics
 
     project = make_project(client)
     with runner_online(client, project) as runner:
         idea = drafted_idea(client, project, runner)
+    real = epics.build_epic
 
     def broken(*args: Any, **kwargs: Any) -> None:
+        real(*args, **kwargs)  # the epic is in the session when the failure happens
         raise RuntimeError("simulated failure")
 
-    monkeypatch.setattr(deliveries, "apply_stage_draft", broken)
+    monkeypatch.setattr(epics, "build_epic", broken)
     with pytest.raises(RuntimeError):
         client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "objective": "", "prd": "P"})
 
     after = client.get(f"/api/v1/ideas/{idea['id']}").json()
-    assert after["status"] == "refining" and after["delivery_id"] is None
+    assert after["status"] == "refining" and after["epic_id"] is None
 
     async def count(session: AsyncSession) -> int:
         return int(
             await session.scalar(
-                select(func.count()).select_from(Delivery).where(Delivery.project_id == uuid.UUID(project["id"]))
+                select(func.count()).select_from(Epic).where(Epic.project_id == uuid.UUID(project["id"]))
             )
             or 0
         )
@@ -575,8 +579,23 @@ def test_list_ideas_by_last_activity_with_filter_and_pages(client: TestClient) -
     assert first_page["next_offset"] == 2
     assert [i["id"] for i in second_page["items"]] == [second["id"]] and second_page["next_offset"] is None
     assert set(page["items"][0]) == {
-        "id", "project_id", "title", "status", "created_at", "updated_at", "delivery_id", "has_active_turn"
+        "id", "project_id", "title", "status", "created_at", "updated_at", "epic_id", "has_active_turn"
     }
+
+
+def test_list_ideas_leaves_out_technical_conversations(client: TestClient) -> None:
+    project = make_project(client)
+    product = make_idea(client, project["id"], "Produto", dispatch=False)
+    technical = make_idea(client, project["id"], "Técnico", dispatch=False)
+
+    async def work(session: AsyncSession) -> None:
+        idea = await session.get(DiscoverIdea, uuid.UUID(technical["id"]))
+        assert idea is not None
+        idea.kind = IdeaKind.TECHNICAL
+
+    run_db(work)
+    page = client.get(ideas_url(project)).json()
+    assert [i["id"] for i in page["items"]] == [product["id"]]
 
 
 def test_list_ideas_of_unknown_project_is_404(client: TestClient) -> None:

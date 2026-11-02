@@ -30,6 +30,7 @@ from app.models import (
     DiscoverTurn,
     DiscoverTurnKind,
     DiscoverTurnStatus,
+    IdeaKind,
     IdeaStatus,
     PipelineScope,
     PipelineStep,
@@ -375,7 +376,7 @@ def idea_summary(idea: DiscoverIdea) -> IdeaSummary:
         status=idea.status,
         created_at=idea.created_at,
         updated_at=idea.updated_at,
-        delivery_id=idea.delivery_id,
+        epic_id=idea.epic_id,
         has_active_turn=idea.active_turn_id is not None,
     )
 
@@ -415,7 +416,8 @@ async def list_ideas(
     offset: int = 0,
 ) -> IdeaPage:
     """The project's ideas, most recent activity first (GET /projects/{pid}/ideas)."""
-    query = select(DiscoverIdea).where(DiscoverIdea.project_id == project_id)
+    # Technical conversations belong to their epic, not to the Discover list (feature 029).
+    query = select(DiscoverIdea).where(DiscoverIdea.project_id == project_id, DiscoverIdea.kind == IdeaKind.PRODUCT)
     if status is not None:
         query = query.where(DiscoverIdea.status == status)
     rows = (
@@ -589,12 +591,16 @@ async def close_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     return await _dispatch(session, idea, turn)
 
 
-async def confirm_idea(session: AsyncSession, idea_id: uuid.UUID, data: IdeaConfirm) -> IdeaConfirmed:
-    """Creates the delivery from the reviewed PRD and closes the idea, in one transaction (FR-034)."""
-    # Deferred: deliveries imports the orchestrator, which imports this module.
-    from app.schemas.delivery import DeliveryCreate
-    from app.services import deliveries as delivery_service
-    from app.services.delivery_archive import broadcast_delivery
+async def confirm_idea(
+    session: AsyncSession, idea_id: uuid.UUID, data: IdeaConfirm, approved_by: uuid.UUID | None
+) -> IdeaConfirmed:
+    """Creates the epic from the reviewed PRD and closes the idea, in one transaction (FR-034).
+
+    Confirming is the PRD's approval: the epic records who confirmed it (feature 029)."""
+    # Deferred: epics imports the orchestrator, which imports this module.
+    from app.schemas.epic import EpicCreate
+    from app.services import epics as epic_service
+    from app.services.epic_archive import broadcast_epic
 
     idea = await lock_idea(session, idea_id)
     check_refining(idea)
@@ -602,18 +608,17 @@ async def confirm_idea(session: AsyncSession, idea_id: uuid.UUID, data: IdeaConf
         raise TurnInProgressError("O agente ainda está respondendo")
     if idea.draft_prd is None:
         raise NoDraftError("Feche a ideia para gerar o PRD antes de confirmar")
-    delivery = await delivery_service.build_delivery(
-        session, idea.project_id, DeliveryCreate(title=data.title, objective=data.objective)
+    epic = epic_service.build_epic(
+        session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
     )
-    delivery_service.apply_stage_draft(delivery.stages[0], data.prd)
     idea.status = IdeaStatus.CLOSED
-    idea.delivery_id = delivery.id
+    idea.epic_id = epic.id
     idea.closed_at = utcnow()
     idea.touch()
     await session.commit()
-    await broadcast_delivery(delivery)
+    await broadcast_epic(epic)
     read = await _broadcast(session, idea)
-    return IdeaConfirmed(idea=read, delivery_id=delivery.id)
+    return IdeaConfirmed(idea=read, epic_id=epic.id)
 
 
 async def discard_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:

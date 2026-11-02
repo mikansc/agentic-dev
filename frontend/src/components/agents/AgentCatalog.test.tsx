@@ -76,7 +76,7 @@ describe('AgentCatalog', () => {
         detail: 'Agent is used by pipelines',
         code: 'conflict',
         usages: [
-          { scope: 'phase', target: 'discovery', target_name: 'Discovery', position: 0 },
+          { scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 },
           // Column usages carry their board (feature 026).
           { scope: 'column', target: 'review', target_name: 'Review', position: 1, board_name: 'Speckit' },
         ],
@@ -85,7 +85,7 @@ describe('AgentCatalog', () => {
     renderWithProviders(<AgentCatalog projectId="p1" />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Excluir Reviewer' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('usado em Discovery #1, Speckit · Review #2');
+    expect(await screen.findByRole('alert')).toHaveTextContent('usado em Refinamento técnico, Speckit · Review #2');
   });
 
   describe('busca', () => {
@@ -188,7 +188,7 @@ describe('AgentCatalog', () => {
         apiError(409, {
           detail: 'Agent is used by pipelines',
           code: 'conflict',
-          usages: [{ scope: 'phase', target: 'discovery', target_name: 'Discovery', position: 0 }],
+          usages: [{ scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 }],
         }),
       );
       const { search } = await renderCatalog();

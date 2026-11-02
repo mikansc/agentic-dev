@@ -13,7 +13,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable
 from contextvars import ContextVar
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from sqlalchemy import ColumnElement, func, or_, select, update
 from pydantic import ValidationError
@@ -27,19 +27,16 @@ from app.models import (
     BoardColumn,
     CardHandoff,
     CardStatus,
-    TASK_BREAKDOWN,
-    Delivery,
-    DeliveryStageData,
     DiscoverIdea,
     DiscoverMessage,
     DiscoverTurn,
     DiscoverTurnStatus,
+    Epic,
     FINAL_KEY,
     HandoffOrigin,
     PipelineScope,
     PipelineStep,
     Project,
-    StageStatus,
     TaskCard,
 )
 from app.models.enums import JobKind
@@ -54,34 +51,29 @@ from app.schemas.ws_messages import (
     AgentRunUpdated,
     CardEvent,
     CardLogEvent,
-    DeliveryEvent,
     DiscoverDispatch,
     DiscoverFinished,
     DiscoverLogEvent,
     DiscoverUpdatedEvent,
+    EpicFinished,
+    EpicLogEvent,
     JobCancel,
     JobDispatch,
     JobFinished,
     LogStreamMsg,
     RunnerStatusEvent,
     SlotQueueEvent,
-    StageDispatch,
-    StageFinished,
-    StageLogEvent,
     WorktreeRelease,
     WorktreeSync,
 )
 from app.services import boards as board_service
-from app.services import projects as project_service
 from app.services import card_chain
 from app.services import discover as discover_service
 from app.services import handoffs as handoff_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
-from app.services.delivery_phases import ordered_phases
 from app.services.discover_envelope import render_transcript
-from app.services.errors import CardBusyError, ConflictError, JobRunningError, NoRunnerError, NotFoundError
-from app.services.task_parser import parse_tasks
+from app.services.errors import CardBusyError, ConflictError, JobRunningError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +87,7 @@ RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCE
 # Card statuses of the project's queue: `queued` waits for a runner, `waiting_slot` for a free slot.
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 
-WorktreeKind = Literal["card", "delivery"]
+WorktreeKind = Literal["card", "epic"]
 
 # Projects whose slot lock the current task already holds: `drain_queue` dispatches through the same
 # code as a direct dispatch without acquiring the (non-reentrant) lock again (research R10).
@@ -115,11 +107,11 @@ def step_specs(steps: list[PipelineStep], start_index: int = 0) -> list[StepSpec
 
 
 def active_card_filter() -> ColumnElement[bool]:
-    """Cards that are standalone or belong to an active delivery (feature 014).
+    """Cards that are standalone or belong to an active epic (feature 014).
 
-    Use with `outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)`.
+    Use with `outerjoin(Epic, Epic.id == TaskCard.epic_id)`.
     """
-    return or_(TaskCard.delivery_id.is_(None), Delivery.archived_at.is_(None))
+    return or_(TaskCard.epic_id.is_(None), Epic.archived_at.is_(None))
 
 
 def branch_name_for(card: TaskCard) -> str:
@@ -175,7 +167,7 @@ class Orchestrator:
             (
                 await session.scalars(
                     select(TaskCard)
-                    .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
+                    .outerjoin(Epic, Epic.id == TaskCard.epic_id)
                     .where(
                         TaskCard.project_id == project_id,
                         TaskCard.status.in_(tuple(statuses)),
@@ -187,33 +179,14 @@ class Orchestrator:
             ).all()
         )
 
-    @staticmethod
-    async def _waiting_stages(session: AsyncSession, project_id: uuid.UUID) -> list[DeliveryStageData]:
-        return list(
-            (
-                await session.scalars(
-                    select(DeliveryStageData)
-                    .join(Delivery, Delivery.id == DeliveryStageData.delivery_id)
-                    .where(
-                        Delivery.project_id == project_id,
-                        Delivery.archived_at.is_(None),
-                        DeliveryStageData.status == StageStatus.WAITING_SLOT,
-                    )
-                    .order_by(DeliveryStageData.queued_at, DeliveryStageData.id)
-                )
-            ).all()
-        )
-
     async def _queue(
         self, session: AsyncSession, project_id: uuid.UUID, card_statuses: Iterable[CardStatus]
-    ) -> list[TaskCard | DeliveryStageData]:
-        """The project's single FIFO queue: cards and phases by `queued_at`, then `id` (research R5)."""
-        items: list[TaskCard | DeliveryStageData] = [
-            *await self._queued_cards(session, project_id, card_statuses),
-            *await self._waiting_stages(session, project_id),
-        ]
+    ) -> list[TaskCard]:
+        """The project's single FIFO queue by `queued_at`, then `id` (research R5). Only cards for now;
+        epic jobs join it with feature 029's preparation (US4)."""
+        items = await self._queued_cards(session, project_id, card_statuses)
 
-        def key(item: TaskCard | DeliveryStageData) -> tuple[bool, datetime | None, uuid.UUID]:
+        def key(item: TaskCard) -> tuple[bool, datetime | None, uuid.UUID]:
             return (item.queued_at is not None, item.queued_at, item.id)
 
         return sorted(items, key=key)
@@ -221,10 +194,10 @@ class Orchestrator:
     async def _queue_not_empty(
         self, session: AsyncSession, project_id: uuid.UUID, *, except_card: uuid.UUID | None = None
     ) -> bool:
-        """Whether a card or phase of the project is waiting for a free slot."""
+        """Whether a card of the project is waiting for a free slot."""
         card = await session.scalar(
             select(TaskCard.id)
-            .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
+            .outerjoin(Epic, Epic.id == TaskCard.epic_id)
             .where(
                 TaskCard.project_id == project_id,
                 TaskCard.status == CardStatus.WAITING_SLOT,
@@ -234,30 +207,13 @@ class Orchestrator:
             )
             .limit(1)
         )
-        if card is not None:
-            return True
-        stage = await session.scalar(
-            select(DeliveryStageData.id)
-            .join(Delivery, Delivery.id == DeliveryStageData.delivery_id)
-            .where(
-                Delivery.project_id == project_id,
-                Delivery.archived_at.is_(None),
-                DeliveryStageData.status == StageStatus.WAITING_SLOT,
-            )
-            .limit(1)
-        )
-        return stage is not None
+        return card is not None
 
     async def slot_queue(self, session: AsyncSession, project_id: uuid.UUID) -> SlotQueueRead:
         """Items waiting for a free slot, with their global position in the project (research R24)."""
         items: list[SlotQueueItem] = []
         for position, item in enumerate(await self._queue(session, project_id, (CardStatus.WAITING_SLOT,)), start=1):
-            if isinstance(item, TaskCard):
-                items.append(SlotQueueItem(kind="card", card_id=item.id, board_id=item.board_id, position=position))
-            else:
-                items.append(
-                    SlotQueueItem(kind="stage", delivery_id=item.delivery_id, phase=item.phase, position=position)
-                )
+            items.append(SlotQueueItem(kind="card", card_id=item.id, board_id=item.board_id, position=position))
         return SlotQueueRead(items=items)
 
     async def broadcast_slot_queue(self, project_id: uuid.UUID) -> None:
@@ -270,8 +226,7 @@ class Orchestrator:
 
         Called whenever a slot may have opened: a job finished, a runner connected, the limit grew.
         Cards go through `trigger_column` (the column's agents, a queued restart and the handoff of the
-        moment, research R23); phases through `_dispatch_stage` (research R18). SLOT_QUEUE goes out
-        only when there was a queue to look at.
+        moment, research R23). SLOT_QUEUE goes out only when there was a queue to look at.
         """
         async with self._slot_lock(project_id):
             async with db.session() as session:
@@ -282,17 +237,10 @@ class Orchestrator:
                 if not queue:
                     return
                 for item in queue:
-                    runner = self.connections.pick_runner(project_id, project.max_parallel)
-                    if runner is None:
+                    if self.connections.pick_runner(project_id, project.max_parallel) is None:
                         break
-                    if isinstance(item, TaskCard):
-                        # The head of the queue takes the free slot: no "queue not empty" check.
-                        await self.trigger_column(session, item, inherit_slot=True)
-                        continue
-                    delivery = await session.get(Delivery, item.delivery_id)
-                    if delivery is None:
-                        continue
-                    await self._dispatch_stage(session, delivery, item, runner, project)
+                    # The head of the queue takes the free slot: no "queue not empty" check.
+                    await self.trigger_column(session, item, inherit_slot=True)
                 if self.connections.has_runner(project_id):
                     # Every slot is busy: cards that waited for a runner now wait for a slot, keeping
                     # their place (research R19).
@@ -324,25 +272,23 @@ class Orchestrator:
         async with db.session() as session:
             cards = await session.scalars(
                 select(TaskCard.id)
-                .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
+                .outerjoin(Epic, Epic.id == TaskCard.epic_id)
                 .where(TaskCard.project_id == conn.project_id, TaskCard.is_archived.is_(False), active_card_filter())
                 .order_by(TaskCard.id)
             )
             card_ids = list(cards)
-            deliveries = await session.scalars(
-                select(Delivery.id)
-                .where(Delivery.project_id == conn.project_id, Delivery.archived_at.is_(None))
-                .order_by(Delivery.id)
+            epics = await session.scalars(
+                select(Epic.id).where(Epic.project_id == conn.project_id, Epic.archived_at.is_(None)).order_by(Epic.id)
             )
-            delivery_ids = list(deliveries)
+            epic_ids = list(epics)
         await self.connections.send_to_runner(
-            conn, WorktreeSync(project_id=conn.project_id, cards=card_ids, deliveries=delivery_ids)
+            conn, WorktreeSync(project_id=conn.project_id, cards=card_ids, epics=epic_ids)
         )
 
     # ---------- card transitions ----------
 
     async def _next_position(self, session: AsyncSession, board_id: uuid.UUID, column: str) -> int:
-        """End of the column on the board, which mixes cards of every delivery and standalone ones."""
+        """End of the column on the board, which mixes cards of every epic and standalone ones."""
         current = await session.scalar(
             select(func.max(TaskCard.position)).where(
                 TaskCard.board_id == board_id, TaskCard.column == column, TaskCard.is_archived.is_(False)
@@ -521,7 +467,7 @@ class Orchestrator:
         message = JobDispatch(
             task_id=card.id,
             job_id=job_id,
-            delivery_id=card.delivery_id,
+            epic_id=card.epic_id,
             column=card.column,
             column_name=column.name if column is not None else None,
             board_name=card.board.name,
@@ -636,12 +582,6 @@ class Orchestrator:
                     last_error="Server restarted during the job",
                 )
             )
-            running_stages = await session.scalars(
-                select(DeliveryStageData).where(DeliveryStageData.status == StageStatus.RUNNING)
-            )
-            for stage in running_stages.all():
-                stage.status = StageStatus.FAILED
-                stage.artifacts = {**stage.artifacts, "job_id": None, "error": "Server restarted during the job"}
             await session.execute(
                 update(AgentRun)
                 .where(AgentRun.status == AgentRunStatus.RUNNING)
@@ -682,12 +622,9 @@ class Orchestrator:
                         card.last_error = f"Runner '{conn.name}' disconnected during the job"
                         await session.commit()
                         await self.broadcast_card(card)
-                elif job.kind == JobKind.STAGE:
-                    stage = await session.scalar(
-                        select(DeliveryStageData).where(DeliveryStageData.artifacts["job_id"].as_string() == str(job_id))
-                    )
-                    if stage is not None and stage.status == StageStatus.RUNNING:
-                        await self._finish_stage(session, stage, StageStatus.FAILED, None, "Runner disconnected")
+                elif job.kind == JobKind.EPIC:
+                    # Epic jobs are dispatched from feature 029's preparation (US4); nothing to fail yet.
+                    logger.info("Runner lost during epic job %s", job_id)
                 else:
                     await self._fail_discover_job(session, job_id, discover_service.RUNNER_LOST)
             conn.active_jobs.clear()
@@ -704,7 +641,7 @@ class Orchestrator:
         specs: list[StepSpec],
         *,
         card_id: uuid.UUID | None = None,
-        delivery_id: uuid.UUID | None = None,
+        epic_id: uuid.UUID | None = None,
         board_id: uuid.UUID | None = None,
     ) -> list[AgentRun]:
         """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs."""
@@ -714,7 +651,7 @@ class Orchestrator:
                 project_id=project_id,
                 job_id=job_id,
                 card_id=card_id,
-                delivery_id=delivery_id,
+                epic_id=epic_id,
                 board_id=board_id,
                 scope=scope,
                 target=target,
@@ -839,10 +776,9 @@ class Orchestrator:
             await self.connections.broadcast(
                 conn.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
             )
-        elif msg.delivery_id is not None and msg.phase is not None:
+        elif msg.epic_id is not None:
             await self.connections.broadcast(
-                conn.project_id,
-                StageLogEvent(delivery_id=msg.delivery_id, phase=msg.phase, stream=msg.stream, chunk=msg.chunk),
+                conn.project_id, EpicLogEvent(epic_id=msg.epic_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.idea_id is not None:
             await self._relay_discover_log(conn, msg)
@@ -917,146 +853,14 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_card(card)
 
-    # ---------- delivery stage jobs ----------
+    # ---------- epic jobs (feature 029) ----------
 
-    async def run_stage(self, session: AsyncSession, delivery: Delivery, stage: DeliveryStageData) -> None:
-        if stage.status == StageStatus.RUNNING:
-            raise ConflictError("Stage agents are already running")
-        if stage.status == StageStatus.WAITING_SLOT:
-            raise ConflictError("Phase is waiting for a free slot")
-        steps = await project_service.get_steps(session, delivery.project_id, PipelineScope.PHASE, stage.phase)
-        if not steps:
-            raise ConflictError(f"No agents configured for phase '{stage.phase}'")
-        project = await session.get(Project, delivery.project_id)
-        assert project is not None
-        async with self._slot_lock(delivery.project_id):
-            if not self.connections.has_runner(delivery.project_id):
-                raise NoRunnerError("No Local Runner is online for this project")
-            runner = self.connections.pick_runner(delivery.project_id, project.max_parallel)
-            if runner is None or await self._queue_not_empty(session, delivery.project_id):
-                stage.status = StageStatus.WAITING_SLOT
-                stage.queued_at = utcnow()
-                stage.artifacts = {**stage.artifacts, "error": None}
-                await session.commit()
-                await self.connections.broadcast(
-                    delivery.project_id, DeliveryEvent(delivery_id=delivery.id, phase=delivery.phase)
-                )
-                await self.broadcast_slot_queue(delivery.project_id)
-                return
-            if not await self._dispatch_stage(session, delivery, stage, runner, project):
-                raise NoRunnerError("Failed to reach the Local Runner")
-
-    async def _dispatch_stage(
-        self,
-        session: AsyncSession,
-        delivery: Delivery,
-        stage: DeliveryStageData,
-        runner: RunnerConnection,
-        project: Project,
-    ) -> bool:
-        """Sends the phase's pipeline to `runner`, with `steps` and `context` computed now: a phase that
-        waited for a slot picks up the pipeline and approved artifacts of the moment (research R18).
-
-        Returns False when the phase could not be dispatched (it is then `failed`)."""
-        steps = await project_service.get_steps(session, delivery.project_id, PipelineScope.PHASE, stage.phase)
-        if not steps:
-            await self._finish_stage(
-                session, stage, StageStatus.FAILED, None, f"No agents configured for phase '{stage.phase}'"
-            )
-            return False
-        job_id = uuid.uuid4()
-        phases = await ordered_phases(session, delivery.project_id)
-        names = {phase.key: phase.name for phase in phases}
-        stages = (
-            await session.scalars(select(DeliveryStageData).where(DeliveryStageData.delivery_id == delivery.id))
-        ).all()
-        approved = {s.phase: s.content for s in stages if s.status == StageStatus.APPROVED and s.phase != stage.phase}
-        # Keyed by phase name, in the project's order, so agents read "Approved artifact — Estudos Técnicos".
-        context = {phase.name: approved[phase.key] for phase in phases if phase.key in approved}
-        stage.status = StageStatus.RUNNING
-        stage.queued_at = None
-        stage.artifacts = {**stage.artifacts, "job_id": str(job_id), "error": None}
-        specs = step_specs(steps)
-        runs = self._pending_runs(
-            delivery.project_id, job_id, PipelineScope.PHASE, stage.phase, specs, delivery_id=delivery.id
-        )
-        session.add_all(runs)
-        await session.commit()
-        await self._broadcast_runs(delivery.project_id, runs)
-        runner.active_jobs[job_id] = ActiveJob(JobKind.STAGE)
-        sent = await self.connections.send_to_runner(
-            runner,
-            StageDispatch(
-                job_id=job_id,
-                delivery_id=delivery.id,
-                phase=stage.phase,
-                phase_name=names.get(stage.phase, stage.phase),
-                title=delivery.title,
-                objective=delivery.objective,
-                context=context,
-                steps=specs,
-                base_branch=project.default_branch,
-                setup_command=project.worktree_setup_command,
-            ),
-        )
-        if not sent:
-            runner.active_jobs.pop(job_id, None)
-            await self._close_runs(session, job_id, "Failed to reach runner")
-            await self._finish_stage(session, stage, StageStatus.FAILED, None, "Failed to reach runner")
-            return False
-        await self.connections.broadcast(delivery.project_id, DeliveryEvent(delivery_id=delivery.id, phase=delivery.phase))
-        return True
-
-    async def _finish_stage(
-        self,
-        session: AsyncSession,
-        stage: DeliveryStageData,
-        status: StageStatus,
-        output: str | None,
-        error: str | None,
-    ) -> None:
-        artifacts: dict[str, Any] = {**stage.artifacts, "job_id": None, "error": error}
-        stage.queued_at = None
-        if output is not None:
-            stage.content = output
-            if stage.phase == TASK_BREAKDOWN:
-                artifacts["tasks"] = list(parse_tasks(output))
-        stage.artifacts = artifacts
-        stage.status = status
-        await session.commit()
-        delivery = await session.get(Delivery, stage.delivery_id)
-        if delivery is not None:
-            await self.connections.broadcast(
-                delivery.project_id, DeliveryEvent(delivery_id=delivery.id, phase=delivery.phase)
-            )
-
-    async def handle_stage_finished(self, conn: RunnerConnection, msg: StageFinished) -> None:
-        await self._finish_stage_job(conn, msg)
+    async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
+        """Epic jobs are dispatched by the epic's preparation (feature 029, US4); until then a stray
+        EPIC_FINISHED only frees its slot."""
+        conn.active_jobs.pop(msg.job_id, None)
+        logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
         await self.drain_queue(conn.project_id)
-
-    async def _finish_stage_job(self, conn: RunnerConnection, msg: StageFinished) -> None:
-        if msg.job_id is not None:
-            conn.active_jobs.pop(msg.job_id, None)
-            await self._close_runs_of_job(conn.project_id, msg.job_id, msg.error or msg.status)
-        async with db.session() as session:
-            stage = await session.scalar(
-                select(DeliveryStageData).where(
-                    DeliveryStageData.delivery_id == msg.delivery_id, DeliveryStageData.phase == msg.phase
-                )
-            )
-            if stage is None or stage.status != StageStatus.RUNNING:
-                return
-            if msg.job_id is not None and stage.artifacts.get("job_id") not in (None, str(msg.job_id)):
-                return
-            delivery = await session.get(Delivery, stage.delivery_id)
-            if delivery is None or delivery.project_id != conn.project_id:
-                return
-            if msg.status == "success":
-                # Output lands as a draft: the developer reviews / edits it and approves explicitly.
-                await self._finish_stage(session, stage, StageStatus.DRAFT, msg.output, None)
-            else:
-                await self._finish_stage(session, stage, StageStatus.FAILED, None, msg.error or msg.status)
-
 
     # ---------- discover turns (feature 019) ----------
 

@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { useBoards } from '../../hooks/useBoards';
 import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Row, TextArea } from '../../styles/ui';
@@ -26,7 +25,7 @@ function changes(card: TaskCard, input: CardInput): Partial<CardInput> {
   const diff: Partial<CardInput> = {};
   if (input.title !== card.title) diff.title = input.title;
   if (input.description !== card.description) diff.description = input.description;
-  if (input.delivery_id !== card.delivery_id) diff.delivery_id = input.delivery_id;
+  if (input.epic_id !== card.epic_id) diff.epic_id = input.epic_id;
   return diff;
 }
 
@@ -39,25 +38,19 @@ interface Props {
 }
 
 /**
- * Creates a card in the Backlog of `boardId`, standalone or linked to an active delivery (FR-011),
- * or edits an idle Backlog card when `card` is given (FR-013). Delivery cards live only on the default
- * board (feature 026, FR-020), so the delivery field shows there only.
+ * Creates a card in the Backlog of `boardId`, standalone or linked to an active epic (FR-011),
+ * or edits an idle Backlog card when `card` is given (FR-013). Epic cards live on any board (feature 029).
  */
 export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const queryClient = useQueryClient();
-  const boards = useBoards(projectId);
-  const targetBoard = card?.board_id ?? boardId;
-  // Until the boards load, assume the default board (where most cards are) rather than hide the field.
-  const onDefaultBoard = !targetBoard || !boards.data || (boards.data.find((b) => b.id === targetBoard)?.is_default ?? false);
   const [title, setTitle] = useState(card?.title ?? '');
   const [description, setDescription] = useState(card?.description ?? '');
-  const [deliveryId, setDeliveryId] = useState(card?.delivery_id ?? '');
-  const deliveries = useQuery({ queryKey: queryKeys.deliveries(projectId), queryFn: () => api.listDeliveries(projectId) });
+  const [epicId, setEpicId] = useState(card?.epic_id ?? '');
+  const epics = useQuery({ queryKey: queryKeys.epics(projectId), queryFn: () => api.listEpics(projectId) });
   const input: CardInput = {
     title: title.trim(),
     description,
-    // Off the default board the link cannot change: keep what the card has (none for new cards).
-    delivery_id: onDefaultBoard ? deliveryId || null : (card?.delivery_id ?? null),
+    epic_id: epicId || null,
     ...(!card && boardId ? { board_id: boardId } : {}),
   };
 
@@ -89,19 +82,17 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
           Descrição
           <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={6} />
         </Label>
-        {onDefaultBoard && (
-          <Label>
-            Entrega
-            <Input as="select" value={deliveryId} onChange={(e) => setDeliveryId(e.target.value)}>
-              <option value="">Nenhuma</option>
-              {deliveries.data?.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.title}
-                </option>
-              ))}
-            </Input>
-          </Label>
-        )}
+        <Label>
+          Épico
+          <Input as="select" value={epicId} onChange={(e) => setEpicId(e.target.value)}>
+            <option value="">Nenhum</option>
+            {epics.data?.map((epic) => (
+              <option key={epic.id} value={epic.id}>
+                {epic.title}
+              </option>
+            ))}
+          </Input>
+        </Label>
         {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
         <Row $justify="flex-end">
           <Button type="button" onClick={onClose}>

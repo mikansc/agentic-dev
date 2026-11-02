@@ -28,7 +28,7 @@ class ActiveJob:
 
 
 # Kinds that take one of the runner's slots; discover turns run outside the limit (FR-011).
-SLOT_KINDS = frozenset({JobKind.CARD, JobKind.STAGE})
+SLOT_KINDS = frozenset({JobKind.CARD, JobKind.EPIC})
 
 
 @dataclass(eq=False)
@@ -43,7 +43,7 @@ class RunnerConnection:
 
     @property
     def slot_jobs(self) -> int:
-        """Card and stage jobs in flight: what the project's `max_parallel` limits."""
+        """Card and epic jobs in flight: what the project's `max_parallel` limits."""
         return sum(1 for job in self.active_jobs.values() if job.kind in SLOT_KINDS)
 
     def touch(self) -> None:

@@ -75,15 +75,15 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
     pid = project["id"]
     client.put(
         f"/api/v1/projects/{pid}/pipeline",
-        json={"phases": {"discovery": [{"agent_id": agent["id"]}, {"agent_id": agent["id"]}]}},
+        json={"card_generation": [{"agent_id": agent["id"]}]},
     )
     board = default_board(client, pid)
     client.put(f"/api/v1/boards/{board['id']}/pipeline", json={"columns": {"doing": [{"agent_id": agent["id"]}]}})
     detail = client.get(f"/api/v1/projects/{pid}/agents/{agent['id']}").json()
-    phase = {"board_id": None, "board_prefix": None, "board_name": None}
+    project_level = {"board_id": None, "board_prefix": None, "board_name": None}
     expected = [
-        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 0, **phase},
-        {"scope": "phase", "target": "discovery", "target_name": "Discovery", "position": 1, **phase},
+        {"scope": "card_generation", "target": "card_generation", "target_name": "Geração de cards", "position": 0,
+         **project_level},
         {
             "scope": "column",
             "target": "doing",
@@ -94,13 +94,13 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
             "board_name": board["name"],
         },
     ]
-    assert (detail["usage_count"], detail["usages"]) == (3, expected)
+    assert (detail["usage_count"], detail["usages"]) == (2, expected)
 
     blocked = client.delete(f"/api/v1/projects/{pid}/agents/{agent['id']}")
     assert blocked.status_code == 409
     assert blocked.json()["usages"] == expected
 
-    client.put(f"/api/v1/projects/{pid}/pipeline", json={"phases": {"discovery": []}})
+    client.put(f"/api/v1/projects/{pid}/pipeline", json={"card_generation": []})
     client.put(f"/api/v1/boards/{board['id']}/pipeline", json={"columns": {"doing": []}})
     assert client.delete(f"/api/v1/projects/{pid}/agents/{agent['id']}").status_code == 204
     assert [a["name"] for a in client.get(f"/api/v1/projects/{pid}/agents").json()] == ["Discover"]

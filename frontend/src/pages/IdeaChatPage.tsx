@@ -21,7 +21,7 @@ import { useProjectContext } from '../components/layout/ProjectLayout';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useRunnerOnline } from '../hooks/useRunnerOnline';
 import { queryKeys } from '../hooks/useWebSocket';
-import { deliveryPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
+import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
 import { ErrorText, Muted, Panel } from '../styles/ui';
 import type { DiscoverAnswer, Idea } from '../types/api';
@@ -192,10 +192,10 @@ export function IdeaChatPage() {
               {current.status === 'closed'
                 ? 'Ideia fechada: a conversa fica disponível somente para leitura.'
                 : 'Ideia descartada: a conversa fica disponível somente para leitura.'}
-              {current.delivery_id && (
+              {current.epic_id && (
                 <>
                   {' '}
-                  <Link to={deliveryPath(project.id, current.delivery_id)}>Ver Entrega</Link>
+                  <Link to={epicPath(project.id, current.epic_id)}>Ver épico</Link>
                 </>
               )}
             </Notice>

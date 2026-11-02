@@ -61,39 +61,11 @@ export interface BoardPipeline {
   columns: Record<ColumnKey, PipelineStep[]>;
 }
 
-/** The board a delivery's cards go to when it enters Execution. */
+/** A board referenced by another resource, e.g. the target board of an epic. */
 export interface BoardRef {
   id: string;
   prefix: string;
   name: string;
-}
-
-export interface ExecutionPreview {
-  board: BoardRef;
-  card_count: number;
-}
-
-/** Key of a phase in the project's configuration; names come from the server (GET /phases). */
-export type DeliveryPhase = string;
-export const TASK_BREAKDOWN = 'task_breakdown';
-export const EXECUTION = 'execution';
-
-export interface ProjectPhase {
-  key: DeliveryPhase;
-  name: string;
-  /** Short text shown on the phase card in Pipelines only (feature 023). */
-  description: string | null;
-  position: number;
-  /** Task Breakdown and Execution: renamable, never removed or moved. */
-  fixed: boolean;
-  agent_count: number;
-}
-
-export interface PhaseConfig {
-  version: number;
-  editable: boolean;
-  active_deliveries: number;
-  phases: ProjectPhase[];
 }
 
 export type CardStatus =
@@ -108,10 +80,10 @@ export type CardStatus =
   | 'runner_disconnected'
   | 'cancelled';
 
-export type StageStatus = 'draft' | 'waiting_slot' | 'running' | 'approved' | 'failed';
 export type LogStream = 'stdout' | 'stderr' | 'system';
 
-export type PipelineScope = 'phase' | 'column' | 'discover';
+/** `phase`: runs of the delivery phases removed by feature 029, kept in history and reports. */
+export type PipelineScope = 'column' | 'discover' | 'technical' | 'card_generation' | 'phase';
 
 export interface AgentInput {
   name: string;
@@ -134,11 +106,11 @@ export interface Agent extends AgentInput {
 
 export interface AgentUsage {
   scope: PipelineScope;
-  target: DeliveryPhase | ColumnKey;
-  /** Phase name for phase pipelines, column name for column pipelines. */
+  target: string;
+  /** Column name for column pipelines, the scope's label for project-level ones. */
   target_name: string;
   position: number;
-  /** Board of a column usage (feature 026); null for phases and discover. */
+  /** Board of a column usage (feature 026); null for the project-level pipelines. */
   board_id?: string | null;
   board_prefix?: string | null;
   board_name?: string | null;
@@ -172,7 +144,7 @@ export interface Project {
   runner_token_prefix: string | null;
   runner_online: boolean;
   runners: string[];
-  /** Card and phase jobs each runner executes at once, each in its own worktree (feature 028, 1..8). */
+  /** Card and epic jobs each runner executes at once, each in its own worktree (feature 028, 1..8). */
   max_parallel: number;
   /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
   worktree_setup_command: string | null;
@@ -190,7 +162,7 @@ export interface ProjectUpdate {
 /** One item waiting for a free runner slot (feature 028); `position` starts at 1 and is project-wide. */
 export type SlotQueueItem =
   | { kind: 'card'; card_id: string; board_id: string; position: number }
-  | { kind: 'stage'; delivery_id: string; phase: DeliveryPhase; position: number };
+  | { kind: 'epic'; epic_id: string; position: number };
 
 /** GET /projects/{id}/slot-queue. */
 export interface SlotQueue {
@@ -207,17 +179,24 @@ export interface ProjectCreated extends Project {
   runner_token: string;
 }
 
+/** Project-level pipelines (column agents live on each board); each has at most one step, empty = none. */
 export interface Pipeline {
-  /** Refinement phases in the project's order (Execution's agents live in the columns of each board). */
-  phases: { key: DeliveryPhase; name: string; steps: PipelineStep[] }[];
-  /** Agent that refines ideas in Discover (feature 019): at most one step; empty = none linked. */
-  discover?: PipelineStep[];
+  /** Refines product ideas into a PRD (feature 019). */
+  discover: PipelineStep[];
+  /** Refines an epic's technical decisions (feature 029). */
+  technical: PipelineStep[];
+  /** Turns an approved epic into cards (feature 029). */
+  card_generation: PipelineStep[];
 }
+
+export type PipelineKey = keyof Pipeline;
 
 export interface TaskCard {
   id: string;
   project_id: string;
-  delivery_id: string | null;
+  epic_id: string | null;
+  /** Title of the card's epic (feature 029). */
+  epic_title?: string | null;
   board_id: string;
   number: number;
   /** Readable key, e.g. SPEC-7 (feature 026). */
@@ -234,6 +213,12 @@ export interface TaskCard {
   current_job_id: string | null;
   /** Chain step a queued restart resumes from (feature 016); null = the whole chain. */
   resume_step_index: number | null;
+  /** Traceability to the epic: PRD requirements and technical decisions the card serves (feature 029). */
+  requirement_refs?: string[];
+  decision_keys?: string[];
+  /** The card's pull request and when it was merged. */
+  pr_url?: string | null;
+  pr_merged_at?: string | null;
   is_archived: boolean;
   archived_at: string | null;
   created_at: string;
@@ -245,28 +230,29 @@ export interface CardInput {
   title: string;
   description: string;
   /** null = standalone card. */
-  delivery_id: string | null;
+  epic_id: string | null;
   /** Board of a new card (feature 026); omitted = the default board. */
   board_id?: string;
 }
 
-export interface Stage {
-  id: string;
-  phase: DeliveryPhase;
-  status: StageStatus;
-  content: string;
-  artifacts: { tasks?: { title: string; description: string }[]; error?: string | null; [key: string]: unknown };
-  updated_at: string;
-}
+// ---------- epics (feature 029) ----------
 
-export interface DeliverySummary {
+export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executing' | 'ready_for_merge' | 'completed';
+export type FeaturePrState = 'open' | 'closed' | 'merged';
+
+export interface EpicSummary {
   id: string;
   project_id: string;
   title: string;
   objective: string;
-  phase: DeliveryPhase;
-  phase_name: string;
-  /** Set while the delivery is archived (read-only); all three are null otherwise. */
+  status: EpicStatus;
+  approved_at?: string | null;
+  feature_pr_url?: string | null;
+  feature_pr_state?: FeaturePrState | null;
+  /** Cards of the epic, and how many are done (archived after Production). */
+  cards_total: number;
+  cards_done: number;
+  /** Set while the epic is archived (read-only); all three are null otherwise. */
   archived_at: string | null;
   archived_by: string | null;
   archived_by_id?: string | null;
@@ -277,13 +263,73 @@ export interface DeliverySummary {
   updated_at: string;
 }
 
-export interface Delivery extends DeliverySummary {
-  stages: Stage[];
+export interface TechDecisionVersion {
+  version: number;
+  round_id: string;
+  title: string;
+  description: string;
+  requirement_refs: string[];
+  cross_cutting: boolean;
+  tradeoffs: string;
+  impacts: string;
+  adr: string | null;
+  created_at: string;
+}
+
+export interface TechDecision {
+  key: string;
+  position: number;
+  review_state: 'approved' | 'review';
+  review_comment: string | null;
+  changed_in_round_seq: number | null;
+  current: TechDecisionVersion;
+  previous: TechDecisionVersion | null;
+  versions_count: number;
+}
+
+export interface TechRound {
+  id: string;
+  kind: 'initial' | 'review';
+  seq: number;
+  scope: { key: string; comment?: string | null }[];
+  changed_outside_scope: string[];
+  started_at: string;
+  closed_at: string | null;
+}
+
+export interface Epic extends EpicSummary {
+  prd: string;
+  prd_approved_at: string | null;
+  prd_approved_by_id: string | null;
+  prd_approved_by: string | null;
+  technical_summary: string | null;
+  technical_revision: number;
+  approved_by_id: string | null;
+  approved_by: string | null;
+  approved_revision: number | null;
+  target_board_id: string | null;
+  feature_branch: string | null;
+  cards_generated_revision: number | null;
+  prepare_error: string | null;
+  completed_at: string | null;
+  /** Idea whose Discover conversation produced this epic (feature 019). */
+  source_idea_id: string | null;
+  technical_conversation_id: string | null;
+  open_round: TechRound | null;
+  decisions: TechDecision[];
   cards: TaskCard[];
-  /** Idea whose Discover conversation produced this delivery (feature 019). */
-  source_idea_id?: string | null;
-  /** Only in the answer to the advance into Execution: the board the cards went to. */
-  execution_board?: BoardRef | null;
+}
+
+export interface EpicInput {
+  title: string;
+  objective?: string;
+  prd?: string;
+}
+
+export interface EpicProgress {
+  total: number;
+  done: number;
+  by_column: { board_id: string; board_name: string; column: ColumnKey; column_name: string; count: number }[];
 }
 
 export interface AgentRunLog {
@@ -303,7 +349,7 @@ export interface RunWarning {
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
-export type Permission = 'delivery.delete' | 'settings.manage' | 'users.manage';
+export type Permission = 'epic.delete' | 'settings.manage' | 'users.manage';
 
 export type TokenScope = 'read' | 'write';
 export type TokenState = 'active' | 'expired' | 'revoked';
@@ -445,12 +491,12 @@ export interface ArchiveEvent {
   actor_id?: string | null;
   /** Recorded before user accounts (feature 012); absent in report snapshots taken before it. */
   actor_legacy?: boolean;
-  phase: DeliveryPhase;
-  phase_name: string;
+  /** Epic status when it happened; the phase name on events of former deliveries. */
+  status: string;
   created_at: string;
 }
 
-/** Latest result of one agent in a phase or in a card's column. */
+/** Latest result of one agent in a card's column (or in an epic job). */
 export interface RunResult {
   agent_id: string | null;
   agent_name: string;
@@ -465,16 +511,6 @@ export interface RunResult {
   skills_called: string[];
   started_at: string | null;
   finished_at: string | null;
-}
-
-export interface StageReport {
-  phase: DeliveryPhase;
-  name: string;
-  position: number;
-  status: StageStatus | 'not_started';
-  content: string;
-  artifacts: Record<string, unknown>;
-  latest_runs: RunResult[];
 }
 
 export interface RunSummaryItem {
@@ -498,16 +534,21 @@ export interface CardReport {
   status: CardStatus;
   branch_name: string | null;
   commit_hash: string | null;
+  pr_url?: string | null;
+  requirement_refs?: string[];
+  decision_keys?: string[];
   archived_at: string | null;
   latest_runs: RunResult[];
 }
 
-export interface DeliveryReport {
-  delivery: DeliverySummary;
+export interface EpicReport {
+  epic: EpicSummary;
   project: { id: string; name: string };
+  prd: string;
+  technical_summary: string | null;
+  decisions: { key: string; title: string; requirement_refs: string[]; cross_cutting: boolean }[];
   archive: ArchiveEvent | null;
   archive_history: ArchiveEvent[];
-  stages: StageReport[];
   run_summary: RunSummaryItem[];
   cards: CardReport[];
 }
@@ -516,7 +557,7 @@ export interface AgentRun {
   id: string;
   job_id: string;
   card_id: string | null;
-  delivery_id: string | null;
+  epic_id: string | null;
   scope: PipelineScope;
   target: string;
   step_index: number;
@@ -609,7 +650,7 @@ export interface CardChain {
 
 /** Human label of a pipeline position, e.g. "Discovery #1" or "Doing #2". */
 export function usageLabel(usage: AgentUsage): string {
-  if (usage.scope === 'discover') return 'Discover';
+  if (usage.scope !== 'column') return usage.target_name;
   const name = usage.target_name || usage.target;
   // Columns are per board (feature 026): "Speckit · Doing #2".
   const board = usage.scope === 'column' && usage.board_name ? `${usage.board_name} · ` : '';
@@ -620,11 +661,10 @@ export type ServerEvent =
   | { type: 'RUNNER_STATUS'; project_id: string; online: boolean; runners: string[] }
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
-  | { type: 'STAGE_LOG'; delivery_id: string; phase: DeliveryPhase; stream: LogStream; chunk: string }
-  | { type: 'DELIVERY_UPDATED'; delivery_id: string; phase: DeliveryPhase; archived: boolean }
-  | { type: 'PHASES_UPDATED'; project_id: string; version: number }
-  | { type: 'DELIVERY_DELETED'; delivery_id: string }
-  | { type: 'CARD_DELETED'; card_id: string; delivery_id: string | null }
+  | { type: 'EPIC_LOG'; epic_id: string; stream: LogStream; chunk: string }
+  | { type: 'EPIC_UPDATED'; epic_id: string; status: EpicStatus; archived: boolean }
+  | { type: 'EPIC_DELETED'; epic_id: string }
+  | { type: 'CARD_DELETED'; card_id: string; epic_id: string | null }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
   | { type: 'BOARDS_UPDATED'; project_id: string }
@@ -660,7 +700,7 @@ export interface IdeaSummary {
   created_at: string;
   /** Last activity. */
   updated_at: string;
-  delivery_id: string | null;
+  epic_id: string | null;
   has_active_turn: boolean;
 }
 
@@ -758,7 +798,7 @@ export interface IdeaConfirm {
 
 export interface IdeaConfirmed {
   idea: Idea;
-  delivery_id: string;
+  epic_id: string;
 }
 
 export interface DiscoverUpdatedEvent {
@@ -776,7 +816,7 @@ export interface DiscoverLogEvent {
 // ---------- usage (feature 020, contracts/usage-api.md) ----------
 
 export type UsageState = 'complete' | 'partial' | 'none';
-export type UsageSource = 'card' | 'stage' | 'discover';
+export type UsageSource = 'card' | 'epic' | 'discover';
 export type UsageRunStatus = 'success' | 'failed' | 'cancelled';
 export type UsageGranularity = 'day' | 'week' | 'month';
 

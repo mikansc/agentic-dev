@@ -76,9 +76,11 @@ async def close_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
 
 
 @router.post("/ideas/{idea_id}/confirm", response_model=IdeaConfirmed, status_code=status.HTTP_201_CREATED)
-async def confirm_idea(idea_id: uuid.UUID, data: IdeaConfirm, session: SessionDep) -> IdeaConfirmed:
-    """Creates the delivery from the reviewed values (not the stored draft) and closes the idea."""
-    return await service.confirm_idea(session, idea_id, data)
+async def confirm_idea(
+    idea_id: uuid.UUID, data: IdeaConfirm, session: SessionDep, user: CurrentUserDep
+) -> IdeaConfirmed:
+    """Creates the epic from the reviewed values (not the stored draft) and closes the idea."""
+    return await service.confirm_idea(session, idea_id, data, user.id)
 
 
 @router.post("/ideas/{idea_id}/discard", response_model=IdeaRead)

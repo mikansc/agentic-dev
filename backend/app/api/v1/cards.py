@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.models import FINAL_KEY, AgentRun, AgentRunLog, Delivery, KanbanBoard, TaskCard
+from app.models import FINAL_KEY, AgentRun, AgentRunLog, Epic, KanbanBoard, TaskCard
 from app.schemas.agents import AgentRunRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
@@ -22,7 +22,7 @@ from app.services import agents as agent_service
 from app.services import boards as board_service
 from app.services import card_chain
 from app.services import cards as card_service
-from app.services import deliveries as delivery_service
+from app.services import epics as epic_service
 from app.services import handoffs as handoff_service
 from app.services import projects as project_service
 from app.services.errors import CardNotFoundError, ConflictError, ValidationFailed
@@ -36,42 +36,41 @@ async def get_board(
     project_id: uuid.UUID,
     session: SessionDep,
     board_id: uuid.UUID | None = None,
-    delivery_id: uuid.UUID | None = None,
+    epic_id: uuid.UUID | None = None,
     standalone: bool = False,
     include_archived: bool = False,
 ) -> list[TaskCard]:
-    """Cards of one board (the default when `board_id` is omitted), standalone or of active deliveries;
+    """Cards of one board (the default when `board_id` is omitted), standalone or of active epics;
     by default only those still on the board.
 
-    `standalone` keeps only cards without a delivery; `include_archived` adds cards already deployed.
+    `epic_id` keeps the cards of one epic, `standalone` only cards without an epic; `include_archived`
+    adds cards already deployed.
     """
     await project_service.get_project(session, project_id)
     board = await board_service.resolve_board(session, project_id, board_id)
-    if standalone and delivery_id is not None:
+    if standalone and epic_id is not None:
         raise ValidationFailed(
-            "standalone and delivery_id cannot be combined",
-            errors=[{"loc": ["query", "standalone"], "msg": "cannot be combined with delivery_id"}],
+            "standalone and epic_id cannot be combined",
+            errors=[{"loc": ["query", "standalone"], "msg": "cannot be combined with epic_id"}],
         )
     query = (
         select(TaskCard)
-        .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
+        .outerjoin(Epic, Epic.id == TaskCard.epic_id)
         .where(TaskCard.project_id == project_id, TaskCard.board_id == board.id, active_card_filter())
     )
     if not include_archived:
         query = query.where(TaskCard.is_archived.is_(False))
-    if delivery_id is not None:
-        query = query.where(TaskCard.delivery_id == delivery_id)
+    if epic_id is not None:
+        query = query.where(TaskCard.epic_id == epic_id)
     if standalone:
-        query = query.where(TaskCard.delivery_id.is_(None))
+        query = query.where(TaskCard.epic_id.is_(None))
     return list((await session.scalars(query.order_by(TaskCard.column, TaskCard.position))).all())
 
 
-@router.get("/deliveries/{delivery_id}/cards", response_model=list[TaskCardRead])
-async def list_delivery_cards(
-    delivery_id: uuid.UUID, session: SessionDep, include_archived: bool = True
-) -> list[TaskCard]:
-    await delivery_service.get_delivery(session, delivery_id)
-    query = select(TaskCard).where(TaskCard.delivery_id == delivery_id)
+@router.get("/epics/{epic_id}/cards", response_model=list[TaskCardRead])
+async def list_epic_cards(epic_id: uuid.UUID, session: SessionDep, include_archived: bool = True) -> list[TaskCard]:
+    await epic_service.get_epic(session, epic_id)
+    query = select(TaskCard).where(TaskCard.epic_id == epic_id)
     if not include_archived:
         query = query.where(TaskCard.is_archived.is_(False))
     return list((await session.scalars(query.order_by(TaskCard.created_at, TaskCard.position))).all())
@@ -79,7 +78,7 @@ async def list_delivery_cards(
 
 @router.post("/projects/{project_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
 async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
-    """New card in the Backlog of `board_id` (default board when omitted); `delivery_id` is optional."""
+    """New card in the Backlog of `board_id` (default board when omitted); `epic_id` is optional."""
     return await card_service.create_card(session, project_id, data)
 
 
@@ -106,12 +105,10 @@ async def get_card_by_key(project_id: uuid.UUID, key: str, session: SessionDep) 
     return card
 
 
-@router.post("/deliveries/{delivery_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
-async def create_card(delivery_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
-    delivery = await delivery_service.get_delivery(session, delivery_id)
-    return await card_service.create_card(
-        session, delivery.project_id, data.model_copy(update={"delivery_id": delivery.id})
-    )
+@router.post("/epics/{epic_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
+async def create_card(epic_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
+    epic = await epic_service.get_epic(session, epic_id)
+    return await card_service.create_card(session, epic.project_id, data.model_copy(update={"epic_id": epic.id}))
 
 
 async def _get_active_card(session: SessionDep, card_id: uuid.UUID) -> TaskCard:
@@ -127,7 +124,7 @@ async def read_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
 
 @router.patch("/cards/{card_id}", response_model=TaskCardRead)
 async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: SessionDep) -> TaskCard:
-    """Edit title/description and link, switch or unlink the delivery of a card idle in the Backlog."""
+    """Edit title/description and link, switch or unlink the epic of a card idle in the Backlog."""
     return await card_service.update_card(session, await get_card(session, card_id), data)
 
 

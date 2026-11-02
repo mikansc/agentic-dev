@@ -1,12 +1,6 @@
-/** Client-side copy of the server rules for phases (backend app.models.enums, research R3/R9). */
-export const MAX_PHASES = 12;
+/** Client-side copy of the server rules for board column names and descriptions (backend app.models.enums). */
 export const MAX_PHASE_NAME = 60;
 export const MAX_PHASE_DESCRIPTION = 80;
-
-export const lockedMessage = (active: number) =>
-  active === 1
-    ? 'Arquive ou exclua a entrega ativa para editar as fases.'
-    : `Arquive ou exclua as ${active} entregas ativas para editar as fases.`;
 
 /** Blank or whitespace-only means no description. */
 export const normalizeDescription = (description: string): string | null => description.trim() || null;

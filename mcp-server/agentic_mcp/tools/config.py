@@ -1,4 +1,4 @@
-"""Configure projects, agents, pipelines and phases (US4, FR-006)."""
+"""Configure projects, agents and pipelines (US4, FR-006)."""
 
 from typing import Annotated, Any
 
@@ -30,15 +30,6 @@ class ColumnPipeline(BaseModel):
     )
 
 
-class Phase(BaseModel):
-    key: str | None = Field(default=None, description="Chave de uma fase existente; omitida para criar uma fase nova.")
-    name: str = Field(description="Nome exibido da fase (1 a 60 caracteres).")
-    description: str | None = Field(
-        default=None,
-        description="Descrição curta (até 80 caracteres). Omitida numa fase existente, mantém a atual; null limpa.",
-    )
-
-
 AgentName = Annotated[str, Field(description="Nome do agente, único no projeto.")]
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
@@ -54,7 +45,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria um projeto ligado a um repositório GitHub, com as fases e colunas padrão. O token do runner não é "
+            "Cria um projeto ligado a um repositório GitHub, com o quadro e as colunas padrão. O token do runner não é "
             "devolvido: o campo runner_setup explica como gerá-lo na interface."
         ),
     )
@@ -62,7 +53,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         name: Annotated[str, Field(description="Nome do projeto (1 a 200 caracteres).")],
         repo_url: Annotated[str, Field(description="URL do repositório GitHub (https://github.com/<dono>/<repo>).")],
         description: Annotated[str | None, Field(description="Descrição do projeto.")] = None,
-        default_branch: Annotated[str, Field(description="Branch base das entregas (padrão main).")] = "main",
+        default_branch: Annotated[str, Field(description="Branch base dos épicos e cards (padrão main).")] = "main",
     ) -> dict[str, Any]:
         project: dict[str, Any] = await client.post(
             "/projects",
@@ -183,22 +174,29 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             raise ToolError("validacao", CONFIRM_DELETE, detalhes={"campos": [{"campo": "confirm", "regra": "deve ser true"}]})
         await client.delete(f"/projects/{project_id}/agents/{agent_id}")
 
-    # ---------- pipelines and phases ----------
+    # ---------- pipelines ----------
 
     @tool(
         mcp,
         annotations=WRITE,
         description=(
-            "Define os pipelines de agentes do projeto. Substitui só as fases e colunas enviadas; as demais ficam "
-            "como estão. Em cada fase ou coluna, a lista de passos enviada substitui a atual. As colunas são as do "
-            "quadro board_id (omitido, o quadro padrão); use as chaves de list_boards."
+            "Define os pipelines de agentes do projeto. Substitui só os pipelines e colunas enviados; os demais "
+            "ficam como estão. discover, technical e card_generation aceitam um único agente (lista vazia remove); "
+            "os de discover e technical são somente leitura e usam o comando padrão. Em cada coluna, a lista de "
+            "passos enviada substitui a atual. As colunas são as do quadro board_id (omitido, o quadro padrão); use "
+            "as chaves de list_boards."
         ),
     )
     async def set_pipeline(
         project_id: ProjectId,
-        phases: Annotated[
-            dict[str, list[Step]] | None,
-            Field(description="Por chave de fase (get_phases): a lista ordenada de agentes da fase."),
+        discover: Annotated[
+            list[Step] | None, Field(description="O agente do Discover (refina ideias de produto em PRD).")
+        ] = None,
+        technical: Annotated[
+            list[Step] | None, Field(description="O agente do refinamento técnico dos épicos (decisões e ADRs).")
+        ] = None,
+        card_generation: Annotated[
+            list[Step] | None, Field(description="O agente que gera os cards de um épico aprovado.")
         ] = None,
         columns: Annotated[
             dict[str, ColumnPipeline] | None,
@@ -206,10 +204,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         ] = None,
         board_id: BoardRef = None,
     ) -> dict[str, Any]:
-        result: dict[str, Any] = await client.put(
-            f"/projects/{project_id}/pipeline",
-            json={"phases": {key: [step.model_dump() for step in steps] for key, steps in (phases or {}).items()}},
-        )
+        pipelines = {"discover": discover, "technical": technical, "card_generation": card_generation}
+        body = {key: [step.model_dump() for step in steps] for key, steps in pipelines.items() if steps is not None}
+        result: dict[str, Any] = await client.put(f"/projects/{project_id}/pipeline", json=body)
         if columns:
             # Column agents live on each board (feature 026); auto_advance has its own route.
             board = await resolve_board(client, project_id, board_id)
@@ -241,24 +238,4 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         result: dict[str, Any] = await client.put(
             f"/boards/{board}/columns/{column}/auto-advance", json={"auto_advance": auto_advance}
         )
-        return result
-
-    @tool(
-        mcp,
-        annotations=WRITE,
-        description=(
-            "Salva a lista de fases do projeto: envie a lista completa e ordenada e a version lida em get_phases. "
-            "Fases omitidas são removidas; as fases de refinamento podem ser reordenadas; task_breakdown e "
-            "execution são fixas e ficam no fim. Com entregas ativas, só é aceito renomear e editar descrições "
-            "(mesmas chaves, mesma ordem); adicionar, remover ou reordenar dá conflito/phases_locked. Com version "
-            "desatualizada, a resposta é conflito/phases_changed (leia de novo e repita)."
-        ),
-    )
-    async def update_phases(
-        project_id: ProjectId,
-        version: Annotated[int, Field(description="O version devolvido por get_phases.")],
-        phases: Annotated[list[Phase], Field(description="Todas as fases, na ordem desejada.")],
-    ) -> dict[str, Any]:
-        body = {"version": version, "phases": [phase.model_dump(exclude_unset=True) for phase in phases]}
-        result: dict[str, Any] = await client.put(f"/projects/{project_id}/phases", json=body)
         return result

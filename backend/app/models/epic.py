@@ -1,0 +1,83 @@
+import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+from app.models.enums import EpicStatus, FeaturePrState
+from app.models.mixins import Timestamps, UUIDPrimaryKey
+from app.models.types import JSONType, str_enum
+
+if TYPE_CHECKING:
+    from app.models.epic_archive import EpicArchiveEvent
+    from app.models.project import Project
+    from app.models.task_card import TaskCard
+    from app.models.tech_decision import TechDecision, TechRound
+
+
+class Epic(UUIDPrimaryKey, Timestamps, Base):
+    """The work of one idea: PRD, technical epic, cards, progress and report (feature 029, ADR-0019)."""
+
+    __tablename__ = "epics"
+    __table_args__ = (
+        CheckConstraint(
+            "(archived_at IS NULL AND archived_by IS NULL AND archive_reason IS NULL)"
+            " OR (archived_at IS NOT NULL AND archived_by IS NOT NULL AND archive_reason IS NOT NULL)",
+            name="archive_fields_together",
+        ),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    objective: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[EpicStatus] = mapped_column(str_enum(EpicStatus), default=EpicStatus.PLANNING)
+    # The first gate: confirming the idea (or creating the epic) approves the PRD.
+    prd: Mapped[str] = mapped_column(Text, default="")
+    prd_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    prd_approved_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    # Architectural summary of the technical epic; on migrated epics, the text of the old phases.
+    technical_summary: Mapped[str | None] = mapped_column(Text, default=None)
+    # Bumped every time a technical round closes; approval and review requests must send it.
+    technical_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # The second gate (the technical epic); cleared when decisions are sent back to review.
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    approved_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    approved_revision: Mapped[int | None] = mapped_column(Integer, default=None)
+    target_board_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("kanban_boards.id", ondelete="SET NULL"), default=None
+    )
+    feature_branch: Mapped[str | None] = mapped_column(String(200), default=None)
+    feature_pr_url: Mapped[str | None] = mapped_column(Text, default=None)
+    feature_pr_state: Mapped[FeaturePrState | None] = mapped_column(str_enum(FeaturePrState), default=None)
+    # technical_revision the cards were last generated from.
+    cards_generated_revision: Mapped[int | None] = mapped_column(Integer, default=None)
+    prepare_error: Mapped[str | None] = mapped_column(Text, default=None)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Set while the epic is archived (read-only, out of the list and the board). Not to be
+    # confused with TaskCard.is_archived, which marks cards that reached Production.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, index=True)
+    # Login shown as the author; archived_by_id is null on rows archived before user accounts (shown as legacy).
+    archived_by: Mapped[str | None] = mapped_column(String(200), default=None)
+    archived_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
+    archive_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    # Immutable audit copy of the report, written when archived (ADR-0005); the report of an
+    # archived epic is served from it.
+    report_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+
+    project: Mapped["Project"] = relationship(back_populates="epics")
+    cards: Mapped[list["TaskCard"]] = relationship(back_populates="epic", cascade="all, delete-orphan")
+    archive_events: Mapped[list["EpicArchiveEvent"]] = relationship(
+        cascade="all, delete-orphan", order_by="EpicArchiveEvent.created_at"
+    )
+    decisions: Mapped[list["TechDecision"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="TechDecision.position", lazy="raise"
+    )
+    rounds: Mapped[list["TechRound"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="TechRound.seq", lazy="raise"
+    )

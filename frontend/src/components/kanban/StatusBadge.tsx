@@ -54,7 +54,7 @@ const Badge = styled.span<{ $status: CardStatus }>`
 export const WAITING_SLOT_HINT =
   'Todas as vagas de execução do runner estão ocupadas. Começa sozinho quando uma vaga liberar.';
 
-/** Notice of a delivery phase waiting for a runner slot (feature 028), e.g. "Aguardando vaga — posição 2 na fila". */
+/** Notice of an epic job waiting for a runner slot (features 028 and 029), e.g. "Aguardando vaga — posição 2 na fila". */
 export function stageWaitingText(queuePosition: number | null | undefined): string {
   return queuePosition ? `${LABELS.waiting_slot} — posição ${queuePosition} na fila` : LABELS.waiting_slot;
 }

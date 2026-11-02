@@ -18,8 +18,8 @@ def _project(client: TestClient) -> str:
     return str(make_project(client)["id"])
 
 
-def _delivery(client: TestClient, project_id: str, title: str = "Auth") -> dict[str, Any]:
-    response = client.post(f"{API}/projects/{project_id}/deliveries", json={"title": title})
+def _epic(client: TestClient, project_id: str, title: str = "Auth") -> dict[str, Any]:
+    response = client.post(f"{API}/projects/{project_id}/epics", json={"title": title})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -30,14 +30,14 @@ def _create(client: TestClient, project_id: str, **body: Any) -> dict[str, Any]:
     return response.json()
 
 
-def _delivery_card(client: TestClient, delivery_id: str, title: str = "Setup auth") -> dict[str, Any]:
-    response = client.post(f"{API}/deliveries/{delivery_id}/cards", json={"title": title})
+def _epic_card(client: TestClient, epic_id: str, title: str = "Setup auth") -> dict[str, Any]:
+    response = client.post(f"{API}/epics/{epic_id}/cards", json={"title": title})
     assert response.status_code == 201, response.text
     return response.json()
 
 
-def _archive_delivery(client: TestClient, project_id: str, delivery_id: str) -> None:
-    response = client.post(f"{API}/projects/{project_id}/deliveries/{delivery_id}/archive", json={"reason": "Done"})
+def _archive_epic(client: TestClient, project_id: str, epic_id: str) -> None:
+    response = client.post(f"{API}/projects/{project_id}/epics/{epic_id}/archive", json={"reason": "Done"})
     assert response.status_code == 200, response.text
 
 
@@ -62,16 +62,16 @@ def _set_card(card_id: str, **values: Any) -> None:
 
 def test_create_standalone_card_goes_to_the_end_of_the_backlog(client: TestClient) -> None:
     project_id = _project(client)
-    delivery = _delivery(client, project_id)
-    first = _delivery_card(client, delivery["id"])
+    epic = _epic(client, project_id)
+    first = _epic_card(client, epic["id"])
 
     card = _create(client, project_id, description="README")
 
-    assert card["delivery_id"] is None
+    assert card["epic_id"] is None
     assert card["project_id"] == project_id
     assert card["column"] == "backlog" and card["status"] == "idle"
     assert card["description"] == "README"
-    # The board mixes deliveries and standalone cards: positions are per project.
+    # The board mixes epics and standalone cards: positions are per project.
     assert card["position"] == first["position"] + 1
     assert card["id"] in _board_ids(client, project_id)
 
@@ -106,7 +106,7 @@ def test_standalone_card_runs_the_column_pipeline(client: TestClient) -> None:
 
     moved = client.post(f"{API}/cards/{card['id']}/move", json={"column": "todo"})
     assert moved.status_code == 200, moved.text
-    # No runner connected: the job waits in the queue, exactly like a delivery card.
+    # No runner connected: the job waits in the queue, exactly like a epic card.
     assert moved.json()["status"] == "queued"
 
     retried = client.post(f"{API}/cards/{card['id']}/retry")
@@ -122,16 +122,16 @@ def test_standalone_card_can_be_archived_in_production(client: TestClient) -> No
     assert card["id"] not in _board_ids(client, project_id)
 
 
-def test_archiving_or_deleting_a_delivery_keeps_standalone_cards(client: TestClient) -> None:
+def test_archiving_or_deleting_an_epic_keeps_standalone_cards(client: TestClient) -> None:
     project_id = _project(client)
-    archived = _delivery(client, project_id, "Old")
-    deleted = _delivery(client, project_id, "Gone")
-    linked = _delivery_card(client, archived["id"])
+    archived = _epic(client, project_id, "Old")
+    deleted = _epic(client, project_id, "Gone")
+    linked = _epic_card(client, archived["id"])
     standalone = _create(client, project_id)
 
-    _archive_delivery(client, project_id, archived["id"])
+    _archive_epic(client, project_id, archived["id"])
     response = client.request(
-        "DELETE", f"{API}/projects/{project_id}/deliveries/{deleted['id']}", json={"confirm_title": "Gone"}
+        "DELETE", f"{API}/projects/{project_id}/epics/{deleted['id']}", json={"confirm_title": "Gone"}
     )
     assert response.status_code == 204, response.text
 
@@ -140,50 +140,50 @@ def test_archiving_or_deleting_a_delivery_keeps_standalone_cards(client: TestCli
     assert client.get(f"{API}/cards/{standalone['id']}").status_code == 200
 
 
-def test_delivery_route_still_creates_linked_cards(client: TestClient) -> None:
+def test_epic_route_still_creates_linked_cards(client: TestClient) -> None:
     project_id = _project(client)
-    delivery = _delivery(client, project_id)
-    card = _delivery_card(client, delivery["id"])
-    assert card["delivery_id"] == delivery["id"]
-    response = client.post(f"{API}/deliveries/{delivery['id']}/cards", json={"title": "   "})
+    epic = _epic(client, project_id)
+    card = _epic_card(client, epic["id"])
+    assert card["epic_id"] == epic["id"]
+    response = client.post(f"{API}/epics/{epic['id']}/cards", json={"title": "   "})
     assert response.status_code == 422
 
 
 
-# ---------- US2: create cards linked to a delivery ----------
+# ---------- US2: create cards linked to a epic ----------
 
 
-def _report_card_ids(client: TestClient, project_id: str, delivery_id: str) -> set[str]:
-    response = client.get(f"{API}/projects/{project_id}/deliveries/{delivery_id}/report")
+def _report_card_ids(client: TestClient, project_id: str, epic_id: str) -> set[str]:
+    response = client.get(f"{API}/projects/{project_id}/epics/{epic_id}/report")
     assert response.status_code == 200, response.text
     return {card["id"] for card in response.json()["cards"]}
 
 
-def test_create_card_linked_to_an_active_delivery_in_any_phase(client: TestClient) -> None:
+def test_create_card_linked_to_an_active_epic_in_any_phase(client: TestClient) -> None:
     project_id = _project(client)
-    delivery = _delivery(client, project_id)  # still in its first refinement phase
+    epic = _epic(client, project_id)  # still in its first refinement phase
 
-    card = _create(client, project_id, delivery_id=delivery["id"])
+    card = _create(client, project_id, epic_id=epic["id"])
 
-    assert card["delivery_id"] == delivery["id"]
-    listed = client.get(f"{API}/deliveries/{delivery['id']}/cards").json()
+    assert card["epic_id"] == epic["id"]
+    listed = client.get(f"{API}/epics/{epic['id']}/cards").json()
     assert [c["id"] for c in listed] == [card["id"]]
-    assert _report_card_ids(client, project_id, delivery["id"]) == {card["id"]}
+    assert _report_card_ids(client, project_id, epic["id"]) == {card["id"]}
 
 
-def test_create_card_in_archived_delivery_is_refused(client: TestClient) -> None:
+def test_create_card_in_archived_epic_is_refused(client: TestClient) -> None:
     project_id = _project(client)
-    delivery = _delivery(client, project_id)
-    _archive_delivery(client, project_id, delivery["id"])
-    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "delivery_id": delivery["id"]})
-    assert response.status_code == 409 and response.json()["code"] == "delivery_archived"
+    epic = _epic(client, project_id)
+    _archive_epic(client, project_id, epic["id"])
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "epic_id": epic["id"]})
+    assert response.status_code == 409 and response.json()["code"] == "epic_archived"
 
 
 @pytest.mark.parametrize("other_project", [True, False])
-def test_create_card_in_foreign_or_unknown_delivery_is_not_found(client: TestClient, other_project: bool) -> None:
+def test_create_card_in_foreign_or_unknown_epic_is_not_found(client: TestClient, other_project: bool) -> None:
     project_id = _project(client)
-    delivery_id = _delivery(client, _project(client))["id"] if other_project else str(uuid.uuid4())
-    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "delivery_id": delivery_id})
+    epic_id = _epic(client, _project(client))["id"] if other_project else str(uuid.uuid4())
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "epic_id": epic_id})
     assert response.status_code == 404
 
 def _count(model: type[AgentRun] | type[AgentRunLog], card_id: str) -> int:
@@ -236,33 +236,33 @@ def test_edit_title_and_description(client: TestClient) -> None:
 
 def test_link_switch_and_unlink_a_card(client: TestClient) -> None:
     project_id = _project(client)
-    first = _delivery(client, project_id, "First")
-    second = _delivery(client, project_id, "Second")
+    first = _epic(client, project_id, "First")
+    second = _epic(client, project_id, "Second")
     card = _create(client, project_id)
 
-    linked = _patch(client, card["id"], delivery_id=first["id"]).json()
-    assert linked["delivery_id"] == first["id"]
+    linked = _patch(client, card["id"], epic_id=first["id"]).json()
+    assert linked["epic_id"] == first["id"]
     assert _report_card_ids(client, project_id, first["id"]) == {card["id"]}
 
-    switched = _patch(client, card["id"], delivery_id=second["id"]).json()
-    assert switched["delivery_id"] == second["id"]
+    switched = _patch(client, card["id"], epic_id=second["id"]).json()
+    assert switched["epic_id"] == second["id"]
     assert _report_card_ids(client, project_id, first["id"]) == set()
-    assert [c["id"] for c in client.get(f"{API}/deliveries/{second['id']}/cards").json()] == [card["id"]]
+    assert [c["id"] for c in client.get(f"{API}/epics/{second['id']}/cards").json()] == [card["id"]]
 
-    unlinked = _patch(client, card["id"], delivery_id=None).json()
-    assert unlinked["delivery_id"] is None
+    unlinked = _patch(client, card["id"], epic_id=None).json()
+    assert unlinked["epic_id"] is None
     assert (unlinked["column"], unlinked["position"]) == (card["column"], card["position"])
-    assert client.get(f"{API}/deliveries/{second['id']}/cards").json() == []
+    assert client.get(f"{API}/epics/{second['id']}/cards").json() == []
 
 
-def test_unlinking_a_delivery_card_keeps_it(client: TestClient) -> None:
+def test_unlinking_a_epic_card_keeps_it(client: TestClient) -> None:
     project_id = _project(client)
-    delivery = _delivery(client, project_id)
-    card = _delivery_card(client, delivery["id"])
-    client.get(f"{API}/projects/{project_id}/deliveries/{delivery['id']}")  # loads the delivery with its cards
+    epic = _epic(client, project_id)
+    card = _epic_card(client, epic["id"])
+    client.get(f"{API}/projects/{project_id}/epics/{epic['id']}")  # loads the epic with its cards
 
-    assert _patch(client, card["id"], delivery_id=None).status_code == 200
-    assert client.get(f"{API}/cards/{card['id']}").json()["delivery_id"] is None
+    assert _patch(client, card["id"], epic_id=None).status_code == 200
+    assert client.get(f"{API}/cards/{card['id']}").json()["epic_id"] is None
     assert card["id"] in _board_ids(client, project_id)
 
 
@@ -291,26 +291,26 @@ def test_only_idle_backlog_cards_can_be_edited_or_deleted(client: TestClient, st
     assert delete.status_code == 409 and delete.json()["code"] == "card_not_editable"
 
 
-def test_cards_of_archived_deliveries_cannot_be_edited_or_deleted(client: TestClient) -> None:
+def test_cards_of_archived_epics_cannot_be_edited_or_deleted(client: TestClient) -> None:
     project_id = _project(client)
-    delivery = _delivery(client, project_id)
-    card = _delivery_card(client, delivery["id"])
-    _archive_delivery(client, project_id, delivery["id"])
+    epic = _epic(client, project_id)
+    card = _epic_card(client, epic["id"])
+    _archive_epic(client, project_id, epic["id"])
 
-    assert _patch(client, card["id"], title="New").json()["code"] == "delivery_archived"
-    assert client.delete(f"{API}/cards/{card['id']}").json()["code"] == "delivery_archived"
+    assert _patch(client, card["id"], title="New").json()["code"] == "epic_archived"
+    assert client.delete(f"{API}/cards/{card['id']}").json()["code"] == "epic_archived"
 
 
-def test_cannot_link_to_archived_foreign_or_unknown_deliveries(client: TestClient) -> None:
+def test_cannot_link_to_archived_foreign_or_unknown_epics(client: TestClient) -> None:
     project_id = _project(client)
-    archived = _delivery(client, project_id)
-    _archive_delivery(client, project_id, archived["id"])
-    foreign = _delivery(client, _project(client))
+    archived = _epic(client, project_id)
+    _archive_epic(client, project_id, archived["id"])
+    foreign = _epic(client, _project(client))
     card = _create(client, project_id)
 
-    assert _patch(client, card["id"], delivery_id=archived["id"]).json()["code"] == "delivery_archived"
-    assert _patch(client, card["id"], delivery_id=foreign["id"]).status_code == 404
-    assert _patch(client, card["id"], delivery_id=str(uuid.uuid4())).status_code == 404
+    assert _patch(client, card["id"], epic_id=archived["id"]).json()["code"] == "epic_archived"
+    assert _patch(client, card["id"], epic_id=foreign["id"]).status_code == 404
+    assert _patch(client, card["id"], epic_id=str(uuid.uuid4())).status_code == 404
     assert _patch(client, str(uuid.uuid4()), title="T").status_code == 404
 
 
@@ -341,16 +341,16 @@ def test_read_only_token_cannot_edit_or_delete(client: TestClient) -> None:
 
 def test_board_filters_standalone_and_archived_cards(client: TestClient) -> None:
     project_id = _project(client)
-    active = _delivery(client, project_id, "Active")
-    archived = _delivery(client, project_id, "Archived")
-    linked = _delivery_card(client, active["id"])
-    hidden = _delivery_card(client, archived["id"])
+    active = _epic(client, project_id, "Active")
+    archived = _epic(client, project_id, "Archived")
+    linked = _epic_card(client, active["id"])
+    hidden = _epic_card(client, archived["id"])
     standalone = _create(client, project_id)
     shipped = _create(client, project_id, title="Shipped")
     _set_card(shipped["id"], column="production")
     assert client.post(f"{API}/cards/{shipped['id']}/archive").status_code == 200
     _set_card(hidden["id"], column="todo")
-    _archive_delivery(client, project_id, archived["id"])
+    _archive_epic(client, project_id, archived["id"])
 
     assert _board_ids(client, project_id) == {linked["id"], standalone["id"]}
     assert _board_ids(client, project_id, standalone="true") == {standalone["id"]}
@@ -358,11 +358,11 @@ def test_board_filters_standalone_and_archived_cards(client: TestClient) -> None
     assert _board_ids(client, project_id, standalone="true", include_archived="true") == {standalone["id"], shipped["id"]}
 
 
-def test_board_refuses_standalone_with_a_delivery_filter(client: TestClient) -> None:
+def test_board_refuses_standalone_with_an_epic_filter(client: TestClient) -> None:
     project_id = _project(client)
-    delivery = _delivery(client, project_id)
+    epic = _epic(client, project_id)
     response = client.get(
-        f"{API}/projects/{project_id}/board", params={"standalone": "true", "delivery_id": delivery["id"]}
+        f"{API}/projects/{project_id}/board", params={"standalone": "true", "epic_id": epic["id"]}
     )
     assert response.status_code == 422
 

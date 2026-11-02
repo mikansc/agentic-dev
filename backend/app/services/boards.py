@@ -20,7 +20,7 @@ from app.models import (
     AgentRunLog,
     BoardColumn,
     ColumnRole,
-    Delivery,
+    Epic,
     KanbanBoard,
     PipelineScope,
     PipelineStep,
@@ -61,8 +61,8 @@ from app.services.errors import (
 
 
 def _active_cards() -> object:
-    """Non-archived cards that are standalone or of an active delivery (use with an outer join on Delivery)."""
-    return (TaskCard.is_archived.is_(False)) & or_(TaskCard.delivery_id.is_(None), Delivery.archived_at.is_(None))
+    """Non-archived cards that are standalone or of an active epic (use with an outer join on Epic)."""
+    return (TaskCard.is_archived.is_(False)) & or_(TaskCard.epic_id.is_(None), Epic.archived_at.is_(None))
 
 
 # ---------- reads ----------
@@ -84,7 +84,7 @@ async def list_boards(session: AsyncSession, project_id: uuid.UUID) -> list[Kanb
 async def active_card_counts(session: AsyncSession, project_id: uuid.UUID) -> dict[uuid.UUID, int]:
     rows = await session.execute(
         select(TaskCard.board_id, func.count())
-        .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
+        .outerjoin(Epic, Epic.id == TaskCard.epic_id)
         .where(TaskCard.project_id == project_id, _active_cards())  # type: ignore[arg-type]
         .group_by(TaskCard.board_id)
     )
@@ -94,7 +94,7 @@ async def active_card_counts(session: AsyncSession, project_id: uuid.UUID) -> di
 async def column_card_counts(session: AsyncSession, board_id: uuid.UUID) -> dict[str, int]:
     rows = await session.execute(
         select(TaskCard.column, func.count())
-        .outerjoin(Delivery, Delivery.id == TaskCard.delivery_id)
+        .outerjoin(Epic, Epic.id == TaskCard.epic_id)
         .where(TaskCard.board_id == board_id, _active_cards())  # type: ignore[arg-type]
         .group_by(TaskCard.column)
     )

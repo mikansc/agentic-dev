@@ -55,7 +55,7 @@ def card_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
         "type": "JOB_DISPATCH",
         "task_id": "task-1",
         "job_id": "job-1",
-        "delivery_id": "d-1",
+        "epic_id": "e-1",
         "column": "doing",
         "branch_name": "feature/abc-setup",
         "base_branch": "main",
@@ -67,17 +67,14 @@ def card_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
     }
 
 
-def stage_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+def epic_job(action: str = "prepare", **extra: Any) -> dict[str, Any]:
     return {
-        "type": "STAGE_DISPATCH",
-        "job_id": "s-1",
-        "delivery_id": "d-1",
-        "phase": "discovery",
+        "type": "EPIC_DISPATCH",
+        "job_id": "e-job-1",
+        "epic_id": "e-1",
+        "action": action,
         "base_branch": "main",
-        "title": "Auth",
-        "objective": "Login",
-        "context": {},
-        "steps": steps(*step_specs),
+        "feature_branch": "epic/e-1-auth",
         **extra,
     }
 

@@ -11,8 +11,7 @@ from app.models.mixins import Timestamps, UUIDPrimaryKey
 if TYPE_CHECKING:
     from app.models.agent import Agent, PipelineStep
     from app.models.board import KanbanBoard
-    from app.models.delivery import Delivery
-    from app.models.delivery_phase import DeliveryPhaseConfig
+    from app.models.epic import Epic
 
 
 class Project(UUIDPrimaryKey, Timestamps, Base):
@@ -23,12 +22,12 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     description: Mapped[str | None] = mapped_column(Text, default=None)
     repo_url: Mapped[str] = mapped_column(String(500))
     default_branch: Mapped[str] = mapped_column(String(200), default="main")
-    # Bumped on every save of the phase configuration; PUT /phases must send the current value.
-    phases_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    # Card and phase jobs each runner of the project runs at once (feature 028, 1..8).
+    # Card and epic jobs each runner of the project runs at once (feature 028, 1..8).
     max_parallel: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     # Run inside every new job worktree before the agents; None = no setup.
     worktree_setup_command: Mapped[str | None] = mapped_column(Text, default=None)
+    # Where an approved epic writes its ADRs, relative to the repository root (feature 029).
+    adr_dir: Mapped[str] = mapped_column(String(200), default="docs/adr", server_default="docs/adr")
 
     runner_tokens: Mapped[list["RunnerToken"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
@@ -36,12 +35,7 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     agents: Mapped[list["Agent"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     pipeline_steps: Mapped[list["PipelineStep"]] = relationship(cascade="all, delete-orphan")
     boards: Mapped[list["KanbanBoard"]] = relationship(back_populates="project", cascade="all, delete-orphan")
-    deliveries: Mapped[list["Delivery"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan"
-    )
-    phases: Mapped[list["DeliveryPhaseConfig"]] = relationship(
-        cascade="all, delete-orphan", order_by="DeliveryPhaseConfig.position"
-    )
+    epics: Mapped[list["Epic"]] = relationship(back_populates="project", cascade="all, delete-orphan")
 
 
 class RunnerToken(UUIDPrimaryKey, Timestamps, Base):

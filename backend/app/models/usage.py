@@ -1,6 +1,6 @@
 """Claude usage of each execution run by the runner (feature 020, ADR-0013).
 
-One `UsageRecord` per finished agent run (card or phase step) or discover turn, created when the
+One `UsageRecord` per finished agent run (card or epic step) or discover turn, created when the
 runner reports it. The fields the dashboard filters and groups by are copied from the execution, so
 aggregating never reads JSON snapshots and survives the agent's deletion.
 """

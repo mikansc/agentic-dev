@@ -1,4 +1,4 @@
-"""Card and delivery worktrees of the runner (feature 028, research R12–R15)."""
+"""Card and epic worktrees of the runner (feature 028, research R12–R15; epics: feature 029)."""
 
 import asyncio
 import json
@@ -66,7 +66,8 @@ def worktrees(repo: Path, tmp_path: Path) -> JobWorktrees:
 def test_paths_live_under_the_project(repo: Path, tmp_path: Path) -> None:
     wt = worktrees(repo, tmp_path)
     assert wt.card_path("c-1") == tmp_path / "data" / "worktrees" / "proj-1" / "cards" / "c-1"
-    assert wt.delivery_path("d-1") == tmp_path / "data" / "worktrees" / "proj-1" / "deliveries" / "d-1"
+    assert wt.epic_path("e-1") == tmp_path / "data" / "worktrees" / "proj-1" / "epics" / "e-1"
+    assert wt.path_of("epic", "e-1") == wt.epic_path("e-1")
 
 
 def test_one_lock_per_worktree(repo: Path, tmp_path: Path) -> None:
@@ -185,81 +186,36 @@ async def test_branch_in_another_user_worktree_fails_naming_it(repo: Path, tmp_p
     assert await git_tools.current_branch(user_wt) == "feature/c-1"
 
 
-# ---------- delivery worktrees (T019) ----------
+# ---------- epic worktrees (feature 029) ----------
 
 
-async def test_delivery_worktree_is_detached_on_origin_base(repo: Path, remote: Path, other: Path, tmp_path: Path) -> None:
+async def test_epic_worktree_creates_the_feature_branch_from_origin_base(
+    repo: Path, remote: Path, other: Path, tmp_path: Path
+) -> None:
     remote_head = commit(other, "remote.txt", "r\n", "remote work")
     git(other, "push", "-q", "origin", "main")
     log = LogRecorder()
-    path = await worktrees(repo, tmp_path).ensure_delivery_worktree("d-1", "main", log)
-    assert path == tmp_path / "data" / "worktrees" / "proj-1" / "deliveries" / "d-1"
-    assert await git_tools.current_branch(path) is None
+    path = await worktrees(repo, tmp_path).ensure_epic_worktree("e-1", "epic/e-1-auth", "main", log)
+    assert path == tmp_path / "data" / "worktrees" / "proj-1" / "epics" / "e-1"
+    assert await git_tools.current_branch(path) == "epic/e-1-auth"
     assert sha(path) == remote_head
-    assert str(path) in log.system()[0]
+    assert "Worktree do épico" in log.system()[0]
     assert await git_tools.current_branch(repo) == "main"
 
 
-async def test_delivery_update_keeps_artifacts(repo: Path, remote: Path, other: Path, tmp_path: Path) -> None:
-    commit(other, "README.md", "readme\n", "readme")
-    git(other, "push", "-q", "origin", "main")
-    wt = worktrees(repo, tmp_path)
-    path = await wt.ensure_delivery_worktree("d-1", "main", LogRecorder())
-    (path / "spec.md").write_text("phase 1 output\n")  # untracked artifact
-    (path / "README.md").write_text("readme edited by phase 1\n")  # tracked change without conflict
-    newer = commit(other, "other.txt", "o\n", "newer base")
-    git(other, "push", "-q", "origin", "main")
-    log = LogRecorder()
-    assert await wt.ensure_delivery_worktree("d-1", "main", log) == path
-    assert sha(path) == newer
-    assert (path / "spec.md").read_text() == "phase 1 output\n"
-    assert (path / "README.md").read_text() == "readme edited by phase 1\n"
-    assert (path / "other.txt").exists()
-    assert "⚠" not in log.text()
-
-
-async def test_delivery_conflict_warns_and_keeps_the_current_version(
+async def test_epic_worktree_reuses_the_pushed_feature_branch(
     repo: Path, remote: Path, other: Path, tmp_path: Path
 ) -> None:
-    commit(other, "README.md", "readme\n", "readme")
-    git(other, "push", "-q", "origin", "main")
+    git(other, "switch", "-q", "-c", "epic/e-1-auth")
+    adr = commit(other, "e-1-D1.md", "# ADR\n", "docs(adr): D1")
+    git(other, "push", "-q", "origin", "epic/e-1-auth")
     wt = worktrees(repo, tmp_path)
-    path = await wt.ensure_delivery_worktree("d-1", "main", LogRecorder())
-    before = sha(path)
-    (path / "README.md").write_text("local edit\n")
-    commit(other, "README.md", "remote edit\n", "conflicting")
-    git(other, "push", "-q", "origin", "main")
+    path = await wt.ensure_epic_worktree("e-1", "epic/e-1-auth", "main", LogRecorder())
+    assert sha(path) == adr and (path / "e-1-D1.md").exists()
+    # Reused as is on the next job.
     log = LogRecorder()
-    await wt.ensure_delivery_worktree("d-1", "main", log)
-    assert sha(path) == before
-    assert (path / "README.md").read_text() == "local edit\n"
-    assert any(line.startswith("⚠") for line in log.system())
-
-
-async def test_delivery_fetch_failure_warns_and_keeps_the_current_version(
-    repo: Path, remote: Path, tmp_path: Path
-) -> None:
-    wt = worktrees(repo, tmp_path)
-    path = await wt.ensure_delivery_worktree("d-1", "main", LogRecorder())
-    before = sha(path)
-    git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
-    log = LogRecorder()
-    assert await wt.ensure_delivery_worktree("d-1", "main", log) == path
-    assert sha(path) == before
-    assert any(line.startswith("⚠") and "fetch" in line for line in log.system())
-
-
-async def test_delivery_worktree_deleted_by_hand_is_recreated(repo: Path, tmp_path: Path) -> None:
-    wt = worktrees(repo, tmp_path)
-    path = await wt.ensure_delivery_worktree("d-1", "main", LogRecorder())
-    shutil.rmtree(path)
-    assert await wt.ensure_delivery_worktree("d-1", "main", LogRecorder()) == path
-    assert sha(path) == sha(repo)
-
-
-async def test_delivery_without_the_base_branch_fails(repo: Path, tmp_path: Path) -> None:
-    with pytest.raises(JobWorktreeError):
-        await worktrees(repo, tmp_path).ensure_delivery_worktree("d-1", "missing", LogRecorder())
+    assert await wt.ensure_epic_worktree("e-1", "epic/e-1-auth", "main", log) == path
+    assert "Reaproveitando" in log.text()
 
 
 async def test_prune_forgets_deleted_worktrees(repo: Path, tmp_path: Path) -> None:
@@ -291,7 +247,7 @@ async def test_marker_lives_next_to_the_worktree(repo: Path, tmp_path: Path) -> 
     path = await wt.ensure_card_worktree("c-1", "feature/c-1", "main", LogRecorder())
     await wt.prepare(path, "echo ok > setup.txt", LogRecorder())
     assert wt.state_path(path) == wt.root / "cards" / "c-1.state.json"
-    assert wt.state_path(wt.delivery_path("d-1")) == wt.root / "deliveries" / "d-1.state.json"
+    assert wt.state_path(wt.epic_path("e-1")) == wt.root / "epics" / "e-1.state.json"
     assert marker(wt, path) == {"prepared": True, "setup_hash": setup_hash("echo ok > setup.txt")}
     # Outside the worktree: only the setup's own output shows up in git status.
     assert git(path, "status", "--porcelain").split() == ["??", "setup.txt"]
@@ -394,11 +350,12 @@ async def test_release_removes_the_worktree_and_marker_but_keeps_the_branch(repo
     assert git(repo, "branch", "--list", "feature/c-1").strip() == "feature/c-1"
 
 
-async def test_release_of_a_delivery(repo: Path, tmp_path: Path) -> None:
+async def test_release_of_an_epic(repo: Path, tmp_path: Path) -> None:
     wt = worktrees(repo, tmp_path)
-    path = await wt.ensure_delivery_worktree("d-1", "main", LogRecorder())
-    await wt.release("delivery", "d-1")
+    path = await wt.ensure_epic_worktree("e-1", "epic/e-1-auth", "main", LogRecorder())
+    await wt.release("epic", "e-1")
     assert not path.exists()
+    assert git(repo, "branch", "--list", "epic/e-1-auth").strip() == "epic/e-1-auth"
 
 
 async def test_release_of_a_missing_worktree_does_nothing(repo: Path, tmp_path: Path) -> None:
@@ -443,9 +400,12 @@ async def test_sync_removes_only_inactive_and_idle_worktrees(
     active = await wt.ensure_card_worktree("active", "feature/active", "main", log)
     archived = await wt.ensure_card_worktree("archived", "feature/archived", "main", log)
     running = await wt.ensure_card_worktree("running", "feature/running", "main", log)
-    gone_delivery = await wt.ensure_delivery_worktree("d-old", "main", log)
-    kept_delivery = await wt.ensure_delivery_worktree("d-new", "main", log)
-    for path in (active, archived, running, gone_delivery):
+    gone_epic = await wt.ensure_epic_worktree("e-old", "epic/e-old", "main", log)
+    kept_epic = await wt.ensure_epic_worktree("e-new", "epic/e-new", "main", log)
+    # Phase jobs before feature 029 left `deliveries/` worktrees behind: sync removes them.
+    legacy = wt.root / "deliveries" / "d-1"
+    git(repo, "worktree", "add", "-q", "--detach", str(legacy), "main")
+    for path in (active, archived, running, gone_epic):
         await wt.prepare(path, "true", log)
     orphan_marker = wt.state_path(wt.card_path("deleted-by-hand"))
     orphan_marker.write_text(json.dumps({"prepared": True, "setup_hash": None}))
@@ -463,14 +423,15 @@ async def test_sync_removes_only_inactive_and_idle_worktrees(
     lock = wt.lock(running)
     await lock.acquire()
     try:
-        await wt.sync(["active"], ["d-new"])
+        await wt.sync(["active"], ["e-new"])
     finally:
         lock.release()
     assert active.exists() and wt.state_path(active).exists()
     assert running.exists() and wt.state_path(running).exists()
-    assert kept_delivery.exists()
+    assert kept_epic.exists()
     assert not archived.exists() and not wt.state_path(archived).exists()
-    assert not gone_delivery.exists() and not wt.state_path(gone_delivery).exists()
+    assert not gone_epic.exists() and not wt.state_path(gone_epic).exists()
+    assert not legacy.exists()
     assert not orphan_marker.exists()
     assert (discover / "keep.txt").exists()
     assert pruned == [repo]

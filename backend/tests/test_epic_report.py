@@ -1,0 +1,290 @@
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (
+    AgentRun,
+    AgentRunStatus,
+    EpicArchiveAction,
+    EpicArchiveEvent,
+    PipelineScope,
+)
+from app.core.database import db
+from app.schemas.epic_report import SNAPSHOT_SCHEMAS
+from app.services.epic_report import build_report
+from tests.conftest import make_agent, make_project, run_db
+
+T0 = datetime(2026, 10, 24, 10, 0, tzinfo=UTC)
+
+
+def _create(client: TestClient) -> tuple[str, dict[str, Any]]:
+    project = make_project(client)
+    epic = client.post(
+        f"/api/v1/projects/{project['id']}/epics", json={"title": "Auth", "objective": "Login", "prd": "# PRD"}
+    ).json()
+    return project["id"], epic
+
+
+def _report(client: TestClient, project_id: str, epic_id: str) -> dict[str, Any]:
+    response = client.get(f"/api/v1/projects/{project_id}/epics/{epic_id}/report")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _run(
+    project_id: str,
+    status: AgentRunStatus,
+    minute: int,
+    *,
+    epic_id: str | None = None,
+    card_id: str | None = None,
+    target: str = "card_generation",
+    agent_id: str | None = None,
+    name: str = "Analyst",
+    seconds: int = 60,
+    output: str = "",
+) -> AgentRun:
+    started = T0 + timedelta(minutes=minute) if status not in (AgentRunStatus.PENDING, AgentRunStatus.SKIPPED) else None
+    return AgentRun(
+        project_id=uuid.UUID(project_id),
+        job_id=uuid.uuid4(),
+        epic_id=uuid.UUID(epic_id) if epic_id else None,
+        card_id=uuid.UUID(card_id) if card_id else None,
+        scope=PipelineScope.CARD_GENERATION if epic_id else PipelineScope.COLUMN,
+        target=target,
+        step_index=0,
+        agent_id=uuid.UUID(agent_id) if agent_id else None,
+        agent_snapshot={"name": name},
+        status=status,
+        output=output,
+        started_at=started,
+        finished_at=started + timedelta(seconds=seconds) if started else None,
+        created_at=T0 + timedelta(minutes=minute),
+    )
+
+
+def _add(*rows: Any) -> None:
+    async def work(session: AsyncSession) -> None:
+        session.add_all(rows)
+
+    run_db(work)
+
+
+def test_report_of_a_new_epic(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    report = _report(client, project_id, epic["id"])
+
+    assert report["epic"]["title"] == "Auth"
+    assert report["epic"]["status"] == "planning"
+    assert report["project"]["id"] == project_id
+    assert (report["prd"], report["technical_summary"], report["decisions"]) == ("# PRD", None, [])
+    assert report["run_summary"] == []
+    assert report["cards"] == []
+    assert report["archive"] is None
+    assert report["archive_history"] == []
+
+
+def test_summary_counts_every_run_but_shows_only_the_latest_result(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    agent = make_agent(client, project_id, name="Analyst")
+    d = epic["id"]
+    _add(
+        _run(project_id, AgentRunStatus.FAILED, 0, epic_id=d, agent_id=agent["id"], output="first"),
+        _run(project_id, AgentRunStatus.FAILED, 5, epic_id=d, agent_id=agent["id"], output="second"),
+        _run(project_id, AgentRunStatus.SUCCESS, 10, epic_id=d, agent_id=agent["id"], output="final", seconds=30),
+        _run(project_id, AgentRunStatus.SKIPPED, 20, epic_id=d, agent_id=agent["id"]),
+        _run(project_id, AgentRunStatus.PENDING, 21, epic_id=d, agent_id=agent["id"]),
+    )
+    report = _report(client, project_id, d)
+
+    assert report["run_summary"] == [
+        {
+            "scope": "card_generation",
+            "target": "card_generation",
+            "target_name": "card_generation",
+            "total": 5,
+            "success": 1,
+            "failed": 2,
+            "cancelled": 0,
+            "skipped": 1,
+            "duration_seconds": 150.0,
+        }
+    ]
+
+
+def test_agents_removed_from_the_catalog_keep_their_snapshot_name(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Login page"}).json()
+    _add(
+        _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=card["id"], target="doing", name="Old reviewer", output="a"),
+        _run(project_id, AgentRunStatus.FAILED, 1, card_id=card["id"], target="doing", name="Writer", output="b"),
+    )
+    latest = _report(client, project_id, epic["id"])["cards"][0]["latest_runs"]
+    assert sorted((r["agent_id"], r["agent_name"], r["output"]) for r in latest) == [
+        (None, "Old reviewer", "a"),
+        (None, "Writer", "b"),
+    ]
+
+
+def test_cards_carry_their_latest_runs_per_column(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Login page"}).json()
+    _add(
+        _run(project_id, AgentRunStatus.FAILED, 0, card_id=card["id"], target="doing", name="Dev", output="try 1"),
+        _run(project_id, AgentRunStatus.SUCCESS, 3, card_id=card["id"], target="doing", name="Dev", output="try 2"),
+        _run(project_id, AgentRunStatus.SUCCESS, 9, card_id=card["id"], target="review", name="Reviewer", output="ok"),
+    )
+    report = _report(client, project_id, epic["id"])
+
+    assert [(c["id"], c["title"], c["column"]) for c in report["cards"]] == [(card["id"], "Login page", "backlog")]
+    latest = {(r["target"], r["agent_name"]): r["output"] for r in report["cards"][0]["latest_runs"]}
+    assert latest == {("doing", "Dev"): "try 2", ("review", "Reviewer"): "ok"}
+    summary = {(s["scope"], s["target"]): s["total"] for s in report["run_summary"]}
+    assert summary == {("column", "doing"): 2, ("column", "review"): 1}
+
+
+def test_archive_header_and_history(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    d = uuid.UUID(epic["id"])
+    _add(
+        EpicArchiveEvent(
+            epic_id=d, action=EpicArchiveAction.ARCHIVE, reason="By mistake", actor="ana",
+            status="planning", created_at=T0,
+        ),
+        EpicArchiveEvent(
+            epic_id=d, action=EpicArchiveAction.UNARCHIVE, reason=None, actor="admin",
+            status="planning", created_at=T0 + timedelta(hours=1),
+        ),
+    )
+    archived = client.post(f"/api/v1/projects/{project_id}/epics/{epic['id']}/archive", json={"reason": "Done"})
+    assert archived.status_code == 200
+    report = _report(client, project_id, epic["id"])
+
+    assert report["archive"]["reason"] == "Done"
+    assert report["archive"]["actor"] == "admin"
+    assert report["archive"]["status"] == "planning"
+    assert [(e["action"], e["reason"]) for e in report["archive_history"]] == [
+        ("archive", "By mistake"),
+        ("unarchive", None),
+        ("archive", "Done"),
+    ]
+    assert report["epic"]["archive_reason"] == "Done"
+
+
+def test_report_of_another_projects_epic_is_not_found(client: TestClient) -> None:
+    _, epic = _create(client)
+    other = make_project(client, name="Other")
+    response = client.get(f"/api/v1/projects/{other['id']}/epics/{epic['id']}/report")
+    assert response.status_code == 404
+
+
+def test_report_of_a_large_epic_is_fast_and_uses_few_queries(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    cards = [
+        client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": f"Card {i}"}).json()["id"]
+        for i in range(50)
+    ]
+    runs = [
+        _run(project_id, AgentRunStatus.SUCCESS, i, card_id=cards[i % 50], target="doing", name=f"Agent {i % 3}")
+        for i in range(450)
+    ]
+    runs += [_run(project_id, AgentRunStatus.FAILED, i, epic_id=epic["id"]) for i in range(50)]
+    _add(*runs)
+
+    async def measure(session: AsyncSession) -> tuple[float, int, int]:
+        statements: list[str] = []
+
+        def count(*args: Any) -> None:
+            statements.append(str(args[2]))
+
+        assert db.engine is not None
+        event.listen(db.engine.sync_engine, "before_cursor_execute", count)
+        try:
+            started = time.perf_counter()
+            report = await build_report(session, uuid.UUID(epic["id"]))
+            elapsed = time.perf_counter() - started
+        finally:
+            event.remove(db.engine.sync_engine, "before_cursor_execute", count)
+        return elapsed, len(statements), sum(item.total for item in report.run_summary)
+
+    elapsed, queries, total = run_db(measure)
+    assert total == 500
+    assert elapsed < 3.0
+    # Epic+project, archive events, cards, runs, decisions (+ versions), board columns:
+    # constant, not one per card.
+    assert queries <= 7
+
+
+# ---------- self-contained report (007 US3) ----------
+
+
+def test_runs_and_archive_history_carry_names(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    d = epic["id"]
+    card = client.post(f"/api/v1/epics/{d}/cards", json={"title": "Login page"}).json()
+    _add(
+        _run(project_id, AgentRunStatus.SUCCESS, 0, epic_id=d, output="ok"),
+        _run(project_id, AgentRunStatus.SUCCESS, 1, card_id=card["id"], target="doing", name="Dev", output="done"),
+    )
+    assert client.post(f"/api/v1/projects/{project_id}/epics/{d}/archive", json={"reason": "Done"}).status_code == 200
+    report = _report(client, project_id, d)
+    assert {(s["target"], s["target_name"]) for s in report["run_summary"]} == {
+        ("card_generation", "card_generation"),
+        ("doing", "Doing"),
+    }
+    assert report["cards"][0]["latest_runs"][0]["target_name"] == "Doing"
+    assert (report["cards"][0]["column"], report["cards"][0]["column_name"]) == ("backlog", "Backlog")
+    assert [e["status"] for e in report["archive_history"]] == ["planning"]
+
+
+# ---------- snapshots of former epics (feature 029) ----------
+
+
+def test_delivery_snapshots_read_as_epic_reports() -> None:
+    """Version 1 snapshots were written for deliveries: the phases become the PRD and the technical summary."""
+    epic = {
+        "id": str(uuid.uuid4()),
+        "project_id": str(uuid.uuid4()),
+        "title": "Auth",
+        "objective": "Login",
+        "phase": "execution",
+        "phase_name": "Execução",
+        "archived_at": T0.isoformat(),
+        "archived_by": "ana",
+        "archived_by_id": None,
+        "archive_reason": "Done",
+        "created_at": T0.isoformat(),
+        "updated_at": T0.isoformat(),
+    }
+    event = {"action": "archive", "reason": "Done", "actor": "ana", "actor_id": None, "phase": "execution",
+             "phase_name": "Execução", "created_at": T0.isoformat()}
+    stage = {"status": "approved", "artifacts": {}, "latest_runs": []}
+    report = SNAPSHOT_SCHEMAS[1](
+        {
+            "delivery": epic,
+            "project": {"id": epic["project_id"], "name": "Demo"},
+            "archive": event,
+            "archive_history": [event],
+            "stages": [
+                {**stage, "phase": "discovery", "name": "Discovery", "position": 0, "content": "# PRD"},
+                {**stage, "phase": "technical_studies", "name": "Estudos Técnicos", "position": 1, "content": "Spike"},
+                {**stage, "phase": "technical_decisions", "name": "Decisões Técnicas", "position": 2, "content": " "},
+                {**stage, "phase": "task_breakdown", "name": "Lista de Tarefas", "position": 3, "content": "- [ ] A"},
+            ],
+            "run_summary": [
+                {"scope": "phase", "target": "discovery", "target_name": "Discovery", "total": 1, "success": 1,
+                 "failed": 0, "cancelled": 0, "skipped": 0, "duration_seconds": 1.0}
+            ],
+            "cards": [],
+        }
+    )
+    assert (report.epic.title, report.epic.archive_reason) == ("Auth", "Done")
+    assert report.prd == "# PRD"
+    assert report.technical_summary == "## Estudos Técnicos\n\nSpike"
+    assert report.archive is not None and report.archive.status == "Execução"
+    assert report.run_summary[0].scope == PipelineScope.LEGACY_PHASE

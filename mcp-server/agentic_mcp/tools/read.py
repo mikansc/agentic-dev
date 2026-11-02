@@ -15,10 +15,9 @@ from agentic_mcp.tools._common import (
     CardId,
     CardProjectId,
     ColumnParam,
-    DeliveryId,
+    EpicId,
     Limit,
     Offset,
-    PhaseKey,
     ProjectId,
     tool,
 )
@@ -130,64 +129,50 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         result: dict[str, Any] = await client.get("/settings")
         return result
 
-    # ---------- deliveries ----------
+    # ---------- epics ----------
 
     @tool(
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista as entregas de um projeto, com a fase atual de cada uma. Por padrão mostra só as ativas; "
-            "use archived=true para ver as arquivadas."
+            "Lista os épicos de um projeto, com o estado de cada um (planning, preparing, executing, "
+            "ready_for_merge, completed…) e o progresso dos cards. Por padrão mostra só os ativos; use "
+            "archived=true para ver os arquivados."
         ),
     )
-    async def list_deliveries(
+    async def list_epics(
         project_id: ProjectId,
-        archived: Annotated[bool, Field(description="true para listar as entregas arquivadas em vez das ativas.")] = False,
+        archived: Annotated[bool, Field(description="true para listar os épicos arquivados em vez dos ativos.")] = False,
         limit: Limit = None,
         offset: Offset = 0,
     ) -> dict[str, Any]:
         suffix = "/archived" if archived else ""
-        return paginate(await client.get(f"/projects/{project_id}/deliveries{suffix}"), limit, offset)
+        return paginate(await client.get(f"/projects/{project_id}/epics{suffix}"), limit, offset)
 
     @tool(
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Abre uma entrega: objetivo, fase atual, conteúdo e status de cada fase já iniciada e os cards do "
-            "Kanban. Textos muito longos vêm cortados (truncated: true)."
+            "Abre um épico: objetivo, PRD, épico técnico (resumo e decisões, cada uma com os requisitos que "
+            "atende), aprovações e os cards do Kanban. Textos muito longos vêm cortados (truncated: true)."
         ),
     )
-    async def get_delivery(project_id: ProjectId, delivery_id: DeliveryId) -> dict[str, Any]:
-        result: dict[str, Any] = truncate_fields(
-            await client.get(f"/projects/{project_id}/deliveries/{delivery_id}"), hint=UI_HINT
-        )
+    async def get_epic(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
+        result: dict[str, Any] = truncate_fields(await client.get(f"/projects/{project_id}/epics/{epic_id}"), hint=UI_HINT)
         return result
 
     @tool(
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Relatório de uma página da entrega: fases, resumo das execuções, último resultado de cada agente e "
-            "cards. Para entregas arquivadas, devolve o retrato salvo no arquivamento."
+            "Relatório de uma página do épico: PRD, decisões técnicas, resumo das execuções, último resultado de "
+            "cada agente e cards. Para épicos arquivados, devolve o retrato salvo no arquivamento."
         ),
     )
-    async def get_delivery_report(project_id: ProjectId, delivery_id: DeliveryId) -> dict[str, Any]:
+    async def get_epic_report(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
         result: dict[str, Any] = truncate_fields(
-            await client.get(f"/projects/{project_id}/deliveries/{delivery_id}/report"), hint=UI_HINT
+            await client.get(f"/projects/{project_id}/epics/{epic_id}/report"), hint=UI_HINT
         )
-        return result
-
-    @tool(
-        mcp,
-        annotations=READ_ONLY,
-        description="Lista as execuções do pipeline de agentes de uma fase da entrega, com a resposta de cada agente.",
-    )
-    async def list_phase_runs(
-        project_id: ProjectId, delivery_id: DeliveryId, phase: PhaseKey, limit: Limit = None, offset: Offset = 0
-    ) -> dict[str, Any]:
-        runs = await client.get(f"/projects/{project_id}/deliveries/{delivery_id}/stages/{phase}/runs")
-        page = paginate([_run_view(run) for run in _chronological(runs)], limit, offset)
-        result: dict[str, Any] = truncate_fields(page, hint=UI_HINT)
         return result
 
     # ---------- Kanban and cards ----------
@@ -196,18 +181,18 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Um quadro Kanban do projeto (board_id; omitido, o quadro padrão): cards ativos das entregas ativas e "
-            "cards avulsos (sem entrega), ordenados por coluna e posição, com chave (ex.: SPEC-7), status e branch. "
-            "Filtre por entrega (delivery_id), só avulsos (standalone) e/ou por coluna (column); "
+            "Um quadro Kanban do projeto (board_id; omitido, o quadro padrão): cards ativos dos épicos ativos e "
+            "cards avulsos (sem épico), ordenados por coluna e posição, com chave (ex.: SPEC-7), status e branch. "
+            "Filtre por épico (epic_id), só avulsos (standalone) e/ou por coluna (column); "
             "include_archived=true inclui os cards já implantados."
         ),
     )
     async def get_kanban_board(
         project_id: ProjectId,
         board_id: BoardRef = None,
-        delivery_id: Annotated[str | None, Field(description="Mostra só os cards desta entrega (UUID).")] = None,
+        epic_id: Annotated[str | None, Field(description="Mostra só os cards deste épico (UUID).")] = None,
         column: Annotated[ColumnParam | None, Field(description="Mostra só os cards desta coluna.")] = None,
-        standalone: Annotated[bool, Field(description="true para mostrar só os cards avulsos (sem entrega).")] = False,
+        standalone: Annotated[bool, Field(description="true para mostrar só os cards avulsos (sem épico).")] = False,
         include_archived: Annotated[
             bool, Field(description="true para incluir os cards arquivados (já implantados em Production).")
         ] = False,
@@ -218,7 +203,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         board = await resolve_board(client, project_id, board_id) if board_id is not None else None
         params = {
             "board_id": board,
-            "delivery_id": delivery_id,
+            "epic_id": epic_id,
             "standalone": standalone or None,
             "include_archived": include_archived or None,
         }
@@ -235,18 +220,19 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista os cards de uma entrega, inclusive os arquivados (já implantados) por padrão. Use "
-            "include_archived=false para ver só os que estão no quadro."
+            "Lista os cards de um épico, em qualquer quadro, com os requisitos e decisões que cada um atende; "
+            "inclui os arquivados (já implantados) por padrão. Use include_archived=false para ver só os que "
+            "estão no quadro."
         ),
     )
-    async def list_delivery_cards(
-        delivery_id: DeliveryId,
+    async def list_epic_cards(
+        epic_id: EpicId,
         include_archived: Annotated[bool, Field(description="Inclui os cards arquivados (padrão true).")] = True,
         limit: Limit = None,
         offset: Offset = 0,
     ) -> dict[str, Any]:
         params = {"include_archived": "true" if include_archived else "false"}
-        return paginate(await client.get(f"/deliveries/{delivery_id}/cards", params=params), limit, offset)
+        return paginate(await client.get(f"/epics/{epic_id}/cards", params=params), limit, offset)
 
     @tool(
         mcp,
@@ -315,7 +301,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         result: dict[str, Any] = truncate_fields(page, hint=hint)
         return result
 
-    # ---------- agents, pipelines and phases ----------
+    # ---------- agents and pipelines ----------
 
     @tool(
         mcp,
@@ -328,7 +314,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=READ_ONLY,
-        description="Detalhes de um agente, com o prompt completo e onde ele é usado (fases e colunas).",
+        description="Detalhes de um agente, com o prompt completo e onde ele é usado (pipelines do projeto e colunas).",
     )
     async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:
         result: dict[str, Any] = await client.get(f"/projects/{project_id}/agents/{agent_id}")
@@ -338,9 +324,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Pipelines do projeto: os agentes de cada fase de refinamento e, de um quadro Kanban (board_id; "
-            "omitido, o quadro padrão), os agentes de cada coluna, em ordem, e se a coluna avança automaticamente "
-            "(auto_advance)."
+            "Pipelines do projeto: o agente do Discover (discover), do refinamento técnico (technical) e da geração "
+            "de cards (card_generation) e, de um quadro Kanban (board_id; omitido, o quadro padrão), os agentes de "
+            "cada coluna, em ordem, e se a coluna avança automaticamente (auto_advance)."
         ),
     )
     async def get_pipeline(project_id: ProjectId, board_id: BoardRef = None) -> dict[str, Any]:
@@ -353,16 +339,4 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             c["key"]: {"name": c["name"], "steps": steps.get(c["key"], []), "auto_advance": c["auto_advance"]}
             for c in columns
         }
-        return result
-
-    @tool(
-        mcp,
-        annotations=READ_ONLY,
-        description=(
-            "Lista de fases do projeto, em ordem, com a chave usada nas outras operações; inclui version (exigida "
-            "por update_phases), se a lista pode ser editada agora e quantas entregas ativas existem."
-        ),
-    )
-    async def get_phases(project_id: ProjectId) -> dict[str, Any]:
-        result: dict[str, Any] = await client.get(f"/projects/{project_id}/phases")
         return result

@@ -95,16 +95,15 @@ def test_expired_bearer_is_401(client: TestClient, monkeypatch: pytest.MonkeyPat
 
 def test_read_token_cannot_write(client: TestClient) -> None:
     project = make_project(client)
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "Auth"}).json()
-    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
-    assert client.put(f"{base}/stages/discovery", json={"content": "Scope"}).status_code == 200
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "Auth", "prd": "Scope"}).json()
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
     _, token = issue(scope="read")
 
     assert client.get(base, headers=bearer(token)).status_code == 200
-    response = client.post(f"{base}/stages/discovery/approve", headers=bearer(token))
+    response = client.patch(base, json={"prd": "Changed"}, headers=bearer(token))
     assert response.status_code == 403
     assert response.json() == {"detail": "This access token is read-only", "code": "token_read_only"}
-    assert client.get(base).json()["stages"][0]["status"] == "draft"
+    assert client.get(base).json()["prd"] == "Scope"
 
 
 def test_write_token_can_write(client: TestClient) -> None:

@@ -16,11 +16,11 @@ function setup() {
 describe('useSlotQueue', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('loads the project queue and gives the position of cards and phases', async () => {
+  it('loads the project queue and gives the position of cards and epic jobs', async () => {
     const get = vi.spyOn(api, 'getSlotQueue').mockResolvedValue({
       items: [
         { kind: 'card', card_id: 'c1', board_id: 'b1', position: 1 },
-        { kind: 'stage', delivery_id: 'd1', phase: 'discovery', position: 2 },
+        { kind: 'epic', epic_id: 'e1', position: 2 },
         { kind: 'card', card_id: 'c2', board_id: 'b2', position: 3 },
       ],
     });
@@ -29,8 +29,8 @@ describe('useSlotQueue', () => {
     await waitFor(() => expect(result.current.positionOfCard('c1')).toBe(1));
     expect(get).toHaveBeenCalledWith('p1');
     expect(result.current.positionOfCard('c2')).toBe(3);
-    expect(result.current.positionOfStage('d1', 'discovery')).toBe(2);
-    expect(result.current.positionOfStage('d1', 'task_breakdown')).toBeNull();
+    expect(result.current.positionOfEpic('e1')).toBe(2);
+    expect(result.current.positionOfEpic('e2')).toBeNull();
     expect(result.current.positionOfCard('unknown')).toBeNull();
   });
 
@@ -46,7 +46,7 @@ describe('useSlotQueue', () => {
         type: 'SLOT_QUEUE',
         project_id: 'p1',
         items: [
-          { kind: 'stage', delivery_id: 'd1', phase: 'discovery', position: 1 },
+          { kind: 'epic', epic_id: 'e1', position: 1 },
           { kind: 'card', card_id: 'c2', board_id: 'b1', position: 2 },
         ],
       }),
@@ -54,7 +54,7 @@ describe('useSlotQueue', () => {
 
     await waitFor(() => expect(result.current.positionOfCard('c1')).toBeNull());
     expect(result.current.positionOfCard('c2')).toBe(2);
-    expect(result.current.positionOfStage('d1', 'discovery')).toBe(1);
+    expect(result.current.positionOfEpic('e1')).toBe(1);
     expect(client.getQueryData(queryKeys.slotQueue('p1'))).toEqual({
       items: expect.arrayContaining([expect.objectContaining({ card_id: 'c2' })]),
     });

@@ -11,7 +11,7 @@ const projects = Array.from({ length: 7 }, (_, i) =>
 
 function renderSwitcher(onViewAll = vi.fn()) {
   renderWithProviders(<ProjectSwitcher onViewAll={onViewAll} />, {
-    route: '/projects/p1/deliveries/archive',
+    route: '/projects/p1/epics/archive',
     path: '/projects/:projectId/*',
   });
   return onViewAll;
@@ -59,7 +59,7 @@ describe('ProjectSwitcher', () => {
     renderSwitcher();
     await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Projeto 4' }));
-    expect(location()).toBe('/projects/p4/deliveries/archive');
+    expect(location()).toBe('/projects/p4/epics/archive');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
@@ -71,7 +71,7 @@ describe('ProjectSwitcher', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
-    expect(location()).toBe('/projects/p1/deliveries/archive');
+    expect(location()).toBe('/projects/p1/epics/archive');
   });
 
   it('closes on a click outside', async () => {

@@ -33,7 +33,7 @@ def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> 
             "token": token,
             "runner_name": name,
             "system_info": {"os": "darwin"},
-            "protocol_version": 6,
+            "protocol_version": 7,
         }
     )
     reply = ws.receive_json()
@@ -74,15 +74,15 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
     """Project with the given column pipelines and one card in Backlog."""
     project = make_project(client)
     put_inline_pipeline(client, project["id"], columns=columns)
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    card = client.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": "Setup auth"}).json()
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
     return project, card
 
 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 6})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 7})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
@@ -95,7 +95,7 @@ def test_outdated_runner_protocol_is_refused(client: TestClient) -> None:
         ws.send_json({"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old"})
         assert ws.receive_json() == {
             "type": "ERROR",
-            "detail": "Runner outdated: upgrade agentic-runner (protocol 6 required)",
+            "detail": "Runner outdated: upgrade agentic-runner (protocol 7 required)",
         }
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
@@ -110,7 +110,7 @@ def test_protocol_2_runner_is_refused(client: TestClient) -> None:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 2}
         )
-        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 6 required)"
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 7 required)"
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
@@ -123,7 +123,7 @@ def test_protocol_4_runner_is_refused(client: TestClient) -> None:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 4}
         )
-        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 6 required)"
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 7 required)"
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
@@ -136,17 +136,17 @@ def test_protocol_3_runner_is_refused(client: TestClient) -> None:
         ws.send_json(
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 3}
         )
-        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 6 required)"
+        assert ws.receive_json()["detail"] == "Runner outdated: upgrade agentic-runner (protocol 7 required)"
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
 
 
-def test_protocol_6_runner_is_accepted(client: TestClient) -> None:
+def test_protocol_7_runner_is_accepted(client: TestClient) -> None:
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
         assert register(ws, project["runner_token"])["project_id"] == project["id"]
-    assert RUNNER_PROTOCOL_VERSION == 6
+    assert RUNNER_PROTOCOL_VERSION == 7
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:
@@ -182,7 +182,7 @@ def test_log_stream_accepts_idea_id() -> None:
         {"type": "LOG_STREAM", "job_id": str(job), "idea_id": str(idea), "stream": "system", "chunk": "fetch failed"}
     )
     assert isinstance(msg, LogStreamMsg)
-    assert (msg.idea_id, msg.job_id, msg.task_id, msg.delivery_id) == (idea, job, None, None)
+    assert (msg.idea_id, msg.job_id, msg.task_id, msg.epic_id) == (idea, job, None, None)
 
 
 def test_job_dispatch_carries_previous_output_and_partial_steps() -> None:
@@ -214,7 +214,7 @@ def test_revoked_token_is_rejected(client: TestClient) -> None:
     client.post(f"/api/v1/projects/{project['id']}/runner-token")
     with client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 6}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 7}
         )
         assert ws.receive_json()["detail"] == "Invalid runner token"
 
@@ -388,7 +388,7 @@ def test_production_archives_card(client: TestClient) -> None:
     assert archived["is_archived"] is True and archived["archived_at"] is not None
 
     assert client.get(f"/api/v1/projects/{project['id']}/board").json() == []
-    history = client.get(f"/api/v1/deliveries/{card['delivery_id']}/cards").json()
+    history = client.get(f"/api/v1/epics/{card['epic_id']}/cards").json()
     assert [c["id"] for c in history] == [card["id"]]
     assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).status_code == 409
 
@@ -406,62 +406,11 @@ def test_production_with_deploy_agent_archives_on_success(client: TestClient) ->
     assert client.get(f"/api/v1/cards/{card['id']}").json()["is_archived"] is True
 
 
-def test_stage_pipeline_runs_on_runner_and_saves_draft(client: TestClient) -> None:
-    project = make_project(client)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst", "prompt": "List requirements"}]})
-    delivery = client.post(
-        f"/api/v1/projects/{project['id']}/deliveries", json={"title": "Auth", "objective": "Login"}
-    ).json()
-    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
-    with client.websocket_connect("/ws/runners") as runner:
-        register(runner, project["runner_token"])
-        response = client.post(f"{base}/stages/discovery/run")
-        assert response.status_code == 202 and response.json()["status"] == "running"
-        dispatch = runner.receive_json()
-        assert dispatch["type"] == "STAGE_DISPATCH"
-        assert dispatch["phase"] == "discovery" and dispatch["objective"] == "Login"
-        runner.send_json(
-            {
-                "type": "STAGE_FINISHED",
-                "job_id": dispatch["job_id"],
-                "delivery_id": delivery["id"],
-                "phase": "discovery",
-                "status": "success",
-                "output": "## Requirements\n- Login",
-            }
-        )
-        runner.send_json({"type": "HEARTBEAT"})
-        runner.receive_json()
-    stage = client.get(base).json()["stages"][0]
-    assert (stage["status"], stage["content"]) == ("draft", "## Requirements\n- Login")
-
-
-def test_runner_disconnect_fails_running_stage(client: TestClient) -> None:
-    project = make_project(client)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
-    with client.websocket_connect("/ws/runners") as runner:
-        register(runner, project["runner_token"])
-        assert client.post(f"{base}/stages/discovery/run").status_code == 202
-        assert runner.receive_json()["type"] == "STAGE_DISPATCH"
-
-    def stage() -> dict[str, Any]:
-        return client.get(base).json()["stages"][0]
-
-    wait_for(lambda: stage()["status"] == "failed")
-    assert stage()["artifacts"]["error"] == "Runner disconnected"
-
-
 def test_restart_releases_jobs_left_running(client: TestClient) -> None:
     project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D2"}).json()
-    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
         client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
-        client.post(f"{base}/stages/discovery/run")
         # Simulate the process dying without running any disconnect cleanup.
         manager._runners.clear()
 
@@ -470,8 +419,6 @@ def test_restart_releases_jobs_left_running(client: TestClient) -> None:
         sign_in(restarted, client.cookies[SESSION_COOKIE])
         stored = restarted.get(f"/api/v1/cards/{card['id']}").json()
         assert (stored["status"], stored["last_error"]) == ("runner_disconnected", "Server restarted during the job")
-        stage = restarted.get(base).json()["stages"][0]
-        assert stage["status"] == "failed"
         assert restarted.post(f"/api/v1/cards/{card['id']}/retry").json()["status"] == "queued"
 
 
@@ -628,126 +575,52 @@ def test_cancelling_a_card_cancels_its_runs(client: TestClient) -> None:
     assert [(r["status"], r["error"]) for r in runs] == [("cancelled", "Job cancelled")]
 
 
-def test_stage_runs_endpoint_lists_phase_runs(client: TestClient) -> None:
+def test_archive_broadcasts_epic_updated_with_archived_flag(client: TestClient) -> None:
     project = make_project(client)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst", "prompt": "List"}]})
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
-    with client.websocket_connect("/ws/runners") as runner:
-        register(runner, project["runner_token"])
-        client.post(f"{base}/stages/discovery/run")
-        job_id = runner.receive_json()["job_id"]
-        runner.send_json(
-            {"type": "AGENT_RUN_FINISHED", "job_id": job_id, "step_index": 0, "status": "success", "output": "reqs"}
-        )
-        runner.send_json(
-            {
-                "type": "STAGE_FINISHED",
-                "job_id": job_id,
-                "delivery_id": delivery["id"],
-                "phase": "discovery",
-                "status": "success",
-                "output": "reqs",
-            }
-        )
-        runner.send_json({"type": "HEARTBEAT"})
-        runner.receive_json()
-    runs = client.get(f"{base}/stages/discovery/runs").json()
-    assert [(r["scope"], r["target"], r["status"], r["output"]) for r in runs] == [("phase", "discovery", "success", "reqs")]
-    assert runs[0]["delivery_id"] == delivery["id"] and runs[0]["card_id"] is None
-    assert client.get(f"{base}/stages/technical_studies/runs").json() == []
-
-
-def test_archive_broadcasts_delivery_updated_with_archived_flag(client: TestClient) -> None:
-    project = make_project(client)
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
-        client.put(f"{base}/stages/discovery", json={"content": "Scope"})
-        updated = receive_until(ws, lambda m: m["type"] == "DELIVERY_UPDATED")
+        client.patch(base, json={"prd": "Scope"})
+        updated = receive_until(ws, lambda m: m["type"] == "EPIC_UPDATED")
         assert updated["archived"] is False
 
         assert client.post(f"{base}/archive", json={"reason": "Done elsewhere"}).status_code == 200
-        archived = receive_until(ws, lambda m: m["type"] == "DELIVERY_UPDATED")
-        assert archived == {
-            "type": "DELIVERY_UPDATED",
-            "delivery_id": delivery["id"],
-            "phase": "discovery",
-            "archived": True,
-        }
+        archived = receive_until(ws, lambda m: m["type"] == "EPIC_UPDATED")
+        assert archived == {"type": "EPIC_UPDATED", "epic_id": epic["id"], "status": "planning", "archived": True}
 
 
 def test_delete_broadcasts_to_clients(client: TestClient) -> None:
     project = make_project(client)
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    base = f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}"
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
     client.post(f"{base}/archive", json={"reason": "Paused"})
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
         assert client.request("DELETE", base, json={"confirm_title": "D"}).status_code == 204
-        deleted = receive_until(ws, lambda m: m["type"] == "DELIVERY_DELETED")
-        assert deleted == {"type": "DELIVERY_DELETED", "delivery_id": delivery["id"]}
-
-
-def test_saving_phases_notifies_clients(client: TestClient) -> None:
-    project = make_project(client)
-    phases = client.get(f"/api/v1/projects/{project['id']}/phases").json()["phases"]
-    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
-        body = {"version": 0, "phases": [{"key": p["key"], "name": p["name"]} for p in phases]}
-        assert client.put(f"/api/v1/projects/{project['id']}/phases", json=body).status_code == 200
-        event = receive_until(browser, lambda m: m["type"] == "PHASES_UPDATED")
-    assert event == {"type": "PHASES_UPDATED", "project_id": project["id"], "version": 1}
-
-
-def test_stage_dispatch_carries_phase_names(client: TestClient) -> None:
-    project = make_project(client)
-    pid = project["id"]
-    body = {
-        "version": 0,
-        "phases": [
-            {"key": "discovery", "name": "Descoberta"},
-            {"name": "Revisão de Segurança"},
-            {"key": "task_breakdown", "name": "Lista de Tarefas"},
-            {"key": "execution", "name": "Execução"},
-        ],
-    }
-    review = client.put(f"/api/v1/projects/{pid}/phases", json=body).json()["phases"][1]["key"]
-    put_inline_pipeline(client, pid, phases={review: [{"name": "Security"}]})
-    delivery = client.post(f"/api/v1/projects/{pid}/deliveries", json={"title": "Auth"}).json()
-    base = f"/api/v1/projects/{pid}/deliveries/{delivery['id']}"
-    client.put(f"{base}/stages/discovery", json={"content": "Scope"})
-    client.post(f"{base}/stages/discovery/approve")
-    assert client.post(f"{base}/advance").json()["phase"] == review
-
-    with client.websocket_connect("/ws/runners") as runner:
-        register(runner, project["runner_token"])
-        assert client.post(f"{base}/stages/{review}/run").status_code == 202
-        dispatch = runner.receive_json()
-    assert dispatch["type"] == "STAGE_DISPATCH"
-    assert (dispatch["phase"], dispatch["phase_name"]) == (review, "Revisão de Segurança")
-    assert dispatch["context"] == {"Descoberta": "Scope"}
+        deleted = receive_until(ws, lambda m: m["type"] == "EPIC_DELETED")
+        assert deleted == {"type": "EPIC_DELETED", "epic_id": epic["id"]}
 
 
 def _make_standalone(card_id: str) -> None:
-    """Detaches a card from its delivery straight in the database (standalone cards, feature 014)."""
+    """Detaches a card from its epic straight in the database (standalone cards, feature 014)."""
 
     async def work(session: AsyncSession) -> None:
         card = await session.get(TaskCard, uuid.UUID(card_id))
         assert card is not None
-        card.delivery_id = None
+        card.epic_id = None
 
     run_db(work)
 
 
-def test_standalone_card_dispatches_without_delivery(client: TestClient) -> None:
+def test_standalone_card_dispatches_without_epic(client: TestClient) -> None:
     project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
     _make_standalone(card["id"])
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
         moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()
-        assert moved["status"] == "running" and moved["delivery_id"] is None
+        assert moved["status"] == "running" and moved["epic_id"] is None
         dispatch = runner.receive_json()
         assert dispatch["type"] == "JOB_DISPATCH" and dispatch["task_id"] == card["id"]
-        assert dispatch["delivery_id"] is None
+        assert dispatch["epic_id"] is None
 
 
 def test_queued_standalone_card_runs_when_runner_connects(client: TestClient) -> None:
@@ -770,7 +643,7 @@ def test_card_edits_and_deletions_reach_clients(client: TestClient) -> None:
 
         assert client.delete(f"/api/v1/cards/{card['id']}").status_code == 204
         deleted = receive_until(browser, lambda m: m["type"] == "CARD_DELETED")
-        assert deleted == {"type": "CARD_DELETED", "card_id": card["id"], "delivery_id": None}
+        assert deleted == {"type": "CARD_DELETED", "card_id": card["id"], "epic_id": None}
 
 
 def test_saving_the_pipeline_notifies_clients(client: TestClient) -> None:

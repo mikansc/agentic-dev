@@ -57,7 +57,7 @@ export function IdeaList({ projectId }: { projectId: string }) {
       {items.length === 0 ? (
         <Muted data-testid="ideas-empty">
           Nenhuma ideia ainda. Descreva uma ideia acima: o agente faz perguntas sobre ela até virar um PRD, que você
-          revisa e transforma em Entrega.
+          revisa e transforma em épico.
         </Muted>
       ) : (
         <List aria-label="Ideias">

@@ -50,28 +50,28 @@ describe('IdeaReviewPage', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('creates the delivery with the edited values and opens it', async () => {
+  it('creates the epic with the edited values and opens it', async () => {
     const confirm = vi
       .spyOn(api, 'confirmIdea')
-      .mockResolvedValue({ idea: makeIdea({ status: 'closed', delivery_id: 'd9', draft }), delivery_id: 'd9' });
+      .mockResolvedValue({ idea: makeIdea({ status: 'closed', epic_id: 'd9', draft }), epic_id: 'd9' });
     renderPage(makeIdea({ draft }));
     const title = await screen.findByLabelText('Título');
     await userEvent.clear(title);
     await userEvent.type(title, 'Exportar PDF');
     await userEvent.type(screen.getByLabelText('PRD'), '\nLinha nova');
-    await userEvent.click(screen.getByRole('button', { name: /criar entrega/i }));
+    await userEvent.click(screen.getByRole('button', { name: /criar épico/i }));
     expect(confirm).toHaveBeenCalledWith('i1', {
       title: 'Exportar PDF',
       objective: draft.objective,
       prd: `${draft.prd}\nLinha nova`,
     });
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/deliveries');
+    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/epics/d9');
   });
 
   it('blocks creating without a title', async () => {
     renderPage(makeIdea({ draft }));
     await userEvent.clear(await screen.findByLabelText('Título'));
-    expect(screen.getByRole('button', { name: /criar entrega/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /criar épico/i })).toBeDisabled();
   });
 
   it('redirects to the chat when there is no draft', async () => {

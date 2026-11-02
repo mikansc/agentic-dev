@@ -64,7 +64,7 @@ async def record_usage(
     assert (run is None) != (turn is None)
     if run is not None:
         existing = select(UsageRecord.id).where(UsageRecord.agent_run_id == run.id)
-        source = UsageSource.CARD if run.card_id is not None else UsageSource.STAGE
+        source = UsageSource.CARD if run.card_id is not None else UsageSource.EPIC
         owner_project, agent_id, snapshot = run.project_id, run.agent_id, run.agent_snapshot
         started: datetime | None = run.started_at or run.finished_at
     else:

@@ -250,7 +250,6 @@ def put_inline_pipeline(
     client: TestClient,
     project_id: str,
     *,
-    phases: dict[str, list[dict[str, Any]]] | None = None,
     columns: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Sets pipelines written in the old inline style (`{"agents": [{name, ...}]}`) by creating
@@ -267,10 +266,7 @@ def put_inline_pipeline(
             out.append({"agent_id": ids[spec["name"]], "chain_previous": spec.get("chain_previous", False)})
         return out
 
-    body: dict[str, Any] = {"phases": {phase: steps(specs) for phase, specs in (phases or {}).items()}}
-    response = client.put(f"/api/v1/projects/{project_id}/pipeline", json=body)
-    assert response.status_code == 200, response.text
-    result: dict[str, Any] = response.json()
+    result: dict[str, Any] = {}
     if columns:
         result["columns"] = set_column_pipelines(
             client,
@@ -278,6 +274,28 @@ def put_inline_pipeline(
             {col: (steps(cfg.get("agents", [])), cfg.get("auto_advance", False)) for col, cfg in columns.items()},
         )
     return result
+
+
+def make_epic(client: TestClient, project_id: str, **overrides: Any) -> dict[str, Any]:
+    payload = {"title": "Auth", "objective": "Login with GitHub", "prd": "# Auth\n## Requisitos\n- RF-01 Login", **overrides}
+    response = client.post(f"/api/v1/projects/{project_id}/epics", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def make_epic_cards(
+    client: TestClient, project_id: str, epic_id: str, titles: list[str], *, board_id: str | None = None
+) -> list[dict[str, Any]]:
+    """Cards of an epic in the Backlog of `board_id` (the default board when omitted), in order."""
+    cards = []
+    for title in titles:
+        body: dict[str, Any] = {"title": title, "epic_id": epic_id}
+        if board_id is not None:
+            body["board_id"] = board_id
+        response = client.post(f"/api/v1/projects/{project_id}/cards", json=body)
+        assert response.status_code == 201, response.text
+        cards.append(response.json())
+    return cards
 
 
 def default_board(client: TestClient, project_id: str) -> dict[str, Any]:

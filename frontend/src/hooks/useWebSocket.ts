@@ -1,8 +1,8 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
-import type { AgentRun, Delivery, DeliveryPhase, Project, ServerEvent, SlotQueue, TaskCard } from '../types/api';
-import { logStore, stageLogKey, taskLogKey } from './logStore';
+import type { AgentRun, Epic, Project, ServerEvent, SlotQueue, TaskCard } from '../types/api';
+import { epicLogKey, logStore, taskLogKey } from './logStore';
 import { discoverLogStore } from './useDiscoverLog';
 
 export const queryKeys = {
@@ -14,25 +14,22 @@ export const queryKeys = {
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
-  phases: (id: string) => ['phases', id] as const,
-  /** Cards of one board of the project, optionally of one delivery only (feature 026). */
-  board: (projectId: string, boardId: string, deliveryId?: string) =>
-    ['board', projectId, boardId, deliveryId ?? 'all'] as const,
+  /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
+  board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
   boards: (projectId: string) => ['boards', projectId] as const,
   boardColumns: (boardId: string) => ['boardColumns', boardId] as const,
   boardPipeline: (boardId: string) => ['boardPipeline', boardId] as const,
-  deliveries: (projectId: string) => ['deliveries', projectId] as const,
-  archivedDeliveries: (projectId: string) => ['archivedDeliveries', projectId] as const,
-  delivery: (projectId: string, deliveryId: string) => ['delivery', projectId, deliveryId] as const,
-  deliveryReport: (projectId: string, deliveryId: string) => ['deliveryReport', projectId, deliveryId] as const,
-  deliveryCards: (deliveryId: string) => ['deliveryCards', deliveryId] as const,
+  epics: (projectId: string) => ['epics', projectId] as const,
+  archivedEpics: (projectId: string) => ['archivedEpics', projectId] as const,
+  epic: (projectId: string, epicId: string) => ['epic', projectId, epicId] as const,
+  epicProgress: (projectId: string, epicId: string) => ['epicProgress', projectId, epicId] as const,
+  epicReport: (projectId: string, epicId: string) => ['epicReport', projectId, epicId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
   agents: (projectId: string) => ['agents', projectId] as const,
   agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
   cardRuns: (cardId: string) => ['cardRuns', cardId] as const,
   cardChain: (cardId: string) => ['cardChain', cardId] as const,
   cardHandoffs: (cardId: string) => ['cardHandoffs', cardId] as const,
-  stageRuns: (deliveryId: string, phase: DeliveryPhase) => ['stageRuns', deliveryId, phase] as const,
   ideas: (projectId: string) => ['ideas', projectId] as const,
   idea: (ideaId: string) => ['idea', ideaId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
@@ -40,10 +37,10 @@ export const queryKeys = {
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
 };
 
-/** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching delivery, not archived. */
+/** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching epic, not archived. */
 export function boardShowsCard(key: readonly unknown[], card: TaskCard): boolean {
   const [, , boardId, filter] = key;
-  return !card.is_archived && boardId === card.board_id && (filter === 'all' || filter === card.delivery_id);
+  return !card.is_archived && boardId === card.board_id && (filter === 'all' || filter === card.epic_id);
 }
 
 /** Replaces a run in place, or appends it (the list component orders runs itself). */
@@ -58,20 +55,20 @@ function upsert(cards: TaskCard[] | undefined, card: TaskCard, keep: boolean): T
   return keep ? [...rest, card] : rest;
 }
 
-/** Removes the card from the cached cards of every delivery but `keep`, refreshing their reports. */
-function dropFromDeliveries(client: QueryClient, projectId: string, cardId: string, keep: string | null): void {
-  for (const [key, cards] of client.getQueriesData<TaskCard[]>({ queryKey: ['deliveryCards'] })) {
-    const deliveryId = key[1] as string;
-    if (deliveryId === keep || !cards?.some((c) => c.id === cardId)) continue;
-    client.setQueryData<TaskCard[]>(key, cards.filter((c) => c.id !== cardId));
-    void client.invalidateQueries({ queryKey: queryKeys.deliveryReport(projectId, deliveryId) });
+/** Removes the card from the cached epics other than `keep`, refreshing their progress and reports. */
+function dropFromEpics(client: QueryClient, projectId: string, cardId: string, keep: string | null): void {
+  for (const [key, epic] of client.getQueriesData<Epic>({ queryKey: ['epic', projectId] })) {
+    const epicId = key[2] as string;
+    if (epicId === keep || !epic?.cards?.some((c) => c.id === cardId)) continue;
+    client.setQueryData<Epic>(key, { ...epic, cards: epic.cards.filter((c) => c.id !== cardId) });
+    invalidateEpicDerived(client, projectId, epicId);
   }
-  for (const [key, delivery] of client.getQueriesData<Delivery>({ queryKey: ['delivery', projectId] })) {
-    const deliveryId = key[2] as string;
-    if (deliveryId === keep || !delivery?.cards?.some((c) => c.id === cardId)) continue;
-    client.setQueryData<Delivery>(key, { ...delivery, cards: delivery.cards.filter((c) => c.id !== cardId) });
-    void client.invalidateQueries({ queryKey: queryKeys.deliveryReport(projectId, deliveryId) });
-  }
+}
+
+function invalidateEpicDerived(client: QueryClient, projectId: string, epicId: string): void {
+  void client.invalidateQueries({ queryKey: queryKeys.epicProgress(projectId, epicId) });
+  void client.invalidateQueries({ queryKey: queryKeys.epicReport(projectId, epicId) });
+  void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
 }
 
 /** Applies one server event to the React Query cache (and the live log store). */
@@ -82,14 +79,14 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: ['board', projectId] })) {
         client.setQueryData<TaskCard[]>(key, (old) => upsert(old, card, boardShowsCard(key, card)));
       }
-      const deliveryId = card.delivery_id;
-      // Relinking (feature 014) moves the card out of the delivery it belonged to.
-      dropFromDeliveries(client, projectId, card.id, deliveryId);
-      if (deliveryId) {
-        client.setQueryData<TaskCard[]>(queryKeys.deliveryCards(deliveryId), (old) => upsert(old, card, true));
-        client.setQueryData<Delivery>(queryKeys.delivery(projectId, deliveryId), (old) =>
+      const epicId = card.epic_id;
+      // Relinking (feature 014) moves the card out of the epic it belonged to.
+      dropFromEpics(client, projectId, card.id, epicId);
+      if (epicId) {
+        client.setQueryData<Epic>(queryKeys.epic(projectId, epicId), (old) =>
           old ? { ...old, cards: upsert(old.cards, card, true) ?? [] } : old,
         );
+        invalidateEpicDerived(client, projectId, epicId);
       }
       // The chain view's statuses and allowed actions follow the card (feature 016).
       void client.invalidateQueries({ queryKey: queryKeys.cardChain(card.id) });
@@ -99,7 +96,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: ['board', projectId] })) {
         client.setQueryData<TaskCard[]>(key, (old) => old?.filter((c) => c.id !== event.card_id));
       }
-      dropFromDeliveries(client, projectId, event.card_id, null);
+      dropFromEpics(client, projectId, event.card_id, null);
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
@@ -110,32 +107,29 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
       break;
     case 'SLOT_QUEUE':
-      // Positions of the items waiting for a runner slot (feature 028); statuses come with CARD/DELIVERY_UPDATED.
+      // Positions of the items waiting for a runner slot (feature 028); statuses come with CARD/EPIC_UPDATED.
       client.setQueryData<SlotQueue>(queryKeys.slotQueue(projectId), { items: event.items });
       break;
     case 'LOG_STREAM':
       logStore.append(taskLogKey(event.task_id), { stream: event.stream, chunk: event.chunk });
       break;
-    case 'STAGE_LOG':
-      logStore.append(stageLogKey(event.delivery_id, event.phase), { stream: event.stream, chunk: event.chunk });
+    case 'EPIC_LOG':
+      logStore.append(epicLogKey(event.epic_id), { stream: event.stream, chunk: event.chunk });
       break;
-    case 'DELIVERY_UPDATED':
-      void client.invalidateQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
-      void client.invalidateQueries({ queryKey: queryKeys.deliveryReport(projectId, event.delivery_id) });
-      void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
-      void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
+    case 'EPIC_UPDATED':
+      void client.invalidateQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
+      invalidateEpicDerived(client, projectId, event.epic_id);
+      void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
+      // Archiving hides the epic's cards from the boards.
       void client.invalidateQueries({ queryKey: ['board', projectId] });
-      // Archiving the last active delivery unlocks phase editing (US2).
-      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       break;
-    case 'DELIVERY_DELETED':
-      client.removeQueries({ queryKey: queryKeys.delivery(projectId, event.delivery_id) });
-      client.removeQueries({ queryKey: queryKeys.deliveryCards(event.delivery_id) });
-      client.removeQueries({ queryKey: queryKeys.deliveryReport(projectId, event.delivery_id) });
-      void client.invalidateQueries({ queryKey: queryKeys.deliveries(projectId) });
-      void client.invalidateQueries({ queryKey: queryKeys.archivedDeliveries(projectId) });
+    case 'EPIC_DELETED':
+      client.removeQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: queryKeys.epicProgress(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: queryKeys.epicReport(projectId, event.epic_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
-      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
       break;
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;
@@ -143,18 +137,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
         client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));
         void client.invalidateQueries({ queryKey: queryKeys.cardChain(run.card_id) });
       }
-      if (run.delivery_id && run.scope === 'phase') {
-        const key = queryKeys.stageRuns(run.delivery_id, run.target as DeliveryPhase);
-        client.setQueryData<AgentRun[]>(key, (old) => upsertRun(old, run));
-      }
       break;
     }
-    case 'PHASES_UPDATED':
-      // Renamed or removed phases change the phase pipelines and the agents' usages too.
-      void client.invalidateQueries({ queryKey: queryKeys.phases(projectId) });
-      void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
-      void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
-      break;
     case 'BOARDS_UPDATED':
       // A board was created, renamed, made default or deleted, or its columns changed (feature 026).
       void client.invalidateQueries({ queryKey: queryKeys.boards(projectId) });

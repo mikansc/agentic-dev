@@ -8,7 +8,7 @@ function Probe() {
   const { can } = usePermissions();
   return (
     <span data-testid="can">
-      {can('delivery.delete') ? 'delete' : '-'}
+      {can('epic.delete') ? 'delete' : '-'}
     </span>
   );
 }
@@ -28,7 +28,7 @@ describe('usePermissions', () => {
   });
 
   it('follows the permission list, not is_admin', async () => {
-    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ username: 'ana', is_admin: false, permissions: ['delivery.delete'] }));
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ username: 'ana', is_admin: false, permissions: ['epic.delete'] }));
     renderWithProviders(<Probe />);
     expect(await screen.findByText('delete')).toBeInTheDocument();
   });

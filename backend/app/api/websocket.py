@@ -22,6 +22,7 @@ from app.schemas.ws_messages import (
     AgentRunFinished,
     AgentRunStarted,
     DiscoverFinished,
+    EpicFinished,
     ErrorMsg,
     Heartbeat,
     JobFinished,
@@ -29,7 +30,6 @@ from app.schemas.ws_messages import (
     LogStreamMsg,
     RunnerRegister,
     RunnerRegistered,
-    StageFinished,
     runner_message_adapter,
 )
 from app.services import projects as project_service
@@ -114,7 +114,7 @@ async def runners_endpoint(websocket: WebSocket) -> None:
         ).model_dump(mode="json")
     )
     logger.info("Runner %s online for project %s", conn.name, conn.project_id)
-    # Worktrees of cards and deliveries gone while the runner was offline (research R2), then the queue.
+    # Worktrees of cards and epics gone while the runner was offline (research R2), then the queue.
     await orchestrator.send_worktree_sync(conn)
     await orchestrator.on_runner_online(conn.project_id)
     try:
@@ -130,14 +130,14 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                 case Heartbeat():
                     await websocket.send_json({"type": "HEARTBEAT_ACK"})
                 case LogStreamMsg():
-                    # Card logs, stage logs, or discover activity (`idea_id`) relayed as DISCOVER_LOG.
+                    # Card logs, epic job logs, or discover activity (`idea_id`) relayed as DISCOVER_LOG.
                     await orchestrator.handle_log(conn, msg)
                 case JobFinished():
                     # Shielded: a job that finished frees a slot, and the queue drain that follows must
                     # not be cut short by the runner closing the connection (feature 028).
                     await asyncio.shield(orchestrator.handle_job_finished(conn, msg))
-                case StageFinished():
-                    await asyncio.shield(orchestrator.handle_stage_finished(conn, msg))
+                case EpicFinished():
+                    await asyncio.shield(orchestrator.handle_epic_finished(conn, msg))
                 case DiscoverFinished():
                     await orchestrator.handle_discover_finished(conn, msg)
                 case AgentRunStarted():

@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
 import { useBoardColumns } from '../../hooks/useBoards';
-import { useDeliveryTitle } from '../../hooks/useDeliveryTitle';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
@@ -75,7 +74,6 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
     return unsubscribe;
   }, [queryClient, card.id, card.project_id, card.updated_at, card.is_archived, onClose]);
 
-  const deliveryTitle = useDeliveryTitle(card.project_id, card.delivery_id);
   const columns = useBoardColumns(card.board_id);
   const { positionOfCard } = useSlotQueue(card.project_id);
   const columnName = columns.data?.columns.find((c) => c.key === card.column)?.name ?? columnLabel(card.column);
@@ -102,7 +100,12 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       <Row $gap={3}>
         <StatusBadge status={card.status} queuePosition={positionOfCard(card.id)} />
         <Muted>Coluna: {columnName}</Muted>
-        {card.delivery_id && <Muted>Entrega: {deliveryTitle ?? '…'}</Muted>}
+        {card.epic_id && <Muted>Épico: {card.epic_title ?? '…'}</Muted>}
+        {card.pr_url && (
+          <a href={card.pr_url} target="_blank" rel="noreferrer">
+            Pull request
+          </a>
+        )}
         {card.branch_name && <Muted>Branch: {card.branch_name}</Muted>}
         {card.commit_hash && <Muted>Commit: {card.commit_hash}</Muted>}
         {card.is_archived && <Muted>Arquivado</Muted>}

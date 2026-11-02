@@ -1,4 +1,4 @@
-"""Resizable limit of card and stage jobs running at once on this runner (research R11).
+"""Resizable limit of card and epic jobs running at once on this runner (research R11).
 
 The backend already picks a runner with a free slot; this limiter is the runner-side guard and
 follows the project's `max_parallel` at run time (RUNNER_REGISTERED, RUNNER_CONFIG). It starts at 1

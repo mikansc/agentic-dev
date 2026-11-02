@@ -1,4 +1,6 @@
-"""Discover ideas: a chat with the project's discover agent that may end as a Delivery (feature 019, R1).
+"""Discover ideas: a chat with the project's discover agent that may end as an Epic (feature 019, R1).
+
+The same chat refines an epic's technical epic: a `technical` idea, one per epic (feature 029, R3).
 
 Turns do not create AgentRuns: the chat history is the source of truth of the conversation.
 """
@@ -17,6 +19,7 @@ from app.models.enums import (
     DiscoverMessageState,
     DiscoverTurnKind,
     DiscoverTurnStatus,
+    IdeaKind,
     IdeaStatus,
 )
 from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
@@ -30,9 +33,14 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
     """`updated_at` is the idea's last activity: touched by every message and turn."""
 
     __tablename__ = "discover_ideas"
-    __table_args__ = (Index("ix_discover_ideas_project_updated", "project_id", "updated_at"),)
+    __table_args__ = (
+        Index("ix_discover_ideas_project_updated", "project_id", "updated_at"),
+        # One product idea per epic (the one it was confirmed from) and one technical conversation.
+        UniqueConstraint("epic_id", "kind", name="uq_discover_ideas_epic_kind"),
+    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    kind: Mapped[IdeaKind] = mapped_column(str_enum(IdeaKind), default=IdeaKind.PRODUCT, server_default="product")
     title: Mapped[str] = mapped_column(String(200))
     initial_text: Mapped[str] = mapped_column(Text)
     status: Mapped[IdeaStatus] = mapped_column(str_enum(IdeaStatus), default=IdeaStatus.REFINING)
@@ -50,9 +58,8 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
     draft_objective: Mapped[str | None] = mapped_column(Text, default=None)
     draft_prd: Mapped[str | None] = mapped_column(Text, default=None)
     drafted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-    delivery_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("deliveries.id", ondelete="SET NULL"), unique=True, default=None
-    )
+    # Product: the epic it was confirmed into. Technical: the epic it refines (deleted with it).
+    epic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("epics.id", ondelete="SET NULL"), default=None)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 

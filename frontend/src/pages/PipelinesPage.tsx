@@ -1,12 +1,12 @@
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { RouteTabs } from '../components/layout/RouteTabs';
-import { DeliveryPhasesTab } from '../components/settings/DeliveryPhasesTab';
 import { PIPELINES_PANEL, PipelineSettings } from '../components/settings/PipelineSettings';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { parsePipelinesTab, projectPath, projectSettingsPath, PROPERTIES_LABELS } from '../routes/paths';
 
-/** Properties › Pipelines: delivery phases and the discover agent. Column agents live on each board (feature 026). */
+/** Properties › Pipelines: the Discover, technical refinement and card generation agents. Column agents live on
+ * each board (feature 026). */
 export function PipelinesPage() {
   const { project } = useProjectContext();
   const navigate = useNavigate();
@@ -22,21 +22,22 @@ export function PipelinesPage() {
       panelId={PIPELINES_PANEL}
       active={tab}
       tabs={[
-        { id: 'phases', label: 'Fases da entrega', to: base },
-        { id: 'discover', label: 'Discover', to: projectSettingsPath(project.id, 'pipelines', 'discover') },
+        { id: 'discover', label: 'Discover', to: base },
+        { id: 'technical', label: 'Refinamento técnico', to: projectSettingsPath(project.id, 'pipelines', 'technical') },
+        {
+          id: 'card_generation',
+          label: 'Geração de cards',
+          to: projectSettingsPath(project.id, 'pipelines', 'card_generation'),
+        },
       ]}
     />
   );
-  const onOpenAgents = () => void navigate(projectPath(project.id, 'agents'));
-  // Phases are autosaved; discover keeps its draft and "Salvar pipeline".
-  return tab === 'phases' ? (
-    <DeliveryPhasesTab
+  return (
+    <PipelineSettings
       projectId={project.id}
+      tab={tab}
       tabs={tabs}
-      onOpenAgents={onOpenAgents}
-      onGoToBoards={() => void navigate(projectSettingsPath(project.id, 'boards'))}
+      onOpenAgents={() => void navigate(projectPath(project.id, 'agents'))}
     />
-  ) : (
-    <PipelineSettings projectId={project.id} tab={tab} tabs={tabs} onOpenAgents={onOpenAgents} />
   );
 }

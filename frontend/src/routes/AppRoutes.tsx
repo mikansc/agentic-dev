@@ -7,8 +7,9 @@ import { AgentsPage } from '../pages/AgentsPage';
 import { BoardEditPage } from '../pages/BoardEditPage';
 import { BoardPage } from '../pages/BoardPage';
 import { BoardsSettingsPage } from '../pages/BoardsSettingsPage';
-import { DeliveriesPage } from '../pages/DeliveriesPage';
 import { DiscoverPage } from '../pages/DiscoverPage';
+import { EpicPage } from '../pages/EpicPage';
+import { EpicsPage } from '../pages/EpicsPage';
 import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
 import { HomeRedirect } from '../pages/HomeRedirect';
 import { IdeaChatPage } from '../pages/IdeaChatPage';
@@ -53,7 +54,9 @@ export function AppRoutes() {
           <Route path="discover/:ideaId" element={<IdeaChatPage />} />
           <Route path="discover/:ideaId/review" element={<IdeaReviewPage />} />
           {/* One route per page with tabs, so switching tabs keeps the page (and unsaved edits) mounted. */}
-          <Route path="deliveries/:tab?" element={<DeliveriesPage />} />
+          <Route path="epics" element={<EpicsPage tab="active" />} />
+          <Route path="epics/archive" element={<EpicsPage tab="archive" />} />
+          <Route path="epics/:epicId/:tab?" element={<EpicPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="runner" element={<RunnerPage />} />
           {/* Project properties (feature 026): pages of their own sidebar. Old /pipelines URLs are not redirected. */}

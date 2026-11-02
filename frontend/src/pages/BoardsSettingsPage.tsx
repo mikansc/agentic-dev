@@ -61,7 +61,7 @@ export function BoardsSettingsPage() {
       <Row $justify="space-between">
         <div>
           <h2 style={{ margin: 0 }}>{PROPERTIES_LABELS.boards}</h2>
-          <Muted>Cada quadro tem suas colunas e os agentes de cada coluna. As entregas usam o quadro padrão.</Muted>
+          <Muted>Cada quadro tem suas colunas e os agentes de cada coluna. Os cards de um épico podem estar em qualquer quadro.</Muted>
         </div>
         <Button $variant="primary" onClick={() => setCreating(true)}>
           <Plus size={14} /> Novo quadro

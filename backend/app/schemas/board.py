@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import COLUMN_KEY_MAX, ColumnRole
 from app.schemas.agents import StepRead, StepWrite
-from app.schemas.stage_config import first_step_unchained
+from app.schemas.pipeline import first_step_unchained
 
 
 class BoardRead(BaseModel):
@@ -26,7 +26,7 @@ class BoardRead(BaseModel):
 
 
 class BoardRef(BaseModel):
-    """The board a delivery's cards went to (advance to Execution, feature 026)."""
+    """A board referenced by another resource, e.g. the target board of an epic."""
 
     model_config = ConfigDict(from_attributes=True)
 

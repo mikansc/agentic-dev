@@ -39,10 +39,10 @@ class NoRunnerError(ConflictError):
     code = "runner_offline"
 
 
-class DeliveryArchivedError(ConflictError):
-    """Any change to an archived (read-only) delivery or its cards."""
+class EpicArchivedError(ConflictError):
+    """Any change to an archived (read-only) epic or its cards."""
 
-    code = "delivery_archived"
+    code = "epic_archived"
 
 
 class CardNotEditableError(ConflictError):
@@ -51,10 +51,10 @@ class CardNotEditableError(ConflictError):
     code = "card_not_editable"
 
 
-class DeliveryBusyError(ConflictError):
+class EpicBusyError(ConflictError):
     """Archive or delete while agent work is pending or running; `active` lists what blocks it."""
 
-    code = "delivery_busy"
+    code = "epic_busy"
 
 
 class PermissionDeniedError(DomainError):
@@ -62,28 +62,22 @@ class PermissionDeniedError(DomainError):
     code = "forbidden"
 
 
-class PhasesChangedError(ConflictError):
-    """PUT /phases sent a stale `version`: someone else saved the configuration meanwhile."""
+class EpicStateError(ConflictError):
+    """The action does not apply to the epic's current status (e.g. editing the PRD after approval)."""
 
-    code = "phases_changed"
-
-
-class UnknownPhaseError(ValidationFailed):
-    """A pipeline references a phase key the project does not have (or Execution)."""
-
-    code = "unknown_phase"
+    code = "epic_state"
 
 
-class PhasesLockedError(ConflictError):
-    """PUT /phases while the project has active deliveries; `active_deliveries` says how many."""
+class TechnicalChangedError(ConflictError):
+    """A review or approval sent a stale `revision`: the technical epic changed meanwhile."""
 
-    code = "phases_locked"
+    code = "technical_changed"
 
 
 class ArchivePermanentError(ConflictError):
-    """Archiving is permanent: no user can unarchive a delivery (007, FR-016)."""
+    """Archiving is permanent: no user can unarchive an epic (007, FR-016)."""
 
-    code = "delivery_archive_permanent"
+    code = "epic_archive_permanent"
 
 
 class UnauthenticatedError(DomainError):
@@ -276,12 +270,6 @@ class ColumnHasCardsError(ConflictError):
 
 class ColumnsInvalidError(ValidationFailed):
     code = "columns_invalid"
-
-
-class DeliveryCardBoardError(ValidationFailed):
-    """A card linked to a delivery on a board that is not the default (FR-020)."""
-
-    code = "delivery_card_board"
 
 
 class ColumnNotInBoardError(ValidationFailed):

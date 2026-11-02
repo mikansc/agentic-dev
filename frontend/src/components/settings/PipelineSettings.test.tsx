@@ -1,16 +1,15 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { PipelinesPage } from '../../pages/PipelinesPage';
-import { emptyPipeline, makeAgent, makePhaseConfig, renderWithProviders, withProject } from '../../test/utils';
+import { emptyPipeline, makeAgent, renderWithProviders, withProject } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
 
 const dev = makeAgent({ id: 'dev', name: 'Backend Dev', can_write: true, skills: ['git'] });
 const reviewer = makeAgent({ id: 'rev', name: 'Reviewer' });
 
 function mockApi(pipeline: Pipeline = emptyPipeline(), agents = [dev, reviewer]) {
-  vi.spyOn(api, 'getPhases').mockResolvedValue(makePhaseConfig());
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
   vi.spyOn(api, 'listAgents').mockResolvedValue(agents);
   return vi.spyOn(api, 'updatePipeline').mockImplementation(async () => pipeline);
@@ -33,29 +32,42 @@ describe('PipelineSettings', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
   });
 
-  it('has the phases and discover tabs only, phases first', async () => {
+  it('has the Discover, technical and card generation tabs, Discover first', async () => {
     mockApi();
     renderPage();
-    expect(await screen.findByTestId('phase-card-discovery')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Fases da entrega', 'Discover']);
-    expect(screen.getByRole('tab', { name: 'Fases da entrega' })).toHaveAttribute('aria-selected', 'true');
-    // The phases tab is autosaved.
-    expect(screen.queryByRole('button', { name: /salvar pipeline/i })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Agente de Discover')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'Discover',
+      'Refinamento técnico',
+      'Geração de cards',
+    ]);
+    expect(screen.getByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('points the Execution card to the boards, where its agents now live', async () => {
-    mockApi();
-    renderPage();
-    const execution = await screen.findByTestId('phase-card-execution');
-    await userEvent.click(within(execution).getByRole('button', { name: 'Quadros Kanban' }));
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/boards'));
-  });
-
-  it.each(['columns', 'xyz'])('falls back to the phases tab for the %s tab', async (tab) => {
+  it.each(['phases', 'xyz'])('falls back to the Discover tab for the %s tab', async (tab) => {
     mockApi();
     renderPage(`/projects/p1/settings/pipelines/${tab}`);
-    expect(await screen.findByTestId('phase-card-discovery')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Agente de Discover')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/pipelines');
+  });
+
+  it('keeps the technical agent read-only and saves every pipeline together', async () => {
+    const save = mockApi(emptyPipeline(), [dev, reviewer]);
+    renderPage('/projects/p1/settings/pipelines/technical');
+    const technical = await screen.findByLabelText('Agente de refinamento técnico');
+    expect(within(technical).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Reviewer']);
+    await userEvent.selectOptions(technical, 'rev');
+    await userEvent.click(screen.getByRole('tab', { name: 'Geração de cards' }));
+    // Any agent can generate cards.
+    const generation = await screen.findByLabelText('Agente de geração de cards');
+    expect(within(generation).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Backend Dev', 'Reviewer']);
+    await userEvent.selectOptions(generation, 'dev');
+    await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+    expect(save.mock.calls[0]![1]).toEqual({
+      discover: [],
+      technical: [{ agent_id: 'rev' }],
+      card_generation: [{ agent_id: 'dev' }],
+    });
   });
 
   describe('Discover tab', () => {
@@ -65,21 +77,21 @@ describe('PipelineSettings', () => {
 
     it('lists only read-only agents without a command, plus "Nenhum"', async () => {
       mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent, scripted]);
-      renderPage();
-      await screen.findByTestId('phase-card-discovery');
+      renderPage('/projects/p1/settings/pipelines/technical');
+      await screen.findByLabelText('Agente de refinamento técnico');
       await showDiscover();
-      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/pipelines/discover');
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/pipelines');
       const select = await screen.findByLabelText('Agente de Discover');
       expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Reviewer', 'Discover']);
       expect(select).toHaveValue('');
     });
 
-    it('saves the chosen agent in discover, without touching the phases', async () => {
+    it('saves the chosen agent in discover', async () => {
       const save = mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent]);
       renderPage('/projects/p1/settings/pipelines/discover');
       await userEvent.selectOptions(await screen.findByLabelText('Agente de Discover'), 'disc');
       await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
-      expect(save.mock.calls[0]![1]).toEqual({ discover: [{ agent_id: 'disc' }] });
+      expect(save.mock.calls[0]![1]).toMatchObject({ discover: [{ agent_id: 'disc' }] });
     });
 
     it('unlinks with "Nenhum"', async () => {

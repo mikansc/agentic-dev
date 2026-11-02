@@ -1,4 +1,4 @@
-"""Refine a product idea with the project's discover agent until it becomes a delivery (feature 019).
+"""Refine a product idea with the project's discover agent until it becomes an epic (features 019 and 029).
 
 Turns run asynchronously on the project's runner: the operations that start one return the idea with
 `active_turn` set, and the assistant polls `get_idea` until it is null to read the agent's reply. The
@@ -35,7 +35,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Lista as ideias de produto (Discover) do projeto, da atividade mais recente para a mais antiga, com "
-            "status (refining, closed, discarded), entrega gerada e se há turno do agente em andamento."
+            "status (refining, closed, discarded), épico gerado e se há turno do agente em andamento."
         ),
     )
     async def list_ideas(
@@ -150,15 +150,15 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria a entrega a partir da ideia com o título, o objetivo e o PRD revisados (pré-preencha com o draft "
-            "de get_idea). O PRD vira o conteúdo da primeira fase da entrega, em rascunho, e a ideia fica closed. "
-            "Sem rascunho, a resposta é conflito/no_draft. Devolve a ideia e o delivery_id."
+            "Cria o épico a partir da ideia com o título, o objetivo e o PRD revisados (pré-preencha com o draft "
+            "de get_idea). Confirmar aprova o PRD (o primeiro gate do épico) e a ideia fica closed. "
+            "Sem rascunho, a resposta é conflito/no_draft. Devolve a ideia e o epic_id."
         ),
     )
     async def confirm_idea(
         idea_id: IdeaId,
-        title: Annotated[str, Field(description="Título da entrega (não vazio).")],
-        objective: Annotated[str, Field(description="Objetivo da entrega, em 1 a 3 frases.")],
+        title: Annotated[str, Field(description="Título do épico (não vazio).")],
+        objective: Annotated[str, Field(description="Objetivo do épico, em 1 a 3 frases.")],
         prd: Annotated[str, Field(description="PRD completo em markdown (não vazio).")],
     ) -> dict[str, Any]:
         result: dict[str, Any] = await client.post(
@@ -170,7 +170,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=DESTRUCTIVE,
         description=(
-            "Descarta a ideia: ela fica discarded, só leitura, e não pode mais virar entrega (irreversível). Não "
+            "Descarta a ideia: ela fica discarded, só leitura, e não pode mais virar épico (irreversível). Não "
             "vale com turno em andamento. Confirme com o usuário e só então chame com confirm=true."
         ),
     )

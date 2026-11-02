@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import DeliveryStageData, StageStatus, TaskCard
+from app.models import TaskCard
 from app.schemas.ws_messages import JobFinished
 from app.services import handoffs as handoff_service
 from app.services.connection_manager import manager
@@ -79,26 +79,14 @@ def _move(client: TestClient, card: dict[str, Any], column: str = "doing") -> di
 
 
 def _dispatches(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [m for m in messages if m["type"] in ("JOB_DISPATCH", "STAGE_DISPATCH")]
+    return [m for m in messages if m["type"] == "JOB_DISPATCH"]
 
 
 def _finish(runner: Any, dispatch: dict[str, Any], status: str = "success") -> list[dict[str, Any]]:
     """Reports the job of `dispatch` as finished; returns the dispatches the cloud sent meanwhile."""
-    if dispatch["type"] == "STAGE_DISPATCH":
-        runner.send_json(
-            {
-                "type": "STAGE_FINISHED",
-                "job_id": dispatch["job_id"],
-                "delivery_id": dispatch["delivery_id"],
-                "phase": dispatch["phase"],
-                "status": status,
-                "output": "done",
-            }
-        )
-    else:
-        runner.send_json(
-            {"type": "JOB_FINISHED", "task_id": dispatch["task_id"], "job_id": dispatch["job_id"], "status": status}
-        )
+    runner.send_json(
+        {"type": "JOB_FINISHED", "task_id": dispatch["task_id"], "job_id": dispatch["job_id"], "status": status}
+    )
     return _dispatches(sync_runner(runner))
 
 
@@ -121,24 +109,6 @@ def _queue(client: TestClient, project_id: str) -> list[dict[str, Any]]:
     assert response.status_code == 200, response.text
     items: list[dict[str, Any]] = response.json()["items"]
     return items
-
-
-def _delivery(client: TestClient, project_id: str) -> tuple[dict[str, Any], str]:
-    delivery = client.post(f"/api/v1/projects/{project_id}/deliveries", json={"title": "D"}).json()
-    return delivery, f"/api/v1/projects/{project_id}/deliveries/{delivery['id']}"
-
-
-def _stage(delivery_id: str, phase: str = "discovery") -> DeliveryStageData:
-    async def work(session: AsyncSession) -> DeliveryStageData:
-        stage = await session.scalar(
-            select(DeliveryStageData).where(
-                DeliveryStageData.delivery_id == uuid.UUID(delivery_id), DeliveryStageData.phase == phase
-            )
-        )
-        assert stage is not None
-        return stage
-
-    return run_db(work)
 
 
 def _running(client: TestClient, runner: Any, project_id: str, title: str = "Running") -> tuple[dict[str, Any], dict[str, Any]]:
@@ -192,27 +162,19 @@ def test_manual_move_joins_the_end_of_a_non_empty_queue_even_with_a_free_slot(cl
     assert [i["card_id"] for i in _queue(client, project["id"])] == [earlier["id"], late["id"]]
 
 
-def test_job_finished_dispatches_the_oldest_item_across_boards_and_phases(client: TestClient) -> None:
+def test_job_finished_dispatches_the_oldest_item_across_boards(client: TestClient) -> None:
     project = _project(client, 1)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
     board = _board(client, project["id"])
-    delivery, base = _delivery(client, project["id"])
     with runner_online(client, project) as runner:
         _, first = _running(client, runner, project["id"])
         second = _waiting(client, runner, project["id"], "Second")
-        response = client.post(f"{base}/stages/discovery/run")
-        assert response.status_code == 202, response.text
-        assert response.json()["status"] == "waiting_slot"
-        assert _dispatches(sync_runner(runner)) == []
         other = _waiting(client, runner, project["id"], "Other board", board["id"])
         queue = _queue(client, project["id"])
-        assert [(i["kind"], i["position"]) for i in queue] == [("card", 1), ("stage", 2), ("card", 3)]
+        assert [(i["kind"], i["position"]) for i in queue] == [("card", 1), ("card", 2)]
 
         [d2] = _finish(runner, first)
         assert d2["task_id"] == second["id"]
-        [stage] = _finish(runner, d2)
-        assert (stage["type"], stage["delivery_id"], stage["phase"]) == ("STAGE_DISPATCH", delivery["id"], "discovery")
-        [d3] = _finish(runner, stage)
+        [d3] = _finish(runner, d2)
         assert d3["task_id"] == other["id"] and d3["board_name"] == "Speckit"
         assert _finish(runner, d3) == []
     assert _queue(client, project["id"]) == []
@@ -383,83 +345,10 @@ def test_consuming_column_without_handoff_fails_without_entering_the_queue(clien
     assert _queue(client, project["id"]) == []
 
 
-# ---------- T045: phases ----------
-
-
-def test_run_stage_waits_for_a_slot_and_refuses_to_run_again(client: TestClient) -> None:
-    project = _project(client, 1)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
-    delivery, base = _delivery(client, project["id"])
-    with runner_online(client, project) as runner:
-        _running(client, runner, project["id"])
-        assert client.post(f"{base}/stages/discovery/run").json()["status"] == "waiting_slot"
-        again = client.post(f"{base}/stages/discovery/run")
-    assert again.status_code == 409
-    assert again.json()["detail"] == "Phase is waiting for a free slot"
-    assert _stage(delivery["id"]).queued_at is not None
-
-
-def test_run_stage_without_a_runner_is_refused(client: TestClient) -> None:
-    project = _project(client, 1)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
-    delivery, base = _delivery(client, project["id"])
-    response = client.post(f"{base}/stages/discovery/run")
-    assert response.status_code == 409
-    assert response.json()["code"] == "runner_offline"
-    assert _stage(delivery["id"]).status == StageStatus.DRAFT
-
-
-def test_stage_dispatched_from_the_queue_uses_the_pipeline_and_context_of_the_moment(client: TestClient) -> None:
-    project = _project(client, 1)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
-    delivery, base = _delivery(client, project["id"])
-    with runner_online(client, project) as runner:
-        _, blocker = _running(client, runner, project["id"])
-        assert client.post(f"{base}/stages/discovery/run").json()["status"] == "waiting_slot"
-        # While it waits, the pipeline changes and another phase gets an approved artifact.
-        put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}, {"name": "Critic"}]})
-
-        async def approve(session: AsyncSession) -> None:
-            session.add(
-                DeliveryStageData(
-                    delivery_id=uuid.UUID(delivery["id"]),
-                    phase="technical_studies",
-                    status=StageStatus.APPROVED,
-                    content="Use Postgres",
-                    artifacts={},
-                )
-            )
-
-        run_db(approve)
-        [dispatch] = _finish(runner, blocker)
-    assert dispatch["type"] == "STAGE_DISPATCH"
-    assert [s["name"] for s in dispatch["steps"]] == ["Analyst", "Critic"]
-    assert dispatch["context"] == {"Estudos Técnicos": "Use Postgres"}
-    stage = _stage(delivery["id"])
-    assert stage.status == StageStatus.RUNNING and stage.queued_at is None
-
-
-def test_waiting_stage_is_active_work(client: TestClient) -> None:
-    project = _project(client, 1)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
-    delivery, base = _delivery(client, project["id"])
-    with runner_online(client, project) as runner:
-        _running(client, runner, project["id"])
-        client.post(f"{base}/stages/discovery/run")
-        response = client.post(f"{base}/archive", json={"reason": "No longer needed"})
-    assert response.status_code == 409
-    assert response.json()["active"] == {"stages": ["discovery"], "cards": []}
-
-
-# ---------- T046: endpoint and SLOT_QUEUE ----------
-
-
 def test_slot_queue_endpoint_and_event(client: TestClient) -> None:
     project = _project(client, 1)
-    put_inline_pipeline(client, project["id"], phases={"discovery": [{"name": "Analyst"}]})
     board = _board(client, project["id"])
     main = default_board(client, project["id"])
-    delivery, base = _delivery(client, project["id"])
     queued = _card(client, project["id"], "Queued, no runner")
     _move(client, queued)  # `queued` while no runner is online
     with (
@@ -469,25 +358,23 @@ def test_slot_queue_endpoint_and_event(client: TestClient) -> None:
         # The queued card took the only slot when the runner connected.
         assert [d["task_id"] for d in _dispatches(sync_runner(runner))] == [queued["id"]]
         first = _waiting(client, runner, project["id"], "First")
-        client.post(f"{base}/stages/discovery/run")
         other = _waiting(client, runner, project["id"], "Other", board["id"])
         events = []
         for _ in range(50):
             msg = browser.receive_json()
             if msg["type"] == "SLOT_QUEUE":
                 events.append(msg)
-                if len(msg["items"]) == 3:
+                if len(msg["items"]) == 2:
                     break
     expected = [
-        {"kind": "card", "card_id": first["id"], "board_id": main["id"], "delivery_id": None, "phase": None, "position": 1},
-        {"kind": "stage", "card_id": None, "board_id": None, "delivery_id": delivery["id"], "phase": "discovery", "position": 2},
-        {"kind": "card", "card_id": other["id"], "board_id": board["id"], "delivery_id": None, "phase": None, "position": 3},
+        {"kind": "card", "card_id": first["id"], "board_id": main["id"], "epic_id": None, "position": 1},
+        {"kind": "card", "card_id": other["id"], "board_id": board["id"], "epic_id": None, "position": 2},
     ]
     assert _queue(client, project["id"]) == expected
     assert events[-1]["project_id"] == project["id"]
     assert events[-1]["items"] == expected
     # The first event is the drain that dispatched the queued card when the runner connected.
-    assert [len(e["items"]) for e in events] == [0, 1, 2, 3]
+    assert [len(e["items"]) for e in events] == [0, 1, 2]
 
 
 def test_slot_queue_endpoint_of_unknown_project(client: TestClient) -> None:

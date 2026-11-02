@@ -13,7 +13,7 @@ from app.services.errors import PermissionDeniedError
 
 
 class Permission(StrEnum):
-    DELIVERY_DELETE = "delivery.delete"
+    EPIC_DELETE = "epic.delete"
     SETTINGS_MANAGE = "settings.manage"
     USERS_MANAGE = "users.manage"
 

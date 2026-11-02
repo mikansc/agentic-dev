@@ -5,7 +5,7 @@ import styled, { keyframes, type DefaultTheme } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
-import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type DeliveryPhase, type RunUsage } from '../../types/api';
+import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 
@@ -217,7 +217,7 @@ function RunStep({ run, showUsage }: { run: AgentRun; showUsage: boolean }) {
 }
 
 /** Agent step runs grouped by job (most recent job first), each with its answer, skills and warnings.
- * `showUsage` adds each run's Claude usage and the total (cards only: deliveries do not show usage in v1). */
+ * `showUsage` adds each run's Claude usage and the total (cards only). */
 export function AgentRunList({
   runs,
   loading,
@@ -263,12 +263,4 @@ export function AgentRunList({
 export function CardRuns({ cardId }: { cardId: string }) {
   const runs = useQuery({ queryKey: queryKeys.cardRuns(cardId), queryFn: () => api.getCardRuns(cardId) });
   return <AgentRunList runs={runs.data} loading={runs.isLoading} error={runs.error} showUsage />;
-}
-
-export function StageRuns({ projectId, deliveryId, phase }: { projectId: string; deliveryId: string; phase: DeliveryPhase }) {
-  const runs = useQuery({
-    queryKey: queryKeys.stageRuns(deliveryId, phase),
-    queryFn: () => api.getStageRuns(projectId, deliveryId, phase),
-  });
-  return <AgentRunList runs={runs.data} loading={runs.isLoading} error={runs.error} />;
 }

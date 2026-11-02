@@ -1,8 +1,8 @@
 """Runs dispatched jobs locally and reports progress through `emit` (sent over the WebSocket).
 
 - JOB_DISPATCH  -> in the card's worktree (on its branch): column actions, then the column's steps in order.
-- STAGE_DISPATCH -> in the delivery's worktree (detached on origin/<base>): the phase's steps in order; the
-  last step's answer is the phase artifact.
+- EPIC_DISPATCH -> an action on an epic's feature branch, in the epic's worktree (feature 029). The actions
+  arrive with the epic's preparation; until then this runner reports them as not supported.
 - DISCOVER_DISPATCH -> one turn of an idea's refinement chat, read-only, in the project's discover
   worktree, resuming the idea's Claude Code session (research R3/R4).
 
@@ -14,7 +14,7 @@ Agents without `can_write` run under the WorkspaceGuard: whatever they change in
 is reverted when they finish. Agents with `can_write` get edits inside the repository and a fixed
 list of shell commands auto-approved.
 
-Card and stage jobs run in their own worktrees (`JobWorktrees`, feature 028), never in the `--repo`
+Card and epic jobs run in their own worktrees (`JobWorktrees`, feature 028), never in the `--repo`
 clone, and at most `slots.limit` of them at once (the project's `max_parallel`). Discover turns run in
 their own worktree too and take no slot (FR-011).
 """
@@ -51,7 +51,7 @@ DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_f
 # Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
-AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_delivery"]
+AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"]
 # Added to the default command for agents without write access (the guard still reverts anything else).
 READ_ONLY_TOOL_FLAGS = shlex.join(
     ["--allowedTools", AGENTIC_MCP_ALLOWED, "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED]
@@ -130,24 +130,6 @@ def build_card_prompt(
     if job.get("produce_handoff") and is_last_step(job, step):
         parts.append(HANDOFF_INSTRUCTION)
     return "\n\n".join(p for p in parts if p)
-
-
-def build_stage_prompt(job: dict[str, Any], step: dict[str, Any], chained: str | None = None) -> str:
-    parts = [
-        step.get("prompt") or f"You are {step['name']}.",
-        f"## Delivery: {job['title']}\nObjective: {job.get('objective', '')}",
-        # phase_name is optional: older control planes only send the key.
-        f"## Current phase: {job.get('phase_name') or job['phase']}",
-    ]
-    for phase, content in (job.get("context") or {}).items():
-        parts.append(f"## Approved artifact — {phase}\n{content}")
-    if step.get("skills"):
-        parts.append("Allowed skills: " + ", ".join(step["skills"]))
-    if chained is not None:
-        parts.append(f"## Output of the previous agent\n{chained}")
-    if job["phase"] == "task_breakdown":
-        parts.append("Answer with a Markdown checklist: one `- [ ] <task title>` per task, details indented below.")
-    return "\n\n".join(parts)
 
 
 def build_discover_prompt(job: dict[str, Any], with_context: bool, transcript: bool = False) -> str:
@@ -236,7 +218,7 @@ class Executor:
         # WORKTREE_RELEASE / WORKTREE_SYNC run in the background, apart from jobs: JOB_CANCEL never
         # targets them and a cancelled job releases nothing (R4). Cancelled on shutdown.
         self._maintenance: set[asyncio.Task[None]] = set()
-        # Card and stage jobs running at once; follows the project's max_parallel (feature 028, R11).
+        # Card and epic jobs running at once; follows the project's max_parallel (feature 028, R11).
         self.slots = SlotLimiter()
         self._worktrees: dict[str, DiscoverWorktree] = {}
 
@@ -253,7 +235,7 @@ class Executor:
 
     @property
     def worktrees(self) -> JobWorktrees:
-        """Card and delivery worktrees of the registered project, created once the project is known.
+        """Card and epic worktrees of the registered project, created once the project is known.
 
         A dispatch only arrives after RUNNER_REGISTERED; "default" only keys an executor used without it.
         """
@@ -269,7 +251,7 @@ class Executor:
         job_id = str(message["job_id"])
         handlers = {
             "JOB_DISPATCH": self.run_card_job,
-            "STAGE_DISPATCH": self.run_stage_job,
+            "EPIC_DISPATCH": self.run_epic_job,
             "DISCOVER_DISPATCH": self.run_discover_job,
         }
         runner = handlers.get(str(message.get("type")))
@@ -299,17 +281,17 @@ class Executor:
 
     def release_worktree(self, kind: str, worktree_id: str) -> asyncio.Task[None] | None:
         """WORKTREE_RELEASE: removes the worktree in the background once its job (if any) ends (FR-038)."""
-        if kind not in ("card", "delivery") or not worktree_id:
+        if kind not in ("card", "epic") or not worktree_id:
             logger.warning("Ignoring WORKTREE_RELEASE of %r %r", kind, worktree_id)
             return None
-        resolved: WorktreeKind = "card" if kind == "card" else "delivery"
+        resolved: WorktreeKind = "card" if kind == "card" else "epic"
         logger.info("Releasing %s worktree %s", kind, worktree_id)
         return self._background(self.worktrees.release(resolved, worktree_id), f"release-{kind}-{worktree_id}")
 
-    def sync_worktrees(self, cards: list[str], deliveries: list[str]) -> asyncio.Task[None]:
-        """WORKTREE_SYNC: removes, in the background, the worktrees of cards and deliveries no longer active (R2)."""
-        logger.info("Syncing worktrees: %d active card(s), %d active delivery(ies)", len(cards), len(deliveries))
-        return self._background(self.worktrees.sync(cards, deliveries), "worktree-sync")
+    def sync_worktrees(self, cards: list[str], epics: list[str]) -> asyncio.Task[None]:
+        """WORKTREE_SYNC: removes, in the background, the worktrees of cards and epics no longer active (R2)."""
+        logger.info("Syncing worktrees: %d active card(s), %d active epic(s)", len(cards), len(epics))
+        return self._background(self.worktrees.sync(cards, epics), "worktree-sync")
 
     async def shutdown(self) -> None:
         tasks = [*self._tasks.values(), *self._maintenance]
@@ -491,35 +473,17 @@ class Executor:
             result.update(status="failed", error=str(exc))
         await self.emit(result)
 
-    # ---------- stage jobs ----------
+    # ---------- epic jobs (feature 029) ----------
 
-    async def run_stage_job(self, job: dict[str, Any]) -> None:
-        delivery_id, phase, job_id = job["delivery_id"], job["phase"], job["job_id"]
-
-        async def log(stream: str, chunk: str) -> None:
-            await self.emit(
-                {"type": "LOG_STREAM", "delivery_id": delivery_id, "phase": phase, "job_id": job_id, "stream": stream, "chunk": chunk}
-            )
-
-        result: dict[str, Any] = {"type": "STAGE_FINISHED", "delivery_id": delivery_id, "phase": phase, "job_id": job_id}
-        try:
-            async with self.slots:
-                worktrees = self.worktrees
-                path = worktrees.delivery_path(str(delivery_id))
-                async with worktrees.lock(path):
-                    await worktrees.ensure_delivery_worktree(str(delivery_id), job["base_branch"], log)
-                    await self._prepare_worktree(job, path, log)
-                    output = await self._run_steps(
-                        job, lambda step, chained, _warnings: build_stage_prompt(job, step, chained), log, cwd=path
-                    )
-            result.update(status="success", output=output)
-        except asyncio.CancelledError:
-            result.update(status="cancelled")
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Stage job %s failed", job_id)
-            await log("stderr", f"✖ {exc}\n")
-            result.update(status="failed", error=str(exc))
-        await self.emit(result)
+    async def run_epic_job(self, job: dict[str, Any]) -> None:
+        """The epic's preparation (feature branch, ADRs, card generation, feature PR) is not implemented yet:
+        the job is reported as failed so the epic shows why instead of waiting forever."""
+        epic_id, job_id, action = job["epic_id"], job["job_id"], job.get("action")
+        error = f"Ação de épico não suportada por este runner: {action}"
+        await self.emit({"type": "LOG_STREAM", "epic_id": epic_id, "job_id": job_id, "stream": "stderr", "chunk": f"✖ {error}\n"})
+        await self.emit(
+            {"type": "EPIC_FINISHED", "epic_id": epic_id, "job_id": job_id, "action": action, "status": "failed", "error": error}
+        )
 
     # ---------- discover turns ----------
 
@@ -587,7 +551,7 @@ class Executor:
         }
         parsers: list[AgentOutputParser] = []
         try:
-            # No slot: the turn reads its own worktree and never waits for a card or stage job (R4, FR-011).
+            # No slot: the turn reads its own worktree and never waits for a card or epic job (R4, FR-011).
             worktree = self._discover_worktree(job)
             await worktree.prepare(job["base_branch"], log)
             async with worktree.turn():

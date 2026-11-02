@@ -78,11 +78,6 @@ async def worktree_add(
         await _git(origin, "worktree", "add", "--quiet", str(path), branch)
 
 
-async def worktree_add_detached(origin: Path, path: Path, start: str) -> None:
-    """Adds a worktree of `origin` at `path` in a detached HEAD on `start` (no local branch)."""
-    await _git(origin, "worktree", "add", "--quiet", "--detach", str(path), start)
-
-
 async def worktree_remove(origin: Path, path: Path) -> None:
     """Removes the worktree at `path`, discarding whatever it has pending (`--force`)."""
     await _git(origin, "worktree", "remove", "--force", str(path))

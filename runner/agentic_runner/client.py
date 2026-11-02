@@ -23,7 +23,7 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v3: `previous_output` of restarted chains; v4: DISCOVER_DISPATCH / DISCOVER_FINISHED;
 # v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027;
 # v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028).
-PROTOCOL_VERSION = 6
+PROTOCOL_VERSION = 7
 
 
 class AuthenticationError(RuntimeError):
@@ -186,8 +186,8 @@ class RunnerClient:
 
     async def _handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
-        if kind in ("JOB_DISPATCH", "STAGE_DISPATCH"):
-            target = message.get("task_id") or f"{message.get('phase')} of delivery {message.get('delivery_id')}"
+        if kind in ("JOB_DISPATCH", "EPIC_DISPATCH"):
+            target = message.get("task_id") or f"{message.get('action')} of epic {message.get('epic_id')}"
             self.on_status(f"job received: {target}")
             self.executor.submit(message)
         elif kind == "DISCOVER_DISPATCH":
@@ -206,10 +206,10 @@ class RunnerClient:
             # Background task: waiting for the worktree's job must not block the message loop (FR-038).
             self.executor.release_worktree(str(message.get("kind")), str(message.get("id") or ""))
         elif kind == "WORKTREE_SYNC":
-            cards, deliveries = message.get("cards"), message.get("deliveries")
-            if isinstance(cards, list) and isinstance(deliveries, list):
-                self.executor.sync_worktrees([str(c) for c in cards], [str(d) for d in deliveries])
+            cards, epics = message.get("cards"), message.get("epics")
+            if isinstance(cards, list) and isinstance(epics, list):
+                self.executor.sync_worktrees([str(c) for c in cards], [str(e) for e in epics])
             else:  # a malformed list would remove every worktree
-                logger.warning("Ignoring WORKTREE_SYNC without card and delivery lists")
+                logger.warning("Ignoring WORKTREE_SYNC without card and epic lists")
         elif kind == "ERROR":
             logger.error("Server error: %s", message.get("detail"))

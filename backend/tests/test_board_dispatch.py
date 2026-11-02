@@ -98,16 +98,18 @@ def test_final_column_archives_and_is_the_only_one_that_can(client: TestClient) 
     assert (moved["column"], moved["is_archived"]) == ("production", True)
 
 
-def test_delivery_cards_only_on_the_default_board(client: TestClient) -> None:
+def test_epic_cards_live_on_any_board(client: TestClient) -> None:
+    """Feature 029 (FR-025) lifts the "delivery cards only on the default board" rule of feature 026."""
     project = make_project(client)
     spec = _board(client, project["id"])
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    body = {"title": "T", "delivery_id": delivery["id"], "board_id": spec["id"]}
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    body = {"title": "T", "epic_id": epic["id"], "board_id": spec["id"]}
     response = client.post(f"/api/v1/projects/{project['id']}/cards", json=body)
-    assert (response.status_code, response.json()["code"]) == (422, "delivery_card_board")
+    assert response.status_code == 201, response.text
+    assert (response.json()["board_id"], response.json()["epic_id"]) == (spec["id"], epic["id"])
     standalone = _card(client, project["id"], spec["id"])
-    linked = client.patch(f"/api/v1/cards/{standalone['id']}", json={"delivery_id": delivery["id"]})
-    assert (linked.status_code, linked.json()["code"]) == (422, "delivery_card_board")
+    linked = client.patch(f"/api/v1/cards/{standalone['id']}", json={"epic_id": epic["id"]})
+    assert linked.status_code == 200 and linked.json()["epic_id"] == epic["id"]
 
 
 def test_board_lists_only_the_requested_board(client: TestClient) -> None:

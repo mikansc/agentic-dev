@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns, makeCard, renderWithProviders, withProject } from '../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, renderWithProviders, withProject } from '../test/utils';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 const main = makeBoard();
@@ -18,10 +18,10 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'listBoards').mockResolvedValue([main, spec]);
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
-    vi.spyOn(api, 'listDeliveries').mockResolvedValue([]);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     vi.spyOn(api, 'getBoard').mockImplementation(async (_p, boardId) =>
       boardId === 'b2'
-        ? [makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', delivery_id: null })]
+        ? [makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null })]
         : [makeCard({ id: 'm1', title: 'Setup auth' })],
     );
   });
@@ -74,6 +74,15 @@ describe('BoardPage', () => {
     expect(screen.queryByLabelText(/entrega/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/título/i), 'Nova spec');
     await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
-    expect(create).toHaveBeenCalledWith('p1', { title: 'Nova spec', description: '', delivery_id: null, board_id: 'b2' });
+    expect(create).toHaveBeenCalledWith('p1', { title: 'Nova spec', description: '', epic_id: null, board_id: 'b2' });
+  });
+
+  it('filters by epic from ?epic= and removes the filter from its chip (feature 029)', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: 'Auth' }));
+    render('/projects/p1/board?board=SPEC&epic=e1');
+    expect(await screen.findByText('Épico: Auth')).toBeInTheDocument();
+    await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b2', 'e1'));
+    await userEvent.click(screen.getByRole('button', { name: 'Remover filtro do épico' }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
   });
 });

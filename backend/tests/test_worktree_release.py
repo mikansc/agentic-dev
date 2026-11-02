@@ -1,4 +1,4 @@
-"""Job worktrees end with the cycle of their card or delivery (feature 028, US5; research R2, R4)."""
+"""Job worktrees end with the cycle of their card or epic (feature 028, US5; research R2, R4)."""
 
 from typing import Any
 
@@ -13,7 +13,7 @@ from tests.conftest import (
     sync_runner,
 )
 
-REASON = "Replaced by another delivery"
+REASON = "Replaced by another epic"
 
 
 def _card(client: TestClient, project_id: str, title: str = "Fix login", board_id: str | None = None) -> dict[str, Any]:
@@ -24,15 +24,15 @@ def _card(client: TestClient, project_id: str, title: str = "Fix login", board_i
     return result
 
 
-def _delivery(client: TestClient, project_id: str, title: str = "Auth") -> dict[str, Any]:
-    response = client.post(f"/api/v1/projects/{project_id}/deliveries", json={"title": title})
+def _epic(client: TestClient, project_id: str, title: str = "Auth") -> dict[str, Any]:
+    response = client.post(f"/api/v1/projects/{project_id}/epics", json={"title": title})
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
     return result
 
 
-def _delivery_card(client: TestClient, delivery_id: str, title: str) -> dict[str, Any]:
-    response = client.post(f"/api/v1/deliveries/{delivery_id}/cards", json={"title": title})
+def _epic_card(client: TestClient, epic_id: str, title: str) -> dict[str, Any]:
+    response = client.post(f"/api/v1/epics/{epic_id}/cards", json={"title": title})
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
     return result
@@ -69,35 +69,35 @@ def test_deleting_a_card_releases_its_worktree(client: TestClient) -> None:
     assert [_releases(m) for m in sent] == [[("card", card["id"])]] * 2
 
 
-def test_archiving_a_delivery_releases_it_and_its_cards(client: TestClient) -> None:
+def test_archiving_an_epic_releases_it_and_its_cards(client: TestClient) -> None:
     project = make_project(client)
-    delivery = _delivery(client, project["id"])
-    cards = [_delivery_card(client, delivery["id"], t) for t in ("One", "Two")]
+    epic = _epic(client, project["id"])
+    cards = [_epic_card(client, epic["id"], t) for t in ("One", "Two")]
     with client.websocket_connect("/ws/runners") as runner:
         register_runner(runner, project["runner_token"])
         response = client.post(
-            f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}/archive", json={"reason": REASON}
+            f"/api/v1/projects/{project['id']}/epics/{epic['id']}/archive", json={"reason": REASON}
         )
         assert response.status_code == 200, response.text
         released = _releases(sync_runner(runner))
-    assert released[0] == ("delivery", delivery["id"])
+    assert released[0] == ("epic", epic["id"])
     assert sorted(released[1:]) == sorted(("card", c["id"]) for c in cards)
 
 
-def test_deleting_a_delivery_releases_it_and_its_cards(client: TestClient) -> None:
+def test_deleting_an_epic_releases_it_and_its_cards(client: TestClient) -> None:
     project = make_project(client)
-    delivery = _delivery(client, project["id"])
-    card = _delivery_card(client, delivery["id"], "One")
+    epic = _epic(client, project["id"])
+    card = _epic_card(client, epic["id"], "One")
     with client.websocket_connect("/ws/runners") as runner:
         register_runner(runner, project["runner_token"])
         response = client.request(
             "DELETE",
-            f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}",
-            json={"confirm_title": delivery["title"]},
+            f"/api/v1/projects/{project['id']}/epics/{epic['id']}",
+            json={"confirm_title": epic["title"]},
         )
         assert response.status_code == 204, response.text
         released = _releases(sync_runner(runner))
-    assert released == [("delivery", delivery["id"]), ("card", card["id"])]
+    assert released == [("epic", epic["id"]), ("card", card["id"])]
 
 
 def test_cancelling_stopping_or_force_moving_keeps_the_worktree(client: TestClient) -> None:
@@ -140,14 +140,14 @@ def test_runner_receives_worktree_sync_before_the_queue_is_dispatched(client: Te
     on_other_board = _card(client, project["id"], "Spec", other_board.json()["id"])
     archived = _card(client, project["id"], "Archived")
     set_card(archived["id"], is_archived=True)
-    kept_delivery = _delivery(client, project["id"], "Kept")
-    kept_card = _delivery_card(client, kept_delivery["id"], "Kept card")
-    gone_delivery = _delivery(client, project["id"], "Gone")
-    gone_card = _delivery_card(client, gone_delivery["id"], "Gone card")
-    archived_delivery = client.post(
-        f"/api/v1/projects/{project['id']}/deliveries/{gone_delivery['id']}/archive", json={"reason": REASON}
+    kept_epic = _epic(client, project["id"], "Kept")
+    kept_card = _epic_card(client, kept_epic["id"], "Kept card")
+    gone_epic = _epic(client, project["id"], "Gone")
+    gone_card = _epic_card(client, gone_epic["id"], "Gone card")
+    archived_epic = client.post(
+        f"/api/v1/projects/{project['id']}/epics/{gone_epic['id']}/archive", json={"reason": REASON}
     )
-    assert archived_delivery.status_code == 200, archived_delivery.text
+    assert archived_epic.status_code == 200, archived_epic.text
 
     with client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
@@ -164,5 +164,5 @@ def test_runner_receives_worktree_sync_before_the_queue_is_dispatched(client: Te
     assert sync["type"] == "WORKTREE_SYNC" and sync["project_id"] == project["id"]
     assert sorted(sync["cards"]) == sorted([queued["id"], on_other_board["id"], kept_card["id"]])
     assert archived["id"] not in sync["cards"] and gone_card["id"] not in sync["cards"]
-    assert sync["deliveries"] == [kept_delivery["id"]]
+    assert sync["epics"] == [kept_epic["id"]]
     assert (dispatch["type"], dispatch["task_id"]) == ("JOB_DISPATCH", queued["id"])

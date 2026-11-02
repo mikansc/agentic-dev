@@ -15,14 +15,13 @@ import {
   type Board,
   type BoardColumn,
   type BoardColumns,
-  type DeliverySummary,
+  type EpicSummary,
+  type Epic,
   type Idea,
   type IdeaMessage,
   type IdeaTurn,
   type Me,
-  type PhaseConfig,
   type Pipeline,
-  type PipelineStep,
   type Project,
   type TaskCard,
 } from '../types/api';
@@ -102,7 +101,8 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
   return {
     id: 'card-1',
     project_id: 'p1',
-    delivery_id: 'd1',
+    epic_id: 'e1',
+    epic_title: 'Autenticação via GitHub',
     board_id: 'b1',
     number: 1,
     key: 'DE-1',
@@ -125,41 +125,8 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
   };
 }
 
-/** The default lifecycle every project starts with (backend DEFAULT_PHASES). */
-export const DEFAULT_PHASES: [key: string, name: string, description: string][] = [
-  ['discovery', 'Discovery', 'Requisitos, escopo e critérios de aceite'],
-  ['technical_studies', 'Estudos Técnicos', 'Inspeção do código e provas de viabilidade'],
-  ['technical_decisions', 'Decisões Técnicas', 'Decisões de arquitetura registradas em ADRs'],
-  ['task_breakdown', 'Lista de Tarefas', 'Quebra em tarefas que viram cards no Kanban'],
-  ['execution', 'Execução', 'Implementação das tarefas no Kanban'],
-];
-
-export function makePhaseConfig(overrides: Partial<PhaseConfig> = {}): PhaseConfig {
-  return {
-    version: 0,
-    editable: true,
-    active_deliveries: 0,
-    phases: DEFAULT_PHASES.map(([key, name, description], position) => ({
-      key,
-      name,
-      description,
-      position,
-      fixed: key === 'task_breakdown' || key === 'execution',
-      agent_count: 0,
-    })),
-    ...overrides,
-  };
-}
-
-/** Steps of one phase pipeline, for tests that read or seed them by key. */
-export function phaseSteps(pipeline: Pipeline, key: string): PipelineStep[] {
-  return pipeline.phases.find((p) => p.key === key)!.steps;
-}
-
 export function emptyPipeline(): Pipeline {
-  return {
-    phases: DEFAULT_PHASES.filter(([key]) => key !== 'execution').map(([key, name]) => ({ key, name, steps: [] })),
-  };
+  return { discover: [], technical: [], card_generation: [] };
 }
 
 /** A board of project p1 (feature 026); `b1` / DE is the default one. */
@@ -220,7 +187,7 @@ export function makeRun(overrides: Partial<AgentRun> = {}): AgentRun {
     id: 'run-1',
     job_id: 'job-1',
     card_id: 'card-1',
-    delivery_id: null,
+    epic_id: null,
     scope: 'column',
     target: 'review',
     step_index: 0,
@@ -246,19 +213,46 @@ export function makeRun(overrides: Partial<AgentRun> = {}): AgentRun {
   };
 }
 
-export function makeDelivery(overrides: Partial<DeliverySummary> = {}): DeliverySummary {
+export function makeEpicSummary(overrides: Partial<EpicSummary> = {}): EpicSummary {
   return {
-    id: 'd1',
+    id: 'e1',
     project_id: 'p1',
     title: 'Autenticação via GitHub',
     objective: 'Login com GitHub',
-    phase: 'discovery',
-    phase_name: 'Discovery',
+    status: 'planning',
+    cards_total: 0,
+    cards_done: 0,
     archived_at: null,
     archived_by: null,
     archive_reason: null,
     created_at: '2026-10-20T10:00:00Z',
     updated_at: '2026-10-20T10:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeEpic(overrides: Partial<Epic> = {}): Epic {
+  return {
+    ...makeEpicSummary(),
+    prd: '# PRD\n\n## Requisitos\n- RF-01 Login',
+    prd_approved_at: '2026-10-20T10:00:00Z',
+    prd_approved_by_id: 'u1',
+    prd_approved_by: 'admin',
+    technical_summary: null,
+    technical_revision: 0,
+    approved_by_id: null,
+    approved_by: null,
+    approved_revision: null,
+    target_board_id: null,
+    feature_branch: null,
+    cards_generated_revision: null,
+    prepare_error: null,
+    completed_at: null,
+    source_idea_id: null,
+    technical_conversation_id: null,
+    open_round: null,
+    decisions: [],
+    cards: [],
     ...overrides,
   };
 }
@@ -338,7 +332,7 @@ export function makeIdea(overrides: Partial<Idea> = {}): Idea {
     status: 'refining',
     created_at: '2026-10-28T10:00:00Z',
     updated_at: '2026-10-28T10:00:00Z',
-    delivery_id: null,
+    epic_id: null,
     has_active_turn: false,
     initial_text: 'Quero exportar relatórios em PDF',
     messages: [makeIdeaMessage()],

@@ -88,7 +88,7 @@ No máximo 4 perguntas por vez; os rótulos das opções não se repetem dentro 
 Quando o usuário pedir o fechamento, responda apenas com:
 
 ```json
-{"type": "prd", "title": "Título da Entrega", "objective": "1 a 3 frases", "prd": "Markdown do PRD"}
+{"type": "prd", "title": "Título do Épico", "objective": "1 a 3 frases", "prd": "Markdown do PRD"}
 ```
 
 O PRD segue este template:
@@ -107,7 +107,7 @@ O PRD segue este template:
 
 DEFAULT_DISCOVER_AGENT = DiscoverAgentDefaults(
     name="Discover",
-    description="Refina ideias de produto em conversa com o usuário e gera o PRD da Entrega.",
+    description="Refina ideias de produto em conversa com o usuário e gera o PRD do Épico.",
     prompt=_PROMPT,
 )
 

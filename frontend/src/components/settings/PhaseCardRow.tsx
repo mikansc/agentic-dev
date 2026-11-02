@@ -14,7 +14,7 @@ import { FastForward, GripVertical, Lock, MoreHorizontal, Pencil, Trash2 } from 
 import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Muted, Row } from '../../styles/ui';
-import type { Agent, ProjectPhase } from '../../types/api';
+import type { Agent } from '../../types/api';
 import { Modal } from '../layout/Modal';
 import { StepList } from './PipelineBox';
 import type { StepDraft } from './StepEditor';
@@ -99,8 +99,18 @@ const Menu = styled.div`
   box-shadow: ${({ theme }) => theme.shadow};
 `;
 
-/** An item of the row: a delivery phase, or a board column shaped like one (feature 026). */
-export type RowItem = ProjectPhase & { auto_advance?: boolean };
+/** An item of the row: a board column (feature 026). The row was first written for the delivery phases,
+ * removed by feature 029, hence the "phase" names below. */
+export interface RowItem {
+  key: string;
+  name: string;
+  description: string | null;
+  position: number;
+  /** The fixed columns (initial and final): renamable, never removed or moved. */
+  fixed: boolean;
+  agent_count: number;
+  auto_advance?: boolean;
+}
 
 /** Words of the row's items: delivery phases, or the columns of a board (feature 026). */
 export interface RowNoun {
@@ -115,7 +125,7 @@ export interface RowNoun {
 export const PHASE_NOUN: RowNoun = {
   one: 'fase',
   this: 'Esta fase',
-  removeNote: 'Entregas arquivadas mantêm o relatório com esta fase. A fase é removida ao confirmar.',
+  removeNote: 'A fase é removida ao confirmar.',
 };
 
 export const COLUMN_NOUN: RowNoun = {
@@ -275,14 +285,13 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...step
   );
 }
 
-/** Execution's agents live in the columns of each board, so its card only points there (research R8 of feature 023). */
+/** A fixed item (a board's initial and final columns): editable texts, never moved or removed. */
 function FixedCard({
   phase,
   noun,
   onEdit,
-  onGoToBoards,
   ...steps
-}: StepProps & Pick<CardProps, 'phase' | 'onEdit'> & { noun: RowNoun; onGoToBoards?: () => void }) {
+}: StepProps & Pick<CardProps, 'phase' | 'onEdit'> & { noun: RowNoun }) {
   const fixedLabel = `${noun.one[0]!.toUpperCase()}${noun.one.slice(1)} fixa`;
   return (
     <Card data-testid={`phase-card-${phase.key}`}>
@@ -297,18 +306,7 @@ function FixedCard({
         </Button>
       </Head>
       {phase.description && <Description>{phase.description}</Description>}
-      {noun === PHASE_NOUN && phase.key === 'execution' ? (
-        <>
-          <Muted>Os agentes da Execução são configurados nas colunas de cada quadro Kanban.</Muted>
-          <div>
-            <Button type="button" $variant="ghost" onClick={onGoToBoards}>
-              Quadros Kanban
-            </Button>
-          </div>
-        </>
-      ) : (
-        <PhaseSteps phase={phase} disabled={false} {...steps} />
-      )}
+      <PhaseSteps phase={phase} disabled={false} {...steps} />
     </Card>
   );
 }
@@ -323,8 +321,6 @@ interface Props extends StepProps {
   onRemove: (phase: RowItem) => void;
   /** `toIndex` counts the free phases only. */
   onMove: (key: string, toIndex: number) => void;
-  /** Link of the Execution card; phases only. */
-  onGoToBoards?: () => void;
   /** Phases by default; the columns of a board reuse the row (feature 026). */
   noun?: RowNoun;
   ariaLabel?: string;
@@ -344,9 +340,8 @@ export function PhaseCardRow({
   onEdit,
   onRemove,
   onMove,
-  onGoToBoards,
   noun = PHASE_NOUN,
-  ariaLabel = 'Fases da entrega',
+  ariaLabel = 'Colunas',
   ...steps
 }: Props) {
   const sensors = useSensors(
@@ -406,7 +401,7 @@ export function PhaseCardRow({
           ))}
         </SortableContext>
         {fixed.map((phase) => (
-          <FixedCard key={phase.key} phase={phase} noun={noun} onEdit={onEdit} onGoToBoards={onGoToBoards} {...steps} />
+          <FixedCard key={phase.key} phase={phase} noun={noun} onEdit={onEdit} {...steps} />
         ))}
       </CardRow>
     </DndContext>
