@@ -1,16 +1,15 @@
 """The default discover agent every project starts with, and the close instruction (R9, R10).
 
 Kept free of ORM imports at module level: migration 0010 reads these constants to seed existing projects.
+The seeding rule itself lives in `app.services.default_agents` (feature 030).
 """
 
-import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import DISCOVER_TARGET, PipelineScope
+from app.models.enums import PipelineScope
 
 if TYPE_CHECKING:
     from app.models import Agent, Project
@@ -176,51 +175,9 @@ def is_discover_compatible(can_write: bool, command: str | None) -> bool:
 async def ensure_discover_defaults(session: AsyncSession, project: "Project") -> "Agent | None":
     """Gives the project a discover step when it has none; idempotent. Returns the linked agent.
 
-    Reuses a compatible agent named "Discover", otherwise creates the default under the first free
-    name of DISCOVER_AGENT_NAMES (R10). Migration 0010 replicates this rule in SQL.
+    Delegates to the rule shared by the three project stages (`default_agents.ensure_stage_default`,
+    feature 030); migration 0010 replicates it in SQL.
     """
-    from app.models import Agent, PipelineStep
+    from app.services.default_agents import ensure_stage_default
 
-    existing = await session.scalar(
-        select(PipelineStep.id).where(PipelineStep.project_id == project.id, PipelineStep.scope == PipelineScope.DISCOVER)
-    )
-    if existing is not None:
-        return None
-    by_name = {
-        agent.name: agent
-        for agent in (
-            await session.scalars(
-                select(Agent).where(Agent.project_id == project.id, Agent.name.in_(DISCOVER_AGENT_NAMES))
-            )
-        ).all()
-    }
-    agent: Agent | None = None
-    for name in DISCOVER_AGENT_NAMES:
-        found = by_name.get(name)
-        if found is None:
-            agent = Agent(
-                id=uuid.uuid4(),
-                project_id=project.id,
-                name=name,
-                description=DEFAULT_DISCOVER_AGENT.description,
-                model=DEFAULT_DISCOVER_AGENT.model,
-                prompt=DEFAULT_DISCOVER_AGENT.prompt,
-                skills=list(DEFAULT_DISCOVER_AGENT.skills),
-                command=DEFAULT_DISCOVER_AGENT.command,
-                can_write=DEFAULT_DISCOVER_AGENT.can_write,
-            )
-            session.add(agent)
-            break
-        if is_discover_compatible(found.can_write, found.command):
-            agent = found
-            break
-    if agent is None:
-        return None
-    await session.flush()
-    session.add(
-        PipelineStep(
-            project_id=project.id, scope=PipelineScope.DISCOVER, target=DISCOVER_TARGET, position=0, agent_id=agent.id
-        )
-    )
-    await session.flush()
-    return agent
+    return await ensure_stage_default(session, project.id, PipelineScope.DISCOVER)

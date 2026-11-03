@@ -33,10 +33,10 @@ from app.models import (
 from app.models.discover import IDEA_TITLE_MAX
 from app.models.mixins import utcnow
 from app.schemas.tech_decision import ReviewItem, TechDecisionVersionRead
-from app.services import agent_presets
+from app.services import default_agents
 from app.services import discover as discover_service
 from app.services import projects as project_service
-from app.services.discover_defaults import is_discover_compatible, tech_start_message
+from app.services.discover_defaults import tech_start_message
 from app.services.discover_envelope import DecisionsEnvelope, EnvelopeDecision
 from app.services.epic_archive import ensure_active
 from app.services.errors import (
@@ -84,21 +84,17 @@ async def check_round_open(session: AsyncSession, idea: DiscoverIdea) -> None:
 
 
 async def ensure_technical_step(session: AsyncSession, project_id: uuid.UUID) -> PipelineStep:
-    """The project's technical step; without one, the "Arquiteto técnico" preset is created and linked.
+    """The project's technical step; without one, the stage default is linked (feature 030, FR-003).
 
-    Commits when it links the preset.
+    Commits when it links the default.
     """
     steps = await project_service.get_steps(session, project_id, PipelineScope.TECHNICAL, TECHNICAL_TARGET)
     if steps:
         return steps[0]
-    agent = await agent_presets.ensure_preset(session, project_id, agent_presets.TECHNICAL_ARCHITECT)
-    if not is_discover_compatible(agent.can_write, agent.command):
-        raise DiscoverAgentMissingError("Nenhum agente de refinamento técnico configurado")
-    session.add(
-        PipelineStep(
-            project_id=project_id, scope=PipelineScope.TECHNICAL, target=TECHNICAL_TARGET, position=0, agent_id=agent.id
+    if await default_agents.ensure_stage_default(session, project_id, PipelineScope.TECHNICAL) is None:
+        raise DiscoverAgentMissingError(
+            'Nenhum agente compatível para o refinamento técnico: renomeie ou ajuste o agente "Arquiteto técnico"'
         )
-    )
     await session.commit()
     steps = await project_service.get_steps(session, project_id, PipelineScope.TECHNICAL, TECHNICAL_TARGET)
     return steps[0]

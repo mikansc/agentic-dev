@@ -16,9 +16,9 @@ def test_create_and_list_agents(client: TestClient) -> None:
 
     make_agent(client, project["id"], name="Analyst")
     listed = client.get(url).json()
-    # "Discover" is seeded with every project (feature 019).
-    assert [a["name"] for a in listed] == ["Analyst", "Discover", "Reviewer"]
-    assert [a["usage_count"] for a in listed] == [0, 1, 0]
+    # The stage defaults are seeded with every project (features 019 and 030).
+    assert [a["name"] for a in listed] == ["Analyst", "Arquiteto técnico", "Discover", "Gerador de cards", "Reviewer"]
+    assert [a["usage_count"] for a in listed] == [0, 1, 1, 1, 0]
 
 
 def test_name_must_be_unique_per_project(client: TestClient) -> None:
@@ -30,7 +30,12 @@ def test_name_must_be_unique_per_project(client: TestClient) -> None:
     # Another project can reuse the name, and does not see the first project's agents.
     other = make_project(client, name="Other")
     make_agent(client, other["id"], name="Reviewer")
-    assert [a["name"] for a in client.get(f"/api/v1/projects/{other['id']}/agents").json()] == ["Discover", "Reviewer"]
+    assert [a["name"] for a in client.get(f"/api/v1/projects/{other['id']}/agents").json()] == [
+        "Arquiteto técnico",
+        "Discover",
+        "Gerador de cards",
+        "Reviewer",
+    ]
 
 
 def test_validation_errors(client: TestClient) -> None:
@@ -103,7 +108,11 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
     client.put(f"/api/v1/projects/{pid}/pipeline", json={"card_generation": []})
     client.put(f"/api/v1/boards/{board['id']}/pipeline", json={"columns": {"doing": []}})
     assert client.delete(f"/api/v1/projects/{pid}/agents/{agent['id']}").status_code == 204
-    assert [a["name"] for a in client.get(f"/api/v1/projects/{pid}/agents").json()] == ["Discover"]
+    assert [a["name"] for a in client.get(f"/api/v1/projects/{pid}/agents").json()] == [
+        "Arquiteto técnico",
+        "Discover",
+        "Gerador de cards",
+    ]
 
 
 def test_agent_changes_are_broadcast(client: TestClient) -> None:

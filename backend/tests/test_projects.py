@@ -98,12 +98,33 @@ def test_default_pipeline_has_the_project_level_scopes(client: TestClient) -> No
     pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
     # Column agents live on each board (feature 026); the phase pipelines are gone (feature 029).
     assert set(pipeline) == {"discover", "technical", "card_generation"}
-    assert [s["agent"]["name"] for s in pipeline["discover"]] == ["Discover"]
-    assert (pipeline["technical"], pipeline["card_generation"]) == ([], [])
+    # Each stage starts with its default agent (feature 030).
+    assert {scope: [s["agent"]["name"] for s in steps] for scope, steps in pipeline.items()} == {
+        "discover": ["Discover"],
+        "technical": ["Arquiteto técnico"],
+        "card_generation": ["Gerador de cards"],
+    }
+    assert all(steps[0]["chain_previous"] is False for steps in pipeline.values())
     board = default_board(client, project["id"])
     columns = client.get(f"/api/v1/boards/{board['id']}/pipeline").json()["columns"]
     assert list(columns) == ["backlog", "todo", "doing", "review", "staging", "production"]
     assert all(steps == [] for steps in columns.values())
+
+
+def test_new_project_has_the_default_epic_agents(client: TestClient) -> None:
+    project = make_project(client)
+    agents = {a["name"]: a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json()}
+    for name in ("Discover", "Arquiteto técnico", "Gerador de cards"):
+        agent = agents[name]
+        assert (agent["can_write"], agent["command"]) == (False, None)
+        assert agent["description"] and agent["prompt"]
+    pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
+    linked = {scope: steps[0]["agent_id"] for scope, steps in pipeline.items()}
+    assert linked == {
+        "discover": agents["Discover"]["id"],
+        "technical": agents["Arquiteto técnico"]["id"],
+        "card_generation": agents["Gerador de cards"]["id"],
+    }
 
 
 def test_project_pipeline_no_longer_takes_columns(client: TestClient) -> None:
@@ -228,7 +249,7 @@ def test_create_project_seeds_the_discover_agent(client: TestClient) -> None:
     from tests.conftest import run_db
 
     project = make_project(client)
-    agents = client.get(f"/api/v1/projects/{project['id']}/agents").json()
+    agents = [a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Discover"]
     assert [(a["name"], a["can_write"], a["command"], a["skills"]) for a in agents] == [("Discover", False, None, [])]
     assert "## Critérios de aceite" in agents[0]["prompt"]
 

@@ -209,7 +209,7 @@ CARDS_ENVELOPE = """```json
   "cards": [
     {
       "title": "Título curto do card (até 300 caracteres)",
-      "description": "Markdown com o que fazer e os critérios de aceite",
+      "description": "Markdown com ## Objetivo, ## Escopo, ## Critérios de aceite e ## Dependências",
       "requirement_refs": ["RF-07"],
       "decision_keys": ["D2"]
     }
@@ -266,7 +266,7 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
         + CARDS_ENVELOPE
         + "\n\nRegras: ao menos 1 card; `title` com até 300 caracteres; cada card cita ao menos um requisito "
         "(`RF-NN`, `RNF-NN`, `US-NN`) em `requirement_refs` ou uma decisão (`D<n>`) em `decision_keys`; use "
-        "só chaves de decisões listadas acima."
+        "só chaves de decisões listadas acima; devolva os cards na ordem de execução."
     )
     return "\n\n".join(p for p in parts if p)
 
