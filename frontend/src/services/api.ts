@@ -232,6 +232,12 @@ export const api = {
   /** Approves the technical epic at `revision`; its cards will go to `boardId`. */
   approveEpic: (projectId: string, epicId: string, revision: number, boardId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/approve`, { revision, board_id: boardId })),
+  /** Prepares a `prepare_failed` epic again (feature 029, US4). */
+  retryEpicPreparation: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/prepare/retry`)),
+  /** Generates cards for the decisions changed since the last generation. */
+  generateEpicCards: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/cards/generate`)),
   getDecisionVersions: (projectId: string, epicId: string, key: string) =>
     data<TechDecisionVersion[]>(http.get(`/projects/${projectId}/epics/${epicId}/decisions/${key}/versions`)),
   getEpicReport: (projectId: string, epicId: string) =>

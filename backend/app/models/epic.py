@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -27,6 +27,8 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
             " OR (archived_at IS NOT NULL AND archived_by IS NOT NULL AND archive_reason IS NOT NULL)",
             name="archive_fields_together",
         ),
+        # The project's slot queue reads epic jobs by queue time (US4).
+        Index("ix_epics_project_job_queued", "project_id", "job_queued_at"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -58,6 +60,12 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
     # technical_revision the cards were last generated from.
     cards_generated_revision: Mapped[int | None] = mapped_column(Integer, default=None)
     prepare_error: Mapped[str | None] = mapped_column(Text, default=None)
+    # The epic job queued or running on a runner (prepare, update_adrs, generate_cards), its card
+    # generation scope ("all" | "changed"), the dispatched job and its place in the slot queue (US4).
+    job_action: Mapped[str | None] = mapped_column(String(20), default=None)
+    job_scope: Mapped[str | None] = mapped_column(String(10), default=None)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    job_queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Set while the epic is archived (read-only, out of the list and the board). Not to be
     # confused with TaskCard.is_archived, which marks cards that reached Production.

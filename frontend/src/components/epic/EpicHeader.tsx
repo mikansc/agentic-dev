@@ -1,9 +1,12 @@
 import { ExternalLink, GitBranch, MessagesSquare } from 'lucide-react';
+import { useContext } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { ideaPath } from '../../routes/paths';
+import { repoWebUrl } from '../../services/repoUrl';
 import { Muted, Row } from '../../styles/ui';
 import type { Epic, FeaturePrState } from '../../types/api';
+import { ProjectContext } from '../layout/ProjectLayout';
 import { EpicActions } from './EpicActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
 
@@ -13,13 +16,15 @@ const Links = styled(Row)`
 `;
 
 const PR_STATE: Record<FeaturePrState, string> = {
-  open: 'aberto',
-  closed: 'fechado sem merge',
-  merged: 'mergeado',
+  open: 'Aberto',
+  closed: 'Fechado',
+  merged: 'Mergeado',
 };
 
 /** Title, objective, state, links (source idea, feature branch, feature PR) and the archive/delete actions. */
 export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => void }) {
+  // The repository is known inside a project page; elsewhere the branch is shown without a link.
+  const repoUrl = useContext(ProjectContext)?.project.repo_url;
   return (
     <Row $justify="space-between" style={{ alignItems: 'flex-start' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -34,11 +39,16 @@ export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => 
               <MessagesSquare size={13} aria-hidden /> Ver conversa de origem
             </Link>
           )}
-          {epic.feature_branch && (
-            <Muted>
-              <GitBranch size={13} aria-hidden /> {epic.feature_branch}
-            </Muted>
-          )}
+          {epic.feature_branch &&
+            (repoUrl ? (
+              <a href={`${repoWebUrl(repoUrl)}/tree/${epic.feature_branch}`} target="_blank" rel="noreferrer">
+                <GitBranch size={13} aria-hidden /> {epic.feature_branch}
+              </a>
+            ) : (
+              <Muted>
+                <GitBranch size={13} aria-hidden /> {epic.feature_branch}
+              </Muted>
+            ))}
           {epic.feature_pr_url && (
             <a href={epic.feature_pr_url} target="_blank" rel="noreferrer">
               <ExternalLink size={13} aria-hidden /> PR de feature

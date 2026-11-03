@@ -183,6 +183,50 @@ def parse_envelope(
     return None if isinstance(envelope, CloseEnvelope) else envelope
 
 
+# ---------- card generation (feature 029, US4) ----------
+
+CARD_TITLE_MAX = 300
+
+
+class EnvelopeCard(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: Annotated[Filled, Field(max_length=CARD_TITLE_MAX)]
+    description: str = ""
+    requirement_refs: list[Annotated[str, AfterValidator(_requirement_ref)]] = Field(default_factory=list)
+    decision_keys: list[str] = Field(default_factory=list)
+
+    @field_validator("decision_keys")
+    @classmethod
+    def _keys(cls, keys: list[str]) -> list[str]:
+        return [key.strip().upper() for key in keys if key.strip()]
+
+    @model_validator(mode="after")
+    def _traceable(self) -> "EnvelopeCard":
+        # Every card traces back to the PRD or to a decision (SC-002).
+        if not self.requirement_refs and not self.decision_keys:
+            raise ValueError("a card needs requirement_refs or decision_keys")
+        return self
+
+
+class CardsEnvelope(_Envelope):
+    """The card generator's answer (contracts/agent-envelope.md)."""
+
+    type: Literal["cards"]
+    cards: list[EnvelopeCard] = Field(min_length=1)
+
+
+def parse_cards_envelope(output: str) -> CardsEnvelope | None:
+    """The validated `cards` envelope of the generator's output, or None (the job then fails)."""
+    data = _candidate(output.strip())
+    if not isinstance(data, dict):
+        return None
+    try:
+        return CardsEnvelope.model_validate(data)
+    except ValidationError:
+        return None
+
+
 def _question(raw: DiscoverQuestion | Mapping[str, Any]) -> DiscoverQuestion:
     return raw if isinstance(raw, DiscoverQuestion) else DiscoverQuestion.model_validate(raw)
 

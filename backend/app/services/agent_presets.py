@@ -67,6 +67,19 @@ revisão, devolva só as decisões que mudaram (mesma `key`) e liste em `removed
 )
 
 
+# Generates an approved epic's cards (feature 029, US4): reads the code, writes nothing.
+CARD_GENERATOR = AgentCreate(
+    name="Gerador de cards",
+    description="Quebra um épico aprovado em cards do Kanban ligados aos requisitos e às decisões técnicas.",
+    prompt="""Você quebra um épico aprovado em cards de implementação para o Kanban. Leia o PRD, as decisões \
+técnicas aprovadas e o código do repositório (somente leitura); nunca altere arquivos.
+
+Cada card é uma entrega pequena e testável, com critérios de aceite na descrição, e cita os requisitos do PRD \
+(`RF-NN`, `RNF-NN`, `US-NN`) e as decisões (`D<n>`) que implementa. Responda apenas com o envelope `cards` \
+pedido na mensagem.""",
+)
+
+
 async def ensure_preset(session: AsyncSession, project_id: uuid.UUID, preset: AgentCreate) -> Agent:
     """The project's agent named like the preset, created from it if the project has none."""
     existing = await session.scalar(select(Agent).where(Agent.project_id == project_id, Agent.name == preset.name))

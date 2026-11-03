@@ -1,4 +1,7 @@
+import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -81,3 +84,43 @@ def epic_job(action: str = "prepare", **extra: Any) -> dict[str, Any]:
 
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout
+
+
+class FakeGh:
+    """The `gh` on PATH during a test (tests/fixtures/fake_gh.py): configure its state, read its calls."""
+
+    def __init__(self, state_path: Path) -> None:
+        self.state_path = state_path
+        self.write({"prs": {}, "calls": []})
+
+    def read(self) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(self.state_path.read_text())
+        return data
+
+    def write(self, state: dict[str, Any]) -> None:
+        self.state_path.write_text(json.dumps(state))
+
+    def update(self, **changes: Any) -> None:
+        self.write({**self.read(), **changes})
+
+    @property
+    def calls(self) -> list[list[str]]:
+        return list(self.read()["calls"])
+
+    @property
+    def prs(self) -> dict[str, dict[str, Any]]:
+        return dict(self.read()["prs"])
+
+
+@pytest.fixture
+def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGh:
+    bin_dir = tmp_path / "fake-bin"
+    bin_dir.mkdir()
+    script = Path(__file__).parent / "fixtures" / "fake_gh.py"
+    gh = bin_dir / "gh"
+    gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    gh.chmod(0o755)
+    fake = FakeGh(tmp_path / "fake-gh.json")
+    monkeypatch.setenv("FAKE_GH_STATE", str(fake.state_path))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    return fake

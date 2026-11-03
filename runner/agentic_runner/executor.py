@@ -1,8 +1,9 @@
 """Runs dispatched jobs locally and reports progress through `emit` (sent over the WebSocket).
 
 - JOB_DISPATCH  -> in the card's worktree (on its branch): column actions, then the column's steps in order.
-- EPIC_DISPATCH -> an action on an epic's feature branch, in the epic's worktree (feature 029). The actions
-  arrive with the epic's preparation; until then this runner reports them as not supported.
+- EPIC_DISPATCH -> an action on an epic's feature branch, in the epic's worktree (feature 029): `prepare`
+  (branch, ADRs, draft PR), `update_adrs` and `generate_cards` (the card generation agent). `finalize_pr`
+  and `check_pr` come with the epic's conclusion and are reported as not supported yet.
 - DISCOVER_DISPATCH -> one turn of an idea's refinement chat, read-only, in the project's discover
   worktree, resuming the idea's Claude Code session (research R3/R4).
 
@@ -92,6 +93,10 @@ class SessionNotFound(AgentFailed):
     """`--resume` failed because the Claude Code session does not exist on this machine."""
 
 
+class EpicJobError(RuntimeError):
+    """An epic job this runner cannot carry out."""
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -172,6 +177,74 @@ def render_technical_context(context: dict[str, Any]) -> str:
             lines.append(f"- {item['key']}{comment}")
         parts.append("\n".join(lines))
     return "\n\n".join(parts)
+
+
+CARDS_ENVELOPE = """```json
+{
+  "type": "cards",
+  "cards": [
+    {
+      "title": "Título curto do card (até 300 caracteres)",
+      "description": "Markdown com o que fazer e os critérios de aceite",
+      "requirement_refs": ["RF-07"],
+      "decision_keys": ["D2"]
+    }
+  ]
+}
+```"""
+
+
+def _render_decision(decision: dict[str, Any]) -> str:
+    refs = "transversal" if decision.get("cross_cutting") else ", ".join(decision.get("requirement_refs") or [])
+    return "\n".join(
+        [
+            f"### {decision.get('key', '?')} — {decision.get('title', '')} ({refs})",
+            str(decision.get("description", "")),
+            f"Trade-offs: {decision.get('tradeoffs', '')}",
+            f"Impactos: {decision.get('impacts', '')}",
+        ]
+    )
+
+
+def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | None = None) -> str:
+    """The card generation agent's prompt (feature 029, contracts/agent-envelope.md): the epic's PRD and
+    approved decisions, the scope and, for `changed`, the cards that already exist."""
+    context = job.get("context") or {}
+    scope = context.get("scope") or "all"
+    parts: list[str] = []
+    if step is not None:
+        parts.append(step.get("prompt") or f"You are {step['name']}.")
+        if step.get("skills"):
+            parts.append("Allowed skills: " + ", ".join(step["skills"]))
+    parts.append(
+        f"Você gera os cards de implementação do épico na feature branch `{job.get('feature_branch', '')}` "
+        "(somente leitura: não altere arquivos). Leia o PRD, as decisões aprovadas e o código, e quebre o "
+        "trabalho em cards atômicos e independentes sempre que possível."
+    )
+    parts.append(f"## PRD do épico\n{context.get('prd') or '(vazio)'}")
+    decisions = context.get("decisions") or []
+    if decisions:
+        heading = "## Decisões alteradas desde a última geração" if scope == "changed" else "## Decisões aprovadas"
+        parts.append("\n\n".join([heading, *(_render_decision(d) for d in decisions)]))
+    existing = context.get("existing_cards") or []
+    if scope == "changed":
+        lines = ["## Cards que já existem (não repita)"]
+        for card in existing:
+            refs = ", ".join([*(card.get("requirement_refs") or []), *(card.get("decision_keys") or [])])
+            lines.append(f"- {card.get('title', '')}" + (f" ({refs})" if refs else ""))
+        if not existing:
+            lines.append("- (nenhum)")
+        parts.append("\n".join(lines))
+        parts.append("Gere só os cards que as decisões alteradas exigem e que ainda não existem.")
+    parts.append(
+        "## Formato da resposta\n"
+        "Responda apenas com este envelope JSON (pode estar num bloco ```json), sem texto fora dele:\n\n"
+        + CARDS_ENVELOPE
+        + "\n\nRegras: ao menos 1 card; `title` com até 300 caracteres; cada card cita ao menos um requisito "
+        "(`RF-NN`, `RNF-NN`, `US-NN`) em `requirement_refs` ou uma decisão (`D<n>`) em `decision_keys`; use "
+        "só chaves de decisões listadas acima."
+    )
+    return "\n\n".join(p for p in parts if p)
 
 
 def render_discover_command(template: str, step: dict[str, Any], prompt: str, session_id: str | None) -> str:
@@ -503,14 +576,83 @@ class Executor:
     # ---------- epic jobs (feature 029) ----------
 
     async def run_epic_job(self, job: dict[str, Any]) -> None:
-        """The epic's preparation (feature branch, ADRs, card generation, feature PR) is not implemented yet:
-        the job is reported as failed so the epic shows why instead of waiting forever."""
+        """One action on the epic's feature branch, in the epic's worktree (contracts/runner-protocol.md).
+
+        `prepare`, `update_adrs` and `generate_cards` take a slot and hold the worktree's lock, like card
+        jobs. Any git or gh failure ends the job as failed with the reason.
+        """
         epic_id, job_id, action = job["epic_id"], job["job_id"], job.get("action")
-        error = f"Ação de épico não suportada por este runner: {action}"
-        await self.emit({"type": "LOG_STREAM", "epic_id": epic_id, "job_id": job_id, "stream": "stderr", "chunk": f"✖ {error}\n"})
-        await self.emit(
-            {"type": "EPIC_FINISHED", "epic_id": epic_id, "job_id": job_id, "action": action, "status": "failed", "error": error}
+
+        async def log(stream: str, chunk: str) -> None:
+            await self.emit({"type": "LOG_STREAM", "epic_id": epic_id, "job_id": job_id, "stream": stream, "chunk": chunk})
+
+        handlers: dict[str, Callable[[dict[str, Any], Path, Log], Awaitable[dict[str, Any]]]] = {
+            "prepare": self._epic_prepare,
+            "update_adrs": self._epic_update_adrs,
+            "generate_cards": self._epic_generate_cards,
+        }
+        result: dict[str, Any] = {"type": "EPIC_FINISHED", "epic_id": epic_id, "job_id": job_id, "action": action}
+        try:
+            handler = handlers.get(str(action))
+            if handler is None:
+                raise EpicJobError(f"Ação de épico ainda não suportada por este runner: {action}")
+            async with self.slots:
+                worktrees = self.worktrees
+                path = worktrees.epic_path(str(epic_id))
+                async with worktrees.lock(path):
+                    await worktrees.ensure_epic_worktree(str(epic_id), job["feature_branch"], job["base_branch"], log)
+                    result.update(await handler(job, path, log))
+            result["status"] = "success"
+        except asyncio.CancelledError:
+            result.update(status="cancelled", error="Job cancelled")
+        except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
+            logger.exception("Epic job %s (%s) failed", job_id, action)
+            await log("stderr", f"✖ {exc}\n")
+            result.update(status="failed", error=str(exc))
+        await self.emit(result)
+
+    @staticmethod
+    def _adr_files(job: dict[str, Any]) -> list[tuple[str, str]]:
+        return [(str(adr["path"]), str(adr["content"])) for adr in job.get("adrs") or []]
+
+    async def _epic_prepare(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
+        """Feature branch with the approved ADRs, pushed, and a draft PR to the base branch."""
+        branch, base = job["feature_branch"], job["base_branch"]
+        message = job.get("commit_message") or "docs(adr): decisões técnicas do épico"
+        if await git.write_files_and_commit(path, self._adr_files(job), message):
+            await log("system", f"ADRs gravadas e commitadas: {len(job.get('adrs') or [])}\n")
+        elif await git.branch_exists(path, f"origin/{base}") and await git.commits_ahead(path, f"origin/{base}") == 0:
+            # A PR needs a commit beyond the base: an epic without ADRs starts with an empty one.
+            await git.commit_empty(path, message)
+            await log("system", "Nenhuma ADR a gravar; commit vazio para abrir o PR\n")
+        await git.push(path, branch)
+        await log("system", f"Branch {branch} enviado para o origin\n")
+        pr = job.get("pr") or {}
+        url = await github.ensure_pull_request(
+            path, branch, base, pr.get("title") or branch, pr.get("body") or "", draft=True
         )
+        await log("system", f"Pull request: {url}\n")
+        return {"pr_url": url, "pr_state": "open"}
+
+    async def _epic_update_adrs(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
+        """The re-approved ADRs on the feature branch: committed and pushed only when something changed."""
+        branch = job["feature_branch"]
+        await git.pull_ff_only(path, branch)
+        message = job.get("commit_message") or "docs(adr): atualiza decisões técnicas do épico"
+        if await git.write_files_and_commit(path, self._adr_files(job), message):
+            await git.push(path, branch)
+            await log("system", "ADRs atualizadas e enviadas\n")
+        else:
+            await log("system", "ADRs sem mudanças; nada a commitar\n")
+        return {}
+
+    async def _epic_generate_cards(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
+        """Runs the card generation agent(s) in the epic's worktree; the backend parses the `cards` envelope."""
+        await self._prepare_worktree(job, path, log)
+        output = await self._run_steps(
+            job, lambda step, chained, warnings: build_card_generation_prompt(job, step), log, cwd=path
+        )
+        return {"output": output}
 
     # ---------- discover turns ----------
 

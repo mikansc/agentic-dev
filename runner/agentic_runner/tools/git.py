@@ -1,5 +1,6 @@
 import re
-from pathlib import Path
+from collections.abc import Iterable
+from pathlib import Path, PurePosixPath
 
 from agentic_runner.tools.process import run_capture
 
@@ -92,3 +93,49 @@ def checked_out_at(stderr: str) -> Path | None:
     """Where git says a branch is already checked out, from a failed `worktree add`; None for other errors."""
     match = _CHECKED_OUT_AT.search(stderr)
     return Path(match.group(1)) if match else None
+
+
+def _inside(path: Path, relative: str) -> Path:
+    """`relative` resolved inside `path`; absolute paths and `..` are refused."""
+    rel = PurePosixPath(relative)
+    if not relative or rel.is_absolute() or ".." in rel.parts:
+        raise GitError(f"Caminho inválido fora da worktree: {relative!r}")
+    return path / Path(*rel.parts)
+
+
+async def write_files_and_commit(path: Path, files: Iterable[tuple[str, str]], message: str) -> bool:
+    """Writes `(relative path, content)` files in the worktree, stages only them and commits if anything
+    changed. Returns whether a commit was made."""
+    written: list[str] = []
+    for relative, content in files:
+        target = _inside(path, relative)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+        written.append(relative)
+    if not written:
+        return False
+    await _git(path, "add", "--", *written)
+    code, _ = await run_capture(["git", "diff", "--cached", "--quiet", "--", *written], path)
+    if code == 0:
+        return False
+    await _git(path, "commit", "--quiet", "-m", message, "--", *written)
+    return True
+
+
+async def commits_ahead(path: Path, base: str) -> int:
+    """Commits of HEAD not in `base`."""
+    return int(await _git(path, "rev-list", "--count", f"{base}..HEAD") or "0")
+
+
+async def commit_empty(path: Path, message: str) -> None:
+    await _git(path, "commit", "--quiet", "--allow-empty", "-m", message)
+
+
+async def push(path: Path, branch: str) -> None:
+    """`git push --set-upstream origin <branch>`."""
+    await _git(path, "push", "--quiet", "--set-upstream", "origin", branch)
+
+
+async def pull_ff_only(path: Path, branch: str) -> None:
+    """Brings the branch up to `origin/<branch>`, refusing anything but a fast-forward."""
+    await _git(path, "pull", "--quiet", "--ff-only", "origin", branch)

@@ -197,6 +197,7 @@ _COMPUTED = {
     "prd_approved_by",
     "approved_by",
     "cards",
+    "job_state",
 }
 
 
@@ -229,6 +230,8 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "last_round": TechRoundRead.model_validate(last_round) if last_round is not None else None,
             "decisions": await decisions_read(session, epic.id),
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
+            # A failed job keeps its action (for "Tentar de novo") but is neither queued nor running.
+            "job_state": "running" if epic.job_id else "queued" if epic.job_queued_at else None,
         }
     )
 

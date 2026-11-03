@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import styled from 'styled-components';
 import type { DecisionDraft } from '../../hooks/useApprovalDraft';
 import type { Epic } from '../../types/api';
@@ -21,6 +22,12 @@ interface Props {
 
 /** The epic's current decisions, in order. */
 export function DecisionList({ epic, choiceOf, onChange }: Props) {
+  // Links from the Kanban cards land on `#D<n>`: bring that decision into view once the list renders.
+  const hasDecisions = epic.decisions.length > 0;
+  useEffect(() => {
+    const key = window.location.hash.slice(1);
+    if (hasDecisions && /^D\d+$/.test(key)) document.getElementById(key)?.scrollIntoView?.({ block: 'start' });
+  }, [hasDecisions]);
   return (
     <List aria-label="Decisões técnicas">
       {epic.decisions.map((decision) => (

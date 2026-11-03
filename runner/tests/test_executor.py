@@ -358,21 +358,6 @@ async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_pa
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
 
 
-async def test_epic_dispatch_is_reported_as_not_supported_yet() -> None:
-    """Epic jobs arrive with the epic's preparation (feature 029, US4); until then they fail with the reason."""
-    rec = Recorder()
-    await Executor(Path("."), rec).run_epic_job(epic_job("prepare"))
-    [finished] = rec.of("EPIC_FINISHED")
-    assert (finished["epic_id"], finished["job_id"], finished["action"], finished["status"]) == (
-        "e-1",
-        "e-job-1",
-        "prepare",
-        "failed",
-    )
-    assert "prepare" in finished["error"]
-    assert rec.of("LOG_STREAM")[0]["epic_id"] == "e-1"
-
-
 # ---------- discover turns ----------
 
 FAKE_CLAUDE = r'''

@@ -1,6 +1,6 @@
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { GitBranch, Package } from 'lucide-react';
+import { GitBranch, GitPullRequest, Package } from 'lucide-react';
 import styled from 'styled-components';
 import type { TaskCard } from '../../types/api';
 import { StatusBadge } from './StatusBadge';
@@ -97,6 +97,11 @@ export function CardContent({ card, queuePosition }: ContentProps) {
       {card.branch_name && (
         <Meta title={card.branch_name}>
           <GitBranch size={11} /> {card.branch_name}
+        </Meta>
+      )}
+      {card.pr_url && (
+        <Meta title={card.pr_url}>
+          <GitPullRequest size={11} aria-hidden /> {card.pr_merged_at ? 'PR mergeado' : 'PR aberto'}
         </Meta>
       )}
       {card.last_error && <Error>{card.last_error}</Error>}

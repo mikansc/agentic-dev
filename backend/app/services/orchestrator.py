@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
 from app.models import (
+    CARD_GENERATION_TARGET,
     AgentRun,
     AgentRunLog,
     AgentRunStatus,
@@ -71,6 +72,7 @@ from app.schemas.ws_messages import (
 from app.services import boards as board_service
 from app.services import card_chain
 from app.services import discover as discover_service
+from app.services import epic_execution
 from app.services import handoffs as handoff_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
@@ -181,22 +183,48 @@ class Orchestrator:
             ).all()
         )
 
+    @staticmethod
+    async def _queued_epics(session: AsyncSession, project_id: uuid.UUID) -> list[Epic]:
+        """Active epics whose job (prepare, update_adrs, generate_cards) waits to be dispatched (US4)."""
+        return list(
+            (
+                await session.scalars(
+                    select(Epic)
+                    .where(
+                        Epic.project_id == project_id,
+                        Epic.job_queued_at.is_not(None),
+                        Epic.job_id.is_(None),
+                        Epic.archived_at.is_(None),
+                    )
+                    .order_by(Epic.job_queued_at, Epic.id)
+                )
+            ).all()
+        )
+
     async def _queue(
         self, session: AsyncSession, project_id: uuid.UUID, card_statuses: Iterable[CardStatus]
-    ) -> list[TaskCard]:
-        """The project's single FIFO queue by `queued_at`, then `id` (research R5). Only cards for now;
-        epic jobs join it with feature 029's preparation (US4)."""
-        items = await self._queued_cards(session, project_id, card_statuses)
+    ) -> list[TaskCard | Epic]:
+        """The project's single FIFO queue of cards and epic jobs by `queued_at`, then `id` (research R5)."""
+        items: list[TaskCard | Epic] = [*await self._queued_cards(session, project_id, card_statuses)]
+        items += await self._queued_epics(session, project_id)
 
-        def key(item: TaskCard) -> tuple[bool, datetime | None, uuid.UUID]:
-            return (item.queued_at is not None, item.queued_at, item.id)
+        def key(item: TaskCard | Epic) -> tuple[bool, datetime | None, uuid.UUID]:
+            queued_at = item.job_queued_at if isinstance(item, Epic) else item.queued_at
+            return (queued_at is not None, queued_at, item.id)
 
         return sorted(items, key=key)
 
     async def _queue_not_empty(
-        self, session: AsyncSession, project_id: uuid.UUID, *, except_card: uuid.UUID | None = None
+        self,
+        session: AsyncSession,
+        project_id: uuid.UUID,
+        *,
+        except_card: uuid.UUID | None = None,
+        except_epic: uuid.UUID | None = None,
     ) -> bool:
-        """Whether a card of the project is waiting for a free slot."""
+        """Whether a card or an epic job of the project is waiting for a free slot."""
+        if any(epic.id != except_epic for epic in await self._queued_epics(session, project_id)):
+            return True
         card = await session.scalar(
             select(TaskCard.id)
             .outerjoin(Epic, Epic.id == TaskCard.epic_id)
@@ -214,8 +242,15 @@ class Orchestrator:
     async def slot_queue(self, session: AsyncSession, project_id: uuid.UUID) -> SlotQueueRead:
         """Items waiting for a free slot, with their global position in the project (research R24)."""
         items: list[SlotQueueItem] = []
-        for position, item in enumerate(await self._queue(session, project_id, (CardStatus.WAITING_SLOT,)), start=1):
-            items.append(SlotQueueItem(kind="card", card_id=item.id, board_id=item.board_id, position=position))
+        queue = await self._queue(session, project_id, (CardStatus.WAITING_SLOT,))
+        if not self.connections.has_runner(project_id):
+            # Without a runner, epic jobs wait for one, not for a slot (like `queued` cards).
+            queue = [item for item in queue if not isinstance(item, Epic)]
+        for position, item in enumerate(queue, start=1):
+            if isinstance(item, Epic):
+                items.append(SlotQueueItem(kind="epic", epic_id=item.id, position=position))
+            else:
+                items.append(SlotQueueItem(kind="card", card_id=item.id, board_id=item.board_id, position=position))
         return SlotQueueRead(items=items)
 
     async def broadcast_slot_queue(self, project_id: uuid.UUID) -> None:
@@ -242,7 +277,10 @@ class Orchestrator:
                     if self.connections.pick_runner(project_id, project.max_parallel) is None:
                         break
                     # The head of the queue takes the free slot: no "queue not empty" check.
-                    await self.trigger_column(session, item, inherit_slot=True)
+                    if isinstance(item, Epic):
+                        await self.dispatch_epic_job(session, item, inherit_slot=True)
+                    else:
+                        await self.trigger_column(session, item, inherit_slot=True)
                 if self.connections.has_runner(project_id):
                     # Every slot is busy: cards that waited for a runner now wait for a slot, keeping
                     # their place (research R19).
@@ -592,6 +630,10 @@ class Orchestrator:
             await session.execute(
                 update(AgentRun).where(AgentRun.status == AgentRunStatus.PENDING).values(status=AgentRunStatus.SKIPPED)
             )
+            # Epic jobs that were running go back to the queue (the runner will redo them idempotently).
+            await session.execute(
+                update(Epic).where(Epic.job_id.is_not(None)).values(job_id=None, job_queued_at=utcnow())
+            )
             running_turns = await session.scalars(
                 select(DiscoverTurn).where(DiscoverTurn.status == DiscoverTurnStatus.RUNNING)
             )
@@ -625,8 +667,12 @@ class Orchestrator:
                         await session.commit()
                         await self.broadcast_card(card)
                 elif job.kind == JobKind.EPIC:
-                    # Epic jobs are dispatched from feature 029's preparation (US4); nothing to fail yet.
-                    logger.info("Runner lost during epic job %s", job_id)
+                    epic = await epic_execution.fail_running_job(
+                        session, job_id, f"Runner '{conn.name}' desconectou durante o job do épico"
+                    )
+                    await session.commit()
+                    if epic is not None:
+                        await self.broadcast_epic(epic)
                 else:
                     await self._fail_discover_job(session, job_id, discover_service.RUNNER_LOST)
             conn.active_jobs.clear()
@@ -857,11 +903,70 @@ class Orchestrator:
 
     # ---------- epic jobs (feature 029) ----------
 
+    async def broadcast_epic(self, epic: Epic) -> None:
+        await self.connections.broadcast(
+            epic.project_id, EpicEvent(epic_id=epic.id, status=epic.status, archived=epic.archived_at is not None)
+        )
+
+    async def dispatch_epic_job(self, session: AsyncSession, epic: Epic, *, inherit_slot: bool = False) -> None:
+        """Sends the epic's queued job to a runner with a free slot; otherwise it keeps its place in the
+        project's queue (FIFO with the cards, research R5) until `drain_queue` picks it."""
+        project = await session.get(Project, epic.project_id)
+        assert project is not None
+        async with self._slot_lock(epic.project_id):
+            await session.refresh(epic)
+            if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
+                return
+            runner = self.connections.pick_runner(epic.project_id, project.max_parallel)
+            if runner is None or (
+                not inherit_slot and await self._queue_not_empty(session, epic.project_id, except_epic=epic.id)
+            ):
+                await self.broadcast_epic(epic)
+                if self.connections.has_runner(epic.project_id):
+                    await self.broadcast_slot_queue(epic.project_id)
+                return
+            job_id = uuid.uuid4()
+            specs: list[StepSpec] = []
+            if epic.job_action == epic_execution.GENERATE_CARDS:
+                step = await epic_execution.card_generation_step(session, epic.project_id)
+                specs = step_specs([step])
+            message = await epic_execution.build_dispatch(session, epic, project, job_id, specs)
+            runs = self._pending_runs(
+                epic.project_id, job_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET, specs, epic_id=epic.id
+            )
+            epic.job_id = job_id
+            epic.job_queued_at = None
+            session.add_all(runs)
+            await session.commit()
+            await self._broadcast_runs(epic.project_id, runs)
+            runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC)
+            if not await self.connections.send_to_runner(runner, message):
+                runner.active_jobs.pop(job_id, None)
+                await self._close_runs(session, job_id, "Failed to reach runner")
+                epic.job_id = None
+                epic.job_queued_at = utcnow()
+                await session.commit()
+        await self.broadcast_epic(epic)
+
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
-        """Epic jobs are dispatched by the epic's preparation (feature 029, US4); until then a stray
-        EPIC_FINISHED only frees its slot."""
+        """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
         conn.active_jobs.pop(msg.job_id, None)
+        await self._close_runs_of_job(conn.project_id, msg.job_id, msg.error or msg.status)
         logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
+        async with db.session() as session:
+            epic = await session.get(Epic, msg.epic_id)
+            if epic is None or epic.project_id != conn.project_id or epic.job_id != msg.job_id:
+                logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
+            else:
+                cards = await epic_execution.on_epic_finished(session, epic, msg)
+                await session.commit()
+                await self.broadcast_epic(epic)
+                for card in cards:
+                    await session.refresh(card, ["board", "epic"])
+                    await self.trigger_column(session, card)
+                if epic.job_queued_at is not None:
+                    # The next action (cards after the branch) takes the slot this job freed.
+                    await self.dispatch_epic_job(session, epic, inherit_slot=True)
         await self.drain_queue(conn.project_id)
 
     # ---------- discover turns (feature 019) ----------

@@ -124,6 +124,11 @@ export function epicPath(projectId: string, epicId: string, tab: EpicTab = 'prod
   return tab === 'produto' ? base : `${base}/${tab}`;
 }
 
+/** A technical decision of the epic, anchored on its row (`#D2`) in the Técnico tab. */
+export function decisionPath(projectId: string, epicId: string, key: string): string {
+  return `${epicPath(projectId, epicId, 'tecnico')}#${key}`;
+}
+
 export function parseEpicsTab(raw: string | undefined): EpicsTab {
   return raw === 'archive' ? 'archive' : 'active';
 }

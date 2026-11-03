@@ -19,6 +19,7 @@ from app.schemas.epic import (
 from app.schemas.epic_report import SNAPSHOT_SCHEMAS, EpicReport
 from app.schemas.tech_decision import ApproveRequest, ReviewRequest, TechDecisionVersionRead
 from app.services import epic_archive as archive_service
+from app.services import epic_execution as execution_service
 from app.services import epic_report as report_service
 from app.services import epic_technical as technical_service
 from app.services import epics as service
@@ -122,6 +123,22 @@ async def approve_epic(
     """Approves the technical epic at `revision`; its cards will go to `board_id`. The epic starts preparing."""
     epic = await _get(session, project_id, epic_id)
     await service.approve_epic(session, epic, data.revision, data.board_id, user)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post("/projects/{project_id}/epics/{epic_id}/prepare/retry", response_model=EpicRead)
+async def retry_preparation(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+    """Repeats the preparation step that failed (only in prepare_failed)."""
+    await execution_service.retry_preparation(session, await _get(session, project_id, epic_id))
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/cards/generate", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def generate_cards(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+    """Generates cards for the decisions changed since the last generation (executing epics re-approved)."""
+    await execution_service.generate_for_changes(session, await _get(session, project_id, epic_id))
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 

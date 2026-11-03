@@ -220,9 +220,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista os cards de um épico, em qualquer quadro, com os requisitos e decisões que cada um atende; "
-            "inclui os arquivados (já implantados) por padrão. Use include_archived=false para ver só os que "
-            "estão no quadro."
+            "Lista os cards de um épico, em qualquer quadro, com os requisitos (requirement_refs) e as decisões "
+            "(decision_keys) que cada um atende e o PR do card (pr_url); inclui os arquivados (já implantados) por "
+            "padrão. Use include_archived=false para ver só os que estão no quadro."
         ),
     )
     async def list_epic_cards(
@@ -237,7 +237,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=READ_ONLY,
-        description="Detalhes de um card: título, descrição, coluna, status, branch, commit, último resumo e último erro.",
+        description=(
+            "Detalhes de um card: título, descrição, coluna, status, branch, commit, último resumo e último erro; "
+            "cards de épico trazem os requisitos (requirement_refs), as decisões (decision_keys) e o PR (pr_url)."
+        ),
     )
     async def get_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
         card_id = await resolve_card(client, card_id, project_id)

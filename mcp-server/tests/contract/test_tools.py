@@ -46,6 +46,8 @@ EPIC_TOOLS = {
     "close_technical_refinement",
     "submit_technical_review",
     "approve_epic",
+    "retry_epic_preparation",
+    "generate_epic_cards_for_changes",
 }
 KANBAN_TOOLS = {
     "create_card",
@@ -214,6 +216,10 @@ READ_CALLS = [
     ),
 ]
 EPIC_CALLS = [
+    Call("retry_epic_preparation", {"project_id": P, "epic_id": E}, "POST", f"/projects/{P}/epics/{E}/prepare/retry"),
+    Call(
+        "generate_epic_cards_for_changes", {"project_id": P, "epic_id": E}, "POST", f"/projects/{P}/epics/{E}/cards/generate"
+    ),
     Call(
         "create_epic",
         {"project_id": P, "title": "Auth", "objective": "Login com GitHub", "prd": "# PRD"},
@@ -647,8 +653,8 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     assert is_error and text.startswith("validacao: ")
 
 
-async def test_catalog_has_52_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 52
+async def test_catalog_has_54_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 54
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:

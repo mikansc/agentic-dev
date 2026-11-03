@@ -239,6 +239,9 @@ export interface CardInput {
 
 export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executing' | 'ready_for_merge' | 'completed';
 export type FeaturePrState = 'open' | 'closed' | 'merged';
+/** The epic job pending or in flight on a runner (feature 029, US4). */
+export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards';
+export type EpicJobState = 'queued' | 'running';
 
 export interface EpicSummary {
   id: string;
@@ -312,6 +315,9 @@ export interface Epic extends EpicSummary {
   cards_generated_revision: number | null;
   prepare_error: string | null;
   completed_at: string | null;
+  /** The epic job waiting for a runner or slot (`queued`) or running; null when none. */
+  job_action: EpicJobAction | null;
+  job_state: EpicJobState | null;
   /** Idea whose Discover conversation produced this epic (feature 019). */
   source_idea_id: string | null;
   technical_conversation_id: string | null;

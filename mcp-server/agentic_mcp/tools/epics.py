@@ -209,3 +209,30 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             f"{_base(project_id, epic_id)}/approve", json={"revision": revision, "board_id": board}
         )
         return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Tenta de novo a preparação de um épico aprovado que falhou (status prepare_failed, motivo em "
+            "prepare_error): criar a feature branch com as ADRs, o PR draft e os cards. Em outro estado, a resposta é "
+            "conflito/epic_state. A preparação roda no runner: consulte get_epic até job_state ficar nulo."
+        ),
+    )
+    async def retry_epic_preparation(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/prepare/retry")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Gera cards só para as decisões que mudaram desde a última geração, depois de uma reaprovação do épico "
+            "(status executing e cards_generated_revision menor que approved_revision; senão, conflito/epic_state). "
+            "O agente gerador recebe os cards existentes para não repeti-los; os novos entram no Backlog do quadro "
+            "do épico. Consulte get_epic até job_state ficar nulo."
+        ),
+    )
+    async def generate_epic_cards_for_changes(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/cards/generate")
+        return result

@@ -10,6 +10,7 @@ import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, FINAL_COLUMN_KEY, INITIAL_COLUMN_KEY, type CardStatus, type TaskCard } from '../../types/api';
 import { CardFormDialog } from '../kanban/CardFormDialog';
+import { CardRefs } from '../kanban/CardRefs';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { StatusBadge } from '../kanban/StatusBadge';
 import { CardRuns } from '../runs/AgentRunList';
@@ -110,6 +111,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         {card.commit_hash && <Muted>Commit: {card.commit_hash}</Muted>}
         {card.is_archived && <Muted>Arquivado</Muted>}
       </Row>
+      <CardRefs card={card} />
       {card.description && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{card.description}</p>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}

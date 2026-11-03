@@ -50,4 +50,18 @@ describe('CardContent', () => {
     const badge = screen.getByText('Aguardando runner');
     expect(badge).not.toHaveAttribute('title');
   });
+
+  it('shows the card pull request and whether it was merged', () => {
+    const open = renderWithProviders(
+      <CardContent card={makeCard({ pr_url: 'https://github.com/acme/demo/pull/7' })} />,
+      client(),
+    );
+    expect(screen.getByText('PR aberto').closest('[title]')).toHaveAttribute('title', 'https://github.com/acme/demo/pull/7');
+    open.unmount();
+    renderWithProviders(
+      <CardContent card={makeCard({ pr_url: 'https://github.com/acme/demo/pull/7', pr_merged_at: '2026-11-02T10:00:00Z' })} />,
+      client(),
+    );
+    expect(screen.getByText('PR mergeado')).toBeInTheDocument();
+  });
 });
