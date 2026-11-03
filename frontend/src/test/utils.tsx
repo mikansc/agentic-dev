@@ -121,6 +121,7 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
     decision_keys: [],
     pr_url: null,
     pr_merged_at: null,
+    merge_conflict_at: null,
     is_archived: false,
     archived_at: null,
     created_at: '2026-10-23T00:00:00Z',

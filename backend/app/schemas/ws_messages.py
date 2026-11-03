@@ -235,6 +235,20 @@ class WorktreeRelease(_Msg):
     id: uuid.UUID
 
 
+class DispatchDecision(BaseModel):
+    key: str
+    title: str
+
+
+class DispatchEpic(BaseModel):
+    """The epic of a card job (feature 029): the prompt cites it and the decisions the card implements."""
+
+    id: uuid.UUID
+    title: str
+    feature_branch: str | None
+    decisions: list[DispatchDecision] = Field(default_factory=list)
+
+
 class JobDispatch(_Msg):
     type: Literal["JOB_DISPATCH"] = "JOB_DISPATCH"
     task_id: uuid.UUID
@@ -262,6 +276,8 @@ class JobDispatch(_Msg):
     handoff: DispatchHandoff | None = None
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None
+    # Feature 029: the card's epic, when it has one.
+    epic: DispatchEpic | None = None
 
 
 class JobCancel(_Msg):

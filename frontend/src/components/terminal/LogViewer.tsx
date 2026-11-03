@@ -9,6 +9,8 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, FINAL_COLUMN_KEY, INITIAL_COLUMN_KEY, type CardStatus, type TaskCard } from '../../types/api';
+import { Notice } from '../discover/DiscoverNotices';
+import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog } from '../kanban/CardFormDialog';
 import { CardRefs } from '../kanban/CardRefs';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
@@ -104,7 +106,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         {card.epic_id && <Muted>Épico: {card.epic_title ?? '…'}</Muted>}
         {card.pr_url && (
           <a href={card.pr_url} target="_blank" rel="noreferrer">
-            Pull request
+            {card.pr_merged_at ? 'Pull request (mergeado)' : 'Pull request'}
           </a>
         )}
         {card.branch_name && <Muted>Branch: {card.branch_name}</Muted>}
@@ -112,6 +114,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         {card.is_archived && <Muted>Arquivado</Muted>}
       </Row>
       <CardRefs card={card} />
+      {card.merge_conflict_at && <Notice role="status">{MERGE_CONFLICT_TEXT}</Notice>}
       {card.description && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{card.description}</p>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}

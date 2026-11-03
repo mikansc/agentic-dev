@@ -15,11 +15,18 @@ const Links = styled(Row)`
   a { color: ${({ theme }) => theme.colors.primary}; display: inline-flex; align-items: center; gap: 4px; }
 `;
 
-const PR_STATE: Record<FeaturePrState, string> = {
-  open: 'Aberto',
-  closed: 'Fechado',
-  merged: 'Mergeado',
-};
+const Warning = styled.span`
+  color: ${({ theme }) => theme.colors.warning};
+`;
+
+/** The feature PR's state as the user follows it: draft while cards run, ready once they are all done (US5). */
+export function featurePrLabel(epic: Epic): string {
+  const state: FeaturePrState | null | undefined = epic.feature_pr_state;
+  if (state === 'merged') return 'PR mergeado';
+  if (state === 'closed') return 'PR fechado sem merge';
+  if (epic.status === 'ready_for_merge' || epic.status === 'completed') return 'PR pronto para merge';
+  return 'PR em rascunho';
+}
 
 /** Title, objective, state, links (source idea, feature branch, feature PR) and the archive/delete actions. */
 export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => void }) {
@@ -51,9 +58,12 @@ export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => 
             ))}
           {epic.feature_pr_url && (
             <a href={epic.feature_pr_url} target="_blank" rel="noreferrer">
-              <ExternalLink size={13} aria-hidden /> PR de feature
-              {epic.feature_pr_state ? ` (${PR_STATE[epic.feature_pr_state]})` : ''}
+              <ExternalLink size={13} aria-hidden />{' '}
+              {epic.feature_pr_state === 'closed' ? <Warning>{featurePrLabel(epic)}</Warning> : featurePrLabel(epic)}
             </a>
+          )}
+          {epic.status === 'completed' && epic.completed_at && (
+            <Muted>Concluído em {new Date(epic.completed_at).toLocaleString('pt-BR')}</Muted>
           )}
         </Links>
       </div>

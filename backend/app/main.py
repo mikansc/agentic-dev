@@ -58,12 +58,15 @@ async def _control_plane() -> AsyncIterator[None]:
     if filled:
         logger.info("Saved the report snapshot of %d archived epics", filled)
     monitor = asyncio.create_task(websocket.heartbeat_monitor())
+    # Epics waiting for the merge of their feature PR (feature 029, R10).
+    pr_poller = asyncio.create_task(orchestrator.run_pr_poller())
     try:
         yield
     finally:
-        monitor.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await monitor
+        for task in (monitor, pr_poller):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         await db.dispose()
 
 

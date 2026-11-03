@@ -5,7 +5,8 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_project, runner_online, sync_runner
+from app.services.orchestrator import orchestrator
+from tests.conftest import make_agent, make_project, runner_online, set_column_pipelines, sync_runner
 from tests.test_epic_technical import THREE, approve, close_with, epic_url, refined_epic, review
 from tests.test_websocket_protocol import wait_for
 
@@ -186,3 +187,144 @@ def test_epic_jobs_wait_for_a_free_slot(client: TestClient) -> None:
         assert generate["epic_id"] == first["id"]
         [next_prepare] = finish(runner, generate, output=json.dumps(CARDS))
     assert next_prepare["epic_id"] == second["id"] and next_prepare["action"] == "prepare"
+
+
+# ---------- execution on the feature branch and conclusion (US5) ----------
+
+
+def executing_epic(client: TestClient, project: dict[str, Any], runner: Any) -> tuple[dict[str, Any], str]:
+    """An epic whose two cards were generated on the default board, and its feature branch."""
+    epic, _, prepare = refine_and_approve(client, project, runner)
+    [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+    finish(runner, generate, output=json.dumps(CARDS))
+    body = client.get(epic_url(epic)).json()
+    assert body["status"] == "executing"
+    return body, prepare["feature_branch"]
+
+
+def job_dispatches(runner: Any) -> list[dict[str, Any]]:
+    return [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+
+
+def move(client: TestClient, card: dict[str, Any], column: str) -> None:
+    response = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": column})
+    assert response.status_code == 200, response.text
+
+
+def card_finished(runner: Any, dispatch: dict[str, Any], status: str = "success", **extra: Any) -> list[dict[str, Any]]:
+    runner.send_json(
+        {"type": "JOB_FINISHED", "task_id": dispatch["task_id"], "job_id": dispatch["job_id"], "status": status, **extra}
+    )
+    return sync_runner(runner)
+
+
+def test_epic_cards_start_from_the_feature_branch(client: TestClient) -> None:
+    project = make_project(client)
+    dev = make_agent(client, project["id"], name="Dev")
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    standalone = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Avulso"}).json()
+    with runner_online(client, project) as runner:
+        epic, branch = executing_epic(client, project, runner)
+        card = next(c for c in epic["cards"] if c["title"] == "Login com GitHub")
+        move(client, card, "doing")
+        [epic_job] = job_dispatches(runner)
+        move(client, standalone, "doing")
+        [standalone_job] = job_dispatches(runner)
+
+    assert epic_job["base_branch"] == branch and epic_job["actions"] == []
+    assert epic_job["epic"]["feature_branch"] == branch and epic_job["epic"]["title"] == epic["title"]
+    assert [d["key"] for d in epic_job["epic"]["decisions"]] == ["D1"]
+    assert standalone_job["base_branch"] == "main" and standalone_job["epic"] is None
+
+
+def test_final_column_merges_into_the_feature_branch_and_the_last_card_finalizes_the_pr(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, branch = executing_epic(client, project, runner)
+        first, second = sorted(epic["cards"], key=lambda c: c["number"])
+        # The final column has no agents: epic cards still get a job that merges their PR.
+        move(client, first, "production")
+        [merge] = job_dispatches(runner)
+        assert (merge["actions"], merge["steps"], merge["base_branch"]) == (["merge_pull_request"], [], branch)
+        card_finished(runner, merge, pr_url="https://github.com/acme/demo/pull/8", pr_merged=True)
+        done = client.get(f"/api/v1/cards/{first['id']}").json()
+        assert done["is_archived"] and done["pr_merged_at"] is not None
+        assert done["pr_url"] == "https://github.com/acme/demo/pull/8"
+        assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+        move(client, second, "production")
+        [merge2] = job_dispatches(runner)
+        messages = card_finished(runner, merge2, pr_merged=True)
+        [finalize] = [m for m in messages if m["type"] == "EPIC_DISPATCH"]
+        assert finalize["action"] == "finalize_pr" and finalize["feature_branch"] == branch
+        assert "## Cards" in finalize["pr"]["body"] and "Login com GitHub" in finalize["pr"]["body"]
+        assert client.get(epic_url(epic)).json()["status"] == "ready_for_merge"
+        # A finalize_pr takes no slot: it is not part of the queue.
+        assert client.get(f"/api/v1/projects/{project['id']}/slot-queue").json()["items"] == []
+
+        assert finish(runner, finalize, pr_url="https://github.com/acme/demo/pull/7", pr_state="open") == []
+        ready = client.get(epic_url(epic)).json()
+        assert (ready["status"], ready["feature_pr_state"], ready["job_action"]) == ("ready_for_merge", "open", None)
+
+        # The poller checks the PR: still closed without merge, then merged.
+        assert client.portal is not None
+        client.portal.call(orchestrator.check_feature_prs, None)
+        [check] = dispatches(runner)
+        assert check["action"] == "check_pr"
+        finish(runner, check, pr_state="closed", pr_url="https://github.com/acme/demo/pull/7")
+        closed = client.get(epic_url(epic)).json()
+        assert (closed["status"], closed["feature_pr_state"]) == ("ready_for_merge", "closed")
+
+        client.portal.call(orchestrator.check_feature_prs, None)
+        [check2] = dispatches(runner)
+        runner.send_json(
+            {"type": "EPIC_FINISHED", "epic_id": epic["id"], "job_id": check2["job_id"], "action": "check_pr",
+             "status": "success", "pr_state": "merged", "pr_url": "https://github.com/acme/demo/pull/7"}
+        )
+        released = [m for m in sync_runner(runner) if m["type"] == "WORKTREE_RELEASE"]
+
+    completed = client.get(epic_url(epic)).json()
+    assert (completed["status"], completed["feature_pr_state"]) == ("completed", "merged")
+    assert completed["completed_at"] is not None
+    assert released == [{"type": "WORKTREE_RELEASE", "project_id": project["id"], "kind": "epic", "id": epic["id"]}]
+
+
+def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: TestClient) -> None:
+    project = make_project(client)
+    dev = make_agent(client, project["id"], name="Dev")
+    reviewer = make_agent(client, project["id"], name="Reviewer")
+    set_column_pipelines(
+        client,
+        project["id"],
+        {"doing": ([{"agent_id": dev["id"]}], False), "review": ([{"agent_id": reviewer["id"]}], False)},
+    )
+    with runner_online(client, project) as runner:
+        epic, branch = executing_epic(client, project, runner)
+        card = epic["cards"][0]
+        move(client, card, "production")
+        [merge] = job_dispatches(runner)
+        messages = card_finished(
+            runner, merge, status="failed", error_code="merge_conflict", error="PR não mergeável"
+        )
+        [resolve] = [m for m in messages if m["type"] == "JOB_DISPATCH"]
+
+    assert resolve["column"] == "review" and resolve["base_branch"] == branch
+    assert resolve["handoff"]["column_key"] == "production"
+    assert any(branch in item for item in resolve["handoff"]["content"]["pending"])
+    back = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert back["column"] == "review" and back["merge_conflict_at"] is not None and not back["is_archived"]
+
+
+def test_deleting_the_last_active_card_finalizes_the_pr(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = executing_epic(client, project, runner)
+        first, second = epic["cards"]
+        move(client, first, "production")
+        [merge] = job_dispatches(runner)
+        card_finished(runner, merge, pr_merged=True)
+        response = client.request("DELETE", f"/api/v1/cards/{second['id']}")
+        assert response.status_code == 204, response.text
+        [finalize] = dispatches(runner)
+    assert finalize["action"] == "finalize_pr"
+    assert client.get(epic_url(epic)).json()["status"] == "ready_for_merge"

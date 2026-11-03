@@ -1,7 +1,9 @@
-"""epic jobs: the action an epic waits for or runs on a runner (feature 029, US4)
+"""epic jobs: the action an epic waits for or runs on a runner (feature 029, US4); merge conflicts of
+epic cards (US5)
 
 `job_action` is set while an epic job (prepare, update_adrs, generate_cards) is queued or running;
 `job_id` once it was dispatched; `job_queued_at` orders it in the project's slot queue with the cards.
+`task_cards.merge_conflict_at` marks a card sent back to resolve a conflict with its epic's feature branch.
 
 Revision ID: 0017
 Revises: 0016
@@ -25,9 +27,13 @@ def upgrade() -> None:
         batch.add_column(sa.Column("job_id", sa.Uuid(), nullable=True))
         batch.add_column(sa.Column("job_queued_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_epics_project_job_queued", "epics", ["project_id", "job_queued_at"])
+    with op.batch_alter_table("task_cards") as batch:
+        batch.add_column(sa.Column("merge_conflict_at", sa.DateTime(timezone=True), nullable=True))
 
 
 def downgrade() -> None:
+    with op.batch_alter_table("task_cards") as batch:
+        batch.drop_column("merge_conflict_at")
     op.drop_index("ix_epics_project_job_queued", table_name="epics")
     with op.batch_alter_table("epics") as batch:
         batch.drop_column("job_queued_at")

@@ -18,6 +18,7 @@ from typing import Any, Literal
 from sqlalchemy import ColumnElement, func, or_, select, update
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.database import db
 from app.models import (
@@ -33,6 +34,7 @@ from app.models import (
     DiscoverTurn,
     DiscoverTurnStatus,
     Epic,
+    EpicStatus,
     FINAL_KEY,
     HandoffOrigin,
     IdeaKind,
@@ -40,6 +42,7 @@ from app.models import (
     PipelineStep,
     Project,
     TaskCard,
+    TechDecision,
 )
 from app.models.enums import JobKind
 from app.models.mixins import utcnow
@@ -57,6 +60,8 @@ from app.schemas.ws_messages import (
     DiscoverFinished,
     DiscoverLogEvent,
     DiscoverUpdatedEvent,
+    DispatchDecision,
+    DispatchEpic,
     EpicEvent,
     EpicFinished,
     EpicLogEvent,
@@ -194,6 +199,7 @@ class Orchestrator:
                         Epic.project_id == project_id,
                         Epic.job_queued_at.is_not(None),
                         Epic.job_id.is_(None),
+                        Epic.job_action.in_(epic_execution.SLOT_ACTIONS),
                         Epic.archived_at.is_(None),
                     )
                     .order_by(Epic.job_queued_at, Epic.id)
@@ -386,7 +392,7 @@ class Orchestrator:
             await self._resume_card_job(session, card, card.resume_step_index, inherit_slot=inherit_slot)
             return
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
-        if steps:
+        if steps or await self._merges_into_feature(session, card):
             await self._dispatch_card_job(session, card, steps, inherit_slot=inherit_slot)
         elif card.column == FINAL_KEY:
             await self.archive_card(session, card)
@@ -437,7 +443,10 @@ class Orchestrator:
         """
         column = await board_service.find_column(session, card.board_id, card.column)
         handoff = None
-        if column is not None and column.handoff_consumes:
+        if card.merge_conflict_at is not None and card.column != FINAL_KEY:
+            # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
+            handoff = await handoff_service.latest_for_dispatch(session, card)
+        elif column is not None and column.handoff_consumes:
             handoff = await handoff_service.latest_for_dispatch(session, card)
             if handoff is None:
                 card.status = CardStatus.FAILED
@@ -464,6 +473,37 @@ class Orchestrator:
             await self._send_card_job(
                 session, card, runner, project, column, handoff, steps, start_index, previous_output
             )
+
+    @staticmethod
+    async def _merges_into_feature(session: AsyncSession, card: TaskCard) -> bool:
+        """Epic cards with a feature branch merge their PR into it on reaching the final column (R9)."""
+        if card.column != FINAL_KEY or card.epic_id is None or card.pr_merged_at is not None:
+            return False
+        epic = await session.get(Epic, card.epic_id)
+        return epic is not None and bool(epic.feature_branch)
+
+    @staticmethod
+    async def _dispatch_epic(session: AsyncSession, card: TaskCard, epic: Epic | None) -> DispatchEpic | None:
+        """The epic the card's prompt cites, with the decisions the card implements."""
+        if epic is None:
+            return None
+        decisions = (
+            await session.scalars(
+                select(TechDecision)
+                .options(selectinload(TechDecision.versions))
+                .where(TechDecision.epic_id == epic.id, TechDecision.key.in_(card.decision_keys or []))
+                .order_by(TechDecision.position)
+            )
+        ).all()
+        return DispatchEpic(
+            id=epic.id,
+            title=epic.title,
+            feature_branch=epic.feature_branch,
+            decisions=[
+                DispatchDecision(key=d.key, title=next(v.title for v in d.versions if v.version == d.current_version))
+                for d in decisions
+            ],
+        )
 
     async def _enqueue_card(self, session: AsyncSession, card: TaskCard, status: CardStatus, start_index: int) -> None:
         """The card waits for a runner (`queued`) or a slot (`waiting_slot`) at the end of the queue,
@@ -504,6 +544,11 @@ class Orchestrator:
         session.add_all(runs)
         await session.commit()
         await self._broadcast_runs(card.project_id, runs)
+        epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
+        feature_branch = epic.feature_branch if epic is not None else None
+        actions = list(COLUMN_ACTIONS.get(card.column, []))
+        if await self._merges_into_feature(session, card):
+            actions.append("merge_pull_request")
         message = JobDispatch(
             task_id=card.id,
             job_id=job_id,
@@ -512,11 +557,13 @@ class Orchestrator:
             column_name=column.name if column is not None else None,
             board_name=card.board.name,
             branch_name=card.branch_name,
-            base_branch=project.default_branch,
+            # Cards of an epic with a feature branch start from it and their PRs target it (R8).
+            base_branch=feature_branch or project.default_branch,
             title=card.title,
             description=card.description,
             steps=specs,
-            actions=COLUMN_ACTIONS.get(card.column, []),
+            actions=actions,
+            epic=await self._dispatch_epic(session, card, epic),
             previous_output=previous_output,
             produce_handoff=column is not None and column.handoff_produces,
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
@@ -606,6 +653,7 @@ class Orchestrator:
             await self.broadcast_slot_queue(card.project_id)
         # The card ended its cycle: its worktree goes away, the branch stays (FR-036).
         await self.release_worktree(card.project_id, "card", card.id)
+        await self.on_card_closed(session, card.epic_id)
         return card
 
     # ---------- runner lifecycle ----------
@@ -632,8 +680,17 @@ class Orchestrator:
             )
             # Epic jobs that were running go back to the queue (the runner will redo them idempotently).
             await session.execute(
-                update(Epic).where(Epic.job_id.is_not(None)).values(job_id=None, job_queued_at=utcnow())
+                update(Epic)
+                .where(Epic.job_id.is_not(None), Epic.job_action.in_(epic_execution.SLOT_ACTIONS))
+                .values(job_id=None, job_queued_at=utcnow())
             )
+            # PR jobs are dispatched again by the poller; a lost check is simply forgotten.
+            await session.execute(
+                update(Epic).where(Epic.job_id.is_not(None), Epic.job_action == epic_execution.CHECK_PR).values(
+                    job_id=None, job_action=None
+                )
+            )
+            await session.execute(update(Epic).where(Epic.job_id.is_not(None)).values(job_id=None))
             running_turns = await session.scalars(
                 select(DiscoverTurn).where(DiscoverTurn.status == DiscoverTurnStatus.RUNNING)
             )
@@ -649,6 +706,7 @@ class Orchestrator:
         """Queued and waiting items leave in one FIFO pass by `queued_at` (research R19)."""
         await self.broadcast_runner_status(project_id)
         await self.drain_queue(project_id)
+        await self.check_feature_prs(project_id)
 
     async def on_runner_lost(self, conn: RunnerConnection) -> None:
         """Runner disconnected or missed heartbeats: its in-flight jobs can no longer complete."""
@@ -851,6 +909,13 @@ class Orchestrator:
             card.current_job_id = None
             card.commit_hash = msg.commit_hash or card.commit_hash
             card.last_summary = msg.summary
+            card.pr_url = msg.pr_url or card.pr_url
+            if msg.pr_merged:
+                card.pr_merged_at = utcnow()
+                card.merge_conflict_at = None
+            if msg.status == "failed" and msg.error_code == "merge_conflict":
+                await self._send_back_for_conflict(session, card, msg.error)
+                return
             if msg.status == "failed":
                 # Edge case: a failing agent never advances the card.
                 card.status = CardStatus.FAILED
@@ -901,6 +966,26 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_card(card)
 
+    async def _send_back_for_conflict(self, session: AsyncSession, card: TaskCard, error: str | None) -> None:
+        """The card's PR conflicts with its epic's feature branch: back to the last agent column before the
+        final one, with the pending item in its handoff, and that column runs (R9)."""
+        epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
+        branch = epic.feature_branch if epic is not None and epic.feature_branch else "da feature"
+        target = await epic_execution.merge_conflict_column(session, card)
+        card.merge_conflict_at = utcnow()
+        card.last_error = error or f"Conflito ao mergear na feature branch {branch}"
+        if target is None:
+            card.status = CardStatus.FAILED
+            await session.commit()
+            await self.broadcast_card(card)
+            return
+        handoff = await handoff_service.create_version(
+            session, card, FINAL_KEY, epic_execution.conflict_handoff(branch), origin=HandoffOrigin.AGENT
+        )
+        await handoff_service.broadcast(handoff)
+        card.status = CardStatus.IDLE
+        await self.move_card(session, card, target, inherit_slot=True)
+
     # ---------- epic jobs (feature 029) ----------
 
     async def broadcast_epic(self, epic: Epic) -> None:
@@ -948,6 +1033,54 @@ class Orchestrator:
                 await session.commit()
         await self.broadcast_epic(epic)
 
+    async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
+        """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
+        project = await session.get(Project, epic.project_id)
+        runner = self.connections.pick_runner(epic.project_id)
+        if project is None or runner is None or epic.job_id is not None:
+            return False
+        if epic.job_action is None:
+            epic.job_action = epic_execution.CHECK_PR
+        job_id = uuid.uuid4()
+        message = await epic_execution.build_dispatch(session, epic, project, job_id, [])
+        epic.job_id = job_id
+        await session.commit()
+        runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, takes_slot=False)
+        if not await self.connections.send_to_runner(runner, message):
+            runner.active_jobs.pop(job_id, None)
+            epic.job_id = None
+            await session.commit()
+            return False
+        return True
+
+    async def check_feature_prs(self, project_id: uuid.UUID | None = None) -> None:
+        """Every epic waiting for its merge gets its pending finalize_pr, or a check_pr (R10)."""
+        async with db.session() as session:
+            query = select(Epic).where(
+                Epic.status == EpicStatus.READY_FOR_MERGE, Epic.archived_at.is_(None), Epic.job_id.is_(None)
+            )
+            if project_id is not None:
+                query = query.where(Epic.project_id == project_id)
+            for epic in (await session.scalars(query)).all():
+                if self.connections.has_runner(epic.project_id):
+                    await self.dispatch_pr_job(session, epic)
+
+    async def run_pr_poller(self) -> None:
+        """Checks the feature PRs every POLL_SECONDS while the server runs."""
+        while True:
+            await asyncio.sleep(epic_execution.POLL_SECONDS)
+            try:
+                await self.check_feature_prs()
+            except Exception:  # noqa: BLE001 - the poller must survive a bad round
+                logger.exception("Feature PR check failed")
+
+    async def on_card_closed(self, session: AsyncSession, epic_id: uuid.UUID | None) -> None:
+        """A card left the board for good (archived or deleted): its epic may now finalize its PR."""
+        epic = await epic_execution.on_card_closed(session, epic_id)
+        if epic is not None:
+            await self.broadcast_epic(epic)
+            await self.dispatch_pr_job(session, epic)
+
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
         conn.active_jobs.pop(msg.job_id, None)
@@ -961,6 +1094,9 @@ class Orchestrator:
                 cards = await epic_execution.on_epic_finished(session, epic, msg)
                 await session.commit()
                 await self.broadcast_epic(epic)
+                if epic.status == EpicStatus.COMPLETED:
+                    # The epic reached main: its worktree goes away (the branch stays on GitHub).
+                    await self.release_worktree(epic.project_id, "epic", epic.id)
                 for card in cards:
                     await session.refresh(card, ["board", "epic"])
                     await self.trigger_column(session, card)

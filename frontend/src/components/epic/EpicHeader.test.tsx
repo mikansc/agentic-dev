@@ -1,0 +1,47 @@
+import { screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { makeEpic, makeProject, renderWithProviders, withProject } from '../../test/utils';
+import type { Epic } from '../../types/api';
+import { EpicHeader } from './EpicHeader';
+
+afterEach(() => vi.restoreAllMocks());
+
+const PR = 'https://github.com/acme/demo/pull/7';
+
+function render(epic: Epic) {
+  return renderWithProviders(withProject(<EpicHeader epic={epic} />, makeProject()), {
+    route: '/projects/p1/epics/e1',
+  });
+}
+
+describe('EpicHeader feature PR (feature 029, US5)', () => {
+  it.each([
+    [{ status: 'executing', feature_pr_state: 'open' }, 'PR em rascunho'],
+    [{ status: 'ready_for_merge', feature_pr_state: 'open' }, 'PR pronto para merge'],
+    [{ status: 'ready_for_merge', feature_pr_state: 'closed' }, 'PR fechado sem merge'],
+    [{ status: 'completed', feature_pr_state: 'merged' }, 'PR mergeado'],
+  ] as const)('labels the PR for %o', (state, label) => {
+    render(makeEpic({ ...state, feature_pr_url: PR, feature_branch: 'epic/1a2b3c4d-auth' }));
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', PR);
+    expect(screen.getByRole('link', { name: /epic\/1a2b3c4d-auth/ })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/demo/tree/epic/1a2b3c4d-auth',
+    );
+  });
+
+  it('shows the waiting state and the completion date', () => {
+    const { unmount } = render(makeEpic({ status: 'ready_for_merge', feature_pr_url: PR, feature_pr_state: 'open' }));
+    expect(screen.getByText('Aguardando merge')).toBeInTheDocument();
+    unmount();
+    render(
+      makeEpic({ status: 'completed', feature_pr_url: PR, feature_pr_state: 'merged', completed_at: '2026-11-03T12:00:00Z' }),
+    );
+    expect(screen.getByText('Concluído')).toBeInTheDocument();
+    expect(screen.getByText(/^Concluído em /)).toBeInTheDocument();
+  });
+
+  it('shows no PR link before the preparation', () => {
+    render(makeEpic());
+    expect(screen.queryByRole('link', { name: /PR/ })).not.toBeInTheDocument();
+  });
+});

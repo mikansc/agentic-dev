@@ -448,6 +448,20 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
 
 
+def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
+    job = card_job(
+        [{"name": "Dev"}],
+        base_branch="epic/e-1-auth",
+        epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": [{"key": "D2", "title": "OAuth"}]},
+    )
+    prompt = build_card_prompt(job, job["steps"][0])
+    assert "## Épico: Auth" in prompt
+    assert "feature branch `epic/e-1-auth`" in prompt
+    assert "- D2: OAuth" in prompt
+    # Standalone cards have no epic section.
+    assert "## Épico" not in build_card_prompt(card_job([{"name": "Dev"}]), card_job([{"name": "Dev"}])["steps"][0])
+
+
 def test_technical_prompt_carries_the_epic_context() -> None:
     job = {
         **discover_job(),

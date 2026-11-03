@@ -106,3 +106,5 @@ async def delete_card(session: AsyncSession, card: TaskCard, user: CurrentUser) 
     logger.info("Card %s of project %s deleted by %s", card_id, project_id, user.username)
     await orchestrator.connections.broadcast(project_id, CardDeletedEvent(card_id=card_id, epic_id=epic_id))
     await orchestrator.release_worktree(project_id, "card", card_id)
+    # The last active card of an epic may have gone: the epic then finalizes its feature PR (US5).
+    await orchestrator.on_card_closed(session, epic_id)

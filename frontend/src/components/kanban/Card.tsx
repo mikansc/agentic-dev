@@ -79,6 +79,14 @@ const Error = styled.p`
   overflow: hidden;
 `;
 
+const Conflict = styled.p`
+  margin: 0;
+  font-size: 11px;
+  color: ${({ theme }) => theme.colors.warning};
+`;
+
+export const MERGE_CONFLICT_TEXT = 'Conflito com a feature branch: o agente está resolvendo';
+
 interface ContentProps {
   card: TaskCard;
   /** Project-wide position in the runner slot queue (feature 028); null/omitted when unknown. */
@@ -104,6 +112,7 @@ export function CardContent({ card, queuePosition }: ContentProps) {
           <GitPullRequest size={11} aria-hidden /> {card.pr_merged_at ? 'PR mergeado' : 'PR aberto'}
         </Meta>
       )}
+      {card.merge_conflict_at && <Conflict role="status">{MERGE_CONFLICT_TEXT}</Conflict>}
       {card.last_error && <Error>{card.last_error}</Error>}
     </>
   );

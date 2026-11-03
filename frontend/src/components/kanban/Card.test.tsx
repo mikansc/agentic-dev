@@ -64,4 +64,22 @@ describe('CardContent', () => {
     );
     expect(screen.getByText('PR mergeado')).toBeInTheDocument();
   });
+
+  it('shows the merge conflict with the feature branch while the agent resolves it (US5)', () => {
+    renderWithProviders(
+      <CardContent card={makeCard({ epic_id: 'e1', pr_url: 'https://x/pull/3', merge_conflict_at: '2026-11-03T10:00:00Z' })} />,
+      client(),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Conflito com a feature branch: o agente está resolvendo');
+    expect(screen.getByText('PR aberto')).toBeInTheDocument();
+  });
+
+  it('shows the merged PR without a conflict warning (US5)', () => {
+    renderWithProviders(
+      <CardContent card={makeCard({ epic_id: 'e1', pr_url: 'https://x/pull/3', pr_merged_at: '2026-11-03T11:00:00Z' })} />,
+      client(),
+    );
+    expect(screen.getByText('PR mergeado')).toBeInTheDocument();
+    expect(screen.queryByText(/Conflito com a feature branch/)).not.toBeInTheDocument();
+  });
 });

@@ -219,6 +219,8 @@ export interface TaskCard {
   /** The card's pull request and when it was merged. */
   pr_url?: string | null;
   pr_merged_at?: string | null;
+  /** Merging the card's PR into the epic's feature branch conflicted; the agent is resolving it (US5). */
+  merge_conflict_at?: string | null;
   is_archived: boolean;
   archived_at: string | null;
   created_at: string;
@@ -240,7 +242,7 @@ export interface CardInput {
 export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executing' | 'ready_for_merge' | 'completed';
 export type FeaturePrState = 'open' | 'closed' | 'merged';
 /** The epic job pending or in flight on a runner (feature 029, US4). */
-export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards';
+export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards' | 'finalize_pr' | 'check_pr';
 export type EpicJobState = 'queued' | 'running';
 
 export interface EpicSummary {

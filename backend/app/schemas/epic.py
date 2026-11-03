@@ -92,7 +92,7 @@ class EpicRead(EpicSummary):
     cards_generated_revision: int | None
     prepare_error: str | None
     # The epic job queued (waiting for a runner or a slot) or running (US4).
-    job_action: Literal["prepare", "update_adrs", "generate_cards"] | None = None
+    job_action: Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"] | None = None
     job_state: Literal["queued", "running"] | None = None
     completed_at: datetime | None
     # The discover idea this epic was confirmed from (feature 019).

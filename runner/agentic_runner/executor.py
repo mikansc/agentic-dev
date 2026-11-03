@@ -97,6 +97,14 @@ class EpicJobError(RuntimeError):
     """An epic job this runner cannot carry out."""
 
 
+class BuiltinActionError(RuntimeError):
+    """A built-in action of a card job failed; `code` is JOB_FINISHED.error_code (feature 029)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -109,6 +117,20 @@ def column_label(job: dict[str, Any]) -> str:
 def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
     """A chain always runs to its end (restarts too), so the job's last step is the column's last agent."""
     return bool(job["steps"]) and step["step_index"] == job["steps"][-1]["step_index"]
+
+
+def render_epic_context(epic: dict[str, Any], base_branch: str) -> str:
+    """The epic a card belongs to (feature 029): its title, the feature branch the card's PR targets and the
+    decisions the card implements."""
+    lines = [
+        f"## Épico: {epic.get('title', '')}",
+        f"Este card faz parte do épico. Seu PR aponta para a feature branch `{epic.get('feature_branch') or base_branch}`.",
+    ]
+    decisions = epic.get("decisions") or []
+    if decisions:
+        lines.append("Decisões técnicas que este card implementa:")
+        lines += [f"- {d['key']}: {d.get('title', '')}" for d in decisions]
+    return "\n".join(lines)
 
 
 def build_card_prompt(
@@ -124,6 +146,8 @@ def build_card_prompt(
         job.get("description") or "",
         f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
     ]
+    if job.get("epic"):
+        parts.append(render_epic_context(job["epic"], job["base_branch"]))
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
     # Feature 027: only the chain's first agent gets the previous column's handoff.
@@ -548,11 +572,7 @@ class Executor:
                     await worktrees.ensure_card_worktree(str(task_id), job["branch_name"], job["base_branch"], log)
                     await self._prepare_worktree(job, path, log)
                     await self.emit({"type": "JOB_STARTED", "task_id": task_id, "job_id": job_id})
-                    if "ensure_pull_request" in job.get("actions", []):
-                        url = await github.ensure_pull_request(
-                            path, job["branch_name"], job["base_branch"], job["title"], job.get("description", "")
-                        )
-                        await log("system", f"Pull request: {url}\n")
+                    result.update(await self._card_actions(job, path, log))
                     await self._run_steps(
                         job,
                         lambda step, chained, warnings: build_card_prompt(job, step, chained, warnings),
@@ -567,11 +587,38 @@ class Executor:
                     )
         except asyncio.CancelledError:
             result.update(status="cancelled", summary="Job cancelled")
+        except BuiltinActionError as exc:
+            await log("stderr", f"✖ {exc}\n")
+            result.update(status="failed", error=str(exc), error_code=exc.code)
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
             logger.exception("Job %s failed", job_id)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
         await self.emit(result)
+
+    async def _card_actions(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
+        """The column's built-in actions, before its agents: `ensure_pull_request`, then `merge_pull_request`
+        (final column of an epic card with a feature branch, research R9). Returns the JOB_FINISHED fields."""
+        actions = job.get("actions", [])
+        branch, base = job["branch_name"], job["base_branch"]
+        title, body = job["title"], job.get("description", "")
+        out: dict[str, Any] = {}
+        try:
+            if "ensure_pull_request" in actions:
+                out["pr_url"] = await github.ensure_pull_request(path, branch, base, title, body)
+                await log("system", f"Pull request: {out['pr_url']}\n")
+            if "merge_pull_request" in actions:
+                url = await github.merge_pull_request(path, branch, base, title, body)
+                if url is None:
+                    await log("system", f"Nada a mergear em {base}: o branch não tem commits novos\n")
+                else:
+                    out.update(pr_url=url, pr_merged=True)
+                    await log("system", f"Pull request mergeado em {base}: {url}\n")
+        except github.MergeConflictError as exc:
+            raise BuiltinActionError("merge_conflict", str(exc)) from exc
+        except github.GitHubError as exc:
+            raise BuiltinActionError("pr_failed", str(exc)) from exc
+        return out
 
     # ---------- epic jobs (feature 029) ----------
 
@@ -591,8 +638,18 @@ class Executor:
             "update_adrs": self._epic_update_adrs,
             "generate_cards": self._epic_generate_cards,
         }
+        # Feature PR bookkeeping: no slot (like discover turns) and no worktree (R7, R10).
+        free: dict[str, Callable[[dict[str, Any], Log], Awaitable[dict[str, Any]]]] = {
+            "finalize_pr": self._epic_finalize_pr,
+            "check_pr": self._epic_check_pr,
+        }
         result: dict[str, Any] = {"type": "EPIC_FINISHED", "epic_id": epic_id, "job_id": job_id, "action": action}
         try:
+            if str(action) in free:
+                result.update(await free[str(action)](job, log))
+                result["status"] = "success"
+                await self.emit(result)
+                return
             handler = handlers.get(str(action))
             if handler is None:
                 raise EpicJobError(f"Ação de épico ainda não suportada por este runner: {action}")
@@ -610,6 +667,24 @@ class Executor:
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
         await self.emit(result)
+
+    async def _epic_finalize_pr(self, job: dict[str, Any], log: Log) -> dict[str, Any]:
+        """The feature PR gets the epic's report as body and leaves draft: the epic waits for its merge."""
+        branch = job["feature_branch"]
+        pr = job.get("pr") or {}
+        if pr.get("body"):
+            await github.edit_pull_request_body(self.repo_path, branch, pr["body"])
+        await github.mark_ready(self.repo_path, branch)
+        state = await github.pull_request_state(self.repo_path, branch)
+        await log("system", f"PR de feature pronto para revisão: {state['url']}\n")
+        return {"pr_url": state["url"], "pr_state": state["state"] or "open"}
+
+    async def _epic_check_pr(self, job: dict[str, Any], log: Log) -> dict[str, Any]:
+        """State of the feature PR, read from the `--repo` clone."""
+        state = await github.pull_request_state(self.repo_path, job["feature_branch"])
+        if state["state"] not in ("open", "closed", "merged"):
+            raise EpicJobError(f"Estado inesperado do PR de feature: {state['state']}")
+        return {"pr_url": state["url"], "pr_state": state["state"]}
 
     @staticmethod
     def _adr_files(job: dict[str, Any]) -> list[tuple[str, str]]:

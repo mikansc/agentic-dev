@@ -36,6 +36,9 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     # The card's pull request (to the epic's feature branch, or to the base branch) and its merge.
     pr_url: Mapped[str | None] = mapped_column(Text, default=None)
     pr_merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Merging the card's PR into its epic's feature branch conflicted: the card went back to an agent
+    # column to resolve it (US5). Cleared once the PR is merged.
+    merge_conflict_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # The card never changes board (feature 026); `number` is sequential per board and never reused.
     board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kanban_boards.id", ondelete="CASCADE"), index=True)
     number: Mapped[int] = mapped_column(Integer)

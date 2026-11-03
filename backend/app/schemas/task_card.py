@@ -81,6 +81,7 @@ class TaskCardRead(BaseModel):
     decision_keys: list[str] = []
     pr_url: str | None = None
     pr_merged_at: datetime | None = None
+    merge_conflict_at: datetime | None = None
     is_archived: bool
     archived_at: datetime | None
     created_at: datetime

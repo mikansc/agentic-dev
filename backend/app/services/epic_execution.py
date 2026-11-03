@@ -1,4 +1,5 @@
-"""From an approved technical epic to its feature branch, ADRs, draft PR and cards (feature 029, US4, R7, R11).
+"""An approved epic's way to main: feature branch, ADRs, draft PR and cards (feature 029, US4), then the cards
+merged into the feature branch and the feature PR concluded (US5, R7–R11).
 
 An approval queues an epic job; the orchestrator dispatches it like a card job (it takes a slot and
 waits in the project's queue) and calls `on_epic_finished` with the outcome:
@@ -9,6 +10,13 @@ waits in the project's queue) and calls `on_epic_finished` with the outcome:
     any failure ─▶ prepare_failed (the failed action is kept for "Tentar de novo")
 
 The ADRs are written by the runner, not by an agent: their content comes from the approved versions.
+
+Once every card is done the feature PR is finalized and the epic waits for its merge (US5):
+
+    last active card archived or deleted ─▶ finalize_pr ─▶ ready_for_merge ─check_pr (every 30 s)─▶ completed
+
+`finalize_pr` and `check_pr` only talk to GitHub: they take no slot and are not queued; the poller
+dispatches them while the epic waits (and a failed one is simply tried again).
 """
 
 import logging
@@ -49,6 +57,11 @@ logger = logging.getLogger(__name__)
 PREPARE = "prepare"
 UPDATE_ADRS = "update_adrs"
 GENERATE_CARDS = "generate_cards"
+FINALIZE_PR = "finalize_pr"
+CHECK_PR = "check_pr"
+# Actions that take a slot and wait in the project's queue; the others run outside the limit.
+SLOT_ACTIONS = (PREPARE, UPDATE_ADRS, GENERATE_CARDS)
+POLL_SECONDS = 30
 INVALID_CARDS = "Resposta do gerador de cards inválida"
 CANCELLED = "Job cancelado"
 
@@ -187,6 +200,10 @@ async def build_dispatch(
         message.adrs = await adr_files(session, epic, project)
         message.commit_message = f"docs(adr): decisões técnicas de {epic.title}"
         message.pr = pull_request(epic, await _decisions(session, epic.id))
+    elif action == FINALIZE_PR:
+        message.pr = EpicPullRequest(title=epic.title, body=await report_markdown(session, epic))
+    elif action == CHECK_PR:
+        pass
     else:
         message.steps = steps
         message.context = await generation_context(session, epic, epic.job_scope or "all")
@@ -248,6 +265,9 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
     action = epic.job_action
     epic.job_id = None
     epic.job_queued_at = None
+    if action in (FINALIZE_PR, CHECK_PR):
+        await _on_pr_job(epic, action, msg)
+        return []
     if msg.status != "success":
         _fail(epic, msg.error or (CANCELLED if msg.status == "cancelled" else "O job do épico falhou"))
         return []
@@ -319,11 +339,102 @@ async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any])
 
 
 async def fail_running_job(session: AsyncSession, job_id: uuid.UUID, error: str) -> Epic | None:
-    """The runner running the epic's job was lost: the preparation fails and can be retried."""
+    """The runner running the epic's job was lost: the preparation fails and can be retried; a PR
+    job is just tried again by the poller."""
     epic = await session.scalar(select(Epic).where(Epic.job_id == job_id))
     if epic is None:
         return None
     epic.job_id = None
     epic.job_queued_at = None
-    _fail(epic, error)
+    if epic.job_action == CHECK_PR:
+        epic.job_action = None
+    elif epic.job_action != FINALIZE_PR:
+        _fail(epic, error)
     return epic
+
+
+# ---------- conclusion (US5) ----------
+
+
+async def report_markdown(session: AsyncSession, epic: Epic) -> str:
+    """The feature PR's body once every card is done: objective, decisions and cards with their PRs."""
+    from app.services.epic_report import build_report  # deferred: it imports the orchestrator
+
+    report = await build_report(session, epic.id)
+    lines = [f"# {epic.title}", "", epic.objective.strip() or "", "", "## Decisões técnicas", ""]
+    for d in report.decisions:
+        refs = "transversal" if d.cross_cutting else ", ".join(d.requirement_refs)
+        lines.append(f"- **{d.key}** {d.title} ({refs})")
+    lines += ["", "## Cards", ""]
+    for card in report.cards:
+        pr = f" — {card.pr_url}" if card.pr_url else ""
+        refs = ", ".join([*card.requirement_refs, *card.decision_keys])
+        lines.append(f"- {card.title}{f' ({refs})' if refs else ''}{pr}")
+    lines += ["", "Relatório gerado pelo Agentic Dev ao concluir os cards do épico."]
+    return "\n".join(line for line in lines if line is not None)
+
+
+async def on_card_closed(session: AsyncSession, epic_id: uuid.UUID | None) -> Epic | None:
+    """A card of the epic was archived or deleted: with no active card left, the feature PR is
+    finalized with the report and the epic waits for its merge (R10). Returns the epic when it changed."""
+    if epic_id is None:
+        return None
+    epic = await session.get(Epic, epic_id)
+    if (
+        epic is None
+        or epic.archived_at is not None
+        or epic.status != EpicStatus.EXECUTING
+        or not epic.feature_branch
+        or epic.job_action is not None
+    ):
+        return None
+    active = await session.scalar(
+        select(TaskCard.id).where(TaskCard.epic_id == epic.id, TaskCard.is_archived.is_(False)).limit(1)
+    )
+    if active is not None:
+        return None
+    epic.status = EpicStatus.READY_FOR_MERGE
+    epic.job_action = FINALIZE_PR
+    epic.job_scope = None
+    await session.commit()
+    return epic
+
+
+async def _on_pr_job(epic: Epic, action: str, msg: EpicFinished) -> None:
+    if msg.status != "success":
+        # Tried again by the poller; the reason stays visible meanwhile.
+        epic.prepare_error = msg.error or "Falha ao falar com o GitHub"
+        if action == CHECK_PR:
+            epic.job_action = None
+        return
+    epic.prepare_error = None
+    epic.job_action = None
+    epic.feature_pr_url = msg.pr_url or epic.feature_pr_url
+    if msg.pr_state is not None:
+        epic.feature_pr_state = FeaturePrState(msg.pr_state)
+    if action == CHECK_PR and msg.pr_state == "merged":
+        epic.status = EpicStatus.COMPLETED
+        epic.completed_at = utcnow()
+
+
+async def merge_conflict_column(session: AsyncSession, card: TaskCard) -> str | None:
+    """The last column with agents before the final one on the card's board, where a conflict is solved."""
+    from app.models import FINAL_KEY
+
+    columns = await board_service.active_columns(session, card.board_id)
+    candidates = [c for c in columns if c.key != FINAL_KEY]
+    for column in reversed(candidates):
+        if await board_service.get_column_steps(session, card.board_id, column.key):
+            return column.key
+    return None
+
+
+def conflict_handoff(branch: str) -> Any:
+    from app.schemas.handoff import HandoffContent
+
+    return HandoffContent(
+        summary=f"O merge do PR deste card na feature branch `{branch}` teve conflito.",
+        decisions=[],
+        pending=[f"resolver conflito com a feature branch `{branch}`: atualize o branch do card a partir dela"],
+        risks=[],
+    )
