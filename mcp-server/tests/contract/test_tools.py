@@ -37,7 +37,14 @@ READ_TOOLS = {
     "get_global_settings",
     "get_card_handoff",
 }
-EPIC_TOOLS = {"create_epic", "archive_epic"}
+EPIC_TOOLS = {
+    "create_epic",
+    "archive_epic",
+    "start_technical_refinement",
+    "send_technical_message",
+    "answer_technical_questions",
+    "close_technical_refinement",
+}
 KANBAN_TOOLS = {
     "create_card",
     "update_card",
@@ -219,6 +226,42 @@ EPIC_CALLS = [
         "POST",
         f"/projects/{P}/epics/{E}/archive",
         body={"reason": "Substituído"},
+    ),
+    Call(
+        "start_technical_refinement",
+        {"project_id": P, "epic_id": E},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/start",
+    ),
+    Call(
+        "send_technical_message",
+        {"project_id": P, "epic_id": E, "text": "Use OAuth"},
+        "POST",
+        f"/ideas/{I}/messages",
+        body={"text": "Use OAuth"},
+        prior={f"GET /projects/{P}/epics/{E}": {"technical_conversation_id": I}},
+    ),
+    Call(
+        "answer_technical_questions",
+        {"project_id": P, "epic_id": E, "answers": [{"index": 0, "selected": ["OAuth"]}]},
+        "POST",
+        f"/ideas/{I}/answers",
+        body={"question_message_id": "q2", "answers": [{"index": 0, "selected": ["OAuth"]}]},
+        prior={
+            f"GET /projects/{P}/epics/{E}": {"technical_conversation_id": I},
+            f"GET /ideas/{I}": {
+                "messages": [
+                    {"id": "q1", "kind": "questions", "payload": {"answered": True}},
+                    {"id": "q2", "kind": "questions", "payload": {"answered": False}},
+                ]
+            },
+        },
+    ),
+    Call(
+        "close_technical_refinement",
+        {"project_id": P, "epic_id": E},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/close",
     ),
 ]
 KANBAN_CALLS = [
@@ -550,6 +593,13 @@ async def test_long_prd_is_truncated(mcp: Client, mock_api: MockApi) -> None:
     assert len(body["prd"]) == 20_000 and body["truncated"] is True
 
 
+async def test_technical_message_before_the_refinement_starts(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(f"GET /projects/{P}/epics/{E}", {"technical_conversation_id": None})
+    is_error, text = await call(mcp, "send_technical_message", {"project_id": P, "epic_id": E, "text": "oi"})
+    assert is_error and text.startswith("conflito: o refinamento técnico ainda não começou")
+    assert len(mock_api.requests) == 1
+
+
 @pytest.mark.parametrize("confirm", [None, False])
 async def test_archive_epic_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
     arguments: dict[str, Any] = {"project_id": P, "epic_id": E, "reason": "Substituído"}
@@ -572,8 +622,8 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     assert is_error and text.startswith("validacao: ")
 
 
-async def test_catalog_has_46_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 46
+async def test_catalog_has_50_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 50
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:

@@ -42,6 +42,7 @@ import type {
   RepositoryAccess,
   SlotQueue,
   TaskCard,
+  TechDecisionVersion,
   UsageAgentOption,
   UsageQuery,
   UsageSummary,
@@ -218,6 +219,14 @@ export const api = {
     data<Epic>(http.patch(`/projects/${projectId}/epics/${epicId}`, body)),
   getEpicProgress: (projectId: string, epicId: string) =>
     data<EpicProgress>(http.get(`/projects/${projectId}/epics/${epicId}/progress`)),
+  /** Starts the technical refinement: the conversation (a technical idea) and its initial round (feature 029). */
+  startTechnical: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/start`)),
+  /** Asks the technical agent for the summary and decisions of the open round. */
+  closeTechnical: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/close`)),
+  getDecisionVersions: (projectId: string, epicId: string, key: string) =>
+    data<TechDecisionVersion[]>(http.get(`/projects/${projectId}/epics/${epicId}/decisions/${key}/versions`)),
   getEpicReport: (projectId: string, epicId: string) =>
     data<EpicReport>(http.get(`/projects/${projectId}/epics/${epicId}/report`)),
   archiveEpic: (projectId: string, epicId: string, reason: string) =>

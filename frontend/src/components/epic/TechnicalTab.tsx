@@ -1,79 +1,128 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import styled from 'styled-components';
-import { Muted, Panel } from '../../styles/ui';
-import type { Epic, TechDecision } from '../../types/api';
+import { useRunnerOnline } from '../../hooks/useRunnerOnline';
+import { queryKeys } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import type { Epic } from '../../types/api';
 import { Markdown } from '../common/Markdown';
+import { Notice } from '../discover/DiscoverNotices';
+import { BLOCK_RUNNER } from '../discover/ideaState';
+import { DecisionList } from './DecisionList';
+import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
 
-const Decisions = styled.ol`
-  list-style: none;
-  margin: 0;
-  padding: 0;
+const Section = styled.section`
   display: flex;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(3)};
+  h3 { margin: 0; font-size: 15px; }
 `;
 
-const Chips = styled.span`
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  span {
-    font-size: 11px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid ${({ theme }) => theme.colors.border};
-  }
-`;
+function useApplyEpic(epic: Epic) {
+  const queryClient = useQueryClient();
+  return (next: Epic) => queryClient.setQueryData(queryKeys.epic(epic.project_id, epic.id), next);
+}
 
-function DecisionItem({ decision }: { decision: TechDecision }) {
-  const { current } = decision;
+/** No technical conversation yet: start one (needs a runner). Migrated epics show their legacy text above. */
+function StartRefinement({ epic }: { epic: Epic }) {
+  const online = useRunnerOnline(epic.project_id);
+  const start = useMutation({ mutationFn: () => api.startTechnical(epic.project_id, epic.id), onSuccess: useApplyEpic(epic) });
+  const planning = epic.status === 'planning' && !epic.archived_at;
   return (
-    <li id={decision.key} aria-label={`Decisão ${decision.key}`}>
-      <strong>
-        {decision.key} · {current.title}
-      </strong>{' '}
-      <Chips>
-        {current.cross_cutting ? <span>Transversal</span> : current.requirement_refs.map((ref) => <span key={ref}>{ref}</span>)}
-      </Chips>
-      <Markdown>{current.description}</Markdown>
-      <details>
-        <summary>Trade-offs e impactos</summary>
-        <Markdown>{`**Trade-offs**\n\n${current.tradeoffs}\n\n**Impactos**\n\n${current.impacts}`}</Markdown>
-      </details>
-      {current.adr && (
-        <details>
-          <summary>Ver ADR</summary>
-          <Markdown>{current.adr}</Markdown>
-        </details>
+    <>
+      {epic.technical_summary && (
+        <Section aria-label="Texto técnico anterior">
+          <h3>Texto técnico anterior</h3>
+          <Markdown>{epic.technical_summary}</Markdown>
+        </Section>
       )}
-    </li>
+      <Section>
+        <Muted>
+          O refinamento técnico é uma conversa com o agente técnico a partir do PRD aprovado. Ao fechar a rodada, ele
+          registra o resumo arquitetural e as decisões, cada uma ligada aos requisitos que atende.
+        </Muted>
+        {planning ? (
+          <Row>
+            <Button type="button" onClick={() => start.mutate()} disabled={!online || start.isPending}>
+              Iniciar refinamento técnico
+            </Button>
+          </Row>
+        ) : (
+          <Muted>O refinamento técnico só começa enquanto o épico está em planejamento.</Muted>
+        )}
+        {planning && !online && <Notice role="status">{BLOCK_RUNNER}</Notice>}
+        {start.error && <ErrorText role="alert">{technicalError(start.error)}</ErrorText>}
+      </Section>
+    </>
   );
 }
 
-/**
- * The technical epic: architectural summary and decisions tied to the PRD's requirements (feature 029).
- * Refining it in a chat and approving it decision by decision come in the next increment (US2/US3); until
- * then the tab shows what the epic has, including the text migrated from the former delivery phases.
- */
-export function TechnicalTab({ epic }: { epic: Epic }) {
-  const empty = !epic.technical_summary && epic.decisions.length === 0;
+/** A round is open: the chat, "Fechar refinamento" and the current decisions read-only. */
+function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: string }) {
+  const online = useRunnerOnline(epic.project_id);
+  const busy = useConversationBusy(conversationId);
+  const close = useMutation({ mutationFn: () => api.closeTechnical(epic.project_id, epic.id), onSuccess: useApplyEpic(epic) });
   return (
-    <Panel style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {empty ? (
-        <Muted>
-          Este épico ainda não tem épico técnico. O refinamento técnico (conversa com o agente técnico e aprovação
-          decisão por decisão) chega na próxima etapa desta funcionalidade.
-        </Muted>
+    <>
+      <Section aria-label="Conversa técnica">
+        <Row $justify="space-between">
+          <h3>{epic.open_round?.kind === 'review' ? 'Rodada de revisão' : 'Refinamento técnico'}</h3>
+          <Button type="button" onClick={() => close.mutate()} disabled={!online || busy || close.isPending}>
+            Fechar refinamento
+          </Button>
+        </Row>
+        <TechnicalChat projectId={epic.project_id} conversationId={conversationId} open />
+        {close.error && <ErrorText role="alert">{technicalError(close.error)}</ErrorText>}
+      </Section>
+      {epic.decisions.length > 0 && (
+        <Section aria-label="Decisões atuais">
+          <h3>Decisões atuais</h3>
+          <DecisionList epic={epic} />
+        </Section>
+      )}
+    </>
+  );
+}
+
+/** No round open: the summary and decisions, with the conversation's history on demand. */
+function Refined({ epic, conversationId }: { epic: Epic; conversationId: string }) {
+  const [showChat, setShowChat] = useState(false);
+  return (
+    <>
+      {epic.technical_summary && (
+        <Section aria-label="Resumo arquitetural">
+          <h3>Resumo arquitetural</h3>
+          <Markdown>{epic.technical_summary}</Markdown>
+        </Section>
+      )}
+      <Section aria-label="Decisões">
+        <h3>Decisões</h3>
+        {epic.decisions.length > 0 ? <DecisionList epic={epic} /> : <Muted>Nenhuma decisão registrada.</Muted>}
+      </Section>
+      <Section>
+        <Row>
+          <Button type="button" $variant="ghost" onClick={() => setShowChat((v) => !v)} aria-expanded={showChat}>
+            {showChat ? 'Ocultar conversa' : 'Ver conversa'}
+          </Button>
+        </Row>
+        {showChat && <TechnicalChat projectId={epic.project_id} conversationId={conversationId} open={false} />}
+      </Section>
+    </>
+  );
+}
+
+/** The technical epic (feature 029): a refinement chat producing a summary and decisions tied to the PRD. */
+export function TechnicalTab({ epic }: { epic: Epic }) {
+  const conversationId = epic.technical_conversation_id;
+  return (
+    <Panel style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {!conversationId ? (
+        <StartRefinement epic={epic} />
+      ) : epic.open_round ? (
+        <OpenRound epic={epic} conversationId={conversationId} />
       ) : (
-        <>
-          {epic.technical_summary && <Markdown>{epic.technical_summary}</Markdown>}
-          {epic.decisions.length > 0 && (
-            <Decisions aria-label="Decisões técnicas">
-              {epic.decisions.map((decision) => (
-                <DecisionItem key={decision.key} decision={decision} />
-              ))}
-            </Decisions>
-          )}
-        </>
+        <Refined epic={epic} conversationId={conversationId} />
       )}
     </Panel>
   );

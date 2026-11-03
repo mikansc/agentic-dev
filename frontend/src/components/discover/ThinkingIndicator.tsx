@@ -2,7 +2,7 @@ import { Square } from 'lucide-react';
 import styled, { keyframes } from 'styled-components';
 import { useDiscoverLog } from '../../hooks/useDiscoverLog';
 import { Button, Row } from '../../styles/ui';
-import type { IdeaTurn } from '../../types/api';
+import type { IdeaTurn, IdeaTurnKind } from '../../types/api';
 
 const blink = keyframes`
   0%, 80%, 100% { opacity: 0.2; }
@@ -51,6 +51,8 @@ const Activity = styled.details`
   }
 `;
 
+const THINKING: Record<IdeaTurnKind, string> = { chat: 'Pensando', close: 'Gerando PRD', tech_close: 'Gerando decisões' };
+
 interface Props {
   ideaId: string;
   turn: IdeaTurn;
@@ -64,8 +66,8 @@ export function ThinkingIndicator({ ideaId, turn, onCancel, cancelling = false }
   return (
     <Bubble data-testid="thinking-indicator">
       <Row $justify="space-between">
-        <Thinking role="status" aria-label={turn.kind === 'close' ? 'Gerando PRD…' : 'Pensando…'}>
-          {turn.kind === 'close' ? 'Gerando PRD' : 'Pensando'}
+        <Thinking role="status" aria-label={`${THINKING[turn.kind]}…`}>
+          {THINKING[turn.kind]}
           <span aria-hidden>.</span>
           <span aria-hidden>.</span>
           <span aria-hidden>.</span>

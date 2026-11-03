@@ -141,9 +141,36 @@ def build_discover_prompt(job: dict[str, Any], with_context: bool, transcript: b
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
     parts.append(f"## Projeto\n{job.get('project_name', '')} (branch padrão: `{job['base_branch']}`)")
+    if job.get("conversation_kind") == "technical":
+        parts.append(render_technical_context(job.get("context") or {}))
     if transcript and job.get("transcript"):
         parts.append(f"## Histórico da conversa\n{job['transcript']}")
     parts.append(f"## Mensagem do usuário\n{job['message']}")
+    return "\n\n".join(parts)
+
+
+def render_technical_context(context: dict[str, Any]) -> str:
+    """The epic a technical conversation refines (feature 029): PRD, summary and current decisions."""
+    parts = [f"## PRD do épico\n{context.get('prd') or '(vazio)'}"]
+    if context.get("technical_summary"):
+        parts.append(f"## Resumo técnico atual\n{context['technical_summary']}")
+    decisions = context.get("decisions") or []
+    if decisions:
+        lines = ["## Decisões atuais"]
+        for d in decisions:
+            refs = "transversal" if d.get("cross_cutting") else ", ".join(d.get("requirement_refs") or [])
+            lines.append(f"### {d['key']} — {d['title']} (v{d.get('version', 1)}; {refs})")
+            lines.append(d.get("description", ""))
+            lines.append(f"Trade-offs: {d.get('tradeoffs', '')}")
+            lines.append(f"Impactos: {d.get('impacts', '')}")
+        parts.append("\n".join(lines))
+    scope = context.get("review_scope") or []
+    if scope:
+        lines = ["## Escopo desta rodada de revisão"]
+        for item in scope:
+            comment = f": {item['comment']}" if item.get("comment") else ""
+            lines.append(f"- {item['key']}{comment}")
+        parts.append("\n".join(lines))
     return "\n\n".join(parts)
 
 

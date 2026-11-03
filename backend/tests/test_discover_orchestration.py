@@ -296,3 +296,56 @@ async def _start_chat(session: AsyncSession, idea_id: str) -> None:
     idea = await discover.lock_idea(session, uuid.UUID(idea_id))
     message = (await discover.list_messages(session, idea.id))[-1]
     await discover.start_turn(session, idea, DiscoverTurnKind.CHAT, message)
+
+
+def test_technical_turn_carries_the_epic_context(client: TestClient) -> None:
+    """Feature 029: a technical turn runs the technical agent with the PRD and current decisions."""
+    from tests.conftest import make_epic
+
+    project = make_project(client)
+    epic = make_epic(client, project["id"], prd="# PRD\n- RF-01 Login")
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
+    decisions = {
+        "type": "decisions",
+        "summary": "Resumo",
+        "decisions": [
+            {"title": "OAuth", "description": "d", "requirement_refs": ["RF-01"], "tradeoffs": "t", "impacts": "i"}
+        ],
+    }
+    with runner_online(client, project) as runner:
+        client.post(f"{base}/technical/start")
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        idea = get_idea(client, first["idea_id"])
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"{base}/technical/close").status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, idea, decisions, runner=runner)
+
+    assert first["conversation_kind"] == "technical" and first["kind"] == "chat"
+    assert first["context"] == {"prd": "# PRD\n- RF-01 Login", "technical_summary": None, "decisions": []}
+    assert first["step"]["name"] == "Arquiteto técnico"
+    # No slot is taken: the turn is not in the project's slot queue.
+    assert client.get(f"/api/v1/projects/{project['id']}/slot-queue").json()["items"] == []
+
+    async def context(session: AsyncSession) -> dict[str, object]:
+        from app.services import epic_technical
+
+        found = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+        assert found is not None
+        return await epic_technical.turn_context(session, found)
+
+    after = run_db(context)
+    assert after["technical_summary"] == "Resumo"
+    assert after["decisions"] == [
+        {
+            "key": "D1",
+            "version": 1,
+            "title": "OAuth",
+            "description": "d",
+            "requirement_refs": ["RF-01"],
+            "cross_cutting": False,
+            "tradeoffs": "t",
+            "impacts": "i",
+            "adr": None,
+        }
+    ]

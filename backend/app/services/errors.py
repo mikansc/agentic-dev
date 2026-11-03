@@ -293,3 +293,28 @@ class HandoffColumnNotProducerError(ValidationFailed):
     """A new version for a removed column or one that does not produce a handoff."""
 
     code = "handoff_column_not_producer"
+
+
+# ---------- technical epic (feature 029) ----------
+
+
+class TechnicalStartedError(ConflictError):
+    """The epic already has its technical conversation."""
+
+    code = "technical_started"
+
+
+class RoundOpenError(ConflictError):
+    code = "round_open"
+
+
+class RoundNotOpenError(ConflictError):
+    """The technical conversation only takes messages while a round is open."""
+
+    code = "round_not_open"
+
+
+class TechnicalConversationError(ConflictError):
+    """Product-only operations (close / confirm / discard) asked on a technical conversation."""
+
+    code = "technical_conversation"

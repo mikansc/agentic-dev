@@ -17,8 +17,10 @@ from app.schemas.epic import (
     EpicUpdate,
 )
 from app.schemas.epic_report import SNAPSHOT_SCHEMAS, EpicReport
+from app.schemas.tech_decision import TechDecisionVersionRead
 from app.services import epic_archive as archive_service
 from app.services import epic_report as report_service
+from app.services import epic_technical as technical_service
 from app.services import epics as service
 from app.services import projects as project_service
 from app.services.errors import ArchivePermanentError, NotFoundError
@@ -78,6 +80,38 @@ async def update_epic(project_id: uuid.UUID, epic_id: uuid.UUID, data: EpicUpdat
 async def epic_progress(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicProgress:
     """Total and done cards, and the active ones per column of each board they are on."""
     return await service.progress(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/technical/start", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def start_technical(
+    project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Creates the technical conversation with its initial round; its first turn is already running.
+    The conversation is then driven through the Discover routes (/ideas/{technical_conversation_id}/…)."""
+    await technical_service.start_technical(session, await _get(session, project_id, epic_id), user.id)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/technical/close", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def close_technical(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+    """Asks the technical agent for the summary and decisions; the round closes when they arrive."""
+    await technical_service.close_round(session, await _get(session, project_id, epic_id))
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.get(
+    "/projects/{project_id}/epics/{epic_id}/decisions/{key}/versions", response_model=list[TechDecisionVersionRead]
+)
+async def decision_versions(
+    project_id: uuid.UUID, epic_id: uuid.UUID, key: str, session: SessionDep
+) -> list[TechDecisionVersionRead]:
+    """Every version of a decision, oldest first."""
+    epic = await _get(session, project_id, epic_id)
+    return [TechDecisionVersionRead.model_validate(v) for v in await technical_service.versions(session, epic, key)]
 
 
 @router.get("/projects/{project_id}/epics/{epic_id}/report", response_model=EpicReport)

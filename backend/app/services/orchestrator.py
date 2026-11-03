@@ -13,7 +13,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable
 from contextvars import ContextVar
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, func, or_, select, update
 from pydantic import ValidationError
@@ -34,6 +34,7 @@ from app.models import (
     Epic,
     FINAL_KEY,
     HandoffOrigin,
+    IdeaKind,
     PipelineScope,
     PipelineStep,
     Project,
@@ -55,6 +56,7 @@ from app.schemas.ws_messages import (
     DiscoverFinished,
     DiscoverLogEvent,
     DiscoverUpdatedEvent,
+    EpicEvent,
     EpicFinished,
     EpicLogEvent,
     JobCancel,
@@ -887,6 +889,8 @@ class Orchestrator:
             idea_id=idea.id,
             turn_id=turn.id,
             kind=turn.kind.value,
+            conversation_kind=idea.kind.value,
+            context=await self._technical_context(session, idea),
             project_name=project.name,
             base_branch=project.default_branch,
             session_id=turn.resumed_session_id,
@@ -911,6 +915,25 @@ class Orchestrator:
         await self.broadcast_idea(idea.project_id, idea.id)
         return sent
 
+    async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:
+        """The PRD and decisions a technical turn works on (feature 029); empty for product ideas."""
+        if idea.kind != IdeaKind.TECHNICAL:
+            return {}
+        from app.services import epic_technical  # deferred: it imports the discover service
+
+        return await epic_technical.turn_context(session, idea)
+
+    async def _broadcast_conversation(self, session: AsyncSession, idea: DiscoverIdea) -> None:
+        """DISCOVER_UPDATED, and EPIC_UPDATED when a technical turn may have changed its epic."""
+        await self.broadcast_idea(idea.project_id, idea.id)
+        epic = await session.get(Epic, idea.epic_id) if idea.kind == IdeaKind.TECHNICAL and idea.epic_id else None
+        if epic is not None:
+            await session.refresh(epic)
+            await self.connections.broadcast(
+                idea.project_id,
+                EpicEvent(epic_id=epic.id, status=epic.status, archived=epic.archived_at is not None),
+            )
+
     async def cancel_discover_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> None:
         """Asks the runner running `job_id` to stop it (JOB_CANCEL without a card). The turn itself is
         finished by the caller: a late DISCOVER_FINISHED is then ignored as stale (R14)."""
@@ -933,7 +956,7 @@ class Orchestrator:
         await discover_service.finish_turn(session, idea, turn, DiscoverTurnStatus.FAILED, error=error)
         await session.commit()
         if broadcast:
-            await self.broadcast_idea(idea.project_id, idea.id)
+            await self._broadcast_conversation(session, idea)
 
     async def handle_discover_finished(self, conn: RunnerConnection, msg: DiscoverFinished) -> None:
         conn.active_jobs.pop(msg.job_id, None)
@@ -968,7 +991,7 @@ class Orchestrator:
                 session, turn=turn, project_id=idea.project_id, run_status=msg.status, usage=msg.usage
             )
             await session.commit()
-        await self.broadcast_idea(idea.project_id, idea.id)
+            await self._broadcast_conversation(session, idea)
 
     async def _relay_discover_log(self, conn: RunnerConnection, msg: LogStreamMsg) -> None:
         """Turn activity goes to browsers only (DISCOVER_LOG); it is not stored."""

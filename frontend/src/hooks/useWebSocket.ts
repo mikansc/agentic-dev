@@ -23,6 +23,8 @@ export const queryKeys = {
   archivedEpics: (projectId: string) => ['archivedEpics', projectId] as const,
   epic: (projectId: string, epicId: string) => ['epic', projectId, epicId] as const,
   epicProgress: (projectId: string, epicId: string) => ['epicProgress', projectId, epicId] as const,
+  decisionVersions: (projectId: string, epicId: string, key: string) =>
+    ['decisionVersions', projectId, epicId, key] as const,
   epicReport: (projectId: string, epicId: string) => ['epicReport', projectId, epicId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
   agents: (projectId: string) => ['agents', projectId] as const,

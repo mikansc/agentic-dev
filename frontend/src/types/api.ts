@@ -730,7 +730,7 @@ export interface DiscoverAnswer {
 }
 
 export type IdeaMessageAuthor = 'user' | 'agent' | 'system';
-export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status';
+export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope';
 export type IdeaMessageState = 'normal' | 'interrupted' | 'failed';
 export type PrdStatus = 'generating' | 'ready' | 'failed';
 
@@ -760,7 +760,7 @@ export interface IdeaMessage {
   created_at: string;
 }
 
-export type IdeaTurnKind = 'chat' | 'close';
+export type IdeaTurnKind = 'chat' | 'close' | 'tech_close';
 export type IdeaTurnStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface IdeaTurn {

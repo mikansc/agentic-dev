@@ -210,8 +210,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         if columns:
             # Column agents live on each board (feature 026); auto_advance has its own route.
             board = await resolve_board(client, project_id, board_id)
-            body = {"columns": {key: [step.model_dump() for step in p.steps] for key, p in columns.items()}}
-            result["columns"] = (await client.put(f"/boards/{board}/pipeline", json=body))["columns"]
+            column_steps = {key: [step.model_dump() for step in p.steps] for key, p in columns.items()}
+            result["columns"] = (await client.put(f"/boards/{board}/pipeline", json={"columns": column_steps}))["columns"]
             for key, pipeline in columns.items():
                 if pipeline.auto_advance is not None:
                     await client.put(

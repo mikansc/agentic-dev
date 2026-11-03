@@ -11,8 +11,10 @@ O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). O t
 épico: PRD, épico técnico (decisões de engenharia ligadas aos requisitos do PRD), cards no Kanban, progresso e \
 relatório. O caminho é ideia → PRD → épico: `create_idea`, converse com o agente (`send_idea_message`, \
 `answer_idea_questions`, consultando `get_idea` até `active_turn` ficar nulo), gere o PRD com `close_idea` e crie \
-o épico com `confirm_idea`, que aprova o PRD. `list_epics`, `get_epic`, `list_epic_cards` e `get_epic_report` \
-mostram os épicos. Um projeto pode ter vários quadros, cada um com suas colunas e agentes: `list_boards` lista \
+o épico com `confirm_idea`, que aprova o PRD. O épico técnico é refinado numa conversa do mesmo jeito: \
+`start_technical_refinement`, `send_technical_message` / `answer_technical_questions` e \
+`close_technical_refinement`, que gera o resumo e as decisões (consulte `get_epic` até `open_round` ficar nulo). \
+`list_epics`, `get_epic`, `list_epic_cards` e `get_epic_report` mostram os épicos. Um projeto pode ter vários quadros, cada um com suas colunas e agentes: `list_boards` lista \
 os quadros (com o prefixo e as chaves das colunas); as tools de Kanban aceitam `board_id` (UUID ou prefixo, \
 ex.: SPEC) e, sem ele, usam o quadro padrão. Cada card tem uma chave legível (ex.: SPEC-7), aceita em `card_id` \
 junto com `project_id`. Cards são criados direto no Kanban com `create_card`, avulsos ou vinculados a um épico \

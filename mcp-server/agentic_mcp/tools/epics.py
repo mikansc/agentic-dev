@@ -1,5 +1,11 @@
-"""Create and archive epics (feature 029). The rules (the PRD of a new epic is approved by its creator,
-archived epics are read-only, …) are the API's; refusals are passed on unchanged."""
+"""Create and archive epics and refine their technical epic (feature 029). The rules (the PRD of a new epic
+is approved by its creator, archived epics are read-only, one technical round at a time, …) are the API's;
+refusals are passed on unchanged.
+
+The technical refinement is a conversation like the Discover's: the operations that start a turn return
+at once, and the assistant polls `get_epic` (open_round, technical_conversation_id) or `get_idea` on the
+conversation until its `active_turn` is null.
+"""
 
 from typing import Annotated, Any
 
@@ -8,8 +14,13 @@ from pydantic import Field
 
 from agentic_mcp.client import ApiClient, ToolError
 from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, EpicId, ProjectId, tool
+from agentic_mcp.tools.discover import Answer
 
 CONFIRM_ARCHIVE = "arquivar é permanente; confirme com confirm=true após verificar com o usuário"
+TECH_POLL_HINT = (
+    "A resposta do agente é assíncrona: consulte get_idea com o technical_conversation_id do épico até "
+    "active_turn ficar nulo."
+)
 
 
 def _base(project_id: str, epic_id: str) -> str:
@@ -17,6 +28,16 @@ def _base(project_id: str, epic_id: str) -> str:
 
 
 def register(mcp: MCPServer, client: ApiClient) -> None:
+    async def conversation_id(project_id: str, epic_id: str) -> str:
+        """The epic's technical conversation, which the Discover routes drive."""
+        epic: dict[str, Any] = await client.get(_base(project_id, epic_id))
+        found = epic.get("technical_conversation_id")
+        if not found:
+            raise ToolError(
+                "conflito", "o refinamento técnico ainda não começou; use start_technical_refinement"
+            )
+        return str(found)
+
     @tool(
         mcp,
         annotations=WRITE,
@@ -56,4 +77,79 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         if not confirm:
             raise ToolError("validacao", CONFIRM_ARCHIVE, detalhes={"campos": [{"campo": "confirm", "regra": "deve ser true"}]})
         result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/archive", json={"reason": reason})
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Inicia o refinamento técnico do épico (em planejamento): cria a conversa técnica com o agente do "
+            "pipeline técnico (o preset \"Arquiteto técnico\" quando o projeto não tem um), abre a rodada inicial "
+            "e dispara o primeiro turno com o PRD como contexto. Exige runner online (senão, "
+            f"conflito/runner_offline); se já começou, conflito/technical_started. {TECH_POLL_HINT}"
+        ),
+    )
+    async def start_technical_refinement(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/technical/start")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Envia uma mensagem do usuário na conversa técnica do épico e dispara um turno do agente. Só vale com "
+            "uma rodada aberta (senão, conflito/round_not_open); com perguntas pendentes, use "
+            f"answer_technical_questions. {TECH_POLL_HINT}"
+        ),
+    )
+    async def send_technical_message(
+        project_id: ProjectId,
+        epic_id: EpicId,
+        text: Annotated[str, Field(description="Texto da mensagem, em markdown.")],
+    ) -> dict[str, Any]:
+        idea_id = await conversation_id(project_id, epic_id)
+        result: dict[str, Any] = await client.post(f"/ideas/{idea_id}/messages", json={"text": text})
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Responde o card de perguntas pendente da conversa técnica do épico (o mais recente sem resposta) e "
+            "dispara o próximo turno. Uma resposta por pergunta, com opções existentes ou texto em other; senão, "
+            f"validacao/answers_invalid. {TECH_POLL_HINT}"
+        ),
+    )
+    async def answer_technical_questions(
+        project_id: ProjectId,
+        epic_id: EpicId,
+        answers: Annotated[list[Answer], Field(description="Uma resposta para cada pergunta do card pendente.")],
+    ) -> dict[str, Any]:
+        idea_id = await conversation_id(project_id, epic_id)
+        idea: dict[str, Any] = await client.get(f"/ideas/{idea_id}")
+        pending = [
+            m
+            for m in idea.get("messages", [])
+            if m.get("kind") == "questions" and not (m.get("payload") or {}).get("answered")
+        ]
+        if not pending:
+            raise ToolError("conflito", "a conversa técnica não tem perguntas pendentes")
+        body = {
+            "question_message_id": pending[-1]["id"],
+            "answers": [answer.model_dump(exclude_none=True) for answer in answers],
+        }
+        result: dict[str, Any] = await client.post(f"/ideas/{idea_id}/answers", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Fecha a rodada aberta do refinamento técnico: o agente consolida a conversa no resumo arquitetural e "
+            "nas decisões ligadas aos requisitos do PRD. Consulte get_epic até open_round ficar nulo para ver as "
+            "decisões; se a resposta do agente for inválida, a rodada continua aberta e a conversa mostra o erro."
+        ),
+    )
+    async def close_technical_refinement(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/technical/close")
         return result

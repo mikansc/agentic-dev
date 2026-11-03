@@ -2,7 +2,7 @@ import { AlertTriangle, FileText, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import styled, { css } from 'styled-components';
 import { Button, Muted } from '../../styles/ui';
-import type { AnswersPayload, DiscoverAnswer, IdeaMessage } from '../../types/api';
+import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { Markdown } from '../common/Markdown';
 import { prdStatusOf, questionsOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
@@ -83,11 +83,23 @@ interface Props {
   answerDisabled?: boolean;
   /** Link of the PRD review, for a ready prd_status line. */
   reviewHref?: string;
+  /** Texts of the prd_status line; the technical conversation generates decisions, not a PRD (feature 029). */
+  statusText?: Record<PrdStatus, string>;
 }
 
-const PRD_TEXT = { generating: 'Gerando PRD…', ready: 'PRD gerado', failed: 'Falha ao gerar PRD' } as const;
+const PRD_TEXT: Record<PrdStatus, string> = { generating: 'Gerando PRD…', ready: 'PRD gerado', failed: 'Falha ao gerar PRD' };
 
-export function MessageBubble({ message, answers, canRetry, onRetry, retrying, onAnswer, answerDisabled, reviewHref }: Props) {
+export function MessageBubble({
+  message,
+  answers,
+  canRetry,
+  onRetry,
+  retrying,
+  onAnswer,
+  answerDisabled,
+  reviewHref,
+  statusText = PRD_TEXT,
+}: Props) {
   const { author, kind, body, state } = message;
 
   if (kind === 'error') {
@@ -104,8 +116,8 @@ export function MessageBubble({ message, answers, canRetry, onRetry, retrying, o
     return (
       <SystemLine data-testid="message-prd-status" data-prd-status={status}>
         <FileText size={13} aria-hidden />
-        {PRD_TEXT[status]}
-        {status === 'failed' && body && body !== PRD_TEXT.failed && <span>({body})</span>}
+        {statusText[status]}
+        {status === 'failed' && body && body !== statusText.failed && <span>({body})</span>}
         {status === 'ready' && reviewHref && (
           <>
             {' — '}

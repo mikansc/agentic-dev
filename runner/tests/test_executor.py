@@ -463,6 +463,32 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
 
 
+def test_technical_prompt_carries_the_epic_context() -> None:
+    job = {
+        **discover_job(),
+        "conversation_kind": "technical",
+        "context": {
+            "prd": "# PRD\n- RF-01 Login",
+            "technical_summary": "Resumo",
+            "decisions": [
+                {"key": "D1", "version": 2, "title": "OAuth", "description": "Usa OAuth", "requirement_refs": ["RF-01"],
+                 "cross_cutting": False, "tradeoffs": "t", "impacts": "i"},
+                {"key": "D2", "title": "Logs", "description": "JSON", "requirement_refs": [], "cross_cutting": True,
+                 "tradeoffs": "t", "impacts": "i"},
+            ],
+            "review_scope": [{"key": "D1", "comment": "E o refresh token?"}],
+        },
+    }
+    full = build_discover_prompt(job, with_context=True)
+    assert "## PRD do épico\n# PRD\n- RF-01 Login" in full
+    assert "## Resumo técnico atual\nResumo" in full
+    assert "### D1 — OAuth (v2; RF-01)" in full and "### D2 — Logs (v1; transversal)" in full
+    assert "## Escopo desta rodada de revisão\n- D1: E o refresh token?" in full
+    assert full.index("## PRD do épico") < full.index("## Mensagem do usuário")
+    # A product idea has no epic context.
+    assert "## PRD do épico" not in build_discover_prompt(discover_job(), with_context=True)
+
+
 async def test_submit_routes_discover_dispatch(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
     executor = discover_executor(repo, tmp_path, rec, fake)
