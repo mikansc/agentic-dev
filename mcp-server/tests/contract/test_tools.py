@@ -653,6 +653,29 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     assert is_error and text.startswith("validacao: ")
 
 
+async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, mock_api: MockApi) -> None:
+    for route, response in BOARDS.items():
+        mock_api.respond(route, response)
+    mock_api.respond("GET /boards/b1/pipeline", {"columns": {"doing": [], "review": []}})
+    columns = [
+        {"key": "doing", "name": "Doing", "auto_advance": True, "handoff_produces": True, "handoff_consumes": False},
+        {"key": "review", "name": "Review", "auto_advance": False, "handoff_produces": False, "handoff_consumes": True},
+    ]
+    mock_api.respond("GET /boards/b1/columns", {"columns": columns})
+    _, text = await call(mcp, "get_pipeline", {"project_id": P})
+    result = json.loads(text)["columns"]
+    assert result["doing"] == {
+        "name": "Doing",
+        "steps": [],
+        "auto_advance": True,
+        "handoff_produces": True,
+        "handoff_consumes": False,
+    }
+    assert (result["review"]["handoff_produces"], result["review"]["handoff_consumes"]) == (False, True)
+    description = (await tools(mcp))["get_pipeline"].description or ""
+    assert "handoff_produces" in description and "handoff_consumes" in description
+
+
 async def test_catalog_has_54_operations(mcp: Client) -> None:
     assert len(await tools(mcp)) == 54
 
