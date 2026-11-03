@@ -69,6 +69,7 @@ CONFIG_TOOLS = {
     "delete_agent",
     "set_pipeline",
     "set_column_auto_advance",
+    "set_column_handoff",
 }
 DISCOVER_READ_TOOLS = {"list_ideas", "get_idea"}
 DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
@@ -446,6 +447,21 @@ CONFIG_CALLS = [
         "/boards/b9/columns/c_1a2b3c4d/auto-advance",
         body={"auto_advance": False},
     ),
+    Call(
+        "set_column_handoff",
+        {"project_id": P, "column": "doing", "consumes": True},
+        "PUT",
+        "/boards/b1/columns/doing/handoff",
+        body={"handoff_consumes": True},
+        prior=BOARDS,
+    ),
+    Call(
+        "set_column_handoff",
+        {"project_id": P, "column": "review", "produces": False, "board_id": "b9"},
+        "PUT",
+        "/boards/b9/columns/review/handoff",
+        body={"handoff_produces": False},
+    ),
 ]
 DISCOVER_CALLS = [
     Call("list_ideas", {"project_id": P}, "GET", f"/projects/{P}/ideas", response={"items": [], "next_offset": None}),
@@ -676,8 +692,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_54_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 54
+async def test_catalog_has_55_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 55
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -872,3 +888,82 @@ async def test_instructions_mention_the_handoff_tools() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "get_card_handoff" in INSTRUCTIONS and "update_card_handoff" in INSTRUCTIONS
+
+
+# ---------- column handoff (D6) ----------
+
+REVIEW_STEPS = {"GET /boards/b1/pipeline": {"columns": {"review": [{"agent": {"name": "Revisor"}}]}}}
+
+
+def review_columns(consumes: bool) -> dict[str, Any]:
+    return {"GET /boards/b1/columns": {"columns": [{"key": "review", "handoff_consumes": consumes}]}}
+
+
+async def handoff(mcp: Client, mock_api: MockApi, routes: dict[str, Any], **arguments: Any) -> tuple[bool, str]:
+    for route, response in {**BOARDS, **routes}.items():
+        mock_api.respond(route, response)
+    return await call(mcp, "set_column_handoff", {"project_id": P, **arguments})
+
+
+async def test_set_column_handoff_requires_a_flag(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "set_column_handoff", {"project_id": P, "column": "doing"})
+    assert is_error and text.startswith("validacao: informe ao menos um de produces ou consumes")
+    assert mock_api.requests == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        ({"column": "backlog", "consumes": True}, "column_handoff_initial"),
+        ({"column": "doing", "produces": True}, "column_handoff_requires_agents"),
+    ],
+    ids=["initial", "no-agents"],
+)
+async def test_set_column_handoff_rules_come_from_the_api(
+    mcp: Client, mock_api: MockApi, arguments: dict[str, Any], code: str
+) -> None:
+    detail = {"detail": "Handoff inválido", "code": "columns_invalid", "errors": [{"loc": ["handoff"], "msg": code}]}
+    mock_api.respond(f"PUT /boards/b1/columns/{arguments['column']}/handoff", detail, status=422)
+    is_error, text = await handoff(mcp, mock_api, {}, **arguments)
+    assert is_error and text.startswith("validacao: ")
+    assert code in text
+
+
+async def test_review_starting_to_consume_without_the_pr_writer_warns(mcp: Client, mock_api: MockApi) -> None:
+    put = {"columns_version": 2, "columns": [{"key": "review", "handoff_consumes": True}]}
+    is_error, text = await handoff(
+        mcp,
+        mock_api,
+        {**review_columns(False), **REVIEW_STEPS, "PUT /boards/b1/columns/review/handoff": put},
+        column="review",
+        consumes=True,
+    )
+    assert not is_error, text
+    result = json.loads(text)
+    assert result["warning"].startswith("A coluna review passou a consumir handoff")
+    assert "PR writer" in result["warning"] and "set_pipeline" in result["warning"]
+    assert result["columns"] == put["columns"] and "board_id" not in result
+    writes = [(r.method, r.path) for r in mock_api.requests if r.method != "GET"]
+    assert writes == [("PUT", "/boards/b1/columns/review/handoff")]
+
+
+@pytest.mark.parametrize(
+    ("routes", "arguments"),
+    [
+        (
+            {**review_columns(False), "GET /boards/b1/pipeline": {"columns": {"review": [{"agent": {"name": "PR writer"}}]}}},
+            {"column": "review", "consumes": True},
+        ),
+        ({**review_columns(True), **REVIEW_STEPS}, {"column": "review", "consumes": True}),
+        ({**review_columns(False), **REVIEW_STEPS}, {"column": "doing", "consumes": True}),
+        ({**review_columns(False), **REVIEW_STEPS}, {"column": "review", "consumes": False}),
+        ({**review_columns(False), **REVIEW_STEPS}, {"column": "review", "produces": True}),
+    ],
+    ids=["writer-first", "already-consuming", "not-review", "turning-off", "produces-only"],
+)
+async def test_no_pr_writer_warning(
+    mcp: Client, mock_api: MockApi, routes: dict[str, Any], arguments: dict[str, Any]
+) -> None:
+    is_error, text = await handoff(mcp, mock_api, routes, **arguments)
+    assert not is_error, text
+    assert "warning" not in json.loads(text)
