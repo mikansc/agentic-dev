@@ -743,6 +743,13 @@ async def test_instructions_mention_the_card_agent_tools() -> None:
     assert "get_card_chain" in INSTRUCTIONS and "restart_card_agent" in INSTRUCTIONS
 
 
+async def test_instructions_mention_the_handoff_tools() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    for name in ("set_column_handoff", "get_card_handoff", "update_card_handoff"):
+        assert name in INSTRUCTIONS, name
+
+
 @pytest.mark.parametrize("confirm", [None, False])
 async def test_delete_agent_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
     arguments: dict[str, Any] = {"project_id": P, "agent_id": A}
