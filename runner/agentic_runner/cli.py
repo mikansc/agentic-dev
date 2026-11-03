@@ -13,9 +13,11 @@ from agentic_runner import __version__
 from agentic_runner.client import AuthenticationError, RunnerClient, RunnerOutdatedError
 from agentic_runner.executor import DEFAULT_AGENT_COMMAND, DEFAULT_DATA_DIR, Executor
 from agentic_runner.tools import git
+from agentic_runner.tools.command_policy import CommandPolicy, PolicyError, load_policy
 
 app = typer.Typer(help="Agentic Dev Local Runner — executes agent jobs on this machine.", no_args_is_help=True)
 console = Console()
+PERMISSIONS_FILE = "permissions.toml"
 
 
 @app.command()
@@ -63,6 +65,20 @@ def start(
             file_okay=False,
         ),
     ] = DEFAULT_DATA_DIR,
+    permissions_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--permissions-file",
+            envvar="AGENTIC_RUNNER_PERMISSIONS",
+            help=(
+                "TOML file that adds shell command prefixes to the agents' permissions: \\[read_only] allow / deny"
+                " for agents without write access and \\[write] deny for agents with write access. It only adds"
+                " to the defaults. Default: <data-dir>/permissions.toml, when it exists. An invalid file stops"
+                " the runner."
+            ),
+            dir_okay=False,
+        ),
+    ] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
 ) -> None:
     """Connect to the control plane (outbound WebSocket only) and execute dispatched jobs."""
@@ -72,7 +88,9 @@ def start(
         handlers=[RichHandler(console=console, show_path=False)],
     )
     repo = repo_path.resolve()
+    data = data_dir.expanduser().resolve()
     console.print(f"[bold]agentic-runner[/] {__version__} · repo [cyan]{repo}[/] · name [cyan]{name}[/]")
+    policy = _load_policy(permissions_file, data)
 
     def status(text: str) -> None:
         console.log(f"[dim]status:[/] {text}")
@@ -84,7 +102,7 @@ def start(
 
     def make_executor(client: RunnerClient) -> Executor:
         return Executor(
-            repo, lambda m: emit_logs_locally(client, m), agent_command=agent_command, data_dir=data_dir.expanduser().resolve()
+            repo, lambda m: emit_logs_locally(client, m), agent_command=agent_command, data_dir=data, policy=policy
         )
 
     async def prune_worktrees() -> None:
@@ -115,6 +133,20 @@ def start(
         console.print(f"[red]Authentication failed:[/] {exc}")
         raise typer.Exit(code=2) from exc
     console.print("Runner stopped.")
+
+
+def _load_policy(permissions_file: Path | None, data_dir: Path) -> CommandPolicy:
+    """The agents' command policy: the given file, else `<data-dir>/permissions.toml` if it exists (ADR-0020)."""
+    default = data_dir / PERMISSIONS_FILE
+    path = permissions_file.expanduser() if permissions_file else (default if default.is_file() else None)
+    try:
+        policy = load_policy(path)
+    except PolicyError as exc:
+        console.print(f"[red]Invalid permissions file:[/] {exc}")
+        raise typer.Exit(code=2) from exc
+    if path is not None:
+        console.print(f"permissions [cyan]{path}[/] · {policy.extra_rules} extra rule(s)")
+    return policy
 
 
 @app.command()

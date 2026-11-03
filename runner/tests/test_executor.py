@@ -21,7 +21,7 @@ from agentic_runner.executor import (
     build_discover_prompt,
     render_command,
 )
-from agentic_runner.tools.command_policy import DEFAULT_POLICY
+from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
 from tests.conftest import Recorder, card_job, epic_job, git
 
 
@@ -134,6 +134,25 @@ def test_writable_agents_get_accept_edits_and_any_shell_command() -> None:
         "claude", "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
         "--allowedTools", "Bash", "mcp__agentic-dev", "--disallowedTools", *AGENTIC_MCP_DENIED, "--", "p",
     ]
+
+
+def test_permissions_file_rules_reach_each_mode() -> None:
+    policy = CommandPolicy(read_allow=(*READ_COMMANDS, "uv run pytest"), write_deny=("git push --force",))
+    read = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, "p", policy))
+    assert "Bash(rtk uv run pytest:*)" in read[read.index("--allowedTools") : read.index("--disallowedTools")]
+    write = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p", policy))
+    assert write[write.index("--disallowedTools") + 1 : write.index("--")] == [
+        *AGENTIC_MCP_DENIED, "Bash(git push --force:*)", "Bash(rtk git push --force:*)"
+    ]
+
+
+async def test_executor_runs_agents_with_its_policy(repo: Path) -> None:
+    rec = Recorder()
+    policy = CommandPolicy(read_allow=(*READ_COMMANDS, "make lint"))
+    executor = Executor(repo, rec, agent_command="echo {tool_flags}", policy=policy)
+    await executor.run_card_job(card_job([{"name": "A"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "Bash(make lint:*)" in rec.output()
 
 
 def test_agents_never_get_irreversible_mcp_tools() -> None:

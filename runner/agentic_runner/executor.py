@@ -69,15 +69,22 @@ def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: S
 
 
 READ_ONLY_TOOL_FLAGS = read_only_tool_flags()
-# Agents with write access: `claude -p` has nobody to approve prompts, so edits inside the repository are
-# auto-accepted and every shell command is allowed.
-# User settings are skipped because user hooks may rewrite commands (e.g. `git` -> `rtk git`).
-WRITE_TOOL_FLAGS = shlex.join(
-    [
-        "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
-        "--allowedTools", "Bash", AGENTIC_MCP_ALLOWED, "--disallowedTools", *AGENTIC_MCP_DENIED,
-    ]
-)
+
+
+def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
+    """Flags of agents with write access: `claude -p` has nobody to approve prompts, so edits inside the
+    repository are auto-accepted and every shell command is allowed, except the permissions file's
+    `[write] deny`. User settings are skipped because user hooks may rewrite commands (`git` -> `rtk git`)."""
+    return shlex.join(
+        [
+            "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
+            "--allowedTools", "Bash", AGENTIC_MCP_ALLOWED,
+            "--disallowedTools", *AGENTIC_MCP_DENIED, *policy.write_denied(),
+        ]
+    )
+
+
+WRITE_TOOL_FLAGS = write_tool_flags()
 # Discover turns: read-only flags plus the discover MCP tools (an agent must not drive its own idea), and
 # `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
 DISCOVER_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} {session_flags} -- {prompt}"
@@ -278,26 +285,28 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
     return "\n\n".join(p for p in parts if p)
 
 
-def render_discover_command(template: str, step: dict[str, Any], prompt: str, session_id: str | None) -> str:
+def render_discover_command(
+    template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
+) -> str:
     if step.get("command"):
         return str(step["command"])
     return template.format(
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
         name=shlex.quote(step["name"]),
-        tool_flags=DISCOVER_TOOL_FLAGS,
+        tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
     )
 
 
-def render_command(template: str, step: dict[str, Any], prompt: str) -> str:
+def render_command(template: str, step: dict[str, Any], prompt: str, policy: CommandPolicy = DEFAULT_POLICY) -> str:
     if step.get("command"):
         return str(step["command"])
     return template.format(
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
         name=shlex.quote(step["name"]),
-        tool_flags=WRITE_TOOL_FLAGS if step.get("can_write") else READ_ONLY_TOOL_FLAGS,
+        tool_flags=write_tool_flags(policy) if step.get("can_write") else read_only_tool_flags(policy),
     )
 
 
@@ -337,12 +346,15 @@ class Executor:
         *,
         data_dir: Path | None = None,
         discover_command: str = DISCOVER_AGENT_COMMAND,
+        policy: CommandPolicy = DEFAULT_POLICY,
     ) -> None:
         self.repo_path = repo_path
         self.emit = emit
         self.agent_command = agent_command
         self.data_dir = data_dir or DEFAULT_DATA_DIR
         self.discover_command = discover_command
+        # Shell commands of each agent mode, with the operator's permissions file (ADR-0020).
+        self.policy = policy
         self._project_id: str | None = None
         self._job_worktrees: JobWorktrees | None = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -464,7 +476,7 @@ class Executor:
                 await log(stream, shown)
 
         await log("system", f"▶ Agent '{step['name']}' started\n")
-        command = command or render_command(self.agent_command, step, prompt)
+        command = command or render_command(self.agent_command, step, prompt, self.policy)
         code = await run_streaming(command, cwd, on_output, env=env)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
@@ -760,7 +772,7 @@ class Executor:
         """
         step = job["step"]
         prompt = build_discover_prompt(job, with_context=session_id is None, transcript=transcript)
-        command = render_discover_command(self.discover_command, step, prompt, session_id)
+        command = render_discover_command(self.discover_command, step, prompt, session_id, self.policy)
         try:
             snap = await workspace_guard.snapshot(cwd)
         except workspace_guard.NotAGitRepository as exc:

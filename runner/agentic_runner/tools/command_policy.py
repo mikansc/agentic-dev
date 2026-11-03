@@ -6,10 +6,15 @@ which the WorkspaceGuard can't undo (push, PRs, releases, publish, `gh api`). Ag
 keep every shell command allowed.
 
 Rules use Claude Code's prefix syntax, `Bash(<prefix>:*)`; a deny rule wins over an allow rule.
+
+The operator may add prefixes to these lists in a TOML file (`load_policy`); it never removes a default.
 """
 
+import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 RTK = "rtk"
 
@@ -50,19 +55,37 @@ WRITE_ONLY_COMMANDS: tuple[str, ...] = (
 
 def with_rtk(prefixes: Iterable[str]) -> list[str]:
     """Each prefix and its `rtk <prefix>` form (a user hook may rewrite `git …` into `rtk git …`)."""
-    return [form for prefix in prefixes for form in (prefix, f"{RTK} {prefix}")]
+    return [form for p in prefixes for form in ((p,) if p.startswith(f"{RTK} ") else (p, f"{RTK} {p}"))]
 
 
 def bash_rule(prefix: str) -> str:
     return f"Bash({prefix}:*)"
 
 
+def shadows(prefix: str, other: str) -> bool:
+    """Whether a `Bash(prefix:*)` rule also matches every command of `other`."""
+    return other == prefix or other.startswith(f"{prefix} ")
+
+
+class PolicyError(ValueError):
+    """An invalid permissions file."""
+
+
 @dataclass(frozen=True)
 class CommandPolicy:
-    """Command prefixes of agents without write access: allowed (`read_allow`) and denied (`read_deny`)."""
+    """Command prefixes of agents without write access, allowed (`read_allow`) and denied (`read_deny`), and
+    the ones denied to agents with write access (`write_deny`, none by default)."""
 
     read_allow: tuple[str, ...] = READ_COMMANDS
     read_deny: tuple[str, ...] = WRITE_ONLY_COMMANDS
+    write_deny: tuple[str, ...] = ()
+
+    @property
+    def extra_rules(self) -> int:
+        """How many prefixes the permissions file added to the defaults."""
+        added_allow = len(self.read_allow) - len(READ_COMMANDS)
+        added_deny = len(self.read_deny) - len(WRITE_ONLY_COMMANDS)
+        return added_allow + added_deny + len(self.write_deny)
 
     def read_only_allowed(self) -> list[str]:
         return [bash_rule(p) for p in [*with_rtk(self.read_allow), *RTK_ONLY_READ_COMMANDS]]
@@ -70,5 +93,59 @@ class CommandPolicy:
     def read_only_denied(self) -> list[str]:
         return [bash_rule(p) for p in with_rtk(self.read_deny)]
 
+    def write_denied(self) -> list[str]:
+        return [bash_rule(p) for p in with_rtk(self.write_deny)]
+
 
 DEFAULT_POLICY = CommandPolicy()
+# Sections and keys of the permissions file.
+POLICY_KEYS = {"read_only": {"allow", "deny"}, "write": {"deny"}}
+
+
+def load_policy(path: Path | None) -> CommandPolicy:
+    """The default policy plus the prefixes of the TOML file at `path` (None: the defaults). Format:
+
+        [read_only]
+        allow = ["uv run pytest"]   # also allowed to agents without write access
+        deny = ["gh pr comment"]    # also denied to them
+        [write]
+        deny = ["git push --force"] # denied to agents with write access
+    """
+    if path is None:
+        return DEFAULT_POLICY
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise PolicyError(f"{path}: {exc}") from exc
+    lists = _policy_lists(path, data)
+    read_allow, read_deny, write_deny = lists["read_only.allow"], lists["read_only.deny"], lists["write.deny"]
+    denied = [*with_rtk(WRITE_ONLY_COMMANDS), *with_rtk(read_deny)]
+    for prefix in with_rtk(read_allow):
+        if blocking := next((d for d in denied if shadows(d, prefix)), None):
+            raise PolicyError(f"{path}: read_only.allow {prefix!r} is denied by {blocking!r}")
+    return CommandPolicy(
+        read_allow=_merge(READ_COMMANDS, read_allow),
+        read_deny=_merge(WRITE_ONLY_COMMANDS, read_deny),
+        write_deny=_merge((), write_deny),
+    )
+
+
+def _policy_lists(path: Path, data: dict[str, Any]) -> dict[str, list[str]]:
+    lists: dict[str, list[str]] = {f"{section}.{key}": [] for section, keys in POLICY_KEYS.items() for key in sorted(keys)}
+    for section, table in data.items():
+        if section not in POLICY_KEYS:
+            raise PolicyError(f"{path}: unknown section [{section}] (expected read_only, write)")
+        if not isinstance(table, dict):
+            raise PolicyError(f"{path}: [{section}] must be a table")
+        for key, value in table.items():
+            name = f"{section}.{key}"
+            if key not in POLICY_KEYS[section]:
+                raise PolicyError(f"{path}: unknown key {name}")
+            if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+                raise PolicyError(f"{path}: {name} must be a list of non-empty strings")
+            lists[name] = [" ".join(v.split()) for v in value]
+    return lists
+
+
+def _merge(defaults: tuple[str, ...], extra: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys([*defaults, *extra]))
