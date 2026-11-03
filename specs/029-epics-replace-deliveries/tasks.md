@@ -147,22 +147,22 @@ description: "Lista de tarefas — 029 Épicos no lugar de Entregas"
 
 ### Tests for User Story 3
 
-- [ ] T049 [P] [US3] Testes em `backend/tests/test_epic_technical.py`: `POST technical/review` (≥ 1 item; chaves válidas; `revision` desatualizada → `conflito/technical_changed`; turno ativo/rodada aberta → `conflito`) abre rodada `review` com escopo, marca `review_state=review` + comentário, posta `REVIEW_SCOPE`, dispara turno; num épico aprovado invalida `approved_*` e volta a `planning` sem tocar cards (FR-020)
-- [ ] T050 [P] [US3] Testes de `apply_decisions` em rodada `review`: chave no escopo → nova versão; chave fora do escopo alterada → nova versão + `changed_in_round_seq`; chave nova → decisão nova; `removed` → `removed_at`; ao fechar, todas voltam a `approved`, comentários limpos, `technical_revision` +1
-- [ ] T051 [P] [US3] Testes de `POST approve`: exige `revision` atual, sem rodada aberta, nenhuma em `review`, `board_id` do projeto; registra `approved_at/by/revision`, `target_board_id`, `status=preparing` e chama o gancho de preparação (stub em US3, real em US4)
+- [x] T049 [P] [US3] Testes em `backend/tests/test_epic_technical.py`: `POST technical/review` (≥ 1 item; chaves válidas; `revision` desatualizada → `conflito/technical_changed`; turno ativo/rodada aberta → `conflito`) abre rodada `review` com escopo, marca `review_state=review` + comentário, posta `REVIEW_SCOPE`, dispara turno; num épico aprovado invalida `approved_*` e volta a `planning` sem tocar cards (FR-020)
+- [x] T050 [P] [US3] Testes de `apply_decisions` em rodada `review`: chave no escopo → nova versão; chave fora do escopo alterada → nova versão + `changed_in_round_seq`; chave nova → decisão nova; `removed` → `removed_at`; ao fechar, todas voltam a `approved`, comentários limpos, `technical_revision` +1
+- [x] T051 [P] [US3] Testes de `POST approve`: exige `revision` atual, sem rodada aberta, nenhuma em `review`, `board_id` do projeto; registra `approved_at/by/revision`, `target_board_id`, `status=preparing` e chama o gancho de preparação (stub em US3, real em US4)
 
 ### Implementation for User Story 3
 
-- [ ] T052 [US3] Em `backend/app/services/epic_technical.py`: `submit_review(epic, revision, items, user)` e o ramo `review` de `apply_decisions` (escopo, fora do escopo, novas, removidas, reset para `approved`)
-- [ ] T053 [US3] Em `backend/app/services/epics.py`: `approve_epic(epic, revision, board_id, user)` com as validações de data-model.md e transição para `preparing`; ganchos `on_approved(epic)` chamando `epic_execution.start_preparation` (implementado em US4; até lá apenas mantém `preparing`)
-- [ ] T054 [US3] Rotas em `backend/app/api/v1/epics.py`: `POST technical/review`, `POST approve` (contracts/rest-api.md)
-- [ ] T055 [P] [US3] MCP: `submit_technical_review`, `approve_epic` (`board_id` UUID ou prefixo; padrão = quadro padrão) em `mcp-server/agentic_mcp/tools/epics.py` + testes
-- [ ] T056 [P] [US3] `frontend/src/utils/lineDiff.ts` (diff por linha via LCS, saída `{type: 'same'|'add'|'del', text}[]`) + `frontend/src/utils/lineDiff.test.ts`
-- [ ] T057 [P] [US3] `frontend/src/hooks/useApprovalDraft.ts`: estado `{key: {state, comment}}` no `localStorage` (`epic:<id>:rev:<n>`) com try/catch, descartado ao enviar ou quando `technical_revision` muda + teste
-- [ ] T058 [US3] `DecisionRow.tsx`: seletor segmentado **Aprovado | Revisar** (padrão Aprovado), textarea "O que te incomoda? (opcional)" ao marcar Revisar, selo "alterada nesta rodada" quando `changed_in_round_seq` = última rodada, "Ver diferenças" com `frontend/src/components/epic/DecisionDiff.tsx` (usa `lineDiff` sobre `previous`/`current`)
-- [ ] T059 [US3] `frontend/src/components/epic/ApprovalBar.tsx` + `ApproveDialog.tsx`: botão único "Aprovar épico" / "Enviar N para revisão"; diálogo com seletor de quadro (padrão pré-selecionado); aviso "Enviar invalida a aprovação; os cards existentes não mudam" em épico aprovado; "Aprovado por X em D"; `conflito/technical_changed` → aviso com "Recarregar"
-- [ ] T060 [US3] `TechnicalTab.tsx`: card de sistema para `REVIEW_SCOPE` ("Rodada de revisão: D2, D5" + comentários) no `MessageBubble`; lista de decisões em leitura durante a rodada
-- [ ] T061 [P] [US3] Testes `frontend/src/components/epic/ApprovalBar.test.tsx`, `DecisionRow.test.tsx` (seletor, comentário, selo, diff), `TechnicalTab.test.tsx` (envio de revisão e aprovação)
+- [x] T052 [US3] Em `backend/app/services/epic_technical.py`: `submit_review(epic, revision, items, user)` e o ramo `review` de `apply_decisions` (escopo, fora do escopo, novas, removidas, reset para `approved`)
+- [x] T053 [US3] Em `backend/app/services/epics.py`: `approve_epic(epic, revision, board_id, user)` com as validações de data-model.md e transição para `preparing`; ganchos `on_approved(epic)` chamando `epic_execution.start_preparation` (implementado em US4; até lá apenas mantém `preparing`)
+- [x] T054 [US3] Rotas em `backend/app/api/v1/epics.py`: `POST technical/review`, `POST approve` (contracts/rest-api.md)
+- [x] T055 [P] [US3] MCP: `submit_technical_review`, `approve_epic` (`board_id` UUID ou prefixo; padrão = quadro padrão) em `mcp-server/agentic_mcp/tools/epics.py` + testes
+- [x] T056 [P] [US3] `frontend/src/utils/lineDiff.ts` (diff por linha via LCS, saída `{type: 'same'|'add'|'del', text}[]`) + `frontend/src/utils/lineDiff.test.ts`
+- [x] T057 [P] [US3] `frontend/src/hooks/useApprovalDraft.ts`: estado `{key: {state, comment}}` no `localStorage` (`epic:<id>:rev:<n>`) com try/catch, descartado ao enviar ou quando `technical_revision` muda + teste
+- [x] T058 [US3] `DecisionRow.tsx`: seletor segmentado **Aprovado | Revisar** (padrão Aprovado), textarea "O que te incomoda? (opcional)" ao marcar Revisar, selo "alterada nesta rodada" quando `changed_in_round_seq` = última rodada, "Ver diferenças" com `frontend/src/components/epic/DecisionDiff.tsx` (usa `lineDiff` sobre `previous`/`current`)
+- [x] T059 [US3] `frontend/src/components/epic/ApprovalBar.tsx` + `ApproveDialog.tsx`: botão único "Aprovar épico" / "Enviar N para revisão"; diálogo com seletor de quadro (padrão pré-selecionado); aviso "Enviar invalida a aprovação; os cards existentes não mudam" em épico aprovado; "Aprovado por X em D"; `conflito/technical_changed` → aviso com "Recarregar"
+- [x] T060 [US3] `TechnicalTab.tsx`: card de sistema para `REVIEW_SCOPE` ("Rodada de revisão: D2, D5" + comentários) no `MessageBubble`; lista de decisões em leitura durante a rodada
+- [x] T061 [P] [US3] Testes `frontend/src/components/epic/ApprovalBar.test.tsx`, `DecisionRow.test.tsx` (seletor, comentário, selo, diff), `TechnicalTab.test.tsx` (envio de revisão e aprovação)
 
 **Checkpoint**: US1–US3 entregam o planejamento completo sem tocar no GitHub (quickstart 1–4).
 

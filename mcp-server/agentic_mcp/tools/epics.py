@@ -10,10 +10,11 @@ conversation until its `active_turn` is null.
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, EpicId, ProjectId, tool
+from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, BoardRef, EpicId, ProjectId, tool
+from agentic_mcp.tools.boards import resolve_board
 from agentic_mcp.tools.discover import Answer
 
 CONFIRM_ARCHIVE = "arquivar é permanente; confirme com confirm=true após verificar com o usuário"
@@ -21,6 +22,16 @@ TECH_POLL_HINT = (
     "A resposta do agente é assíncrona: consulte get_idea com o technical_conversation_id do épico até "
     "active_turn ficar nulo."
 )
+
+
+Revision = Annotated[
+    int, Field(description="technical_revision do épico lido em get_epic; se mudou, a resposta é conflito/technical_changed.")
+]
+
+
+class ReviewItem(BaseModel):
+    key: str = Field(description="Chave da decisão a revisar (ex.: D2).")
+    comment: str | None = Field(default=None, description="O que incomoda nessa decisão (opcional).")
 
 
 def _base(project_id: str, epic_id: str) -> str:
@@ -152,4 +163,49 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     )
     async def close_technical_refinement(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
         result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/technical/close")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Envia decisões do épico técnico para revisão: abre uma rodada de revisão na conversa técnica, com só "
+            "essas decisões e os comentários como escopo, e dispara o turno do agente. Num épico já aprovado, a "
+            "aprovação é invalidada e o épico volta ao planejamento; os cards existentes não mudam. Recusado com "
+            "rodada aberta (conflito/round_open) ou turno em andamento. Depois, converse com "
+            "send_technical_message e feche com close_technical_refinement; consulte get_epic e get_idea "
+            "para acompanhar."
+        ),
+    )
+    async def submit_technical_review(
+        project_id: ProjectId,
+        epic_id: EpicId,
+        revision: Revision,
+        items: Annotated[
+            list[ReviewItem], Field(min_length=1, description="As decisões a revisar (ao menos uma), com comentário opcional.")
+        ],
+    ) -> dict[str, Any]:
+        body = {"revision": revision, "items": [item.model_dump(exclude_none=True) for item in items]}
+        result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/technical/review", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Aprova o épico técnico (o segundo gate): registra quem aprovou e o quadro onde os cards serão criados, "
+            "e o épico passa a preparing. Exige todas as decisões aprovadas e nenhuma rodada aberta "
+            "(conflito/round_open ou conflito/epic_state). Confirme com o usuário antes de aprovar."
+        ),
+    )
+    async def approve_epic(
+        project_id: ProjectId,
+        epic_id: EpicId,
+        revision: Revision,
+        board_id: BoardRef = None,
+    ) -> dict[str, Any]:
+        board = await resolve_board(client, project_id, board_id)
+        result: dict[str, Any] = await client.post(
+            f"{_base(project_id, epic_id)}/approve", json={"revision": revision, "board_id": board}
+        )
         return result

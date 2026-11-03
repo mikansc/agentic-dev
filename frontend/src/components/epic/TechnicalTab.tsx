@@ -9,6 +9,8 @@ import type { Epic } from '../../types/api';
 import { Markdown } from '../common/Markdown';
 import { Notice } from '../discover/DiscoverNotices';
 import { BLOCK_RUNNER } from '../discover/ideaState';
+import { useApprovalDraft } from '../../hooks/useApprovalDraft';
+import { ApprovalBar, canDecide } from './ApprovalBar';
 import { DecisionList } from './DecisionList';
 import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
 
@@ -85,9 +87,14 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
   );
 }
 
-/** No round open: the summary and decisions, with the conversation's history on demand. */
+/**
+ * No round open: the summary and decisions, each Aprovado or Revisar, and the approval bar; the
+ * conversation's history on demand.
+ */
 function Refined({ epic, conversationId }: { epic: Epic; conversationId: string }) {
   const [showChat, setShowChat] = useState(false);
+  const draft = useApprovalDraft(epic.id, epic.technical_revision);
+  const deciding = canDecide(epic);
   return (
     <>
       {epic.technical_summary && (
@@ -98,7 +105,18 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
       )}
       <Section aria-label="Decisões">
         <h3>Decisões</h3>
-        {epic.decisions.length > 0 ? <DecisionList epic={epic} /> : <Muted>Nenhuma decisão registrada.</Muted>}
+        {epic.decisions.length > 0 ? (
+          <DecisionList
+            epic={epic}
+            choiceOf={deciding ? draft.choiceOf : undefined}
+            onChange={deciding ? draft.update : undefined}
+          />
+        ) : (
+          <Muted>Nenhuma decisão registrada.</Muted>
+        )}
+        {deciding && epic.decisions.length > 0 && (
+          <ApprovalBar epic={epic} inReview={draft.inReview} onSent={draft.clear} />
+        )}
       </Section>
       <Section>
         <Row>

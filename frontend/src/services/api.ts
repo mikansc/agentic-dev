@@ -41,6 +41,7 @@ import type {
   ProjectUpdate,
   RepositoryAccess,
   SlotQueue,
+  ReviewItem,
   TaskCard,
   TechDecisionVersion,
   UsageAgentOption,
@@ -225,6 +226,12 @@ export const api = {
   /** Asks the technical agent for the summary and decisions of the open round. */
   closeTechnical: (projectId: string, epicId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/close`)),
+  /** Sends decisions back to the technical agent: a review round on them (stale `revision` → technical_changed). */
+  reviewTechnical: (projectId: string, epicId: string, revision: number, items: ReviewItem[]) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/review`, { revision, items })),
+  /** Approves the technical epic at `revision`; its cards will go to `boardId`. */
+  approveEpic: (projectId: string, epicId: string, revision: number, boardId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/approve`, { revision, board_id: boardId })),
   getDecisionVersions: (projectId: string, epicId: string, key: string) =>
     data<TechDecisionVersion[]>(http.get(`/projects/${projectId}/epics/${epicId}/decisions/${key}/versions`)),
   getEpicReport: (projectId: string, epicId: string) =>

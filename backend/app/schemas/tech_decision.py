@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import DecisionReviewState, TechRoundKind
 
@@ -46,3 +46,29 @@ class TechRoundRead(BaseModel):
     changed_outside_scope: list[str]
     started_at: datetime
     closed_at: datetime | None
+
+
+class ReviewItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=10)
+    comment: str | None = Field(default=None, max_length=5000)
+
+
+class ReviewRequest(BaseModel):
+    """Sends decisions back to the technical agent (POST technical/review)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # The technical_revision the user reviewed; a stale one is refused (conflito/technical_changed).
+    revision: int
+    items: list[ReviewItem] = Field(min_length=1)
+
+
+class ApproveRequest(BaseModel):
+    """Approves the technical epic (POST approve); `board_id` is where its cards will be created."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int
+    board_id: uuid.UUID

@@ -6,6 +6,7 @@ Discover's. This module adds what is specific: starting it with its first round,
 """
 
 import uuid
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +32,7 @@ from app.models import (
 )
 from app.models.discover import IDEA_TITLE_MAX
 from app.models.mixins import utcnow
-from app.schemas.tech_decision import TechDecisionVersionRead
+from app.schemas.tech_decision import ReviewItem, TechDecisionVersionRead
 from app.services import agent_presets
 from app.services import discover as discover_service
 from app.services import projects as project_service
@@ -43,7 +44,11 @@ from app.services.errors import (
     EpicStateError,
     NotFoundError,
     RoundNotOpenError,
+    RoundOpenError,
+    TechnicalChangedError,
     TechnicalStartedError,
+    TurnInProgressError,
+    ValidationFailed,
 )
 
 MISSING_SUMMARY = "Resposta de fechamento sem o resumo arquitetural"
@@ -208,6 +213,80 @@ async def close_round(session: AsyncSession, epic: Epic) -> None:
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
 
 
+# Statuses an epic can be sent back to review from: a technical change after approval undoes it (FR-020).
+REVIEWABLE = (EpicStatus.PLANNING, EpicStatus.EXECUTING, EpicStatus.READY_FOR_MERGE, EpicStatus.PREPARE_FAILED)
+
+
+def review_scope_text(items: list[dict[str, Any]]) -> str:
+    """The REVIEW_SCOPE message: what the agent receives as the review round's first message."""
+    lines = [f"Rodada de revisão: {', '.join(item['key'] for item in items)}", ""]
+    for item in items:
+        comment = (item.get("comment") or "").strip()
+        lines.append(f"- {item['key']}: {comment}" if comment else f"- {item['key']}")
+    lines += [
+        "",
+        "Revise só essas decisões com o usuário. Ao fechar a rodada, devolva apenas as decisões que mudarem; "
+        "altere outras só se forem impactadas.",
+    ]
+    return "\n".join(lines)
+
+
+async def submit_review(
+    session: AsyncSession, epic: Epic, revision: int, items: list[ReviewItem], user_id: uuid.UUID | None
+) -> None:
+    """Opens a review round on the decisions in `items` and dispatches its first turn (FR-016).
+
+    An approved epic loses its approval and goes back to planning; its cards are left as they are (FR-020).
+    """
+    ensure_active(epic)
+    if epic.status not in REVIEWABLE:
+        raise EpicStateError("O épico não pode ser revisado neste estado")
+    if revision != epic.technical_revision:
+        raise TechnicalChangedError("O épico técnico mudou; recarregue")
+    idea = await conversation(session, epic.id)
+    if idea is None:
+        raise RoundNotOpenError("O refinamento técnico ainda não começou")
+    if await open_round(session, epic.id) is not None:
+        raise RoundOpenError("Uma rodada do refinamento técnico já está aberta")
+    idea = await discover_service.lock_idea(session, idea.id)
+    if idea.active_turn_id is not None:
+        raise TurnInProgressError("O agente ainda está respondendo")
+    current = {d.key: d for d in await _current_decisions(session, epic.id)}
+    keys = [item.key.upper() for item in items]
+    unknown = [key for key in keys if key not in current]
+    if unknown or len(set(keys)) != len(keys):
+        raise ValidationFailed(
+            "Decisões desconhecidas ou repetidas",
+            errors=[{"loc": ["body", "items"], "msg": f"unknown or repeated keys: {unknown or keys}"}],
+        )
+    step = await discover_service.check_discover_ready(session, epic.project_id, IdeaKind.TECHNICAL)
+
+    comments = [(item.comment or "").strip() or None for item in items]
+    scope: list[dict[str, Any]] = [{"key": key, "comment": c} for key, c in zip(keys, comments, strict=True)]
+    seq = (await session.scalar(select(func.max(TechRound.seq)).where(TechRound.epic_id == epic.id)) or 0) + 1
+    session.add(TechRound(epic_id=epic.id, kind=TechRoundKind.REVIEW, seq=seq, scope=scope, started_by_id=user_id))
+    for key, comment in zip(keys, comments, strict=True):
+        current[key].review_state = DecisionReviewState.REVIEW
+        current[key].review_comment = comment
+    epic.approved_at = None
+    epic.approved_by_id = None
+    epic.approved_revision = None
+    epic.status = EpicStatus.PLANNING
+    epic.updated_at = utcnow()
+    await session.flush()
+    message = await discover_service.add_message(
+        session,
+        idea,
+        author=DiscoverAuthor.SYSTEM,
+        kind=DiscoverMessageKind.REVIEW_SCOPE,
+        body=review_scope_text(scope),
+        payload={"items": scope, "round_seq": seq},
+    )
+    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    await session.commit()
+    await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
+
+
 # ---------- the agent's decisions ----------
 
 
@@ -245,15 +324,17 @@ async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: D
     if round_.kind == TechRoundKind.INITIAL:
         error = await _apply_initial(session, epic, round_, envelope)
     else:
-        error = "Rodadas de revisão ainda não são suportadas"
+        error = await _apply_review(session, epic, round_, envelope)
     if error is not None:
         return error
     now = utcnow()
     round_.closed_at = now
     epic.technical_revision += 1
     epic.updated_at = now
+    # Every list comes back for approval with Aprovado preselected (FR-013).
     for decision in await _current_decisions(session, epic.id):
         decision.review_state = DecisionReviewState.APPROVED
+        decision.review_comment = None
     await session.flush()
     return None
 
@@ -276,6 +357,62 @@ async def _apply_initial(
         await session.flush()
         session.add(_version(decision.id, 1, round_.id, data))
     epic.technical_summary = envelope.summary
+    return None
+
+
+async def _apply_review(
+    session: AsyncSession, epic: Epic, round_: TechRound, envelope: DecisionsEnvelope
+) -> str | None:
+    """A review round brings only what changed (contracts/agent-envelope.md):
+
+    - an existing key gets a new version; outside the round's scope it is also flagged (FR-018);
+    - a missing or unknown key is a new decision, appended to the list;
+    - `removed` keys leave the list but keep their history.
+    """
+    every = list(
+        (
+            await session.scalars(
+                select(TechDecision).where(TechDecision.epic_id == epic.id).order_by(TechDecision.position)
+            )
+        ).all()
+    )
+    current = {d.key: d for d in every if d.removed_at is None}
+    removed = [key.strip().upper() for key in envelope.removed]
+    if any(key not in current for key in removed):
+        return "Resposta de fechamento remove decisões que não existem"
+    scope = {item["key"] for item in round_.scope}
+    changed_keys = [d.key for d in envelope.decisions if d.key in current]
+    if len(set(changed_keys)) != len(changed_keys):
+        return "Resposta de fechamento repete decisões"
+    if set(changed_keys) & set(removed):
+        return "Resposta de fechamento altera e remove a mesma decisão"
+
+    new = [d for d in envelope.decisions if d.key not in current]
+    new_keys = _assign_keys([None] * len(new), {d.key for d in every})
+    position = max((d.position for d in every), default=-1)
+    outside: list[str] = []
+    for data in envelope.decisions:
+        decision = current.get(data.key or "")
+        if decision is None:
+            position += 1
+            decision = TechDecision(
+                id=uuid.uuid4(), epic_id=epic.id, key=new_keys.pop(0), position=position, current_version=1
+            )
+            session.add(decision)
+            await session.flush()
+            session.add(_version(decision.id, 1, round_.id, data))
+            continue
+        decision.current_version += 1
+        session.add(_version(decision.id, decision.current_version, round_.id, data))
+        if decision.key not in scope:
+            decision.changed_in_round_seq = round_.seq
+            outside.append(decision.key)
+    now = utcnow()
+    for key in removed:
+        current[key].removed_at = now
+    round_.changed_outside_scope = outside
+    if envelope.summary and envelope.summary.strip():
+        epic.technical_summary = envelope.summary
     return None
 
 

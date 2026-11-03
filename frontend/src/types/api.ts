@@ -316,6 +316,8 @@ export interface Epic extends EpicSummary {
   source_idea_id: string | null;
   technical_conversation_id: string | null;
   open_round: TechRound | null;
+  /** The most recently closed round: decisions changed in it get a badge and a diff. */
+  last_round: TechRound | null;
   decisions: TechDecision[];
   cards: TaskCard[];
 }
@@ -748,13 +750,24 @@ export interface PrdStatusPayload {
   status: PrdStatus;
 }
 
+/** A review round's opening system message (feature 029). */
+export interface ReviewScopePayload {
+  items: ReviewItem[];
+  round_seq: number;
+}
+
+export interface ReviewItem {
+  key: string;
+  comment?: string | null;
+}
+
 export interface IdeaMessage {
   id: string;
   seq: number;
   author: IdeaMessageAuthor;
   kind: IdeaMessageKind;
   body: string | null;
-  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | null;
+  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | ReviewScopePayload | null;
   state: IdeaMessageState;
   turn_id: string | null;
   created_at: string;

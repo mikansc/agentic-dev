@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.core.current_user import CurrentUser
 from app.models import (
     BoardColumn,
+    DecisionReviewState,
     DiscoverIdea,
     Epic,
     EpicStatus,
@@ -24,8 +25,15 @@ from app.models.mixins import utcnow
 from app.schemas.epic import ColumnCount, EpicCreate, EpicProgress, EpicRead, EpicSummary, EpicUpdate
 from app.schemas.task_card import TaskCardRead
 from app.schemas.tech_decision import TechDecisionRead, TechDecisionVersionRead, TechRoundRead
+from app.services import epic_execution
 from app.services.epic_archive import broadcast_epic, ensure_active
-from app.services.errors import EpicStateError, NotFoundError
+from app.services.errors import (
+    BoardNotFoundError,
+    EpicStateError,
+    NotFoundError,
+    RoundOpenError,
+    TechnicalChangedError,
+)
 
 
 async def get_epic(session: AsyncSession, epic_id: uuid.UUID, *, with_cards: bool = False) -> Epic:
@@ -74,6 +82,51 @@ async def update_epic(session: AsyncSession, epic: Epic, data: EpicUpdate) -> Ep
     await session.commit()
     await broadcast_epic(epic)
     return await get_epic(session, epic.id, with_cards=True)
+
+
+async def approve_epic(
+    session: AsyncSession, epic: Epic, revision: int, board_id: uuid.UUID, user: CurrentUser
+) -> None:
+    """The second gate: approves the technical epic at `revision` and starts preparing it (FR-019).
+
+    Every decision must be approved and no round open; `board_id` (any board of the project) receives
+    the cards.
+    """
+    ensure_active(epic)
+    if epic.status != EpicStatus.PLANNING:
+        raise EpicStateError("Só um épico em planejamento pode ser aprovado")
+    if await session.scalar(select(TechRound.id).where(TechRound.epic_id == epic.id, TechRound.closed_at.is_(None))):
+        raise RoundOpenError("Feche a rodada do refinamento técnico antes de aprovar")
+    if epic.technical_revision == 0:
+        raise EpicStateError("Refine o épico técnico antes de aprovar")
+    if revision != epic.technical_revision:
+        raise TechnicalChangedError("O épico técnico mudou; recarregue")
+    in_review = await session.scalar(
+        select(func.count()).where(
+            TechDecision.epic_id == epic.id,
+            TechDecision.removed_at.is_(None),
+            TechDecision.review_state == DecisionReviewState.REVIEW,
+        )
+    )
+    if in_review:
+        raise EpicStateError("Há decisões marcadas para revisão")
+    board = await session.get(KanbanBoard, board_id)
+    if board is None or board.project_id != epic.project_id:
+        raise BoardNotFoundError("Quadro não encontrado no projeto")
+    epic.approved_at = utcnow()
+    epic.approved_by_id = user.id
+    epic.approved_revision = revision
+    epic.target_board_id = board.id
+    epic.status = EpicStatus.PREPARING
+    epic.prepare_error = None
+    await session.commit()
+    await on_approved(session, epic)
+    await broadcast_epic(epic)
+
+
+async def on_approved(session: AsyncSession, epic: Epic) -> None:
+    """What follows an approval: preparing the feature branch, ADRs and cards (US4)."""
+    await epic_execution.start_preparation(session, epic)
 
 
 async def card_counts(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int]]:
@@ -138,6 +191,7 @@ async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[Tech
 _COMPUTED = {
     "decisions",
     "open_round",
+    "last_round",
     "source_idea_id",
     "technical_conversation_id",
     "prd_approved_by",
@@ -151,6 +205,12 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
     total, done = (await card_counts(session, [epic.id])).get(epic.id, (0, 0))
     open_round = await session.scalar(
         select(TechRound).where(TechRound.epic_id == epic.id, TechRound.closed_at.is_(None))
+    )
+    last_round = await session.scalar(
+        select(TechRound)
+        .where(TechRound.epic_id == epic.id, TechRound.closed_at.is_not(None))
+        .order_by(TechRound.seq.desc())
+        .limit(1)
     )
     ideas = dict(
         (await session.execute(select(DiscoverIdea.kind, DiscoverIdea.id).where(DiscoverIdea.epic_id == epic.id))).all()
@@ -166,6 +226,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "source_idea_id": ideas.get(IdeaKind.PRODUCT),
             "technical_conversation_id": ideas.get(IdeaKind.TECHNICAL),
             "open_round": TechRoundRead.model_validate(open_round) if open_round is not None else None,
+            "last_round": TechRoundRead.model_validate(last_round) if last_round is not None else None,
             "decisions": await decisions_read(session, epic.id),
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
         }

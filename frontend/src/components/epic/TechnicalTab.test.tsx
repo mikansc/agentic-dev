@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -7,6 +7,7 @@ import {
   makeEpic,
   makeIdea,
   makeIdeaMessage,
+  makeBoard,
   makeIdeaTurn,
   makeProject,
   renderWithProviders,
@@ -15,7 +16,10 @@ import {
 import type { Epic, TechDecision, TechRound } from '../../types/api';
 import { TechnicalTab } from './TechnicalTab';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+});
 
 const online = makeProject({ runner_online: true });
 
@@ -143,5 +147,68 @@ describe('TechnicalTab (feature 029)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Ver conversa' }));
     expect(await screen.findByText('Refinamento técnico do épico «Auth».')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+});
+
+describe('TechnicalTab approval (feature 029, US3)', () => {
+  const second: TechDecision = { ...decision, key: 'D2', position: 1, current: { ...decision.current, title: 'Sessões' } };
+  const refined = makeEpic({
+    technical_conversation_id: 'tc1',
+    technical_summary: 'Resumo',
+    technical_revision: 1,
+    decisions: [decision, second],
+  });
+
+  it('sends the decisions marked Revisar with their comments', async () => {
+    const review = vi.spyOn(api, 'reviewTechnical').mockResolvedValue(refined);
+    render(refined);
+    expect(screen.getByRole('button', { name: 'Aprovar épico' })).toBeInTheDocument();
+    const row = screen.getByRole('listitem', { name: 'Decisão D2' });
+    await userEvent.click(within(row).getByRole('radio', { name: 'Revisar' }));
+    await userEvent.type(within(row).getByLabelText('O que te incomoda? (opcional)'), 'Use JWT');
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar 1 para revisão' }));
+    expect(review).toHaveBeenCalledWith('p1', 'e1', 1, [{ key: 'D2', comment: 'Use JWT' }]);
+    // Sent: the draft is discarded and every decision is Aprovado again.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Aprovar épico' })).toBeInTheDocument());
+  });
+
+  it('approves the epic choosing the board', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
+    const approve = vi.spyOn(api, 'approveEpic').mockResolvedValue(makeEpic({ ...refined, status: 'preparing' }));
+    render(refined);
+    await userEvent.click(screen.getByRole('button', { name: 'Aprovar épico' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByLabelText('Quadro dos cards')).toHaveValue('b1'));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Aprovar épico/ }));
+    expect(approve).toHaveBeenCalledWith('p1', 'e1', 1, 'b1');
+  });
+
+  it('keeps the decisions read-only while a review round is open, showing its scope', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      messages: [
+        ...conversation.messages,
+        makeIdeaMessage({
+          id: 'm2',
+          seq: 2,
+          author: 'system',
+          kind: 'review_scope',
+          body: 'Rodada de revisão: D2',
+          payload: { items: [{ key: 'D2', comment: 'Use JWT' }], round_seq: 2 },
+        }),
+      ],
+    });
+    render(
+      makeEpic({
+        ...refined,
+        open_round: { ...round, id: 'r2', kind: 'review', seq: 2, scope: [{ key: 'D2', comment: 'Use JWT' }] },
+        decisions: [decision, { ...second, review_state: 'review', review_comment: 'Use JWT' }],
+      }),
+    );
+    expect(await screen.findByText('Rodada de revisão: D2')).toBeInTheDocument();
+    expect(screen.getByText('D2: Use JWT')).toBeInTheDocument();
+    expect(screen.getByText('em revisão')).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Aprovar épico' })).not.toBeInTheDocument();
   });
 });

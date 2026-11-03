@@ -4,15 +4,19 @@ import json
 import uuid
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Epic, EpicStatus
 from app.services.discover_defaults import TECH_CLOSE_INSTRUCTION
 from tests.conftest import (
+    ADMIN_LOGIN,
+    default_board,
     finish_discover_turn,
     get_idea,
     make_epic,
+    make_epic_cards,
     make_project,
     run_db,
     runner_online,
@@ -68,10 +72,11 @@ def test_start_creates_the_conversation_and_the_initial_round(client: TestClient
     with runner_online(client, project) as runner:
         started = start(client, epic)
         dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        # Read while the runner is connected: its disconnection fails the running turn.
+        idea = conversation(client, epic)
 
     assert started["open_round"]["kind"] == "initial" and started["open_round"]["seq"] == 1
     assert started["open_round"]["closed_at"] is None
-    idea = conversation(client, epic)
     assert idea["id"] == started["technical_conversation_id"] == dispatch["idea_id"]
     assert [(m["author"], m["kind"]) for m in idea["messages"]] == [("system", "text")]
     assert "Login GitHub" in idea["messages"][0]["body"] and "Entrar com GitHub" in idea["messages"][0]["body"]
@@ -193,3 +198,206 @@ def test_start_only_while_planning(client: TestClient) -> None:
     with runner_online(client, project):
         response = client.post(epic_url(epic, "/technical/start"))
     assert response.status_code == 409 and response.json()["code"] == "epic_state"
+
+
+# ---------- review rounds and approval (US3) ----------
+
+THREE = {
+    "type": "decisions",
+    "summary": "## Arquitetura",
+    "decisions": [
+        {"title": f"Decisão {n}", "description": f"Descrição {n}", "requirement_refs": ["RF-01"], "tradeoffs": "t", "impacts": "i"}
+        for n in (1, 2, 3)
+    ],
+}
+
+
+def refined_epic(client: TestClient, project: dict[str, Any], runner: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An epic whose initial round closed with decisions D1, D2 and D3 (revision 1), and its conversation."""
+    epic = make_epic(client, project["id"])
+    idea = conversation(client, start(client, epic))
+    finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+    assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+    sync_runner(runner)
+    finish_discover_turn(client, idea, THREE, runner=runner)
+    body = client.get(epic_url(epic)).json()
+    assert body["technical_revision"] == 1
+    return body, idea
+
+
+def review(client: TestClient, epic: dict[str, Any], items: list[dict[str, Any]], revision: int = 1) -> Any:
+    return client.post(epic_url(epic, "/technical/review"), json={"revision": revision, "items": items})
+
+
+def close_with(client: TestClient, epic: dict[str, Any], idea: dict[str, Any], runner: Any, envelope: dict[str, Any]) -> dict[str, Any]:
+    finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+    assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+    sync_runner(runner)
+    finish_discover_turn(client, idea, envelope, runner=runner)
+    body: dict[str, Any] = client.get(epic_url(epic)).json()
+    return body
+
+
+def changed(key: str, title: str) -> dict[str, Any]:
+    return {"key": key, "title": title, "description": "nova", "requirement_refs": ["RF-01"], "tradeoffs": "t", "impacts": "i"}
+
+
+def test_review_opens_a_scoped_round(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        response = review(client, epic, [{"key": "d1", "comment": "E o refresh?"}, {"key": "D3"}])
+        assert response.status_code == 202, response.text
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        scope_message = conversation(client, epic)["messages"][-1]
+
+    body = response.json()
+    assert body["open_round"]["kind"] == "review" and body["open_round"]["seq"] == 2
+    assert body["open_round"]["scope"] == [{"key": "D1", "comment": "E o refresh?"}, {"key": "D3", "comment": None}]
+    states = {d["key"]: (d["review_state"], d["review_comment"]) for d in body["decisions"]}
+    assert states == {"D1": ("review", "E o refresh?"), "D2": ("approved", None), "D3": ("review", None)}
+    assert (scope_message["author"], scope_message["kind"]) == ("system", "review_scope")
+    assert scope_message["payload"]["items"] == body["open_round"]["scope"]
+    assert dispatch["kind"] == "chat" and dispatch["message"].startswith("Rodada de revisão: D1, D3")
+    assert dispatch["context"]["review_scope"] == body["open_round"]["scope"]
+
+
+@pytest.mark.parametrize(
+    ("items", "revision", "status", "code"),
+    [
+        ([], 1, 422, None),  # schema errors carry no domain code
+        ([{"key": "D9"}], 1, 422, "validation_error"),
+        ([{"key": "D1"}, {"key": "d1"}], 1, 422, "validation_error"),
+        ([{"key": "D1"}], 0, 409, "technical_changed"),
+    ],
+)
+def test_invalid_review_requests(
+    client: TestClient, items: list[dict[str, Any]], revision: int, status: int, code: str
+) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        response = review(client, epic, items, revision)
+    assert response.status_code == status and response.json().get("code") == code
+
+
+def test_review_needs_no_open_round_nor_running_turn(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        # The review round is open and its first turn is running.
+        again = review(client, epic, [{"key": "D2"}])
+    assert again.status_code == 409 and again.json()["code"] == "round_open"
+
+
+def test_review_round_versions_only_what_changed(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert review(client, epic, [{"key": "D1", "comment": "Rever"}, {"key": "D2"}]).status_code == 202
+        sync_runner(runner)
+        body = close_with(
+            client,
+            epic,
+            idea,
+            runner,
+            {
+                "type": "decisions",
+                "decisions": [
+                    changed("D1", "Decisão 1 revisada"),
+                    changed("D3", "Decisão 3 impactada"),
+                    {**changed("D9", "Decisão nova"), "requirement_refs": [], "cross_cutting": True},
+                ],
+                "removed": ["D2"],
+            },
+        )
+
+    assert body["technical_revision"] == 2 and body["open_round"] is None
+    assert body["technical_summary"] == "## Arquitetura"  # optional in a review round: kept
+    assert body["last_round"]["seq"] == 2 and body["last_round"]["changed_outside_scope"] == ["D3"]
+    by_key = {d["key"]: d for d in body["decisions"]}
+    assert list(by_key) == ["D1", "D3", "D4"]  # D2 removed; the new one takes the next free key
+    assert by_key["D1"]["current"]["title"] == "Decisão 1 revisada" and by_key["D1"]["current"]["version"] == 2
+    assert by_key["D1"]["previous"]["title"] == "Decisão 1" and by_key["D1"]["changed_in_round_seq"] is None
+    assert by_key["D3"]["current"]["version"] == 2 and by_key["D3"]["changed_in_round_seq"] == 2
+    assert by_key["D4"]["current"]["version"] == 1 and by_key["D4"]["current"]["cross_cutting"]
+    assert {(d["review_state"], d["review_comment"]) for d in body["decisions"]} == {("approved", None)}
+    # The removed decision keeps its history.
+    assert [v["title"] for v in client.get(epic_url(epic, "/decisions/D2/versions")).json()] == ["Decisão 2"]
+
+
+def test_review_close_removing_an_unknown_decision_fails(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        review(client, epic, [{"key": "D1"}])
+        sync_runner(runner)
+        body = close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [], "removed": ["D7"]})
+    assert body["open_round"] is not None and body["technical_revision"] == 1
+
+
+def approve(client: TestClient, epic: dict[str, Any], revision: int = 1, board_id: str | None = None) -> Any:
+    board = board_id or default_board(client, epic["project_id"])["id"]
+    return client.post(epic_url(epic, "/approve"), json={"revision": revision, "board_id": board})
+
+
+def test_approve_records_the_gate_and_starts_preparing(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import epic_execution
+
+    prepared: list[str] = []
+
+    async def fake_start(session: AsyncSession, epic: Epic) -> None:
+        prepared.append(str(epic.id))
+
+    monkeypatch.setattr(epic_execution, "start_preparation", fake_start)
+    project = make_project(client)
+    other = client.post(f"/api/v1/projects/{project['id']}/boards", json={"name": "Speckit", "prefix": "SPEC"})
+    assert other.status_code == 201, other.text
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+    response = approve(client, epic, board_id=other.json()["id"])
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "preparing"
+    assert body["approved_at"] is not None and body["approved_by"] == ADMIN_LOGIN
+    assert body["approved_revision"] == 1 and body["target_board_id"] == other.json()["id"]
+    assert prepared == [epic["id"]]
+
+
+def test_approve_refusals(client: TestClient) -> None:
+    project = make_project(client)
+    fresh = make_epic(client, project["id"])
+    assert approve(client, fresh, revision=0).json()["code"] == "epic_state"
+    foreign = default_board(client, make_project(client, name="Other")["id"])
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert approve(client, epic, revision=0).json()["code"] == "technical_changed"
+        assert approve(client, epic, board_id=foreign["id"]).status_code == 404
+        assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        assert approve(client, epic).json()["code"] == "round_open"
+
+
+def test_review_after_approval_invalidates_it_and_keeps_cards(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert approve(client, epic).status_code == 200
+        cards = make_epic_cards(client, project["id"], epic["id"], ["Login"])
+
+        # Preparing (US4) ends with the epic executing its cards.
+        async def executing(session: AsyncSession) -> None:
+            row = await session.get(Epic, uuid.UUID(epic["id"]))
+            assert row is not None
+            row.status = EpicStatus.EXECUTING
+
+        run_db(executing)
+        response = review(client, epic, [{"key": "D2", "comment": "Mudou"}])
+
+    body = response.json()
+    assert response.status_code == 202, response.text
+    assert body["status"] == "planning"
+    assert (body["approved_at"], body["approved_by"], body["approved_revision"]) == (None, None, None)
+    assert [c["id"] for c in body["cards"]] == [cards[0]["id"]]
+    assert body["cards"][0]["column"] == cards[0]["column"] and body["target_board_id"] is not None

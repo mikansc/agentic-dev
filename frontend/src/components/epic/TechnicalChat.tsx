@@ -21,6 +21,8 @@ const CONFLICT_TEXT: Record<string, string> = {
   questions_pending: 'Responda às perguntas acima antes de escrever.',
   runner_offline: 'Runner offline: conecte um runner ao projeto para continuar.',
   round_not_open: 'Nenhuma rodada do refinamento técnico está aberta.',
+  round_open: 'Feche a rodada do refinamento técnico antes de continuar.',
+  technical_changed: 'O épico técnico mudou; recarregue.',
   not_retryable: 'Só a última mensagem que falhou pode ser reenviada.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',

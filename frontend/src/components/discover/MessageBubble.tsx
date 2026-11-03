@@ -4,7 +4,7 @@ import styled, { css } from 'styled-components';
 import { Button, Muted } from '../../styles/ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { Markdown } from '../common/Markdown';
-import { prdStatusOf, questionsOf } from './ideaState';
+import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
 
 const Bubble = styled.div<{ $mine: boolean }>`
@@ -61,6 +61,19 @@ const Seal = styled.span<{ $tone: 'warning' | 'danger' }>`
   align-self: flex-end;
   font-size: 11px;
   color: ${({ $tone, theme }) => theme.colors[$tone]};
+`;
+
+/** The system card opening a review round of the technical conversation (feature 029). */
+const ScopeCard = styled.div`
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px dashed ${({ theme }) => theme.colors.warning};
+  font-size: 13px;
+  ul { margin: 0; padding-left: 18px; color: ${({ theme }) => theme.colors.textMuted}; }
 `;
 
 const Wide = styled.div`
@@ -125,6 +138,26 @@ export function MessageBubble({
           </>
         )}
       </SystemLine>
+    );
+  }
+
+  if (kind === 'review_scope') {
+    const items = reviewScopeOf(message)?.items ?? [];
+    return (
+      <ScopeCard data-testid="message-review-scope">
+        <strong>Rodada de revisão: {items.map((item) => item.key).join(', ')}</strong>
+        {items.some((item) => item.comment) && (
+          <ul>
+            {items
+              .filter((item) => item.comment)
+              .map((item) => (
+                <li key={item.key}>
+                  {item.key}: {item.comment}
+                </li>
+              ))}
+          </ul>
+        )}
+      </ScopeCard>
     );
   }
 

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders } from '../../test/utils';
-import type { TechDecision, TechDecisionVersion } from '../../types/api';
+import type { TechDecision, TechDecisionVersion, TechRound } from '../../types/api';
 import { DecisionRow } from './DecisionRow';
 
 afterEach(() => vi.restoreAllMocks());
@@ -83,5 +83,75 @@ describe('DecisionRow (feature 029)', () => {
       'v2 · Chat técnico revisado',
       'v1 · Chat técnico sobre o Discover',
     ]);
+  });
+});
+
+const lastRound: TechRound = {
+  id: 'r2',
+  kind: 'review',
+  seq: 2,
+  scope: [{ key: 'D2', comment: null }],
+  changed_outside_scope: ['D1'],
+  started_at: '2026-11-02T10:00:00Z',
+  closed_at: '2026-11-02T11:00:00Z',
+};
+
+describe('DecisionRow approval choice (feature 029, US3)', () => {
+  it('chooses Aprovado or Revisar, with a comment when reviewing', async () => {
+    const onChange = vi.fn();
+    const { unmount } = renderWithProviders(
+      <DecisionRow projectId="p1" epicId="e1" decision={decision()} choice={{ state: 'approved', comment: '' }} onChange={onChange} />,
+    );
+    expect(screen.getByRole('radio', { name: 'Aprovado' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByLabelText('O que te incomoda? (opcional)')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Revisar' }));
+    expect(onChange).toHaveBeenLastCalledWith({ state: 'review' });
+
+    unmount();
+    renderWithProviders(
+      <DecisionRow projectId="p1" epicId="e1" decision={decision()} choice={{ state: 'review', comment: '' }} onChange={onChange} />,
+    );
+    expect(screen.getByRole('radio', { name: 'Revisar' })).toHaveAttribute('aria-checked', 'true');
+    await userEvent.type(screen.getByLabelText('O que te incomoda? (opcional)'), 'x');
+    expect(onChange).toHaveBeenLastCalledWith({ comment: 'x' });
+  });
+
+  it('is read-only without onChange', () => {
+    renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={decision()} />);
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  });
+
+  it('flags a decision changed outside the round and shows the diff', async () => {
+    const changed = decision({
+      changed_in_round_seq: 2,
+      previous: version({ description: 'Uma ideia technical por épico.' }),
+      current: version({ version: 2, round_id: 'r2', description: 'Uma conversa técnica por épico.' }),
+      versions_count: 2,
+    });
+    renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={changed} lastRound={lastRound} />);
+    expect(screen.getByText('alterada nesta rodada')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ver diferenças' }));
+    const diff = screen.getByLabelText('Diferenças entre v1 e v2');
+    expect(diff.querySelector('[data-diff="del"]')?.textContent).toContain('Uma ideia technical por épico.');
+    expect(diff.querySelector('[data-diff="add"]')?.textContent).toContain('Uma conversa técnica por épico.');
+  });
+
+  it('marks a decision revised in scope without the outside badge', () => {
+    const revised = decision({
+      key: 'D2',
+      previous: version(),
+      current: version({ version: 2, round_id: 'r2' }),
+      versions_count: 2,
+    });
+    renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={revised} lastRound={lastRound} />);
+    expect(screen.queryByText('alterada nesta rodada')).not.toBeInTheDocument();
+    expect(screen.getByText('revisada nesta rodada')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ver diferenças' })).toBeInTheDocument();
+  });
+
+  it('shows no badge for a decision older than the last round', () => {
+    renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={decision()} lastRound={lastRound} />);
+    expect(screen.queryByText(/nesta rodada/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ver diferenças' })).not.toBeInTheDocument();
   });
 });

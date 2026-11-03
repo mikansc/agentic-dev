@@ -44,6 +44,8 @@ EPIC_TOOLS = {
     "send_technical_message",
     "answer_technical_questions",
     "close_technical_refinement",
+    "submit_technical_review",
+    "approve_epic",
 }
 KANBAN_TOOLS = {
     "create_card",
@@ -262,6 +264,29 @@ EPIC_CALLS = [
         {"project_id": P, "epic_id": E},
         "POST",
         f"/projects/{P}/epics/{E}/technical/close",
+    ),
+    Call(
+        "submit_technical_review",
+        {"project_id": P, "epic_id": E, "revision": 2, "items": [{"key": "D2", "comment": "E o refresh?"}, {"key": "D5"}]},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/review",
+        body={"revision": 2, "items": [{"key": "D2", "comment": "E o refresh?"}, {"key": "D5"}]},
+    ),
+    Call(
+        "approve_epic",
+        {"project_id": P, "epic_id": E, "revision": 2},
+        "POST",
+        f"/projects/{P}/epics/{E}/approve",
+        body={"revision": 2, "board_id": "b1"},
+        prior=BOARDS,
+    ),
+    Call(
+        "approve_epic",
+        {"project_id": P, "epic_id": E, "revision": 2, "board_id": "SPEC"},
+        "POST",
+        f"/projects/{P}/epics/{E}/approve",
+        body={"revision": 2, "board_id": "b2"},
+        prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
     ),
 ]
 KANBAN_CALLS = [
@@ -622,8 +647,8 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     assert is_error and text.startswith("validacao: ")
 
 
-async def test_catalog_has_50_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 50
+async def test_catalog_has_52_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 52
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:

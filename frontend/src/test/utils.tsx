@@ -251,6 +251,7 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     source_idea_id: null,
     technical_conversation_id: null,
     open_round: null,
+    last_round: null,
     decisions: [],
     cards: [],
     ...overrides,

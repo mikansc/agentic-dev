@@ -96,6 +96,8 @@ class EpicRead(EpicSummary):
     # The technical conversation (a `technical` discover idea) and its open round, if any.
     technical_conversation_id: uuid.UUID | None = None
     open_round: TechRoundRead | None = None
+    # The most recently closed round: decisions changed in it get the "alterada nesta rodada" badge and a diff.
+    last_round: TechRoundRead | None = None
     decisions: list[TechDecisionRead] = Field(default_factory=list)
     cards: list[TaskCardRead] = Field(default_factory=list)
 

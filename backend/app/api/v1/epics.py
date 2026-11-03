@@ -17,7 +17,7 @@ from app.schemas.epic import (
     EpicUpdate,
 )
 from app.schemas.epic_report import SNAPSHOT_SCHEMAS, EpicReport
-from app.schemas.tech_decision import TechDecisionVersionRead
+from app.schemas.tech_decision import ApproveRequest, ReviewRequest, TechDecisionVersionRead
 from app.services import epic_archive as archive_service
 from app.services import epic_report as report_service
 from app.services import epic_technical as technical_service
@@ -100,6 +100,28 @@ async def start_technical(
 async def close_technical(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
     """Asks the technical agent for the summary and decisions; the round closes when they arrive."""
     await technical_service.close_round(session, await _get(session, project_id, epic_id))
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/technical/review", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def review_technical(
+    project_id: uuid.UUID, epic_id: uuid.UUID, data: ReviewRequest, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Opens a review round on the given decisions; an approved epic loses its approval (cards untouched)."""
+    epic = await _get(session, project_id, epic_id)
+    await technical_service.submit_review(session, epic, data.revision, data.items, user.id)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post("/projects/{project_id}/epics/{epic_id}/approve", response_model=EpicRead)
+async def approve_epic(
+    project_id: uuid.UUID, epic_id: uuid.UUID, data: ApproveRequest, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Approves the technical epic at `revision`; its cards will go to `board_id`. The epic starts preparing."""
+    epic = await _get(session, project_id, epic_id)
+    await service.approve_epic(session, epic, data.revision, data.board_id, user)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 

@@ -14,6 +14,8 @@ relatório. O caminho é ideia → PRD → épico: `create_idea`, converse com o
 o épico com `confirm_idea`, que aprova o PRD. O épico técnico é refinado numa conversa do mesmo jeito: \
 `start_technical_refinement`, `send_technical_message` / `answer_technical_questions` e \
 `close_technical_refinement`, que gera o resumo e as decisões (consulte `get_epic` até `open_round` ficar nulo). \
+Decisões a rever vão para uma nova rodada com `submit_technical_review`; com todas aprovadas, `approve_epic` \
+aprova o épico e escolhe o quadro dos cards. \
 `list_epics`, `get_epic`, `list_epic_cards` e `get_epic_report` mostram os épicos. Um projeto pode ter vários quadros, cada um com suas colunas e agentes: `list_boards` lista \
 os quadros (com o prefixo e as chaves das colunas); as tools de Kanban aceitam `board_id` (UUID ou prefixo, \
 ex.: SPEC) e, sem ele, usam o quadro padrão. Cada card tem uma chave legível (ex.: SPEC-7), aceita em `card_id` \
