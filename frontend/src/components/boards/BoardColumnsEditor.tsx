@@ -52,11 +52,8 @@ export function BoardColumnsEditor({
   const full = columns.length >= MAX_COLUMNS;
   const catalog = agents.data ?? [];
   const finalKey = columns.find((c) => c.role === 'final')?.key;
-  // Until the modal carries the flags, an edit keeps the ones the column already has.
-  const handoffOf = (key: string) => {
-    const column = columns.find((c) => c.key === key);
-    return { handoff_produces: column?.handoff_produces ?? false, handoff_consumes: column?.handoff_consumes ?? false };
-  };
+  // The flags and the role come from the column itself; the row item only has what the card shows.
+  const editedColumn = editing?.mode === 'edit' ? columns.find((c) => c.key === editing.column.key) : undefined;
 
   const remove = (item: RowItem) => {
     const active = columns.find((c) => c.key === item.key)?.active_cards ?? 0;
@@ -134,10 +131,32 @@ export function BoardColumnsEditor({
           mode={editing.mode}
           noun={COLUMN_NOUN}
           withAutoAdvance={editing.mode === 'add' || editing.column.key !== finalKey}
-          initial={editing.mode === 'edit' ? editing.column : undefined}
+          handoff={
+            editing.mode === 'add'
+              ? { initialColumn: false, hasAgents: false }
+              : {
+                  initialColumn: editedColumn?.role === 'initial',
+                  hasAgents: (stepsByKey[editing.column.key]?.length ?? 0) > 0,
+                }
+          }
+          initial={
+            editing.mode === 'edit'
+              ? {
+                  ...editing.column,
+                  handoff_produces: editedColumn?.handoff_produces ?? false,
+                  handoff_consumes: editedColumn?.handoff_consumes ?? false,
+                }
+              : undefined
+          }
           otherNames={items.filter((c) => editing.mode === 'add' || c.key !== editing.column.key).map((c) => c.name)}
           onClose={() => setEditing(null)}
-          onSubmit={({ name, description, auto_advance = false }) => {
+          onSubmit={({
+            name,
+            description,
+            auto_advance = false,
+            handoff_produces = false,
+            handoff_consumes = false,
+          }) => {
             setEditing(null);
             dispatch(
               editing.mode === 'add'
@@ -147,8 +166,8 @@ export function BoardColumnsEditor({
                     name,
                     description,
                     auto_advance,
-                    handoff_produces: false,
-                    handoff_consumes: false,
+                    handoff_produces,
+                    handoff_consumes,
                   }
                 : {
                     kind: 'editColumn',
@@ -156,7 +175,8 @@ export function BoardColumnsEditor({
                     name,
                     description,
                     auto_advance,
-                    ...handoffOf(editing.column.key),
+                    handoff_produces,
+                    handoff_consumes,
                   },
             );
           }}
