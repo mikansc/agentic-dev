@@ -13,6 +13,7 @@ from agentic_runner.tools.command_policy import (
     PolicyError,
     bash_rule,
     load_policy,
+    requires_write,
     with_rtk,
 )
 
@@ -107,3 +108,19 @@ def test_cli_uses_the_data_dir_file_and_stops_on_an_invalid_one(tmp_path: Path) 
     with pytest.raises(typer.Exit) as exc:
         cli._load_policy(write_toml(tmp_path, "nope"), tmp_path)
     assert exc.value.exit_code == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git push origin main", True),
+        ("rtk git push", True),
+        ("git status | cat; gh  pr   merge 3", True),
+        ("echo ok\ngh api repos/x -X POST", True),
+        ("git pushed", False),
+        ("gh pr view 3 && rtk git status", False),
+        ("echo 'git push'", False),
+    ],
+)
+def test_requires_write_checks_each_command_of_the_line(command: str, expected: bool) -> None:
+    assert requires_write(command) is expected

@@ -36,7 +36,7 @@ from agentic_runner.job_worktrees import JobWorktrees, WorktreeKind
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
-from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
+from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy, requires_write
 from agentic_runner.tools.process import run_streaming
 
 logger = logging.getLogger(__name__)
@@ -527,7 +527,8 @@ class Executor:
                         warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
                         await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
             if denials := parser.permission_denials:
-                warnings.append({"code": "permission_denied", "detail": format_denials(denials, cwd)})
+                restricted = None if step.get("can_write") else requires_write
+                warnings.append({"code": "permission_denied", "detail": format_denials(denials, cwd, restricted)})
                 await log("system", f"⛔ Agent '{step['name']}' was denied {len(denials)} action(s)\n")
                 if step.get("can_write"):
                     # A write agent that was blocked did not finish its work: fail rather than auto-advance.
@@ -792,7 +793,7 @@ class Executor:
             if reverted:
                 await log("system", f"↺ Reverted changes of the discover agent: {', '.join(reverted)}\n")
         if denials := parser.permission_denials:
-            await log("system", f"⛔ {format_denials(denials, cwd)}\n")
+            await log("system", f"⛔ {format_denials(denials, cwd, requires_write)}\n")
         return parser
 
     async def run_discover_job(self, job: dict[str, Any]) -> None:

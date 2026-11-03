@@ -384,7 +384,9 @@ async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_pa
     rec = Recorder()
     await Executor(repo, rec).run_card_job(card_job([{"name": "Analyst", "command": push_denied(tmp_path)}]))
     run = rec.of("AGENT_RUN_FINISHED")[0]
-    assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [PUSH_DENIED_WARNING])
+    # The command needs an agent with write access: the warning says so (only for agents without it).
+    warning = {**PUSH_DENIED_WARNING, "detail": PUSH_DENIED_WARNING["detail"] + " (exige agente com escrita)"}
+    assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [warning])
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
 
 

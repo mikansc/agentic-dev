@@ -10,6 +10,7 @@ Rules use Claude Code's prefix syntax, `Bash(<prefix>:*)`; a deny rule wins over
 The operator may add prefixes to these lists in a TOML file (`load_policy`); it never removes a default.
 """
 
+import re
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -65,6 +66,17 @@ def bash_rule(prefix: str) -> str:
 def shadows(prefix: str, other: str) -> bool:
     """Whether a `Bash(prefix:*)` rule also matches every command of `other`."""
     return other == prefix or other.startswith(f"{prefix} ")
+
+
+# Separators of the commands in a shell line (pipes, lists, newlines).
+COMMAND_SEPARATORS = re.compile(r"\|\||&&|[|;&\n]")
+
+
+def requires_write(command: str) -> bool:
+    """Whether any command of the shell line is one only agents with write access run (`WRITE_ONLY_COMMANDS`)."""
+    restricted = with_rtk(WRITE_ONLY_COMMANDS)
+    segments = (" ".join(part.split()) for part in COMMAND_SEPARATORS.split(command))
+    return any(shadows(prefix, segment) for segment in segments for prefix in restricted)
 
 
 class PolicyError(ValueError):
