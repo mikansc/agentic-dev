@@ -25,7 +25,7 @@ import contextlib
 import functools
 import logging
 import shlex
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,7 @@ from agentic_runner.job_worktrees import JobWorktrees, WorktreeKind
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
+from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
 from agentic_runner.tools.process import run_streaming
 
 logger = logging.getLogger(__name__)
@@ -53,10 +54,21 @@ DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_f
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
 AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"]
-# Added to the default command for agents without write access (the guard still reverts anything else).
-READ_ONLY_TOOL_FLAGS = shlex.join(
-    ["--allowedTools", AGENTIC_MCP_ALLOWED, "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED]
-)
+
+
+def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: Sequence[str] = ()) -> str:
+    """Flags of agents without write access: the policy's read commands, edit tools and the commands with
+    effects outside the worktree denied (the guard still reverts anything else in the repository)."""
+    return shlex.join(
+        [
+            "--allowedTools", AGENTIC_MCP_ALLOWED, *policy.read_only_allowed(),
+            "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *policy.read_only_denied(),
+            *extra_denied,
+        ]
+    )
+
+
+READ_ONLY_TOOL_FLAGS = read_only_tool_flags()
 # Agents with write access: `claude -p` has nobody to approve prompts, so edits inside the repository are
 # auto-accepted and every shell command is allowed.
 # User settings are skipped because user hooks may rewrite commands (e.g. `git` -> `rtk git`).
@@ -70,12 +82,7 @@ WRITE_TOOL_FLAGS = shlex.join(
 # `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
 DISCOVER_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} {session_flags} -- {prompt}"
 DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
-DISCOVER_TOOL_FLAGS = shlex.join(
-    [
-        "--allowedTools", AGENTIC_MCP_ALLOWED,
-        "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DISCOVER_MCP_DENIED,
-    ]
-)
+DISCOVER_TOOL_FLAGS = read_only_tool_flags(DEFAULT_POLICY, DISCOVER_MCP_DENIED)
 # Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
 SESSION_NOT_FOUND = "No conversation found"
 DEFAULT_DATA_DIR = Path.home() / ".agentic-runner"

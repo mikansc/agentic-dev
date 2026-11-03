@@ -21,6 +21,7 @@ from agentic_runner.executor import (
     build_discover_prompt,
     render_command,
 )
+from agentic_runner.tools.command_policy import DEFAULT_POLICY
 from tests.conftest import Recorder, card_job, epic_job, git
 
 
@@ -105,11 +106,21 @@ def test_render_prefers_explicit_command() -> None:
 
 def test_read_only_agents_get_no_write_permissions() -> None:
     assert shlex.split(READ_ONLY_TOOL_FLAGS) == [
-        "--allowedTools", "mcp__agentic-dev", "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED
+        "--allowedTools", "mcp__agentic-dev", *DEFAULT_POLICY.read_only_allowed(),
+        "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
     ]
     for step in ({"name": "a", "can_write": False}, {"name": "a"}):
-        command = render_command(DEFAULT_AGENT_COMMAND, step, "p")
-        assert not any(flag in command for flag in ("--permission-mode", "Bash", "--setting-sources"))
+        args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
+        assert "Bash" not in args
+        assert not any(flag in args for flag in ("--permission-mode", "--setting-sources"))
+
+
+def test_read_only_agents_get_read_commands_and_deny_external_effects() -> None:
+    args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, "p"))
+    allowed = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
+    denied = args[args.index("--disallowedTools") + 1 : args.index("--")]
+    assert {"Bash(gh pr view:*)", "Bash(rtk git status:*)", "Bash(rtk gain:*)"} <= set(allowed)
+    assert {"Bash(git push:*)", "Bash(rtk git push:*)", "Bash(gh pr create:*)", "Bash(gh api:*)"} <= set(denied)
 
 
 def test_read_only_agents_get_edit_tools_disabled() -> None:
@@ -581,6 +592,8 @@ async def test_discover_disallows_idea_tools(repo: Path, tmp_path: Path, monkeyp
     denied = args[args.index("--disallowedTools") + 1 : args.index("--")]
     assert "mcp__agentic-dev__*idea*" in denied
     assert "Edit,Write,NotebookEdit" in denied and set(AGENTIC_MCP_DENIED) <= set(denied)
+    assert set(DEFAULT_POLICY.read_only_denied()) <= set(denied)
+    assert "Bash(gh pr view:*)" in args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
     assert "--permission-mode" not in args
 
 
