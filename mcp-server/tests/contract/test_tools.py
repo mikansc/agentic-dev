@@ -388,10 +388,10 @@ CONFIG_CALLS = [
     ),
     Call(
         "update_project",
-        {"project_id": P, "max_parallel": 3, "worktree_setup_command": "uv sync"},
+        {"project_id": P, "max_parallel": 3, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
         "PATCH",
         f"/projects/{P}",
-        body={"max_parallel": 3, "worktree_setup_command": "uv sync"},
+        body={"max_parallel": 3, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
     ),
     Call(
         "update_project",

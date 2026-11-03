@@ -226,10 +226,10 @@ description: "Lista de tarefas — 029 Épicos no lugar de Entregas"
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T086 [P] Atualizar `README.md`: seção de Épicos no lugar de Entregas/fases, requisito do `gh` autenticado com push/merge no runner, protocolo v7 (atualizar runner junto do backend), `adr_dir`
-- [ ] T087 [P] Atualizar specs relacionadas com nota "substituído por 029/ADR-0019" em `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md` e `specs/023-phase-cards-autosave/adr-0014-phase-cards-autosave.md` (Status: Substituído)
-- [ ] T088 Varredura final: `grep -rniE "deliver|entrega|phase|fase" backend/app runner/agentic_runner mcp-server/agentic_mcp frontend/src` só pode encontrar usos legítimos (ex.: textos de migração antigos); remover sobras
-- [ ] T089 Rodar mypy/pyright e `tsc --noEmit` nos quatro pacotes e corrigir tipos
+- [x] T086 [P] Atualizar `README.md`: seção de Épicos no lugar de Entregas/fases, requisito do `gh` autenticado com push/merge no runner, protocolo v7 (atualizar runner junto do backend), `adr_dir`
+- [x] T087 [P] Atualizar specs relacionadas com nota "substituído por 029/ADR-0019" em `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md` e `specs/023-phase-cards-autosave/adr-0014-phase-cards-autosave.md` (Status: Substituído)
+- [x] T088 Varredura final: `grep -rniE "deliver|entrega|phase|fase" backend/app runner/agentic_runner mcp-server/agentic_mcp frontend/src` só pode encontrar usos legítimos (ex.: textos de migração antigos); remover sobras
+- [x] T089 Rodar mypy/pyright e `tsc --noEmit` nos quatro pacotes e corrigir tipos
 - [ ] T090 Executar os testes e cenários de `specs/029-epics-replace-deliveries/quickstart.md` e registrar o resultado
 
 ---

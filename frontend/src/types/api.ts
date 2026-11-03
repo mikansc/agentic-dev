@@ -148,6 +148,8 @@ export interface Project {
   max_parallel: number;
   /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
   worktree_setup_command: string | null;
+  /** Where the approved epics' ADRs go in the repository (feature 029). */
+  adr_dir?: string;
 }
 
 /** Fields editable after creation (PATCH /projects/{id}). */
@@ -157,6 +159,7 @@ export interface ProjectUpdate {
   max_parallel?: number;
   /** Empty text or null removes the command. */
   worktree_setup_command?: string | null;
+  adr_dir?: string;
 }
 
 /** One item waiting for a free runner slot (feature 028); `position` starts at 1 and is project-wide. */

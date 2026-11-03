@@ -21,7 +21,7 @@ cd runner && uv run pytest tests/test_epic_jobs.py tests/test_merge_pull_request
 ```
 
 ```bash
-cd mcp-server && uv run pytest tests/test_epic_tools.py
+cd mcp-server && uv run pytest tests/contract/test_tools.py
 ```
 
 ```bash
@@ -40,3 +40,19 @@ cd frontend && npm test -- epic
 8. **Conclusão (US5, SC-007)**: concluir o último card → PR de feature fica "Ready for review" com o relatório no corpo, épico "Aguardando merge". Mergear no GitHub → em até 1 min o épico vira "Concluído". Arquivar.
 9. **Reabrir (US3/US4)**: num épico em execução, enviar D1 para revisão → aprovação invalidada, cards intactos; reaprovar → ADR de D1 atualizada na feature branch; "Gerar cards para as mudanças" cria só cards novos.
 10. **MCP**: `list_epics`, `get_epic`, `submit_technical_review`, `approve_epic` reproduzem 4–5; `list_deliveries` não existe.
+
+## Resultado (2026-11-03)
+
+Testes automatizados: todos passam.
+
+| Pacote | Comando acima | Suíte completa |
+|---|---|---|
+| backend | 50 passed | 747 passed; `mypy app` limpo |
+| runner | 25 passed | 205 passed; `mypy agentic_runner` limpo |
+| mcp-server | 114 passed | 188 passed; `mypy agentic_mcp` limpo |
+| frontend | 55 passed (11 arquivos) | 527 passed; `tsc --noEmit` limpo |
+
+Cenários manuais 1–10: **não executados**. Precisam do login com GitHub no app, de um runner v7 conectado com
+`gh` autenticado (push e merge) e das migrações 0016 e 0017 aplicadas no banco local (a 0016 foi aplicada no banco
+de desenvolvimento; a 0017 ainda não).
+

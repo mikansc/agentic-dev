@@ -77,11 +77,15 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         default_branch: Annotated[str | None, Field(description="Nova branch padrão.")] = None,
         max_parallel: Annotated[
             int | None,
-            Field(description="Quantos jobs de card e de fase cada runner executa ao mesmo tempo (1 a 8)."),
+            Field(description="Quantos jobs de card e de épico cada runner executa ao mesmo tempo (1 a 8)."),
         ] = None,
         worktree_setup_command: Annotated[
             str | None,
             Field(description="Comando executado dentro de cada worktree nova, antes dos agentes (texto vazio remove)."),
+        ] = None,
+        adr_dir: Annotated[
+            str | None,
+            Field(description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas (relativo, sem '..')."),
         ] = None,
     ) -> dict[str, Any]:
         body = {
@@ -91,6 +95,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "default_branch": default_branch,
             "max_parallel": max_parallel,
             "worktree_setup_command": worktree_setup_command,
+            "adr_dir": adr_dir,
         }
         result: dict[str, Any] = await client.patch(f"/projects/{project_id}", json=body)
         return result
@@ -101,7 +106,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cadastra um agente no catálogo do projeto. Depois, coloque-o em uma fase ou coluna com set_pipeline. "
+            "Cadastra um agente no catálogo do projeto. Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
             "can_write=true permite que o agente altere arquivos e faça commits."
         ),
     )
@@ -160,7 +165,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=DESTRUCTIVE,
         description=(
             "Exclui um agente do catálogo (irreversível). Confirme com o usuário e só então chame com confirm=true. "
-            "Um agente em uso em alguma fase ou coluna não é excluído: a resposta é conflito, com a lista usages."
+            "Um agente em uso em algum pipeline ou coluna não é excluído: a resposta é conflito, com a lista usages."
         ),
     )
     async def delete_agent(

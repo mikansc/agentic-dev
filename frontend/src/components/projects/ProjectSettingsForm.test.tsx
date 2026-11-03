@@ -22,6 +22,7 @@ const saveButton = () => screen.getByRole('button', { name: /Salvar/ });
 const discardButton = () => screen.getByRole('button', { name: 'Descartar alterações' });
 const parallelInput = () => screen.getByRole('spinbutton', { name: 'Jobs em paralelo por runner' });
 const setupInput = () => screen.getByRole('textbox', { name: 'Comando de setup da cópia de trabalho' });
+const adrInput = () => screen.getByRole('textbox', { name: 'Diretório de ADRs' });
 
 function validationError(field: string, msg: string): AxiosError {
   return new AxiosError('Unprocessable', 'ERR_BAD_REQUEST', undefined, undefined, {
@@ -135,7 +136,7 @@ describe('ProjectSettingsForm', () => {
       expect(parallelInput()).toHaveValue(3);
       expect(parallelInput()).toHaveAttribute('min', '1');
       expect(parallelInput()).toHaveAttribute('max', '8');
-      expect(parallelInput()).toHaveAccessibleDescription(/Cards e fases que cada runner executa ao mesmo tempo/);
+      expect(parallelInput()).toHaveAccessibleDescription(/Jobs de cards e de épicos que cada runner executa ao mesmo tempo/);
       expect(setupInput()).toHaveValue('npm ci');
       expect(setupInput()).toHaveAttribute('maxlength', '2000');
       expect(setupInput()).toHaveAttribute('placeholder', 'npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .');
@@ -182,6 +183,33 @@ describe('ProjectSettingsForm', () => {
       await waitFor(() => expect(parallelInput()).toHaveAttribute('aria-invalid', 'true'));
       expect(parallelInput()).toHaveAccessibleDescription(/Valor inválido/);
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('sends the ADR directory in the same PATCH and shows a 422 next to it (feature 029)', async () => {
+      const update = vi
+        .spyOn(api, 'updateProject')
+        .mockRejectedValueOnce(validationError('adr_dir', 'Diretório inválido'))
+        .mockImplementation(async (id, body) => makeProject({ id, adr_dir: body.adr_dir }));
+      const { user } = setup(makeProject({ adr_dir: 'docs/adr' }));
+
+      expect(adrInput()).toHaveValue('docs/adr');
+      await user.clear(adrInput());
+      await user.type(adrInput(), '../fora');
+      await user.click(saveButton());
+      await waitFor(() => expect(adrInput()).toHaveAccessibleDescription(/Diretório inválido/));
+
+      await user.clear(adrInput());
+      await user.type(adrInput(), 'architecture/adr');
+      await user.click(saveButton());
+      expect(update).toHaveBeenLastCalledWith('p1', { name: 'Demo', description: null, adr_dir: 'architecture/adr' });
+      expect(await screen.findByText('Alterações salvas')).toBeInTheDocument();
+    });
+
+    it('requires an ADR directory', async () => {
+      const { user } = setup();
+      await user.clear(adrInput());
+      expect(adrInput()).toHaveAccessibleDescription(/Informe o diretório/);
+      expect(saveButton()).toBeDisabled();
     });
 
     it('sends the setup command in the same PATCH, and a cleared one as null', async () => {

@@ -124,7 +124,7 @@ describe('AgentRunList', () => {
       expect(total).toHaveTextContent('inclui consumo parcial');
     });
 
-    it('stays hidden unless asked (delivery phases do not show usage)', () => {
+    it('stays hidden unless asked', () => {
       renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', usage: usage() })]} />);
       expect(screen.queryByTestId('run-usage')).not.toBeInTheDocument();
       expect(screen.queryByTestId('card-usage-total')).not.toBeInTheDocument();

@@ -67,11 +67,11 @@ describe('BoardPage', () => {
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
   });
 
-  it("creates new cards on the board shown, without the delivery field off the default board", async () => {
+  it('creates new cards on the board shown, offering the epic on any board (feature 029)', async () => {
     const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ board_id: 'b2' }));
     render('/projects/p1/board?board=SPEC');
     await userEvent.click(await screen.findByRole('button', { name: /novo card/i }));
-    expect(screen.queryByLabelText(/entrega/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/épico/i)).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/título/i), 'Nova spec');
     await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
     expect(create).toHaveBeenCalledWith('p1', { title: 'Nova spec', description: '', epic_id: null, board_id: 'b2' });

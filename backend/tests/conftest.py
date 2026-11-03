@@ -280,7 +280,8 @@ def make_epic(client: TestClient, project_id: str, **overrides: Any) -> dict[str
     payload = {"title": "Auth", "objective": "Login with GitHub", "prd": "# Auth\n## Requisitos\n- RF-01 Login", **overrides}
     response = client.post(f"/api/v1/projects/{project_id}/epics", json=payload)
     assert response.status_code == 201, response.text
-    return response.json()
+    epic: dict[str, Any] = response.json()
+    return epic
 
 
 def make_epic_cards(

@@ -125,7 +125,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
   );
 }
 
-/** Editable review of the PRD the agent drafted, before it becomes a delivery. */
+/** Editable review of the PRD the agent drafted, before it becomes an epic. */
 export function IdeaReviewPage() {
   const { project } = useProjectContext();
   const { ideaId = '' } = useParams();

@@ -48,7 +48,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Quadros Kanban do projeto: o padrão primeiro, depois por criação. Cada quadro traz id, prefixo (usado nas "
             "chaves dos cards, ex.: SPEC-7, e aceito em board_id), nome, descrição, se é o padrão e suas colunas em "
-            "ordem (key, name, role). Cards de entregas vão sempre para o quadro padrão."
+            "ordem (key, name, role). Cards de épicos podem estar em qualquer quadro."
         ),
     )
     async def list_boards(project_id: ProjectId) -> dict[str, Any]:

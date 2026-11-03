@@ -114,7 +114,7 @@ def test_dispatch_messages_shape() -> None:
     )
     assert (epic["steps"], epic["context"], epic["pr"]) == ([], {}, None)
     with pytest.raises(ValueError):
-        EpicDispatch(  # type: ignore[call-arg]
+        EpicDispatch(
             epic_id=uuid.uuid4(), job_id=uuid.uuid4(), action="deploy", base_branch="main", feature_branch="b"
         )
 

@@ -381,3 +381,19 @@ def test_changing_max_parallel_sends_runner_config_to_each_runner(client: TestCl
         assert client.patch(url, json={"max_parallel": 3, "name": "Again"}).status_code == 200
         assert sync_runner(first) == []
         assert sync_runner(second) == []
+
+
+def test_adr_dir_defaults_and_is_editable(client: TestClient) -> None:
+    """Feature 029: the directory of the epics' ADRs in the repository."""
+    project = make_project(client)
+    assert project["adr_dir"] == "docs/adr"
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"adr_dir": "/architecture/decisions/"})
+    assert response.status_code == 200, response.text
+    assert response.json()["adr_dir"] == "architecture/decisions"
+
+
+@pytest.mark.parametrize("value", [None, "", "../outside", "docs/../../x", "~/adr", "docs//adr"])
+def test_adr_dir_must_be_a_relative_directory(client: TestClient, value: str | None) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"adr_dir": value})
+    assert response.status_code == 422

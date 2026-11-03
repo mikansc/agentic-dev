@@ -1,6 +1,8 @@
 # ADR-0005: Fases de entrega configuráveis, arquivamento permanente e snapshot do relatório
 
-**Status**: Accepted | **Date**: 2026-10-25 | **Feature**: [007-editable-delivery-phases](spec.md)
+**Status**: Substituído | **Date**: 2026-10-25 | **Feature**: [007-editable-delivery-phases](spec.md)
+
+> Substituído pela feature 029 (ADR-0019: [specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md](../029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md)).
 
 ## Context
 

@@ -202,7 +202,7 @@ def test_start_only_while_planning(client: TestClient) -> None:
 
 # ---------- review rounds and approval (US3) ----------
 
-THREE = {
+THREE: dict[str, Any] = {
     "type": "decisions",
     "summary": "## Arquitetura",
     "decisions": [
