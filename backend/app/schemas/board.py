@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import COLUMN_KEY_MAX, ColumnRole
 from app.schemas.agents import StepRead, StepWrite
@@ -119,3 +119,18 @@ class AutoAdvanceUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     auto_advance: bool
+
+
+class HandoffUpdate(BaseModel):
+    """Handoff flags of one column (D5): only the flags sent change; at least one is required."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    handoff_produces: bool | None = None
+    handoff_consumes: bool | None = None
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "HandoffUpdate":
+        if self.handoff_produces is None and self.handoff_consumes is None:
+            raise ValueError("handoff_produces or handoff_consumes is required")
+        return self
