@@ -123,6 +123,8 @@ export function toRowItem(column: BoardColumn, position: number, steps: StepDraf
     fixed: column.role !== 'free',
     agent_count: steps?.length ?? 0,
     auto_advance: column.auto_advance,
+    handoff_produces: column.handoff_produces,
+    handoff_consumes: column.handoff_consumes,
   };
 }
 

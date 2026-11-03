@@ -120,6 +120,19 @@ describe('BoardEditPage (feature 026)', () => {
     expect(dialog.getByRole('checkbox', { name: 'Produz handoff' })).toBeInTheDocument();
   });
 
+  it('shows the saved handoff flags as icons on free and fixed column cards', async () => {
+    columns = makeBoardColumns([{}, {}, { handoff_produces: true }, {}, {}, { handoff_consumes: true }]);
+    render();
+    const doing = within(await screen.findByTestId('phase-card-doing'));
+    expect(doing.getByRole('img', { name: 'Produz handoff' })).toBeInTheDocument();
+    expect(doing.queryByRole('img', { name: 'Consome handoff' })).not.toBeInTheDocument();
+    const production = within(screen.getByTestId('phase-card-production'));
+    expect(production.getByRole('img', { name: 'Consome handoff' })).toBeInTheDocument();
+    expect(production.queryByRole('img', { name: 'Produz handoff' })).not.toBeInTheDocument();
+    const todo = within(screen.getByTestId('phase-card-todo'));
+    expect(todo.queryByRole('img', { name: /handoff/ })).not.toBeInTheDocument();
+  });
+
   describe('handoff in the column modal (AD-94)', () => {
     const editDoing = async () => {
       const doing = within(await screen.findByTestId('phase-card-doing'));
@@ -136,6 +149,18 @@ describe('BoardEditPage (feature 026)', () => {
       await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
       const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
       expect(body.columns.find((c) => c.key === 'doing')).toMatchObject({ handoff_produces: true, handoff_consumes: false });
+    });
+
+    it('shows the produces icon on the card after Salvar with Produz marked', async () => {
+      vi.mocked(api.getBoardPipeline).mockResolvedValue({ columns: { doing: [{ agent_id: 'dev', chain_previous: false }] } });
+      render();
+      const dialog = await editDoing();
+      const doing = within(screen.getByTestId('phase-card-doing'));
+      expect(doing.queryByRole('img', { name: 'Produz handoff' })).not.toBeInTheDocument();
+      await userEvent.click(dialog.getByRole('checkbox', { name: 'Produz handoff' }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      expect(await doing.findByRole('img', { name: 'Produz handoff' })).toHaveAttribute('title', 'Produz handoff');
+      expect(doing.queryByRole('img', { name: 'Consome handoff' })).not.toBeInTheDocument();
     });
 
     it('opens with the saved flags and keeps them when only the title changes', async () => {
