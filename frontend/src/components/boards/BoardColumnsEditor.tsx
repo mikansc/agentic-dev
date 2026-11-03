@@ -52,6 +52,11 @@ export function BoardColumnsEditor({
   const full = columns.length >= MAX_COLUMNS;
   const catalog = agents.data ?? [];
   const finalKey = columns.find((c) => c.role === 'final')?.key;
+  // Until the modal carries the flags, an edit keeps the ones the column already has.
+  const handoffOf = (key: string) => {
+    const column = columns.find((c) => c.key === key);
+    return { handoff_produces: column?.handoff_produces ?? false, handoff_consumes: column?.handoff_consumes ?? false };
+  };
 
   const remove = (item: RowItem) => {
     const active = columns.find((c) => c.key === item.key)?.active_cards ?? 0;
@@ -136,8 +141,23 @@ export function BoardColumnsEditor({
             setEditing(null);
             dispatch(
               editing.mode === 'add'
-                ? { kind: 'addColumn', tempId: nextColumnTempId(), name, description, auto_advance }
-                : { kind: 'editColumn', key: editing.column.key, name, description, auto_advance },
+                ? {
+                    kind: 'addColumn',
+                    tempId: nextColumnTempId(),
+                    name,
+                    description,
+                    auto_advance,
+                    handoff_produces: false,
+                    handoff_consumes: false,
+                  }
+                : {
+                    kind: 'editColumn',
+                    key: editing.column.key,
+                    name,
+                    description,
+                    auto_advance,
+                    ...handoffOf(editing.column.key),
+                  },
             );
           }}
         />

@@ -13,8 +13,24 @@ export type AutosaveStatus = 'idle' | 'saving' | 'saved';
 
 /** One user action on the columns of a board, saved in order by the queue (feature 026, research R9). */
 export type ColumnIntent =
-  | { kind: 'addColumn'; tempId: string; name: string; description: string | null; auto_advance: boolean }
-  | { kind: 'editColumn'; key: string; name: string; description: string | null; auto_advance: boolean }
+  | {
+      kind: 'addColumn';
+      tempId: string;
+      name: string;
+      description: string | null;
+      auto_advance: boolean;
+      handoff_produces: boolean;
+      handoff_consumes: boolean;
+    }
+  | {
+      kind: 'editColumn';
+      key: string;
+      name: string;
+      description: string | null;
+      auto_advance: boolean;
+      handoff_produces: boolean;
+      handoff_consumes: boolean;
+    }
   /** `toIndex` counts the free (non-fixed) columns only. */
   | { kind: 'moveColumn'; key: string; toIndex: number }
   | { kind: 'removeColumn'; key: string }
@@ -40,8 +56,8 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
         description: intent.description,
         role: 'free',
         auto_advance: intent.auto_advance,
-        handoff_produces: false,
-        handoff_consumes: false,
+        handoff_produces: intent.handoff_produces,
+        handoff_consumes: intent.handoff_consumes,
         active_cards: 0,
       };
       return [...columns.slice(0, index), added, ...columns.slice(index)];
@@ -49,7 +65,14 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
     case 'editColumn':
       return columns.map((c) =>
         c.key === intent.key
-          ? { ...c, name: intent.name, description: intent.description, auto_advance: c.role !== 'final' && intent.auto_advance }
+          ? {
+              ...c,
+              name: intent.name,
+              description: intent.description,
+              auto_advance: c.role !== 'final' && intent.auto_advance,
+              handoff_produces: intent.handoff_produces,
+              handoff_consumes: intent.handoff_consumes,
+            }
           : c,
       );
     case 'moveColumn': {
