@@ -2,17 +2,19 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from sqlalchemy import inspect
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.enums import COLUMN_KEY_MAX, INITIAL_KEY, CardStatus, LogStream
 from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
-from app.models.types import str_enum
+from app.models.types import JSONType, str_enum
+
+from app.models.epic import Epic
 
 if TYPE_CHECKING:
     from app.models.board import KanbanBoard
-    from app.models.delivery import Delivery
 
 
 class TaskCard(UUIDPrimaryKey, Timestamps, Base):
@@ -23,10 +25,20 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    # None = standalone card, created straight on the board (feature 014).
-    delivery_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("deliveries.id", ondelete="CASCADE"), index=True, default=None
+    # None = standalone card, created straight on the board (feature 014). Epic cards may live on
+    # any board of the project (feature 029).
+    epic_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("epics.id", ondelete="CASCADE"), index=True, default=None
     )
+    # Traceability of epic cards: PRD requirement ids and technical decision keys the card serves.
+    requirement_refs: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    decision_keys: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    # The card's pull request (to the epic's feature branch, or to the base branch) and its merge.
+    pr_url: Mapped[str | None] = mapped_column(Text, default=None)
+    pr_merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Merging the card's PR into its epic's feature branch conflicted: the card went back to an agent
+    # column to resolve it (US5). Cleared once the PR is merged.
+    merge_conflict_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # The card never changes board (feature 026); `number` is sequential per board and never reused.
     board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kanban_boards.id", ondelete="CASCADE"), index=True)
     number: Mapped[int] = mapped_column(Integer)
@@ -51,10 +63,17 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
 
     # Always loaded with the card: its readable key needs the board prefix.
     board: Mapped["KanbanBoard"] = relationship(lazy="joined", innerjoin=True)
-    delivery: Mapped["Delivery | None"] = relationship(back_populates="cards")
+    # Joined like the board: card reads show the epic's title (feature 029).
+    epic: Mapped["Epic | None"] = relationship(back_populates="cards", lazy="joined")
     logs: Mapped[list["AgentRunLog"]] = relationship(
         back_populates="card", cascade="all, delete-orphan", order_by="AgentRunLog.seq"
     )
+
+    @property
+    def epic_title(self) -> str | None:
+        """Title of the epic when it is loaded (it is joined on every query); None otherwise, never a lazy load."""
+        epic = inspect(self).attrs.epic.loaded_value
+        return epic.title if isinstance(epic, Epic) else None
 
     @property
     def key(self) -> str:

@@ -18,9 +18,9 @@ class TaskCardCreate(BaseModel):
 
     title: str = Field(min_length=1, max_length=300)
     description: str = ""
-    # None = standalone card (feature 014); otherwise an active delivery of the same project.
-    delivery_id: uuid.UUID | None = None
-    # None = the project's default board (feature 026). Delivery cards only go to the default board.
+    # None = standalone card (feature 014); otherwise an active epic of the same project.
+    epic_id: uuid.UUID | None = None
+    # None = the project's default board (feature 026). Epic cards may go to any board (feature 029).
     board_id: uuid.UUID | None = None
 
     @field_validator("title")
@@ -30,13 +30,13 @@ class TaskCardCreate(BaseModel):
 
 
 class TaskCardUpdate(BaseModel):
-    """Partial edit: absent fields stay as they are; `delivery_id: null` unlinks the card."""
+    """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card."""
 
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, min_length=1, max_length=300)
     description: str | None = None
-    delivery_id: uuid.UUID | None = None
+    epic_id: uuid.UUID | None = None
 
     @field_validator("title")
     @classmethod
@@ -58,7 +58,9 @@ class TaskCardRead(BaseModel):
 
     id: uuid.UUID
     project_id: uuid.UUID
-    delivery_id: uuid.UUID | None
+    epic_id: uuid.UUID | None
+    # Title of `epic`; filled when the epic is loaded with the card (board and card reads).
+    epic_title: str | None = None
     board_id: uuid.UUID
     number: int
     # Readable key, e.g. SPEC-7 (feature 026).
@@ -74,6 +76,12 @@ class TaskCardRead(BaseModel):
     last_error: str | None
     current_job_id: uuid.UUID | None
     resume_step_index: int | None
+    # Feature 029: traceability to the epic and the card's pull request.
+    requirement_refs: list[str] = []
+    decision_keys: list[str] = []
+    pr_url: str | None = None
+    pr_merged_at: datetime | None = None
+    merge_conflict_at: datetime | None = None
     is_archived: bool
     archived_at: datetime | None
     created_at: datetime

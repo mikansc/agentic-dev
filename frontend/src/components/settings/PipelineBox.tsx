@@ -28,7 +28,7 @@ const Agents = styled.ol`
   gap: 6px;
 `;
 
-/** Steps of one phase or column; every change (add, swap, reorder, chain, remove) calls `onChange` once. */
+/** Steps of one pipeline or column; every change (add, swap, reorder, chain, remove) calls `onChange` once. */
 export function StepList({
   entries,
   agents,
@@ -85,7 +85,7 @@ export function StepList({
   );
 }
 
-/** A column's (or phase's) box: title, optional `extra` next to it, and its steps. */
+/** A column's (or pipeline's) box: title, optional `extra` next to it, and its steps. */
 export function PipelineBox({
   title,
   entries,

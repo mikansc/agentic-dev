@@ -11,7 +11,7 @@ const PERIOD_LABELS: Record<UsagePeriod, string> = {
   custom: 'Intervalo personalizado',
 };
 
-const SOURCE_LABELS: Record<UsageSource, string> = { card: 'Cards', stage: 'Fases de entrega', discover: 'Discover' };
+const SOURCE_LABELS: Record<UsageSource, string> = { card: 'Cards', epic: 'Épicos', discover: 'Discover' };
 const STATUS_LABELS: Record<UsageRunStatus, string> = { success: 'Sucesso', failed: 'Falha', cancelled: 'Cancelada' };
 
 const Bar = styled.div`

@@ -28,6 +28,17 @@ def _normalize_description(value: object) -> object:
     return None if isinstance(value, str) and not value.strip() else value
 
 
+def _validate_adr_dir(value: str | None) -> str:
+    """A relative directory of the repository, without `..` (feature 029): where the epic ADRs go."""
+    if value is None:
+        raise ValueError("adr_dir must not be null")
+    value = value.strip().strip("/")
+    parts = value.split("/")
+    if not value or value.startswith("~") or "\\" in value or any(p in ("", ".", "..") for p in parts):
+        raise ValueError("adr_dir must be a relative directory of the repository, without '..'")
+    return value
+
+
 class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -51,8 +62,11 @@ class ProjectUpdate(BaseModel):
     # Feature 028: slots per runner and the command run once in each new job worktree.
     max_parallel: int | None = Field(default=None, ge=1, le=8)
     worktree_setup_command: str | None = Field(default=None, max_length=2000)
+    # Feature 029: where the approved epics' ADRs are written in the repository.
+    adr_dir: str | None = Field(default=None, max_length=200)
 
     _check_description = field_validator("description", mode="before")(_normalize_description)
+    _check_adr_dir = field_validator("adr_dir")(_validate_adr_dir)
     _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
 
     @field_validator("max_parallel")
@@ -92,6 +106,7 @@ class ProjectRead(BaseModel):
     runners: list[str] = Field(default_factory=list)
     max_parallel: int
     worktree_setup_command: str | None
+    adr_dir: str = "docs/adr"
 
 
 class ProjectCreated(ProjectRead):

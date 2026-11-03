@@ -1,10 +1,9 @@
 # Agentic Dev
 
-Gerenciador de processos de desenvolvimento agêntico: projetos vinculados ao GitHub, entregas multifásicas
-com fases configuráveis por projeto (padrão: Discovery → Estudos Técnicos → Decisões Técnicas → Lista de
-Tarefas → Execução), pipelines configuráveis de
-agentes por fase/coluna e um Kanban reativo cujas colunas disparam agentes num **Local Runner** conectado por
-WebSocket reverso.
+Gerenciador de processos de desenvolvimento agêntico: projetos vinculados ao GitHub, **épicos** que levam uma
+ideia do PRD à main (Discover → épico técnico com decisões aprovadas uma a uma → feature branch com ADRs e PR →
+cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas colunas disparam agentes num
+**Local Runner** conectado por WebSocket reverso.
 
 | Diretório   | Stack                                                        |
 | ----------- | ------------------------------------------------------------ |
@@ -15,10 +14,11 @@ WebSocket reverso.
 
 Especificações: [`specs/001-core-platform/`](specs/001-core-platform/),
 [`specs/002-agent-catalog/`](specs/002-agent-catalog/) (catálogo de agentes e execuções sem escrita),
-[`specs/003-write-agent-permissions/`](specs/003-write-agent-permissions/) e
-[`specs/004-archive-delete-deliveries/`](specs/004-archive-delete-deliveries/) (arquivo e exclusão de entregas) e
-[`specs/007-editable-delivery-phases/`](specs/007-editable-delivery-phases/) (fases editáveis e arquivo permanente) e
-[`specs/010-agentic-dev-mcp-server/`](specs/010-agentic-dev-mcp-server/) (servidor MCP e tokens de acesso).
+[`specs/003-write-agent-permissions/`](specs/003-write-agent-permissions/),
+[`specs/004-archive-delete-deliveries/`](specs/004-archive-delete-deliveries/) (arquivo e exclusão),
+[`specs/010-agentic-dev-mcp-server/`](specs/010-agentic-dev-mcp-server/) (servidor MCP e tokens de acesso) e
+[`specs/029-epics-replace-deliveries/`](specs/029-epics-replace-deliveries/) (épicos no lugar das entregas e
+das fases).
 
 ## Rodando localmente
 
@@ -36,6 +36,9 @@ uv run uvicorn app.main:app --reload                   # http://localhost:8000
 cd frontend && npm install && npm run dev              # http://localhost:5173 (abra este endereço)
 ```
 
+O `alembic upgrade head` aplica também as migrações dos épicos (`0016_epics` converte as entregas existentes em
+épicos e remove as fases; `0017_epic_jobs`). Rode-o sempre que atualizar o backend.
+
 Crie um projeto na UI, copie o token exibido (aba **Runner**) e, no clone local do repositório:
 
 ```bash
@@ -43,23 +46,49 @@ cd runner && uv sync
 uv run agentic-runner start --token <TOKEN> --server-url ws://localhost:8000 --repo /caminho/do/clone
 ```
 
-## Fases da entrega
+O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
+merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
+juntos: o runner fala o protocolo 7 e runners antigos (v6) são recusados.
 
-Cada projeto tem sua própria lista de fases, editada em **Propriedades → Pipelines → Fases da entrega**: adicionar,
-renomear e remover fases, salvando a lista inteira de uma vez.
+## Épicos: da ideia à main
 
-- **Lista de Tarefas** (gera os cards) e **Execução** (Kanban) são fixas no fim: podem ser renomeadas, mas não
-  removidas nem movidas. Fases novas entram antes delas; as existentes mantêm a ordem.
-- De 2 a 12 fases, nomes de 1 a 60 caracteres, sem repetir (ignorando maiúsculas).
-- **Bloqueio**: só dá para editar sem entregas ativas. Arquive ou exclua as entregas para liberar. Configurar
-  os agentes de cada fase continua livre.
-- Remover uma fase apaga só o pipeline dela; os agentes continuam no catálogo e o histórico das entregas
-  arquivadas é preservado.
-- Se outra pessoa salvar enquanto você edita, a tela avisa e oferece recarregar, sem perder o rascunho.
+Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<id>/epics`), com três abas:
+**Produto** (o PRD), **Técnico** (o épico técnico) e **Tarefas** (o progresso dos cards). O ciclo:
 
-## Discover: da ideia à Entrega
+1. **PRD**: confirmar uma ideia no Discover cria o épico com o PRD aprovado por quem confirmou (ou crie um
+   épico direto, com o PRD aprovado por você). O PRD numera os requisitos (`RF-NN`, `RNF-NN`) e as histórias
+   (`US-NN`) e só pode ser editado enquanto o épico está em **Planejamento**.
+2. **Épico técnico**: **Iniciar refinamento técnico** abre uma conversa no mesmo formato do Discover com o agente
+   do pipeline **Técnico** (sem um, o projeto recebe o preset "Arquiteto técnico"). **Fechar refinamento** gera o
+   resumo arquitetural e as decisões `D1`, `D2`… Cada decisão cita os requisitos que atende ou é
+   **Transversal**, e traz trade-offs, impactos, ADR opcional e o histórico de versões.
+3. **Aprovação decisão por decisão**: cada decisão tem o seletor **Aprovado | Revisar** (com comentário
+   opcional). "Enviar N para revisão" abre uma rodada só com essas decisões; ao fechá-la, as revisadas ganham
+   nova versão e as que o agente mudou fora do escopo aparecem com o selo "alterada nesta rodada" e o diff.
+   Enviar para revisão num épico já aprovado invalida a aprovação, sem mexer nos cards.
+4. **Aprovar épico**: com todas em Aprovado, escolha o quadro dos cards. O runner cria a feature branch
+   `epic/<id8>-<slug>` a partir da main, grava uma ADR por decisão que tenha ADR em `<adr_dir>/<id8>-<D>-<slug>.md`
+   ("Diretório de ADRs" nas configurações do projeto ou `adr_dir` em `update_project`; padrão `docs/adr`), faz push e abre o **PR de feature em rascunho**. Em seguida o
+   agente do pipeline **Geração de cards** (preset "Gerador de cards") cria os cards no Backlog do quadro
+   escolhido, cada um com os requisitos e decisões que implementa. Uma reaprovação só atualiza as ADRs; os cards
+   das decisões alteradas saem em **Gerar cards para as mudanças**. Se algo falhar, a aba Tarefas mostra o
+   motivo e **Tentar de novo** repete o passo.
+5. **Execução**: os cards do épico partem da feature branch e os PRs deles apontam para ela. Ao chegar na
+   coluna final, o PR do card é mergeado na feature branch (mesmo sem agentes na coluna). Um conflito devolve o
+   card à última coluna com agentes, com a pendência "resolver conflito com a feature branch" no handoff.
+6. **Conclusão**: quando o último card ativo é concluído (ou excluído), o PR de feature recebe o relatório do
+   épico e sai de rascunho; o épico fica **Aguardando merge**. O backend consulta o PR a cada 30 s (e quando um
+   runner conecta): mergeado na main, o épico fica **Concluído**; fechado sem merge, continua aguardando.
 
-A aba **Discover** do projeto transforma uma ideia numa Entrega por meio de uma conversa de refinamento
+As entregas antigas viram épicos na migração: com cards ativos ficam **Em execução**, com todos arquivados
+**Concluído**, sem cards **Planejamento**; o texto das fases antigas aparece na aba Técnico. O Kanban filtra
+por épico (`?epic=<id>`, com um chip para remover o filtro). Pelo MCP, veja as operações de épicos em
+[Servidor MCP](#servidor-mcp). Decisão registrada em
+[`specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`](specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md).
+
+## Discover: da ideia ao épico
+
+A aba **Discover** do projeto transforma uma ideia num épico por meio de uma conversa de refinamento
 (grilling) com um agente rodando no runner local.
 
 - Descreva a ideia e clique em **Iniciar refinamento**. O chat abre com "Pensando…" enquanto o agente
@@ -69,15 +98,16 @@ A aba **Discover** do projeto transforma uma ideia numa Entrega por meio de uma 
   texto livre fica bloqueado.
 - A conversa fica salva e pode ser retomada pela lista de ideias, mesmo de outra máquina: o runner retoma a
   sessão do agente (`--resume`) e, se ela não existir mais localmente, reenvia o histórico salvo.
-- **Fechar ideia** pede ao agente um PRD (Problema, Objetivos, Usuários, Escopo, Requisitos, Critérios de
-  aceite, Decisões e Questões em aberto). Você revisa e edita título, objetivo e PRD, ou volta ao chat. Ao
-  confirmar, nasce uma Entrega com o PRD como rascunho da primeira fase, e a ideia fica **Fechada**, com o
-  chat somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**.
+- **Fechar ideia** pede ao agente um PRD (Problema, Objetivos, Usuários, Escopo, Requisitos numerados,
+  Critérios de aceite, Decisões e Questões em aberto). Você revisa e edita título, objetivo e PRD, ou volta ao
+  chat. Ao confirmar, nasce um épico com o PRD aprovado por você, e a ideia fica **Fechada**, com o chat
+  somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**.
 - O agente é o vinculado em **Pipelines → Discover**. Cada projeto recebe um agente "Discover" padrão, que
   pode ser editado. Ele precisa ser somente leitura e não pode ter comando próprio.
 - O agente lê o código numa git worktree dedicada (`<data-dir>/worktrees/<projeto>/discover`, com
   `--data-dir` padrão `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
-  atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução.
+  atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução. A conversa
+  técnica dos épicos usa o mesmo mecanismo.
 - Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, use `create_idea`,
   `send_idea_message`, `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até
   `active_turn` ficar nulo.
@@ -93,28 +123,28 @@ um quadro de movimentação manual e outro para um fluxo executado por speckit. 
   O quadro nasce com as 6 colunas padrão, sem agentes, e com o avanço automático das configurações globais.
 - **Edição do quadro** (`/projects/<id>/settings/boards/<PREFIXO>`): título e descrição salvos ao sair do campo,
   **Tornar padrão** e **Excluir quadro** (só um quadro não padrão e sem cards ativos; os arquivados vão junto).
-  As colunas usam os mesmos cards das fases: renomear, descrever, reordenar, adicionar (até 12), escolher os
+  As colunas podem ser renomeadas, descritas, reordenadas e adicionadas (até 12), com os
   agentes e ligar o avanço automático, tudo salvo na hora. **Backlog** e a coluna final (**Production**) são
   fixas; a coluna final arquiva o card ao concluir. Uma coluna com cards ativos não pode ser removida.
 - **Kanban**: o seletor no topo troca o quadro exibido, guardado na URL (`?board=SPEC`; sem a query, o quadro
   padrão). Um prefixo desconhecido cai no padrão com um aviso.
-- **Entregas** usam sempre o quadro padrão: ao concluir a Lista de Tarefas, a interface confirma em qual quadro
-  os cards serão criados. Cards vinculados a uma entrega só existem no quadro padrão.
+- **Épicos** podem ter cards em qualquer quadro: os cards gerados vão para o quadro escolhido ao aprovar o épico.
 
 Decisão registrada em
 [`specs/026-multiple-kanban-boards/adr-0016-multiple-kanban-boards.md`](specs/026-multiple-kanban-boards/adr-0016-multiple-kanban-boards.md).
 
 ## Cards avulsos
 
-Além dos cards gerados pela Lista de Tarefas, dá para criar cards direto no Kanban com **+ Novo card**:
-título, descrição e, no quadro padrão, opcionalmente uma entrega ativa (padrão **Nenhuma**, o card avulso). O card
-nasce no fim do Backlog do quadro exibido e percorre as colunas com os mesmos agentes, branch e avanço automático dos cards de entrega.
+Além dos cards gerados pelos épicos, dá para criar cards direto no Kanban com **+ Novo card**:
+título, descrição e, opcionalmente, um épico ativo (padrão **Nenhum**, o card avulso), em qualquer quadro. O card
+nasce no fim do Backlog do quadro exibido e percorre as colunas com os mesmos agentes, branch e avanço automático
+dos cards de épico.
 
-- No Kanban, cards vinculados mostram um ícone com o nome da entrega no tooltip; avulsos não têm ícone.
+- No Kanban, cards vinculados mostram um ícone com o nome do épico no tooltip; avulsos não têm ícone.
 - Enquanto está no Backlog, sem agente executando ou em fila, qualquer card pode ser **editado** (título,
-  descrição, vincular, trocar ou remover a entrega) e **excluído**. A exclusão é definitiva e apaga também as
+  descrição, vincular, trocar ou remover o épico) e **excluído**. A exclusão é definitiva e apaga também as
   execuções e os logs.
-- Arquivar ou excluir uma entrega afeta só os cards vinculados a ela naquele momento.
+- Arquivar ou excluir um épico afeta só os cards vinculados a ele naquele momento.
 - Avulsos já implantados saem do quadro e podem ser consultados pela API (`GET …/board?standalone=true&include_archived=true`)
   ou pelo MCP (`get_kanban_board`).
 
@@ -124,12 +154,12 @@ Decisão registrada em
 ## Agentes e pipelines
 
 Os agentes são cadastrados uma vez por projeto na aba **Agentes** (nome, descrição, modelo, prompt, skills) e
-selecionados nos pipelines de cada fase (**Propriedades → Pipelines**) e de cada coluna de cada quadro
-(**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
+selecionados nos pipelines do projeto (**Propriedades → Pipelines**: Discover, Técnico e Geração de cards) e
+de cada coluna de cada quadro (**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
 "usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
 
 Cada execução devolve ao app a **resposta final** do agente, as skills chamadas e eventuais avisos (detalhe do
-card → **Respostas**, ou "Respostas dos agentes desta fase" na entrega).
+card → **Respostas**).
 
 **Escrita no repositório:** por padrão um agente **não pode gravar** no repositório. O runner bloqueia as
 ferramentas de edição do agente e, ao final, desfaz qualquer arquivo criado, alterado ou apagado (inclusive
@@ -152,9 +182,10 @@ nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
 Agentes com escrita rodam com `--setting-sources project,local`, ou seja, ignoram hooks, permissões e
 plugins das suas configurações de usuário do Claude Code (`~/.claude`). As do projeto continuam valendo.
 Toda ação negada aparece na execução como aviso; num agente **com** escrita ela também faz o passo
-falhar, para que a fase ou o card não avance sem o trabalho feito. Se você depende das suas configurações
+falhar, para que o card não avance sem o trabalho feito. Se você depende das suas configurações
 pessoais, use um `--agent-command` sem `{tool_flags}` e cuide das permissões nele. A coluna
-**Review** garante um Pull Request via `gh` antes dos agentes.
+**Review** garante um Pull Request via `gh` antes dos agentes (para cards de épico, apontando para a feature
+branch), e a coluna final mergeia o PR dos cards de épico na feature branch.
 
 ### Reiniciar ou parar um agente do card
 
@@ -193,34 +224,35 @@ tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do han
 
 O clone passado em `--repo` serve **só de origem**: nenhum job troca o branch dele nem grava arquivos nele. Cada
 card roda numa git worktree própria em `<data-dir>/worktrees/<projeto>/cards/<card>` (no branch do card,
-reaproveitada em todas as colunas de qualquer quadro), e cada entrega roda as fases em
-`<data-dir>/worktrees/<projeto>/deliveries/<entrega>`, em detached HEAD de `origin/<branch padrão>`, atualizada
-antes de cada fase sem descartar os arquivos gerados. O caminho aparece na primeira linha do log do job. Se o
+reaproveitada em todas as colunas de qualquer quadro), e os jobs de cada épico (branch, ADRs e geração de cards)
+rodam em `<data-dir>/worktrees/<projeto>/epics/<épico>`, com a feature branch do épico em checkout. O caminho aparece na primeira linha do log do job. Se o
 branch do card estiver em checkout no seu clone, o runner desanexa o clone (detached HEAD) quando ele está
 limpo e avisa no log; com mudanças pendentes, o job falha explicando o que fazer.
 
 Em **Propriedades → Geral → Execução no runner**:
 
-- **Jobs em paralelo por runner** (1 a 8, padrão 2): quantos cards e fases cada runner executa ao mesmo
-  tempo. Mudar o valor vale na hora, sem reiniciar o runner. Turnos do Discover não ocupam vaga.
+- **Jobs em paralelo por runner** (1 a 8, padrão 2): quantos jobs de card e de épico cada runner executa ao
+  mesmo tempo. Mudar o valor vale na hora, sem reiniciar o runner. Turnos do Discover e da conversa técnica e
+  as checagens do PR de feature não ocupam vaga.
 - **Comando de setup da cópia de trabalho** (opcional): roda dentro de cada worktree nova, antes dos agentes,
   com a saída no log (ex.: `npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .`). Recebe `AGENTIC_WORKTREE` e
   `AGENTIC_ORIGIN_REPO`, tem limite de 30 minutos e roda de novo quando o comando muda. Se falhar, o job falha
   sem rodar agentes e o setup é refeito na próxima tentativa.
 
-Sem vaga, cards (de todos os quadros) e fases ficam **Aguardando vaga (Nº)**, numa fila única do projeto por
+Sem vaga, cards (de todos os quadros) e jobs de épico ficam **Aguardando vaga (Nº)**, numa fila única do projeto por
 ordem de chegada, e começam sozinhos quando uma vaga libera. O card que avança por auto-avanço usa a vaga que
 acabou de liberar. **Aguardando runner** continua significando que não há runner online. As worktrees são
-removidas quando o card é arquivado ou excluído e quando a entrega é arquivada ou excluída (o branch local
-fica); cancelar um job mantém a worktree para o *Tentar novamente*. Ao conectar, o runner remove as que
-sobraram enquanto estava desligado. Requer runner com protocolo 6 (`cd runner && uv sync`). Decisão registrada
+removidas quando o card é arquivado ou excluído e quando o épico é arquivado, excluído ou concluído (o branch
+local fica); cancelar um job mantém a worktree para o *Tentar novamente*. Ao conectar, o runner remove as que
+sobraram enquanto estava desligado. Requer runner com protocolo 6 ou superior (`cd runner && uv sync`). Decisão registrada
 em [`specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`](specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md).
 
 ## Consumo do Claude
 
 A aba **Consumo** das **Propriedades** do projeto (`/projects/<id>/settings/usage`) mostra os tokens e o custo
-estimado das execuções do Claude feitas pelo runner naquele projeto: passos de agente em cards e fases de
-entrega, e turnos do Discover. O consumo é sempre do projeto aberto, sem filtro de projeto. Os filtros
+estimado das execuções do Claude feitas pelo runner naquele projeto: passos de agente em cards, geração de
+cards dos épicos e turnos do Discover e da conversa técnica (execuções antigas de fases de entrega continuam
+na conta). O consumo é sempre do projeto aberto, sem filtro de projeto. Os filtros
 (período, agente, origem e status) ficam na URL e as datas seguem o fuso do navegador. Links antigos para
 `/usage` redirecionam para essa aba (do projeto do link ou do último usado). A aba traz:
 
@@ -249,11 +281,13 @@ Pipelines e Quadros Kanban). Cada página tem endereço próprio:
 | Endereço | Página |
 |----------|--------|
 | `/projects/<id>/board` · `?board=<PREFIXO>` | Kanban do quadro padrão, ou do quadro indicado |
-| `/projects/<id>/deliveries` · `/deliveries/archive` | Entregas: abas Ativas e Arquivo |
+| `/projects/<id>/board?epic=<id>` | Kanban filtrado pelos cards de um épico |
+| `/projects/<id>/epics` · `/epics/archive` | Épicos: abas Ativos e Arquivo |
+| `/projects/<id>/epics/<épico>/<aba>` | Épico: abas `produto` (padrão), `tecnico` e `tarefas` |
 | `/projects/<id>/agents` | Agentes |
 | `/projects/<id>/runner` | Configuração do runner |
 | `/projects/<id>/settings` · `/settings/usage` | Propriedades: Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
-| `/projects/<id>/settings/pipelines` · `/pipelines/discover` | Propriedades: Pipelines, abas Fases da entrega e Discover |
+| `/projects/<id>/settings/pipelines` · `/pipelines/technical` · `/pipelines/card_generation` | Propriedades: Pipelines, abas Discover, Técnico e Geração de cards |
 | `/projects/<id>/settings/boards` · `/boards/<PREFIXO>` | Propriedades: Quadros Kanban e a edição de um quadro |
 
 As configurações da conta ficam numa área própria, aberta por **Configurações** no menu do avatar. Ela tem
@@ -272,27 +306,27 @@ usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer end
 `index.html`, então recarregar ou abrir um link direto funciona; arquivos e rotas da API que não existem
 continuam respondendo 404.
 
-## Arquivo e exclusão de entregas
+## Arquivo e exclusão de épicos
 
-- **Arquivar**: qualquer usuário, no cabeçalho da entrega, informando um motivo. A entrega sai da aba
-  **Ativas** e do quadro, vai para a aba **Arquivo** e fica somente leitura. Não é possível arquivar
+- **Arquivar**: qualquer usuário, no cabeçalho do épico, informando um motivo. O épico sai da aba
+  **Ativos** e do quadro, vai para a aba **Arquivo** e fica somente leitura. Não é possível arquivar
   enquanto houver agentes em execução ou cards aguardando runner.
 - **Arquivar é permanente**: nenhum usuário, nem administrador, pode desarquivar
-  (`POST …/unarchive` responde `409 delivery_archive_permanent`). Desarquivamentos antigos continuam no histórico.
-- **Relatório**: abrir uma entrega no Arquivo mostra uma página única com o motivo, as etapas, o
-  resumo das execuções, o resultado da última execução de cada agente e as tarefas. Use **Imprimir**
+  (`POST …/unarchive` responde `409 epic_archive_permanent`). Desarquivamentos antigos continuam no histórico.
+- **Relatório**: abrir um épico no Arquivo mostra uma página única com o motivo, o PRD, o épico técnico, o
+  resumo das execuções, o resultado da última execução de cada agente e os cards. Use **Imprimir**
   para gerar um PDF pelo navegador.
 - **Registro de auditoria**: ao arquivar, o relatório completo é gravado na mesma transação em
-  `deliveries.report_snapshot` (JSON com `schema_version`, `generated_at`, `backfilled` e `report`). O relatório
-  de uma entrega arquivada vem desse registro, então mudanças posteriores em fases, agentes ou projeto não o
-  alteram. O registro nunca é reescrito e só some com a exclusão da entrega. Entregas arquivadas antes dessa
-  funcionalidade recebem o registro ao subir o servidor, marcado com `backfilled: true`.
-- **Excluir**: só administradores. Pede o título como confirmação e apaga a entrega com etapas,
-  tarefas, execuções, logs e o registro de auditoria. Só fica um registro de quem excluiu e quando
-  (`delivery_deletions`).
+  `epics.report_snapshot` (JSON com `schema_version`, `generated_at`, `backfilled` e `report`). O relatório
+  de um épico arquivado vem desse registro, então mudanças posteriores em agentes ou projeto não o
+  alteram. O registro nunca é reescrito e só some com a exclusão do épico. Relatórios gravados antes dos
+  épicos (entregas) continuam legíveis.
+- **Excluir**: só administradores. Pede o título como confirmação e apaga o épico com o épico técnico,
+  cards, execuções, logs e o registro de auditoria. Só fica um registro de quem excluiu e quando
+  (`epic_deletions`).
 
 Quem é administrador vem do cadastro de usuários (próxima seção). A UI consulta `GET /api/v1/me` e mostra as
-ações conforme as permissões (`delivery.delete`, `settings.manage`, `users.manage`).
+ações conforme as permissões (`epic.delete`, `settings.manage`, `users.manage`).
 
 ## Login com GitHub e usuários
 
@@ -344,7 +378,7 @@ respondem `403` sem `settings.manage`). Decisão registrada em
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 36 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 54 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -427,24 +461,30 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (42).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_deliveries` (ativas ou
-arquivadas), `get_delivery`, `get_delivery_report`, `list_phase_runs`, `get_kanban_board`,
-`list_delivery_cards`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `list_agents`, `get_agent`,
-`get_pipeline`, `get_phases`, `get_global_settings`, `list_boards`. Entregas: `create_delivery`, `update_phase_content`,
-`approve_phase`, `advance_delivery`, `run_phase_pipeline`, `archive_delivery`. Kanban: `create_card` (avulso
-ou numa entrega ativa), `update_card`, `delete_card`, `move_card`, `retry_card`, `cancel_card`, `archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar
-um agente específico da cadeia do card). As operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.:
-`SPEC`; omitido, o quadro padrão) e `card_id` como UUID ou chave legível (`SPEC-7`, com `project_id`).
-Configuração: `create_project`, `update_project`,
-`create_agent`, `update_agent`, `delete_agent`, `set_pipeline`, `set_column_auto_advance`, `update_phases`.
+**Operações (54).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
+`get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
+`list_agents`, `get_agent`, `get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
+`get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
+`confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
+`send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
+`approve_epic` (com o quadro dos cards, UUID ou prefixo; padrão, o quadro padrão), `retry_epic_preparation` e
+`generate_epic_cards_for_changes`. Kanban: `create_card` (avulso ou num épico ativo, em qualquer quadro),
+`update_card`, `delete_card`, `move_card`, `retry_card`, `cancel_card`, `archive_card`, `restart_card_agent`,
+`stop_card_agent` (reexecutar ou parar um agente específico da cadeia do card), `update_card_handoff`. As
+operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
+como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`, `update_project`,
+`create_agent`, `update_agent`, `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
+`card_generation`, além das colunas), `set_column_auto_advance`. As operações de entregas e fases foram
+removidas com a feature 029.
 
-As regras são as da interface (aprovar antes de avançar, fases bloqueadas com entregas ativas, runner
-offline…), e as recusas chegam ao assistente como `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`,
-`conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`). Listas são paginadas (`limit`, `offset`,
-`next_offset`) e textos longos vêm cortados em 20.000 caracteres. `archive_delivery`, `delete_agent` e
-`delete_card` exigem `confirm=true`. Nenhuma resposta traz o token do runner.
+As regras são as da interface (decisões aprovadas antes de aprovar o épico, PRD editável só em planejamento,
+runner offline…), e as recusas chegam ao assistente como `<categoria>: <mensagem>` (`nao_encontrado`,
+`validacao`, `conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`). Listas são paginadas (`limit`,
+`offset`, `next_offset`) e textos longos vêm cortados em 20.000 caracteres. `archive_epic`, `delete_agent`,
+`delete_card` e `discard_idea` exigem `confirm=true`. Nenhuma resposta traz o token do runner.
 
-**Fora da v1**: excluir entrega ou projeto, desarquivar entrega (o arquivamento é permanente), gerar ou revogar
+**Fora da v1**: excluir épico ou projeto, desarquivar épico (o arquivamento é permanente), gerar ou revogar
 o token do runner e editar a lista de administradores — use a interface web.
 
 API dos tokens: `GET /api/v1/tokens`, `POST /api/v1/tokens` e `DELETE /api/v1/tokens/{id}` (só com a sessão
@@ -462,22 +502,26 @@ Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 
 ## Protocolo do Runner
 
-O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 6`; nenhuma
+O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 7`; nenhuma
 porta é aberta localmente. Runners de versões anteriores são recusados ("Runner outdated") — atualize o runner
 junto com o backend. Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
 reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. A versão 4
 acrescenta os turnos de Discover: `DISCOVER_DISPATCH` (nuvem → runner) e `DISCOVER_FINISHED` (runner → nuvem), `LOG_STREAM`
-com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). Mensagens: `JOB_DISPATCH`, `JOB_CANCEL`, `STAGE_DISPATCH`,
-`DISCOVER_DISPATCH` (nuvem → runner); `HEARTBEAT`, `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`,
-`STAGE_FINISHED`, `DISCOVER_FINISHED` (runner → nuvem). `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED` levam o campo
-opcional `usage` (tokens, custo estimado e consumo por modelo; ADR-0013): é aditivo, então a versão continua 4. Com vários
-quadros (ADR-0016), `JOB_DISPATCH` traz em `column` a chave da coluna no quadro do card (ex.: `c_1a2b3c4d` em colunas
-criadas pelo usuário) e os campos opcionais `column_name` e `board_name`, também aditivos. A versão 5 traz o handoff
-entre colunas (ADR-0017): `JOB_DISPATCH` ganha `produce_handoff` e `handoff` (o handoff consumido), e o último
-`AGENT_RUN_FINISHED` de uma coluna produtora leva o bloco `<handoff>` extraído e validado. A versão 6 roda os jobs em
-worktrees isoladas (ADR-0018): `RUNNER_REGISTERED` traz `max_parallel`, `RUNNER_CONFIG` o reenvia quando muda,
-`WORKTREE_SYNC` (na conexão) e `WORKTREE_RELEASE` removem as worktrees de cards e entregas encerrados, `JOB_DISPATCH`
-ganha `setup_command` e `STAGE_DISPATCH` ganha `base_branch` e `setup_command`. Detalhes em
+com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED` levam o campo
+opcional `usage` (tokens, custo estimado e consumo por modelo; ADR-0013). Com vários quadros (ADR-0016), `JOB_DISPATCH`
+traz em `column` a chave da coluna no quadro do card e os campos opcionais `column_name` e `board_name`. A versão 5 traz o
+handoff entre colunas (ADR-0017): `JOB_DISPATCH` ganha `produce_handoff` e `handoff`, e o último `AGENT_RUN_FINISHED` de
+uma coluna produtora leva o bloco `<handoff>` extraído e validado. A versão 6 roda os jobs em worktrees isoladas
+(ADR-0018): `RUNNER_REGISTERED` traz `max_parallel`, `RUNNER_CONFIG` o reenvia quando muda, `WORKTREE_SYNC` (na conexão)
+e `WORKTREE_RELEASE` removem as worktrees encerradas e `JOB_DISPATCH` ganha `setup_command`. A versão 7 (ADR-0019) troca
+as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DISPATCH` (ações `prepare`, `update_adrs`,
+`generate_cards`, `finalize_pr` e `check_pr`) e `EPIC_FINISHED`; `JOB_DISPATCH` ganha `epic` e a ação
+`merge_pull_request`, com `base_branch` na feature branch do épico; `JOB_FINISHED` ganha `error_code`, `pr_url` e
+`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). Mensagens: `JOB_DISPATCH`,
+`JOB_CANCEL`, `EPIC_DISPATCH`, `DISCOVER_DISPATCH`, `WORKTREE_SYNC`, `WORKTREE_RELEASE` (nuvem → runner); `HEARTBEAT`,
+`LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`, `EPIC_FINISHED`, `DISCOVER_FINISHED` (runner →
+nuvem). Detalhes em
+[`specs/029-epics-replace-deliveries/contracts/runner-protocol.md`](specs/029-epics-replace-deliveries/contracts/runner-protocol.md),
 [`specs/028-runner-worktree-jobs/contracts/runner-protocol.md`](specs/028-runner-worktree-jobs/contracts/runner-protocol.md) e em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
 os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.

@@ -1,0 +1,199 @@
+import uuid
+
+from fastapi import APIRouter, Depends, Response, status
+from sqlalchemy import select
+
+from app.api.deps import SessionDep
+from app.core.current_user import CurrentUserDep
+from app.core.permissions import Permission, require
+from app.models import Epic
+from app.schemas.epic import (
+    ArchiveRequest,
+    DeleteRequest,
+    EpicCreate,
+    EpicProgress,
+    EpicRead,
+    EpicSummary,
+    EpicUpdate,
+)
+from app.schemas.epic_report import SNAPSHOT_SCHEMAS, EpicReport
+from app.schemas.tech_decision import ApproveRequest, ReviewRequest, TechDecisionVersionRead
+from app.services import epic_archive as archive_service
+from app.services import epic_execution as execution_service
+from app.services import epic_report as report_service
+from app.services import epic_technical as technical_service
+from app.services import epics as service
+from app.services import projects as project_service
+from app.services.errors import ArchivePermanentError, NotFoundError
+
+router = APIRouter(tags=["epics"])
+
+
+async def _get(session: SessionDep, project_id: uuid.UUID, epic_id: uuid.UUID) -> Epic:
+    epic = await service.get_epic(session, epic_id, with_cards=True)
+    if epic.project_id != project_id:
+        raise NotFoundError("Epic not found")
+    return epic
+
+
+@router.post("/projects/{project_id}/epics", response_model=EpicRead, status_code=status.HTTP_201_CREATED)
+async def create_epic(project_id: uuid.UUID, data: EpicCreate, session: SessionDep, user: CurrentUserDep) -> EpicRead:
+    """A new epic whose PRD is approved by its creator (the first gate, feature 029)."""
+    await project_service.get_project(session, project_id)
+    return await service.to_read(session, await service.create_epic(session, project_id, data, user))
+
+
+@router.get("/projects/{project_id}/epics", response_model=list[EpicSummary])
+async def list_epics(project_id: uuid.UUID, session: SessionDep) -> list[EpicSummary]:
+    """Active epics only; archived ones are listed by /epics/archived."""
+    await project_service.get_project(session, project_id)
+    rows = await session.scalars(
+        select(Epic).where(Epic.project_id == project_id, Epic.archived_at.is_(None)).order_by(Epic.created_at.desc())
+    )
+    return await service.summaries(session, list(rows.all()))
+
+
+@router.get("/projects/{project_id}/epics/archived", response_model=list[EpicSummary])
+async def list_archived_epics(project_id: uuid.UUID, session: SessionDep) -> list[EpicSummary]:
+    """Most recently archived first."""
+    await project_service.get_project(session, project_id)
+    rows = await session.scalars(
+        select(Epic)
+        .where(Epic.project_id == project_id, Epic.archived_at.is_not(None))
+        .order_by(Epic.archived_at.desc())
+    )
+    return await service.summaries(session, list(rows.all()))
+
+
+@router.get("/projects/{project_id}/epics/{epic_id}", response_model=EpicRead)
+async def get_epic(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+    """The epic with its PRD, technical epic and all cards, active and archived."""
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.patch("/projects/{project_id}/epics/{epic_id}", response_model=EpicRead)
+async def update_epic(project_id: uuid.UUID, epic_id: uuid.UUID, data: EpicUpdate, session: SessionDep) -> EpicRead:
+    epic = await service.update_epic(session, await _get(session, project_id, epic_id), data)
+    return await service.to_read(session, epic)
+
+
+@router.get("/projects/{project_id}/epics/{epic_id}/progress", response_model=EpicProgress)
+async def epic_progress(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicProgress:
+    """Total and done cards, and the active ones per column of each board they are on."""
+    return await service.progress(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/technical/start", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def start_technical(
+    project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Creates the technical conversation with its initial round; its first turn is already running.
+    The conversation is then driven through the Discover routes (/ideas/{technical_conversation_id}/…)."""
+    await technical_service.start_technical(session, await _get(session, project_id, epic_id), user.id)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/technical/close", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def close_technical(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+    """Asks the technical agent for the summary and decisions; the round closes when they arrive."""
+    await technical_service.close_round(session, await _get(session, project_id, epic_id))
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/technical/review", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def review_technical(
+    project_id: uuid.UUID, epic_id: uuid.UUID, data: ReviewRequest, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Opens a review round on the given decisions; an approved epic loses its approval (cards untouched)."""
+    epic = await _get(session, project_id, epic_id)
+    await technical_service.submit_review(session, epic, data.revision, data.items, user.id)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post("/projects/{project_id}/epics/{epic_id}/approve", response_model=EpicRead)
+async def approve_epic(
+    project_id: uuid.UUID, epic_id: uuid.UUID, data: ApproveRequest, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Approves the technical epic at `revision`; its cards will go to `board_id`. The epic starts preparing."""
+    epic = await _get(session, project_id, epic_id)
+    await service.approve_epic(session, epic, data.revision, data.board_id, user)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post("/projects/{project_id}/epics/{epic_id}/prepare/retry", response_model=EpicRead)
+async def retry_preparation(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+    """Repeats the preparation step that failed (only in prepare_failed)."""
+    await execution_service.retry_preparation(session, await _get(session, project_id, epic_id))
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/cards/generate", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def generate_cards(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+    """Generates cards for the decisions changed since the last generation (executing epics re-approved)."""
+    await execution_service.generate_for_changes(session, await _get(session, project_id, epic_id))
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.get(
+    "/projects/{project_id}/epics/{epic_id}/decisions/{key}/versions", response_model=list[TechDecisionVersionRead]
+)
+async def decision_versions(
+    project_id: uuid.UUID, epic_id: uuid.UUID, key: str, session: SessionDep
+) -> list[TechDecisionVersionRead]:
+    """Every version of a decision, oldest first."""
+    epic = await _get(session, project_id, epic_id)
+    return [TechDecisionVersionRead.model_validate(v) for v in await technical_service.versions(session, epic, key)]
+
+
+@router.get("/projects/{project_id}/epics/{epic_id}/report", response_model=EpicReport)
+async def epic_report(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicReport:
+    """Read-only one-page report: PRD, technical epic, run summary, latest result per agent and cards."""
+    epic = await _get(session, project_id, epic_id)
+    if epic.archived_at is None:
+        return await report_service.build_report(session, epic_id)
+    # Archived: the audit snapshot is the report (FR-025), backfilled here if it is still missing.
+    snapshot = epic.report_snapshot
+    if snapshot is not None:
+        return SNAPSHOT_SCHEMAS[snapshot["schema_version"]](snapshot["report"])
+    report = await report_service.build_report(session, epic_id)
+    await archive_service.save_snapshot(session, epic_id, report, backfilled=True)
+    await session.commit()
+    return report
+
+
+@router.post("/projects/{project_id}/epics/{epic_id}/archive", response_model=EpicRead)
+async def archive_epic(
+    project_id: uuid.UUID, epic_id: uuid.UUID, data: ArchiveRequest, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Takes the epic out of the list and the board and makes it read-only."""
+    epic = await _get(session, project_id, epic_id)
+    await archive_service.archive_epic(session, epic, data.reason, user)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+# Kept so older clients get a clear answer: archiving is permanent for every user (FR-016).
+@router.post("/projects/{project_id}/epics/{epic_id}/unarchive", response_model=EpicRead)
+async def unarchive_epic(project_id: uuid.UUID, epic_id: uuid.UUID) -> EpicRead:
+    raise ArchivePermanentError("Archived epics are permanent")
+
+
+@router.delete(
+    "/projects/{project_id}/epics/{epic_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require(Permission.EPIC_DELETE))],
+)
+async def delete_epic(
+    project_id: uuid.UUID, epic_id: uuid.UUID, data: DeleteRequest, session: SessionDep, user: CurrentUserDep
+) -> Response:
+    """Permanent: removes the epic, its technical epic, cards, runs and logs."""
+    epic = await _get(session, project_id, epic_id)
+    await archive_service.delete_epic(session, epic, data.confirm_title, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

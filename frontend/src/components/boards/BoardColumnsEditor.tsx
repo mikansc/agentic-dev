@@ -26,7 +26,7 @@ export const activeCardsMessage = (count: number) =>
   `Há ${count} ${count === 1 ? 'card ativo' : 'cards ativos'} nesta coluna. Mova-os antes de remover.`;
 
 /**
- * The columns of a board as cards, with the look and behaviour of "Fases da entrega" (feature 026, FR-032):
+ * The columns of a board as cards, with the look and behaviour of the former delivery phases (feature 026, FR-032):
  * title, description, agents and auto-advance, every action saved on the spot. Backlog and the final
  * column are fixed: renamable, never moved or removed.
  */

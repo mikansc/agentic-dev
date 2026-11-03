@@ -52,11 +52,11 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
 
 
 class PipelineStep(UUIDPrimaryKey, Timestamps, Base):
-    """One position of a phase or column pipeline. `target` is a phase key or a column key of `board_id`."""
+    """One position of a column or project-level pipeline. `target` is a column key of `board_id` or the scope's target."""
 
     __tablename__ = "pipeline_steps"
     __table_args__ = (
-        # Column steps belong to a board (feature 026); phase and discover steps to the project only.
+        # Column steps belong to a board (feature 026); discover, technical and card generation steps to the project only.
         CheckConstraint("(scope = 'column') = (board_id IS NOT NULL)", name="column_steps_have_board"),
         Index(
             "uq_pipeline_steps_project_target",
@@ -98,7 +98,7 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
 
     __tablename__ = "agent_runs"
     __table_args__ = (
-        CheckConstraint("(card_id IS NULL) <> (delivery_id IS NULL)", name="card_xor_delivery"),
+        CheckConstraint("(card_id IS NULL) <> (epic_id IS NULL)", name="card_xor_epic"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -106,10 +106,11 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     card_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("task_cards.id", ondelete="CASCADE"), index=True, default=None
     )
-    delivery_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("deliveries.id", ondelete="CASCADE"), index=True, default=None
+    # Epic jobs that run agents, e.g. the card generation (feature 029).
+    epic_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("epics.id", ondelete="CASCADE"), index=True, default=None
     )
-    # Board of the card's column for card runs (feature 026); None for phase and discover runs.
+    # Board of the card's column for card runs (feature 026); None for epic runs.
     board_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("kanban_boards.id", ondelete="SET NULL"), default=None
     )

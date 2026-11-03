@@ -6,9 +6,8 @@ from sqlalchemy.orm import selectinload
 
 from app.core.security import display_prefix, generate_runner_token, hash_token
 from app.models import (
-    DISCOVER_TARGET,
+    PROJECT_SCOPE_TARGETS,
     Agent,
-    EXECUTION,
     PipelineScope,
     PipelineStep,
     Project,
@@ -17,9 +16,8 @@ from app.models import (
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.agents import AgentSummary, StepRead, StepWrite
 from app.schemas.ws_messages import RunnerConfig
-from app.schemas.stage_config import PhasePipelineRead, PipelineRead, PipelineUpdate
+from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.services import boards as board_service
-from app.services.delivery_phases import ordered_phases, seed_defaults
 from app.services.discover_defaults import ensure_discover_defaults
 from app.services.connection_manager import manager
 from app.services.errors import (
@@ -27,7 +25,6 @@ from app.services.errors import (
     DiscoverAgentCustomCommandError,
     DiscoverTooManyStepsError,
     NotFoundError,
-    UnknownPhaseError,
     ValidationFailed,
 )
 
@@ -43,7 +40,6 @@ async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Pr
     project = Project(**data.model_dump())
     # The default board copies the global auto-advance once: later changes never reach existing boards.
     project.boards = [await board_service.new_default_board(session, project)]
-    seed_defaults(project)
     session.add(project)
     await session.flush()
     await ensure_discover_defaults(session, project)
@@ -111,7 +107,7 @@ def _step_read(step: PipelineStep) -> StepRead:
 async def get_steps(
     session: AsyncSession, project_id: uuid.UUID, scope: PipelineScope, target: str
 ) -> list[PipelineStep]:
-    """Ordered steps of one phase or discover pipeline, with their agent loaded (column steps: boards)."""
+    """Ordered steps of one project-level pipeline, with their agent loaded (column steps: boards)."""
     return list(
         (
             await session.scalars(
@@ -140,13 +136,17 @@ async def get_pipeline(session: AsyncSession, project_id: uuid.UUID) -> Pipeline
     for step in steps:
         grouped.setdefault((step.scope, step.target), []).append(_step_read(step))
     return PipelineRead(
-        phases=[
-            PhasePipelineRead(key=phase.key, name=phase.name, steps=grouped.get((PipelineScope.PHASE, phase.key), []))
-            for phase in await ordered_phases(session, project_id)
-            if phase.key != EXECUTION
-        ],
-        discover=grouped.get((PipelineScope.DISCOVER, DISCOVER_TARGET), []),
+        **{scope.value: grouped.get((scope, target), []) for scope, target in PROJECT_SCOPE_TARGETS.items()}
     )
+
+
+def _pipelines(data: PipelineUpdate) -> list[tuple[PipelineScope, list[StepWrite]]]:
+    """The project-level pipelines the update replaces (the ones present)."""
+    return [
+        (scope, steps)
+        for scope in PROJECT_SCOPE_TARGETS
+        if (steps := getattr(data, scope.value)) is not None
+    ]
 
 
 async def _validate_agents(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> None:
@@ -155,43 +155,50 @@ async def _validate_agents(session: AsyncSession, project_id: uuid.UUID, data: P
         (await session.scalars(select(Agent.id).where(Agent.project_id == project_id))).all()
     )
     errors: list[dict[str, object]] = []
-    for phase, steps in data.phases.items():
+    for scope, steps in _pipelines(data):
         errors += [
-            {"loc": ["phases", phase, i, "agent_id"], "msg": "Agent not found in project"}
+            {"loc": [scope.value, i, "agent_id"], "msg": "Agent not found in project"}
             for i, s in enumerate(steps)
-            if s.agent_id not in known
-        ]
-    if data.discover is not None:
-        errors += [
-            {"loc": ["discover", i, "agent_id"], "msg": "Agent not found in project"}
-            for i, s in enumerate(data.discover)
             if s.agent_id not in known
         ]
     if errors:
         raise ValidationFailed("Pipeline references unknown agents", errors=errors)
 
 
-async def _validate_discover(session: AsyncSession, data: PipelineUpdate) -> None:
-    """One read-only agent with the default CLI, whose session can be resumed (R10)."""
-    if not data.discover:
-        return
-    if len(data.discover) > 1:
-        raise DiscoverTooManyStepsError(
-            "O Discover aceita um único agente", errors=[{"loc": ["discover"], "msg": "at most one step"}]
-        )
-    agent = await session.get(Agent, data.discover[0].agent_id)
-    assert agent is not None  # checked by _validate_agents
-    loc = ["discover", 0, "agent_id"]
-    if agent.can_write:
-        raise DiscoverAgentCanWriteError(
-            "O agente de Discover não pode ter permissão de escrita",
-            errors=[{"loc": loc, "msg": "the discover agent must not write"}],
-        )
-    if agent.command:
-        raise DiscoverAgentCustomCommandError(
-            "O agente de Discover não pode ter comando próprio",
-            errors=[{"loc": loc, "msg": "the discover agent must use the default command"}],
-        )
+# Display name of each project-level pipeline in validation messages.
+PIPELINE_LABELS = {
+    PipelineScope.DISCOVER: "Discover",
+    PipelineScope.TECHNICAL: "refinamento técnico",
+    PipelineScope.CARD_GENERATION: "geração de cards",
+}
+# Pipelines run as a chat whose session is resumed: one read-only agent with the default CLI (R10).
+CHAT_SCOPES = (PipelineScope.DISCOVER, PipelineScope.TECHNICAL)
+
+
+async def _validate_single_agent(session: AsyncSession, data: PipelineUpdate) -> None:
+    """Each project-level pipeline has at most one agent; the chat ones read only and run the default CLI."""
+    for scope, steps in _pipelines(data):
+        label = PIPELINE_LABELS[scope]
+        if len(steps) > 1:
+            raise DiscoverTooManyStepsError(
+                f"O pipeline de {label} aceita um único agente",
+                errors=[{"loc": [scope.value], "msg": "at most one step"}],
+            )
+        if not steps or scope not in CHAT_SCOPES:
+            continue
+        agent = await session.get(Agent, steps[0].agent_id)
+        assert agent is not None  # checked by _validate_agents
+        loc = [scope.value, 0, "agent_id"]
+        if agent.can_write:
+            raise DiscoverAgentCanWriteError(
+                f"O agente de {label} não pode ter permissão de escrita",
+                errors=[{"loc": loc, "msg": f"the {scope.value} agent must not write"}],
+            )
+        if agent.command:
+            raise DiscoverAgentCustomCommandError(
+                f"O agente de {label} não pode ter comando próprio",
+                errors=[{"loc": loc, "msg": f"the {scope.value} agent must use the default command"}],
+            )
 
 
 async def _replace_steps(
@@ -220,27 +227,13 @@ async def _replace_steps(
     )
 
 
-async def _validate_phase_keys(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> None:
-    """Phase pipelines exist for the project's refinement phases only; Execution's agents live in the columns."""
-    keys = {phase.key for phase in await ordered_phases(session, project_id)} - {EXECUTION}
-    unknown = [key for key in data.phases if key not in keys]
-    if unknown:
-        raise UnknownPhaseError(
-            "Pipeline references unknown phases",
-            errors=[{"loc": ["phases", key], "msg": "Phase not found in project"} for key in unknown],
-        )
-
-
 async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> PipelineRead:
-    await _validate_phase_keys(session, project_id, data)
     await _validate_agents(session, project_id, data)
-    await _validate_discover(session, data)
-    for phase, steps in data.phases.items():
-        await _replace_steps(session, project_id, PipelineScope.PHASE, phase, steps)
-    if data.discover is not None:
-        # The discover agent never chains a previous output.
-        steps = [s.model_copy(update={"chain_previous": False}) for s in data.discover]
-        await _replace_steps(session, project_id, PipelineScope.DISCOVER, DISCOVER_TARGET, steps)
+    await _validate_single_agent(session, data)
+    for scope, steps in _pipelines(data):
+        # A single agent never chains a previous output.
+        single = [s.model_copy(update={"chain_previous": False}) for s in steps]
+        await _replace_steps(session, project_id, scope, PROJECT_SCOPE_TARGETS[scope], single)
     await session.commit()
     session.expire_all()
     return await get_pipeline(session, project_id)

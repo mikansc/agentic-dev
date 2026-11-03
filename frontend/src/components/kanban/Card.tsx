@@ -1,8 +1,7 @@
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { GitBranch, Package } from 'lucide-react';
+import { GitBranch, GitPullRequest, Package } from 'lucide-react';
 import styled from 'styled-components';
-import { useDeliveryTitle } from '../../hooks/useDeliveryTitle';
 import type { TaskCard } from '../../types/api';
 import { StatusBadge } from './StatusBadge';
 
@@ -41,21 +40,20 @@ const Heading = styled.div`
   ${Title} { flex: 1; }
 `;
 
-const DeliveryIcon = styled.span`
+const EpicIcon = styled.span`
   display: inline-flex;
   margin-top: 2px;
   color: ${({ theme }) => theme.colors.textMuted};
 `;
 
-/** Linked cards show which delivery they belong to; standalone cards show nothing (FR-012). */
-function DeliveryBadge({ card }: { card: TaskCard }) {
-  const title = useDeliveryTitle(card.project_id, card.delivery_id);
-  if (card.delivery_id === null) return null;
-  const label = title ? `Entrega: ${title}` : 'Entrega';
+/** Linked cards show which epic they belong to; standalone cards show nothing (FR-012). */
+function EpicBadge({ card }: { card: TaskCard }) {
+  if (card.epic_id === null) return null;
+  const label = card.epic_title ? `Épico: ${card.epic_title}` : 'Épico';
   return (
-    <DeliveryIcon title={label} aria-label={label} role="img">
+    <EpicIcon title={label} aria-label={label} role="img">
       <Package size={12} />
-    </DeliveryIcon>
+    </EpicIcon>
   );
 }
 
@@ -81,6 +79,14 @@ const Error = styled.p`
   overflow: hidden;
 `;
 
+const Conflict = styled.p`
+  margin: 0;
+  font-size: 11px;
+  color: ${({ theme }) => theme.colors.warning};
+`;
+
+export const MERGE_CONFLICT_TEXT = 'Conflito com a feature branch: o agente está resolvendo';
+
 interface ContentProps {
   card: TaskCard;
   /** Project-wide position in the runner slot queue (feature 028); null/omitted when unknown. */
@@ -93,7 +99,7 @@ export function CardContent({ card, queuePosition }: ContentProps) {
       <CardKey>{card.key}</CardKey>
       <Heading>
         <Title>{card.title}</Title>
-        <DeliveryBadge card={card} />
+        <EpicBadge card={card} />
       </Heading>
       <StatusBadge status={card.status} queuePosition={queuePosition} />
       {card.branch_name && (
@@ -101,6 +107,12 @@ export function CardContent({ card, queuePosition }: ContentProps) {
           <GitBranch size={11} /> {card.branch_name}
         </Meta>
       )}
+      {card.pr_url && (
+        <Meta title={card.pr_url}>
+          <GitPullRequest size={11} aria-hidden /> {card.pr_merged_at ? 'PR mergeado' : 'PR aberto'}
+        </Meta>
+      )}
+      {card.merge_conflict_at && <Conflict role="status">{MERGE_CONFLICT_TEXT}</Conflict>}
       {card.last_error && <Error>{card.last_error}</Error>}
     </>
   );

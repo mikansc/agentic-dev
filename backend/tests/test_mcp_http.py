@@ -109,7 +109,7 @@ def test_lists_the_same_tools_as_stdio(client: TestClient) -> None:
     _, token = issue()
     remote = {tool["name"]: tool for tool in rpc(client, "tools/list", token=token).json()["result"]["tools"]}
     local = asyncio.run(build_server(ApiClient(Settings(url="http://x", token="t"))).list_tools())
-    assert len(remote) == len(local) == 53
+    assert len(remote) == len(local) == 54
     for tool in local:
         assert remote[tool.name]["description"] == tool.description
         assert remote[tool.name]["inputSchema"] == tool.input_schema
@@ -127,12 +127,14 @@ def test_write_and_business_refusal_match_stdio(client: TestClient) -> None:
     _, token = issue(scope="write")
     project = parsed(client, "create_project", token, name="Remoto", repo_url="https://github.com/acme/remoto")
     assert any(p["id"] == project["id"] for p in client.get("/api/v1/projects").json())
-    delivery = parsed(client, "create_delivery", token, project_id=project["id"], title="Auth")
-    arguments = {"project_id": project["id"], "delivery_id": delivery["id"]}
-    is_error, remote = call(client, "advance_delivery", token, **arguments)
+    epic = parsed(client, "create_epic", token, project_id=project["id"], title="Auth")
+    archived = {"project_id": project["id"], "epic_id": epic["id"], "reason": "Feito", "confirm": True}
+    assert not call(client, "archive_epic", token, **archived)[0]
+    arguments = {"project_id": project["id"], "epic_id": epic["id"], "title": "Login"}
+    is_error, remote = call(client, "create_card", token, **arguments)
     assert is_error
     assert remote.startswith("conflito: ")
-    assert stdio_call(client, token, "advance_delivery", arguments) == (True, remote)
+    assert stdio_call(client, token, "create_card", arguments) == (True, remote)
 
 
 def stdio_call(client: TestClient, token: str, tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
@@ -152,7 +154,7 @@ def test_trailing_slash_is_served_without_redirect(client: TestClient) -> None:
     _, token = issue()
     response = rpc(client, "tools/list", token=token, path="/mcp/")
     assert response.status_code == 200
-    assert len(response.json()["result"]["tools"]) == 53
+    assert len(response.json()["result"]["tools"]) == 54
 
 
 @pytest.mark.parametrize("method", ["GET", "DELETE"])

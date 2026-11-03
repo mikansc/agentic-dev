@@ -105,7 +105,7 @@ describe('LogViewer', () => {
       items: [{ kind: 'card', card_id: 'card-1', board_id: 'b1', position: 1 }],
     });
     renderWithProviders(
-      <LogViewer card={makeCard({ status: 'waiting_slot', column: 'backlog', delivery_id: null })} onClose={() => {}} />,
+      <LogViewer card={makeCard({ status: 'waiting_slot', column: 'backlog', epic_id: null })} onClose={() => {}} />,
     );
 
     expect(await screen.findByText('Aguardando vaga (1º)')).toBeInTheDocument();
@@ -125,8 +125,8 @@ describe('LogViewer', () => {
   it('opens the edit form for an idle Backlog card', async () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
-    vi.spyOn(api, 'listDeliveries').mockResolvedValue([]);
-    renderWithProviders(<LogViewer card={makeCard({ delivery_id: null })} onClose={() => {}} />);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: /editar/i }));
     expect(screen.getByRole('heading', { name: 'Editar card' })).toBeInTheDocument();
     expect(screen.getByLabelText(/título/i)).toHaveValue('Setup auth');
@@ -137,7 +137,7 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     const remove = vi.spyOn(api, 'deleteCard').mockResolvedValue(undefined);
     const onClose = vi.fn();
-    renderWithProviders(<LogViewer card={makeCard({ delivery_id: null })} onClose={onClose} />);
+    renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={onClose} />);
 
     await userEvent.click(screen.getByRole('button', { name: /excluir/i }));
     const dialog = screen.getByRole('heading', { name: /excluir card/i }).closest('[role="dialog"]') as HTMLElement;
@@ -152,9 +152,9 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(queryKeys.board('p1', 'b1'), [makeCard({ delivery_id: null })]);
+    client.setQueryData(queryKeys.board('p1', 'b1'), [makeCard({ epic_id: null })]);
     const onClose = vi.fn();
-    renderWithProviders(<LogViewer card={makeCard({ delivery_id: null })} onClose={onClose} />, client);
+    renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={onClose} />, client);
 
     act(() => client.setQueryData(queryKeys.board('p1', 'b1'), []));
     expect(onClose).toHaveBeenCalled();

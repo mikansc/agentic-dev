@@ -10,7 +10,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Protocol
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from app.models.enums import DiscoverAuthor, DiscoverMessageKind, DiscoverMessageState, DiscoverTurnKind
 from app.schemas.discover import DiscoverAnswer, DiscoverOption, DiscoverQuestion
@@ -74,8 +83,67 @@ class PrdEnvelope(_Envelope):
     prd: Filled
 
 
-Envelope = Annotated[TextEnvelope | QuestionsEnvelope | PrdEnvelope, Field(discriminator="type")]
+REQUIREMENT_REF = re.compile(r"^(RF|RNF|US)-\d+$")
+REQUIREMENT_EXCERPT_MAX = 200
+DECISION_KEY = re.compile(r"^D\d+$")
+
+
+def _requirement_ref(value: str) -> str:
+    """`RF-03`, `RNF-01`, `US-02`, or a quote of the PRD of at most 200 characters."""
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    if not REQUIREMENT_REF.match(value) and len(value) > REQUIREMENT_EXCERPT_MAX:
+        raise ValueError(f"a quoted requirement has at most {REQUIREMENT_EXCERPT_MAX} characters")
+    return value
+
+
+class EnvelopeDecision(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    # Missing or repeated keys are assigned by the backend.
+    key: str | None = None
+    title: Annotated[Filled, Field(max_length=200)]
+    description: Filled
+    requirement_refs: list[Annotated[str, AfterValidator(_requirement_ref)]] = Field(default_factory=list)
+    cross_cutting: bool = False
+    tradeoffs: Filled
+    impacts: Filled
+    adr: str | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, value: str | None) -> str | None:
+        value = (value or "").strip().upper()
+        return value if DECISION_KEY.match(value) else None
+
+    @model_validator(mode="after")
+    def _refs_or_cross_cutting(self) -> "EnvelopeDecision":
+        if not self.requirement_refs and not self.cross_cutting:
+            raise ValueError("a decision without requirement_refs must be cross_cutting")
+        return self
+
+
+class DecisionsEnvelope(_Envelope):
+    """Only valid as the answer of a technical close turn (feature 029, contracts/agent-envelope.md)."""
+
+    type: Literal["decisions"]
+    # Required on the initial round, optional on a review (checked when the round is applied).
+    summary: str | None = None
+    decisions: list[EnvelopeDecision] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)
+
+
+CloseEnvelope = PrdEnvelope | DecisionsEnvelope
+Envelope = Annotated[
+    TextEnvelope | QuestionsEnvelope | PrdEnvelope | DecisionsEnvelope, Field(discriminator="type")
+]
 _envelope_adapter: TypeAdapter[Envelope] = TypeAdapter(Envelope)
+# What each close turn must answer with; chat turns accept neither.
+_CLOSE_ENVELOPES: dict[DiscoverTurnKind, type[BaseModel]] = {
+    DiscoverTurnKind.CLOSE: PrdEnvelope,
+    DiscoverTurnKind.TECH_CLOSE: DecisionsEnvelope,
+}
 
 
 def _candidate(output: str) -> Any:
@@ -93,11 +161,14 @@ def _candidate(output: str) -> Any:
         return None
 
 
-def parse_envelope(output: str, kind: DiscoverTurnKind) -> TextEnvelope | QuestionsEnvelope | PrdEnvelope | None:
+def parse_envelope(
+    output: str, kind: DiscoverTurnKind
+) -> TextEnvelope | QuestionsEnvelope | PrdEnvelope | DecisionsEnvelope | None:
     """The validated envelope of the agent's answer, or None.
 
     None means: in a chat turn, show the raw output as text (FR-010); in a close turn, the close failed.
-    A `prd` envelope is only accepted in a close turn, which accepts nothing else.
+    A `prd` envelope is only accepted in a close turn and a `decisions` one in a technical close turn,
+    which accept nothing else.
     """
     data = _candidate(output.strip())
     if not isinstance(data, dict):
@@ -106,9 +177,54 @@ def parse_envelope(output: str, kind: DiscoverTurnKind) -> TextEnvelope | Questi
         envelope = _envelope_adapter.validate_python(data)
     except ValidationError:
         return None
-    if (kind == DiscoverTurnKind.CLOSE) != isinstance(envelope, PrdEnvelope):
+    expected = _CLOSE_ENVELOPES.get(kind)
+    if expected is not None:
+        return envelope if isinstance(envelope, expected) else None
+    return None if isinstance(envelope, CloseEnvelope) else envelope
+
+
+# ---------- card generation (feature 029, US4) ----------
+
+CARD_TITLE_MAX = 300
+
+
+class EnvelopeCard(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: Annotated[Filled, Field(max_length=CARD_TITLE_MAX)]
+    description: str = ""
+    requirement_refs: list[Annotated[str, AfterValidator(_requirement_ref)]] = Field(default_factory=list)
+    decision_keys: list[str] = Field(default_factory=list)
+
+    @field_validator("decision_keys")
+    @classmethod
+    def _keys(cls, keys: list[str]) -> list[str]:
+        return [key.strip().upper() for key in keys if key.strip()]
+
+    @model_validator(mode="after")
+    def _traceable(self) -> "EnvelopeCard":
+        # Every card traces back to the PRD or to a decision (SC-002).
+        if not self.requirement_refs and not self.decision_keys:
+            raise ValueError("a card needs requirement_refs or decision_keys")
+        return self
+
+
+class CardsEnvelope(_Envelope):
+    """The card generator's answer (contracts/agent-envelope.md)."""
+
+    type: Literal["cards"]
+    cards: list[EnvelopeCard] = Field(min_length=1)
+
+
+def parse_cards_envelope(output: str) -> CardsEnvelope | None:
+    """The validated `cards` envelope of the generator's output, or None (the job then fails)."""
+    data = _candidate(output.strip())
+    if not isinstance(data, dict):
         return None
-    return envelope
+    try:
+        return CardsEnvelope.model_validate(data)
+    except ValidationError:
+        return None
 
 
 def _question(raw: DiscoverQuestion | Mapping[str, Any]) -> DiscoverQuestion:

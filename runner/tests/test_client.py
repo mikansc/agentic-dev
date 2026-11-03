@@ -72,7 +72,7 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
         # Protocol 6: jobs in worktrees with a slot limit (feature 028).
-        assert fake.registers[0]["protocol_version"] == 6
+        assert fake.registers[0]["protocol_version"] == 7
         assert client.executor.slots.limit == 2
         await wait_until(lambda: fake.of("HEARTBEAT"))
 
@@ -139,8 +139,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_6() -> None:
-    assert PROTOCOL_VERSION == 6
+def test_protocol_version_is_7() -> None:
+    assert PROTOCOL_VERSION == 7
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -237,7 +237,7 @@ async def test_worktree_release_and_sync_do_not_block_the_message_loop(repo: Pat
         await worktrees.origin_lock.acquire()  # and the clone is busy: the sync's prune waits
         ws = fake.connections[0]
         await ws.send(json.dumps({"type": "WORKTREE_RELEASE", "project_id": "p", "kind": "card", "id": "c-1"}))
-        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "p", "cards": [], "deliveries": []}))
+        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "p", "cards": [], "epics": []}))
         await ws.send(json.dumps({"type": "RUNNER_CONFIG", "project_id": "p", "max_parallel": 4}))
         await wait_until(lambda: executor.slots.limit == 4)
         assert len(executor.maintenance_tasks) == 2
@@ -246,7 +246,7 @@ async def test_worktree_release_and_sync_do_not_block_the_message_loop(repo: Pat
         job_lock.release()
         await wait_until(lambda: not executor.maintenance_tasks)
         # A sync for another project, or without lists, never starts.
-        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "other", "cards": [], "deliveries": []}))
+        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "other", "cards": [], "epics": []}))
         await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "p"}))
         await ws.send(json.dumps({"type": "RUNNER_CONFIG", "project_id": "p", "max_parallel": 2}))
         await wait_until(lambda: executor.slots.limit == 2)

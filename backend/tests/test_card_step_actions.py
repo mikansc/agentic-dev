@@ -179,13 +179,13 @@ def test_restart_messages_are_in_portuguese(client: TestClient) -> None:
     )
 
 
-def test_restart_in_archived_delivery_is_refused(client: TestClient) -> None:
+def test_restart_in_archived_epic_is_refused(client: TestClient) -> None:
     project, agents, card, _ = _failed_at_coder(client)
-    delivery = client.post(f"{API}/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    set_card(card["id"], delivery_id=uuid.UUID(delivery["id"]))
-    client.post(f"{API}/projects/{project['id']}/deliveries/{delivery['id']}/archive", json={"reason": "Done"})
+    epic = client.post(f"{API}/projects/{project['id']}/epics", json={"title": "D"}).json()
+    set_card(card["id"], epic_id=uuid.UUID(epic["id"]))
+    client.post(f"{API}/projects/{project['id']}/epics/{epic['id']}/archive", json={"reason": "Done"})
     response = _restart(client, card["id"], 1, agents[1]["id"])
-    assert response.status_code == 409 and response.json()["code"] == "delivery_archived"
+    assert response.status_code == 409 and response.json()["code"] == "epic_archived"
 
 
 def test_read_only_token_cannot_restart_or_stop(client: TestClient) -> None:

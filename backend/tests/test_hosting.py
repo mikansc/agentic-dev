@@ -42,7 +42,7 @@ def test_api_requires_login_without_a_basic_challenge(hosted: TestClient, signed
     assert signed_in.get("/api/v1/projects").json() == []
 
 
-@pytest.mark.parametrize("path", ["/", "/login", "/projects/abc/board", "/projects/abc/deliveries/archive"])
+@pytest.mark.parametrize("path", ["/", "/login", "/projects/abc/board", "/projects/abc/epics/archive"])
 def test_pages_are_open(hosted: TestClient, path: str) -> None:
     # The SPA holds no data; it sends the visitor to /login when the API answers 401 (012).
     response = hosted.get(path)
@@ -67,7 +67,7 @@ def test_runner_websocket_uses_token_not_login(hosted: TestClient, signed_in: Te
     project = make_project(signed_in)
     with hosted.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 6}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 7}
         )
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
 

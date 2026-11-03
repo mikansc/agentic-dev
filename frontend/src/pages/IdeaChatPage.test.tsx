@@ -191,7 +191,7 @@ describe('IdeaChatPage', () => {
   it('shows the missing-agent notice when the pipeline has no discover agent', async () => {
     renderPage(makeIdea(), { pipeline: pipelineWithDiscover(false) });
     const notice = await screen.findByText(/nenhum agente de discover configurado/i);
-    expect(within(notice).getByRole('link')).toHaveAttribute('href', '/projects/p1/settings/pipelines/discover');
+    expect(within(notice).getByRole('link')).toHaveAttribute('href', '/projects/p1/settings/pipelines');
     expect(input()).toBeDisabled();
   });
 
@@ -235,11 +235,11 @@ describe('IdeaChatPage', () => {
   });
 
   it('replaces the input with a read-only banner once closed', async () => {
-    renderPage(makeIdea({ status: 'closed', delivery_id: 'd7' }));
+    renderPage(makeIdea({ status: 'closed', epic_id: 'd7' }));
     const banner = await screen.findByTestId('read-only-banner');
-    expect(within(banner).getByRole('link', { name: 'Ver Entrega' })).toHaveAttribute(
+    expect(within(banner).getByRole('link', { name: 'Ver épico' })).toHaveAttribute(
       'href',
-      '/projects/p1/deliveries?delivery=d7',
+      '/projects/p1/epics/d7',
     );
     expect(screen.queryByLabelText('Mensagem para o agente')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /fechar ideia/i })).not.toBeInTheDocument();
@@ -300,12 +300,12 @@ describe('IdeaChatPage', () => {
     expect(side.getByText(formatDate('2026-10-28T15:30:00Z'))).toHaveAttribute('dateTime', '2026-10-28T15:30:00Z');
   });
 
-  it('shows "Ver Entrega" and no actions in the card of a closed idea', async () => {
-    renderPage(makeIdea({ status: 'closed', delivery_id: 'd7' }));
+  it('shows "Ver épico" and no actions in the card of a closed idea', async () => {
+    renderPage(makeIdea({ status: 'closed', epic_id: 'd7' }));
     await screen.findByTestId('read-only-banner');
     const side = within(card());
     expect(side.getByText('Fechada')).toBeInTheDocument();
-    expect(side.getByRole('link', { name: /ver entrega/i })).toHaveAttribute('href', '/projects/p1/deliveries?delivery=d7');
+    expect(side.getByRole('link', { name: /ver épico/i })).toHaveAttribute('href', '/projects/p1/epics/d7');
     expect(side.queryByRole('button')).not.toBeInTheDocument();
   });
 

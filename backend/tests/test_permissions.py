@@ -12,7 +12,7 @@ from app.main import create_app
 from tests.conftest import get_user, sign_in
 
 Login = Callable[..., tuple[TestClient, Any]]
-ALL_PERMISSIONS = ["delivery.delete", "settings.manage", "users.manage"]
+ALL_PERMISSIONS = ["epic.delete", "settings.manage", "users.manage"]
 
 
 def _app_with_test_routes() -> FastAPI:
@@ -22,7 +22,7 @@ def _app_with_test_routes() -> FastAPI:
     async def whoami(user: CurrentUserDep) -> dict[str, str]:
         return {"username": user.username, "id": str(user.id)}
 
-    @app.get("/api/v1/_test/guarded", dependencies=[Depends(require(Permission.DELIVERY_DELETE))])
+    @app.get("/api/v1/_test/guarded", dependencies=[Depends(require(Permission.EPIC_DELETE))])
     async def guarded() -> dict[str, bool]:
         return {"ok": True}
 
@@ -70,7 +70,7 @@ def test_require_refuses_without_the_permission(client: TestClient, login_as: Lo
         sign_in(app_client, member.cookies["agd_session"])
         response = app_client.get("/api/v1/_test/guarded")
         assert response.status_code == 403
-        assert response.json() == {"detail": "Permission required", "code": "forbidden", "permission": "delivery.delete"}
+        assert response.json() == {"detail": "Permission required", "code": "forbidden", "permission": "epic.delete"}
         sign_in(app_client, client.cookies["agd_session"])
         assert app_client.get("/api/v1/_test/guarded").json() == {"ok": True}
 
@@ -78,10 +78,10 @@ def test_require_refuses_without_the_permission(client: TestClient, login_as: Lo
 def test_members_cannot_use_admin_routes(client: TestClient, login_as: Login) -> None:
     member, _ = login_as(role="member")
     project = client.post("/api/v1/projects", json={"name": "P", "repo_url": "https://github.com/acme/p"}).json()
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
+    delivery = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
     deleted = member.request(
-        "DELETE", f"/api/v1/projects/{project['id']}/deliveries/{delivery['id']}", json={"confirm_title": "D"}
+        "DELETE", f"/api/v1/projects/{project['id']}/epics/{delivery['id']}", json={"confirm_title": "D"}
     )
-    assert (deleted.status_code, deleted.json()["permission"]) == (403, "delivery.delete")
+    assert (deleted.status_code, deleted.json()["permission"]) == (403, "epic.delete")
     reset = member.post("/api/v1/settings/reset")
     assert (reset.status_code, reset.json()["permission"]) == (403, "settings.manage")

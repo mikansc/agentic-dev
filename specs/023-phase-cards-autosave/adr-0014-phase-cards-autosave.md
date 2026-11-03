@@ -1,6 +1,8 @@
 # ADR-0014: Descrição de fase, reordenação e bloqueio só estrutural
 
-**Status**: Aceito (constituição v1.3.0) | **Data**: 2026-10-29 | **Feature**: [023-phase-cards-autosave](spec.md) | **Substitui em parte**: [ADR-0005](../007-editable-delivery-phases/adr-0005-editable-delivery-phases.md)
+**Status**: Substituído | **Data**: 2026-10-29 | **Feature**: [023-phase-cards-autosave](spec.md) | **Substitui em parte**: [ADR-0005](../007-editable-delivery-phases/adr-0005-editable-delivery-phases.md)
+
+> Substituído pela feature 029 (ADR-0019: [specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md](../029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md)).
 
 ## Contexto
 

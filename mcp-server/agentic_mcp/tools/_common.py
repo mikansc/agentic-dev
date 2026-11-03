@@ -15,12 +15,12 @@ WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint
 DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
 ProjectId = Annotated[str, Field(description="ID (UUID) do projeto. Use list_projects para descobrir.")]
-DeliveryId = Annotated[str, Field(description="ID (UUID) da entrega. Use list_deliveries para descobrir.")]
+EpicId = Annotated[str, Field(description="ID (UUID) do épico. Use list_epics para descobrir.")]
 CardId = Annotated[
     str,
     Field(
         description="Card: ID (UUID) ou chave legível (ex.: SPEC-7). Com a chave, informe também project_id. "
-        "Use get_kanban_board ou list_delivery_cards."
+        "Use get_kanban_board ou list_epic_cards."
     ),
 ]
 CardProjectId = Annotated[
@@ -31,9 +31,6 @@ BoardRef = Annotated[
     Field(description="Quadro: ID (UUID) ou prefixo (ex.: SPEC). Omitido = quadro padrão. Use list_boards para descobrir."),
 ]
 AgentId = Annotated[str, Field(description="ID (UUID) do agente. Use list_agents para descobrir.")]
-PhaseKey = Annotated[
-    str, Field(description="Chave da fase (ex.: discovery, task_breakdown). Use get_phases para ver as chaves.")
-]
 StepIndex = Annotated[int, Field(ge=0, description="Posição do agente na cadeia da coluna (de get_card_chain).")]
 ChainAgentId = Annotated[
     str,

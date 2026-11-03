@@ -19,10 +19,9 @@ from agentic_runner.executor import (
     Executor,
     build_card_prompt,
     build_discover_prompt,
-    build_stage_prompt,
     render_command,
 )
-from tests.conftest import Recorder, card_job, git, stage_job
+from tests.conftest import Recorder, card_job, epic_job, git
 
 
 async def test_runs_agents_in_order_on_branch_and_streams_logs(repo: Path) -> None:
@@ -128,7 +127,7 @@ def test_writable_agents_get_accept_edits_and_any_shell_command() -> None:
 
 def test_agents_never_get_irreversible_mcp_tools() -> None:
     assert set(AGENTIC_MCP_DENIED) == {
-        "mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_delivery"
+        "mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"
     }
 
 
@@ -267,8 +266,8 @@ async def test_without_previous_output_the_first_step_gets_no_input(repo: Path) 
 async def test_long_chained_answer_is_truncated_with_warning(repo: Path) -> None:
     rec = Recorder()
     big = MAX_CHAIN_CHARS + 50
-    await Executor(repo, rec).run_stage_job(
-        stage_job(
+    await Executor(repo, rec).run_card_job(
+        card_job(
             [
                 {"name": "A", "command": f"python3 -c \"print('x' * {big})\""},
                 {"name": "B", "command": "echo ok", "chain_previous": True},
@@ -283,10 +282,10 @@ async def test_long_chained_answer_is_truncated_with_warning(repo: Path) -> None
 
 async def test_empty_chained_answer_does_not_fail(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_stage_job(
-        stage_job([{"name": "A", "command": "true"}, {"name": "B", "command": "echo ok", "chain_previous": True}])
+    await Executor(repo, rec).run_card_job(
+        card_job([{"name": "A", "command": "true"}, {"name": "B", "command": "echo ok", "chain_previous": True}])
     )
-    assert rec.of("STAGE_FINISHED")[0]["status"] == "success"
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
     assert rec.of("AGENT_RUN_FINISHED")[1]["chained_input"] == ""
 
 
@@ -305,31 +304,6 @@ async def test_stream_json_answer_and_skills_are_collected(repo: Path, tmp_path:
     assert (run["status"], run["output"], run["skills_called"]) == ("success", "LGTM", ["review"])
     assert "Let me review." in rec.output() and "⚙ Skill: review" in rec.output()
     assert '"type"' not in rec.output()
-
-
-async def test_stage_job_chains_agents_and_returns_last_output(repo: Path) -> None:
-    rec = Recorder()
-    executor = Executor(repo, rec)
-    await executor.run_stage_job(
-        stage_job(
-            [
-                {"name": "Planner", "command": "echo draft"},
-                # The second agent sees the first one's output in its prompt.
-                {
-                    "name": "Refiner",
-                    "command": 'printf -- "- [ ] Task A\\n"; echo "$AGENTIC_PROMPT" | grep -c draft >&2',
-                    "chain_previous": True,
-                },
-            ],
-            phase="task_breakdown",
-            context={"discovery": "reqs"},
-        )
-    )
-    finished = rec.of("STAGE_FINISHED")[0]
-    assert finished["status"] == "success"
-    assert finished["output"] == "- [ ] Task A"
-    assert all(m["phase"] == "task_breakdown" for m in rec.of("LOG_STREAM"))
-    assert any(m["stream"] == "stderr" and m["chunk"].strip() == "1" for m in rec.of("LOG_STREAM"))
 
 
 def events_command(tmp_path: Path, *events: dict[str, object]) -> str:
@@ -378,29 +352,10 @@ async def test_writable_agent_with_denied_actions_fails(repo: Path, tmp_path: Pa
 
 async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_path: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_stage_job(stage_job([{"name": "Analyst", "command": push_denied(tmp_path)}]))
+    await Executor(repo, rec).run_card_job(card_job([{"name": "Analyst", "command": push_denied(tmp_path)}]))
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [PUSH_DENIED_WARNING])
-    assert rec.of("STAGE_FINISHED")[0]["status"] == "success"
-
-
-def test_stage_prompt_uses_the_phase_name_when_sent() -> None:
-    step = {"name": "Security", "prompt": "Review"}
-    job = stage_job([], phase="p_9f3a1c20", phase_name="Revisão de Segurança", context={"Descoberta": "Scope"})
-    prompt = build_stage_prompt(job, step)
-    assert "## Current phase: Revisão de Segurança" in prompt
-    assert "## Approved artifact — Descoberta\nScope" in prompt
-
-
-def test_stage_prompt_falls_back_to_the_key_without_phase_name() -> None:
-    # Control planes older than ADR-0005 send no phase_name.
-    prompt = build_stage_prompt(stage_job([]), {"name": "Analyst"})
-    assert "## Current phase: discovery" in prompt
-
-
-def test_task_breakdown_is_still_recognised_by_key_after_a_rename() -> None:
-    job = stage_job([], phase="task_breakdown", phase_name="Tarefas")
-    assert "Markdown checklist" in build_stage_prompt(job, {"name": "Planner"})
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
 
 
 # ---------- discover turns ----------
@@ -493,12 +448,52 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
 
 
+def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
+    job = card_job(
+        [{"name": "Dev"}],
+        base_branch="epic/e-1-auth",
+        epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": [{"key": "D2", "title": "OAuth"}]},
+    )
+    prompt = build_card_prompt(job, job["steps"][0])
+    assert "## Épico: Auth" in prompt
+    assert "feature branch `epic/e-1-auth`" in prompt
+    assert "- D2: OAuth" in prompt
+    # Standalone cards have no epic section.
+    assert "## Épico" not in build_card_prompt(card_job([{"name": "Dev"}]), card_job([{"name": "Dev"}])["steps"][0])
+
+
+def test_technical_prompt_carries_the_epic_context() -> None:
+    job = {
+        **discover_job(),
+        "conversation_kind": "technical",
+        "context": {
+            "prd": "# PRD\n- RF-01 Login",
+            "technical_summary": "Resumo",
+            "decisions": [
+                {"key": "D1", "version": 2, "title": "OAuth", "description": "Usa OAuth", "requirement_refs": ["RF-01"],
+                 "cross_cutting": False, "tradeoffs": "t", "impacts": "i"},
+                {"key": "D2", "title": "Logs", "description": "JSON", "requirement_refs": [], "cross_cutting": True,
+                 "tradeoffs": "t", "impacts": "i"},
+            ],
+            "review_scope": [{"key": "D1", "comment": "E o refresh token?"}],
+        },
+    }
+    full = build_discover_prompt(job, with_context=True)
+    assert "## PRD do épico\n# PRD\n- RF-01 Login" in full
+    assert "## Resumo técnico atual\nResumo" in full
+    assert "### D1 — OAuth (v2; RF-01)" in full and "### D2 — Logs (v1; transversal)" in full
+    assert "## Escopo desta rodada de revisão\n- D1: E o refresh token?" in full
+    assert full.index("## PRD do épico") < full.index("## Mensagem do usuário")
+    # A product idea has no epic context.
+    assert "## PRD do épico" not in build_discover_prompt(discover_job(), with_context=True)
+
+
 async def test_submit_routes_discover_dispatch(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
     executor = discover_executor(repo, tmp_path, rec, fake)
     executor.submit(discover_job())
     await wait_for(lambda: rec.of("DISCOVER_FINISHED"))
-    assert not rec.of("STAGE_FINISHED") and not rec.of("JOB_FINISHED")
+    assert not rec.of("EPIC_FINISHED") and not rec.of("JOB_FINISHED")
 
 
 async def test_first_turn_has_full_prompt_without_resume(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -750,29 +745,6 @@ async def test_parallel_jobs_only_revert_their_own_worktree(repo: Path) -> None:
     assert clone_state(repo) == before
 
 
-async def test_stage_jobs_share_the_delivery_worktree(repo: Path) -> None:
-    before = clone_state(repo)
-    rec = Recorder()
-    executor = Executor(repo, rec)
-    await executor.run_stage_job(stage_job([{"name": "Writer", "command": "echo reqs > spec.md; echo ok", "can_write": True}]))
-    await executor.run_stage_job(stage_job([{"name": "Reader", "command": "cat spec.md"}], job_id="s-2", phase="planning"))
-    assert [m["status"] for m in rec.of("STAGE_FINISHED")] == ["success", "success"]
-    assert rec.of("STAGE_FINISHED")[1]["output"] == "reqs"
-    worktree = executor.worktrees.delivery_path("d-1")
-    assert (worktree / "spec.md").read_text() == "reqs\n"
-    assert git(worktree, "branch", "--show-current") == ""  # detached HEAD
-    assert str(worktree) in rec.output()
-    assert clone_state(repo) == before
-
-
-async def test_stage_worktree_failure_fails_the_phase(repo: Path) -> None:
-    rec = Recorder()
-    await Executor(repo, rec).run_stage_job(stage_job([{"name": "A", "command": "echo never"}], base_branch="missing"))
-    finished = rec.of("STAGE_FINISHED")[0]
-    assert finished["status"] == "failed" and "missing" in finished["error"]
-    assert not rec.of("AGENT_RUN_STARTED")
-
-
 async def test_job_waiting_for_a_slot_can_be_cancelled(repo: Path) -> None:
     rec = Recorder()
     executor = Executor(repo, rec)
@@ -845,24 +817,22 @@ async def test_failed_setup_fails_the_job_before_any_agent(repo: Path) -> None:
     assert executor.worktrees.read_state(path) == {"prepared": False, "setup_hash": None}
 
 
-async def test_setup_runs_before_agents_in_card_and_stage_jobs(repo: Path) -> None:
+async def test_setup_runs_before_agents_in_card_jobs(repo: Path) -> None:
     rec = Recorder()
     executor = Executor(repo, rec)
     await executor.run_card_job(card_job([{"name": "A", "command": "cat ready.txt"}], setup_command="echo card > ready.txt"))
-    await executor.run_stage_job(stage_job([{"name": "S", "command": "cat ready.txt"}], setup_command="echo stage > ready.txt"))
     assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
     assert rec.of("AGENT_RUN_FINISHED")[0]["output"] == "card"
-    assert rec.of("STAGE_FINISHED")[0] == {**rec.of("STAGE_FINISHED")[0], "status": "success", "output": "stage"}
     # JOB_STARTED only after the setup (R25).
     started = rec.messages.index(rec.of("JOB_STARTED")[0])
     setup_done = next(i for i, m in enumerate(rec.messages) if m["type"] == "LOG_STREAM" and "concluído" in m["chunk"])
     assert setup_done < started
 
 
-async def test_failed_setup_fails_the_stage(repo: Path) -> None:
+async def test_failed_setup_fails_the_job(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_stage_job(stage_job([{"name": "S", "command": "echo never"}], setup_command="exit 2"))
-    finished = rec.of("STAGE_FINISHED")[0]
+    await Executor(repo, rec).run_card_job(card_job([{"name": "S", "command": "echo never"}], setup_command="exit 2"))
+    finished = rec.of("JOB_FINISHED")[0]
     assert (finished["status"], finished["error"]) == ("failed", "Setup da worktree falhou (código 2); veja o log")
     assert not rec.of("AGENT_RUN_STARTED")
 

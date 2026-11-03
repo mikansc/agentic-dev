@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { makeCard, makeRun } from '../test/utils';
-import type { Delivery, Project, ServerEvent, TaskCard } from '../types/api';
+import type { Epic, Project, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { discoverLogStore, MAX_DISCOVER_LOG_LINES } from './useDiscoverLog';
 import { applyServerEvent, queryKeys } from './useWebSocket';
@@ -10,15 +10,15 @@ describe('applyServerEvent', () => {
   it('moves updated cards on the board and drops archived ones', () => {
     const client = new QueryClient();
     client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [makeCard()]);
-    client.setQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'), [makeCard()]);
+    client.setQueryData<Epic>(queryKeys.epic('p1', 'e1'), { id: 'e1', cards: [makeCard()] } as unknown as Epic);
 
     applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ column: 'review', status: 'running' }) });
     expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))?.[0]).toMatchObject({ column: 'review', status: 'running' });
 
     applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ column: 'production', is_archived: true }) });
     expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))).toEqual([]);
-    // History keeps archived cards.
-    expect(client.getQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'))?.[0]?.is_archived).toBe(true);
+    // The epic keeps its archived cards.
+    expect(client.getQueryData<Epic>(queryKeys.epic('p1', 'e1'))?.cards[0]?.is_archived).toBe(true);
   });
 
   it('keeps a card on the lists of its own board only (feature 026)', () => {
@@ -44,7 +44,7 @@ describe('applyServerEvent', () => {
     ]);
   });
 
-  it('respects the delivery filter of a board', () => {
+  it('respects the epic filter of a board', () => {
     const client = new QueryClient();
     client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'other'), []);
     applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard() });
@@ -54,44 +54,41 @@ describe('applyServerEvent', () => {
   it('keeps standalone cards on the unfiltered board only', () => {
     const client = new QueryClient();
     client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), []);
-    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'd1'), []);
-    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ delivery_id: null }) });
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'e1'), []);
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ epic_id: null }) });
     expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))).toHaveLength(1);
-    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'd1'))).toEqual([]);
-    expect(client.getQueryCache().findAll({ queryKey: ['deliveryCards'] })).toEqual([]);
-    expect(client.getQueryCache().findAll({ queryKey: ['delivery'] })).toEqual([]);
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'e1'))).toEqual([]);
+    expect(client.getQueryCache().findAll({ queryKey: ['epic'] })).toEqual([]);
   });
 
-  it('drops a relinked card from the delivery it left', () => {
+  it('drops a relinked card from the epic it left and refreshes its progress', () => {
     const client = new QueryClient();
-    client.setQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'), [makeCard()]);
-    client.setQueryData<Delivery>(queryKeys.delivery('p1', 'd1'), { id: 'd1', cards: [makeCard()] } as unknown as Delivery);
-    client.setQueryData(queryKeys.deliveryReport('p1', 'd1'), {});
+    client.setQueryData<Epic>(queryKeys.epic('p1', 'e1'), { id: 'e1', cards: [makeCard()] } as unknown as Epic);
+    client.setQueryData(queryKeys.epicProgress('p1', 'e1'), {});
+    client.setQueryData(queryKeys.epicReport('p1', 'e1'), {});
 
-    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ delivery_id: 'd2' }) });
-    expect(client.getQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'))).toEqual([]);
-    expect(client.getQueryData<Delivery>(queryKeys.delivery('p1', 'd1'))?.cards).toEqual([]);
-    expect(client.getQueryState(queryKeys.deliveryReport('p1', 'd1'))?.isInvalidated).toBe(true);
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ epic_id: 'e2' }) });
+    expect(client.getQueryData<Epic>(queryKeys.epic('p1', 'e1'))?.cards).toEqual([]);
+    expect(client.getQueryState(queryKeys.epicProgress('p1', 'e1'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(queryKeys.epicReport('p1', 'e1'))?.isInvalidated).toBe(true);
 
-    client.setQueryData<TaskCard[]>(queryKeys.deliveryCards('d2'), [makeCard({ delivery_id: 'd2' })]);
-    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ delivery_id: null }) });
-    expect(client.getQueryData<TaskCard[]>(queryKeys.deliveryCards('d2'))).toEqual([]);
+    client.setQueryData<Epic>(queryKeys.epic('p1', 'e2'), { id: 'e2', cards: [makeCard({ epic_id: 'e2' })] } as unknown as Epic);
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ epic_id: null }) });
+    expect(client.getQueryData<Epic>(queryKeys.epic('p1', 'e2'))?.cards).toEqual([]);
   });
 
   it('removes deleted cards everywhere', () => {
     const client = new QueryClient();
     client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [makeCard(), makeCard({ id: 'other' })]);
-    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'd1'), [makeCard()]);
-    client.setQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'), [makeCard()]);
-    client.setQueryData<Delivery>(queryKeys.delivery('p1', 'd1'), { id: 'd1', cards: [makeCard()] } as unknown as Delivery);
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'e1'), [makeCard()]);
+    client.setQueryData<Epic>(queryKeys.epic('p1', 'e1'), { id: 'e1', cards: [makeCard()] } as unknown as Epic);
     client.setQueryData(queryKeys.cardLogs('card-1'), []);
     client.setQueryData(queryKeys.cardRuns('card-1'), []);
 
-    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', delivery_id: 'd1' });
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: 'e1' });
     expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))?.map((c) => c.id)).toEqual(['other']);
-    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'd1'))).toEqual([]);
-    expect(client.getQueryData<TaskCard[]>(queryKeys.deliveryCards('d1'))).toEqual([]);
-    expect(client.getQueryData<Delivery>(queryKeys.delivery('p1', 'd1'))?.cards).toEqual([]);
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'e1'))).toEqual([]);
+    expect(client.getQueryData<Epic>(queryKeys.epic('p1', 'e1'))?.cards).toEqual([]);
     expect(client.getQueryData(queryKeys.cardLogs('card-1'))).toBeUndefined();
     expect(client.getQueryData(queryKeys.cardRuns('card-1'))).toBeUndefined();
   });
@@ -115,7 +112,7 @@ describe('applyServerEvent', () => {
     applyServerEvent(client, 'p1', { type: 'AGENTS_CHANGED', project_id: 'p1' });
     expect([invalidated('card-1'), invalidated('other')]).toEqual([true, true]);
 
-    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', delivery_id: null });
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: null });
     expect(client.getQueryData(queryKeys.cardChain('card-1'))).toBeUndefined();
   });
 
@@ -129,28 +126,19 @@ describe('applyServerEvent', () => {
     expect(logStore.get(taskLogKey('card-9'))).toEqual([{ stream: 'stdout', chunk: 'hi\n' }]);
   });
 
-  it('refetches phases, pipelines and agents when the phases are saved', () => {
+  it('refreshes the epic, the lists and the boards on EPIC_UPDATED and EPIC_DELETED', () => {
     const client = new QueryClient();
-    for (const key of [queryKeys.phases('p1'), queryKeys.pipeline('p1'), queryKeys.agents('p1'), queryKeys.board('p1', 'b1')]) {
+    for (const key of [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')]) {
       client.setQueryData(key, {});
     }
-    applyServerEvent(client, 'p1', { type: 'PHASES_UPDATED', project_id: 'p1', version: 2 });
+    applyServerEvent(client, 'p1', { type: 'EPIC_UPDATED', epic_id: 'e1', status: 'executing', archived: true });
     const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
-    expect([stale(queryKeys.phases('p1')), stale(queryKeys.pipeline('p1')), stale(queryKeys.agents('p1'))]).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    expect(stale(queryKeys.board('p1', 'b1'))).toBe(false);
-  });
+    expect(
+      [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')].map(stale),
+    ).toEqual([true, true, true, true]);
 
-  it('refreshes the phase lock when a delivery is archived or deleted', () => {
-    for (const type of ['DELIVERY_UPDATED', 'DELIVERY_DELETED'] as const) {
-      const client = new QueryClient();
-      client.setQueryData(queryKeys.phases('p1'), {});
-      applyServerEvent(client, 'p1', { type, delivery_id: 'd1' } as ServerEvent);
-      expect(client.getQueryState(queryKeys.phases('p1'))?.isInvalidated).toBe(true);
-    }
+    applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
+    expect(client.getQueryData(queryKeys.epic('p1', 'e1'))).toBeUndefined();
   });
 
   it('refreshes the idea list and the idea on DISCOVER_UPDATED', () => {

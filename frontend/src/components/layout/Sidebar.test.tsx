@@ -29,11 +29,11 @@ describe('ProjectSidebar', () => {
   });
 
   it('lists the project sections without the runner and marks the current page', () => {
-    renderAt('/projects/p1/deliveries/archive');
+    renderAt('/projects/p1/epics/archive');
     const links = screen.getAllByRole('link');
     // Pipelines moved into the project properties (feature 026).
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Entregas', 'Agentes', 'Propriedades']);
-    expect(screen.getByRole('link', { name: 'Entregas' })).toHaveAttribute('aria-current', 'page');
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Agentes', 'Propriedades']);
+    expect(screen.getByRole('link', { name: 'Épicos' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('ends with the project properties page, marked when open and named by its tooltip when collapsed', async () => {

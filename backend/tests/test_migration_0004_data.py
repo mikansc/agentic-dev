@@ -6,8 +6,16 @@ from pathlib import Path
 
 from alembic import command
 
-from app.models import DEFAULT_PHASES
 from tests.test_migration_0002_data import alembic_config
+
+# The default phases of the time (removed from the app by feature 029).
+DEFAULT_PHASES = (
+    ("discovery", "Discovery", "Requisitos, escopo e critérios de aceite"),
+    ("technical_studies", "Estudos Técnicos", "Inspeção do código e provas de viabilidade"),
+    ("technical_decisions", "Decisões Técnicas", "Decisões de arquitetura registradas em ADRs"),
+    ("task_breakdown", "Lista de Tarefas", "Quebra em tarefas que viram cards no Kanban"),
+    ("execution", "Execução", "Implementação das tarefas no Kanban"),
+)
 
 
 def _project(conn: sqlite3.Connection) -> str:

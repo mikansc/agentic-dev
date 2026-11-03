@@ -25,10 +25,12 @@ class ActiveJob:
 
     kind: JobKind
     task_id: uuid.UUID | None = None  # only for kind == card
+    # Epic jobs that only talk to GitHub (finalize_pr, check_pr) run outside the limit (R7).
+    takes_slot: bool = True
 
 
 # Kinds that take one of the runner's slots; discover turns run outside the limit (FR-011).
-SLOT_KINDS = frozenset({JobKind.CARD, JobKind.STAGE})
+SLOT_KINDS = frozenset({JobKind.CARD, JobKind.EPIC})
 
 
 @dataclass(eq=False)
@@ -43,8 +45,8 @@ class RunnerConnection:
 
     @property
     def slot_jobs(self) -> int:
-        """Card and stage jobs in flight: what the project's `max_parallel` limits."""
-        return sum(1 for job in self.active_jobs.values() if job.kind in SLOT_KINDS)
+        """Card and epic jobs in flight: what the project's `max_parallel` limits."""
+        return sum(1 for job in self.active_jobs.values() if job.kind in SLOT_KINDS and job.takes_slot)
 
     def touch(self) -> None:
         self.last_seen = time.monotonic()

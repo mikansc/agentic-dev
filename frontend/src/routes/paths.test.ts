@@ -2,12 +2,14 @@ import {
   BACK_TO_DASHBOARD_LABEL,
   boardPath,
   boardSettingsPath,
-  deliveryPath,
+  epicBoardPath,
+  epicPath,
   ideaPath,
   ideaReviewPath,
   GLOBAL_SETTINGS_PATH,
   isSettingsPath,
-  parseDeliveriesTab,
+  parseEpicsTab,
+  parseEpicTab,
   parsePipelinesTab,
   parseProjectPath,
   projectPath,
@@ -22,8 +24,8 @@ import {
 describe('projectPath', () => {
   it('builds section paths, omitting default tabs', () => {
     expect(projectPath('a')).toBe('/projects/a/board');
-    expect(projectPath('a', 'deliveries', 'archive')).toBe('/projects/a/deliveries/archive');
-    expect(projectPath('a', 'deliveries', 'active')).toBe('/projects/a/deliveries');
+    expect(projectPath('a', 'epics', 'archive')).toBe('/projects/a/epics/archive');
+    expect(projectPath('a', 'epics', 'active')).toBe('/projects/a/epics');
     expect(projectPath('a', 'settings')).toBe('/projects/a/settings');
     expect(projectPath('a', 'settings', 'general')).toBe('/projects/a/settings');
     expect(projectPath('a', 'settings', 'usage')).toBe('/projects/a/settings/usage');
@@ -55,8 +57,8 @@ describe('parseProjectPath', () => {
 describe('switchProjectPath', () => {
   it.each([
     ['/projects/a/board', '/projects/b/board'],
-    ['/projects/a/deliveries', '/projects/b/deliveries'],
-    ['/projects/a/deliveries/archive', '/projects/b/deliveries/archive'],
+    ['/projects/a/epics', '/projects/b/epics'],
+    ['/projects/a/epics/archive', '/projects/b/epics/archive'],
     ['/projects/a/settings/pipelines/discover', '/projects/b/settings/pipelines'],
     ['/projects/a/settings/boards/SPEC', '/projects/b/settings/boards'],
     // The board of the Kanban is per project: switching drops `?board=` (FR-025).
@@ -76,12 +78,16 @@ describe('switchProjectPath', () => {
 
 describe('tab parsing', () => {
   it('defaults unknown tabs', () => {
-    expect(parseDeliveriesTab('archive')).toBe('archive');
-    expect(parseDeliveriesTab('xyz')).toBe('active');
-    expect(parseDeliveriesTab(undefined)).toBe('active');
-    expect(parsePipelinesTab('columns')).toBe('phases');
-    expect(parsePipelinesTab('discover')).toBe('discover');
-    expect(parsePipelinesTab('xyz')).toBe('phases');
+    expect(parseEpicsTab('archive')).toBe('archive');
+    expect(parseEpicsTab('xyz')).toBe('active');
+    expect(parseEpicsTab(undefined)).toBe('active');
+    expect(parseEpicTab(undefined)).toBe('produto');
+    expect(parseEpicTab('tecnico')).toBe('tecnico');
+    expect(parseEpicTab('xyz')).toBeNull();
+    expect(parsePipelinesTab('phases')).toBe('discover');
+    expect(parsePipelinesTab('technical')).toBe('technical');
+    expect(parsePipelinesTab('card_generation')).toBe('card_generation');
+    expect(parsePipelinesTab('xyz')).toBe('discover');
   });
 });
 
@@ -90,8 +96,8 @@ describe('properties and boards (feature 026)', () => {
     expect(projectSettingsPath('a')).toBe('/projects/a/settings');
     expect(projectSettingsPath('a', 'usage')).toBe('/projects/a/settings/usage');
     expect(projectSettingsPath('a', 'pipelines')).toBe('/projects/a/settings/pipelines');
-    expect(projectSettingsPath('a', 'pipelines', 'phases')).toBe('/projects/a/settings/pipelines');
-    expect(projectSettingsPath('a', 'pipelines', 'discover')).toBe('/projects/a/settings/pipelines/discover');
+    expect(projectSettingsPath('a', 'pipelines', 'discover')).toBe('/projects/a/settings/pipelines');
+    expect(projectSettingsPath('a', 'pipelines', 'technical')).toBe('/projects/a/settings/pipelines/technical');
     expect(projectSettingsPath('a', 'boards')).toBe('/projects/a/settings/boards');
     expect(boardSettingsPath('a', 'SPEC')).toBe('/projects/a/settings/boards/SPEC');
   });
@@ -126,11 +132,14 @@ describe('settings area', () => {
 });
 
 describe('discover paths', () => {
-  it('builds idea, review and delivery addresses', () => {
+  it('builds idea, review and epic addresses', () => {
     expect(projectPath('a', 'discover')).toBe('/projects/a/discover');
     expect(ideaPath('a', 'i1')).toBe('/projects/a/discover/i1');
     expect(ideaReviewPath('a', 'i1')).toBe('/projects/a/discover/i1/review');
-    expect(deliveryPath('a', 'd1')).toBe('/projects/a/deliveries?delivery=d1');
+    expect(epicPath('a', 'e1')).toBe('/projects/a/epics/e1');
+    expect(epicPath('a', 'e1', 'tarefas')).toBe('/projects/a/epics/e1/tarefas');
+    expect(epicBoardPath('a', 'e1')).toBe('/projects/a/board?epic=e1');
+    expect(epicBoardPath('a', 'e1', 'SPEC')).toBe('/projects/a/board?board=SPEC&epic=e1');
     expect(parseProjectPath('/projects/a/discover/i1')).toEqual({ projectId: 'a', section: 'discover', tab: 'i1' });
   });
 });

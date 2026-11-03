@@ -9,7 +9,7 @@ export interface LogLine {
 const MAX_LINES = 5000;
 const EMPTY: LogLine[] = [];
 
-/** Live log lines received over the WebSocket, keyed by card (`task:<id>`) or stage (`stage:<delivery>:<phase>`). */
+/** Live log lines received over the WebSocket, keyed by card (`task:<id>`) or epic job (`epic:<id>`). */
 class LogStore {
   private lines = new Map<string, LogLine[]>();
   private listeners = new Map<string, Set<() => void>>();
@@ -40,7 +40,7 @@ class LogStore {
 export const logStore = new LogStore();
 
 export const taskLogKey = (taskId: string) => `task:${taskId}`;
-export const stageLogKey = (deliveryId: string, phase: string) => `stage:${deliveryId}:${phase}`;
+export const epicLogKey = (epicId: string) => `epic:${epicId}`;
 
 export function useLiveLogs(key: string): LogLine[] {
   return useSyncExternalStore(

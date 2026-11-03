@@ -1,0 +1,294 @@
+"""Epic jobs on the runner (feature 029, US4): prepare, update_adrs and generate_cards on a real git repository
+with a bare `origin` and the fake `gh` (tests/fixtures/fake_gh.py)."""
+
+import asyncio
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentic_runner.executor import Executor, build_card_generation_prompt
+from tests.conftest import FakeGh, Recorder, epic_job, git, steps
+
+BRANCH = "epic/e-1-auth"
+ADR = "docs/adr/e-1-D1-oauth.md"
+
+
+@pytest.fixture
+def remote(repo: Path, tmp_path: Path) -> Path:
+    """A bare `origin` for `repo` (on main), plus `repo` fetched from it."""
+    (repo / "README.md").write_text("demo\n")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-q", "-m", "readme")
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(bare)], check=True)
+    git(repo, "remote", "add", "origin", str(bare))
+    git(repo, "fetch", "-q", "origin")
+    return bare
+
+
+@pytest.fixture
+def other(remote: Path, tmp_path: Path) -> Path:
+    """Another clone of the remote, standing in for another machine pushing commits."""
+    path = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(remote), str(path)], check=True)
+    git(path, "config", "user.email", "o@example.com")
+    git(path, "config", "user.name", "Other")
+    return path
+
+
+def executor(repo: Path, tmp_path: Path, rec: Recorder) -> Executor:
+    return Executor(repo, rec, data_dir=tmp_path / "data")
+
+
+def prepare_job(**extra: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "feature_branch": BRANCH,
+        "adrs": [{"path": ADR, "content": "# ADR: OAuth\n"}],
+        "commit_message": "docs(adr): decisões do épico Auth",
+        "pr": {"title": "Épico: Auth", "body": "Corpo do PR"},
+    }
+    return epic_job("prepare", **{**fields, **extra})
+
+
+def remote_file(remote: Path, ref: str, path: str) -> str:
+    return git(remote, "show", f"{ref}:{path}")
+
+
+def finished(rec: Recorder) -> dict[str, Any]:
+    [message] = rec.of("EPIC_FINISHED")
+    return message
+
+
+async def test_prepare_creates_the_branch_adrs_and_a_draft_pr(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job())
+
+    result = finished(rec)
+    assert (result["status"], result["action"], result["epic_id"], result["job_id"]) == ("success", "prepare", "e-1", "e-job-1")
+    assert result["pr_url"] == "https://github.com/acme/demo/pull/1" and result["pr_state"] == "open"
+    # The branch starts at origin/main and carries one commit with the ADR.
+    assert remote_file(remote, BRANCH, ADR) == "# ADR: OAuth\n"
+    assert git(remote, "rev-parse", f"{BRANCH}~1").strip() == git(remote, "rev-parse", "main").strip()
+    assert git(remote, "log", "-1", "--format=%s", BRANCH).strip() == "docs(adr): decisões do épico Auth"
+    pr = fake_gh.prs[BRANCH]
+    assert (pr["draft"], pr["base"], pr["title"], pr["body"]) == (True, "main", "Épico: Auth", "Corpo do PR")
+    assert all(m["epic_id"] == "e-1" and m["job_id"] == "e-job-1" for m in rec.of("LOG_STREAM"))
+    # The clone stays on main.
+    assert git(repo, "branch", "--show-current").strip() == "main"
+
+
+async def test_prepare_reuses_an_existing_branch_and_pr(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    git(other, "switch", "-q", "-c", BRANCH)
+    (other / "started.txt").write_text("x\n")
+    git(other, "add", "started.txt")
+    git(other, "commit", "-q", "-m", "started")
+    git(other, "push", "-q", "origin", BRANCH)
+    url = "https://github.com/acme/demo/pull/9"
+    fake_gh.update(prs={BRANCH: {"url": url, "state": "OPEN", "draft": True}})
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job())
+
+    result = finished(rec)
+    assert result["status"] == "success" and result["pr_url"] == url
+    assert not any(call[:2] == ["pr", "create"] for call in fake_gh.calls)
+    # The ADR commit lands on top of the existing branch.
+    assert remote_file(remote, BRANCH, "started.txt") == "x\n"
+    assert remote_file(remote, BRANCH, ADR) == "# ADR: OAuth\n"
+
+
+async def test_prepare_without_adrs_opens_the_pr_with_an_empty_commit(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job(adrs=[]))
+
+    assert finished(rec)["status"] == "success"
+    assert git(remote, "rev-list", "--count", f"main..{BRANCH}").strip() == "1"
+    assert fake_gh.prs[BRANCH]["draft"] is True
+
+
+async def test_update_adrs_pulls_and_commits_only_changes(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.run_epic_job(prepare_job())
+    # Someone else pushed to the feature branch meanwhile (e.g. a card merged into it).
+    git(other, "fetch", "-q", "origin")
+    git(other, "switch", "-q", BRANCH)
+    (other / "card.txt").write_text("card\n")
+    git(other, "add", "card.txt")
+    git(other, "commit", "-q", "-m", "card merged")
+    git(other, "push", "-q", "origin", BRANCH)
+
+    update = epic_job(
+        "update_adrs",
+        job_id="e-job-2",
+        feature_branch=BRANCH,
+        adrs=[{"path": ADR, "content": "# ADR: OAuth v2\n"}],
+        commit_message="docs(adr): atualiza decisões",
+    )
+    await runner.run_epic_job(update)
+    assert rec.of("EPIC_FINISHED")[-1]["status"] == "success"
+    assert remote_file(remote, BRANCH, ADR) == "# ADR: OAuth v2\n"
+    assert remote_file(remote, BRANCH, "card.txt") == "card\n"
+    head = git(remote, "rev-parse", BRANCH).strip()
+
+    # The same ADRs again: nothing to commit, nothing pushed.
+    await runner.run_epic_job({**update, "job_id": "e-job-3"})
+    assert rec.of("EPIC_FINISHED")[-1]["status"] == "success"
+    assert git(remote, "rev-parse", BRANCH).strip() == head
+
+
+async def test_generate_cards_runs_the_steps_in_the_epic_worktree(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    envelope = json.dumps({"type": "cards", "cards": [{"title": "Login", "requirement_refs": ["RF-01"]}]})
+    # What `claude -p --output-format stream-json` ends with: the final answer in a `result` event.
+    result_event = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": envelope})
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    job = epic_job(
+        "generate_cards",
+        feature_branch=BRANCH,
+        steps=steps({"name": "Gerador", "command": f"pwd > /dev/stderr; echo '{result_event}'"}),
+        context={"prd": "# PRD", "decisions": [], "scope": "all", "existing_cards": []},
+    )
+    await runner.run_epic_job(job)
+
+    result = finished(rec)
+    assert result["status"] == "success" and result["output"] == envelope
+    [started] = rec.of("AGENT_RUN_STARTED")
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert (started["job_id"], started["step_index"]) == ("e-job-1", 0)
+    assert (run["status"], run["output"]) == ("success", envelope)
+    worktree = runner.worktrees.epic_path("e-1")
+    assert str(worktree.resolve()) in rec.output() or str(worktree) in rec.output()
+    assert git(worktree, "branch", "--show-current").strip() == BRANCH
+
+
+async def test_failed_step_fails_the_generation(repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+    rec = Recorder()
+    job = epic_job("generate_cards", feature_branch=BRANCH, steps=steps({"name": "Gerador", "command": "exit 3"}))
+    await executor(repo, tmp_path, rec).run_epic_job(job)
+    result = finished(rec)
+    assert result["status"] == "failed" and "code 3" in result["error"]
+
+
+async def test_push_failure_fails_the_job(repo: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+    """`repo` has no `origin`: the branch is created locally but cannot be pushed."""
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job())
+    result = finished(rec)
+    assert result["status"] == "failed" and "push" in result["error"]
+    assert any(m["stream"] == "stderr" and m["chunk"].startswith("✖") for m in rec.of("LOG_STREAM"))
+    assert fake_gh.prs == {}
+
+
+async def test_gh_failure_fails_the_job(repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+    fake_gh.update(fail={"pr create": "GraphQL: Resource not accessible by integration"})
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job())
+    result = finished(rec)
+    assert result["status"] == "failed" and "Resource not accessible" in result["error"]
+
+
+def feature_pr(fake_gh: FakeGh, state: str = "OPEN", merged_at: str | None = None) -> None:
+    fake_gh.update(
+        prs={
+            BRANCH: {"url": "https://github.com/acme/demo/pull/9", "state": state, "draft": True, "base": "main",
+                     "title": "Épico: Auth", "body": "Rascunho", "mergedAt": merged_at}
+        }
+    )
+
+
+async def test_finalize_pr_edits_the_body_and_marks_ready_without_a_slot(
+    repo: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    feature_pr(fake_gh)
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    # Every slot is taken: finalize_pr still runs (feature PR bookkeeping takes no slot).
+    await runner.slots.acquire()
+    await asyncio.wait_for(
+        runner.run_epic_job(epic_job("finalize_pr", pr={"title": "Épico: Auth", "body": "## Relatório"})), timeout=10
+    )
+    result = finished(rec)
+    assert (result["status"], result["pr_url"], result["pr_state"]) == ("success", "https://github.com/acme/demo/pull/9", "open")
+    pr = fake_gh.prs[BRANCH]
+    assert (pr["body"], pr["draft"]) == ("## Relatório", False)
+    assert not runner.worktrees.epic_path("e-1").exists()
+
+
+@pytest.mark.parametrize(
+    ("state", "merged_at", "expected"),
+    [("OPEN", None, "open"), ("CLOSED", None, "closed"), ("MERGED", "2026-11-02T12:00:00Z", "merged")],
+)
+async def test_check_pr_reads_the_feature_pr_state_without_a_worktree(
+    repo: Path, tmp_path: Path, fake_gh: FakeGh, state: str, merged_at: str | None, expected: str
+) -> None:
+    feature_pr(fake_gh, state, merged_at)
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.slots.acquire()
+    await asyncio.wait_for(runner.run_epic_job(epic_job("check_pr")), timeout=10)
+    result = finished(rec)
+    assert (result["status"], result["pr_state"], result["pr_url"]) == ("success", expected, "https://github.com/acme/demo/pull/9")
+    assert not runner.worktrees.epic_path("e-1").exists()
+    assert ["pr", "view", BRANCH, "--json", "state,mergedAt,url"] in fake_gh.calls
+
+
+async def test_check_pr_without_a_pr_fails(repo: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(epic_job("check_pr"))
+    assert finished(rec)["status"] == "failed"
+
+
+def test_card_generation_prompt() -> None:
+    job = epic_job(
+        "generate_cards",
+        feature_branch=BRANCH,
+        context={
+            "prd": "# PRD\n- RF-01 Login",
+            "scope": "changed",
+            "decisions": [
+                {"key": "D2", "title": "OAuth", "description": "Usa OAuth", "requirement_refs": ["RF-01"],
+                 "cross_cutting": False, "tradeoffs": "t", "impacts": "i"},
+            ],
+            "existing_cards": [{"title": "Tela de login", "decision_keys": ["D1"], "requirement_refs": ["RF-01"]}],
+        },
+    )
+    step = steps({"name": "Gerador", "prompt": "Você gera cards.", "skills": ["speckit"]})[0]
+    prompt = build_card_generation_prompt(job, step)
+    assert prompt.startswith("Você gera cards.") and "Allowed skills: speckit" in prompt
+    assert "## PRD do épico\n# PRD\n- RF-01 Login" in prompt
+    assert "## Decisões alteradas desde a última geração" in prompt and "### D2 — OAuth (RF-01)" in prompt
+    assert "- Tela de login (RF-01, D1)" in prompt
+    assert '"type": "cards"' in prompt and "300 caracteres" in prompt
+    full = build_card_generation_prompt({**job, "context": {"prd": "p", "scope": "all", "decisions": []}})
+    assert "Cards que já existem" not in full
+
+
+async def test_cancelled_generation_is_reported(repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    runner.submit(epic_job("generate_cards", feature_branch=BRANCH, steps=steps({"name": "Gerador", "command": "sleep 30"})))
+    for _ in range(200):
+        if rec.of("AGENT_RUN_STARTED"):
+            break
+        await asyncio.sleep(0.02)
+    assert runner.cancel("e-job-1")
+    for _ in range(200):
+        if rec.of("EPIC_FINISHED"):
+            break
+        await asyncio.sleep(0.02)
+    assert finished(rec)["status"] == "cancelled"
+    # The slot is free again.
+    assert runner.slots.active == 0

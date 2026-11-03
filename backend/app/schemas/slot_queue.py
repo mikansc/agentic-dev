@@ -11,11 +11,11 @@ from pydantic import BaseModel
 
 
 class SlotQueueItem(BaseModel):
-    kind: Literal["card", "stage"]
+    kind: Literal["card", "epic"]
     card_id: uuid.UUID | None = None
     board_id: uuid.UUID | None = None
-    delivery_id: uuid.UUID | None = None
-    phase: str | None = None
+    # Epic jobs that take a slot (feature 029).
+    epic_id: uuid.UUID | None = None
     position: int
 
 

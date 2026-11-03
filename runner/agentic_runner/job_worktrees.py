@@ -1,8 +1,8 @@
-"""Dedicated git worktrees where card and stage jobs run, so the user's clone stays untouched (research R12–R16).
+"""Dedicated git worktrees where card and epic jobs run, so the user's clone stays untouched (research R12–R16).
 
 - a card job runs in `<data_dir>/worktrees/<project_id>/cards/<card_id>`, on the card's branch;
-- a stage job runs in `<data_dir>/worktrees/<project_id>/deliveries/<delivery_id>`, in a detached
-  checkout of `origin/<base>` that keeps the files produced by the previous phases.
+- an epic job runs in `<data_dir>/worktrees/<project_id>/epics/<epic_id>`, on the epic's feature branch
+  (feature 029).
 
 The `--repo` clone is only the origin of these worktrees: git calls on it (`fetch`, `worktree
 add/remove/prune`, `checkout --detach`) run under one `origin_lock`, and each worktree has its own
@@ -29,7 +29,9 @@ from agentic_runner.tools.process import run_capture, run_streaming
 logger = logging.getLogger(__name__)
 
 Log = Callable[[str, str], Awaitable[None]]
-WorktreeKind = Literal["card", "delivery"]
+WorktreeKind = Literal["card", "epic"]
+# Folder of each kind under the project's worktrees.
+FOLDERS: dict[WorktreeKind, str] = {"card": "cards", "epic": "epics"}
 
 # Longest a setup command may run before the job fails (R6). Read at call time, so tests can patch it.
 SETUP_TIMEOUT_SECONDS: float = 1800
@@ -61,11 +63,11 @@ class JobWorktrees:
     def card_path(self, card_id: str) -> Path:
         return self.root / "cards" / card_id
 
-    def delivery_path(self, delivery_id: str) -> Path:
-        return self.root / "deliveries" / delivery_id
+    def epic_path(self, epic_id: str) -> Path:
+        return self.root / "epics" / epic_id
 
     def path_of(self, kind: WorktreeKind, worktree_id: str) -> Path:
-        return self.card_path(worktree_id) if kind == "card" else self.delivery_path(worktree_id)
+        return self.root / FOLDERS[kind] / worktree_id
 
     @staticmethod
     def state_path(path: Path) -> Path:
@@ -81,15 +83,25 @@ class JobWorktrees:
         async with self.origin_lock:
             await git.worktree_prune(self.origin)
 
-    # ---------- card worktrees ----------
+    # ---------- card and epic worktrees ----------
 
     async def ensure_card_worktree(self, card_id: str, branch: str, base: str, log: Log) -> Path:
         """Returns the card's worktree with `branch` checked out, creating it if needed (R13, R14).
 
         The caller holds `lock(card_path(card_id))`.
         """
-        path = self.card_path(card_id)
-        await log("system", f"Worktree do card: {path}\n")
+        return await self._ensure_branch_worktree(self.card_path(card_id), branch, base, log, "do card")
+
+    async def ensure_epic_worktree(self, epic_id: str, branch: str, base: str, log: Log) -> Path:
+        """Returns the epic's worktree with its feature branch checked out, creating the branch from
+        `origin/<base>` (or reusing `origin/<branch>`) if needed (feature 029).
+
+        The caller holds `lock(epic_path(epic_id))`.
+        """
+        return await self._ensure_branch_worktree(self.epic_path(epic_id), branch, base, log, "do épico")
+
+    async def _ensure_branch_worktree(self, path: Path, branch: str, base: str, log: Log, what: str) -> Path:
+        await log("system", f"Worktree {what}: {path}\n")
         if (path / ".git").exists():
             current = await git.current_branch(path)
             if current == branch:
@@ -105,20 +117,20 @@ class JobWorktrees:
             await git.worktree_prune(self.origin)
             path.parent.mkdir(parents=True, exist_ok=True)
             if await git.branch_exists(self.origin, f"refs/heads/{branch}"):
-                await self._add_existing_branch(path, branch, base, log)
+                await self._add_existing_branch(path, branch, base, log, what)
                 detail = f"branch existente {branch}"
             else:
                 remote = f"refs/remotes/origin/{branch}"
                 start = f"origin/{branch}" if await git.branch_exists(self.origin, remote) else await self._start_point(base, head=True)
                 if start is None:  # pragma: no cover - HEAD always resolves in a repository with commits
                     raise JobWorktreeError(f"Não foi possível criar o branch {branch}: nenhum ponto de partida encontrado")
-                await self._add(path, branch, start)
+                await self._add(path, branch, start, what)
                 detail = f"branch {branch} criado a partir de {start}"
         await log("system", f"Worktree criada ({detail})\n")
         return path
 
     async def _switch_existing(self, path: Path, branch: str, current: str | None) -> None:
-        """A worktree left on another branch (or detached) goes back to the card's branch, keeping its changes."""
+        """A worktree left on another branch (or detached) goes back to its branch, keeping its changes."""
         code, out = await run_capture(["git", "checkout", "--quiet", branch], path)
         if code != 0:
             raise JobWorktreeError(
@@ -126,14 +138,14 @@ class JobWorktrees:
                 f"Remova-a (git worktree remove --force {path}) para que seja recriada."
             )
 
-    async def _add_existing_branch(self, path: Path, branch: str, base: str, log: Log) -> None:
+    async def _add_existing_branch(self, path: Path, branch: str, base: str, log: Log, what: str) -> None:
         try:
             await git.worktree_add(self.origin, path, branch)
             return
         except git.GitError as exc:
             where = git.checked_out_at(exc.output)
             if where is None:
-                raise JobWorktreeError(f"Não foi possível criar a worktree do card em {path}: {exc.output}") from exc
+                raise JobWorktreeError(f"Não foi possível criar a worktree {what} em {path}: {exc.output}") from exc
         if where.resolve() != self.origin.resolve():
             raise JobWorktreeError(
                 f"O branch {branch} está em checkout em {where}. Troque de branch nessa worktree"
@@ -148,59 +160,18 @@ class JobWorktrees:
         await git.detach(self.origin)
         await log(
             "system",
-            f"⚠ Clone {self.origin} estava no branch {branch}; foi desanexado (detached HEAD) para criar a worktree do card\n",
+            f"⚠ Clone {self.origin} estava no branch {branch}; foi desanexado (detached HEAD) para criar a worktree {what}\n",
         )
-        await self._add(path, branch, None)
+        await self._add(path, branch, None, what)
 
-    async def _add(self, path: Path, branch: str, start: str | None) -> None:
+    async def _add(self, path: Path, branch: str, start: str | None, what: str) -> None:
         try:
             if start is None:
                 await git.worktree_add(self.origin, path, branch)
             else:
                 await git.worktree_add(self.origin, path, branch, new_branch=True, start=start)
         except git.GitError as exc:
-            raise JobWorktreeError(f"Não foi possível criar a worktree do card em {path}: {exc.output}") from exc
-
-    # ---------- delivery worktrees ----------
-
-    async def ensure_delivery_worktree(self, delivery_id: str, base: str, log: Log) -> Path:
-        """Returns the delivery's worktree, detached on the latest `origin/<base>` (R15).
-
-        An existing worktree is moved with a checkout **without** `--force`: untracked files and tracked
-        changes without conflict stay. A failed fetch or a conflict only warns: the phase runs on the
-        current version. The caller holds `lock(delivery_path(delivery_id))`.
-        """
-        path = self.delivery_path(delivery_id)
-        await log("system", f"Worktree da entrega: {path}\n")
-        exists = (path / ".git").exists()
-        if not exists:
-            await self._clear_leftover(path, log)
-        async with self.origin_lock:
-            fetched = await self._fetch(log, base)
-            if not exists:
-                start = await self._start_point(base)
-                if start is None:
-                    raise JobWorktreeError(f"Não foi possível criar a worktree da entrega: branch '{base}' não encontrado")
-                await git.worktree_prune(self.origin)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    await git.worktree_add_detached(self.origin, path, start)
-                except git.GitError as exc:
-                    raise JobWorktreeError(f"Não foi possível criar a worktree da entrega em {path}: {exc.output}") from exc
-                await log("system", f"Worktree criada em detached HEAD de {start}\n")
-                return path
-        if fetched is False:
-            return path  # the fetch warning is already in the log
-        start = await self._start_point(base)
-        if start is None:
-            await log("system", f"⚠ Branch '{base}' não encontrado; a fase roda na versão atual da worktree\n")
-            return path
-        code, out = await run_capture(["git", "checkout", "--quiet", "--detach", start], path)
-        if code != 0:
-            await log("system", f"⚠ Não foi possível atualizar a worktree para {start}; a fase roda na versão atual: {out}\n")
-        else:
-            await log("system", f"Worktree atualizada para {start} ({await git.head_commit(path)})\n")
-        return path
+            raise JobWorktreeError(f"Não foi possível criar a worktree {what} em {path}: {exc.output}") from exc
 
     # ---------- helpers ----------
 
@@ -277,7 +248,7 @@ class JobWorktrees:
     # ---------- release and sync (US5) ----------
 
     async def release(self, kind: WorktreeKind, worktree_id: str, log: Log = _local_log) -> None:
-        """Removes a card or delivery worktree and its marker once its job (if any) ends; keeps the branch.
+        """Removes a card or epic worktree and its marker once its job (if any) ends; keeps the branch.
 
         A missing worktree is a no-op. Failures are only logged locally: nobody waits for an answer.
         """
@@ -290,12 +261,13 @@ class JobWorktrees:
         except Exception:
             logger.exception("Could not release worktree %s", path)
 
-    async def sync(self, cards: Iterable[str], deliveries: Iterable[str], log: Log = _local_log) -> None:
-        """Removes the card and delivery worktrees whose id is not listed and that have no running job (R2).
+    async def sync(self, cards: Iterable[str], epics: Iterable[str], log: Log = _local_log) -> None:
+        """Removes the card and epic worktrees whose id is not listed and that have no running job (R2).
 
         `discover/` is never touched; ends with `git worktree prune`.
         """
-        for sub, keep in (("cards", set(cards)), ("deliveries", set(deliveries))):
+        # `deliveries/` held the phase jobs before feature 029: nothing there is kept.
+        for sub, keep in (("cards", set(cards)), ("epics", set(epics)), ("deliveries", set[str]())):
             folder = self.root / sub
             if not folder.is_dir():
                 continue

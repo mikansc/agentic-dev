@@ -17,7 +17,8 @@ class Limits:
 LIST_LIMITS = Limits(default=50, maximum=200)
 LOG_LIMITS = Limits(default=200, maximum=2000)
 TEXT_LIMIT = 20_000
-TRUNCATED_FIELDS = frozenset({"chunk", "content", "response"})
+# Long texts: logs and agent answers, and the PRD, technical summary and ADRs of an epic (feature 029).
+TRUNCATED_FIELDS = frozenset({"chunk", "content", "response", "prd", "technical_summary", "adr"})
 SECRET_KEYS = frozenset({"runner_token", "runner_token_prefix", "token", "token_hash"})
 
 
@@ -45,7 +46,7 @@ def truncate_text(text: str, limit: int = TEXT_LIMIT) -> tuple[str, bool]:
 
 
 def truncate_fields(data: Any, *, hint: str) -> Any:
-    """Cuts `chunk`, `content` and `response` anywhere in `data`; the dict holding a cut field gets
+    """Cuts the TRUNCATED_FIELDS anywhere in `data`; the dict holding a cut field gets
     `truncated: true` and `truncated_note` saying how to get the rest."""
     if isinstance(data, list):
         return [truncate_fields(item, hint=hint) for item in data]

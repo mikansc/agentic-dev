@@ -52,7 +52,7 @@ export function IdeaComposer({ projectId }: { projectId: string }) {
             rows={5}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Ex.: Quero que o time consiga exportar o relatório de entregas em PDF…"
+            placeholder="Ex.: Quero que o time consiga exportar o relatório de vendas em PDF…"
           />
         </Label>
         {!online && <Notice role="status">Runner offline: conecte um runner ao projeto para iniciar o refinamento.</Notice>}

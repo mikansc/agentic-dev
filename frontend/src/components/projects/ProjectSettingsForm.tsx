@@ -82,7 +82,7 @@ function normalizeSetup(value: string): string | null {
   return value.trim() ? value : null;
 }
 
-type ServerField = 'max_parallel' | 'worktree_setup_command';
+type ServerField = 'max_parallel' | 'worktree_setup_command' | 'adr_dir';
 
 /** Messages of a 422 keyed by the runner fields in their `loc`; null when the error is not one of those. */
 function fieldErrorsOf(error: unknown): Partial<Record<ServerField, string>> | null {
@@ -92,7 +92,7 @@ function fieldErrorsOf(error: unknown): Partial<Record<ServerField, string>> | n
   const errors: Partial<Record<ServerField, string>> = {};
   for (const item of detail as { loc?: unknown[]; msg: string }[]) {
     const field = item.loc?.[1];
-    if (field === 'max_parallel' || field === 'worktree_setup_command') errors[field] ??= item.msg;
+    if (field === 'max_parallel' || field === 'worktree_setup_command' || field === 'adr_dir') errors[field] ??= item.msg;
   }
   return Object.keys(errors).length ? errors : null;
 }
@@ -102,6 +102,7 @@ interface Saved {
   description: string;
   maxParallel: number;
   setupCommand: string;
+  adrDir: string;
 }
 
 function savedOf(project: Project): Saved {
@@ -110,6 +111,7 @@ function savedOf(project: Project): Saved {
     description: project.description ?? '',
     maxParallel: project.max_parallel ?? 2,
     setupCommand: project.worktree_setup_command ?? '',
+    adrDir: project.adr_dir ?? 'docs/adr',
   };
 }
 
@@ -130,11 +132,14 @@ export function ProjectSettingsForm({ project }: Props) {
   const parallelErrorId = useId();
   const setupHelpId = useId();
   const setupErrorId = useId();
+  const adrHelpId = useId();
+  const adrErrorId = useId();
   const [saved, setSavedValues] = useState<Saved>(() => savedOf(project));
   const [name, setName] = useState(saved.name);
   const [description, setDescription] = useState(saved.description);
   const [maxParallel, setMaxParallel] = useState(String(saved.maxParallel));
   const [setupCommand, setSetupCommand] = useState(saved.setupCommand);
+  const [adrDir, setAdrDir] = useState(saved.adrDir);
   const [touched, setTouched] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
 
@@ -145,12 +150,14 @@ export function ProjectSettingsForm({ project }: Props) {
   const localParallelError = parallelError(maxParallel);
   const parallelChanged = !localParallelError && Number(maxParallel) !== saved.maxParallel;
   const setupChanged = normalizedSetup !== normalizeSetup(saved.setupCommand);
+  const adrChanged = adrDir.trim() !== saved.adrDir;
   const dirty =
     normalizedName !== saved.name ||
     normalizedDescription !== normalizeDescription(saved.description) ||
     maxParallel.trim() !== String(saved.maxParallel) ||
-    setupChanged;
-  const invalid = Boolean(error || localParallelError || setupCommand.length > SETUP_MAX);
+    setupChanged ||
+    adrChanged;
+  const invalid = Boolean(error || localParallelError || setupCommand.length > SETUP_MAX || !adrDir.trim());
 
   const save = useMutation({
     mutationFn: () => {
@@ -158,6 +165,7 @@ export function ProjectSettingsForm({ project }: Props) {
       const body: ProjectUpdate = { name: normalizedName, description: normalizedDescription };
       if (parallelChanged) body.max_parallel = Number(maxParallel);
       if (setupChanged) body.worktree_setup_command = normalizedSetup;
+      if (adrChanged) body.adr_dir = adrDir.trim();
       return api.updateProject(project.id, body);
     },
     onSuccess: (updated) => {
@@ -172,6 +180,7 @@ export function ProjectSettingsForm({ project }: Props) {
       setDescription(values.description);
       setMaxParallel(String(values.maxParallel));
       setSetupCommand(values.setupCommand);
+      setAdrDir(values.adrDir);
       setTouched(false);
       setJustSaved(true);
     },
@@ -193,6 +202,7 @@ export function ProjectSettingsForm({ project }: Props) {
     setDescription(saved.description);
     setMaxParallel(String(saved.maxParallel));
     setSetupCommand(saved.setupCommand);
+    setAdrDir(saved.adrDir);
     setTouched(false);
     edited();
   };
@@ -202,6 +212,7 @@ export function ProjectSettingsForm({ project }: Props) {
   const parallelMessage = localParallelError ?? serverErrors.max_parallel;
   const setupMessage =
     (setupCommand.length > SETUP_MAX ? `Use no máximo ${SETUP_MAX} caracteres.` : null) ?? serverErrors.worktree_setup_command;
+  const adrMessage = (adrDir.trim() ? null : 'Informe o diretório.') ?? serverErrors.adr_dir;
   // A 422 on a runner field is shown next to it; anything else as a general alert.
   const generalError = save.error && !fieldErrorsOf(save.error) ? errorMessage(save.error) : null;
 
@@ -275,7 +286,7 @@ export function ProjectSettingsForm({ project }: Props) {
             </Label>
             {parallelMessage && <ErrorText id={parallelErrorId}>{parallelMessage}</ErrorText>}
             <Muted id={parallelHelpId}>
-              Cards e fases que cada runner executa ao mesmo tempo, cada um na sua cópia de trabalho. 1 = um por vez.
+              Jobs de cards e de épicos que cada runner executa ao mesmo tempo, cada um na sua cópia de trabalho. 1 = um por vez.
             </Muted>
           </Field>
           <Field>
@@ -302,6 +313,27 @@ export function ProjectSettingsForm({ project }: Props) {
             </Muted>
           </Field>
         </Section>
+        <Field>
+          <Label>
+            Diretório de ADRs
+            <Input
+              value={adrDir}
+              maxLength={200}
+              spellCheck={false}
+              aria-invalid={adrMessage ? true : undefined}
+              aria-describedby={adrMessage ? `${adrErrorId} ${adrHelpId}` : adrHelpId}
+              onChange={(e) => {
+                setAdrDir(e.target.value);
+                edited();
+              }}
+            />
+          </Label>
+          {adrMessage && <ErrorText id={adrErrorId}>{adrMessage}</ErrorText>}
+          <Muted id={adrHelpId}>
+            Onde as ADRs das decisões técnicas são gravadas na feature branch ao aprovar um épico. Caminho relativo ao
+            repositório.
+          </Muted>
+        </Field>
         <Row>
           <Button type="submit" $variant="primary" disabled={!dirty || invalid || save.isPending}>
             <Save size={14} /> Salvar

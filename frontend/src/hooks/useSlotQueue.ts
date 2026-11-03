@@ -1,18 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api } from '../services/api';
-import type { DeliveryPhase } from '../types/api';
 import { queryKeys } from './useWebSocket';
 
 export interface SlotQueuePositions {
   /** Project-wide position (from 1) of a card waiting for a runner slot; null when it is not in the queue. */
   positionOfCard: (cardId: string) => number | null;
-  /** Project-wide position (from 1) of a delivery phase waiting for a runner slot; null when it is not in the queue. */
-  positionOfStage: (deliveryId: string, phase: DeliveryPhase) => number | null;
+  /** Project-wide position (from 1) of an epic job waiting for a runner slot; null when it is not in the queue. */
+  positionOfEpic: (epicId: string) => number | null;
   isError: boolean;
 }
-
-const stageKey = (deliveryId: string, phase: DeliveryPhase) => `${deliveryId}:${phase}`;
 
 /**
  * Items waiting for a free runner slot (feature 028, research R24): loaded from GET /slot-queue and kept
@@ -28,14 +25,14 @@ export function useSlotQueue(projectId: string): SlotQueuePositions {
 
   return useMemo(() => {
     const cards = new Map<string, number>();
-    const stages = new Map<string, number>();
+    const epics = new Map<string, number>();
     for (const item of items ?? []) {
       if (item.kind === 'card') cards.set(item.card_id, item.position);
-      else stages.set(stageKey(item.delivery_id, item.phase), item.position);
+      else epics.set(item.epic_id, item.position);
     }
     return {
       positionOfCard: (cardId) => cards.get(cardId) ?? null,
-      positionOfStage: (deliveryId, phase) => stages.get(stageKey(deliveryId, phase)) ?? null,
+      positionOfEpic: (epicId) => epics.get(epicId) ?? null,
       isError: query.isError,
     };
   }, [items, query.isError]);

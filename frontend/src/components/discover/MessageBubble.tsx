@@ -2,9 +2,9 @@ import { AlertTriangle, FileText, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import styled, { css } from 'styled-components';
 import { Button, Muted } from '../../styles/ui';
-import type { AnswersPayload, DiscoverAnswer, IdeaMessage } from '../../types/api';
+import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { Markdown } from '../common/Markdown';
-import { prdStatusOf, questionsOf } from './ideaState';
+import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
 
 const Bubble = styled.div<{ $mine: boolean }>`
@@ -63,6 +63,19 @@ const Seal = styled.span<{ $tone: 'warning' | 'danger' }>`
   color: ${({ $tone, theme }) => theme.colors[$tone]};
 `;
 
+/** The system card opening a review round of the technical conversation (feature 029). */
+const ScopeCard = styled.div`
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px dashed ${({ theme }) => theme.colors.warning};
+  font-size: 13px;
+  ul { margin: 0; padding-left: 18px; color: ${({ theme }) => theme.colors.textMuted}; }
+`;
+
 const Wide = styled.div`
   align-self: stretch;
   display: flex;
@@ -83,11 +96,23 @@ interface Props {
   answerDisabled?: boolean;
   /** Link of the PRD review, for a ready prd_status line. */
   reviewHref?: string;
+  /** Texts of the prd_status line; the technical conversation generates decisions, not a PRD (feature 029). */
+  statusText?: Record<PrdStatus, string>;
 }
 
-const PRD_TEXT = { generating: 'Gerando PRD…', ready: 'PRD gerado', failed: 'Falha ao gerar PRD' } as const;
+const PRD_TEXT: Record<PrdStatus, string> = { generating: 'Gerando PRD…', ready: 'PRD gerado', failed: 'Falha ao gerar PRD' };
 
-export function MessageBubble({ message, answers, canRetry, onRetry, retrying, onAnswer, answerDisabled, reviewHref }: Props) {
+export function MessageBubble({
+  message,
+  answers,
+  canRetry,
+  onRetry,
+  retrying,
+  onAnswer,
+  answerDisabled,
+  reviewHref,
+  statusText = PRD_TEXT,
+}: Props) {
   const { author, kind, body, state } = message;
 
   if (kind === 'error') {
@@ -104,8 +129,8 @@ export function MessageBubble({ message, answers, canRetry, onRetry, retrying, o
     return (
       <SystemLine data-testid="message-prd-status" data-prd-status={status}>
         <FileText size={13} aria-hidden />
-        {PRD_TEXT[status]}
-        {status === 'failed' && body && body !== PRD_TEXT.failed && <span>({body})</span>}
+        {statusText[status]}
+        {status === 'failed' && body && body !== statusText.failed && <span>({body})</span>}
         {status === 'ready' && reviewHref && (
           <>
             {' — '}
@@ -113,6 +138,26 @@ export function MessageBubble({ message, answers, canRetry, onRetry, retrying, o
           </>
         )}
       </SystemLine>
+    );
+  }
+
+  if (kind === 'review_scope') {
+    const items = reviewScopeOf(message)?.items ?? [];
+    return (
+      <ScopeCard data-testid="message-review-scope">
+        <strong>Rodada de revisão: {items.map((item) => item.key).join(', ')}</strong>
+        {items.some((item) => item.comment) && (
+          <ul>
+            {items
+              .filter((item) => item.comment)
+              .map((item) => (
+                <li key={item.key}>
+                  {item.key}: {item.comment}
+                </li>
+              ))}
+          </ul>
+        )}
+      </ScopeCard>
     );
   }
 

@@ -132,23 +132,24 @@ def test_second_finish_does_not_duplicate(client: TestClient) -> None:
     assert len(records()) == 1
 
 
-def test_stage_runs_are_recorded_as_stage(client: TestClient) -> None:
+def test_epic_runs_are_recorded_as_epic(client: TestClient) -> None:
     project = make_project(client)
     agent = make_agent(client, project["id"], name="Analyst")
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
     job = uuid.uuid4()
 
     async def work(session: AsyncSession) -> None:
         session.add(AgentRun(
-            project_id=uuid.UUID(project["id"]), job_id=job, delivery_id=uuid.UUID(delivery["id"]),
-            scope=PipelineScope.PHASE, target="discovery", step_index=0, agent_id=uuid.UUID(agent["id"]),
-            agent_snapshot={"name": "Analyst", "version": 2}, status=AgentRunStatus.RUNNING,
+            project_id=uuid.UUID(project["id"]), job_id=job, epic_id=uuid.UUID(epic["id"]),
+            scope=PipelineScope.CARD_GENERATION, target="card_generation", step_index=0,
+            agent_id=uuid.UUID(agent["id"]), agent_snapshot={"name": "Analyst", "version": 2},
+            status=AgentRunStatus.RUNNING,
         ))
 
     run_db(work)
     finish_run(client, project["id"], job, usage=COMPLETE)
     [record] = records()
-    assert (record.source, record.agent_name, record.agent_version) == ("stage", "Analyst", 2)
+    assert (record.source, record.agent_name, record.agent_version) == ("epic", "Analyst", 2)
 
 
 def test_discover_turns_are_recorded(client: TestClient) -> None:

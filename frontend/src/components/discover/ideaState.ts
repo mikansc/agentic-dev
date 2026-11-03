@@ -6,6 +6,7 @@ import type {
   PrdStatus,
   PrdStatusPayload,
   QuestionsPayload,
+  ReviewScopePayload,
 } from '../../types/api';
 
 export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
@@ -24,6 +25,9 @@ export const questionsOf = (m: IdeaMessage): QuestionsPayload | null =>
 
 export const answersOf = (m: IdeaMessage): AnswersPayload | null =>
   m.kind === 'answers' && m.payload && 'answers' in m.payload ? m.payload : null;
+
+export const reviewScopeOf = (m: IdeaMessage): ReviewScopePayload | null =>
+  m.kind === 'review_scope' && m.payload && 'items' in m.payload ? m.payload : null;
 
 export const prdStatusOf = (m: IdeaMessage): PrdStatus | null =>
   m.kind === 'prd_status' && m.payload && 'status' in m.payload ? (m.payload as PrdStatusPayload).status : null;

@@ -31,7 +31,8 @@ interface Props {
   projectId: string;
   /** The board shown (feature 026): its columns and cards. */
   boardId: string;
-  deliveryId?: string;
+  /** Shows only the cards of this epic (feature 029). */
+  epicId?: string;
   onOpenCard: (card: TaskCard) => void;
   /** Asked before interrupting a running agent job; defaults to window.confirm. */
   confirmInterrupt?: (card: TaskCard) => boolean;
@@ -40,10 +41,10 @@ interface Props {
 const defaultConfirm = (card: TaskCard) =>
   window.confirm(`Um agente está executando em "${card.title}". Interromper o job atual e mover o card?`);
 
-export function Board({ projectId, boardId, deliveryId, onOpenCard, confirmInterrupt = defaultConfirm }: Props) {
+export function Board({ projectId, boardId, epicId, onOpenCard, confirmInterrupt = defaultConfirm }: Props) {
   const queryClient = useQueryClient();
-  const boardKey = queryKeys.board(projectId, boardId, deliveryId);
-  const board = useQuery({ queryKey: boardKey, queryFn: () => api.getBoard(projectId, boardId, deliveryId) });
+  const boardKey = queryKeys.board(projectId, boardId, epicId);
+  const board = useQuery({ queryKey: boardKey, queryFn: () => api.getBoard(projectId, boardId, epicId) });
   const columns = useBoardColumns(boardId);
   const pipeline = useBoardPipeline(boardId);
   // The slot queue is project-wide: a card shows its position among every waiting item (research R24).

@@ -54,6 +54,17 @@ describe('Board', () => {
     expect(within(screen.getByTestId('column-backlog')).queryByText('Endpoint')).not.toBeInTheDocument();
   });
 
+  it('asks only for the cards of the epic it filters by (feature 029)', async () => {
+    const getBoard = vi.spyOn(api, 'getBoard').mockResolvedValue([makeCard({ id: 'a', title: 'Login', epic_id: 'e1' })]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+
+    renderWithProviders(<Board projectId="p1" boardId="b2" epicId="e1" onOpenCard={() => {}} />);
+
+    expect(await screen.findByText('Login')).toBeInTheDocument();
+    expect(getBoard).toHaveBeenCalledWith('p1', 'b2', 'e1');
+  });
+
   it('shows the project-wide slot queue position of waiting cards (feature 028)', async () => {
     vi.spyOn(api, 'getBoard').mockResolvedValue([
       makeCard({ id: 'w', title: 'Waiting', column: 'doing', status: 'waiting_slot' }),

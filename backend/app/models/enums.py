@@ -30,36 +30,37 @@ class ColumnRole(StrEnum):
     FREE = "free"
 
 
-# Delivery phases are configured per project (table delivery_phases, ADR-0005). Columns that
-# reference a phase store its immutable key; these two keys are fixed and always come last.
-TASK_BREAKDOWN = "task_breakdown"  # leaving it generates the Kanban cards
-EXECUTION = "execution"  # the Kanban board itself
-FIXED_PHASES: tuple[str, ...] = (TASK_BREAKDOWN, EXECUTION)
-# (key, name, description) of the phases every project starts with.
-DEFAULT_PHASES: tuple[tuple[str, str, str], ...] = (
-    ("discovery", "Discovery", "Requisitos, escopo e critérios de aceite"),
-    ("technical_studies", "Estudos Técnicos", "Inspeção do código e provas de viabilidade"),
-    ("technical_decisions", "Decisões Técnicas", "Decisões de arquitetura registradas em ADRs"),
-    (TASK_BREAKDOWN, "Lista de Tarefas", "Quebra em tarefas que viram cards no Kanban"),
-    (EXECUTION, "Execução", "Implementação das tarefas no Kanban"),
-)
-PHASE_KEY_MAX = 40
-PHASE_NAME_MAX = 60
-PHASE_DESCRIPTION_MAX = 80
-MAX_PHASES = 12
-
-
-class DeliveryArchiveAction(StrEnum):
+class EpicArchiveAction(StrEnum):
     ARCHIVE = "archive"
     UNARCHIVE = "unarchive"
 
 
-class StageStatus(StrEnum):
-    DRAFT = "draft"
-    RUNNING = "running"
+# ---------- epics (feature 029, ADR-0019) ----------
+
+
+class EpicStatus(StrEnum):
+    PLANNING = "planning"  # PRD approved; technical epic being refined or reviewed
+    PREPARING = "preparing"  # approved: feature branch, ADRs and cards being prepared
+    PREPARE_FAILED = "prepare_failed"
+    EXECUTING = "executing"  # cards on the board
+    READY_FOR_MERGE = "ready_for_merge"  # every card done; the feature PR waits for its merge
+    COMPLETED = "completed"  # the feature PR was merged into the base branch
+
+
+class FeaturePrState(StrEnum):
+    OPEN = "open"
+    CLOSED = "closed"
+    MERGED = "merged"
+
+
+class TechRoundKind(StrEnum):
+    INITIAL = "initial"
+    REVIEW = "review"
+
+
+class DecisionReviewState(StrEnum):
     APPROVED = "approved"
-    FAILED = "failed"
-    WAITING_SLOT = "waiting_slot"  # runner online but no free slot (feature 028)
+    REVIEW = "review"
 
 
 class CardStatus(StrEnum):
@@ -75,10 +76,10 @@ class CardStatus(StrEnum):
 
 
 class JobKind(StrEnum):
-    """Kind of a job in flight on a runner (feature 028); only card and stage jobs take a slot."""
+    """Kind of a job in flight on a runner (feature 028); card jobs and some epic jobs take a slot."""
 
     CARD = "card"
-    STAGE = "stage"
+    EPIC = "epic"
     DISCOVER = "discover"
 
 
@@ -96,13 +97,24 @@ class LogStream(StrEnum):
 
 
 class PipelineScope(StrEnum):
-    PHASE = "phase"
     COLUMN = "column"
-    DISCOVER = "discover"  # at most one step, target DISCOVER_TARGET (feature 019, R10)
+    # The project-level scopes have at most one step and a single target each (features 019 and 029).
+    DISCOVER = "discover"
+    TECHNICAL = "technical"
+    CARD_GENERATION = "card_generation"
+    # Runs of the delivery phases removed by feature 029: kept for their history and usage, never configurable.
+    LEGACY_PHASE = "phase"
 
 
-# The only target of the discover pipeline scope.
+# The only target of each project-level pipeline scope.
 DISCOVER_TARGET = "discover"
+TECHNICAL_TARGET = "technical"
+CARD_GENERATION_TARGET = "card_generation"
+PROJECT_SCOPE_TARGETS: dict[PipelineScope, str] = {
+    PipelineScope.DISCOVER: DISCOVER_TARGET,
+    PipelineScope.TECHNICAL: TECHNICAL_TARGET,
+    PipelineScope.CARD_GENERATION: CARD_GENERATION_TARGET,
+}
 
 
 class AgentRunStatus(StrEnum):
@@ -124,7 +136,7 @@ class UsageState(StrEnum):
 
 class UsageSource(StrEnum):
     CARD = "card"
-    STAGE = "stage"
+    EPIC = "epic"
     DISCOVER = "discover"
 
 
@@ -166,9 +178,16 @@ class AuditEventType(StrEnum):
 # ---------- discover (feature 019) ----------
 
 
+class IdeaKind(StrEnum):
+    """`product` ideas become epics; a `technical` conversation refines one epic's technical epic (029)."""
+
+    PRODUCT = "product"
+    TECHNICAL = "technical"
+
+
 class IdeaStatus(StrEnum):
     REFINING = "refining"
-    CLOSED = "closed"  # became a Delivery; read-only
+    CLOSED = "closed"  # became an Epic; read-only
     DISCARDED = "discarded"  # read-only
 
 
@@ -184,6 +203,7 @@ class DiscoverMessageKind(StrEnum):
     ANSWERS = "answers"
     ERROR = "error"
     PRD_STATUS = "prd_status"
+    REVIEW_SCOPE = "review_scope"  # system message opening a review round (feature 029)
 
 
 class DiscoverMessageState(StrEnum):
@@ -197,6 +217,7 @@ class DiscoverMessageState(StrEnum):
 class DiscoverTurnKind(StrEnum):
     CHAT = "chat"
     CLOSE = "close"  # asks the agent for the PRD
+    TECH_CLOSE = "tech_close"  # asks the technical agent for the decisions (feature 029)
 
 
 class DiscoverTurnStatus(StrEnum):

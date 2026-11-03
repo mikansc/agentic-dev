@@ -101,7 +101,7 @@ class IdeaSummary(BaseModel):
     status: IdeaStatus
     created_at: datetime
     updated_at: datetime  # last activity
-    delivery_id: uuid.UUID | None
+    epic_id: uuid.UUID | None
     has_active_turn: bool
 
 
@@ -153,4 +153,4 @@ class IdeaConfirm(BaseModel):
 
 class IdeaConfirmed(BaseModel):
     idea: IdeaRead
-    delivery_id: uuid.UUID
+    epic_id: uuid.UUID

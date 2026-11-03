@@ -29,7 +29,7 @@ def start(
             "--repo",
             "-r",
             help=(
-                "Local clone of the project's repository, used only as the origin: card and phase jobs run in"
+                "Local clone of the project's repository, used only as the origin: card and epic jobs run in"
                 " their own git worktrees (under --data-dir) and never change this clone's branch or files."
             ),
             file_okay=False,
@@ -58,7 +58,7 @@ def start(
             envvar="AGENTIC_RUNNER_DATA_DIR",
             help=(
                 "Runner data directory: holds the git worktrees of the jobs (worktrees/<project>/cards/<card>,"
-                " worktrees/<project>/deliveries/<delivery>) and the discover worktree of each project."
+                " worktrees/<project>/epics/<epic>) and the discover worktree of each project."
             ),
             file_okay=False,
         ),
@@ -90,7 +90,7 @@ def start(
     async def prune_worktrees() -> None:
         """FR-040: forget job worktrees deleted from disk while the runner was down."""
         if not await git.is_repo(repo):
-            console.print(f"[yellow]⚠ {repo} is not a git repository; card and phase jobs will fail[/]")
+            console.print(f"[yellow]⚠ {repo} is not a git repository; card and epic jobs will fail[/]")
             return
         try:
             await git.worktree_prune(repo)

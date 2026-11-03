@@ -70,10 +70,10 @@ class AgentUpdate(BaseModel):
 class Usage(BaseModel):
     scope: PipelineScope
     target: str
-    # Phase name for phase pipelines, column name for column pipelines.
+    # Column name for column pipelines, the scope's label for project-level ones.
     target_name: str
     position: int
-    # Board of a column usage (feature 026); None for phases and discover.
+    # Board of a column usage (feature 026); None for the project-level scopes.
     board_id: uuid.UUID | None = None
     board_prefix: str | None = None
     board_name: str | None = None
@@ -167,7 +167,7 @@ class AgentRunRead(BaseModel):
     id: uuid.UUID
     job_id: uuid.UUID
     card_id: uuid.UUID | None
-    delivery_id: uuid.UUID | None
+    epic_id: uuid.UUID | None
     scope: PipelineScope
     target: str
     step_index: int

@@ -15,10 +15,11 @@ import type {
   CardHandoffs,
   HandoffContent,
   CardInput,
-  Delivery,
-  DeliveryPhase,
-  DeliveryReport,
-  DeliverySummary,
+  Epic,
+  EpicInput,
+  EpicProgress,
+  EpicReport,
+  EpicSummary,
   GitHubRepositoryList,
   Idea,
   IdeaConfirm,
@@ -27,22 +28,22 @@ import type {
   IdeaStatus,
   DiscoverAnswer,
   ColumnKey,
-  ExecutionPreview,
   AuditEventPage,
   Me,
   PersonalToken,
   PersonalTokenCreate,
   PersonalTokenIssued,
-  PhaseConfig,
   Pipeline,
+  PipelineKey,
   Project,
   PipelineStep,
   ProjectCreated,
   ProjectUpdate,
   RepositoryAccess,
   SlotQueue,
-  Stage,
+  ReviewItem,
   TaskCard,
+  TechDecisionVersion,
   UsageAgentOption,
   UsageQuery,
   UsageSummary,
@@ -100,12 +101,8 @@ export function errorField<T>(error: unknown, field: string): T | undefined {
 }
 
 export type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
-export interface PipelineUpdate {
-  /** Keyed by phase key. */
-  phases?: Partial<Record<DeliveryPhase, StepWrite[]>>;
-  /** Discover agent (feature 019): omitted = unchanged, [] = unlinked, at most one item. */
-  discover?: { agent_id: string }[];
-}
+/** Project-level pipelines (features 019 and 029): omitted = unchanged, [] = unlinked, at most one item each. */
+export type PipelineUpdate = Partial<Record<PipelineKey, { agent_id: string }[]>>;
 
 /** Body of PUT /boards/{id}/columns: the whole ordered list; items without `key` are new columns. */
 export interface BoardColumnsUpdate {
@@ -131,13 +128,6 @@ export interface BoardUpdate {
   name?: string;
   description?: string | null;
   is_default?: true;
-}
-
-/** Body of PUT /phases: the whole ordered list; items without `key` are new phases. */
-export interface PhaseConfigUpdate {
-  version: number;
-  /** `description` omitted on an existing phase keeps it; `null` clears it. */
-  phases: { key?: string; name: string; description?: string | null }[];
 }
 
 /** The user has no usable GitHub authorization: they must sign in with GitHub again (409). */
@@ -194,8 +184,6 @@ export const api = {
     data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 
   getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
-  getPhases: (id: string) => data<PhaseConfig>(http.get(`/projects/${id}/phases`)),
-  updatePhases: (id: string, body: PhaseConfigUpdate) => data<PhaseConfig>(http.put(`/projects/${id}/phases`, body)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
 
@@ -224,44 +212,55 @@ export const api = {
   deleteAgent: (projectId: string, agentId: string) =>
     http.delete(`/projects/${projectId}/agents/${agentId}`).then(() => undefined),
 
-  listDeliveries: (projectId: string) => data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries`)),
-  listArchivedDeliveries: (projectId: string) =>
-    data<DeliverySummary[]>(http.get(`/projects/${projectId}/deliveries/archived`)),
-  getDeliveryReport: (projectId: string, deliveryId: string) =>
-    data<DeliveryReport>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/report`)),
-  archiveDelivery: (projectId: string, deliveryId: string, reason: string) =>
-    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/archive`, { reason })),
-  deleteDelivery: (projectId: string, deliveryId: string, confirmTitle: string) =>
+  listEpics: (projectId: string) => data<EpicSummary[]>(http.get(`/projects/${projectId}/epics`)),
+  listArchivedEpics: (projectId: string) => data<EpicSummary[]>(http.get(`/projects/${projectId}/epics/archived`)),
+  getEpic: (projectId: string, epicId: string) => data<Epic>(http.get(`/projects/${projectId}/epics/${epicId}`)),
+  createEpic: (projectId: string, body: EpicInput) => data<Epic>(http.post(`/projects/${projectId}/epics`, body)),
+  updateEpic: (projectId: string, epicId: string, body: Partial<EpicInput>) =>
+    data<Epic>(http.patch(`/projects/${projectId}/epics/${epicId}`, body)),
+  getEpicProgress: (projectId: string, epicId: string) =>
+    data<EpicProgress>(http.get(`/projects/${projectId}/epics/${epicId}/progress`)),
+  /** Starts the technical refinement: the conversation (a technical idea) and its initial round (feature 029). */
+  startTechnical: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/start`)),
+  /** Asks the technical agent for the summary and decisions of the open round. */
+  closeTechnical: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/close`)),
+  /** Sends decisions back to the technical agent: a review round on them (stale `revision` → technical_changed). */
+  reviewTechnical: (projectId: string, epicId: string, revision: number, items: ReviewItem[]) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/review`, { revision, items })),
+  /** Approves the technical epic at `revision`; its cards will go to `boardId`. */
+  approveEpic: (projectId: string, epicId: string, revision: number, boardId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/approve`, { revision, board_id: boardId })),
+  /** Prepares a `prepare_failed` epic again (feature 029, US4). */
+  retryEpicPreparation: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/prepare/retry`)),
+  /** Generates cards for the decisions changed since the last generation. */
+  generateEpicCards: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/cards/generate`)),
+  getDecisionVersions: (projectId: string, epicId: string, key: string) =>
+    data<TechDecisionVersion[]>(http.get(`/projects/${projectId}/epics/${epicId}/decisions/${key}/versions`)),
+  getEpicReport: (projectId: string, epicId: string) =>
+    data<EpicReport>(http.get(`/projects/${projectId}/epics/${epicId}/report`)),
+  archiveEpic: (projectId: string, epicId: string, reason: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/archive`, { reason })),
+  deleteEpic: (projectId: string, epicId: string, confirmTitle: string) =>
     http
-      .delete(`/projects/${projectId}/deliveries/${deliveryId}`, { data: { confirm_title: confirmTitle } })
+      .delete(`/projects/${projectId}/epics/${epicId}`, { data: { confirm_title: confirmTitle } })
       .then(() => undefined),
-  getDelivery: (projectId: string, deliveryId: string) =>
-    data<Delivery>(http.get(`/projects/${projectId}/deliveries/${deliveryId}`)),
-  createDelivery: (projectId: string, body: { title: string; objective: string }) =>
-    data<Delivery>(http.post(`/projects/${projectId}/deliveries`, body)),
-  updateStage: (projectId: string, deliveryId: string, phase: DeliveryPhase, content: string) =>
-    data<Stage>(http.put(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}`, { content })),
-  approveStage: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
-    data<Stage>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/approve`)),
-  runStage: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
-    data<Stage>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/run`)),
-  advanceDelivery: (projectId: string, deliveryId: string) =>
-    data<Delivery>(http.post(`/projects/${projectId}/deliveries/${deliveryId}/advance`)),
-  getExecutionPreview: (projectId: string, deliveryId: string) =>
-    data<ExecutionPreview>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/execution-preview`)),
 
-  /** Cards of one board (`boardId` omitted = the default board), optionally of one delivery. */
-  getBoard: (projectId: string, boardId?: string, deliveryId?: string) =>
+  /** Cards of one board (`boardId` omitted = the default board), optionally of one epic. */
+  getBoard: (projectId: string, boardId?: string, epicId?: string) =>
     data<TaskCard[]>(
       http.get(`/projects/${projectId}/board`, {
-        params: { ...(boardId ? { board_id: boardId } : {}), ...(deliveryId ? { delivery_id: deliveryId } : {}) },
+        params: { ...(boardId ? { board_id: boardId } : {}), ...(epicId ? { epic_id: epicId } : {}) },
       }),
     ),
-  listDeliveryCards: (deliveryId: string) => data<TaskCard[]>(http.get(`/deliveries/${deliveryId}/cards`)),
+  listEpicCards: (epicId: string) => data<TaskCard[]>(http.get(`/epics/${epicId}/cards`)),
   createProjectCard: (projectId: string, body: CardInput) =>
     data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
-  createCard: (deliveryId: string, body: { title: string; description: string }) =>
-    data<TaskCard>(http.post(`/deliveries/${deliveryId}/cards`, body)),
+  createEpicCard: (epicId: string, body: { title: string; description: string }) =>
+    data<TaskCard>(http.post(`/epics/${epicId}/cards`, body)),
   moveCard: (cardId: string, column: ColumnKey, opts: { position?: number; force?: boolean } = {}) =>
     data<TaskCard>(http.post(`/cards/${cardId}/move`, { column, ...opts })),
   updateCard: (cardId: string, body: Partial<CardInput>) => data<TaskCard>(http.patch(`/cards/${cardId}`, body)),
@@ -287,8 +286,6 @@ export const api = {
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/restart`, { agent_id: agentId })),
   stopCardStep: (cardId: string, stepIndex: number, agentId: string) =>
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/stop`, { agent_id: agentId })),
-  getStageRuns: (projectId: string, deliveryId: string, phase: DeliveryPhase) =>
-    data<AgentRun[]>(http.get(`/projects/${projectId}/deliveries/${deliveryId}/stages/${phase}/runs`)),
 
   // Discover (feature 019, contracts/discover-api.md).
   listIdeas: (projectId: string, params: { status?: IdeaStatus; limit?: number; offset?: number } = {}) =>

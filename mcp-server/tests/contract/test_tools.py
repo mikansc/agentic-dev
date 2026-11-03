@@ -21,12 +21,11 @@ READ_TOOLS = {
     "get_current_user",
     "list_projects",
     "get_project",
-    "list_deliveries",
-    "get_delivery",
-    "get_delivery_report",
-    "list_phase_runs",
+    "list_epics",
+    "get_epic",
+    "get_epic_report",
     "get_kanban_board",
-    "list_delivery_cards",
+    "list_epic_cards",
     "get_card",
     "list_card_runs",
     "get_card_chain",
@@ -34,18 +33,21 @@ READ_TOOLS = {
     "list_agents",
     "get_agent",
     "get_pipeline",
-    "get_phases",
     "list_boards",
     "get_global_settings",
     "get_card_handoff",
 }
-DELIVERY_TOOLS = {
-    "create_delivery",
-    "update_phase_content",
-    "approve_phase",
-    "advance_delivery",
-    "run_phase_pipeline",
-    "archive_delivery",
+EPIC_TOOLS = {
+    "create_epic",
+    "archive_epic",
+    "start_technical_refinement",
+    "send_technical_message",
+    "answer_technical_questions",
+    "close_technical_refinement",
+    "submit_technical_review",
+    "approve_epic",
+    "retry_epic_preparation",
+    "generate_epic_cards_for_changes",
 }
 KANBAN_TOOLS = {
     "create_card",
@@ -67,7 +69,6 @@ CONFIG_TOOLS = {
     "delete_agent",
     "set_pipeline",
     "set_column_auto_advance",
-    "update_phases",
 }
 DISCOVER_READ_TOOLS = {"list_ideas", "get_idea"}
 DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
@@ -79,13 +80,29 @@ DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
     "confirm_idea",
     "discard_idea",
 }
-DESTRUCTIVE_TOOLS = {"archive_delivery", "delete_agent", "delete_card", "discard_idea"}
-OUT_OF_SCOPE = {"delete_delivery", "unarchive_delivery", "rotate_runner_token", "delete_project"}
+DESTRUCTIVE_TOOLS = {"archive_epic", "delete_agent", "delete_card", "discard_idea"}
+OUT_OF_SCOPE = {"delete_epic", "unarchive_epic", "rotate_runner_token", "delete_project"}
+# Removed by feature 029 with the delivery phases.
+REMOVED = {
+    "list_deliveries",
+    "get_delivery",
+    "get_delivery_report",
+    "list_phase_runs",
+    "list_delivery_cards",
+    "get_phases",
+    "create_delivery",
+    "update_phase_content",
+    "approve_phase",
+    "advance_delivery",
+    "run_phase_pipeline",
+    "archive_delivery",
+    "update_phases",
+}
 
 # Rough check that a text is Portuguese: accents or frequent short words.
 PORTUGUESE = re.compile(r"[ãõçáéíóúâêô]|\b(de|do|da|dos|das|para|com|uma?|não|que)\b", re.IGNORECASE)
 
-P, D, C, A, I = "p1", "d1", "c1", "a1", "i1"
+P, E, C, A, I = "p1", "e1", "c1", "a1", "i1"
 
 
 @dataclass
@@ -110,26 +127,17 @@ READ_CALLS = [
     Call("list_projects", {}, "GET", "/projects", response=[]),
     Call("get_project", {"project_id": P}, "GET", f"/projects/{P}"),
     Call("get_global_settings", {}, "GET", "/settings"),
-    Call("list_deliveries", {"project_id": P}, "GET", f"/projects/{P}/deliveries", response=[]),
-    Call(
-        "list_deliveries", {"project_id": P, "archived": True}, "GET", f"/projects/{P}/deliveries/archived", response=[]
-    ),
-    Call("get_delivery", {"project_id": P, "delivery_id": D}, "GET", f"/projects/{P}/deliveries/{D}"),
-    Call("get_delivery_report", {"project_id": P, "delivery_id": D}, "GET", f"/projects/{P}/deliveries/{D}/report"),
-    Call(
-        "list_phase_runs",
-        {"project_id": P, "delivery_id": D, "phase": "discovery"},
-        "GET",
-        f"/projects/{P}/deliveries/{D}/stages/discovery/runs",
-        response=[],
-    ),
+    Call("list_epics", {"project_id": P}, "GET", f"/projects/{P}/epics", response=[]),
+    Call("list_epics", {"project_id": P, "archived": True}, "GET", f"/projects/{P}/epics/archived", response=[]),
+    Call("get_epic", {"project_id": P, "epic_id": E}, "GET", f"/projects/{P}/epics/{E}"),
+    Call("get_epic_report", {"project_id": P, "epic_id": E}, "GET", f"/projects/{P}/epics/{E}/report"),
     Call("get_kanban_board", {"project_id": P}, "GET", f"/projects/{P}/board", response=[]),
     Call(
         "get_kanban_board",
-        {"project_id": P, "delivery_id": D, "column": "doing"},
+        {"project_id": P, "epic_id": E, "column": "doing"},
         "GET",
         f"/projects/{P}/board",
-        params={"delivery_id": D},
+        params={"epic_id": E},
         response=[],
     ),
     Call(
@@ -141,18 +149,18 @@ READ_CALLS = [
         response=[],
     ),
     Call(
-        "list_delivery_cards",
-        {"delivery_id": D},
+        "list_epic_cards",
+        {"epic_id": E},
         "GET",
-        f"/deliveries/{D}/cards",
+        f"/epics/{E}/cards",
         params={"include_archived": "true"},
         response=[],
     ),
     Call(
-        "list_delivery_cards",
-        {"delivery_id": D, "include_archived": False},
+        "list_epic_cards",
+        {"epic_id": E, "include_archived": False},
         "GET",
-        f"/deliveries/{D}/cards",
+        f"/epics/{E}/cards",
         params={"include_archived": "false"},
         response=[],
     ),
@@ -206,34 +214,85 @@ READ_CALLS = [
         "/cards/c7",
         prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
-    Call("get_phases", {"project_id": P}, "GET", f"/projects/{P}/phases"),
 ]
-BASE = f"/projects/{P}/deliveries/{D}"
-DELIVERY_CALLS = [
+EPIC_CALLS = [
+    Call("retry_epic_preparation", {"project_id": P, "epic_id": E}, "POST", f"/projects/{P}/epics/{E}/prepare/retry"),
     Call(
-        "create_delivery",
-        {"project_id": P, "title": "Auth", "objective": "Login com GitHub"},
-        "POST",
-        f"/projects/{P}/deliveries",
-        body={"title": "Auth", "objective": "Login com GitHub"},
+        "generate_epic_cards_for_changes", {"project_id": P, "epic_id": E}, "POST", f"/projects/{P}/epics/{E}/cards/generate"
     ),
-    Call("create_delivery", {"project_id": P, "title": "Auth"}, "POST", f"/projects/{P}/deliveries", body={"title": "Auth"}),
     Call(
-        "update_phase_content",
-        {"project_id": P, "delivery_id": D, "phase": "discovery", "content": "Escopo"},
-        "PUT",
-        f"{BASE}/stages/discovery",
-        body={"content": "Escopo"},
-    ),
-    Call("approve_phase", {"project_id": P, "delivery_id": D, "phase": "discovery"}, "POST", f"{BASE}/stages/discovery/approve"),
-    Call("advance_delivery", {"project_id": P, "delivery_id": D}, "POST", f"{BASE}/advance"),
-    Call("run_phase_pipeline", {"project_id": P, "delivery_id": D, "phase": "discovery"}, "POST", f"{BASE}/stages/discovery/run"),
-    Call(
-        "archive_delivery",
-        {"project_id": P, "delivery_id": D, "reason": "Substituída", "confirm": True},
+        "create_epic",
+        {"project_id": P, "title": "Auth", "objective": "Login com GitHub", "prd": "# PRD"},
         "POST",
-        f"{BASE}/archive",
-        body={"reason": "Substituída"},
+        f"/projects/{P}/epics",
+        body={"title": "Auth", "objective": "Login com GitHub", "prd": "# PRD"},
+    ),
+    Call("create_epic", {"project_id": P, "title": "Auth"}, "POST", f"/projects/{P}/epics", body={"title": "Auth"}),
+    Call(
+        "archive_epic",
+        {"project_id": P, "epic_id": E, "reason": "Substituído", "confirm": True},
+        "POST",
+        f"/projects/{P}/epics/{E}/archive",
+        body={"reason": "Substituído"},
+    ),
+    Call(
+        "start_technical_refinement",
+        {"project_id": P, "epic_id": E},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/start",
+    ),
+    Call(
+        "send_technical_message",
+        {"project_id": P, "epic_id": E, "text": "Use OAuth"},
+        "POST",
+        f"/ideas/{I}/messages",
+        body={"text": "Use OAuth"},
+        prior={f"GET /projects/{P}/epics/{E}": {"technical_conversation_id": I}},
+    ),
+    Call(
+        "answer_technical_questions",
+        {"project_id": P, "epic_id": E, "answers": [{"index": 0, "selected": ["OAuth"]}]},
+        "POST",
+        f"/ideas/{I}/answers",
+        body={"question_message_id": "q2", "answers": [{"index": 0, "selected": ["OAuth"]}]},
+        prior={
+            f"GET /projects/{P}/epics/{E}": {"technical_conversation_id": I},
+            f"GET /ideas/{I}": {
+                "messages": [
+                    {"id": "q1", "kind": "questions", "payload": {"answered": True}},
+                    {"id": "q2", "kind": "questions", "payload": {"answered": False}},
+                ]
+            },
+        },
+    ),
+    Call(
+        "close_technical_refinement",
+        {"project_id": P, "epic_id": E},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/close",
+    ),
+    Call(
+        "submit_technical_review",
+        {"project_id": P, "epic_id": E, "revision": 2, "items": [{"key": "D2", "comment": "E o refresh?"}, {"key": "D5"}]},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/review",
+        body={"revision": 2, "items": [{"key": "D2", "comment": "E o refresh?"}, {"key": "D5"}]},
+    ),
+    Call(
+        "approve_epic",
+        {"project_id": P, "epic_id": E, "revision": 2},
+        "POST",
+        f"/projects/{P}/epics/{E}/approve",
+        body={"revision": 2, "board_id": "b1"},
+        prior=BOARDS,
+    ),
+    Call(
+        "approve_epic",
+        {"project_id": P, "epic_id": E, "revision": 2, "board_id": "SPEC"},
+        "POST",
+        f"/projects/{P}/epics/{E}/approve",
+        body={"revision": 2, "board_id": "b2"},
+        prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
     ),
 ]
 KANBAN_CALLS = [
@@ -256,20 +315,21 @@ KANBAN_CALLS = [
     ),
     Call(
         "create_card",
-        {"project_id": P, "delivery_id": D, "title": "Login", "description": "Com GitHub"},
+        {"project_id": P, "epic_id": E, "title": "Login", "description": "Com GitHub", "board_id": "SPEC"},
         "POST",
         f"/projects/{P}/cards",
-        body={"title": "Login", "description": "Com GitHub", "delivery_id": D},
+        body={"title": "Login", "description": "Com GitHub", "epic_id": E, "board_id": "b2"},
+        prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
     ),
     Call("update_card", {"card_id": C, "title": "Novo"}, "PATCH", f"/cards/{C}", body={"title": "Novo"}),
     Call(
         "update_card",
-        {"card_id": C, "description": "Texto", "delivery_id": D},
+        {"card_id": C, "description": "Texto", "epic_id": E},
         "PATCH",
         f"/cards/{C}",
-        body={"description": "Texto", "delivery_id": D},
+        body={"description": "Texto", "epic_id": E},
     ),
-    Call("update_card", {"card_id": C, "unlink": True}, "PATCH", f"/cards/{C}", body={"delivery_id": None}),
+    Call("update_card", {"card_id": C, "unlink": True}, "PATCH", f"/cards/{C}", body={"epic_id": None}),
     Call("delete_card", {"card_id": C, "confirm": True}, "DELETE", f"/cards/{C}", response=None),
     Call("move_card", {"card_id": C, "column": "doing"}, "POST", f"/cards/{C}/move", body={"column": "doing", "force": False}),
     Call(
@@ -328,10 +388,10 @@ CONFIG_CALLS = [
     ),
     Call(
         "update_project",
-        {"project_id": P, "max_parallel": 3, "worktree_setup_command": "uv sync"},
+        {"project_id": P, "max_parallel": 3, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
         "PATCH",
         f"/projects/{P}",
-        body={"max_parallel": 3, "worktree_setup_command": "uv sync"},
+        body={"max_parallel": 3, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
     ),
     Call(
         "update_project",
@@ -366,14 +426,10 @@ CONFIG_CALLS = [
     ),
     Call(
         "set_pipeline",
-        {"project_id": P, "phases": {"discovery": [{"agent_id": A}, {"agent_id": "a2", "chain_previous": True}]}},
+        {"project_id": P, "technical": [{"agent_id": A}], "card_generation": []},
         "PUT",
         f"/projects/{P}/pipeline",
-        body={
-            "phases": {
-                "discovery": [{"agent_id": A, "chain_previous": False}, {"agent_id": "a2", "chain_previous": True}]
-            }
-        },
+        body={"technical": [{"agent_id": A, "chain_previous": False}], "card_generation": []},
     ),
     Call(
         "set_column_auto_advance",
@@ -389,27 +445,6 @@ CONFIG_CALLS = [
         "PUT",
         "/boards/b9/columns/c_1a2b3c4d/auto-advance",
         body={"auto_advance": False},
-    ),
-    Call(
-        "update_phases",
-        {"project_id": P, "version": 3, "phases": [{"key": "discovery", "name": "Descoberta"}, {"name": "Nova"}]},
-        "PUT",
-        f"/projects/{P}/phases",
-        body={"version": 3, "phases": [{"key": "discovery", "name": "Descoberta"}, {"name": "Nova"}]},
-    ),
-    Call(
-        "update_phases",
-        {
-            "project_id": P,
-            "version": 3,
-            "phases": [{"key": "discovery", "name": "Descoberta", "description": None}, {"name": "Nova", "description": "Curta"}],
-        },
-        "PUT",
-        f"/projects/{P}/phases",
-        body={
-            "version": 3,
-            "phases": [{"key": "discovery", "name": "Descoberta", "description": None}, {"name": "Nova", "description": "Curta"}],
-        },
     ),
 ]
 DISCOVER_CALLS = [
@@ -447,11 +482,11 @@ DISCOVER_CALLS = [
         "POST",
         f"/ideas/{I}/confirm",
         body={"title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login"},
-        response={"idea": {}, "delivery_id": D},
+        response={"idea": {}, "epic_id": E},
     ),
     Call("discard_idea", {"idea_id": I, "confirm": True}, "POST", f"/ideas/{I}/discard"),
 ]
-CALLS = READ_CALLS + DELIVERY_CALLS + KANBAN_CALLS + CONFIG_CALLS + DISCOVER_CALLS
+CALLS = READ_CALLS + EPIC_CALLS + KANBAN_CALLS + CONFIG_CALLS + DISCOVER_CALLS
 
 
 @pytest.fixture
@@ -471,8 +506,8 @@ async def call(mcp: Client, name: str, arguments: dict[str, Any]) -> tuple[bool,
 
 async def test_catalog_has_exactly_the_contracted_operations(mcp: Client) -> None:
     names = set(await tools(mcp))
-    assert names == READ_TOOLS | DELIVERY_TOOLS | KANBAN_TOOLS | CONFIG_TOOLS | DISCOVER_TOOLS
-    assert not names & OUT_OF_SCOPE
+    assert names == READ_TOOLS | EPIC_TOOLS | KANBAN_TOOLS | CONFIG_TOOLS | DISCOVER_TOOLS
+    assert not names & (OUT_OF_SCOPE | REMOVED)
 
 
 async def test_every_operation_and_parameter_is_described_in_portuguese(mcp: Client) -> None:
@@ -581,20 +616,27 @@ async def test_card_logs_paginate_and_flag_older_lines(mcp: Client, mock_api: Mo
     assert (page["limit"], page["older_available"]) == (2000, False)
 
 
-async def test_long_phase_content_is_truncated(mcp: Client, mock_api: MockApi) -> None:
-    delivery = {"id": D, "stages": [{"phase": "discovery", "content": "x" * 25_000}], "cards": []}
-    mock_api.respond(f"GET /projects/{P}/deliveries/{D}", delivery)
-    _, text = await call(mcp, "get_delivery", {"project_id": P, "delivery_id": D})
-    stage = json.loads(text)["stages"][0]
-    assert len(stage["content"]) == 20_000 and stage["truncated"] is True
+async def test_long_prd_is_truncated(mcp: Client, mock_api: MockApi) -> None:
+    epic = {"id": E, "prd": "x" * 25_000, "decisions": [], "cards": []}
+    mock_api.respond(f"GET /projects/{P}/epics/{E}", epic)
+    _, text = await call(mcp, "get_epic", {"project_id": P, "epic_id": E})
+    body = json.loads(text)
+    assert len(body["prd"]) == 20_000 and body["truncated"] is True
+
+
+async def test_technical_message_before_the_refinement_starts(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(f"GET /projects/{P}/epics/{E}", {"technical_conversation_id": None})
+    is_error, text = await call(mcp, "send_technical_message", {"project_id": P, "epic_id": E, "text": "oi"})
+    assert is_error and text.startswith("conflito: o refinamento técnico ainda não começou")
+    assert len(mock_api.requests) == 1
 
 
 @pytest.mark.parametrize("confirm", [None, False])
-async def test_archive_delivery_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
-    arguments: dict[str, Any] = {"project_id": P, "delivery_id": D, "reason": "Substituída"}
+async def test_archive_epic_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
+    arguments: dict[str, Any] = {"project_id": P, "epic_id": E, "reason": "Substituído"}
     if confirm is not None:
         arguments["confirm"] = confirm
-    is_error, text = await call(mcp, "archive_delivery", arguments)
+    is_error, text = await call(mcp, "archive_epic", arguments)
     assert is_error
     assert text.startswith("validacao: arquivar é permanente; confirme com confirm=true após verificar com o usuário")
     assert mock_api.requests == []
@@ -611,8 +653,8 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     assert is_error and text.startswith("validacao: ")
 
 
-async def test_catalog_has_53_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 53
+async def test_catalog_has_54_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 54
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -696,7 +738,7 @@ async def test_delete_card_requires_confirmation(mcp: Client, mock_api: MockApi,
 
 
 @pytest.mark.parametrize(
-    "arguments", [{"card_id": C}, {"card_id": C, "unlink": True, "delivery_id": D}], ids=["nothing", "unlink+delivery"]
+    "arguments", [{"card_id": C}, {"card_id": C, "unlink": True, "epic_id": E}], ids=["nothing", "unlink+epic"]
 )
 async def test_update_card_refuses_invalid_combinations(mcp: Client, mock_api: MockApi, arguments: dict[str, Any]) -> None:
     is_error, text = await call(mcp, "update_card", arguments)
@@ -755,20 +797,12 @@ async def test_turn_starting_tools_explain_the_polling(mcp: Client) -> None:
         assert "active_turn" in (catalog[name].description or ""), name
 
 
-async def test_instructions_mention_the_idea_to_delivery_flow() -> None:
+async def test_instructions_mention_the_idea_to_epic_flow() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "create_idea" in INSTRUCTIONS and "confirm_idea" in INSTRUCTIONS
-    assert "ideia → PRD → Entrega" in INSTRUCTIONS
-
-
-async def test_update_phases_exposes_the_optional_description(mcp: Client) -> None:
-    tool = (await tools(mcp))["update_phases"]
-    phase = tool.input_schema["$defs"]["Phase"]
-    assert "description" not in phase.get("required", [])
-    types = {option.get("type") for option in phase["properties"]["description"]["anyOf"]}
-    assert types == {"string", "null"}
-    assert "reordenadas" in (tool.description or "") and "renomear e editar descrições" in (tool.description or "")
+    assert "ideia → PRD → épico" in INSTRUCTIONS
+    assert "Entrega" not in INSTRUCTIONS and "fase" not in INSTRUCTIONS
 
 
 async def test_card_key_requires_the_project(mcp: Client, mock_api: MockApi) -> None:

@@ -15,7 +15,7 @@ export interface UsageFilters {
 
 export const DEFAULT_PERIOD: UsagePeriod = '30d';
 const PERIODS: UsagePeriod[] = ['7d', '30d', 'month', 'custom'];
-const SOURCES: UsageSource[] = ['card', 'stage', 'discover'];
+const SOURCES: UsageSource[] = ['card', 'epic', 'discover'];
 const STATUSES: UsageRunStatus[] = ['success', 'failed', 'cancelled'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 

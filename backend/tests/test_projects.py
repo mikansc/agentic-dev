@@ -93,18 +93,13 @@ def test_rotating_token_changes_prefix(client: TestClient) -> None:
     assert fetched["runner_token_prefix"] == rotated["runner_token_prefix"]
 
 
-def test_default_pipeline_covers_the_refinement_phases(client: TestClient) -> None:
+def test_default_pipeline_has_the_project_level_scopes(client: TestClient) -> None:
     project = make_project(client)
     pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
-    # Execution has no phase pipeline: its agents live in the columns of each board (feature 026).
-    assert [(p["key"], p["name"]) for p in pipeline["phases"]] == [
-        ("discovery", "Discovery"),
-        ("technical_studies", "Estudos Técnicos"),
-        ("technical_decisions", "Decisões Técnicas"),
-        ("task_breakdown", "Lista de Tarefas"),
-    ]
-    assert all(p["steps"] == [] for p in pipeline["phases"])
-    assert "columns" not in pipeline
+    # Column agents live on each board (feature 026); the phase pipelines are gone (feature 029).
+    assert set(pipeline) == {"discover", "technical", "card_generation"}
+    assert [s["agent"]["name"] for s in pipeline["discover"]] == ["Discover"]
+    assert (pipeline["technical"], pipeline["card_generation"]) == ([], [])
     board = default_board(client, project["id"])
     columns = client.get(f"/api/v1/boards/{board['id']}/pipeline").json()["columns"]
     assert list(columns) == ["backlog", "todo", "doing", "review", "staging", "production"]
@@ -123,10 +118,6 @@ def _names(steps: list[dict[str, Any]]) -> list[str]:
     return [step["agent"]["name"] for step in steps]
 
 
-def _phase(pipeline: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    return next(p["steps"] for p in pipeline["phases"] if p["key"] == key)
-
-
 def test_pipeline_order_is_persisted(client: TestClient) -> None:
     project = make_project(client)
     url = f"/api/v1/projects/{project['id']}/pipeline"
@@ -134,7 +125,7 @@ def test_pipeline_order_is_persisted(client: TestClient) -> None:
     dev = make_agent(client, project["id"], can_write=True)
     tester = make_agent(client, project["id"], name="Test Writer")
     analyst = make_agent(client, project["id"], name="Analyst", prompt="Gather requirements", skills=[])
-    response = client.put(url, json={"phases": {"discovery": [{"agent_id": analyst["id"]}]}})
+    response = client.put(url, json={"card_generation": [{"agent_id": analyst["id"]}]})
     assert response.status_code == 200, response.text
     body = {"columns": {"doing": [{"agent_id": tester["id"]}, {"agent_id": dev["id"]}]}}
     assert client.put(board_url, json=body).status_code == 200
@@ -147,24 +138,37 @@ def test_pipeline_order_is_persisted(client: TestClient) -> None:
         "skills": ["git"],
         "can_write": True,
     }
-    assert _names(_phase(client.get(url).json(), "discovery")) == ["Analyst"]
+    assert _names(client.get(url).json()["card_generation"]) == ["Analyst"]
     # Partial update leaves other entries untouched.
     assert columns["review"] == []
 
     # Reorder, sending back what was read (the embedded agent is ignored).
     assert client.put(board_url, json={"columns": {"doing": columns["doing"][::-1]}}).status_code == 200
     assert _names(client.get(board_url).json()["columns"]["doing"]) == ["Backend Senior Developer", "Test Writer"]
-    assert _names(_phase(client.get(url).json(), "discovery")) == ["Analyst"]
+    assert _names(client.get(url).json()["card_generation"]) == ["Analyst"]
 
 
-def test_same_agent_can_repeat_in_a_pipeline(client: TestClient) -> None:
+def test_project_level_pipelines_take_a_single_agent(client: TestClient) -> None:
     project = make_project(client)
     reviewer = make_agent(client, project["id"], name="Reviewer")
     url = f"/api/v1/projects/{project['id']}/pipeline"
     steps = [{"agent_id": reviewer["id"]}, {"agent_id": reviewer["id"], "chain_previous": True}]
-    pipeline = client.put(url, json={"phases": {"technical_studies": steps}}).json()
-    assert _names(_phase(pipeline, "technical_studies")) == ["Reviewer", "Reviewer"]
-    assert [s["chain_previous"] for s in _phase(pipeline, "technical_studies")] == [False, True]
+    for scope in ("technical", "card_generation"):
+        response = client.put(url, json={scope: steps})
+        assert response.status_code == 422 and response.json()["code"] == "discover_too_many_steps", scope
+    # A single agent never chains: chain_previous is dropped.
+    pipeline = client.put(url, json={"card_generation": [{"agent_id": reviewer["id"], "chain_previous": True}]}).json()
+    assert [(s["agent"]["name"], s["chain_previous"]) for s in pipeline["card_generation"]] == [("Reviewer", False)]
+
+
+def test_technical_agent_reads_only_like_the_discover_one(client: TestClient) -> None:
+    project = make_project(client)
+    writer = make_agent(client, project["id"], name="Writer", can_write=True)
+    url = f"/api/v1/projects/{project['id']}/pipeline"
+    refused = client.put(url, json={"technical": [{"agent_id": writer["id"]}]})
+    assert refused.status_code == 422 and refused.json()["code"] == "discover_agent_can_write"
+    # The card generation agent is not a chat: any agent fits.
+    assert client.put(url, json={"card_generation": [{"agent_id": writer["id"]}]}).status_code == 200
 
 
 def test_pipeline_rejects_agents_of_other_projects(client: TestClient) -> None:
@@ -179,7 +183,7 @@ def test_pipeline_rejects_agents_of_other_projects(client: TestClient) -> None:
     assert response.json()["errors"] == [
         {"loc": ["columns", "doing", 1, "agent_id"], "msg": "Agent not found in project"}
     ]
-    unknown = {"phases": {"discovery": [{"agent_id": "00000000-0000-0000-0000-000000000000"}]}}
+    unknown = {"technical": [{"agent_id": "00000000-0000-0000-0000-000000000000"}]}
     assert client.put(f"/api/v1/projects/{project['id']}/pipeline", json=unknown).status_code == 422
     # Nothing was saved.
     assert client.get(board_url).json()["columns"]["doing"] == []
@@ -188,8 +192,6 @@ def test_pipeline_rejects_agents_of_other_projects(client: TestClient) -> None:
 def test_first_step_cannot_chain(client: TestClient) -> None:
     project = make_project(client)
     agent = make_agent(client, project["id"])
-    url = f"/api/v1/projects/{project['id']}/pipeline"
-    assert client.put(url, json={"phases": {"discovery": [{"agent_id": agent["id"], "chain_previous": True}]}}).status_code == 422
     board_url = f"/api/v1/boards/{default_board(client, project['id'])['id']}/pipeline"
     bad_column = {"columns": {"doing": [{"agent_id": agent["id"], "chain_previous": True}]}}
     assert client.put(board_url, json=bad_column).status_code == 422
@@ -269,7 +271,7 @@ def test_pipeline_put_replaces_or_removes_the_discover_step(client: TestClient) 
     assert [(s["agent_id"], s["chain_previous"]) for s in replaced.json()["discover"]] == [(other["id"], False)]
 
     # Omitted: nothing changes.
-    assert client.put(url, json={"phases": {}}).json()["discover"][0]["agent_id"] == other["id"]
+    assert client.put(url, json={}).json()["discover"][0]["agent_id"] == other["id"]
 
     removed = client.put(url, json={"discover": []})
     assert removed.status_code == 200 and removed.json()["discover"] == []
@@ -379,3 +381,19 @@ def test_changing_max_parallel_sends_runner_config_to_each_runner(client: TestCl
         assert client.patch(url, json={"max_parallel": 3, "name": "Again"}).status_code == 200
         assert sync_runner(first) == []
         assert sync_runner(second) == []
+
+
+def test_adr_dir_defaults_and_is_editable(client: TestClient) -> None:
+    """Feature 029: the directory of the epics' ADRs in the repository."""
+    project = make_project(client)
+    assert project["adr_dir"] == "docs/adr"
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"adr_dir": "/architecture/decisions/"})
+    assert response.status_code == 200, response.text
+    assert response.json()["adr_dir"] == "architecture/decisions"
+
+
+@pytest.mark.parametrize("value", [None, "", "../outside", "docs/../../x", "~/adr", "docs//adr"])
+def test_adr_dir_must_be_a_relative_directory(client: TestClient, value: str | None) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"adr_dir": value})
+    assert response.status_code == 422

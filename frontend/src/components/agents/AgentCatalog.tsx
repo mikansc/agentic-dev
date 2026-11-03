@@ -122,7 +122,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
         <div>
           <strong>Agentes do projeto</strong>
           <br />
-          <Muted>Cadastre cada agente uma vez e selecione-o nos pipelines de fases e colunas.</Muted>
+          <Muted>Cadastre cada agente uma vez e selecione-o nos pipelines do projeto e nas colunas dos quadros.</Muted>
         </div>
         <Button $variant="primary" onClick={() => setEditing('new')}>
           <Plus size={14} /> Novo agente

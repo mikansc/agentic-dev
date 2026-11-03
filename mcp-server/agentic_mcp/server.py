@@ -4,31 +4,37 @@ from mcp.server.mcpserver import MCPServer
 
 from agentic_mcp.client import ApiClient
 from agentic_mcp.config import Settings
-from agentic_mcp.tools import boards, config, deliveries, discover, kanban, read
+from agentic_mcp.tools import boards, config, discover, epics, kanban, read
 
 INSTRUCTIONS = """\
-O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). Cada entrega percorre as fases do \
-projeto, em ordem: o conteúdo da fase atual é gravado, aprovado e só então a entrega avança. Ao avançar da \
-Lista de Tarefas, cada tarefa vira um card no Backlog do quadro Kanban padrão do projeto. Um projeto pode ter \
-vários quadros, cada um com suas colunas e agentes: `list_boards` lista os quadros (com o prefixo e as chaves \
-das colunas); as tools de Kanban aceitam `board_id` (UUID ou prefixo, ex.: SPEC) e, sem ele, usam o quadro \
-padrão. Cada card tem uma chave legível (ex.: SPEC-7), aceita em `card_id` junto com `project_id`. Cards também podem ser criados direto no Kanban com `create_card`, avulsos (sem \
-entrega) ou vinculados a uma entrega ativa (só no quadro padrão); `update_card` e `delete_card` só valem para cards no Backlog sem \
-execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto. Cada runner executa \
-até `max_parallel` jobs ao mesmo tempo (`update_project`); com todas as vagas ocupadas, o card ou a fase fica \
-em `waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
-significando sem runner online. Para \
-reexecutar ou parar um agente específico do card, consulte `get_card_chain` e use `restart_card_agent` / \
-`stop_card_agent`. Colunas podem produzir e consumir handoff (resumo, decisões, pendências, riscos) entre \
-si; veja `get_card_handoff` e `update_card_handoff`. Para partir de uma ideia de produto (Discover): `create_idea`, converse com o agente \
-(`send_idea_message`, `answer_idea_questions`, consultando `get_idea` até `active_turn` ficar nulo), gere o PRD \
-com `close_idea` e crie a Entrega com `confirm_idea` (ideia → PRD → Entrega).
+O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). O trabalho de uma ideia vive num \
+épico: PRD, épico técnico (decisões de engenharia ligadas aos requisitos do PRD), cards no Kanban, progresso e \
+relatório. O caminho é ideia → PRD → épico: `create_idea`, converse com o agente (`send_idea_message`, \
+`answer_idea_questions`, consultando `get_idea` até `active_turn` ficar nulo), gere o PRD com `close_idea` e crie \
+o épico com `confirm_idea`, que aprova o PRD. O épico técnico é refinado numa conversa do mesmo jeito: \
+`start_technical_refinement`, `send_technical_message` / `answer_technical_questions` e \
+`close_technical_refinement`, que gera o resumo e as decisões (consulte `get_epic` até `open_round` ficar nulo). \
+Decisões a rever vão para uma nova rodada com `submit_technical_review`; com todas aprovadas, `approve_epic` \
+aprova o épico e escolhe o quadro dos cards. A aprovação prepara no runner a feature branch com as ADRs, o PR \
+draft e os cards; se falhar, use `retry_epic_preparation`, e após uma reaprovação \
+`generate_epic_cards_for_changes` gera cards só para as decisões alteradas. \
+`list_epics`, `get_epic`, `list_epic_cards` e `get_epic_report` mostram os épicos. Um projeto pode ter vários quadros, cada um com suas colunas e agentes: `list_boards` lista \
+os quadros (com o prefixo e as chaves das colunas); as tools de Kanban aceitam `board_id` (UUID ou prefixo, \
+ex.: SPEC) e, sem ele, usam o quadro padrão. Cada card tem uma chave legível (ex.: SPEC-7), aceita em `card_id` \
+junto com `project_id`. Cards são criados direto no Kanban com `create_card`, avulsos ou vinculados a um épico \
+ativo (`epic_id`, em qualquer quadro); `update_card` e `delete_card` só valem para cards no Backlog sem \
+execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto. Cada runner \
+executa até `max_parallel` jobs ao mesmo tempo (`update_project`); com todas as vagas ocupadas, o card fica em \
+`waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
+significando sem runner online. Para reexecutar ou parar um agente específico do card, consulte \
+`get_card_chain` e use `restart_card_agent` / `stop_card_agent`. Colunas podem produzir e consumir handoff \
+(resumo, decisões, pendências, riscos) entre si; veja `get_card_handoff` e `update_card_handoff`.
 
-Comece por `list_projects` para obter IDs; use `get_phases` para as chaves das fases e `get_kanban_board` \
-para os cards. As listas são paginadas (`limit`, `offset`, `next_offset`). Erros vêm como \
-"<categoria>: <mensagem>" (nao_encontrado, validacao, conflito, sem_permissao, nao_autenticado, \
-indisponivel); em `conflito/phases_changed`, leia de novo e repita. Arquivar entrega, excluir agente, \
-excluir card e descartar ideia são irreversíveis: confirme com o usuário antes de enviar `confirm=true`.\
+Comece por `list_projects` para obter IDs e use `get_kanban_board` para os cards. As listas são paginadas \
+(`limit`, `offset`, `next_offset`). Erros vêm como "<categoria>: <mensagem>" (nao_encontrado, validacao, \
+conflito, sem_permissao, nao_autenticado, indisponivel); num conflito por dado desatualizado, leia de novo e \
+repita. Arquivar épico, excluir agente, excluir card e descartar ideia são irreversíveis: confirme com o \
+usuário antes de enviar `confirm=true`.\
 """
 
 
@@ -36,6 +42,6 @@ def build_server(client: ApiClient | None = None) -> MCPServer:
     """The server with every operation registered; without `client`, one configured from the environment."""
     api = client or ApiClient(Settings.from_env())
     server: MCPServer = MCPServer("agentic-dev", instructions=INSTRUCTIONS, version="0.1.0")
-    for module in (read, boards, deliveries, kanban, config, discover):
+    for module in (read, boards, epics, kanban, config, discover):
         module.register(server, api)
     return server

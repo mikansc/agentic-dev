@@ -1,6 +1,8 @@
-export type Section = 'board' | 'discover' | 'deliveries' | 'agents' | 'runner' | 'settings';
-export type DeliveriesTab = 'active' | 'archive';
-export type PipelinesTab = 'phases' | 'discover';
+export type Section = 'board' | 'discover' | 'epics' | 'agents' | 'runner' | 'settings';
+export type EpicsTab = 'active' | 'archive';
+/** Tabs of one epic's page (feature 029). */
+export type EpicTab = 'produto' | 'tecnico' | 'tarefas';
+export type PipelinesTab = 'discover' | 'technical' | 'card_generation';
 /** Pages of the project properties, each an item of their own sidebar (feature 026). */
 export type PropertiesPage = 'general' | 'usage' | 'pipelines' | 'boards';
 
@@ -9,7 +11,7 @@ export const DEFAULT_SECTION: Section = 'board';
 export const SECTION_LABELS: Record<Section, string> = {
   board: 'Kanban',
   discover: 'Discover',
-  deliveries: 'Entregas',
+  epics: 'Épicos',
   agents: 'Agentes',
   runner: 'Runner',
   settings: 'Propriedades',
@@ -39,13 +41,13 @@ export const PROPERTIES_LABELS: Record<PropertiesPage, string> = {
 };
 
 /**
- * A page of the project properties: /settings (Geral), /settings/usage, /settings/pipelines[/discover],
+ * A page of the project properties: /settings (Geral), /settings/usage, /settings/pipelines[/technical],
  * /settings/boards[/PREFIX]. `sub` is the pipelines tab or a board prefix.
  */
 export function projectSettingsPath(projectId: string, page: PropertiesPage = 'general', sub?: string | null): string {
   const base = projectPath(projectId, 'settings');
   if (page === 'general') return base;
-  return sub && sub !== 'phases' ? `${base}/${page}/${sub}` : `${base}/${page}`;
+  return sub && sub !== 'discover' ? `${base}/${page}/${sub}` : `${base}/${page}`;
 }
 
 /** Edit page of one board, identified by its prefix (feature 026). */
@@ -74,8 +76,8 @@ export const TOKENS_PATH = '/settings/tokens';
 export const TOKENS_LABEL = 'Tokens de acesso';
 
 const SECTIONS = Object.keys(SECTION_LABELS) as Section[];
-// Default tabs are left out of the URL so /deliveries and /settings stay canonical.
-const DEFAULT_TABS = new Set(['active', 'phases', 'general']);
+// Default tabs are left out of the URL so /epics and /settings stay canonical.
+const DEFAULT_TABS = new Set(['active', 'general']);
 
 export function projectPath(projectId: string, section: Section = DEFAULT_SECTION, tab?: string | null): string {
   const base = `/projects/${projectId}/${section}`;
@@ -105,20 +107,42 @@ export function ideaPath(projectId: string, ideaId: string): string {
   return `${projectPath(projectId, 'discover')}/${ideaId}`;
 }
 
-/** PRD review of an idea, before it becomes a delivery. */
+/** PRD review of an idea, before it becomes an epic. */
 export function ideaReviewPath(projectId: string, ideaId: string): string {
   return `${ideaPath(projectId, ideaId)}/review`;
 }
 
-/** The active deliveries list with one delivery selected. */
-export function deliveryPath(projectId: string, deliveryId: string): string {
-  return `${projectPath(projectId, 'deliveries')}?delivery=${encodeURIComponent(deliveryId)}`;
+export const EPIC_TAB_LABELS: Record<EpicTab, string> = {
+  produto: 'Produto',
+  tecnico: 'Técnico',
+  tarefas: 'Tarefas',
+};
+
+/** Page of one epic, on one of its tabs; the Produto tab is the canonical address. */
+export function epicPath(projectId: string, epicId: string, tab: EpicTab = 'produto'): string {
+  const base = `${projectPath(projectId, 'epics')}/${epicId}`;
+  return tab === 'produto' ? base : `${base}/${tab}`;
 }
 
-export function parseDeliveriesTab(raw: string | undefined): DeliveriesTab {
+/** A technical decision of the epic, anchored on its row (`#D2`) in the Técnico tab. */
+export function decisionPath(projectId: string, epicId: string, key: string): string {
+  return `${epicPath(projectId, epicId, 'tecnico')}#${key}`;
+}
+
+export function parseEpicsTab(raw: string | undefined): EpicsTab {
   return raw === 'archive' ? 'archive' : 'active';
 }
 
+export function parseEpicTab(raw: string | undefined): EpicTab | null {
+  return raw === undefined ? 'produto' : raw in EPIC_TAB_LABELS ? (raw as EpicTab) : null;
+}
+
+/** The Kanban of a board filtered by one epic's cards (feature 029). */
+export function epicBoardPath(projectId: string, epicId: string, prefix?: string | null): string {
+  const base = boardPath(projectId, prefix);
+  return `${base}${base.includes('?') ? '&' : '?'}epic=${encodeURIComponent(epicId)}`;
+}
+
 export function parsePipelinesTab(raw: string | undefined): PipelinesTab {
-  return raw === 'discover' ? raw : 'phases';
+  return raw === 'technical' || raw === 'card_generation' ? raw : 'discover';
 }

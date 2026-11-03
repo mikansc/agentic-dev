@@ -10,21 +10,22 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
-from app.models.enums import COLUMN_KEY_MAX, PHASE_KEY_MAX, CardStatus, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
 
-# Key of a phase in the project's configuration (DeliveryPhaseConfig.key).
-PhaseKey = Annotated[str, Field(min_length=1, max_length=PHASE_KEY_MAX)]
 ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 
 # Runners speaking an older protocol are refused at registration: v1 would ignore `steps`,
 # v2 would ignore `previous_output` of a restarted chain (feature 016), v3 would run a
 # DISCOVER_DISPATCH as a stage job (feature 019, ADR-0012), v4 would ignore the column handoff
 # (feature 027, ADR-0017), v5 would run jobs in the user's clone and ignore the slot limit and
-# WORKTREE_* (feature 028, ADR-0018).
-RUNNER_PROTOCOL_VERSION = 6
+# WORKTREE_* (feature 028, ADR-0018), v6 would expect STAGE_DISPATCH and ignore EPIC_DISPATCH
+# (feature 029, ADR-0019).
+RUNNER_PROTOCOL_VERSION = 7
+
+EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
 
 
 class _Msg(BaseModel):
@@ -103,8 +104,8 @@ class LogStreamMsg(_Msg):
     type: Literal["LOG_STREAM"]
     task_id: uuid.UUID | None = None
     job_id: uuid.UUID | None = None
-    delivery_id: uuid.UUID | None = None
-    phase: PhaseKey | None = None
+    # Activity of an epic job (feature 029).
+    epic_id: uuid.UUID | None = None
     # Activity of a discover turn (with `job_id`), relayed to browsers as DISCOVER_LOG.
     idea_id: uuid.UUID | None = None
     stream: LogStream = LogStream.STDOUT
@@ -119,16 +120,24 @@ class JobFinished(_Msg):
     commit_hash: str | None = None
     summary: str | None = None
     error: str | None = None
+    # Feature 029: why a built-in action failed, and the card's pull request.
+    error_code: Literal["merge_conflict", "pr_failed"] | None = None
+    pr_url: str | None = None
+    pr_merged: bool | None = None
 
 
-class StageFinished(_Msg):
-    type: Literal["STAGE_FINISHED"]
-    job_id: uuid.UUID | None = None
-    delivery_id: uuid.UUID
-    phase: PhaseKey
+class EpicFinished(_Msg):
+    """End of an epic job (feature 029, contracts/runner-protocol.md)."""
+
+    type: Literal["EPIC_FINISHED"]
+    epic_id: uuid.UUID
+    job_id: uuid.UUID
+    action: EpicAction
     status: Literal["success", "failed", "cancelled"]
-    output: str = ""
     error: str | None = None
+    pr_url: str | None = None
+    pr_state: Literal["open", "closed", "merged"] | None = None
+    output: str | None = None
 
 
 class DiscoverFinished(_Msg):
@@ -177,7 +186,7 @@ RunnerMessage = Annotated[
     | JobStarted
     | LogStreamMsg
     | JobFinished
-    | StageFinished
+    | EpicFinished
     | DiscoverFinished
     | AgentRunStarted
     | AgentRunFinished,
@@ -194,7 +203,7 @@ class RunnerRegistered(_Msg):
     runner_id: uuid.UUID
     project_id: uuid.UUID
     heartbeat_interval_seconds: float
-    # Card and stage jobs the runner may run at once (feature 028); it calls slots.set_limit with it.
+    # Card and epic jobs the runner may run at once (feature 028); it calls slots.set_limit with it.
     max_parallel: int
 
 
@@ -213,17 +222,31 @@ class WorktreeSync(_Msg):
     project_id: uuid.UUID
     # Non-archived cards of the project, from every board.
     cards: list[uuid.UUID]
-    # Non-archived deliveries of the project.
-    deliveries: list[uuid.UUID]
+    # Non-archived epics of the project.
+    epics: list[uuid.UUID]
 
 
 class WorktreeRelease(_Msg):
-    """A card or delivery ended its cycle: the runner removes its worktree (feature 028)."""
+    """A card or epic ended its cycle: the runner removes its worktree (feature 028)."""
 
     type: Literal["WORKTREE_RELEASE"] = "WORKTREE_RELEASE"
     project_id: uuid.UUID
-    kind: Literal["card", "delivery"]
+    kind: Literal["card", "epic"]
     id: uuid.UUID
+
+
+class DispatchDecision(BaseModel):
+    key: str
+    title: str
+
+
+class DispatchEpic(BaseModel):
+    """The epic of a card job (feature 029): the prompt cites it and the decisions the card implements."""
+
+    id: uuid.UUID
+    title: str
+    feature_branch: str | None
+    decisions: list[DispatchDecision] = Field(default_factory=list)
 
 
 class JobDispatch(_Msg):
@@ -231,7 +254,7 @@ class JobDispatch(_Msg):
     task_id: uuid.UUID
     job_id: uuid.UUID
     # None for standalone cards; the runner does not read it for card jobs.
-    delivery_id: uuid.UUID | None = None
+    epic_id: uuid.UUID | None = None
     # Key of the card's column on its board; the names are optional for the runner, which
     # falls back to the key (feature 026, contracts/runner-protocol.md).
     column: ColumnKey
@@ -253,6 +276,8 @@ class JobDispatch(_Msg):
     handoff: DispatchHandoff | None = None
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None
+    # Feature 029: the card's epic, when it has one.
+    epic: DispatchEpic | None = None
 
 
 class JobCancel(_Msg):
@@ -262,21 +287,31 @@ class JobCancel(_Msg):
     job_id: uuid.UUID | None
 
 
-class StageDispatch(_Msg):
-    type: Literal["STAGE_DISPATCH"] = "STAGE_DISPATCH"
-    job_id: uuid.UUID
-    delivery_id: uuid.UUID
-    phase: PhaseKey
-    # Display name of `phase`; optional for the runner, which falls back to the key.
-    phase_name: str | None = None
+class EpicAdrFile(BaseModel):
+    path: str
+    content: str
+
+
+class EpicPullRequest(BaseModel):
     title: str
-    objective: str
-    # Approved artifacts of earlier phases, keyed by phase name in the project's order, so agents build on prior work.
-    context: dict[str, str]
-    steps: list[StepSpec]
-    # Feature 028: the delivery worktree is checked out (detached) at origin/<base_branch>.
+    body: str
+
+
+class EpicDispatch(_Msg):
+    """A job on an epic's feature branch (feature 029, contracts/runner-protocol.md)."""
+
+    type: Literal["EPIC_DISPATCH"] = "EPIC_DISPATCH"
+    epic_id: uuid.UUID
+    job_id: uuid.UUID
+    action: EpicAction
     base_branch: str
+    feature_branch: str
     setup_command: str | None = None
+    adrs: list[EpicAdrFile] = Field(default_factory=list)
+    commit_message: str | None = None
+    pr: EpicPullRequest | None = None
+    steps: list[StepSpec] = Field(default_factory=list)
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class DiscoverDispatch(_Msg):
@@ -284,7 +319,10 @@ class DiscoverDispatch(_Msg):
     job_id: uuid.UUID
     idea_id: uuid.UUID
     turn_id: uuid.UUID
-    kind: Literal["chat", "close"]
+    kind: Literal["chat", "close", "tech_close"]
+    # Feature 029: a technical conversation refines an epic; `context` then holds its PRD and decisions.
+    conversation_kind: Literal["product", "technical"] = "product"
+    context: dict[str, Any] = Field(default_factory=dict)
     project_name: str
     base_branch: str
     # Resumed with `--resume` when set (R3).
@@ -319,7 +357,7 @@ class CardEvent(_Msg):
 class CardDeletedEvent(_Msg):
     type: Literal["CARD_DELETED"] = "CARD_DELETED"
     card_id: uuid.UUID
-    delivery_id: uuid.UUID | None
+    epic_id: uuid.UUID | None
 
 
 class CardLogEvent(_Msg):
@@ -330,32 +368,27 @@ class CardLogEvent(_Msg):
     chunk: str
 
 
-class StageLogEvent(_Msg):
-    type: Literal["STAGE_LOG"] = "STAGE_LOG"
-    delivery_id: uuid.UUID
-    phase: PhaseKey
+class EpicLogEvent(_Msg):
+    """Output of an epic job (feature 029)."""
+
+    type: Literal["EPIC_LOG"] = "EPIC_LOG"
+    epic_id: uuid.UUID
     stream: LogStream
     chunk: str
 
 
-class DeliveryEvent(_Msg):
-    type: Literal["DELIVERY_UPDATED"] = "DELIVERY_UPDATED"
-    delivery_id: uuid.UUID
-    phase: PhaseKey
+class EpicEvent(_Msg):
+    """An epic changed; clients refetch it."""
+
+    type: Literal["EPIC_UPDATED"] = "EPIC_UPDATED"
+    epic_id: uuid.UUID
+    status: str
     archived: bool = False
 
 
-class PhasesUpdatedEvent(_Msg):
-    """The project's phase configuration was saved; clients refetch it."""
-
-    type: Literal["PHASES_UPDATED"] = "PHASES_UPDATED"
-    project_id: uuid.UUID
-    version: int
-
-
-class DeliveryDeletedEvent(_Msg):
-    type: Literal["DELIVERY_DELETED"] = "DELIVERY_DELETED"
-    delivery_id: uuid.UUID
+class EpicDeletedEvent(_Msg):
+    type: Literal["EPIC_DELETED"] = "EPIC_DELETED"
+    epic_id: uuid.UUID
 
 
 class JobStatusEvent(_Msg):

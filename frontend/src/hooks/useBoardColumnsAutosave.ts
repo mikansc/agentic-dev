@@ -6,9 +6,10 @@ import { nextStepUid } from '../components/settings/PipelineBox';
 import type { StepDraft } from '../components/settings/StepEditor';
 import { api, errorCode, errorMessage } from '../services/api';
 import type { BoardColumn, BoardColumns, BoardPipeline } from '../types/api';
-import type { AutosaveStatus } from './usePhaseAutosave';
 import { useBoardColumns, useBoardPipeline } from './useBoards';
 import { queryKeys } from './useWebSocket';
+
+export type AutosaveStatus = 'idle' | 'saving' | 'saved';
 
 /** One user action on the columns of a board, saved in order by the queue (feature 026, research R9). */
 export type ColumnIntent =
@@ -89,7 +90,7 @@ const rekey = (intent: ColumnIntent, from: string, to: string): ColumnIntent => 
   return intent;
 };
 
-/** A column shaped as an item of the phase card row (the same component edits both, feature 026). */
+/** A column shaped as an item of the card row (feature 026). */
 export function toRowItem(column: BoardColumn, position: number, steps: StepDraft[] | undefined): RowItem {
   return {
     key: column.key,
@@ -103,7 +104,7 @@ export function toRowItem(column: BoardColumn, position: number, steps: StepDraf
 }
 
 /**
- * Autosave of the columns of a board, with the behaviour of the delivery phases (usePhaseAutosave): every
+ * Autosave of the columns of a board (the delivery phases had the same behaviour before feature 029): every
  * action shows at once and is saved through a serial queue built from the latest confirmed state.
  * A failure undoes only its own action; `columns_changed` drops everything pending and reloads.
  */

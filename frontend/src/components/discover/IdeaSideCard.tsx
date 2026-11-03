@@ -2,7 +2,7 @@ import { ExternalLink, FileCheck2, FileText, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
-import { deliveryPath, ideaReviewPath } from '../../routes/paths';
+import { epicPath, ideaReviewPath } from '../../routes/paths';
 import { Button, ErrorText } from '../../styles/ui';
 import type { Idea } from '../../types/api';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -71,13 +71,13 @@ interface Props {
   discardError?: string | null;
 }
 
-/** Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the delivery). */
+/** Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the epic). */
 export function IdeaSideCard({ idea, runnerOnline, onClose, closing, onDiscard, discarding, discardError }: Props) {
   const [confirming, setConfirming] = useState(false);
   const refining = idea.status === 'refining';
   const idle = !idea.active_turn;
   const canClose = refining && idle && runnerOnline && !closing;
-  const hasActions = refining || (idea.status === 'closed' && Boolean(idea.delivery_id));
+  const hasActions = refining || (idea.status === 'closed' && Boolean(idea.epic_id));
 
   // The dialog stays outside the sticky card: sticky creates a stacking context that would trap the overlay.
   return (
@@ -101,9 +101,9 @@ export function IdeaSideCard({ idea, runnerOnline, onClose, closing, onDiscard, 
                 <FileText size={14} aria-hidden /> Revisar PRD
               </LinkButton>
             )}
-            {idea.status === 'closed' && idea.delivery_id && (
-              <LinkButton to={deliveryPath(idea.project_id, idea.delivery_id)}>
-                <ExternalLink size={14} aria-hidden /> Ver Entrega
+            {idea.status === 'closed' && idea.epic_id && (
+              <LinkButton to={epicPath(idea.project_id, idea.epic_id)}>
+                <ExternalLink size={14} aria-hidden /> Ver épico
               </LinkButton>
             )}
             {refining && (

@@ -88,7 +88,7 @@ No máximo 4 perguntas por vez; os rótulos das opções não se repetem dentro 
 Quando o usuário pedir o fechamento, responda apenas com:
 
 ```json
-{"type": "prd", "title": "Título da Entrega", "objective": "1 a 3 frases", "prd": "Markdown do PRD"}
+{"type": "prd", "title": "Título do Épico", "objective": "1 a 3 frases", "prd": "Markdown do PRD"}
 ```
 
 O PRD segue este template:
@@ -103,11 +103,15 @@ O PRD segue este template:
 ## Critérios de aceite
 ## Decisões tomadas
 ## Questões em aberto
+
+Em "Requisitos", numere cada requisito funcional como `RF-01`, `RF-02`… e cada requisito não funcional \
+como `RNF-01`…; descreva as histórias de usuário como `US-01`, `US-02`…. O refinamento técnico liga \
+cada decisão a esses identificadores.
 """
 
 DEFAULT_DISCOVER_AGENT = DiscoverAgentDefaults(
     name="Discover",
-    description="Refina ideias de produto em conversa com o usuário e gera o PRD da Entrega.",
+    description="Refina ideias de produto em conversa com o usuário e gera o PRD do Épico.",
     prompt=_PROMPT,
 )
 
@@ -117,9 +121,51 @@ DISCOVER_AGENT_NAMES = (DEFAULT_DISCOVER_AGENT.name, FALLBACK_DISCOVER_NAME)
 
 DISCOVER_CLOSE_INSTRUCTION = (
     "O usuário encerrou o refinamento. Consolide toda a conversa num PRD seguindo o template das suas "
-    'instruções. Liste em "Questões em aberto" o que não foi decidido. Responda apenas com o envelope '
+    'instruções. Numere os requisitos como `RF-NN` e `RNF-NN` e as histórias como `US-NN`. Liste em "Questões em '
+    'aberto" o que não foi decidido. Responda apenas com o envelope '
     '`{"type":"prd","title":…,"objective":…,"prd":…}`.'
 )
+
+# ---------- technical refinement (feature 029) ----------
+
+TECH_DECISIONS_FORMAT = """```json
+{
+  "type": "decisions",
+  "summary": "Resumo arquitetural em Markdown",
+  "decisions": [
+    {
+      "key": "D1",
+      "title": "Título curto da decisão",
+      "description": "O que foi decidido e por quê",
+      "requirement_refs": ["RF-03", "US-02"],
+      "cross_cutting": false,
+      "tradeoffs": "Alternativas consideradas e o que se perde",
+      "impacts": "Onde o código muda e o que isso afeta",
+      "adr": "# ADR: …  (opcional, Markdown completo)"
+    }
+  ],
+  "removed": []
+}
+```"""
+
+TECH_CLOSE_INSTRUCTION = (
+    "O usuário encerrou esta rodada do refinamento técnico. Consolide a conversa no resumo arquitetural e "
+    "na lista completa de decisões técnicas. Cada decisão cita em `requirement_refs` os requisitos do PRD "
+    "que atende (`RF-NN`, `RNF-NN`, `US-NN` ou um trecho curto do PRD) ou tem `cross_cutting: true` quando "
+    "é transversal. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
+)
+
+
+def tech_start_message(title: str, objective: str) -> str:
+    """The system message that opens the technical conversation; it is what the first turn sends."""
+    lines = [f"Refinamento técnico do épico «{title}».", ""]
+    if objective.strip():
+        lines += [f"Objetivo: {objective.strip()}", ""]
+    lines.append(
+        "O PRD aprovado e as decisões atuais estão no contexto. Leia o repositório e conduza o refinamento "
+        "técnico com o usuário."
+    )
+    return "\n".join(lines)
 
 
 def is_discover_compatible(can_write: bool, command: str | None) -> bool:

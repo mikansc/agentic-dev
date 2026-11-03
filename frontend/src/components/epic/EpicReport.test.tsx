@@ -1,0 +1,118 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { makeEpicSummary, renderWithProviders } from '../../test/utils';
+import type { EpicReport, RunResult } from '../../types/api';
+import { COLLAPSE_LINES, ReportView } from './EpicReport';
+
+function makeResult(overrides: Partial<RunResult> = {}): RunResult {
+  return {
+    agent_id: 'a1',
+    agent_name: 'Analyst',
+    scope: 'column',
+    target: 'doing',
+    target_name: 'Doing',
+    step_index: 0,
+    status: 'success',
+    output: 'Final scope',
+    error: null,
+    warnings: [],
+    skills_called: [],
+    started_at: '2026-10-24T10:00:00Z',
+    finished_at: '2026-10-24T10:01:00Z',
+    ...overrides,
+  };
+}
+
+function makeReport(overrides: Partial<EpicReport> = {}): EpicReport {
+  const epic = makeEpicSummary({
+    title: 'Autenticação',
+    status: 'completed',
+    cards_total: 1,
+    cards_done: 1,
+    archived_at: '2026-10-24T12:00:00Z',
+    archived_by: 'michael',
+    archive_reason: 'Substituído pela SSO',
+  });
+  const event = {
+    action: 'archive' as const,
+    reason: 'Substituído pela SSO',
+    actor: 'michael',
+    status: 'completed',
+    created_at: '2026-10-24T12:00:00Z',
+  };
+  return {
+    epic,
+    project: { id: 'p1', name: 'agentic-dev' },
+    prd: '# Login\n\n- RF-01 Entrar com GitHub',
+    technical_summary: 'Sessões via cookie.',
+    decisions: [{ key: 'D1', title: 'Sessão em cookie', requirement_refs: ['RF-01'], cross_cutting: false }],
+    archive: event,
+    archive_history: [event],
+    run_summary: [
+      { scope: 'column', target: 'doing', target_name: 'Doing', total: 3, success: 1, failed: 2, cancelled: 0, skipped: 0, duration_seconds: 150 },
+    ],
+    cards: [
+      {
+        id: 'c1',
+        title: 'Tela de login',
+        column: 'production',
+        status: 'success',
+        branch_name: 'feature/login',
+        commit_hash: 'abcdef1234',
+        requirement_refs: ['RF-01'],
+        decision_keys: ['D1'],
+        archived_at: null,
+        latest_runs: [makeResult({ output: 'Final scope' })],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('ReportView', () => {
+  it('shows header, PRD, technical epic, run summary, tasks and archive history', () => {
+    renderWithProviders(<ReportView report={makeReport()} />);
+
+    expect(screen.getByRole('heading', { name: 'Autenticação' })).toBeInTheDocument();
+    expect(screen.getAllByText('Substituído pela SSO').length).toBeGreaterThan(0);
+    expect(screen.getByText('agentic-dev')).toBeInTheDocument();
+    expect(screen.getAllByText('Concluído').length).toBeGreaterThan(0);
+    expect(screen.getByText('RF-01 Entrar com GitHub')).toBeInTheDocument();
+    expect(screen.getByText('Sessões via cookie.')).toBeInTheDocument();
+    expect(screen.getByText(/Sessão em cookie/)).toBeInTheDocument();
+
+    const summary = screen.getByRole('table', { name: 'Resumo de execuções' });
+    expect(within(summary).getByText('Doing')).toBeInTheDocument();
+    expect(within(summary).getByText('2 min 30 s')).toBeInTheDocument();
+
+    const card = screen.getByRole('article', { name: 'Tarefa Tela de login' });
+    expect(within(card).getByLabelText('Resposta de Analyst')).toHaveTextContent('Final scope');
+    expect(within(card).getByText(/abcdef1/)).toBeInTheDocument();
+    expect(within(card).getByText('Atende: RF-01, D1')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Histórico de arquivamento' })).toBeInTheDocument();
+  });
+
+  it('has no editing controls', () => {
+    renderWithProviders(<ReportView report={makeReport()} />);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    for (const name of [/aprovar/i, /avançar/i, /executar/i, /^arquivar$/i]) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole('button', { name: /imprimir/i })).toBeInTheDocument();
+  });
+
+  it('collapses long outputs until asked', async () => {
+    const output = Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n');
+    const report = makeReport();
+    report.cards[0]!.latest_runs = [makeResult({ output })];
+    renderWithProviders(<ReportView report={report} />);
+
+    const pre = screen.getByLabelText('Resposta de Analyst');
+    expect(output.split('\n').length).toBeGreaterThan(COLLAPSE_LINES);
+    expect(pre).toHaveStyle({ maxHeight: '20em' });
+    await userEvent.click(screen.getByRole('button', { name: 'Mostrar tudo' }));
+    expect(pre).toHaveStyle({ maxHeight: 'none' });
+    expect(screen.queryByRole('button', { name: 'Mostrar tudo' })).not.toBeInTheDocument();
+  });
+});

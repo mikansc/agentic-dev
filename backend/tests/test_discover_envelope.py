@@ -9,10 +9,13 @@ from app.models.enums import DiscoverTurnKind
 from app.schemas.discover import DiscoverAnswer
 from app.services.discover_envelope import (
     TRANSCRIPT_CUT_MARKER,
+    CardsEnvelope,
+    DecisionsEnvelope,
     PrdEnvelope,
     QuestionsEnvelope,
     TextEnvelope,
     TranscriptEntry,
+    parse_cards_envelope,
     parse_envelope,
     render_answers,
     render_transcript,
@@ -20,6 +23,7 @@ from app.services.discover_envelope import (
 
 CHAT = DiscoverTurnKind.CHAT
 CLOSE = DiscoverTurnKind.CLOSE
+TECH_CLOSE = DiscoverTurnKind.TECH_CLOSE
 
 
 def option(label: str, **extra: Any) -> dict[str, Any]:
@@ -172,3 +176,111 @@ def test_render_transcript_keeps_the_end_when_too_long() -> None:
     assert cut.startswith(TRANSCRIPT_CUT_MARKER)
     assert full.endswith(cut[len(TRANSCRIPT_CUT_MARKER):])
     assert "mensagem 99" in cut and "mensagem 0 " not in cut
+
+
+# ---------- technical decisions (feature 029) ----------
+
+
+def decision(**overrides: Any) -> dict[str, Any]:
+    return {
+        "key": "D1",
+        "title": "Reaproveitar o chat do Discover",
+        "description": "A conversa técnica é uma ideia `technical`.",
+        "requirement_refs": ["RF-03", "US-02"],
+        "cross_cutting": False,
+        "tradeoffs": "Menos código, acoplamento ao Discover",
+        "impacts": "services/discover.py",
+        **overrides,
+    }
+
+
+def decisions_envelope(*decisions: dict[str, Any], **extra: Any) -> str:
+    return json.dumps({"type": "decisions", "summary": "## Resumo", "decisions": list(decisions), **extra})
+
+
+def test_decisions_in_technical_close_are_accepted() -> None:
+    envelope = parse_envelope(decisions_envelope(decision(adr="# ADR"), removed=["D4"]), TECH_CLOSE)
+    assert isinstance(envelope, DecisionsEnvelope)
+    assert envelope.summary == "## Resumo" and envelope.removed == ["D4"]
+    assert [d.key for d in envelope.decisions] == ["D1"]
+    assert envelope.decisions[0].requirement_refs == ["RF-03", "US-02"]
+
+
+@pytest.mark.parametrize("kind", [CHAT, CLOSE])
+def test_decisions_outside_a_technical_close_are_refused(kind: DiscoverTurnKind) -> None:
+    assert parse_envelope(decisions_envelope(decision()), kind) is None
+
+
+@pytest.mark.parametrize(
+    "output",
+    [json.dumps({"type": "text", "text": "oi"}), json.dumps({"type": "prd", "title": "t", "objective": "o", "prd": "p"})],
+)
+def test_technical_close_requires_a_decisions_envelope(output: str) -> None:
+    assert parse_envelope(output, TECH_CLOSE) is None
+
+
+def test_requirement_refs_accept_ids_or_a_short_quote() -> None:
+    refs = ["RF-01", "RNF-12", "US-3", "O usuário exporta em PDF"]
+    envelope = parse_envelope(decisions_envelope(decision(requirement_refs=refs)), TECH_CLOSE)
+    assert isinstance(envelope, DecisionsEnvelope) and envelope.decisions[0].requirement_refs == refs
+
+
+@pytest.mark.parametrize("ref", ["x" * 201, "  "])
+def test_long_or_blank_requirement_quote_is_invalid(ref: str) -> None:
+    assert parse_envelope(decisions_envelope(decision(requirement_refs=[ref])), TECH_CLOSE) is None
+
+
+def test_decision_without_refs_must_be_cross_cutting() -> None:
+    assert parse_envelope(decisions_envelope(decision(requirement_refs=[])), TECH_CLOSE) is None
+    envelope = parse_envelope(decisions_envelope(decision(requirement_refs=[], cross_cutting=True)), TECH_CLOSE)
+    assert isinstance(envelope, DecisionsEnvelope) and envelope.decisions[0].cross_cutting
+
+
+@pytest.mark.parametrize("field", ["title", "description", "tradeoffs", "impacts"])
+def test_decision_fields_are_required(field: str) -> None:
+    assert parse_envelope(decisions_envelope(decision(**{field: " "})), TECH_CLOSE) is None
+    missing = decision()
+    del missing[field]
+    assert parse_envelope(decisions_envelope(missing), TECH_CLOSE) is None
+
+
+def test_malformed_keys_are_left_for_the_backend() -> None:
+    envelope = parse_envelope(decisions_envelope(decision(key="decisão 1"), decision(key="d2")), TECH_CLOSE)
+    assert isinstance(envelope, DecisionsEnvelope)
+    assert [d.key for d in envelope.decisions] == [None, "D2"]
+
+
+# ---------- card generation (feature 029, US4) ----------
+
+
+def card(**overrides: Any) -> dict[str, Any]:
+    return {"title": "Migração 0016", "description": "Critérios", "requirement_refs": ["RF-07"], "decision_keys": ["d2"], **overrides}
+
+
+def test_cards_envelope_is_parsed() -> None:
+    envelope = parse_cards_envelope("Pronto:\n```json\n" + json.dumps({"type": "cards", "cards": [card()]}) + "\n```")
+    assert isinstance(envelope, CardsEnvelope)
+    assert envelope.cards[0].decision_keys == ["D2"] and envelope.cards[0].requirement_refs == ["RF-07"]
+
+
+@pytest.mark.parametrize(
+    "cards",
+    [
+        [],
+        [card(title="x" * 301)],
+        [card(title=" ")],
+        [card(requirement_refs=[], decision_keys=[])],
+    ],
+)
+def test_invalid_cards_envelope(cards: list[dict[str, Any]]) -> None:
+    assert parse_cards_envelope(json.dumps({"type": "cards", "cards": cards})) is None
+
+
+def test_card_with_only_a_decision_is_traceable() -> None:
+    envelope = parse_cards_envelope(json.dumps({"type": "cards", "cards": [card(requirement_refs=[])]}))
+    assert isinstance(envelope, CardsEnvelope)
+
+
+def test_other_envelopes_are_not_cards() -> None:
+    assert parse_cards_envelope(json.dumps({"type": "text", "text": "oi"})) is None
+    assert parse_cards_envelope("sem json") is None

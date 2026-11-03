@@ -127,13 +127,10 @@ def test_make_default_switches_atomically_without_moving_cards(client: TestClien
     assert [(b["id"], b["is_default"]) for b in boards] == [(new["id"], True), (old["id"], False)]
     assert client.get(f"/api/v1/cards/{card['id']}").json()["board_id"] == old["id"]
 
-    # Delivery cards now go to the new default; the old one only takes standalone cards.
-    delivery = client.post(f"/api/v1/projects/{project['id']}/deliveries", json={"title": "D"}).json()
-    linked = client.post(f"/api/v1/deliveries/{delivery['id']}/cards", json={"title": "t"}).json()
+    # Epic cards created without a board go to the new default.
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    linked = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "t"}).json()
     assert linked["board_id"] == new["id"]
-    body = {"title": "t", "delivery_id": delivery["id"], "board_id": old["id"]}
-    rejected = client.post(f"/api/v1/projects/{project['id']}/cards", json=body)
-    assert rejected.json()["code"] == "delivery_card_board"
 
 
 def test_delete_rules(client: TestClient) -> None:

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     DISCOVER_TARGET,
+    TECHNICAL_TARGET,
     DiscoverAuthor,
     DiscoverIdea,
     DiscoverMessage,
@@ -30,6 +31,7 @@ from app.models import (
     DiscoverTurn,
     DiscoverTurnKind,
     DiscoverTurnStatus,
+    IdeaKind,
     IdeaStatus,
     PipelineScope,
     PipelineStep,
@@ -50,8 +52,9 @@ from app.schemas.discover import (
 )
 from app.services import projects as project_service
 from app.services.connection_manager import manager
-from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
+from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import (
+    DecisionsEnvelope,
     PrdEnvelope,
     QuestionsEnvelope,
     TextEnvelope,
@@ -67,6 +70,7 @@ from app.services.errors import (
     NotFoundError,
     NotRetryableError,
     QuestionsPendingError,
+    TechnicalConversationError,
     TurnInProgressError,
     TurnNotRunningError,
 )
@@ -75,6 +79,11 @@ if TYPE_CHECKING:
     from app.services.orchestrator import Orchestrator
 
 PRD_STATUS_TEXT = {"generating": "Gerando PRD…", "ready": "PRD gerado", "failed": "Falha ao gerar o PRD"}
+TECH_STATUS_TEXT = {
+    "generating": "Gerando decisões técnicas…",
+    "ready": "Decisões técnicas geradas",
+    "failed": "Falha ao gerar as decisões técnicas",
+}
 RUNNER_LOST = "Runner desconectado"
 NO_RUNNER = "Nenhum Local Runner online para este projeto"
 INVALID_CLOSE_REPLY = "Resposta de fechamento inválida"
@@ -140,25 +149,47 @@ async def pending_questions(session: AsyncSession, idea_id: uuid.UUID) -> Discov
     return next((card for card in cards if not (card.payload or {}).get("answered")), None)
 
 
-async def discover_step(session: AsyncSession, project_id: uuid.UUID) -> PipelineStep | None:
-    steps = await project_service.get_steps(session, project_id, PipelineScope.DISCOVER, DISCOVER_TARGET)
+# The pipeline each kind of conversation runs (feature 029: the technical one has its own agent).
+_PIPELINES = {
+    IdeaKind.PRODUCT: (PipelineScope.DISCOVER, DISCOVER_TARGET, "Nenhum agente de Discover configurado"),
+    IdeaKind.TECHNICAL: (
+        PipelineScope.TECHNICAL,
+        TECHNICAL_TARGET,
+        "Nenhum agente de refinamento técnico configurado",
+    ),
+}
+
+
+async def discover_step(
+    session: AsyncSession, project_id: uuid.UUID, kind: IdeaKind = IdeaKind.PRODUCT
+) -> PipelineStep | None:
+    scope, target, _ = _PIPELINES[kind]
+    steps = await project_service.get_steps(session, project_id, scope, target)
     return steps[0] if steps else None
 
 
 # ---------- preconditions ----------
 
 
-async def check_discover_ready(session: AsyncSession, project_id: uuid.UUID) -> PipelineStep:
-    """The project can run a discover turn now: an agent is linked and a runner is online (R7).
+async def check_discover_ready(
+    session: AsyncSession, project_id: uuid.UUID, kind: IdeaKind = IdeaKind.PRODUCT
+) -> PipelineStep:
+    """The project can run a turn of a `kind` conversation now: an agent is linked and a runner is online (R7).
 
     Checked before creating an idea too, so no idea is left without its first turn.
     """
-    step = await discover_step(session, project_id)
+    step = await discover_step(session, project_id, kind)
     if step is None:
-        raise DiscoverAgentMissingError("Nenhum agente de Discover configurado")
+        raise DiscoverAgentMissingError(_PIPELINES[kind][2])
     if not manager.runners_for(project_id):
         raise NoRunnerError(NO_RUNNER)
     return step
+
+
+def check_product(idea: DiscoverIdea) -> None:
+    """Closing into a PRD, confirming and discarding only exist for product ideas (feature 029)."""
+    if idea.kind != IdeaKind.PRODUCT:
+        raise TechnicalConversationError("A conversa técnica é fechada pelo épico")
 
 
 def check_refining(idea: DiscoverIdea) -> None:
@@ -174,11 +205,15 @@ async def check_can_start_turn(
     `answering`: the turn sends answers, which must target the pending card (checked by the caller).
     """
     check_refining(idea)
+    if idea.kind == IdeaKind.TECHNICAL:
+        from app.services import epic_technical  # deferred: it imports this module
+
+        await epic_technical.check_round_open(session, idea)
     if idea.active_turn_id is not None:
         raise TurnInProgressError("O agente ainda está respondendo")
     if not answering and await pending_questions(session, idea.id) is not None:
         raise QuestionsPendingError("Responda às perguntas pendentes antes de continuar")
-    return await check_discover_ready(session, idea.project_id)
+    return await check_discover_ready(session, idea.project_id, idea.kind)
 
 
 # ---------- writes ----------
@@ -232,9 +267,9 @@ async def start_turn(
     Without `step`, the project's discover step is loaded (DiscoverAgentMissingError when none).
     """
     if step is None:
-        step = await discover_step(session, idea.project_id)
+        step = await discover_step(session, idea.project_id, idea.kind)
         if step is None:
-            raise DiscoverAgentMissingError("Nenhum agente de Discover configurado")
+            raise DiscoverAgentMissingError(_PIPELINES[idea.kind][2])
     turn = DiscoverTurn(
         id=uuid.uuid4(),
         idea_id=idea.id,
@@ -262,14 +297,17 @@ def turn_content(turn: DiscoverTurn, trigger: DiscoverMessage | None) -> str:
     """The message a turn sends to the agent (DISCOVER_DISPATCH.message)."""
     if turn.kind == DiscoverTurnKind.CLOSE:
         return DISCOVER_CLOSE_INSTRUCTION
+    if turn.kind == DiscoverTurnKind.TECH_CLOSE:
+        return TECH_CLOSE_INSTRUCTION
     return (trigger.body or "") if trigger is not None else ""
 
 
 async def _set_prd_status(session: AsyncSession, turn: DiscoverTurn, status: str, body: str | None = None) -> None:
     trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
     if trigger is not None and trigger.kind == DiscoverMessageKind.PRD_STATUS:
+        texts = TECH_STATUS_TEXT if turn.kind == DiscoverTurnKind.TECH_CLOSE else PRD_STATUS_TEXT
         trigger.payload = {"status": status}
-        trigger.body = body or PRD_STATUS_TEXT[status]
+        trigger.body = body or texts[status]
 
 
 async def finish_turn(
@@ -287,6 +325,8 @@ async def finish_turn(
 
     - succeeded chat: the envelope becomes an agent text or questions message (raw text as fallback);
     - succeeded close: a valid `prd` envelope fills the draft, anything else fails the close;
+    - succeeded technical close: a valid `decisions` envelope is applied to the epic (epic_technical),
+      anything else fails the close and leaves the round open;
     - failed: the trigger message fails and a system error explains why;
     - cancelled: the trigger message is interrupted.
     """
@@ -305,6 +345,19 @@ async def finish_turn(
                 await _set_prd_status(session, turn, "ready")
             else:
                 status, error = DiscoverTurnStatus.FAILED, INVALID_CLOSE_REPLY
+        elif turn.kind == DiscoverTurnKind.TECH_CLOSE:
+            from app.services import epic_technical  # deferred: it imports this module
+
+            envelope = parse_envelope(output or "", turn.kind)
+            error = (
+                await epic_technical.apply_decisions(session, idea, envelope)
+                if isinstance(envelope, DecisionsEnvelope)
+                else INVALID_CLOSE_REPLY
+            )
+            if error is None:
+                await _set_prd_status(session, turn, "ready")
+            else:
+                status = DiscoverTurnStatus.FAILED
         else:
             await _add_agent_reply(session, idea, turn, output or "")
 
@@ -375,7 +428,7 @@ def idea_summary(idea: DiscoverIdea) -> IdeaSummary:
         status=idea.status,
         created_at=idea.created_at,
         updated_at=idea.updated_at,
-        delivery_id=idea.delivery_id,
+        epic_id=idea.epic_id,
         has_active_turn=idea.active_turn_id is not None,
     )
 
@@ -415,7 +468,8 @@ async def list_ideas(
     offset: int = 0,
 ) -> IdeaPage:
     """The project's ideas, most recent activity first (GET /projects/{pid}/ideas)."""
-    query = select(DiscoverIdea).where(DiscoverIdea.project_id == project_id)
+    # Technical conversations belong to their epic, not to the Discover list (feature 029).
+    query = select(DiscoverIdea).where(DiscoverIdea.project_id == project_id, DiscoverIdea.kind == IdeaKind.PRODUCT)
     if status is not None:
         query = query.where(DiscoverIdea.status == status)
     rows = (
@@ -576,6 +630,7 @@ async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.U
 async def close_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     """Asks the agent for the PRD (a close turn); the draft lands on the idea when it finishes (R9)."""
     idea = await lock_idea(session, idea_id)
+    check_product(idea)
     step = await check_can_start_turn(session, idea)
     status = await add_message(
         session,
@@ -589,35 +644,40 @@ async def close_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     return await _dispatch(session, idea, turn)
 
 
-async def confirm_idea(session: AsyncSession, idea_id: uuid.UUID, data: IdeaConfirm) -> IdeaConfirmed:
-    """Creates the delivery from the reviewed PRD and closes the idea, in one transaction (FR-034)."""
-    # Deferred: deliveries imports the orchestrator, which imports this module.
-    from app.schemas.delivery import DeliveryCreate
-    from app.services import deliveries as delivery_service
-    from app.services.delivery_archive import broadcast_delivery
+async def confirm_idea(
+    session: AsyncSession, idea_id: uuid.UUID, data: IdeaConfirm, approved_by: uuid.UUID | None
+) -> IdeaConfirmed:
+    """Creates the epic from the reviewed PRD and closes the idea, in one transaction (FR-034).
+
+    Confirming is the PRD's approval: the epic records who confirmed it (feature 029)."""
+    # Deferred: epics imports the orchestrator, which imports this module.
+    from app.schemas.epic import EpicCreate
+    from app.services import epics as epic_service
+    from app.services.epic_archive import broadcast_epic
 
     idea = await lock_idea(session, idea_id)
+    check_product(idea)
     check_refining(idea)
     if idea.active_turn_id is not None:
         raise TurnInProgressError("O agente ainda está respondendo")
     if idea.draft_prd is None:
         raise NoDraftError("Feche a ideia para gerar o PRD antes de confirmar")
-    delivery = await delivery_service.build_delivery(
-        session, idea.project_id, DeliveryCreate(title=data.title, objective=data.objective)
+    epic = epic_service.build_epic(
+        session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
     )
-    delivery_service.apply_stage_draft(delivery.stages[0], data.prd)
     idea.status = IdeaStatus.CLOSED
-    idea.delivery_id = delivery.id
+    idea.epic_id = epic.id
     idea.closed_at = utcnow()
     idea.touch()
     await session.commit()
-    await broadcast_delivery(delivery)
+    await broadcast_epic(epic)
     read = await _broadcast(session, idea)
-    return IdeaConfirmed(idea=read, delivery_id=delivery.id)
+    return IdeaConfirmed(idea=read, epic_id=epic.id)
 
 
 async def discard_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     idea = await lock_idea(session, idea_id)
+    check_product(idea)
     check_refining(idea)
     if idea.active_turn_id is not None:
         raise TurnInProgressError("O agente ainda está respondendo")

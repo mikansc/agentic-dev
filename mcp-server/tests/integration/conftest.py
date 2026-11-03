@@ -86,8 +86,8 @@ class Env:
         body: dict[str, Any] = response.json()
         return body
 
-    async def delivery(self, project_id: str, title: str = "Auth") -> dict[str, Any]:
-        response = await self.rest.post(f"/api/v1/projects/{project_id}/deliveries", json={"title": title})
+    async def epic(self, project_id: str, title: str = "Auth") -> dict[str, Any]:
+        response = await self.rest.post(f"/api/v1/projects/{project_id}/epics", json={"title": title, "prd": "# PRD"})
         assert response.status_code == 201, response.text
         body: dict[str, Any] = response.json()
         return body

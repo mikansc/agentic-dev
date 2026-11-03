@@ -1,6 +1,6 @@
 """Operate the Kanban (US3, FR-005). Moving a card goes through the same route as the UI, so the
 column's agents are dispatched and auto-advance applies exactly as on the web. Cards can also be
-created, edited and deleted straight on the board, with or without a delivery (feature 014)."""
+created, edited and deleted straight on the board, with or without an epic (feature 014)."""
 
 from typing import Annotated, Any
 
@@ -38,23 +38,21 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Cria um card no Backlog de um quadro Kanban do projeto (board_id; omitido, o quadro padrão). Informe "
-            "delivery_id para vinculá-lo a uma entrega ativa, o que só vale no quadro padrão; sem ele, o card é "
-            "avulso. Para gerar cards a partir da Lista de Tarefas, use update_phase_content + approve_phase + "
-            "advance_delivery na fase task_breakdown."
+            "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso."
         ),
     )
     async def create_card(
         project_id: ProjectId,
         title: Annotated[str, Field(description="Título do card (1 a 300 caracteres).")],
         description: Annotated[str | None, Field(description="Descrição do card, em markdown.")] = None,
-        delivery_id: Annotated[
-            str | None, Field(description="Entrega ativa do projeto à qual vincular o card (UUID); omita para card avulso.")
+        epic_id: Annotated[
+            str | None, Field(description="Épico ativo do projeto ao qual vincular o card (UUID); omita para card avulso.")
         ] = None,
         board_id: BoardRef = None,
     ) -> dict[str, Any]:
         # Omitted, the API uses the default board.
         board = await resolve_board(client, project_id, board_id) if board_id is not None else None
-        body = {"title": title, "description": description, "delivery_id": delivery_id, "board_id": board}
+        body = {"title": title, "description": description, "epic_id": epic_id, "board_id": board}
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/cards", json=body)
         return result
 
@@ -62,7 +60,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Edita título e descrição de um card e cria, troca ou remove o vínculo com uma entrega ativa. Vale "
+            "Edita título e descrição de um card e cria, troca ou remove o vínculo com um épico ativo. Vale "
             f"{NOT_EDITABLE}. Envie só o que muda."
         ),
     )
@@ -70,32 +68,32 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         card_id: CardId,
         title: Annotated[str | None, Field(description="Novo título (1 a 300 caracteres).")] = None,
         description: Annotated[str | None, Field(description="Nova descrição, em markdown.")] = None,
-        delivery_id: Annotated[
-            str | None, Field(description="Entrega ativa do mesmo projeto à qual vincular o card (UUID).")
+        epic_id: Annotated[
+            str | None, Field(description="Épico ativo do mesmo projeto ao qual vincular o card (UUID).")
         ] = None,
         unlink: Annotated[
-            bool, Field(description="true para desvincular o card da entrega (vira card avulso).")
+            bool, Field(description="true para desvincular o card do épico (vira card avulso).")
         ] = False,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
-        if unlink and delivery_id is not None:
+        if unlink and epic_id is not None:
             raise ToolError(
                 "validacao",
-                "use delivery_id ou unlink=true, não os dois",
-                detalhes={"campos": [{"campo": "unlink", "regra": "não combina com delivery_id"}]},
+                "use epic_id ou unlink=true, não os dois",
+                detalhes={"campos": [{"campo": "unlink", "regra": "não combina com epic_id"}]},
             )
-        body: dict[str, Any] = {"title": title, "description": description, "delivery_id": delivery_id}
+        body: dict[str, Any] = {"title": title, "description": description, "epic_id": epic_id}
         if unlink:
-            body["delivery_id"] = None
+            body["epic_id"] = None
         if not unlink and all(value is None for value in body.values()):
             raise ToolError(
                 "validacao",
-                "informe ao menos um de title, description, delivery_id ou unlink=true",
+                "informe ao menos um de title, description, epic_id ou unlink=true",
                 detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
             )
         card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.patch(
-            f"/cards/{card_id}", json=body, keep_null=("delivery_id",) if unlink else ()
+            f"/cards/{card_id}", json=body, keep_null=("epic_id",) if unlink else ()
         )
         return result
 

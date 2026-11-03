@@ -7,7 +7,7 @@ import { Markdown } from '../components/common/Markdown';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
-import { deliveryPath, ideaPath, SECTION_LABELS } from '../routes/paths';
+import { epicPath, ideaPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../styles/ui';
 import type { Idea, IdeaDraft } from '../types/api';
@@ -64,13 +64,12 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
 
   const confirm = useMutation({
     mutationFn: () => api.confirmIdea(idea.id, { title: title.trim(), objective: objective.trim(), prd }),
-    onSuccess: ({ idea: closed, delivery_id }) => {
+    onSuccess: ({ idea: closed, epic_id }) => {
       // Leave first: the closed idea would otherwise redirect this page back to the chat.
-      void navigate(deliveryPath(idea.project_id, delivery_id));
+      void navigate(epicPath(idea.project_id, epic_id));
       queryClient.setQueryData(queryKeys.idea(closed.id), closed);
       void queryClient.invalidateQueries({ queryKey: queryKeys.ideas(idea.project_id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.deliveries(idea.project_id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.phases(idea.project_id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.epics(idea.project_id) });
     },
   });
   const valid = title.trim().length > 0 && prd.trim().length > 0;
@@ -84,7 +83,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
     <Panel>
       <Form onSubmit={submit} aria-label="Revisão do PRD">
         <h2 style={{ margin: 0, fontSize: 18 }}>Revisar PRD</h2>
-        <Muted>Ajuste o título, o objetivo e o PRD. Ao criar a Entrega, o PRD vira o rascunho da primeira fase.</Muted>
+        <Muted>Ajuste o título, o objetivo e o PRD. Ao criar o épico, o PRD fica aprovado por você.</Muted>
         <Label>
           Título
           <Input value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -118,7 +117,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
             <ArrowLeft size={14} aria-hidden /> Voltar ao chat
           </Button>
           <Button type="submit" $variant="primary" disabled={!valid || confirm.isPending}>
-            <Check size={14} aria-hidden /> Criar Entrega
+            <Check size={14} aria-hidden /> Criar épico
           </Button>
         </Row>
       </Form>
@@ -126,7 +125,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
   );
 }
 
-/** Editable review of the PRD the agent drafted, before it becomes a delivery. */
+/** Editable review of the PRD the agent drafted, before it becomes an epic. */
 export function IdeaReviewPage() {
   const { project } = useProjectContext();
   const { ideaId = '' } = useParams();

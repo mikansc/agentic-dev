@@ -33,7 +33,7 @@ describe('DiscoverPage', () => {
     renderPage({
       items: [
         summary({ id: 'i1', title: 'Exportar PDF', updated_at: recent, has_active_turn: true }),
-        summary({ id: 'i2', title: 'Login social', status: 'closed', delivery_id: 'd1' }),
+        summary({ id: 'i2', title: 'Login social', status: 'closed', epic_id: 'd1' }),
       ],
     });
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
@@ -75,7 +75,7 @@ describe('DiscoverPage', () => {
   it('points to Pipelines when no discover agent is linked', async () => {
     renderPage({ pipeline: { ...emptyPipeline(), discover: [] } });
     const link = await screen.findByRole('link', { name: /pipelines → discover/i });
-    expect(link).toHaveAttribute('href', '/projects/p1/settings/pipelines/discover');
+    expect(link).toHaveAttribute('href', '/projects/p1/settings/pipelines');
     await userEvent.type(screen.getByLabelText('Descreva sua ideia'), 'Ideia');
     expect(screen.getByRole('button', { name: /iniciar refinamento/i })).toBeDisabled();
   });

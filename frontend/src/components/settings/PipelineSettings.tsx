@@ -29,31 +29,64 @@ const EmptyState = styled.div`
 
 export const PIPELINES_PANEL = 'pipelines-panel';
 
+/** What each project-level pipeline does, and whether its agent must be read-only (a resumed chat). */
+const PIPELINES: Record<PipelinesTab, { title: string; help: string; chat: boolean; empty: string }> = {
+  discover: {
+    title: 'Agente de Discover',
+    help: 'Conversa com você para refinar ideias até virarem um PRD. Precisa ser somente leitura e sem comando próprio.',
+    chat: true,
+    empty: 'Sem agente vinculado, o Discover fica bloqueado neste projeto.',
+  },
+  technical: {
+    title: 'Agente de refinamento técnico',
+    help:
+      'Conversa sobre o PRD de um épico e gera as decisões técnicas, ligadas aos requisitos. ' +
+      'Precisa ser somente leitura e sem comando próprio.',
+    chat: true,
+    empty: 'Sem agente vinculado, o refinamento técnico dos épicos fica bloqueado.',
+  },
+  card_generation: {
+    title: 'Agente de geração de cards',
+    help: 'Transforma o épico aprovado em cards no Backlog, cada um ligado aos requisitos e decisões que atende.',
+    chat: false,
+    empty: 'Sem agente vinculado, os cards de um épico aprovado não são gerados.',
+  },
+};
+const KEYS = Object.keys(PIPELINES) as PipelinesTab[];
+const NONE: Record<PipelinesTab, string> = { discover: '', technical: '', card_generation: '' };
+
 interface Props {
   projectId: string;
-  /** Which tab is shown; the page keeps it in the URL. The phases tab is DeliveryPhasesTab (autosaved). */
-  tab: Exclude<PipelinesTab, 'phases'>;
+  /** Which pipeline is shown; the page keeps it in the URL. */
+  tab: PipelinesTab;
   /** Tab list, rendered below the save bar. */
   tabs?: ReactNode;
   onOpenAgents: () => void;
 }
 
-/** The discover agent, saved with "Salvar pipeline". Column agents live on each board (feature 026). */
+/** The agents of the project-level pipelines (one each), saved with "Salvar pipeline". Column agents live on
+ * each board (feature 026). */
 export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) {
   const queryClient = useQueryClient();
   const pipeline = useQuery({ queryKey: queryKeys.pipeline(projectId), queryFn: () => api.getPipeline(projectId) });
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
-  // Discover agent id ('' = none): the discover pipeline has a single step without chaining.
-  const [discover, setDiscover] = useState('');
+  // Agent id of each pipeline ('' = none): a single step without chaining.
+  const [selected, setSelected] = useState<Record<PipelinesTab, string>>(NONE);
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
-    if (pipeline.data && !dirty) setDiscover(pipeline.data.discover?.[0]?.agent_id ?? '');
+    if (pipeline.data && !dirty) {
+      const data = pipeline.data;
+      setSelected(Object.fromEntries(KEYS.map((key) => [key, data[key]?.[0]?.agent_id ?? ''])) as Record<PipelinesTab, string>);
+    }
   }, [pipeline.data, dirty]);
 
   const save = useMutation({
-    // Phases are autosaved by DeliveryPhasesTab: sending them here would overwrite them with a stale draft.
-    mutationFn: () => api.updatePipeline(projectId, { discover: discover ? [{ agent_id: discover }] : [] }),
+    mutationFn: () =>
+      api.updatePipeline(
+        projectId,
+        Object.fromEntries(KEYS.map((key) => [key, selected[key] ? [{ agent_id: selected[key] }] : []])),
+      ),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.pipeline(projectId), data);
       setDirty(false);
@@ -81,59 +114,56 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
   }
 
   const known = new Set(catalog.map((a) => a.id));
-  const invalid = discover !== '' && !known.has(discover);
-  const discoverAgents = catalog.filter(isDiscoverCompatible);
-  const linked = catalog.find((a) => a.id === discover);
+  const invalid = KEYS.some((key) => selected[key] !== '' && !known.has(selected[key]));
+  const config = PIPELINES[tab];
+  const value = selected[tab];
+  const compatible = (agent: Agent) => !config.chat || isDiscoverCompatible(agent);
+  const options = catalog.filter(compatible);
+  const linked = catalog.find((a) => a.id === value);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <Row $justify="space-between">
-        <Muted>Escolha o agente que conversa com você no Discover.</Muted>
+        <Muted>Escolha o agente de cada pipeline do projeto.</Muted>
         <Button $variant="primary" onClick={() => save.mutate()} disabled={!dirty || invalid || save.isPending}>
           <Save size={14} /> Salvar pipeline
         </Button>
       </Row>
-      {invalid && <ErrorText>O agente vinculado não existe mais: escolha outro agente.</ErrorText>}
+      {invalid && <ErrorText>Um agente vinculado não existe mais: escolha outro agente.</ErrorText>}
       {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
 
       {tabs}
       <TabPanel id={PIPELINES_PANEL} aria-labelledby={tabElementId(PIPELINES_PANEL, tab)}>
-        {tab === 'discover' && (
-          <Panel data-testid="pipeline-discover" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 560 }}>
-            <strong>Agente de Discover</strong>
-            <Muted>
-              Conversa com você para refinar ideias até virarem um PRD. Precisa ser somente leitura e sem comando próprio.
-            </Muted>
-            <Label>
-              Agente
-              <Select
-                aria-label="Agente de Discover"
-                value={discover}
-                onChange={(e) => {
-                  setDiscover(e.target.value);
-                  setDirty(true);
-                }}
-              >
-                <option value="">Nenhum</option>
-                {discoverAgents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-                {linked && !isDiscoverCompatible(linked) && (
-                  <option value={linked.id}>{linked.name} (incompatível)</option>
-                )}
-              </Select>
-            </Label>
-            {linked && !isDiscoverCompatible(linked) && (
-              <ErrorText>O agente vinculado pode gravar ou tem comando próprio: escolha outro agente.</ErrorText>
-            )}
-            {discover === '' && <Muted>Sem agente vinculado, o Discover fica bloqueado neste projeto.</Muted>}
-            {discoverAgents.length === 0 && (
-              <Muted>Nenhum agente compatível: cadastre um agente sem permissão de escrita e sem comando.</Muted>
-            )}
-          </Panel>
-        )}
+        <Panel data-testid={`pipeline-${tab}`} style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 560 }}>
+          <strong>{config.title}</strong>
+          <Muted>{config.help}</Muted>
+          <Label>
+            Agente
+            <Select
+              aria-label={config.title}
+              value={value}
+              onChange={(e) => {
+                setSelected({ ...selected, [tab]: e.target.value });
+                setDirty(true);
+              }}
+            >
+              <option value="">Nenhum</option>
+              {options.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+              {linked && !compatible(linked) && <option value={linked.id}>{linked.name} (incompatível)</option>}
+            </Select>
+          </Label>
+          {linked && !compatible(linked) && (
+            <ErrorText>O agente vinculado pode gravar ou tem comando próprio: escolha outro agente.</ErrorText>
+          )}
+          {value === '' && <Muted>{config.empty}</Muted>}
+          {config.chat && options.length === 0 && (
+            <Muted>Nenhum agente compatível: cadastre um agente sem permissão de escrita e sem comando.</Muted>
+          )}
+        </Panel>
       </TabPanel>
     </div>
   );

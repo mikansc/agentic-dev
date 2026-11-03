@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -8,8 +9,9 @@ import { CardFormDialog } from '../components/kanban/CardFormDialog';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { boardPath, SECTION_LABELS } from '../routes/paths';
-import { errorMessage } from '../services/api';
+import { queryKeys } from '../hooks/useWebSocket';
+import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
+import { api, errorMessage } from '../services/api';
 import { Button, ErrorText, Muted, Row } from '../styles/ui';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
@@ -24,9 +26,20 @@ const Notice = styled.p`
   background: ${({ theme }) => theme.colors.primaryMuted};
 `;
 
+const Chip = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: ${({ theme }) => theme.colors.primaryMuted};
+`;
+
 /**
  * The project's Kanban. Which board shows comes from `?board=PREFIX` (feature 026, R13): without it, the
  * default board; an unknown prefix falls back to the default, drops the query (replace) and says so.
+ * `?epic=<id>` shows only the cards of that epic (feature 029), with a chip that removes the filter.
  */
 export function BoardPage() {
   const { project, openCard } = useProjectContext();
@@ -38,6 +51,12 @@ export function BoardPage() {
   useDocumentTitle(SECTION_LABELS.board, project.name);
 
   const requested = params.get('board');
+  const epicId = params.get('epic') ?? undefined;
+  const epic = useQuery({
+    queryKey: queryKeys.epic(project.id, epicId ?? ''),
+    queryFn: () => api.getEpic(project.id, epicId!),
+    enabled: !!epicId,
+  });
   const fromQuery = boardByPrefix(boards.data, requested);
   const board = fromQuery ?? defaultBoard(boards.data);
   const unknown = !!requested && !!boards.data && !fromQuery;
@@ -45,7 +64,7 @@ export function BoardPage() {
   useEffect(() => {
     if (!unknown) return;
     setNotFound(true);
-    setParams({}, { replace: true });
+    setParams(epicId ? { epic: epicId } : {}, { replace: true });
   }, [unknown, setParams]);
 
   if (boards.isLoading) return <Muted>Carregando quadros…</Muted>;
@@ -70,18 +89,35 @@ export function BoardPage() {
             onChange={(next) => {
               setNotFound(false);
               // A new history entry per switch; the default board keeps the canonical URL, without the query.
-              void navigate(boardPath(project.id, next.is_default ? null : next.prefix));
+              const prefix = next.is_default ? null : next.prefix;
+              void navigate(epicId ? epicBoardPath(project.id, epicId, prefix) : boardPath(project.id, prefix));
             }}
           />
-          <Muted>
-            {board.description ?? 'Mover um card dispara os agentes da coluna de destino.'}
-          </Muted>
+          {epicId ? (
+            <Chip>
+              Épico: {epic.data?.title ?? '…'}
+              <Button
+                type="button"
+                $variant="ghost"
+                aria-label="Remover filtro do épico"
+                onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.delete('epic');
+                  setParams(next);
+                }}
+              >
+                <X size={12} />
+              </Button>
+            </Chip>
+          ) : (
+            <Muted>{board.description ?? 'Mover um card dispara os agentes da coluna de destino.'}</Muted>
+          )}
         </Row>
         <Button $variant="primary" onClick={() => setCreating(true)}>
           <Plus size={14} /> Novo card
         </Button>
       </Row>
-      <Board key={board.id} projectId={project.id} boardId={board.id} onOpenCard={openCard} />
+      <Board key={board.id} projectId={project.id} boardId={board.id} epicId={epicId} onOpenCard={openCard} />
       {creating && <CardFormDialog projectId={project.id} boardId={board.id} onClose={() => setCreating(false)} />}
     </>
   );

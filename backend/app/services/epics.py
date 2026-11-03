@@ -1,0 +1,262 @@
+"""Epics: the work of one idea, from the approved PRD to the merge of its feature branch (feature 029)."""
+
+import uuid
+from collections.abc import Iterable
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.current_user import CurrentUser
+from app.models import (
+    BoardColumn,
+    DecisionReviewState,
+    DiscoverIdea,
+    Epic,
+    EpicStatus,
+    IdeaKind,
+    KanbanBoard,
+    TaskCard,
+    TechDecision,
+    TechRound,
+    User,
+)
+from app.models.mixins import utcnow
+from app.schemas.epic import ColumnCount, EpicCreate, EpicProgress, EpicRead, EpicSummary, EpicUpdate
+from app.schemas.task_card import TaskCardRead
+from app.schemas.tech_decision import TechDecisionRead, TechDecisionVersionRead, TechRoundRead
+from app.services import epic_execution
+from app.services.epic_archive import broadcast_epic, ensure_active
+from app.services.errors import (
+    BoardNotFoundError,
+    EpicStateError,
+    NotFoundError,
+    RoundOpenError,
+    TechnicalChangedError,
+)
+
+
+async def get_epic(session: AsyncSession, epic_id: uuid.UUID, *, with_cards: bool = False) -> Epic:
+    options = [selectinload(Epic.cards)] if with_cards else []
+    epic = await session.scalar(
+        select(Epic).options(*options).where(Epic.id == epic_id).execution_options(populate_existing=True)
+    )
+    if epic is None:
+        raise NotFoundError("Epic not found")
+    return epic
+
+
+def build_epic(
+    session: AsyncSession, project_id: uuid.UUID, data: EpicCreate, approved_by: uuid.UUID | None
+) -> Epic:
+    """A new epic with its PRD approved by `approved_by`, added but neither flushed nor committed, so
+    callers can compose it in a larger transaction (discover confirm, feature 019)."""
+    epic = Epic(
+        id=uuid.uuid4(),
+        project_id=project_id,
+        title=data.title,
+        objective=data.objective,
+        prd=data.prd,
+        status=EpicStatus.PLANNING,
+        prd_approved_at=utcnow(),
+        prd_approved_by_id=approved_by,
+    )
+    session.add(epic)
+    return epic
+
+
+async def create_epic(session: AsyncSession, project_id: uuid.UUID, data: EpicCreate, user: CurrentUser) -> Epic:
+    epic = build_epic(session, project_id, data, user.id)
+    await session.commit()
+    await broadcast_epic(epic)
+    return await get_epic(session, epic.id, with_cards=True)
+
+
+async def update_epic(session: AsyncSession, epic: Epic, data: EpicUpdate) -> Epic:
+    ensure_active(epic)
+    changes = data.model_dump(exclude_unset=True, exclude_none=True)
+    if "prd" in changes and epic.status != EpicStatus.PLANNING:
+        raise EpicStateError("O PRD só pode ser editado enquanto o épico está em planejamento")
+    for key, value in changes.items():
+        setattr(epic, key, value)
+    await session.commit()
+    await broadcast_epic(epic)
+    return await get_epic(session, epic.id, with_cards=True)
+
+
+async def approve_epic(
+    session: AsyncSession, epic: Epic, revision: int, board_id: uuid.UUID, user: CurrentUser
+) -> None:
+    """The second gate: approves the technical epic at `revision` and starts preparing it (FR-019).
+
+    Every decision must be approved and no round open; `board_id` (any board of the project) receives
+    the cards.
+    """
+    ensure_active(epic)
+    if epic.status != EpicStatus.PLANNING:
+        raise EpicStateError("Só um épico em planejamento pode ser aprovado")
+    if await session.scalar(select(TechRound.id).where(TechRound.epic_id == epic.id, TechRound.closed_at.is_(None))):
+        raise RoundOpenError("Feche a rodada do refinamento técnico antes de aprovar")
+    if epic.technical_revision == 0:
+        raise EpicStateError("Refine o épico técnico antes de aprovar")
+    if revision != epic.technical_revision:
+        raise TechnicalChangedError("O épico técnico mudou; recarregue")
+    in_review = await session.scalar(
+        select(func.count()).where(
+            TechDecision.epic_id == epic.id,
+            TechDecision.removed_at.is_(None),
+            TechDecision.review_state == DecisionReviewState.REVIEW,
+        )
+    )
+    if in_review:
+        raise EpicStateError("Há decisões marcadas para revisão")
+    board = await session.get(KanbanBoard, board_id)
+    if board is None or board.project_id != epic.project_id:
+        raise BoardNotFoundError("Quadro não encontrado no projeto")
+    epic.approved_at = utcnow()
+    epic.approved_by_id = user.id
+    epic.approved_revision = revision
+    epic.target_board_id = board.id
+    epic.status = EpicStatus.PREPARING
+    epic.prepare_error = None
+    await session.commit()
+    await on_approved(session, epic)
+    await broadcast_epic(epic)
+
+
+async def on_approved(session: AsyncSession, epic: Epic) -> None:
+    """What follows an approval: preparing the feature branch, ADRs and cards (US4)."""
+    await epic_execution.start_preparation(session, epic)
+
+
+async def card_counts(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int]]:
+    """(cards, archived cards) of each epic, in one query."""
+    ids = list(epic_ids)
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(TaskCard.epic_id, func.count(), func.count().filter(TaskCard.is_archived.is_(True)))
+        .where(TaskCard.epic_id.in_(ids))
+        .group_by(TaskCard.epic_id)
+    )
+    return {epic_id: (total, done) for epic_id, total, done in rows.all() if epic_id is not None}
+
+
+async def summaries(session: AsyncSession, epics: list[Epic]) -> list[EpicSummary]:
+    counts = await card_counts(session, (e.id for e in epics))
+    return [
+        EpicSummary.model_validate(e).model_copy(
+            update={"cards_total": counts.get(e.id, (0, 0))[0], "cards_done": counts.get(e.id, (0, 0))[1]}
+        )
+        for e in epics
+    ]
+
+
+async def _login(session: AsyncSession, user_id: uuid.UUID | None) -> str | None:
+    if user_id is None:
+        return None
+    return await session.scalar(select(User.github_login).where(User.id == user_id))
+
+
+async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecisionRead]:
+    """The epic's decisions that were not removed, in order, with their current and previous versions."""
+    decisions = (
+        await session.scalars(
+            select(TechDecision)
+            .options(selectinload(TechDecision.versions))
+            .where(TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None))
+            .order_by(TechDecision.position)
+        )
+    ).all()
+    out = []
+    for decision in decisions:
+        by_version = {v.version: v for v in decision.versions}
+        previous = by_version.get(decision.current_version - 1)
+        out.append(
+            TechDecisionRead(
+                key=decision.key,
+                position=decision.position,
+                review_state=decision.review_state,
+                review_comment=decision.review_comment,
+                changed_in_round_seq=decision.changed_in_round_seq,
+                current=TechDecisionVersionRead.model_validate(by_version[decision.current_version]),
+                previous=TechDecisionVersionRead.model_validate(previous) if previous is not None else None,
+                versions_count=len(decision.versions),
+            )
+        )
+    return out
+
+
+# Filled by to_read from other tables, not read from the Epic row.
+_COMPUTED = {
+    "decisions",
+    "open_round",
+    "last_round",
+    "source_idea_id",
+    "technical_conversation_id",
+    "prd_approved_by",
+    "approved_by",
+    "cards",
+    "job_state",
+}
+
+
+async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
+    """The epic with its cards (loaded by get_epic(with_cards=True)), technical epic, counts and approvers."""
+    total, done = (await card_counts(session, [epic.id])).get(epic.id, (0, 0))
+    open_round = await session.scalar(
+        select(TechRound).where(TechRound.epic_id == epic.id, TechRound.closed_at.is_(None))
+    )
+    last_round = await session.scalar(
+        select(TechRound)
+        .where(TechRound.epic_id == epic.id, TechRound.closed_at.is_not(None))
+        .order_by(TechRound.seq.desc())
+        .limit(1)
+    )
+    ideas = dict(
+        (await session.execute(select(DiscoverIdea.kind, DiscoverIdea.id).where(DiscoverIdea.epic_id == epic.id))).all()
+    )
+    fields = {name: getattr(epic, name) for name in EpicRead.model_fields if name not in _COMPUTED and hasattr(epic, name)}
+    return EpicRead.model_validate(
+        {
+            **fields,
+            "cards_total": total,
+            "cards_done": done,
+            "prd_approved_by": await _login(session, epic.prd_approved_by_id),
+            "approved_by": await _login(session, epic.approved_by_id),
+            "source_idea_id": ideas.get(IdeaKind.PRODUCT),
+            "technical_conversation_id": ideas.get(IdeaKind.TECHNICAL),
+            "open_round": TechRoundRead.model_validate(open_round) if open_round is not None else None,
+            "last_round": TechRoundRead.model_validate(last_round) if last_round is not None else None,
+            "decisions": await decisions_read(session, epic.id),
+            "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
+            # A failed job keeps its action (for "Tentar de novo") but is neither queued nor running.
+            "job_state": "running" if epic.job_id else "queued" if epic.job_queued_at else None,
+        }
+    )
+
+
+async def progress(session: AsyncSession, epic: Epic) -> EpicProgress:
+    """Total and done (archived) cards, and active cards per column of each board they are on."""
+    total, done = (await card_counts(session, [epic.id])).get(epic.id, (0, 0))
+    rows = await session.execute(
+        select(KanbanBoard.id, KanbanBoard.name, TaskCard.column, BoardColumn.name, BoardColumn.position, func.count())
+        .join(KanbanBoard, KanbanBoard.id == TaskCard.board_id)
+        .outerjoin(
+            BoardColumn,
+            (BoardColumn.board_id == TaskCard.board_id)
+            & (BoardColumn.key == TaskCard.column)
+            & BoardColumn.removed_at.is_(None),
+        )
+        .where(TaskCard.epic_id == epic.id, TaskCard.is_archived.is_(False))
+        .group_by(KanbanBoard.id, KanbanBoard.name, TaskCard.column, BoardColumn.name, BoardColumn.position)
+        .order_by(KanbanBoard.name, BoardColumn.position)
+    )
+    return EpicProgress(
+        total=total,
+        done=done,
+        by_column=[
+            ColumnCount(board_id=board_id, board_name=board_name, column=column, column_name=column_name or column, count=count)
+            for board_id, board_name, column, column_name, _, count in rows.all()
+        ],
+    )
