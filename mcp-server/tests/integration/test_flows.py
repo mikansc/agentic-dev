@@ -305,8 +305,9 @@ async def test_us4_create_agent_and_put_it_in_review(env: Env) -> None:
 
 async def test_us4_delete_agent_in_use_lists_usages(env: Env) -> None:
     project, _ = await _card_with_doing_agent(env)
-    # Every project also has the seeded "Discover" agent (feature 019).
-    [agent] = [a for a in (await env.read.call("list_agents", project_id=project["id"]))["items"] if a["name"] != "Discover"]
+    # Every project also has the seeded stage defaults (features 019 and 030).
+    defaults = {"Discover", "Arquiteto técnico", "Gerador de cards"}
+    [agent] = [a for a in (await env.read.call("list_agents", project_id=project["id"]))["items"] if a["name"] not in defaults]
     failure = await env.write.fail("delete_agent", project_id=project["id"], agent_id=agent["id"], confirm=True)
     assert failure.categoria == "conflito"
     assert failure.payload["detalhes"]["usages"]

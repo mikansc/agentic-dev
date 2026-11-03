@@ -276,6 +276,15 @@ def test_card_generation_prompt() -> None:
     assert "Cards que já existem" not in full
 
 
+def test_card_generation_prompt_asks_for_the_card_structure_and_order() -> None:
+    prompt = build_card_generation_prompt({"feature_branch": BRANCH, "context": {"prd": "p", "scope": "all"}})
+    assert "## Objetivo, ## Escopo, ## Critérios de aceite e ## Dependências" in prompt
+    assert "devolva os cards na ordem de execução" in prompt
+    # The envelope keys stay as in feature 029.
+    for key in ('"type": "cards"', '"cards"', '"title"', '"description"', '"requirement_refs"', '"decision_keys"'):
+        assert key in prompt
+
+
 async def test_cancelled_generation_is_reported(repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
     rec = Recorder()
     runner = executor(repo, tmp_path, rec)

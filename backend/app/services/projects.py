@@ -18,7 +18,7 @@ from app.schemas.agents import AgentSummary, StepRead, StepWrite
 from app.schemas.ws_messages import RunnerConfig
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.services import boards as board_service
-from app.services.discover_defaults import ensure_discover_defaults
+from app.services.default_agents import ensure_default_agents
 from app.services.connection_manager import manager
 from app.services.errors import (
     DiscoverAgentCanWriteError,
@@ -42,7 +42,7 @@ async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Pr
     project.boards = [await board_service.new_default_board(session, project)]
     session.add(project)
     await session.flush()
-    await ensure_discover_defaults(session, project)
+    await ensure_default_agents(session, project)
     token = await issue_runner_token(session, project)
     await session.commit()
     return project, token
