@@ -9,14 +9,15 @@ import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { Agent, BoardColumn } from '../../types/api';
 import type { StepDraft } from '../settings/StepEditor';
 import { nextStepUid } from '../settings/PipelineBox';
+import { HINT_INITIAL, HINT_NO_AGENTS } from './handoff';
+
+export { HINT_INITIAL, HINT_NO_AGENTS };
 
 /** Name of the preset agent offered as the review column's first step (backend agent_presets.PR_WRITER). */
 export const PR_WRITER_NAME = 'PR writer';
 /** The column whose runner action opens the PR (backend COLUMN_ACTIONS). */
 export const REVIEW_KEY = 'review';
 
-export const HINT_INITIAL = 'A coluna inicial não troca handoff';
-export const HINT_NO_AGENTS = 'Adicione ao menos um agente para produzir handoff';
 export const PR_WRITER_OFFER =
   'Adicionar o agente PR writer como primeiro passo? Ele reescreve o corpo do PR a partir do handoff.';
 
