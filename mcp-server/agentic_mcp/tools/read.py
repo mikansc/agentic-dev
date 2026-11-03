@@ -329,7 +329,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Pipelines do projeto: o agente do Discover (discover), do refinamento técnico (technical) e da geração "
             "de cards (card_generation) e, de um quadro Kanban (board_id; omitido, o quadro padrão), os agentes de "
-            "cada coluna, em ordem, e se a coluna avança automaticamente (auto_advance)."
+            "cada coluna, em ordem, se a coluna avança automaticamente (auto_advance) e se ela produz e consome "
+            "handoff (handoff_produces, handoff_consumes)."
         ),
     )
     async def get_pipeline(project_id: ProjectId, board_id: BoardRef = None) -> dict[str, Any]:
@@ -339,7 +340,13 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         columns = (await client.get(f"/boards/{board}/columns"))["columns"]
         result["board_id"] = board
         result["columns"] = {
-            c["key"]: {"name": c["name"], "steps": steps.get(c["key"], []), "auto_advance": c["auto_advance"]}
+            c["key"]: {
+                "name": c["name"],
+                "steps": steps.get(c["key"], []),
+                "auto_advance": c["auto_advance"],
+                "handoff_produces": c.get("handoff_produces", False),
+                "handoff_consumes": c.get("handoff_consumes", False),
+            }
             for c in columns
         }
         return result
