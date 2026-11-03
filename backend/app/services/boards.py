@@ -40,6 +40,7 @@ from app.schemas.board import (
     BoardPipelineUpdate,
     BoardRead,
     BoardUpdate,
+    HandoffUpdate,
 )
 from app.schemas.ws_messages import AgentsChanged, BoardsUpdatedEvent
 from app.services import app_settings
@@ -516,6 +517,29 @@ async def set_column_auto_advance(
 ) -> BoardColumnsRead:
     column = await get_active_column(session, board.id, key)
     column.auto_advance = auto_advance and column.role != ColumnRole.FINAL
+    board.columns_version += 1
+    await session.commit()
+    await _broadcast(board.project_id)
+    return await get_columns(session, board)
+
+
+async def set_column_handoff(
+    session: AsyncSession, board: KanbanBoard, key: str, data: HandoffUpdate
+) -> BoardColumnsRead:
+    """Changes only the flags sent and checks the resulting state with the rules of the columns PUT (D5)."""
+    column = await get_active_column(session, board.id, key)
+    produces = column.handoff_produces if data.handoff_produces is None else data.handoff_produces
+    consumes = column.handoff_consumes if data.handoff_consumes is None else data.handoff_consumes
+    error = _handoff_error(
+        initial=column.role == ColumnRole.INITIAL,
+        produces=produces,
+        consumes=consumes,
+        has_agents=bool((await _step_counts(session, board.id)).get(key)),
+    )
+    if error is not None:
+        raise ColumnsInvalidError("Handoff inválido", errors=[error])
+    column.handoff_produces = produces
+    column.handoff_consumes = consumes
     board.columns_version += 1
     await session.commit()
     await _broadcast(board.project_id)
