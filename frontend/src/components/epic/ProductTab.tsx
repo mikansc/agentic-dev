@@ -6,6 +6,7 @@ import { api, errorMessage } from '../../services/api';
 import { authorLabel } from '../../services/authorship';
 import { Button, ErrorText, Muted, Panel, Row, TextArea } from '../../styles/ui';
 import type { Epic } from '../../types/api';
+import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { Markdown } from '../common/Markdown';
 
 function formatDate(iso: string | null): string {
@@ -33,11 +34,14 @@ export function ProductTab({ epic }: { epic: Epic }) {
             ? `PRD aprovado por ${authorLabel(epic.prd_approved_by, false)} em ${formatDate(epic.prd_approved_at)}`
             : 'PRD ainda não aprovado'}
         </Muted>
-        {editable && draft === null && (
-          <Button onClick={() => setDraft(epic.prd)}>
-            <Pencil size={14} /> Editar PRD
-          </Button>
-        )}
+        <Row>
+          {draft === null && epic.prd && <CopyMarkdownButton text={epic.prd} />}
+          {editable && draft === null && (
+            <Button onClick={() => setDraft(epic.prd)}>
+              <Pencil size={14} /> Editar PRD
+            </Button>
+          )}
+        </Row>
       </Row>
       {draft === null ? (
         epic.prd ? (

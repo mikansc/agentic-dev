@@ -6,6 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
+import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { Markdown } from '../common/Markdown';
 import { StatusBadge } from '../kanban/StatusBadge';
 import { RUN_STATUS_LABELS, WARNING_TEXT } from '../runs/AgentRunList';
@@ -171,7 +172,14 @@ export function ReportView({ report }: { report: Report }) {
       </Facts>
 
       <Section aria-labelledby="report-prd">
-        <h3 id="report-prd">PRD</h3>
+        <Row $justify="space-between">
+          <h3 id="report-prd">PRD</h3>
+          {report.prd && (
+            <div data-no-print>
+              <CopyMarkdownButton text={report.prd} />
+            </div>
+          )}
+        </Row>
         {report.prd ? <Markdown>{report.prd}</Markdown> : <Muted>Sem PRD.</Muted>}
       </Section>
 

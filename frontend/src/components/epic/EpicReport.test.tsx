@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeEpicSummary, renderWithProviders } from '../../test/utils';
 import type { EpicReport, RunResult } from '../../types/api';
 import { COLLAPSE_LINES, ReportView } from './EpicReport';
@@ -114,5 +114,37 @@ describe('ReportView', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mostrar tudo' }));
     expect(pre).toHaveStyle({ maxHeight: 'none' });
     expect(screen.queryByRole('button', { name: 'Mostrar tudo' })).not.toBeInTheDocument();
+  });
+
+  describe('copy PRD markdown', () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
+    afterEach(() => {
+      if (original) Object.defineProperty(navigator, 'clipboard', original);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    });
+
+    it('copies the exact PRD from the PRD section and stays out of print', async () => {
+      const user = userEvent.setup();
+      // user-event installs its own clipboard stub on setup, so the mock goes in afterwards.
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      const report = makeReport();
+      renderWithProviders(<ReportView report={report} />);
+
+      const section = screen.getByRole('region', { name: 'PRD' });
+      const button = within(section).getByRole('button', { name: 'Copiar markdown do PRD' });
+      expect(button.closest('[data-no-print]')).not.toBeNull();
+
+      await user.click(button);
+      expect(writeText).toHaveBeenCalledWith(report.prd);
+      expect(await within(section).findByRole('status')).toHaveTextContent('Copiado!');
+    });
+
+    it('hides the copy button when there is no PRD', () => {
+      renderWithProviders(<ReportView report={makeReport({ prd: '' })} />);
+      expect(screen.queryByRole('button', { name: 'Copiar markdown do PRD' })).not.toBeInTheDocument();
+      expect(screen.getByText('Sem PRD.')).toBeInTheDocument();
+    });
   });
 });
