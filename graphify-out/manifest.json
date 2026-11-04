@@ -1572,9 +1572,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/CardFormDialog.test.tsx": {
-    "mtime": 1793808050.4770355,
-    "seen": 1793811279.42113,
-    "ast_hash": "587f113537e9e77e9a515d8d23980737",
+    "mtime": 1793825507.762498,
+    "seen": 1793826098.470712,
+    "ast_hash": "adff677e191483c3a081798ee9e07fdc",
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/CardFormDialog.tsx": {
@@ -1620,9 +1620,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/layout/Modal.tsx": {
-    "mtime": 1793808050.4778316,
-    "seen": 1793811279.421136,
-    "ast_hash": "9d2e2b6b2339858d044d4b03c54a9ca7",
+    "mtime": 1793825507.7631466,
+    "seen": 1793826098.47072,
+    "ast_hash": "f423eab3e7c6f34f7165cc252a643737",
     "semantic_hash": ""
   },
   "frontend/src/components/layout/Navbar.test.tsx": {
@@ -1686,9 +1686,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/projects/AllProjectsModal.test.tsx": {
-    "mtime": 1793808050.479417,
-    "seen": 1793811279.421143,
-    "ast_hash": "7c4639db06060720bcfbf2ed412491fd",
+    "mtime": 1793825507.7634037,
+    "seen": 1793826098.4707289,
+    "ast_hash": "4daae437a3620fcc0804b738cd86035b",
     "semantic_hash": ""
   },
   "frontend/src/components/projects/AllProjectsModal.tsx": {
@@ -1722,15 +1722,15 @@
     "semantic_hash": ""
   },
   "frontend/src/components/projects/ProjectSwitcher.test.tsx": {
-    "mtime": 1793808050.480436,
-    "seen": 1793811279.4211469,
-    "ast_hash": "a2f7f99cb0bb1bbe33b3914d3c73376e",
+    "mtime": 1793825507.763699,
+    "seen": 1793826098.4707332,
+    "ast_hash": "5094c013fed039fc904da15694654192",
     "semantic_hash": ""
   },
   "frontend/src/components/projects/ProjectSwitcher.tsx": {
-    "mtime": 1793808050.4806798,
-    "seen": 1793811279.4211478,
-    "ast_hash": "dc1beb742ad08271d9de7128683366d2",
+    "mtime": 1793825507.7640002,
+    "seen": 1793826098.4707341,
+    "ast_hash": "f6e5002564b4743a88d313b3c2310e66",
     "semantic_hash": ""
   },
   "frontend/src/components/projects/RepoPicker.test.tsx": {
@@ -1818,9 +1818,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PhaseCardRow.tsx": {
-    "mtime": 1793808050.4835184,
-    "seen": 1793811279.4211578,
-    "ast_hash": "93f960149c8d59b9e0a935291ba103fb",
+    "mtime": 1793825507.7650073,
+    "seen": 1793826098.470746,
+    "ast_hash": "689cebbf38a4113b66a38e612151c1c6",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PhaseFormModal.test.tsx": {
@@ -1866,9 +1866,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/terminal/LogViewer.test.tsx": {
-    "mtime": 1793808050.484686,
-    "seen": 1793811279.4211662,
-    "ast_hash": "c2d50754fb51bf228509da2f914ef94e",
+    "mtime": 1793825507.7653852,
+    "seen": 1793826098.470752,
+    "ast_hash": "1f2507fa1d8bd875df72259724a5d4d2",
     "semantic_hash": ""
   },
   "frontend/src/components/terminal/LogViewer.tsx": {
@@ -2166,9 +2166,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/BoardEditPage.test.tsx": {
-    "mtime": 1793808050.489367,
-    "seen": 1793811279.4212039,
-    "ast_hash": "e9007f91a228482d5a40e54e3c76a1e4",
+    "mtime": 1793825507.7658787,
+    "seen": 1793826098.4707892,
+    "ast_hash": "5c0caaf4eff7e5dd172ac3bef2e6edf2",
     "semantic_hash": ""
   },
   "frontend/src/pages/BoardEditPage.tsx": {
@@ -2190,9 +2190,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/BoardsSettingsPage.test.tsx": {
-    "mtime": 1793808050.4899073,
-    "seen": 1793811279.421207,
-    "ast_hash": "23b0c30fcc824d63a5329769895a6c0f",
+    "mtime": 1793825507.7662957,
+    "seen": 1793826098.470792,
+    "ast_hash": "b59bb9ee247dfb22080b3ec7d1edc3bd",
     "semantic_hash": ""
   },
   "frontend/src/pages/BoardsSettingsPage.tsx": {
@@ -2202,9 +2202,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/DiscoverPage.test.tsx": {
-    "mtime": 1793808050.4901135,
-    "seen": 1793811279.4212081,
-    "ast_hash": "979c92d14756e1ac976e71794af52508",
+    "mtime": 1793811710.614028,
+    "seen": 1793826098.470794,
+    "ast_hash": "7af4795debc18ac0a05bbfb063f15549",
     "semantic_hash": ""
   },
   "frontend/src/pages/DiscoverPage.tsx": {
@@ -2316,9 +2316,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/TokensPage.test.tsx": {
-    "mtime": 1793808050.4919314,
-    "seen": 1793811279.421226,
-    "ast_hash": "b14749f6d422e2673cc174e1800f9f16",
+    "mtime": 1793825507.7668865,
+    "seen": 1793826098.470808,
+    "ast_hash": "a379a3f1944dede0317f71076ecdea9d",
     "semantic_hash": ""
   },
   "frontend/src/pages/TokensPage.tsx": {
@@ -4824,9 +4824,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_github_issues.py": {
-    "mtime": 1793808750.0104122,
-    "seen": 1793811279.421058,
-    "ast_hash": "2b1d734eeb672a43f3cdcd46a64d2a42",
+    "mtime": 1793811696.7226033,
+    "seen": 1793826098.470633,
+    "ast_hash": "99ef2533f5038a0b1df898133e41f450",
     "semantic_hash": ""
   },
   "frontend/src/components/discover/ImportIdeasModal.test.tsx": {
@@ -4842,15 +4842,15 @@
     "semantic_hash": ""
   },
   "frontend/src/components/discover/IssuesSourceScreen.test.tsx": {
-    "mtime": 1793808814.6896362,
-    "seen": 1793811279.421102,
-    "ast_hash": "004a3d6a0f2a300f14354deb98507ca1",
+    "mtime": 1793811701.52988,
+    "seen": 1793826098.4706821,
+    "ast_hash": "49144a812c95fd5d28fa632bd78ce62b",
     "semantic_hash": ""
   },
   "frontend/src/components/discover/IssuesSourceScreen.tsx": {
-    "mtime": 1793808814.6817102,
-    "seen": 1793811279.421103,
-    "ast_hash": "a324c5f78b0192204311b3593c285505",
+    "mtime": 1793811699.0928364,
+    "seen": 1793826098.4706829,
+    "ast_hash": "6114437ea0c383d0853856bec9ebd90b",
     "semantic_hash": ""
   },
   "frontend/src/components/discover/ideaSources.ts": {
@@ -4893,6 +4893,12 @@
     "mtime": 1793808050.4685555,
     "seen": 1793811279.421325,
     "ast_hash": "2b075f3bea609721121404abca9e8a46",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/layout/Modal.test.tsx": {
+    "mtime": 1793825507.7628021,
+    "seen": 1793826098.4707189,
+    "ast_hash": "5c11cafd26e41c57dbe23045666e2346",
     "semantic_hash": ""
   }
 }
