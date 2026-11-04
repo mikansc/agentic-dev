@@ -20,6 +20,7 @@ import type {
   EpicProgress,
   EpicReport,
   EpicSummary,
+  GitHubIssuePage,
   GitHubRepositoryList,
   Idea,
   IdeaConfirm,
@@ -162,6 +163,8 @@ export const api = {
   listGitHubRepositories: () => data<GitHubRepositoryList>(http.get('/github/repositories')),
   getRepositoryAccess: (projectId: string) =>
     data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
+  listGitHubIssues: (projectId: string, page: number) =>
+    data<GitHubIssuePage>(http.get(`/projects/${projectId}/github/issues`, { params: { page } })),
   listUsers: () => data<User[]>(http.get('/users', { params: { limit: 500 } })),
   createUser: (body: UserCreate) => data<User>(http.post('/users', body)),
   updateUser: (id: string, body: UserUpdate) => data<User>(http.patch(`/users/${id}`, body)),

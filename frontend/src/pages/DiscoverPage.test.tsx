@@ -96,4 +96,23 @@ describe('DiscoverPage', () => {
     await userEvent.click(screen.getByRole('button', { name: /iniciar refinamento/i }));
     expect(await screen.findByText(/nenhum agente de discover configurado/i)).toBeInTheDocument();
   });
+
+  it('opens Importar ideias with the issues source and its call to action', async () => {
+    const create = vi.spyOn(api, 'createIdea');
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Importar ideias' }));
+    expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
+    expect(screen.getByText('Issues do repositório')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Abrir Issues do repositório' })).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('keeps Importar ideias available with the runner offline and no discover agent', async () => {
+    renderPage({ online: false, pipeline: { ...emptyPipeline(), discover: [] } });
+    await screen.findByRole('link', { name: /pipelines → discover/i });
+    const button = screen.getByRole('button', { name: 'Importar ideias' });
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
+  });
 });

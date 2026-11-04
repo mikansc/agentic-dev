@@ -34,6 +34,7 @@ export const queryKeys = {
   cardHandoffs: (cardId: string) => ['cardHandoffs', cardId] as const,
   ideas: (projectId: string) => ['ideas', projectId] as const,
   idea: (ideaId: string) => ['idea', ideaId] as const,
+  githubIssues: (projectId: string) => ['githubIssues', projectId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
   usageAgents: (projectId: string) => ['usage', 'agents', projectId] as const,
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
