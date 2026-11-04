@@ -43,7 +43,7 @@ describe('IssuesSourceScreen', () => {
     const link = item.getByRole('link', { name: /#7 no github/i });
     expect(link).toHaveAttribute('href', 'https://github.com/acme/demo/issues/7');
     expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noreferrer');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('says that comments are not imported', async () => {

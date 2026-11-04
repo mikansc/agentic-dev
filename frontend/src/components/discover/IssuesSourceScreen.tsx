@@ -95,7 +95,7 @@ export function IssuesSourceScreen({ projectId }: { projectId: string }) {
                 <Meta aria-label={`Comentários: ${issue.comments}`}>
                   <MessageSquare size={12} aria-hidden /> {issue.comments}
                 </Meta>
-                <IssueLink href={issue.html_url} target="_blank" rel="noreferrer">
+                <IssueLink href={issue.html_url} target="_blank" rel="noopener noreferrer">
                   #{issue.number} no GitHub <ExternalLink size={12} aria-hidden />
                 </IssueLink>
               </Row>
