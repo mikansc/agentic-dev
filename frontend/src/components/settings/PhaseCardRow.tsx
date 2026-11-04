@@ -228,6 +228,7 @@ function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, di
 function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boolean; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
@@ -243,6 +244,7 @@ function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boo
   return (
     <div ref={ref}>
       <Button
+        ref={trigger}
         type="button"
         $variant="ghost"
         aria-haspopup="menu"
@@ -261,6 +263,8 @@ function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boo
             role="menuitem"
             autoFocus
             onClick={() => {
+              // The item leaves with the menu: the modal must remember the trigger as the one that opened it.
+              trigger.current?.focus();
               setOpen(false);
               onRemove();
             }}

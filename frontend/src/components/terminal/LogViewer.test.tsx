@@ -132,6 +132,25 @@ describe('LogViewer', () => {
     expect(screen.getByLabelText(/título/i)).toHaveValue('Setup auth');
   });
 
+  it('closes only the edit form on Escape, returning the focus to the button that opened it', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const onClose = vi.fn();
+    renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={onClose} />);
+    const edit = screen.getByRole('button', { name: /editar/i });
+    await userEvent.click(edit);
+    expect(screen.getByLabelText(/título/i)).toHaveFocus();
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('heading', { name: 'Editar card' })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(edit).toHaveFocus();
+
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('deletes after confirmation and closes', async () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
