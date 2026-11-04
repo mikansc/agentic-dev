@@ -237,6 +237,19 @@ class GitHubClient:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         return _repo(response.json())
 
+    async def list_labels(self, token: str, owner: str, repo: str, limit: int) -> list[str]:
+        """Names of the repository's labels, at most `limit`. This endpoint answers a bare list, unlike `_pages`."""
+        names: list[str] = []
+        page = 1
+        while True:
+            items: list[dict[str, Any]] = await self._get_json(
+                token, f"/repos/{owner}/{repo}/labels", {"per_page": PAGE_SIZE, "page": page}
+            )
+            names.extend(item["name"] for item in items)
+            if len(names) >= limit or len(items) < PAGE_SIZE:
+                return names[:limit]
+            page += 1
+
     async def search_issues(
         self, token: str, query: str, page: int, order: SearchOrder = "desc"
     ) -> GitHubIssueSearch:

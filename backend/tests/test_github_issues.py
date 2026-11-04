@@ -1,4 +1,4 @@
-"""Open issues of a project's repository (ADRs D1, D2 and D3). GitHub is mocked with respx."""
+"""Open issues and labels of a project's repository (ADRs D1, D2 and D3). GitHub is mocked with respx."""
 
 import uuid
 from collections.abc import Iterator
@@ -14,6 +14,7 @@ from app.models import Project
 from app.services.github_issues import (
     MAX_FILTER_LABELS,
     MAX_LABEL_LENGTH,
+    MAX_LABELS,
     MAX_PAGE,
     MAX_TERM_LENGTH,
     build_query,
@@ -25,6 +26,7 @@ from tests.test_github_repos import authorize
 pytestmark = pytest.mark.real_github
 
 SEARCH = "https://api.github.com/search/issues"
+LABELS = "https://api.github.com/repos/acme/demo/labels"
 
 
 def issue_json(number: int = 7, **overrides: Any) -> dict[str, Any]:
@@ -57,6 +59,16 @@ def project(repo_url: str = "https://github.com/acme/demo") -> str:
 
 def url(pid: str) -> str:
     return f"/api/v1/projects/{pid}/github/issues"
+
+
+def labels_url(pid: str) -> str:
+    return f"/api/v1/projects/{pid}/github/labels"
+
+
+def label_pages(total: int, size: int = 100) -> list[httpx.Response]:
+    """The pages GitHub would serve for `total` labels, ending with a short (possibly empty) one."""
+    names = [{"id": n, "name": f"label-{n:04}", "color": "ffffff"} for n in range(total)]
+    return [httpx.Response(200, json=names[start : start + size]) for start in range(0, total + 1, size)]
 
 
 @pytest.fixture
@@ -311,4 +323,73 @@ def test_github_refusal_is_503_for_now(client: TestClient, github: respx.MockRou
     authorize()
     github.get(SEARCH).mock(return_value=httpx.Response(status))
     response = client.get(url(project()))
+    assert (response.status_code, response.json()["code"]) == (503, "github_unavailable")
+
+
+# ---------- labels ----------
+
+
+def test_lists_the_label_names_sorted_without_token(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    labels = [{"id": 1, "name": "ui"}, {"id": 2, "name": "Bug"}, {"id": 3, "name": "good first issue"}]
+    route = github.get(LABELS).mock(return_value=httpx.Response(200, json=labels))
+    response = client.get(labels_url(project()))
+    assert response.status_code == 200
+    assert response.json() == {"items": ["Bug", "good first issue", "ui"], "truncated": False}
+    assert "ghu_old" not in response.text
+    assert "ghr_old" not in response.text
+    assert route.calls.last.request.headers["authorization"] == "Bearer ghu_old"
+
+
+@pytest.mark.parametrize(
+    ("total", "calls"),
+    [(150, 2), (100, 2), (99, 1), (0, 1)],
+    ids=["two-pages", "exact-page", "short-page", "none"],
+)
+def test_labels_follow_the_pages(client: TestClient, github: respx.MockRouter, total: int, calls: int) -> None:
+    authorize()
+    route = github.get(LABELS).mock(side_effect=label_pages(total))
+    body = client.get(labels_url(project())).json()
+    assert (len(body["items"]), body["truncated"]) == (total, False)
+    assert route.call_count == calls
+    assert route.calls.last.request.url.params["per_page"] == "100"
+    assert route.calls.last.request.url.params["page"] == str(calls)
+
+
+def test_labels_at_the_limit_are_not_truncated(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(LABELS).mock(side_effect=label_pages(MAX_LABELS))
+    body = client.get(labels_url(project())).json()
+    assert (len(body["items"]), body["truncated"]) == (MAX_LABELS, False)
+
+
+def test_labels_over_the_limit_are_cut_without_an_extra_page(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    route = github.get(LABELS).mock(side_effect=label_pages(MAX_LABELS + 200))
+    body = client.get(labels_url(project())).json()
+    assert (len(body["items"]), body["truncated"]) == (MAX_LABELS, True)
+    assert route.call_count == MAX_LABELS // 100 + 1
+
+
+def test_labels_come_from_the_project_repository(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    route = github.get(LABELS).mock(return_value=httpx.Response(200, json=[]))
+    assert client.get(labels_url(project()), params={"repo": "acme/secret", "owner": "other"}).status_code == 200
+    assert route.called
+
+
+def test_labels_of_an_unknown_project_is_404(client: TestClient) -> None:
+    assert client.get(labels_url(str(uuid.uuid4()))).status_code == 404
+
+
+def test_labels_without_authorization_asks_to_reauthorize(client: TestClient) -> None:
+    response = client.get(labels_url(project()))
+    assert (response.status_code, response.json()["code"]) == (409, "github_authorization_required")
+
+
+@pytest.mark.parametrize("status", [403, 404, 502])
+def test_labels_refusal_is_503_for_now(client: TestClient, github: respx.MockRouter, status: int) -> None:
+    authorize()
+    github.get(LABELS).mock(return_value=httpx.Response(status))
+    response = client.get(labels_url(project()))
     assert (response.status_code, response.json()["code"]) == (503, "github_unavailable")

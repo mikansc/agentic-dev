@@ -1,4 +1,4 @@
-"""Open issues of a project's repository, read through GitHub's search (ADRs D1, D2 and D3).
+"""Open issues and labels of a project's repository; issues come from GitHub's search (ADRs D1, D2 and D3).
 
 The repository always comes from the project: the client only picks the page and the filters, and
 what it sends goes between quotes, after the project's own scope.
@@ -10,7 +10,7 @@ from dataclasses import asdict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.schemas.github import GitHubIssueList, GitHubIssueRead
+from app.schemas.github import GitHubIssueList, GitHubIssueRead, GitHubLabelList
 from app.services import github_auth
 from app.services.github_client import ISSUES_PAGE_SIZE, SearchOrder, get_github_client
 from app.services.repo_access import parse_repo_url
@@ -22,6 +22,8 @@ MAX_PAGE = -(-SEARCH_LIMIT // ISSUES_PAGE_SIZE)
 MAX_TERM_LENGTH = 128
 MAX_FILTER_LABELS = 10
 MAX_LABEL_LENGTH = 100
+# More than this is cut and flagged, as in MAX_REPOSITORIES.
+MAX_LABELS = 1000
 
 
 def _unquoted(value: str) -> str:
@@ -62,3 +64,12 @@ async def list_issues(
         next_page=next_page(page, len(found.items), found.total_count),
         truncated=found.total_count > SEARCH_LIMIT or found.incomplete_results,
     )
+
+
+async def list_labels(session: AsyncSession, user: CurrentUser, repo_url: str) -> GitHubLabelList:
+    owner, repo = parse_repo_url(repo_url)
+    client = get_github_client()
+    names = await github_auth.call_as(
+        session, user.id, lambda token: client.list_labels(token, owner, repo, MAX_LABELS + 1)
+    )
+    return GitHubLabelList(items=sorted(names[:MAX_LABELS], key=str.lower), truncated=len(names) > MAX_LABELS)

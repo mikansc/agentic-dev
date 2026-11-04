@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import Project
-from app.schemas.github import GitHubIssueList, RepositoryAccess
+from app.schemas.github import GitHubIssueList, GitHubLabelList, RepositoryAccess
 from app.schemas.project import ProjectCreate, ProjectCreated, ProjectRead, ProjectUpdate, RunnerTokenIssued
 from app.schemas.slot_queue import SlotQueueRead
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
@@ -110,3 +110,10 @@ async def list_github_issues(
     """Open issues of the project's repository, read with the user's own GitHub access (D1, D2)."""
     project = await service.get_project(session, project_id)
     return await github_issues.list_issues(session, user, project.repo_url, page, q, labels, order)
+
+
+@router.get("/{project_id}/github/labels", response_model=GitHubLabelList)
+async def list_github_labels(project_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> GitHubLabelList:
+    """Labels of the project's repository, the options of the issues filter (D1)."""
+    project = await service.get_project(session, project_id)
+    return await github_issues.list_labels(session, user, project.repo_url)

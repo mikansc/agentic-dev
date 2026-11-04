@@ -37,3 +37,8 @@ class GitHubIssueList(BaseModel):
     next_page: int | None
     # GitHub's search stops at 1,000 results and may time out: there are issues this list will not reach.
     truncated: bool
+
+
+class GitHubLabelList(BaseModel):
+    items: list[str]
+    truncated: bool
