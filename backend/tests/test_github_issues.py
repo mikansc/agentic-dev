@@ -11,7 +11,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Project
-from app.services.github_issues import MAX_PAGE, build_query, next_page
+from app.services.github_issues import (
+    MAX_FILTER_LABELS,
+    MAX_LABEL_LENGTH,
+    MAX_PAGE,
+    MAX_TERM_LENGTH,
+    build_query,
+    next_page,
+)
 from tests.conftest import run_db
 from tests.test_github_repos import authorize
 
@@ -63,6 +70,55 @@ def github() -> Iterator[respx.MockRouter]:
 
 def test_query_asks_for_open_issues_of_the_repository() -> None:
     assert build_query("acme", "demo") == "repo:acme/demo is:issue is:open"
+
+
+@pytest.mark.parametrize(
+    ("term", "expected"),
+    [
+        ("exportar pdf", '"exportar pdf" in:title'),
+        ('  diz "oi" agora ', '"diz oi agora" in:title'),
+        ("is:pr", '"is:pr" in:title'),
+        ("repo:outro/repo", '"repo:outro/repo" in:title'),
+        ('foo" repo:outro/repo', '"foo repo:outro/repo" in:title'),
+        ("foo\\", '"foo" in:title'),
+        ('foo\\" repo:outro/repo', '"foo repo:outro/repo" in:title'),
+    ],
+    ids=["words", "quotes", "is-qualifier", "repo-qualifier", "closes-the-quotes", "backslash", "escapes-the-quotes"],
+)
+def test_query_keeps_the_term_inside_the_quotes(term: str, expected: str) -> None:
+    assert build_query("acme", "demo", term) == f"repo:acme/demo is:issue is:open {expected}"
+
+
+@pytest.mark.parametrize("term", ["", "   ", '""', '" "', "\\"])
+def test_query_ignores_a_term_with_nothing_left(term: str) -> None:
+    assert build_query("acme", "demo", term) == "repo:acme/demo is:issue is:open"
+
+
+@pytest.mark.parametrize(
+    ("labels", "expected"),
+    [
+        (["bug"], 'label:"bug"'),
+        (["bug", "melhoria"], 'label:"bug","melhoria"'),
+        (["good first issue"], 'label:"good first issue"'),
+        (['x" repo:outro/repo'], 'label:"x repo:outro/repo"'),
+        (["x\\", "y"], 'label:"x","y"'),
+        (["", '""', "bug"], 'label:"bug"'),
+    ],
+    ids=["one", "several", "spaces", "closes-the-quotes", "backslash", "blank-ones"],
+)
+def test_query_keeps_the_labels_inside_the_quotes(labels: list[str], expected: str) -> None:
+    assert build_query("acme", "demo", labels=labels) == f"repo:acme/demo is:issue is:open {expected}"
+
+
+def test_query_without_any_label_left_has_no_qualifier() -> None:
+    assert build_query("acme", "demo", labels=["", '"']) == "repo:acme/demo is:issue is:open"
+
+
+def test_query_combines_the_term_and_the_labels_after_the_scope() -> None:
+    assert (
+        build_query("acme", "demo", "pdf", ["bug", "ui"])
+        == 'repo:acme/demo is:issue is:open "pdf" in:title label:"bug","ui"'
+    )
 
 
 @pytest.mark.parametrize(
@@ -140,13 +196,65 @@ def test_the_client_cannot_pick_another_repository(client: TestClient, github: r
     route = github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([])))
     params = {"repo": "acme/secret", "q": "repo:acme/secret", "owner": "acme"}
     assert client.get(url(project()), params=params).status_code == 200
-    assert route.calls.last.request.url.params["q"] == "repo:acme/demo is:issue is:open"
+    assert route.calls.last.request.url.params["q"] == 'repo:acme/demo is:issue is:open "repo:acme/secret" in:title'
+
+
+def test_sends_the_term_and_the_repeated_labels_to_github(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    route = github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([])))
+    params = {"q": "pdf", "labels": ["bug", "good first issue"]}
+    assert client.get(url(project()), params=params).status_code == 200
+    assert (
+        route.calls.last.request.url.params["q"]
+        == 'repo:acme/demo is:issue is:open "pdf" in:title label:"bug","good first issue"'
+    )
+
+
+def test_sends_the_chosen_order_to_github(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    route = github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([])))
+    assert client.get(url(project()), params={"order": "asc"}).status_code == 200
+    params = route.calls.last.request.url.params
+    assert (params["sort"], params["order"]) == ("created", "asc")
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"q": "x" * (MAX_TERM_LENGTH + 1)},
+        {"labels": [f"l{n}" for n in range(MAX_FILTER_LABELS + 1)]},
+        {"labels": ["x" * (MAX_LABEL_LENGTH + 1)]},
+        {"order": "sideways"},
+    ],
+    ids=["long-term", "too-many-labels", "long-label", "unknown-order"],
+)
+def test_filters_over_the_limit_never_reach_github(
+    client: TestClient, github: respx.MockRouter, params: dict[str, Any]
+) -> None:
+    authorize()
+    assert client.get(url(project()), params=params).status_code == 422
+    assert not github.calls
+
+
+def test_filters_at_the_limit_are_accepted(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([])))
+    params = {"q": "x" * MAX_TERM_LENGTH, "labels": ["y" * MAX_LABEL_LENGTH] * MAX_FILTER_LABELS}
+    assert client.get(url(project()), params=params).status_code == 200
+
+
+def test_a_search_github_refuses_is_a_validation_error(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(SEARCH).mock(return_value=httpx.Response(422, json={"message": "Validation Failed"}))
+    response = client.get(url(project()), params={"q": "pdf"})
+    assert (response.status_code, response.json()["code"]) == (422, "validation_error")
+    assert "O GitHub recusou esta busca" in response.json()["detail"]
 
 
 def test_the_response_has_no_token(client: TestClient, github: respx.MockRouter) -> None:
     authorize()
     github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([issue_json()])))
-    response = client.get(url(project()))
+    response = client.get(url(project()), params={"q": "pdf", "labels": ["bug"], "order": "asc"})
     assert "ghu_old" not in response.text
     assert "ghr_old" not in response.text
 

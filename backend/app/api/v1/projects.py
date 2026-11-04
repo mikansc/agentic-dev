@@ -2,6 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Query, status
+from pydantic import StringConstraints
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
@@ -16,6 +17,7 @@ from app.core.security import display_prefix
 from app.services import projects as service
 from app.services import github_issues, repo_access
 from app.services.connection_manager import manager
+from app.services.github_client import SearchOrder
 from app.services.orchestrator import orchestrator
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -98,7 +100,13 @@ async def list_github_issues(
     user: CurrentUserDep,
     session: SessionDep,
     page: Annotated[int, Query(ge=1, le=github_issues.MAX_PAGE)] = 1,
+    q: Annotated[str, Query(max_length=github_issues.MAX_TERM_LENGTH)] = "",
+    labels: Annotated[
+        list[Annotated[str, StringConstraints(max_length=github_issues.MAX_LABEL_LENGTH)]],
+        Query(max_length=github_issues.MAX_FILTER_LABELS),
+    ] = [],
+    order: SearchOrder = "desc",
 ) -> GitHubIssueList:
     """Open issues of the project's repository, read with the user's own GitHub access (D1, D2)."""
     project = await service.get_project(session, project_id)
-    return await github_issues.list_issues(session, user, project.repo_url, page)
+    return await github_issues.list_issues(session, user, project.repo_url, page, q, labels, order)
