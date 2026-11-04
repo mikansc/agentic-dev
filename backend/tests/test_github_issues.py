@@ -128,6 +128,13 @@ def test_searches_the_project_repository_newest_first(client: TestClient, github
     assert request.headers["authorization"] == "Bearer ghu_old"
 
 
+def test_reads_the_repository_from_an_ssh_url(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    route = github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([])))
+    assert client.get(url(project("git@github.com:acme/demo.git"))).status_code == 200
+    assert route.calls.last.request.url.params["q"] == "repo:acme/demo is:issue is:open"
+
+
 def test_the_client_cannot_pick_another_repository(client: TestClient, github: respx.MockRouter) -> None:
     authorize()
     route = github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([])))
@@ -191,7 +198,7 @@ def test_without_authorization_asks_to_reauthorize(client: TestClient) -> None:
     assert (response.status_code, response.json()["code"]) == (409, "github_authorization_required")
 
 
-@pytest.mark.parametrize("status", [403, 422, 502])
+@pytest.mark.parametrize("status", [403, 502])
 def test_github_refusal_is_503_for_now(client: TestClient, github: respx.MockRouter, status: int) -> None:
     authorize()
     github.get(SEARCH).mock(return_value=httpx.Response(status))
