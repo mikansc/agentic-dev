@@ -6,6 +6,8 @@ import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { GitHubIssue } from '../../types/api';
 import { Notice } from './DiscoverNotices';
+import { formatIssueIdea } from './formatIssueIdea';
+import type { IdeaSourceScreenProps } from './ideaSources';
 
 const List = styled.ul`
   list-style: none;
@@ -58,7 +60,7 @@ function uniqueIssues(issues: GitHubIssue[]): GitHubIssue[] {
 }
 
 /** The repository's open issues, newest first. Reads GitHub through the API: no runner needed. */
-export function IssuesSourceScreen({ projectId }: { projectId: string }) {
+export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProps) {
   const issues = useInfiniteQuery({
     queryKey: queryKeys.githubIssues(projectId),
     queryFn: ({ pageParam }) => api.listGitHubIssues(projectId, pageParam),
@@ -98,6 +100,15 @@ export function IssuesSourceScreen({ projectId }: { projectId: string }) {
                 <IssueLink href={issue.html_url} target="_blank" rel="noopener noreferrer">
                   #{issue.number} no GitHub <ExternalLink size={12} aria-hidden />
                 </IssueLink>
+              </Row>
+              <Row $justify="flex-end">
+                <Button
+                  type="button"
+                  aria-label={`Importar issue #${issue.number}`}
+                  onClick={() => onImport(formatIssueIdea(issue))}
+                >
+                  Importar
+                </Button>
               </Row>
             </Item>
           ))}
