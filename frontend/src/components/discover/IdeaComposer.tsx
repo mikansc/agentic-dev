@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Lightbulb } from 'lucide-react';
+import { Download, Lightbulb } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import styled from 'styled-components';
@@ -9,6 +9,8 @@ import { ideaPath } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { Button, ErrorText, Label, Panel, Row, TextArea } from '../../styles/ui';
 import { AgentMissingNotice, isAgentMissing, Notice, useDiscoverAgentMissing } from './DiscoverNotices';
+import type { IdeaSource } from './ideaSources';
+import { ImportIdeasModal } from './ImportIdeasModal';
 
 export const MAX_IDEA_LENGTH = 20_000;
 
@@ -20,12 +22,13 @@ const Form = styled.form`
 `;
 
 /** Starts a new idea: the text becomes the first message and the agent's first turn starts right away. */
-export function IdeaComposer({ projectId }: { projectId: string }) {
+export function IdeaComposer({ projectId, sources }: { projectId: string; sources?: IdeaSource[] }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const online = useRunnerOnline(projectId);
   const agentMissing = useDiscoverAgentMissing(projectId);
   const [text, setText] = useState('');
+  const [importing, setImporting] = useState(false);
   const create = useMutation({
     mutationFn: () => api.createIdea(projectId, text.trim()),
     onSuccess: (idea) => {
@@ -64,11 +67,25 @@ export function IdeaComposer({ projectId }: { projectId: string }) {
           </ErrorText>
         )}
         <Row $justify="flex-end">
+          <Button type="button" onClick={() => setImporting(true)}>
+            <Download size={14} aria-hidden /> Importar ideias
+          </Button>
           <Button type="submit" $variant="primary" disabled={disabled}>
             <Lightbulb size={14} aria-hidden /> Iniciar refinamento
           </Button>
         </Row>
       </Form>
+      {importing && (
+        <ImportIdeasModal
+          projectId={projectId}
+          sources={sources}
+          onClose={() => setImporting(false)}
+          onImport={(imported) => {
+            setText(imported);
+            setImporting(false);
+          }}
+        />
+      )}
     </Panel>
   );
 }
