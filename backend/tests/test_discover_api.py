@@ -113,6 +113,22 @@ def test_create_idea_starts_the_first_turn(client: TestClient) -> None:
     assert len(sent) == 1 and sent[0]["idea_id"] == idea["id"] and sent[0]["turn_id"] == idea["active_turn"]["id"]
 
 
+@pytest.mark.parametrize(
+    ("issue_title", "title"),
+    [("Exportar PDF", "Exportar PDF"), ("x" * 150, "x" * 120)],
+)
+@pytest.mark.parametrize("body", ["\n\nCorpo da issue\ncom duas linhas", ""])
+def test_imported_issue_titles_the_idea(client: TestClient, issue_title: str, title: str, body: str) -> None:
+    # Same format as formatIssueIdea in the frontend.
+    text = f"{issue_title}\nhttps://github.com/acme/demo/issues/7{body}"
+    project = make_project(client)
+    with runner_online(client, project):
+        idea = create(client, project, text)
+
+    assert idea["title"] == title
+    assert idea["initial_text"] == text
+
+
 def test_create_idea_records_its_author(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project):
