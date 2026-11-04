@@ -5,9 +5,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import db
 from app.models import DiscoverIdea, DiscoverTurn, Epic, IdeaKind
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
@@ -526,6 +527,23 @@ def test_confirm_is_atomic(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
         )
 
     assert run_db(count) == 0
+
+
+def test_confirm_inserts_the_epic_before_pointing_the_idea_at_it(client: TestClient) -> None:
+    """No relationship links the idea to the epic, so nothing orders the flush but confirm itself."""
+    assert db.engine is not None
+    if db.engine.dialect.name == "sqlite":  # PostgreSQL always enforces foreign keys; SQLite only on request.
+
+        @event.listens_for(db.engine.sync_engine, "connect")
+        def enforce_foreign_keys(connection: Any, _record: Any) -> None:
+            connection.cursor().execute("PRAGMA foreign_keys=ON")
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+    confirm = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "objective": "", "prd": "P"})
+    assert confirm.status_code == 201
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["epic_id"] == confirm.json()["epic_id"]
 
 
 def test_closed_idea_is_read_only(client: TestClient) -> None:
