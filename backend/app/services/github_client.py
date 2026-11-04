@@ -1,9 +1,9 @@
 """GitHub API calls made on behalf of a user (GitHub App user-to-server tokens, research R1 and R7).
 
 Nothing here logs or returns a token: callers pass them in and get typed results back. Network
-failures, 5xx and rate limits become GitHubUnavailableError; a 401 means the user's authorization is
-gone (App revoked or token invalid) and becomes GitHubTokenRevokedError. A search GitHub refuses (422)
-becomes ValidationFailed.
+failures, 5xx and rate limits become GitHubUnavailableError, and a rate limit also says so in `reason` and
+`retry_after`; a 401 means the user's authorization is gone (App revoked or token invalid) and becomes
+GitHubTokenRevokedError. A search GitHub refuses (422) becomes ValidationFailed.
 """
 
 from collections.abc import AsyncIterator
@@ -131,6 +131,25 @@ def _issue(data: dict[str, Any]) -> GitHubIssue:
     )
 
 
+def _rate_limited(response: httpx.Response) -> bool:
+    """429, or a 403 with the primary (`x-ratelimit-remaining: 0`) or the secondary (`retry-after`) limit's header."""
+    if response.status_code == 429:
+        return True
+    headers = response.headers
+    return response.status_code == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers)
+
+
+def _retry_after(response: httpx.Response) -> int | None:
+    """Seconds until GitHub takes requests again, when it says so."""
+    wait = response.headers.get("retry-after", "")
+    if wait.isdigit():
+        return int(wait)
+    reset = response.headers.get("x-ratelimit-reset", "")
+    if reset.isdigit():
+        return max(0, int(reset) - int(utcnow().timestamp()))
+    return None
+
+
 def _tokens(body: dict[str, Any]) -> GitHubTokens:
     if "error" in body or "access_token" not in body:
         raise GitHubAuthError(str(body.get("error", "invalid_response")))
@@ -182,10 +201,11 @@ class GitHubClient:
             raise GitHubUnavailableError("GitHub is unavailable") from exc
         if response.status_code == 401:
             raise GitHubTokenRevokedError()
-        rate_limited = response.status_code == 429 or (
-            response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
-        )
-        if response.status_code >= 500 or rate_limited:
+        if _rate_limited(response):
+            raise GitHubUnavailableError(
+                "GitHub is unavailable", reason="rate_limited", retry_after=_retry_after(response)
+            )
+        if response.status_code >= 500:
             raise GitHubUnavailableError("GitHub is unavailable")
         return response
 

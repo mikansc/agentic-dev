@@ -108,6 +108,8 @@ class GitHubAuthorizationRequiredError(ConflictError):
 
 
 class GitHubUnavailableError(DomainError):
+    """Rate limits carry `reason: "rate_limited"` and `retry_after` (seconds or null) as extras (D4)."""
+
     status_code = 503
     code = "github_unavailable"
 
