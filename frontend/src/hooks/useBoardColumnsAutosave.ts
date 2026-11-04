@@ -34,8 +34,6 @@ export type ColumnIntent =
   /** `toIndex` counts the free (non-fixed) columns only. */
   | { kind: 'moveColumn'; key: string; toIndex: number }
   | { kind: 'removeColumn'; key: string }
-  /** Handoff flags of one column (feature 027). */
-  | { kind: 'setHandoff'; key: string; produces: boolean; consumes: boolean }
   | { kind: 'setSteps'; columnKey: string; steps: StepDraft[] };
 
 export const COLUMNS_CONFLICT_NOTICE = 'As colunas foram alteradas em outro lugar. A configuração atual foi recarregada.';
@@ -88,10 +86,6 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
     }
     case 'removeColumn':
       return columns.filter((c) => c.key !== intent.key);
-    case 'setHandoff':
-      return columns.map((c) =>
-        c.key === intent.key ? { ...c, handoff_produces: intent.produces, handoff_consumes: intent.consumes } : c,
-      );
     case 'setSteps':
       return columns;
   }
@@ -101,13 +95,7 @@ const keyOf = (intent: ColumnIntent): string | undefined =>
   intent.kind === 'setSteps' ? intent.columnKey : intent.kind === 'addColumn' ? undefined : intent.key;
 
 const rekey = (intent: ColumnIntent, from: string, to: string): ColumnIntent => {
-  if (
-    (intent.kind === 'editColumn' ||
-      intent.kind === 'moveColumn' ||
-      intent.kind === 'removeColumn' ||
-      intent.kind === 'setHandoff') &&
-    intent.key === from
-  )
+  if ((intent.kind === 'editColumn' || intent.kind === 'moveColumn' || intent.kind === 'removeColumn') && intent.key === from)
     return { ...intent, key: to };
   if (intent.kind === 'setSteps' && intent.columnKey === from) return { ...intent, columnKey: to };
   return intent;
