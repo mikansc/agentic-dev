@@ -176,8 +176,32 @@ nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
 
 | Agente | Permissões |
 |--------|------------|
-| Sem escrita | Bloqueia `Edit`, `Write` e `NotebookEdit` (o guard desfaz o resto). |
-| Com escrita | Aceita edições dentro do repositório (`--permission-mode acceptEdits`) e libera qualquer comando shell (`--allowedTools Bash`), inclusive `git push` e `* publish`. |
+| Sem escrita (inclui Discover e geração de cards) | Bloqueia `Edit`, `Write` e `NotebookEdit` (o guard desfaz o resto). Libera comandos de leitura: `git status/diff/log/show/grep/blame/ls-files/…`, `gh pr view/diff/list/checks/status`, `gh issue view/list`, `gh repo view`, `gh run list/view`, `gh release list/view`, `gh search`, `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `tree`, `sort`, `uniq`, `cut`, `jq`, todos também com o prefixo `rtk`, e `rtk gain/discover/ls/grep/find/read/tree`. Nega os comandos com efeito fora da worktree: `git push`, `gh` que cria, edita, mergeia ou apaga (pr, issue, repo, release, label, secret, variable, workflow, run), `gh api` e `npm/pnpm/yarn/cargo/uv/poetry publish`, `twine upload`, `gem push`, com e sem `rtk`. |
+| Com escrita | Aceita edições dentro do repositório (`--permission-mode acceptEdits`) e libera qualquer comando shell (`--allowedTools Bash`), inclusive `git push`, `gh pr create` e `* publish`. |
+
+Agentes sem escrita carregam as suas configurações de usuário do Claude Code; se um hook seu reescreve
+`git status` em `rtk git status`, as duas formas já estão liberadas. `find`, `sed`, `awk` e `rtk proxy`
+ficam de fora, porque podem executar ou alterar qualquer coisa. A lista completa está em
+`runner/agentic_runner/tools/command_policy.py` ([ADR-0020](specs/032-runner-command-policy/adr-0020-runner-command-policy.md)).
+Quando um agente sem escrita é negado num comando que só agentes com escrita executam, o aviso
+`permission_denied` termina com **(exige agente com escrita)**: ligue **Pode gravar no repositório** no agente
+ou deixe o passo para uma coluna com escrita.
+
+**Arquivo de permissões:** para liberar ou negar outros comandos sem editar o runner, crie
+`<data-dir>/permissions.toml` (padrão `~/.agentic-runner/permissions.toml`) ou passe outro arquivo com
+`--permissions-file` / `AGENTIC_RUNNER_PERMISSIONS`. O arquivo só **soma** prefixos às listas padrão (cada um
+vale também com `rtk`):
+
+```toml
+[read_only]
+allow = ["uv run pytest", "npm test"]  # liberados para agentes sem escrita
+deny = ["gh pr checkout"]              # negados para agentes sem escrita
+[write]
+deny = ["git push --force"]            # negados para agentes com escrita
+```
+
+O runner mostra o arquivo carregado ao iniciar. Um arquivo inválido (TOML com erro, chave desconhecida, valor
+que não é lista de textos, ou um `allow` que a lista de negação bloquearia) impede o runner de iniciar.
 
 Agentes com escrita rodam com `--setting-sources project,local`, ou seja, ignoram hooks, permissões e
 plugins das suas configurações de usuário do Claude Code (`~/.claude`). As do projeto continuam valendo.

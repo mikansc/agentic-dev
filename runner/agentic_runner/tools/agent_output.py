@@ -11,12 +11,15 @@ the `assistant` events seen so far ("partial", cost unknown). Other output repor
 """
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 # Bounds of the permission_denied warning: it lists what was denied without flooding the run history.
 MAX_DENIALS_LISTED = 20
 MAX_DENIAL_TARGET_CHARS = 200
+# Appended to a denied shell command that only agents with write access run (ADR-0020).
+WRITE_REQUIRED_SUFFIX = " (exige agente com escrita)"
 
 # Claude Code's token fields → the names sent to the control plane.
 TOKEN_FIELDS = {
@@ -206,15 +209,20 @@ def _add(a: Any, b: Any) -> Any:
     return round(a + b, 6) if isinstance(a, float) or isinstance(b, float) else a + b
 
 
-def format_denials(denials: list[dict[str, Any]], repo: Path) -> str:
-    """`Denied N action(s): Write specs/a.md; Bash git push …`, paths relative to the repository."""
-    items = [_denial_text(d, repo) for d in denials[:MAX_DENIALS_LISTED]]
+def format_denials(
+    denials: list[dict[str, Any]], repo: Path, requires_write: Callable[[str], bool] | None = None
+) -> str:
+    """`Denied N action(s): Write specs/a.md; Bash git push …`, paths relative to the repository.
+
+    With `requires_write`, a shell command it matches gets `WRITE_REQUIRED_SUFFIX`.
+    """
+    items = [_denial_text(d, repo, requires_write) for d in denials[:MAX_DENIALS_LISTED]]
     if len(denials) > MAX_DENIALS_LISTED:
         items.append(f"… (+{len(denials) - MAX_DENIALS_LISTED} more)")
     return f"Denied {len(denials)} action(s): " + "; ".join(items)
 
 
-def _denial_text(denial: dict[str, Any], repo: Path) -> str:
+def _denial_text(denial: dict[str, Any], repo: Path, requires_write: Callable[[str], bool] | None) -> str:
     tool_input = denial.get("tool_input") or {}
     name = str(denial.get("tool_name") or "tool")
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
@@ -225,7 +233,8 @@ def _denial_text(denial: dict[str, Any], repo: Path) -> str:
         text = str(target)
     else:
         text = str(tool_input.get("command") or "")
-    return f"{name} {text[:MAX_DENIAL_TARGET_CHARS]}" if text else name
+    suffix = WRITE_REQUIRED_SUFFIX if text and requires_write is not None and requires_write(text) else ""
+    return f"{name} {text[:MAX_DENIAL_TARGET_CHARS]}{suffix}" if text else name
 
 
 def _event(line: str) -> dict[str, Any] | None:
