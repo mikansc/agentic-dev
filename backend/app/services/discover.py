@@ -665,6 +665,8 @@ async def confirm_idea(
     epic = epic_service.build_epic(
         session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
     )
+    # No relationship links the idea to the epic, so the unit of work would not insert the epic first.
+    await session.flush()
     idea.status = IdeaStatus.CLOSED
     idea.epic_id = epic.id
     idea.closed_at = utcnow()
