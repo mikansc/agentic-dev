@@ -22,6 +22,7 @@ API_BASE = "https://api.github.com"
 TIMEOUT = httpx.Timeout(10.0)
 API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 PAGE_SIZE = 100
+ISSUES_PAGE_SIZE = 30
 # Tokens of an App without "Expire user authorization tokens" never expire and come without a refresh token.
 NON_EXPIRING = timedelta(days=3650)
 
@@ -70,6 +71,24 @@ class GitHubRepo:
     owner: str
 
 
+@dataclass(frozen=True)
+class GitHubIssue:
+    number: int
+    title: str
+    html_url: str
+    labels: list[str]
+    created_at: str
+    comments: int
+    body: str | None
+
+
+@dataclass(frozen=True)
+class GitHubIssueSearch:
+    items: list[GitHubIssue]
+    total_count: int
+    incomplete_results: bool
+
+
 def authorize_url(state: str, code_challenge: str) -> str:
     settings = get_settings()
     query = urlencode(
@@ -95,6 +114,18 @@ def _repo(data: dict[str, Any]) -> GitHubRepo:
         default_branch=data.get("default_branch") or "main",
         private=bool(data.get("private")),
         owner=data["owner"]["login"],
+    )
+
+
+def _issue(data: dict[str, Any]) -> GitHubIssue:
+    return GitHubIssue(
+        number=int(data["number"]),
+        title=data["title"],
+        html_url=data["html_url"],
+        labels=[label["name"] for label in data.get("labels", [])],
+        created_at=data["created_at"],
+        comments=int(data.get("comments") or 0),
+        body=data.get("body"),
     )
 
 
@@ -203,6 +234,19 @@ class GitHubClient:
         if response.status_code != 200:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         return _repo(response.json())
+
+    async def search_issues(self, token: str, query: str, page: int) -> GitHubIssueSearch:
+        """One page of `GET /search/issues`, newest first."""
+        data = await self._get_json(
+            token,
+            "/search/issues",
+            {"q": query, "sort": "created", "order": "desc", "per_page": ISSUES_PAGE_SIZE, "page": page},
+        )
+        return GitHubIssueSearch(
+            items=[_issue(item) for item in data.get("items", [])],
+            total_count=int(data.get("total_count") or 0),
+            incomplete_results=bool(data.get("incomplete_results")),
+        )
 
 
 _client = GitHubClient()
