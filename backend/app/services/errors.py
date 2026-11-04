@@ -121,6 +121,13 @@ class RepoAccessDeniedError(DomainError):
     code = "repo_access_denied"
 
 
+class GitHubIssuesPermissionError(DomainError):
+    """GitHub refused the labels of the repository: the App lacks Issues: Read on this installation (D4)."""
+
+    status_code = 403
+    code = "github_issues_permission_missing"
+
+
 # ---------- restart / stop of one chain step (feature 016, research R10) ----------
 
 

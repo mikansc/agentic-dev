@@ -16,7 +16,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.models.mixins import utcnow
-from app.services.errors import GitHubUnavailableError, ValidationFailed
+from app.services.errors import GitHubIssuesPermissionError, GitHubUnavailableError, ValidationFailed
 
 OAUTH_BASE = "https://github.com/login/oauth"
 API_BASE = "https://api.github.com"
@@ -258,13 +258,19 @@ class GitHubClient:
         return _repo(response.json())
 
     async def list_labels(self, token: str, owner: str, repo: str, limit: int) -> list[str]:
-        """Names of the repository's labels, at most `limit`. This endpoint answers a bare list, unlike `_pages`."""
+        """Names of the repository's labels, at most `limit`. This endpoint answers a bare list, unlike `_pages`.
+
+        It is also the probe for Issues: Read (D4): the search can come back empty instead of refusing.
+        """
         names: list[str] = []
         page = 1
         while True:
-            items: list[dict[str, Any]] = await self._get_json(
-                token, f"/repos/{owner}/{repo}/labels", {"per_page": PAGE_SIZE, "page": page}
-            )
+            response = await self._get(token, f"/repos/{owner}/{repo}/labels", {"per_page": PAGE_SIZE, "page": page})
+            if response.status_code == 403:
+                raise GitHubIssuesPermissionError("The GitHub App is missing the Issues: Read permission")
+            if response.status_code != 200:
+                raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+            items: list[dict[str, Any]] = response.json()
             names.extend(item["name"] for item in items)
             if len(names) >= limit or len(items) < PAGE_SIZE:
                 return names[:limit]
