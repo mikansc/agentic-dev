@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { api, errorMessage, githubLoginUrl, isGitHubAuthorizationRequired } from '../../services/api';
+import { api, errorMessage, isGitHubAuthorizationRequired } from '../../services/api';
 import { Button, ErrorText, Input, Muted, Row } from '../../styles/ui';
 import type { GitHubRepository } from '../../types/api';
+import { GitHubReauthorize } from '../common/GitHubReauthorize';
 
 const List = styled.ul`
   list-style: none;
@@ -66,15 +67,7 @@ export function RepoPicker({ value, onChange }: Props) {
 
   if (repos.isPending) return <Muted>Carregando repositórios do GitHub…</Muted>;
   if (repos.error && isGitHubAuthorizationRequired(repos.error)) {
-    const here = `${window.location.pathname}${window.location.search}`;
-    return (
-      <Row>
-        <Muted>Para listar seus repositórios, reautorize o GitHub.</Muted>
-        <Button as="a" href={githubLoginUrl(here)}>
-          Reautorize o GitHub
-        </Button>
-      </Row>
-    );
+    return <GitHubReauthorize message="Para listar seus repositórios, reautorize o GitHub." />;
   }
   if (repos.error) {
     return (
