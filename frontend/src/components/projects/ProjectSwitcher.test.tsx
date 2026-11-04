@@ -111,6 +111,15 @@ describe('ProjectSwitcher', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
+  it('moves the focus to the trigger before opening the full list, so the modal can return it there', async () => {
+    let focused: Element | null = null;
+    renderSwitcher(vi.fn(() => (focused = document.activeElement)));
+    const trigger = await screen.findByRole('button', { name: /Projeto atual/ });
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+    expect(focused).toBe(trigger);
+  });
+
   describe('in the settings area', () => {
     const renderInSettings = () => renderWithProviders(<ProjectSwitcher onViewAll={vi.fn()} />, { route: '/settings/tokens' });
 

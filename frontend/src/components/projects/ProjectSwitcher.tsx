@@ -178,7 +178,8 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
             }}
             role="menuitem"
             onClick={() => {
-              close(false);
+              // The item leaves with the menu: the modal must remember the trigger as the one that opened it.
+              close(true);
               onViewAll();
             }}
           >

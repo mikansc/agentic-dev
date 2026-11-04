@@ -126,6 +126,23 @@ describe('TokensPage', () => {
     expect(screen.getByRole('dialog', { name: 'Gerar token' })).toBeInTheDocument();
   });
 
+  it('returns the focus to the page button after the reveal dialog replaces the form', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);
+    renderWithProviders(<TokensPage />);
+    const open = await screen.findByRole('button', { name: /gerar token/i });
+    await userEvent.click(open);
+    const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
+    expect(within(dialog).getByLabelText('Nome')).toHaveFocus();
+    await userEvent.type(within(dialog).getByLabelText('Nome'), 'laptop');
+    await userEvent.click(within(dialog).getByLabelText('Somente leitura'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
+    expect(await screen.findByRole('dialog', { name: 'Token gerado' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(open).toHaveFocus();
+  });
+
   it('shows the value once and forgets it on close', async () => {
     const list = vi.spyOn(api, 'listTokens').mockResolvedValue([]);
     vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);

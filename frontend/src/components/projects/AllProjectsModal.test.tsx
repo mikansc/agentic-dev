@@ -45,6 +45,12 @@ describe('AllProjectsModal', () => {
     expect(within(rows()[1]!).getByText('online')).toBeInTheDocument();
   });
 
+  it('keeps the focus on the search once the list arrives', async () => {
+    renderModal();
+    await screen.findByText('Ágil Board');
+    expect(screen.getByRole('searchbox')).toHaveFocus();
+  });
+
   it('filters by name ignoring case and accents', async () => {
     renderModal();
     await screen.findByText('Ágil Board');
