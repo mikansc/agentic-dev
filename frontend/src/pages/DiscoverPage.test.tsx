@@ -52,6 +52,7 @@ const start = () => screen.getByRole('button', { name: /iniciar refinamento/i })
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
 });
 
 describe('DiscoverPage', () => {

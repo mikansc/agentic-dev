@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ExternalLink, MessageSquare } from 'lucide-react';
 import { useState } from 'react';
 import styled from 'styled-components';
@@ -13,8 +13,10 @@ import type { IdeaSourceScreenProps } from './ideaSources';
 
 const SEARCH_DEBOUNCE_MS = 400;
 const ISSUES_STALE_MS = 60_000;
-// Same limit as the API (MAX_TERM_LENGTH in github_issues.py).
+const LABELS_STALE_MS = 5 * 60_000;
+// Same limits as the API (github_issues.py).
 const MAX_TERM_LENGTH = 128;
+const MAX_FILTER_LABELS = 10;
 
 const Filters = styled.div`
   display: grid;
@@ -28,6 +30,26 @@ const Select = styled.select`
   border: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.bg};
   color: ${({ theme }) => theme.colors.text};
+`;
+
+const LabelOptions = styled.fieldset`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px ${({ theme }) => theme.space(3)};
+  max-height: 96px;
+  overflow-y: auto;
+  border: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  legend { font-size: 12px; color: ${({ theme }) => theme.colors.textMuted}; padding: 0; margin-bottom: 4px; }
+`;
+
+const LabelOption = styled.label`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
 `;
 
 const List = styled.ul`
@@ -87,6 +109,14 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
   const [order, setOrder] = useState<GitHubIssueOrder>('desc');
   const applied = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
   const filters = { q: applied.term.trim(), labels: applied.labels, order };
+  const atLabelLimit = search.labels.length >= MAX_FILTER_LABELS;
+
+  const labels = useQuery({
+    queryKey: queryKeys.githubLabels(projectId),
+    queryFn: ({ signal }) => api.listGitHubLabels(projectId, signal),
+    staleTime: LABELS_STALE_MS,
+    retry: false,
+  });
 
   // Each combination of filters is its own list, so a change always starts from the first page.
   const issues = useInfiniteQuery({
@@ -99,6 +129,15 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
   });
   const pages = issues.data?.pages ?? [];
   const items = uniqueIssues(pages.flatMap((p) => p.items));
+
+  // Sorted, so the same labels ticked in another order are the same list.
+  const toggleLabel = (name: string) =>
+    setSearch({
+      ...search,
+      labels: search.labels.includes(name)
+        ? search.labels.filter((label) => label !== name)
+        : [...search.labels, name].sort(),
+    });
 
   return (
     <>
@@ -121,6 +160,28 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
           </Select>
         </Label>
       </Filters>
+      {labels.data && labels.data.items.length > 0 && (
+        <LabelOptions>
+          <legend>Labels</legend>
+          {labels.data.items.map((name) => {
+            const checked = search.labels.includes(name);
+            return (
+              <LabelOption key={name}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={atLabelLimit && !checked}
+                  onChange={() => toggleLabel(name)}
+                />
+                {name}
+              </LabelOption>
+            );
+          })}
+        </LabelOptions>
+      )}
+      {atLabelLimit && <Muted>Selecione até {MAX_FILTER_LABELS} labels por busca.</Muted>}
+      {labels.data?.truncated && <Muted>Este repositório tem mais labels do que os listados aqui.</Muted>}
+      {labels.isError && <Muted>Não foi possível carregar os labels. A busca e a ordenação continuam disponíveis.</Muted>}
       {pages.some((p) => p.truncated) && (
         <Notice role="status">O GitHub limita esta busca: nem todas as issues abertas aparecem na lista.</Notice>
       )}

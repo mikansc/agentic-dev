@@ -30,8 +30,11 @@ const more = () => screen.getByRole('button', { name: 'Carregar mais' });
 const searchBox = () => screen.getByRole('searchbox', { name: 'Buscar por palavras do título' });
 const orderSelect = () => screen.getByRole('combobox', { name: 'Ordenar' });
 
+const labelBox = (name: string) => screen.findByRole('checkbox', { name });
+
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: ['bug', 'melhoria', 'ui'], truncated: false });
 });
 
 describe('IssuesSourceScreen', () => {
@@ -251,5 +254,106 @@ describe('IssuesSourceScreen', () => {
     await userEvent.selectOptions(orderSelect(), 'desc');
     await screen.findByText('Exportar PDF');
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers the labels of the repository as options', async () => {
+    const labels = vi.mocked(api.listGitHubLabels);
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    const group = within(await screen.findByRole('group', { name: 'Labels' }));
+    expect(group.getAllByRole('checkbox').map((box) => box.parentElement?.textContent)).toEqual(['bug', 'melhoria', 'ui']);
+    expect(labels).toHaveBeenCalledWith('p1', expect.any(AbortSignal));
+  });
+
+  it('makes a single call for labels ticked in sequence', async () => {
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.click(await labelBox('melhoria'));
+    await userEvent.click(await labelBox('bug'));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(list).toHaveBeenLastCalledWith(
+      'p1',
+      1,
+      { ...NO_FILTERS, labels: ['bug', 'melhoria'] },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('makes a single call for a term followed by a label', async () => {
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.type(searchBox(), 'pdf');
+    await userEvent.click(await labelBox('bug'));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf', labels: ['bug'] }, expect.any(AbortSignal));
+  });
+
+  it('removes a label when it is unticked', async () => {
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.click(await labelBox('bug'));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await userEvent.click(await labelBox('bug'));
+    expect(await labelBox('bug')).not.toBeChecked();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Back to the list without filters, which is still fresh.
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts over from the first page when a label is ticked', async () => {
+    const list = vi
+      .spyOn(api, 'listGitHubIssues')
+      .mockResolvedValueOnce(page({ items: [issue({ number: 3, title: 'Primeira' })], next_page: 2 }))
+      .mockResolvedValueOnce(page({ items: [issue({ number: 2, title: 'Segunda' })] }))
+      .mockResolvedValueOnce(page({ items: [issue({ number: 1, title: 'Filtrada' })] }));
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Primeira');
+    await userEvent.click(more());
+    await screen.findByText('Segunda');
+    await userEvent.click(await labelBox('bug'));
+    expect(await screen.findByText('Filtrada')).toBeInTheDocument();
+    expect(screen.queryByText('Primeira')).not.toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, labels: ['bug'] }, expect.any(AbortSignal));
+  });
+
+  it('holds the other labels once the limit is reached', async () => {
+    const names = Array.from({ length: 11 }, (_, n) => `label-${String(n).padStart(2, '0')}`);
+    vi.mocked(api.listGitHubLabels).mockResolvedValue({ items: names, truncated: false });
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    for (const name of names.slice(0, 10)) await userEvent.click(await labelBox(name));
+    expect(await labelBox('label-10')).toBeDisabled();
+    expect(await labelBox('label-00')).toBeEnabled();
+    expect(screen.getByText('Selecione até 10 labels por busca.')).toBeInTheDocument();
+    await userEvent.click(await labelBox('label-00'));
+    expect(await labelBox('label-10')).toBeEnabled();
+  });
+
+  it('says when the repository has more labels than the options', async () => {
+    vi.mocked(api.listGitHubLabels).mockResolvedValue({ items: ['bug'], truncated: true });
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    expect(await screen.findByText(/mais labels do que os listados/i)).toBeInTheDocument();
+  });
+
+  it('has no label filter in a repository without labels', async () => {
+    vi.mocked(api.listGitHubLabels).mockResolvedValue({ items: [], truncated: false });
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await waitFor(() => expect(api.listGitHubLabels).toHaveBeenCalled());
+    expect(screen.queryByRole('group', { name: 'Labels' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the list and a quiet notice when the labels fail', async () => {
+    vi.mocked(api.listGitHubLabels).mockRejectedValue(new Error('GitHub fora do ar'));
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    expect(await screen.findByText(/não foi possível carregar os labels/i)).toBeInTheDocument();
+    expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

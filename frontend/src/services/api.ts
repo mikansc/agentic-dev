@@ -22,6 +22,7 @@ import type {
   EpicSummary,
   GitHubIssueFilters,
   GitHubIssuePage,
+  GitHubLabelList,
   GitHubRepositoryList,
   Idea,
   IdeaConfirm,
@@ -164,6 +165,8 @@ export const api = {
   listGitHubRepositories: () => data<GitHubRepositoryList>(http.get('/github/repositories')),
   getRepositoryAccess: (projectId: string) =>
     data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
+  listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
+    data<GitHubLabelList>(http.get(`/projects/${projectId}/github/labels`, { signal })),
   // Repeated `labels` params, as FastAPI reads lists.
   listGitHubIssues: (projectId: string, page: number, filters: GitHubIssueFilters, signal?: AbortSignal) =>
     data<GitHubIssuePage>(

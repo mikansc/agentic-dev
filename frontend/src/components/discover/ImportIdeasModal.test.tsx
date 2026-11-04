@@ -64,6 +64,7 @@ describe('Importar ideias in the composer', () => {
   });
 
   it('lists issues with the runner offline and no discover agent', async () => {
+    vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue({
       items: [
         {
