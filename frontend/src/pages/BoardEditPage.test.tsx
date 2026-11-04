@@ -111,6 +111,17 @@ describe('BoardEditPage (feature 026)', () => {
     expect(vi.mocked(api.putBoardColumns).mock.calls[0]![1].columns.map((c) => c.key)).not.toContain('doing');
   });
 
+  it('returns the focus to the actions menu when the removal is cancelled', async () => {
+    render();
+    const doing = within(await screen.findByTestId('phase-card-doing'));
+    const trigger = doing.getByRole('button', { name: 'Mais ações de Doing' });
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getByRole('menuitem', { name: /remover/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Remover a coluna "Doing"' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(trigger).toHaveFocus();
+  });
+
   it('has no auto-advance switch on the final column, but has the handoff ones', async () => {
     render();
     const production = within(await screen.findByTestId('phase-card-production'));
