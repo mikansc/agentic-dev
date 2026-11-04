@@ -52,6 +52,7 @@ const start = () => screen.getByRole('button', { name: /iniciar refinamento/i })
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
 });
 
 describe('DiscoverPage', () => {
@@ -151,6 +152,19 @@ describe('DiscoverPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(composer()).toHaveValue(`${HEADING}\n\nCorpo da issue`);
     expect(list).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the modal open and starts nothing on Enter in the search field', async () => {
+    const create = vi.spyOn(api, 'createIdea');
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue({ items: [gitHubIssue()], next_page: null, truncated: false });
+    renderPage();
+    await userEvent.type(await screen.findByLabelText('Descreva sua ideia'), 'Rascunho');
+    await userEvent.click(await screen.findByRole('button', { name: 'Importar ideias' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir Issues do repositório' }));
+    await userEvent.type(await screen.findByRole('searchbox'), 'pdf{Enter}');
+    expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
+    expect(screen.getByRole('searchbox')).toHaveValue('pdf');
     expect(create).not.toHaveBeenCalled();
   });
 

@@ -64,6 +64,7 @@ describe('Importar ideias in the composer', () => {
   });
 
   it('lists issues with the runner offline and no discover agent', async () => {
+    vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue({
       items: [
         {
@@ -87,7 +88,7 @@ describe('Importar ideias in the composer', () => {
     await userEvent.click(button);
     await userEvent.click(issuesCta());
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
-    expect(list).toHaveBeenCalledWith('p1', 1);
+    expect(list).toHaveBeenCalledWith('p1', 1, { q: '', labels: [], order: 'desc' }, expect.any(AbortSignal));
   });
 
   it('closes on the modal close button and keeps the text', async () => {

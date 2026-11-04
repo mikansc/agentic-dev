@@ -422,6 +422,20 @@ export interface GitHubIssuePage {
   truncated: boolean;
 }
 
+export interface GitHubLabelList {
+  items: string[];
+  /** The repository has more labels than the API returns. */
+  truncated: boolean;
+}
+
+export type GitHubIssueOrder = 'asc' | 'desc';
+
+export interface GitHubIssueFilters {
+  q: string;
+  labels: string[];
+  order: GitHubIssueOrder;
+}
+
 export type UserStatus = 'pending' | 'active' | 'disabled';
 
 /** Who did something, in user lists and the audit trail. */

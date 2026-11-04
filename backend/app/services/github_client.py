@@ -2,20 +2,21 @@
 
 Nothing here logs or returns a token: callers pass them in and get typed results back. Network
 failures, 5xx and rate limits become GitHubUnavailableError; a 401 means the user's authorization is
-gone (App revoked or token invalid) and becomes GitHubTokenRevokedError.
+gone (App revoked or token invalid) and becomes GitHubTokenRevokedError. A search GitHub refuses (422)
+becomes ValidationFailed.
 """
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
 
 from app.core.config import get_settings
 from app.models.mixins import utcnow
-from app.services.errors import GitHubUnavailableError
+from app.services.errors import GitHubUnavailableError, ValidationFailed
 
 OAUTH_BASE = "https://github.com/login/oauth"
 API_BASE = "https://api.github.com"
@@ -23,6 +24,7 @@ TIMEOUT = httpx.Timeout(10.0)
 API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 PAGE_SIZE = 100
 ISSUES_PAGE_SIZE = 30
+SearchOrder = Literal["asc", "desc"]
 # Tokens of an App without "Expire user authorization tokens" never expire and come without a refresh token.
 NON_EXPIRING = timedelta(days=3650)
 
@@ -235,13 +237,37 @@ class GitHubClient:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         return _repo(response.json())
 
-    async def search_issues(self, token: str, query: str, page: int) -> GitHubIssueSearch:
-        """One page of `GET /search/issues`, newest first."""
-        data = await self._get_json(
+    async def list_labels(self, token: str, owner: str, repo: str, limit: int) -> list[str]:
+        """Names of the repository's labels, at most `limit`. This endpoint answers a bare list, unlike `_pages`."""
+        names: list[str] = []
+        page = 1
+        while True:
+            items: list[dict[str, Any]] = await self._get_json(
+                token, f"/repos/{owner}/{repo}/labels", {"per_page": PAGE_SIZE, "page": page}
+            )
+            names.extend(item["name"] for item in items)
+            if len(names) >= limit or len(items) < PAGE_SIZE:
+                return names[:limit]
+            page += 1
+
+    async def search_issues(
+        self, token: str, query: str, page: int, order: SearchOrder = "desc"
+    ) -> GitHubIssueSearch:
+        """One page of `GET /search/issues`, sorted by creation date."""
+        response = await self._get(
             token,
             "/search/issues",
-            {"q": query, "sort": "created", "order": "desc", "per_page": ISSUES_PAGE_SIZE, "page": page},
+            {"q": query, "sort": "created", "order": order, "per_page": ISSUES_PAGE_SIZE, "page": page},
         )
+        # GitHub also answers 422 for a repository the user cannot see, so the text cannot blame the filters alone.
+        if response.status_code == 422:
+            raise ValidationFailed(
+                "O GitHub recusou esta busca. Confira o termo, os labels e o acesso ao repositório.",
+                errors=[{"loc": ["query", "q"], "msg": "refused by GitHub"}],
+            )
+        if response.status_code != 200:
+            raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+        data = response.json()
         return GitHubIssueSearch(
             items=[_issue(item) for item in data.get("items", [])],
             total_count=int(data.get("total_count") or 0),
