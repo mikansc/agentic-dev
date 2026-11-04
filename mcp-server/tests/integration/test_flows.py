@@ -277,6 +277,22 @@ async def test_us3_archive_card_only_in_production(env: Env) -> None:
 # ---------- US4: configure projects, agents and pipelines ----------
 
 
+async def test_us4_set_column_handoff(env: Env) -> None:
+    project = await env.write.call("create_project", name="Handoff", repo_url="https://github.com/acme/handoff")
+    result = await env.write.call("set_column_handoff", project_id=project["id"], column="review", consumes=True)
+    # Review has no agents by default, so the PR writer is not its first step.
+    assert "PR writer" in result["warning"]
+    pipeline = await env.read.call("get_pipeline", project_id=project["id"])
+    review = pipeline["columns"]["review"]
+    assert (review["handoff_produces"], review["handoff_consumes"]) == (False, True)
+
+    failure = await env.write.fail("set_column_handoff", project_id=project["id"], column="review", produces=True)
+    assert failure.categoria == "validacao" and "column_handoff_requires_agents" in failure.text
+    initial = next(iter(pipeline["columns"]))  # the columns come in board order
+    failure = await env.write.fail("set_column_handoff", project_id=project["id"], column=initial, consumes=True)
+    assert failure.categoria == "validacao" and "column_handoff_initial" in failure.text
+
+
 async def test_us4_create_agent_and_put_it_in_review(env: Env) -> None:
     project = await env.write.call("create_project", name="Novo", repo_url="https://github.com/acme/novo")
     assert "runner_token" not in project and project["runner_setup"]
@@ -305,8 +321,9 @@ async def test_us4_create_agent_and_put_it_in_review(env: Env) -> None:
 
 async def test_us4_delete_agent_in_use_lists_usages(env: Env) -> None:
     project, _ = await _card_with_doing_agent(env)
-    # Every project also has the seeded "Discover" agent (feature 019).
-    [agent] = [a for a in (await env.read.call("list_agents", project_id=project["id"]))["items"] if a["name"] != "Discover"]
+    # Every project also has the seeded stage defaults (features 019 and 030).
+    defaults = {"Discover", "Arquiteto técnico", "Gerador de cards"}
+    [agent] = [a for a in (await env.read.call("list_agents", project_id=project["id"]))["items"] if a["name"] not in defaults]
     failure = await env.write.fail("delete_agent", project_id=project["id"], agent_id=agent["id"], confirm=True)
     assert failure.categoria == "conflito"
     assert failure.payload["detalhes"]["usages"]

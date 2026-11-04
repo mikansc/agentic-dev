@@ -21,6 +21,7 @@ from agentic_runner.executor import (
     build_discover_prompt,
     render_command,
 )
+from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
 from tests.conftest import Recorder, card_job, epic_job, git
 
 
@@ -105,11 +106,21 @@ def test_render_prefers_explicit_command() -> None:
 
 def test_read_only_agents_get_no_write_permissions() -> None:
     assert shlex.split(READ_ONLY_TOOL_FLAGS) == [
-        "--allowedTools", "mcp__agentic-dev", "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED
+        "--allowedTools", "mcp__agentic-dev", *DEFAULT_POLICY.read_only_allowed(),
+        "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
     ]
     for step in ({"name": "a", "can_write": False}, {"name": "a"}):
-        command = render_command(DEFAULT_AGENT_COMMAND, step, "p")
-        assert not any(flag in command for flag in ("--permission-mode", "Bash", "--setting-sources"))
+        args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
+        assert "Bash" not in args
+        assert not any(flag in args for flag in ("--permission-mode", "--setting-sources"))
+
+
+def test_read_only_agents_get_read_commands_and_deny_external_effects() -> None:
+    args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, "p"))
+    allowed = args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
+    denied = args[args.index("--disallowedTools") + 1 : args.index("--")]
+    assert {"Bash(gh pr view:*)", "Bash(rtk git status:*)", "Bash(rtk gain:*)"} <= set(allowed)
+    assert {"Bash(git push:*)", "Bash(rtk git push:*)", "Bash(gh pr create:*)", "Bash(gh api:*)"} <= set(denied)
 
 
 def test_read_only_agents_get_edit_tools_disabled() -> None:
@@ -123,6 +134,25 @@ def test_writable_agents_get_accept_edits_and_any_shell_command() -> None:
         "claude", "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
         "--allowedTools", "Bash", "mcp__agentic-dev", "--disallowedTools", *AGENTIC_MCP_DENIED, "--", "p",
     ]
+
+
+def test_permissions_file_rules_reach_each_mode() -> None:
+    policy = CommandPolicy(read_allow=(*READ_COMMANDS, "uv run pytest"), write_deny=("git push --force",))
+    read = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, "p", policy))
+    assert "Bash(rtk uv run pytest:*)" in read[read.index("--allowedTools") : read.index("--disallowedTools")]
+    write = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p", policy))
+    assert write[write.index("--disallowedTools") + 1 : write.index("--")] == [
+        *AGENTIC_MCP_DENIED, "Bash(git push --force:*)", "Bash(rtk git push --force:*)"
+    ]
+
+
+async def test_executor_runs_agents_with_its_policy(repo: Path) -> None:
+    rec = Recorder()
+    policy = CommandPolicy(read_allow=(*READ_COMMANDS, "make lint"))
+    executor = Executor(repo, rec, agent_command="echo {tool_flags}", policy=policy)
+    await executor.run_card_job(card_job([{"name": "A"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "Bash(make lint:*)" in rec.output()
 
 
 def test_agents_never_get_irreversible_mcp_tools() -> None:
@@ -354,7 +384,9 @@ async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_pa
     rec = Recorder()
     await Executor(repo, rec).run_card_job(card_job([{"name": "Analyst", "command": push_denied(tmp_path)}]))
     run = rec.of("AGENT_RUN_FINISHED")[0]
-    assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [PUSH_DENIED_WARNING])
+    # The command needs an agent with write access: the warning says so (only for agents without it).
+    warning = {**PUSH_DENIED_WARNING, "detail": PUSH_DENIED_WARNING["detail"] + " (exige agente com escrita)"}
+    assert (run["status"], run["output"], run["warnings"]) == ("success", "could not push", [warning])
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
 
 
@@ -581,6 +613,8 @@ async def test_discover_disallows_idea_tools(repo: Path, tmp_path: Path, monkeyp
     denied = args[args.index("--disallowedTools") + 1 : args.index("--")]
     assert "mcp__agentic-dev__*idea*" in denied
     assert "Edit,Write,NotebookEdit" in denied and set(AGENTIC_MCP_DENIED) <= set(denied)
+    assert set(DEFAULT_POLICY.read_only_denied()) <= set(denied)
+    assert "Bash(gh pr view:*)" in args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
     assert "--permission-mode" not in args
 
 

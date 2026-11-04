@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
+from agentic_runner.tools.command_policy import requires_write
 
 
 def feed(parser: AgentOutputParser, *events: dict[str, Any] | str) -> list[str | None]:
@@ -92,6 +93,20 @@ def test_denials_are_formatted_relative_to_the_repo(tmp_path: Path) -> None:
         "Denied 5 action(s): Write specs/x/spec.md; Bash git push origin main; NotebookEdit nb.ipynb; "
         "Write /tmp/outside.txt; WebFetch"
     )
+
+
+def test_denied_commands_that_require_write_access_say_so(tmp_path: Path) -> None:
+    denials = [
+        denial("Bash", command="git push origin main"),
+        denial("Bash", command="git status && rtk gh pr create --fill"),
+        denial("Bash", command="rtk git status"),
+        denial("Write", file_path=str(tmp_path / "a.md")),
+    ]
+    assert format_denials(denials, tmp_path, requires_write) == (
+        "Denied 4 action(s): Bash git push origin main (exige agente com escrita); "
+        "Bash git status && rtk gh pr create --fill (exige agente com escrita); Bash rtk git status; Write a.md"
+    )
+    assert "exige" not in format_denials(denials, tmp_path)
 
 
 def test_denial_list_is_capped(tmp_path: Path) -> None:

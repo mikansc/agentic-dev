@@ -82,7 +82,13 @@ from app.services import handoffs as handoff_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
 from app.services.discover_envelope import render_transcript
-from app.services.errors import CardBusyError, ConflictError, JobRunningError, NotFoundError
+from app.services.errors import (
+    CardBusyError,
+    ConflictError,
+    DiscoverAgentMissingError,
+    JobRunningError,
+    NotFoundError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1013,7 +1019,14 @@ class Orchestrator:
             job_id = uuid.uuid4()
             specs: list[StepSpec] = []
             if epic.job_action == epic_execution.GENERATE_CARDS:
-                step = await epic_execution.card_generation_step(session, epic.project_id)
+                try:
+                    step = await epic_execution.card_generation_step(session, epic.project_id)
+                except DiscoverAgentMissingError as exc:
+                    # Leaves the queue as a failed preparation that "Tentar de novo" can repeat.
+                    epic_execution.fail_queued_job(epic, exc.detail)
+                    await session.commit()
+                    await self.broadcast_epic(epic)
+                    return
                 specs = step_specs([step])
             message = await epic_execution.build_dispatch(session, epic, project, job_id, specs)
             runs = self._pending_runs(

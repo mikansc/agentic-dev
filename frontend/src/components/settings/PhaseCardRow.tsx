@@ -10,7 +10,7 @@ import {
   type UniqueIdentifier,
 } from '@dnd-kit/core';
 import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
-import { FastForward, GripVertical, Lock, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { FastForward, FileInput, FileOutput, GripVertical, Lock, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Muted, Row } from '../../styles/ui';
@@ -110,6 +110,9 @@ export interface RowItem {
   fixed: boolean;
   agent_count: number;
   auto_advance?: boolean;
+  /** Handoff flags of a board column (feature 027). */
+  handoff_produces?: boolean;
+  handoff_consumes?: boolean;
 }
 
 /** Words of the row's items: delivery phases, or the columns of a board (feature 026). */
@@ -188,6 +191,25 @@ function AutoAdvanceIcon({ phase }: { phase: RowItem }) {
     <LockIcon role="img" aria-label="Avança automaticamente" title="Avança automaticamente">
       <FastForward size={14} aria-hidden />
     </LockIcon>
+  );
+}
+
+/** Shown on columns that produce and/or consume handoff (feature 027), so the modal need not be opened. */
+function HandoffIcons({ phase }: { phase: RowItem }) {
+  if (!phase.handoff_produces && !phase.handoff_consumes) return null;
+  return (
+    <>
+      {phase.handoff_produces && (
+        <LockIcon role="img" aria-label="Produz handoff" title="Produz handoff">
+          <FileOutput size={14} aria-hidden />
+        </LockIcon>
+      )}
+      {phase.handoff_consumes && (
+        <LockIcon role="img" aria-label="Consome handoff" title="Consome handoff">
+          <FileInput size={14} aria-hidden />
+        </LockIcon>
+      )}
+    </>
   );
 }
 
@@ -274,6 +296,7 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...step
         </Handle>
         <Title title={phase.name}>{phase.name}</Title>
         <AutoAdvanceIcon phase={phase} />
+        <HandoffIcons phase={phase} />
         <Button type="button" $variant="ghost" aria-label={`Editar ${phase.name}`} disabled={pending} onClick={() => onEdit(phase)}>
           <Pencil size={14} />
         </Button>
@@ -301,6 +324,7 @@ function FixedCard({
         </LockIcon>
         <Title title={phase.name}>{phase.name}</Title>
         <AutoAdvanceIcon phase={phase} />
+        <HandoffIcons phase={phase} />
         <Button type="button" $variant="ghost" aria-label={`Editar ${phase.name}`} onClick={() => onEdit(phase)}>
           <Pencil size={14} />
         </Button>

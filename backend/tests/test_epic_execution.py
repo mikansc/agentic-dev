@@ -6,8 +6,16 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app.services.orchestrator import orchestrator
-from tests.conftest import make_agent, make_project, runner_online, set_column_pipelines, sync_runner
-from tests.test_epic_technical import THREE, approve, close_with, epic_url, refined_epic, review
+from tests.conftest import default_board, make_agent, make_project, runner_online, set_column_pipelines, sync_runner
+from tests.test_epic_technical import (
+    THREE,
+    approve,
+    close_with,
+    empty_stage_with_agents,
+    epic_url,
+    refined_epic,
+    review,
+)
 from tests.test_websocket_protocol import wait_for
 
 WITH_ADR = {
@@ -95,6 +103,56 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
     ]
     assert cards[0]["requirement_refs"] == ["RF-01"] and cards[0]["decision_keys"] == ["D1"]  # D9 is not a decision
     assert cards[1]["decision_keys"] == ["D2"]
+
+
+def test_generated_cards_keep_the_envelope_order_at_the_end_of_the_backlog(client: TestClient) -> None:
+    project = make_project(client)
+    for title in ("Antigo 1", "Antigo 2"):
+        response = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": title})
+        assert response.status_code == 201, response.text
+    ordered = {
+        "type": "cards",
+        "cards": [
+            {"title": t, "description": "## Objetivo", "requirement_refs": ["RF-01"], "decision_keys": ["D1"]}
+            for t in ("A", "B", "C")
+        ],
+    }
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        assert finish(runner, generate, output=json.dumps(ordered)) == []
+
+    board = default_board(client, project["id"])
+    cards = client.get(f"/api/v1/projects/{project['id']}/board", params={"board_id": board["id"]}).json()
+    backlog = sorted((c for c in cards if c["column"] == "backlog"), key=lambda c: c["position"])
+    assert [c["title"] for c in backlog] == ["Antigo 1", "Antigo 2", "A", "B", "C"]
+    positions = [c["position"] for c in backlog]
+    assert positions == sorted(set(positions))
+    assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+
+def test_a_writer_card_generator_gets_the_default_under_the_fallback_name(client: TestClient) -> None:
+    project = empty_stage_with_agents(client, "card_generation", {"Gerador de cards": {"can_write": True}})
+    with runner_online(client, project) as runner:
+        _, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        assert [(s["name"], s["can_write"]) for s in generate["steps"]] == [("Gerador de cards (padrão)", False)]
+    pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
+    assert [s["agent"]["name"] for s in pipeline["card_generation"]] == ["Gerador de cards (padrão)"]
+
+
+def test_without_a_usable_card_generator_the_preparation_fails(client: TestClient) -> None:
+    project = empty_stage_with_agents(
+        client,
+        "card_generation",
+        {"Gerador de cards": {"can_write": True}, "Gerador de cards (padrão)": {"can_write": True}},
+    )
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        assert finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open") == []
+        failed = client.get(epic_url(epic)).json()
+    assert failed["status"] == "prepare_failed" and "Gerador de cards" in failed["prepare_error"]
+    assert failed["job_action"] == "generate_cards" and failed["job_state"] is None
 
 
 def test_invalid_cards_fail_the_preparation_and_retry_repeats_the_step(client: TestClient) -> None:

@@ -28,7 +28,8 @@ executa até `max_parallel` jobs ao mesmo tempo (`update_project`); com todas as
 `waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
 significando sem runner online. Para reexecutar ou parar um agente específico do card, consulte \
 `get_card_chain` e use `restart_card_agent` / `stop_card_agent`. Colunas podem produzir e consumir handoff \
-(resumo, decisões, pendências, riscos) entre si; veja `get_card_handoff` e `update_card_handoff`.
+(resumo, decisões, pendências, riscos) entre si: `set_column_handoff` liga ou desliga isso numa coluna, \
+`get_pipeline` mostra as flags e `get_card_handoff` / `update_card_handoff` leem e editam o handoff do card.
 
 Comece por `list_projects` para obter IDs e use `get_kanban_board` para os cards. As listas são paginadas \
 (`limit`, `offset`, `next_offset`). Erros vêm como "<categoria>: <mensagem>" (nao_encontrado, validacao, \

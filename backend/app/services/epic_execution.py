@@ -46,11 +46,11 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.schemas.ws_messages import EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
-from app.services import agent_presets
+from app.services import default_agents
 from app.services import boards as board_service
 from app.services import projects as project_service
 from app.services.discover_envelope import parse_cards_envelope
-from app.services.errors import EpicArchivedError, EpicStateError
+from app.services.errors import DiscoverAgentMissingError, EpicArchivedError, EpicStateError
 
 logger = logging.getLogger(__name__)
 
@@ -120,20 +120,17 @@ def pull_request(epic: Epic, decisions: list[TechDecision]) -> EpicPullRequest:
 
 
 async def card_generation_step(session: AsyncSession, project_id: uuid.UUID) -> PipelineStep:
-    """The project's card generation step; without one, the "Gerador de cards" preset is linked."""
+    """The project's card generation step; without one, the stage default is linked (feature 030, FR-003).
+
+    Commits when it links the default.
+    """
     steps = await project_service.get_steps(session, project_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET)
     if steps:
         return steps[0]
-    agent = await agent_presets.ensure_preset(session, project_id, agent_presets.CARD_GENERATOR)
-    session.add(
-        PipelineStep(
-            project_id=project_id,
-            scope=PipelineScope.CARD_GENERATION,
-            target=CARD_GENERATION_TARGET,
-            position=0,
-            agent_id=agent.id,
+    if await default_agents.ensure_stage_default(session, project_id, PipelineScope.CARD_GENERATION) is None:
+        raise DiscoverAgentMissingError(
+            'Nenhum agente compatível para gerar os cards: renomeie ou ajuste o agente "Gerador de cards"'
         )
-    )
     await session.commit()
     steps = await project_service.get_steps(session, project_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET)
     return steps[0]
@@ -295,6 +292,13 @@ def _fail(epic: Epic, error: str) -> None:
     """The action stays recorded, so "Tentar de novo" repeats it."""
     epic.status = EpicStatus.PREPARE_FAILED
     epic.prepare_error = error
+
+
+def fail_queued_job(epic: Epic, error: str) -> None:
+    """A queued job that cannot be dispatched (no compatible card generator): it leaves the queue and
+    the preparation fails, so "Tentar de novo" queues it again once the pipeline is fixed."""
+    epic.job_queued_at = None
+    _fail(epic, error)
 
 
 def _done(epic: Epic) -> None:

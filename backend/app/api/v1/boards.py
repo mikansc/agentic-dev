@@ -12,6 +12,7 @@ from app.schemas.board import (
     BoardPipelineUpdate,
     BoardRead,
     BoardUpdate,
+    HandoffUpdate,
 )
 from app.services import boards as service
 from app.services import projects as project_service
@@ -70,6 +71,13 @@ async def set_auto_advance(
 ) -> BoardColumnsRead:
     board = await service.get_board(session, board_id)
     return await service.set_column_auto_advance(session, board, key, data.auto_advance)
+
+
+@router.put("/boards/{board_id}/columns/{key}/handoff", response_model=BoardColumnsRead)
+async def set_handoff(board_id: uuid.UUID, key: str, data: HandoffUpdate, session: SessionDep) -> BoardColumnsRead:
+    """Sets the handoff flags of one column; the flags left out keep their value (D5)."""
+    board = await service.get_board(session, board_id)
+    return await service.set_column_handoff(session, board, key, data)
 
 
 @router.get("/boards/{board_id}/pipeline", response_model=BoardPipelineRead)

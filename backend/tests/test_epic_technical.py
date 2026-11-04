@@ -107,6 +107,68 @@ def test_start_without_runner_creates_nothing(client: TestClient) -> None:
     assert body["technical_conversation_id"] is None and body["open_round"] is None
 
 
+def empty_stage_with_agents(client: TestClient, scope: str, agents: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """A project whose `scope` stage was emptied, with its agents named in `agents` set to the given
+    fields (created when missing)."""
+    from sqlalchemy import select
+
+    from app.models import Agent
+
+    project = make_project(client)
+    assert client.put(f"/api/v1/projects/{project['id']}/pipeline", json={scope: []}).status_code == 200
+    pid = uuid.UUID(project["id"])
+
+    async def adjust(session: AsyncSession) -> None:
+        for name, fields in agents.items():
+            agent = await session.scalar(select(Agent).where(Agent.project_id == pid, Agent.name == name))
+            if agent is None:
+                agent = Agent(project_id=pid, name=name, description="", prompt="Meu prompt", skills=[])
+                session.add(agent)
+            for key, value in fields.items():
+                setattr(agent, key, value)
+
+    run_db(adjust)
+    return project
+
+
+def test_first_use_of_an_empty_stage_links_the_default_again(client: TestClient) -> None:
+    project = empty_stage_with_agents(client, "technical", {})
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        start(client, epic)
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+    assert dispatch["step"]["name"] == "Arquiteto técnico"
+    pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
+    assert [s["agent"]["name"] for s in pipeline["technical"]] == ["Arquiteto técnico"]
+
+
+def test_an_incompatible_architect_gets_the_default_under_the_fallback_name(client: TestClient) -> None:
+    project = empty_stage_with_agents(client, "technical", {"Arquiteto técnico": {"can_write": True}})
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        start(client, epic)
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+    assert dispatch["step"]["name"] == "Arquiteto técnico (padrão)" and not dispatch["step"]["can_write"]
+    agents = {a["name"]: a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json()}
+    assert agents["Arquiteto técnico"]["can_write"] is True
+    pipeline = client.get(f"/api/v1/projects/{project['id']}/pipeline").json()
+    assert [s["agent"]["name"] for s in pipeline["technical"]] == ["Arquiteto técnico (padrão)"]
+
+
+def test_without_a_usable_name_the_start_is_refused(client: TestClient) -> None:
+    project = empty_stage_with_agents(
+        client,
+        "technical",
+        {"Arquiteto técnico": {"can_write": True}, "Arquiteto técnico (padrão)": {"command": "make chat"}},
+    )
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project):
+        refused = client.post(epic_url(epic, "/technical/start"))
+    assert refused.status_code == 409 and refused.json()["code"] == "discover_agent_missing"
+    assert "refinamento técnico" in refused.json()["detail"]
+    assert client.get(f"/api/v1/projects/{project['id']}/pipeline").json()["technical"] == []
+
+
 def test_chat_and_close_produce_the_decisions(client: TestClient) -> None:
     project = make_project(client)
     epic = make_epic(client, project["id"])
