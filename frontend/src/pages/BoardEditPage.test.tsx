@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PR_WRITER_OFFER } from '../components/boards/handoff';
 import { api } from '../services/api';
 import { makeAgent, makeBoard, makeBoardColumns, renderWithProviders, withProject } from '../test/utils';
-import type { BoardColumns } from '../types/api';
+import type { AgentDetail, BoardColumns } from '../types/api';
 import { BoardEditPage } from './BoardEditPage';
 
 const main = makeBoard();
@@ -110,11 +111,201 @@ describe('BoardEditPage (feature 026)', () => {
     expect(vi.mocked(api.putBoardColumns).mock.calls[0]![1].columns.map((c) => c.key)).not.toContain('doing');
   });
 
-  it('has no auto-advance switch on the final column', async () => {
+  it('has no auto-advance switch on the final column, but has the handoff ones', async () => {
     render();
     const production = within(await screen.findByTestId('phase-card-production'));
     await userEvent.click(production.getByRole('button', { name: 'Editar Production' }));
-    expect(screen.queryByLabelText('Avançar automaticamente')).not.toBeInTheDocument();
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+    expect(dialog.queryByLabelText('Avançar automaticamente')).not.toBeInTheDocument();
+    expect(dialog.getByRole('checkbox', { name: 'Consome handoff' })).toBeEnabled();
+    expect(dialog.getByRole('checkbox', { name: 'Produz handoff' })).toBeInTheDocument();
+  });
+
+  it('shows the saved handoff flags as icons on free and fixed column cards', async () => {
+    columns = makeBoardColumns([{}, {}, { handoff_produces: true }, {}, {}, { handoff_consumes: true }]);
+    render();
+    const doing = within(await screen.findByTestId('phase-card-doing'));
+    expect(doing.getByRole('img', { name: 'Produz handoff' })).toBeInTheDocument();
+    expect(doing.queryByRole('img', { name: 'Consome handoff' })).not.toBeInTheDocument();
+    const production = within(screen.getByTestId('phase-card-production'));
+    expect(production.getByRole('img', { name: 'Consome handoff' })).toBeInTheDocument();
+    expect(production.queryByRole('img', { name: 'Produz handoff' })).not.toBeInTheDocument();
+    const todo = within(screen.getByTestId('phase-card-todo'));
+    expect(todo.queryByRole('img', { name: /handoff/ })).not.toBeInTheDocument();
+  });
+
+  describe('handoff in the column modal (AD-94)', () => {
+    const editDoing = async () => {
+      const doing = within(await screen.findByTestId('phase-card-doing'));
+      await userEvent.click(doing.getByRole('button', { name: 'Editar Doing' }));
+      return within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+    };
+
+    it('saves produces of a column with agents on Salvar', async () => {
+      vi.mocked(api.getBoardPipeline).mockResolvedValue({ columns: { doing: [{ agent_id: 'dev', chain_previous: false }] } });
+      render();
+      const dialog = await editDoing();
+      await userEvent.click(dialog.getByRole('checkbox', { name: 'Produz handoff' }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+      const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
+      expect(body.columns.find((c) => c.key === 'doing')).toMatchObject({ handoff_produces: true, handoff_consumes: false });
+    });
+
+    it('shows the produces icon on the card after Salvar with Produz marked', async () => {
+      vi.mocked(api.getBoardPipeline).mockResolvedValue({ columns: { doing: [{ agent_id: 'dev', chain_previous: false }] } });
+      render();
+      const dialog = await editDoing();
+      const doing = within(screen.getByTestId('phase-card-doing'));
+      expect(doing.queryByRole('img', { name: 'Produz handoff' })).not.toBeInTheDocument();
+      await userEvent.click(dialog.getByRole('checkbox', { name: 'Produz handoff' }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      expect(await doing.findByRole('img', { name: 'Produz handoff' })).toHaveAttribute('title', 'Produz handoff');
+      expect(doing.queryByRole('img', { name: 'Consome handoff' })).not.toBeInTheDocument();
+    });
+
+    it('opens with the saved flags and keeps them when only the title changes', async () => {
+      columns = makeBoardColumns([{}, {}, { handoff_consumes: true }]);
+      render();
+      const dialog = await editDoing();
+      expect(dialog.getByRole('checkbox', { name: 'Consome handoff' })).toBeChecked();
+      await userEvent.type(dialog.getByLabelText('Título'), ' 2');
+      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+      const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
+      expect(body.columns.find((c) => c.key === 'doing')).toMatchObject({ name: 'Doing 2', handoff_consumes: true });
+    });
+
+    it('saves nothing when consumes is marked and the modal is cancelled', async () => {
+      render();
+      const dialog = await editDoing();
+      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByRole('dialog', { name: 'Editar coluna' })).not.toBeInTheDocument();
+      expect(api.putBoardColumns).not.toHaveBeenCalled();
+    });
+
+    it('disables both switches on Backlog with the initial-column hint', async () => {
+      render();
+      const backlog = within(await screen.findByTestId('phase-card-backlog'));
+      await userEvent.click(backlog.getByRole('button', { name: 'Editar Backlog' }));
+      const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+      expect(dialog.getByRole('checkbox', { name: 'Produz handoff' })).toBeDisabled();
+      expect(dialog.getByRole('checkbox', { name: 'Consome handoff' })).toBeDisabled();
+      expect(dialog.getAllByText('A coluna inicial não troca handoff')).toHaveLength(2);
+    });
+
+    it('adds a column that consumes handoff, with produces blocked', async () => {
+      render();
+      await userEvent.click(await screen.findByRole('button', { name: /adicionar coluna/i }));
+      const dialog = within(screen.getByRole('dialog', { name: 'Adicionar coluna' }));
+      expect(dialog.getByRole('checkbox', { name: 'Produz handoff' })).toBeDisabled();
+      expect(dialog.getByText('Adicione ao menos um agente para produzir handoff')).toBeInTheDocument();
+      await userEvent.type(dialog.getByLabelText('Título'), 'Spec review');
+      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Adicionar' }));
+      await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+      const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
+      expect(body.columns.at(-2)).toMatchObject({ key: null, name: 'Spec review', handoff_produces: false, handoff_consumes: true });
+    });
+  });
+
+  describe('PR writer offer (AD-94)', () => {
+    const devStep = { agent_id: 'dev', chain_previous: false };
+    const writerStep = { agent_id: 'pw', chain_previous: false };
+    const writer = makeAgent({ id: 'pw', name: 'PR writer' });
+
+    const editColumn = async (name: string) => {
+      const card = within(await screen.findByTestId(`phase-card-${name.toLowerCase()}`));
+      await userEvent.click(card.getByRole('button', { name: `Editar ${name}` }));
+      return within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+    };
+    const saveConsuming = async (name: string) => {
+      const dialog = await editColumn(name);
+      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+    };
+
+    beforeEach(() => {
+      vi.mocked(api.getBoardPipeline).mockResolvedValue({ columns: { review: [devStep] } });
+      vi.spyOn(api, 'putBoardPipeline').mockImplementation(async (_id, body) => ({ columns: body }));
+      vi.spyOn(api, 'ensurePrWriterAgent').mockResolvedValue({ ...writer, usages: [] } as AgentDetail);
+    });
+
+    it('no longer shows the handoff table', async () => {
+      render();
+      await screen.findByRole('list', { name: 'Colunas do quadro' });
+      expect(screen.queryByText('Handoff entre colunas')).not.toBeInTheDocument();
+      expect(screen.queryByRole('table', { name: 'Handoff das colunas' })).not.toBeInTheDocument();
+    });
+
+    it('offers the PR writer at the top after saving review with consumes on, and adds it as the first step', async () => {
+      render();
+      await saveConsuming('Review');
+      const offer = screen.getByText(PR_WRITER_OFFER).closest('[role="status"]') as HTMLElement;
+      expect(offer.compareDocumentPosition(screen.getByRole('list', { name: 'Colunas do quadro' }))).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      await userEvent.click(within(offer).getByRole('button', { name: 'Adicionar' }));
+      expect(api.ensurePrWriterAgent).toHaveBeenCalledWith('p1');
+      await waitFor(() => expect(api.putBoardPipeline).toHaveBeenCalledWith('b2', { review: [writerStep, devStep] }));
+      expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
+    });
+
+    it('"Agora não" closes the offer without touching the agents', async () => {
+      render();
+      await saveConsuming('Review');
+      await userEvent.click(screen.getByRole('button', { name: 'Agora não' }));
+      expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
+      expect(api.ensurePrWriterAgent).not.toHaveBeenCalled();
+      expect(api.putBoardPipeline).not.toHaveBeenCalled();
+    });
+
+    it('keeps the offer open and shows the error when the PR writer cannot be created', async () => {
+      vi.mocked(api.ensurePrWriterAgent).mockRejectedValue(new Error('Falhou'));
+      render();
+      await saveConsuming('Review');
+      await userEvent.click(screen.getByRole('button', { name: 'Adicionar' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Falhou');
+      expect(screen.getByText(PR_WRITER_OFFER)).toBeInTheDocument();
+      expect(api.putBoardPipeline).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'Agora não' }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('does not offer when the PR writer already runs first', async () => {
+      vi.mocked(api.listAgents).mockResolvedValue([makeAgent({ id: 'dev', name: 'Dev' }), writer]);
+      vi.mocked(api.getBoardPipeline).mockResolvedValue({ columns: { review: [writerStep, devStep] } });
+      render();
+      await saveConsuming('Review');
+      expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
+    });
+
+    it('does not offer when consumes was already on', async () => {
+      columns = makeBoardColumns([{}, {}, {}, { handoff_consumes: true }]);
+      render();
+      const dialog = await editColumn('Review');
+      await userEvent.type(dialog.getByLabelText('Título'), ' 2');
+      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
+    });
+
+    it('does not offer on other columns', async () => {
+      render();
+      await saveConsuming('Doing');
+      expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
+    });
+
+    it('does not offer when the modal is cancelled', async () => {
+      render();
+      const dialog = await editColumn('Review');
+      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await userEvent.click(dialog.getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
+      expect(api.putBoardColumns).not.toHaveBeenCalled();
+    });
   });
 
   it('makes a board the default after confirming', async () => {

@@ -14,6 +14,14 @@ RUNNER_SETUP = (
     "O token do runner não é exibido pelo MCP: gere-o na aba Runner do projeto na interface web e inicie o "
     "agentic-runner na máquina com o repositório."
 )
+# The preset agent that rewrites the PR body from the handoff (backend agent_presets.PR_WRITER) and the
+# column whose action opens the PR; the UI offers the same agent (ColumnHandoffSettings.PR_WRITER_NAME).
+PR_WRITER_NAME = "PR writer"
+REVIEW_KEY = "review"
+PR_WRITER_WARNING = (
+    "A coluna review passou a consumir handoff, mas o primeiro passo dela não é o agente PR writer: sem ele, o corpo "
+    "do PR não é reescrito a partir do handoff. Para usá-lo, coloque o PR writer como primeiro passo com set_pipeline."
+)
 
 
 class Step(BaseModel):
@@ -243,4 +251,51 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         result: dict[str, Any] = await client.put(
             f"/boards/{board}/columns/{column}/auto-advance", json={"auto_advance": auto_advance}
         )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Liga ou desliga o handoff de uma coluna de um quadro Kanban (board_id; omitido, o quadro padrão): "
+            "produces faz os agentes da coluna gravarem um handoff (resumo, decisões, pendências, riscos) e consumes "
+            "faz a coluna receber o handoff das anteriores. Só as flags enviadas mudam; envie ao menos uma. A coluna "
+            "inicial não aceita handoff e produzir exige agentes na coluna: use junto com set_pipeline, que define os "
+            "agentes. Ao ligar consumes na review sem o PR writer como primeiro passo, a resposta traz um warning; a "
+            "tool não altera os agentes."
+        ),
+    )
+    async def set_column_handoff(
+        project_id: ProjectId,
+        column: ColumnParam,
+        produces: Annotated[
+            bool | None, Field(description="true para a coluna produzir handoff; omitido, mantém o atual.")
+        ] = None,
+        consumes: Annotated[
+            bool | None, Field(description="true para a coluna consumir handoff; omitido, mantém o atual.")
+        ] = None,
+        board_id: BoardRef = None,
+    ) -> dict[str, Any]:
+        if produces is None and consumes is None:
+            raise ToolError(
+                "validacao",
+                "informe ao menos um de produces ou consumes",
+                detalhes={"campos": [{"campo": "produces", "regra": "produces ou consumes é obrigatório"}]},
+            )
+        board = await resolve_board(client, project_id, board_id)
+        # The PR writer warning only matters when review starts consuming: read the flag before changing it.
+        check_writer = column == REVIEW_KEY and consumes is True
+        if check_writer:
+            columns = (await client.get(f"/boards/{board}/columns"))["columns"]
+            check_writer = not any(c["key"] == column and c.get("handoff_consumes") for c in columns)
+        body = {
+            name: value
+            for name, value in (("handoff_produces", produces), ("handoff_consumes", consumes))
+            if value is not None
+        }
+        result: dict[str, Any] = await client.put(f"/boards/{board}/columns/{column}/handoff", json=body)
+        if check_writer:
+            steps = (await client.get(f"/boards/{board}/pipeline"))["columns"].get(column, [])
+            if not steps or steps[0]["agent"]["name"] != PR_WRITER_NAME:
+                result["warning"] = PR_WRITER_WARNING
         return result

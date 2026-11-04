@@ -402,7 +402,7 @@ respondem `403` sem `settings.manage`). Decisão registrada em
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 54 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 55 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -485,7 +485,7 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (54).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (55).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
@@ -499,8 +499,11 @@ arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, d
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`, `update_project`,
 `create_agent`, `update_agent`, `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
-`card_generation`, além das colunas), `set_column_auto_advance`. As operações de entregas e fases foram
-removidas com a feature 029.
+`card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
+`produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
+primeiro passo). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
+card fica em `get_card_handoff` e `update_card_handoff`. As operações de entregas e fases foram removidas com a
+feature 029.
 
 As regras são as da interface (decisões aprovadas antes de aprovar o épico, PRD editável só em planejamento,
 runner offline…), e as recusas chegam ao assistente como `<categoria>: <mensagem>` (`nao_encontrado`,

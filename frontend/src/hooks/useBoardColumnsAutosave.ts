@@ -13,13 +13,27 @@ export type AutosaveStatus = 'idle' | 'saving' | 'saved';
 
 /** One user action on the columns of a board, saved in order by the queue (feature 026, research R9). */
 export type ColumnIntent =
-  | { kind: 'addColumn'; tempId: string; name: string; description: string | null; auto_advance: boolean }
-  | { kind: 'editColumn'; key: string; name: string; description: string | null; auto_advance: boolean }
+  | {
+      kind: 'addColumn';
+      tempId: string;
+      name: string;
+      description: string | null;
+      auto_advance: boolean;
+      handoff_produces: boolean;
+      handoff_consumes: boolean;
+    }
+  | {
+      kind: 'editColumn';
+      key: string;
+      name: string;
+      description: string | null;
+      auto_advance: boolean;
+      handoff_produces: boolean;
+      handoff_consumes: boolean;
+    }
   /** `toIndex` counts the free (non-fixed) columns only. */
   | { kind: 'moveColumn'; key: string; toIndex: number }
   | { kind: 'removeColumn'; key: string }
-  /** Handoff flags of one column (feature 027). */
-  | { kind: 'setHandoff'; key: string; produces: boolean; consumes: boolean }
   | { kind: 'setSteps'; columnKey: string; steps: StepDraft[] };
 
 export const COLUMNS_CONFLICT_NOTICE = 'As colunas foram alteradas em outro lugar. A configuração atual foi recarregada.';
@@ -40,8 +54,8 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
         description: intent.description,
         role: 'free',
         auto_advance: intent.auto_advance,
-        handoff_produces: false,
-        handoff_consumes: false,
+        handoff_produces: intent.handoff_produces,
+        handoff_consumes: intent.handoff_consumes,
         active_cards: 0,
       };
       return [...columns.slice(0, index), added, ...columns.slice(index)];
@@ -49,7 +63,14 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
     case 'editColumn':
       return columns.map((c) =>
         c.key === intent.key
-          ? { ...c, name: intent.name, description: intent.description, auto_advance: c.role !== 'final' && intent.auto_advance }
+          ? {
+              ...c,
+              name: intent.name,
+              description: intent.description,
+              auto_advance: c.role !== 'final' && intent.auto_advance,
+              handoff_produces: intent.handoff_produces,
+              handoff_consumes: intent.handoff_consumes,
+            }
           : c,
       );
     case 'moveColumn': {
@@ -65,10 +86,6 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
     }
     case 'removeColumn':
       return columns.filter((c) => c.key !== intent.key);
-    case 'setHandoff':
-      return columns.map((c) =>
-        c.key === intent.key ? { ...c, handoff_produces: intent.produces, handoff_consumes: intent.consumes } : c,
-      );
     case 'setSteps':
       return columns;
   }
@@ -78,13 +95,7 @@ const keyOf = (intent: ColumnIntent): string | undefined =>
   intent.kind === 'setSteps' ? intent.columnKey : intent.kind === 'addColumn' ? undefined : intent.key;
 
 const rekey = (intent: ColumnIntent, from: string, to: string): ColumnIntent => {
-  if (
-    (intent.kind === 'editColumn' ||
-      intent.kind === 'moveColumn' ||
-      intent.kind === 'removeColumn' ||
-      intent.kind === 'setHandoff') &&
-    intent.key === from
-  )
+  if ((intent.kind === 'editColumn' || intent.kind === 'moveColumn' || intent.kind === 'removeColumn') && intent.key === from)
     return { ...intent, key: to };
   if (intent.kind === 'setSteps' && intent.columnKey === from) return { ...intent, columnKey: to };
   return intent;
@@ -100,6 +111,8 @@ export function toRowItem(column: BoardColumn, position: number, steps: StepDraf
     fixed: column.role !== 'free',
     agent_count: steps?.length ?? 0,
     auto_advance: column.auto_advance,
+    handoff_produces: column.handoff_produces,
+    handoff_consumes: column.handoff_consumes,
   };
 }
 
