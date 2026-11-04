@@ -8,6 +8,17 @@ import { CardFormDialog } from './CardFormDialog';
 afterEach(() => vi.restoreAllMocks());
 
 describe('CardFormDialog (create)', () => {
+  it('starts on the title and skips the disabled save button when cycling with Tab', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    expect(screen.getByLabelText(/título/i)).toHaveFocus();
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeDisabled();
+    screen.getByRole('button', { name: 'Cancelar' }).focus();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus();
+  });
+
   it('requires a non-blank title', async () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);

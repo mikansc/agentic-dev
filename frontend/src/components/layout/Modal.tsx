@@ -57,8 +57,9 @@ const openModals: OpenModal[] = [];
 
 function trackOpener(): OpenModal {
   const active = document.activeElement;
-  const opener = active instanceof HTMLElement ? active : null;
-  return { dialog: null, opener, openedFrom: openModals.filter((m) => m.dialog?.contains(opener)).at(-1) };
+  // Focus on the body has no opener to go back to: a submit button disabled while saving drops it there, for one.
+  const opener = active instanceof HTMLElement && active !== document.body ? active : null;
+  return { dialog: null, opener, openedFrom: openModals.filter((m) => !opener || m.dialog?.contains(opener)).at(-1) };
 }
 
 function restoreFocus(closed: OpenModal) {

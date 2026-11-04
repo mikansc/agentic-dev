@@ -349,30 +349,41 @@ describe('Modal', () => {
     });
   });
 
-  it('returns the focus to the first opener after one modal replaces another', async () => {
-    function Swap() {
-      const [step, setStep] = useState<'first' | 'second' | null>(null);
-      return (
-        <>
-          <button onClick={() => setStep('first')}>Abrir</button>
-          {step === 'first' && (
-            <Modal title="Primeira" onClose={() => setStep(null)}>
-              <button onClick={() => setStep('second')}>Avançar</button>
-            </Modal>
-          )}
-          {step === 'second' && (
-            <Modal title="Segunda" onClose={() => setStep(null)}>
-              <input aria-label="Nome" autoFocus />
-            </Modal>
-          )}
-        </>
-      );
-    }
-    await openPage(<Swap />);
-    await userEvent.click(screen.getByRole('button', { name: 'Avançar' }));
-    expect(screen.getByRole('textbox', { name: 'Nome' })).toHaveFocus();
-    await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(opener()).toHaveFocus();
-  });
+  it.each([{ focus: 'on the button' }, { focus: 'dropped to the body' }])(
+    'returns the focus to the first opener after one modal replaces another, with the focus $focus',
+    async ({ focus }) => {
+      function Swap() {
+        const [step, setStep] = useState<'first' | 'second' | null>(null);
+        return (
+          <>
+            <button onClick={() => setStep('first')}>Abrir</button>
+            {step === 'first' && (
+              <Modal title="Primeira" onClose={() => setStep(null)}>
+                <button
+                  onClick={(e) => {
+                    // A browser does this to a submit button disabled while the request runs.
+                    if (focus !== 'on the button') e.currentTarget.blur();
+                    setStep('second');
+                  }}
+                >
+                  Avançar
+                </button>
+              </Modal>
+            )}
+            {step === 'second' && (
+              <Modal title="Segunda" onClose={() => setStep(null)}>
+                <input aria-label="Nome" autoFocus />
+              </Modal>
+            )}
+          </>
+        );
+      }
+      await openPage(<Swap />);
+      await userEvent.click(screen.getByRole('button', { name: 'Avançar' }));
+      expect(screen.getByRole('textbox', { name: 'Nome' })).toHaveFocus();
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(opener()).toHaveFocus();
+    },
+  );
 });
