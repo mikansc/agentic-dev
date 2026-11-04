@@ -20,6 +20,7 @@ import type {
   EpicProgress,
   EpicReport,
   EpicSummary,
+  GitHubIssueFilters,
   GitHubIssuePage,
   GitHubRepositoryList,
   Idea,
@@ -163,8 +164,15 @@ export const api = {
   listGitHubRepositories: () => data<GitHubRepositoryList>(http.get('/github/repositories')),
   getRepositoryAccess: (projectId: string) =>
     data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
-  listGitHubIssues: (projectId: string, page: number) =>
-    data<GitHubIssuePage>(http.get(`/projects/${projectId}/github/issues`, { params: { page } })),
+  // Repeated `labels` params, as FastAPI reads lists.
+  listGitHubIssues: (projectId: string, page: number, filters: GitHubIssueFilters, signal?: AbortSignal) =>
+    data<GitHubIssuePage>(
+      http.get(`/projects/${projectId}/github/issues`, {
+        params: { page, ...filters },
+        paramsSerializer: { indexes: null },
+        signal,
+      }),
+    ),
   listUsers: () => data<User[]>(http.get('/users', { params: { limit: 500 } })),
   createUser: (body: UserCreate) => data<User>(http.post('/users', body)),
   updateUser: (id: string, body: UserUpdate) => data<User>(http.patch(`/users/${id}`, body)),

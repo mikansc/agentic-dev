@@ -1,4 +1,5 @@
-import { screen, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
@@ -23,7 +24,11 @@ function page(overrides: Partial<GitHubIssuePage> = {}): GitHubIssuePage {
   return { items: [issue()], next_page: null, truncated: false, ...overrides };
 }
 
+const NO_FILTERS = { q: '', labels: [], order: 'desc' };
+
 const more = () => screen.getByRole('button', { name: 'Carregar mais' });
+const searchBox = () => screen.getByRole('searchbox', { name: 'Buscar por palavras do título' });
+const orderSelect = () => screen.getByRole('combobox', { name: 'Ordenar' });
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -34,7 +39,7 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     const item = within(await screen.findByRole('listitem'));
-    expect(list).toHaveBeenCalledWith('p1', 1);
+    expect(list).toHaveBeenCalledWith('p1', 1, NO_FILTERS, expect.any(AbortSignal));
     expect(item.getByText('Exportar PDF')).toBeInTheDocument();
     expect(item.getByText('bug')).toBeInTheDocument();
     expect(item.getByText('ui')).toBeInTheDocument();
@@ -71,7 +76,7 @@ describe('IssuesSourceScreen', () => {
     expect(await screen.findByText('Primeira')).toBeInTheDocument();
     await userEvent.click(more());
     expect(await screen.findByText('Segunda')).toBeInTheDocument();
-    expect(list).toHaveBeenLastCalledWith('p1', 2);
+    expect(list).toHaveBeenLastCalledWith('p1', 2, NO_FILTERS, expect.any(AbortSignal));
     expect(screen.getByText('Primeira')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Carregar mais' })).not.toBeInTheDocument();
   });
@@ -144,5 +149,107 @@ describe('IssuesSourceScreen', () => {
     await screen.findByText('Exportar PDF');
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByText(/corpo/)).not.toBeInTheDocument();
+  });
+
+  it('opens with the newest issues first', async () => {
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    expect(orderSelect()).toHaveValue('desc');
+  });
+
+  it('makes a single call for a term typed in sequence and shows its results', async () => {
+    const list = vi
+      .spyOn(api, 'listGitHubIssues')
+      .mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(page({ items: [issue({ number: 9, title: 'Exportar CSV' })] }));
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.type(searchBox(), ' exportar ');
+    expect(await screen.findByText('Exportar CSV')).toBeInTheDocument();
+    expect(screen.queryByText('Exportar PDF')).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'exportar' }, expect.any(AbortSignal));
+  });
+
+  it('does not search again for spaces alone', async () => {
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.type(searchBox(), '   ');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('limits the term to what the API accepts', async () => {
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    expect(searchBox()).toHaveAttribute('maxlength', '128');
+    await screen.findByText('Exportar PDF');
+  });
+
+  it('inverts the order right away', async () => {
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.selectOptions(orderSelect(), 'Mais antigas primeiro');
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, expect.any(AbortSignal)),
+    );
+  });
+
+  it('starts over from the first page when the order or the term changes', async () => {
+    const list = vi
+      .spyOn(api, 'listGitHubIssues')
+      .mockResolvedValueOnce(page({ items: [issue({ number: 3, title: 'Primeira' })], next_page: 2 }))
+      .mockResolvedValueOnce(page({ items: [issue({ number: 2, title: 'Segunda' })] }))
+      .mockResolvedValueOnce(page({ items: [issue({ number: 1, title: 'Invertida' })], next_page: 2 }))
+      .mockResolvedValueOnce(page({ items: [issue({ number: 4, title: 'Buscada' })] }));
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Primeira');
+    await userEvent.click(more());
+    await screen.findByText('Segunda');
+    await userEvent.selectOptions(orderSelect(), 'asc');
+    expect(await screen.findByText('Invertida')).toBeInTheDocument();
+    expect(screen.queryByText('Primeira')).not.toBeInTheDocument();
+    expect(screen.queryByText('Segunda')).not.toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, expect.any(AbortSignal));
+    await userEvent.type(searchBox(), 'pdf');
+    expect(await screen.findByText('Buscada')).toBeInTheDocument();
+    expect(screen.queryByText('Invertida')).not.toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf', order: 'asc' }, expect.any(AbortSignal));
+  });
+
+  it('says that the filters found nothing, not that the repository has no issues', async () => {
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValueOnce(page()).mockResolvedValueOnce(page({ items: [] }));
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.type(searchBox(), 'nada');
+    expect(await screen.findByTestId('issues-empty')).toHaveTextContent('Nenhuma issue encontrada com esses filtros.');
+  });
+
+  it('keeps the term when the search fails, and does not retry on its own', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 3 } } });
+    const list = vi
+      .spyOn(api, 'listGitHubIssues')
+      .mockResolvedValueOnce(page())
+      .mockRejectedValue(new Error('O GitHub recusou esta busca.'));
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />, { client });
+    await screen.findByText('Exportar PDF');
+    await userEvent.type(searchBox(), 'pdf');
+    expect(await screen.findByRole('alert')).toHaveTextContent('O GitHub recusou esta busca.');
+    expect(searchBox()).toHaveValue('pdf');
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses a recent result instead of asking GitHub again', async () => {
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.selectOptions(orderSelect(), 'asc');
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await userEvent.selectOptions(orderSelect(), 'desc');
+    await screen.findByText('Exportar PDF');
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });

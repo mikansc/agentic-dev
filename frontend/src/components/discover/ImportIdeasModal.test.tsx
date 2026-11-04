@@ -87,7 +87,7 @@ describe('Importar ideias in the composer', () => {
     await userEvent.click(button);
     await userEvent.click(issuesCta());
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
-    expect(list).toHaveBeenCalledWith('p1', 1);
+    expect(list).toHaveBeenCalledWith('p1', 1, { q: '', labels: [], order: 'desc' }, expect.any(AbortSignal));
   });
 
   it('closes on the modal close button and keeps the text', async () => {

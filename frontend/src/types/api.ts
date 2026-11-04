@@ -422,6 +422,14 @@ export interface GitHubIssuePage {
   truncated: boolean;
 }
 
+export type GitHubIssueOrder = 'asc' | 'desc';
+
+export interface GitHubIssueFilters {
+  q: string;
+  labels: string[];
+  order: GitHubIssueOrder;
+}
+
 export type UserStatus = 'pending' | 'active' | 'disabled';
 
 /** Who did something, in user lists and the audit trail. */
