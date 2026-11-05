@@ -155,7 +155,7 @@ def test_pipeline_order_is_persisted(client: TestClient) -> None:
     assert _names(columns["doing"]) == ["Test Writer", "Backend Senior Developer"]
     assert columns["doing"][1]["agent"] == {
         "name": "Backend Senior Developer",
-        "model": "claude-sonnet",
+        "model": None,
         "skills": ["git"],
         "can_write": True,
     }
@@ -285,7 +285,7 @@ def test_pipeline_put_replaces_or_removes_the_discover_step(client: TestClient) 
     project = make_project(client)
     url = f"/api/v1/projects/{project['id']}/pipeline"
     seeded = _discover_pipeline(client, project["id"])[0]["agent_id"]
-    other = make_agent(client, project["id"], name="Grill", model=None, skills=[])
+    other = make_agent(client, project["id"], name="Grill", skills=[])
 
     replaced = client.put(url, json={"discover": [{"agent_id": other["id"], "chain_previous": True}]})
     assert replaced.status_code == 200, replaced.text
@@ -308,7 +308,7 @@ def test_pipeline_put_replaces_or_removes_the_discover_step(client: TestClient) 
 )
 def test_pipeline_rejects_incompatible_discover_agents(client: TestClient, fields: dict[str, Any], code: str) -> None:
     project = make_project(client)
-    agent = make_agent(client, project["id"], name="Writer", model=None, skills=[], **fields)
+    agent = make_agent(client, project["id"], name="Writer", skills=[], **fields)
     response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"discover": [{"agent_id": agent["id"]}]})
     assert response.status_code == 422, response.text
     assert response.json()["code"] == code
@@ -318,7 +318,7 @@ def test_pipeline_rejects_incompatible_discover_agents(client: TestClient, field
 def test_pipeline_rejects_two_discover_steps(client: TestClient) -> None:
     project = make_project(client)
     seeded = _discover_pipeline(client, project["id"])[0]["agent_id"]
-    other = make_agent(client, project["id"], name="Grill", model=None, skills=[])
+    other = make_agent(client, project["id"], name="Grill", skills=[])
     body = {"discover": [{"agent_id": seeded}, {"agent_id": other["id"]}]}
     response = client.put(f"/api/v1/projects/{project['id']}/pipeline", json=body)
     assert response.status_code == 422 and response.json()["code"] == "discover_too_many_steps"

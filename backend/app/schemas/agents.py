@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import inspect as sa_inspect
 
 from app.models.enums import AgentRunStatus, PipelineScope
+from app.schemas.model_catalog import ModelRef
 from app.schemas.usage import RunUsageRead
 
 
@@ -33,7 +34,7 @@ class AgentCreate(BaseModel):
 
     name: str = Field(max_length=200)
     description: str = ""
-    model: str | None = Field(default=None, max_length=200)
+    model_id: uuid.UUID | None = None
     prompt: str
     skills: list[str] = Field(default_factory=list)
     command: str | None = None
@@ -50,7 +51,7 @@ class AgentUpdate(BaseModel):
 
     name: str | None = Field(default=None, max_length=200)
     description: str | None = None
-    model: str | None = Field(default=None, max_length=200)
+    model_id: uuid.UUID | None = None
     prompt: str | None = None
     skills: list[str] | None = None
     command: str | None = None
@@ -86,7 +87,8 @@ class AgentRead(BaseModel):
     project_id: uuid.UUID
     name: str
     description: str
-    model: str | None
+    model_id: uuid.UUID | None
+    model: ModelRef | None
     prompt: str
     skills: list[str]
     command: str | None
@@ -108,7 +110,7 @@ class AgentSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     name: str
-    model: str | None
+    model: ModelRef | None
     skills: list[str]
     can_write: bool
 

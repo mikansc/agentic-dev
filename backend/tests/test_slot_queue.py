@@ -43,8 +43,8 @@ def _limit(client: TestClient, project_id: str, max_parallel: int) -> None:
 def _project(client: TestClient, max_parallel: int = 1, *, auto_advance: bool = False) -> dict[str, Any]:
     """A project whose default board runs one agent in `doing` (and in `review`, for auto-advance)."""
     project = make_project(client)
-    dev = make_agent(client, project["id"], name="Dev", model=None, skills=[])
-    reviewer = make_agent(client, project["id"], name="Reviewer", model=None, skills=[])
+    dev = make_agent(client, project["id"], name="Dev", skills=[])
+    reviewer = make_agent(client, project["id"], name="Reviewer", skills=[])
     set_column_pipelines(
         client,
         project["id"],
@@ -58,7 +58,7 @@ def _board(client: TestClient, project_id: str) -> dict[str, Any]:
     response = client.post(f"/api/v1/projects/{project_id}/boards", json={"name": "Speckit", "prefix": "SPEC"})
     assert response.status_code == 201, response.text
     board: dict[str, Any] = response.json()
-    writer = make_agent(client, project_id, name="Spec Writer", model=None, skills=[])
+    writer = make_agent(client, project_id, name="Spec Writer", skills=[])
     set_column_pipelines(client, project_id, {"doing": ([{"agent_id": writer["id"]}], False)}, board_id=board["id"])
     return board
 

@@ -4,9 +4,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.agents import _strip_required
-
 IDENTIFIER_MAX = 200
+
+
+# Not shared with app.schemas.agents, which imports this module.
+def _strip_required(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
 
 
 def validate_identifier(value: str) -> str:

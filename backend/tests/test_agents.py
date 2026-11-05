@@ -58,8 +58,8 @@ def test_update_bumps_version_only_for_execution_fields(client: TestClient) -> N
     assert (edited["prompt"], edited["can_write"], edited["version"]) == ("Implement it well", True, 2)
     same = client.patch(url, json={"prompt": "Implement it well"}).json()
     assert same["version"] == 2
-    cleared = client.patch(url, json={"model": None}).json()
-    assert (cleared["model"], cleared["version"]) == (None, 3)
+    cleared = client.patch(url, json={"model_id": None}).json()
+    assert (cleared["model_id"], cleared["model"], cleared["version"]) == (None, None, 2)
 
     make_agent(client, project["id"], name="Other")
     assert client.patch(url, json={"name": "Other"}).status_code == 409
@@ -121,3 +121,17 @@ def test_agent_changes_are_broadcast(client: TestClient) -> None:
         browser.receive_json()  # RUNNER_STATUS
         make_agent(client, project["id"])
         assert browser.receive_json() == {"type": "AGENTS_CHANGED", "project_id": project["id"]}
+
+
+def test_unknown_model_id_is_rejected(client: TestClient) -> None:
+    project = make_project(client)
+    url = f"/api/v1/projects/{project['id']}/agents"
+    missing = "00000000-0000-0000-0000-000000000001"
+    created = client.post(url, json={"name": "A", "prompt": "x", "model_id": missing})
+    assert created.status_code == 422 and created.json()["errors"][0]["loc"] == ["body", "model_id"]
+    agent = make_agent(client, project["id"])
+    updated = client.patch(f"{url}/{agent['id']}", json={"model_id": missing})
+    assert updated.status_code == 422
+    assert client.post(url, json={"name": "B", "prompt": "x", "model": "sonnet"}).status_code == 422
+    unchanged = client.get(f"{url}/{agent['id']}").json()
+    assert (unchanged["model_id"], unchanged["model"], unchanged["version"]) == (None, None, 1)
