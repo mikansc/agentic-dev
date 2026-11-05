@@ -13,10 +13,14 @@ Em *GitHub → Settings → Developer settings → GitHub Apps → New GitHub Ap
 | Expire user authorization tokens | ligado | ligado |
 | Request user authorization during installation | desligado | desligado |
 | Webhook | desligado | desligado |
-| Permissões | Account → Email addresses: **Read**; Repository → Metadata: **Read** | idem |
+| Permissões | Account → Email addresses: **Read**; Repository → Metadata: **Read**; Repository → Issues: **Read** | idem |
 
 Anote o **Client ID**, gere um **Client secret** e anote o **slug** (`github.com/apps/<slug>`). Não é preciso
 gerar private key. Instale o App nas contas/organizações cujos repositórios os projetos usarão.
+
+Em um App que já existe, acrescente **Repository → Issues: Read**: cada instalação precisa aprovar a permissão
+nova, e quem aprova é um administrador da instalação. O deploy não depende dessas aprovações; até lá, a modal
+**Importar ideias** do Discover explica o que falta.
 
 ## 2. Variáveis de ambiente
 
