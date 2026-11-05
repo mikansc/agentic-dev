@@ -40,6 +40,7 @@ from app.models.enums import (
 )
 from app.models.handoff import CardHandoff
 from app.models.github_authorization import GitHubAuthorization
+from app.models.model_catalog import ModelCatalogEntry
 from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project, RunnerToken
 from app.models.runner import Runner
@@ -89,6 +90,7 @@ __all__ = [
     "IdeaStatus",
     "KanbanBoard",
     "LogStream",
+    "ModelCatalogEntry",
     "PersonalAccessToken",
     "PipelineScope",
     "PipelineStep",

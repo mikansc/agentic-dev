@@ -327,3 +327,12 @@ class TechnicalConversationError(ConflictError):
     """Product-only operations (close / confirm / discard) asked on a technical conversation."""
 
     code = "technical_conversation"
+
+
+# ---------- model catalog (cadastro de modelos, D5) ----------
+
+
+class ModelInUseError(ConflictError):
+    """Delete of a model that agents still use; `usages` lists them and `confirm_title` must repeat the title."""
+
+    code = "model_in_use"

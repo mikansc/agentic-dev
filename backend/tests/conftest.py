@@ -235,7 +235,7 @@ def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:
     return response.json()
 
 
-AGENT = {"name": "Backend Senior Developer", "model": "claude-sonnet", "prompt": "Implement it", "skills": ["git"]}
+AGENT = {"name": "Backend Senior Developer", "prompt": "Implement it", "skills": ["git"]}
 
 
 def make_agent(client: TestClient, project_id: str, **overrides: Any) -> dict[str, Any]:
@@ -260,8 +260,8 @@ def put_inline_pipeline(
         out = []
         for spec in specs:
             if spec["name"] not in ids:
-                fields = {k: spec[k] for k in ("model", "prompt", "skills", "command", "can_write") if k in spec}
-                agent = make_agent(client, project_id, **{"model": None, "skills": [], **fields, "name": spec["name"]})
+                fields = {k: spec[k] for k in ("prompt", "skills", "command", "can_write") if k in spec}
+                agent = make_agent(client, project_id, **{"skills": [], **fields, "name": spec["name"]})
                 ids[spec["name"]] = agent["id"]
             out.append({"agent_id": ids[spec["name"]], "chain_previous": spec.get("chain_previous", False)})
         return out
@@ -340,7 +340,7 @@ def make_chain(
 ) -> list[dict[str, Any]]:
     """Catalog agents set as the column's chain, in order; every step after the first chains the
     previous output unless `chain_previous=False`. Replaces that column's chain on the default board."""
-    agents = [make_agent(client, project_id, name=name, model=None, skills=[]) for name in names]
+    agents = [make_agent(client, project_id, name=name, skills=[]) for name in names]
     steps = [{"agent_id": a["id"], "chain_previous": chain_previous and i > 0} for i, a in enumerate(agents)]
     set_column_pipelines(client, project_id, {column: (steps, auto_advance)})
     return agents
