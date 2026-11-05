@@ -4,13 +4,27 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import AgentRun, AgentRunStatus, PipelineScope, UsageRecord
+from app.models import (
+    AgentRun,
+    AgentRunStatus,
+    DiscoverIdea,
+    DiscoverTurnKind,
+    BoardColumn,
+    IdeaKind,
+    KanbanBoard,
+    PipelineScope,
+    UsageRecord,
+    UsageRecordStep,
+)
 from app.schemas.ws_messages import AgentRunFinished
+from app.services import discover
+from app.services import usage as usage_service
 from app.services.connection_manager import RunnerConnection
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
@@ -60,6 +74,16 @@ def records() -> list[UsageRecord]:
         return list(rows)
 
     return run_db(work)
+
+
+async def attach_board(session: AsyncSession, job: uuid.UUID) -> AgentRun:
+    """Points the run at its project's board, as a dispatched card run is (`add_card_run` leaves it empty)."""
+    run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+    assert run is not None
+    board = await session.scalar(select(KanbanBoard).where(KanbanBoard.project_id == run.project_id))
+    assert board is not None
+    run.board_id = board.id
+    return run
 
 
 def card_run(client: TestClient) -> tuple[dict[str, Any], dict[str, Any], uuid.UUID]:
@@ -214,3 +238,224 @@ def test_finished_run_is_broadcast_with_its_usage(client: TestClient) -> None:
         )
         run = receive_until(browser, run_event(0, "success"))["run"]
     assert run["usage"]["state"] == "complete" and run["usage"]["input_tokens"] == 1200
+
+
+# ---------- registro de chamadas: etapa, passos e contadores ----------
+
+
+def step(tools: list[str], text_chars: int = 0, **tokens: int) -> dict[str, Any]:
+    return {
+        "model": "claude-opus-5-5", "text_chars": text_chars, "output_tokens": 10,
+        "tools": [{"name": name, "target": None} for name in tools], **tokens,
+    }
+
+
+WITH_STEPS: dict[str, Any] = {
+    **COMPLETE,
+    "steps": [
+        step(["Read"], 20),  # mechanical
+        step(["Bash", "Edit"], 200),  # mechanical: at the limit
+        step(["Read"], 900),  # too much text
+        step([], 50),  # no tools
+        step(["Read", "Skill"], 0),  # a tool that is not mechanical
+    ],
+    "output_chars": 321,
+    "output_kind": "markdown",
+    "tool_signature": ["Read", "Bash", "Edit", "Skill"],
+}
+
+
+def steps_of(record_id: uuid.UUID) -> list[UsageRecordStep]:
+    async def work(session: AsyncSession) -> list[UsageRecordStep]:
+        rows = await session.scalars(
+            select(UsageRecordStep).where(UsageRecordStep.usage_record_id == record_id).order_by(UsageRecordStep.position)
+        )
+        return list(rows)
+
+    return run_db(work)
+
+
+def test_column_run_records_stage_steps_and_counters(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=WITH_STEPS)
+    [record] = records()
+    assert (record.stage_kind, record.stage_key) == ("column", "doing")
+    assert record.stage_label  # the column's name, or its key
+    assert (record.output_chars, record.output_kind, record.tool_signature) == (321, "markdown", "Read,Bash,Edit,Skill")
+    assert (record.steps_reported, record.steps_count, record.mechanical_steps, record.tool_call_count) == (
+        True, 5, 2, 6,
+    )
+    saved = steps_of(record.id)
+    assert [s.position for s in saved] == [1, 2, 3, 4, 5]
+    assert saved[1].tools == [{"name": "Bash", "target": None}, {"name": "Edit", "target": None}]
+    assert (saved[0].model, saved[0].text_chars, saved[0].output_tokens) == ("claude-opus-5-5", 20, 10)
+
+
+def test_stage_label_and_agent_outlive_the_board_and_the_agent(client: TestClient) -> None:
+    project, agent, job = card_run(client)
+    run_db(lambda s: attach_board(s, job))
+    finish_run(client, project["id"], job, usage=WITH_STEPS)
+    [before] = records()
+    assert client.delete(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").status_code == 204
+
+    async def delete_board(session: AsyncSession) -> None:
+        run = await attach_board(session, job)
+        board = await session.get(KanbanBoard, run.board_id)
+        await session.delete(board)
+
+    run_db(delete_board)
+    [after] = records()
+    assert (after.stage_kind, after.stage_key, after.stage_label) == (
+        before.stage_kind, before.stage_key, before.stage_label,
+    )
+    assert (after.agent_name, after.agent_version) == (before.agent_name, before.agent_version)
+    assert len(steps_of(after.id)) == 5
+
+
+def test_column_stage_label_is_the_column_name(client: TestClient) -> None:
+    project, _, job = card_run(client)
+
+    async def rename(session: AsyncSession) -> None:
+        run = await attach_board(session, job)
+        column = await session.scalar(
+            select(BoardColumn).where(BoardColumn.board_id == run.board_id, BoardColumn.key == "doing")
+        )
+        assert column is not None
+        column.name = "Em andamento"
+
+    run_db(rename)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert record.stage_label == "Em andamento"
+
+
+def test_card_generation_run_stage(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Analyst")
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    job = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        session.add(AgentRun(
+            project_id=uuid.UUID(project["id"]), job_id=job, epic_id=uuid.UUID(epic["id"]),
+            scope=PipelineScope.CARD_GENERATION, target="card_generation", step_index=0,
+            agent_id=uuid.UUID(agent["id"]), agent_snapshot={"name": "Analyst", "version": 2},
+            status=AgentRunStatus.RUNNING,
+        ))
+
+    run_db(work)
+    finish_run(client, project["id"], job, usage=WITH_STEPS)
+    [record] = records()
+    assert (record.stage_kind, record.stage_key, record.stage_label) == (
+        "card_generation", "card_generation", "Geração de cards",
+    )
+    assert record.steps_count == 5
+
+
+def _turn_stage(client: TestClient, idea_kind: IdeaKind, turn_kind: DiscoverTurnKind) -> UsageRecord:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+
+    async def start(session: AsyncSession) -> None:
+        found = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        message = (await discover.list_messages(session, found.id))[-1]
+        step_ = await discover.discover_step(session, found.project_id, found.kind)
+        assert step_ is not None
+        found.kind = idea_kind
+        await discover.start_turn(session, found, turn_kind, message, step_)
+
+    run_in_app(client, start)
+    finish_discover_turn(client, idea, "ok", usage=WITH_STEPS)
+    [record] = records()
+    return record
+
+
+def test_conversation_turns_record_the_stage_of_the_conversation(client: TestClient) -> None:
+    record = _turn_stage(client, IdeaKind.PRODUCT, DiscoverTurnKind.CHAT)
+    assert (record.stage_kind, record.stage_key, record.stage_label) == ("discover", "discover", "Discover")
+    assert (record.steps_reported, record.steps_count) == (True, 5)
+
+
+def test_closing_a_conversation_stays_in_its_stage(client: TestClient) -> None:
+    assert _turn_stage(client, IdeaKind.PRODUCT, DiscoverTurnKind.CLOSE).stage_kind == "discover"
+
+
+def test_technical_refinement_and_its_closing_share_a_stage(client: TestClient) -> None:
+    record = _turn_stage(client, IdeaKind.TECHNICAL, DiscoverTurnKind.TECH_CLOSE)
+    assert (record.stage_kind, record.stage_key) == ("technical", "technical")
+
+
+def test_partial_run_keeps_the_collected_steps_without_cost(client: TestClient) -> None:
+    """CA-05: a run without `result` still saves what it did."""
+    project, _, job = card_run(client)
+    partial = {**WITH_STEPS, "state": "partial", "cost_usd": None, "duration_ms": None, "num_turns": None}
+    finish_run(client, project["id"], job, status="cancelled", usage=partial)
+    [record] = records()
+    assert (record.state, record.run_status, record.cost_usd) == ("partial", "cancelled", None)
+    assert (record.steps_reported, record.steps_count) == (True, 5)
+    assert len(steps_of(record.id)) == 5
+
+
+def test_failed_run_is_recorded_with_its_status(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, status="failed", error="boom", usage=WITH_STEPS)
+    [record] = records()
+    assert (record.run_status, record.state, record.steps_count) == ("failed", "complete", 5)
+
+
+def test_custom_command_without_stream_json_has_no_steps(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job)
+    [record] = records()
+    assert record.state == "none"
+    assert (record.steps_reported, record.steps_count, record.mechanical_steps, record.tool_call_count) == (
+        False, None, None, None,
+    )
+    assert (record.stage_kind, record.stage_key) == ("column", "doing")
+    assert steps_of(record.id) == []
+
+
+def test_old_runner_without_steps_keeps_the_totals(client: TestClient) -> None:
+    """CA-06: the call is recorded with totals and flagged as having no per-step detail."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert (record.state, record.input_tokens, record.cost_usd) == ("complete", 1200, Decimal("0.4213"))
+    assert (record.steps_reported, record.steps_count, record.output_chars, record.tool_signature) == (
+        False, None, None, None,
+    )
+    assert steps_of(record.id) == []
+
+
+def test_second_finish_does_not_duplicate_steps(client: TestClient) -> None:
+    """CA-14."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=WITH_STEPS)
+    finish_run(client, project["id"], job, usage=WITH_STEPS)
+    [record] = records()
+    assert len(steps_of(record.id)) == 5
+
+
+def test_a_recording_failure_is_logged_and_does_not_change_the_run(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CA-15."""
+    project, _, job = card_run(client)
+
+    async def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("db is sad")
+
+    logged: list[str] = []
+    monkeypatch.setattr(usage_service, "run_stage", boom)
+    # The logger is replaced instead of captured: other tests change the logging configuration.
+    monkeypatch.setattr(usage_service.logger, "exception", lambda message, *a, **k: logged.append(message))
+    finish_run(client, project["id"], job, usage=WITH_STEPS, output="done")
+    assert records() == []
+    assert logged == ["Could not record usage"]
+
+    async def status(session: AsyncSession) -> tuple[str, str]:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        return run.status, run.output
+
+    assert run_db(status) == ("success", "done")
