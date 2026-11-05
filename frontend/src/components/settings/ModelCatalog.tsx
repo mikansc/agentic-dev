@@ -1,7 +1,10 @@
+import { Pencil, Plus } from 'lucide-react';
+import { useState } from 'react';
 import styled from 'styled-components';
 import { usePermissions } from '../../hooks/usePermissions';
-import { Muted } from '../../styles/ui';
+import { Button, Muted, Row } from '../../styles/ui';
 import type { CatalogModel } from '../../types/api';
+import { ModelFormDialog } from './ModelFormDialog';
 
 const Table = styled.table`
   width: 100%;
@@ -20,9 +23,18 @@ const Table = styled.table`
 /** The catalog as a table, read-only without `settings.manage`. */
 export function ModelCatalog({ models }: { models: CatalogModel[] }) {
   const canEdit = usePermissions().can('settings.manage');
+  const [editing, setEditing] = useState<CatalogModel | 'new' | null>(null);
   return (
     <>
-      {!canEdit && <Muted>Somente administradores podem alterar o catálogo de modelos.</Muted>}
+      {canEdit ? (
+        <Row $justify="flex-end">
+          <Button type="button" $variant="primary" onClick={() => setEditing('new')}>
+            <Plus size={14} /> Novo modelo
+          </Button>
+        </Row>
+      ) : (
+        <Muted>Somente administradores podem alterar o catálogo de modelos.</Muted>
+      )}
       {models.length === 0 ? (
         <Muted>
           {canEdit
@@ -37,6 +49,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
               <th>Identificador</th>
               <th>Harness</th>
               <th>Agentes</th>
+              {canEdit && <th aria-label="Ações" />}
             </tr>
           </thead>
           <tbody>
@@ -48,11 +61,19 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
                 </td>
                 <td>{model.harness}</td>
                 <td>{model.usage_count}</td>
+                {canEdit && (
+                  <td>
+                    <Button type="button" onClick={() => setEditing(model)} aria-label={`Editar ${model.title}`}>
+                      <Pencil size={14} /> Editar
+                    </Button>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </Table>
       )}
+      {editing && <ModelFormDialog model={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </>
   );
 }

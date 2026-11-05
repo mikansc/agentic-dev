@@ -1,4 +1,5 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ModelsPage } from '../../pages/ModelsPage';
 import { api } from '../../services/api';
 import { makeMe, makeModel, renderWithProviders } from '../../test/utils';
@@ -49,5 +50,25 @@ describe('ModelsPage', () => {
     await screen.findByText('Sonnet');
     expect(screen.getByText('Somente administradores podem alterar o catálogo de modelos.')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('lets an admin register the first model of an empty catalog', async () => {
+    renderPage([]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Novo modelo' }));
+    expect(screen.getByRole('dialog', { name: 'Novo modelo' })).toBeInTheDocument();
+  });
+
+  it('opens the edit form of a model and refreshes the list after saving', async () => {
+    vi.spyOn(api, 'updateModel').mockResolvedValue(makeModel({ title: 'Rápido' }));
+    renderPage([makeModel()]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar Sonnet' }));
+
+    const title = within(screen.getByRole('dialog', { name: 'Editar "Sonnet"' })).getByLabelText('Título');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Rápido');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.listModels).toHaveBeenCalledTimes(2);
   });
 });
