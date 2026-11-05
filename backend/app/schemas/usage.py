@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import UsageState
+from app.models.enums import UsageSource, UsageState
 
 Granularity = Literal["day", "week", "month"]
 
@@ -117,3 +117,52 @@ class RunUsageRead(BaseModel):
     duration_ms: int | None
     num_turns: int | None
     models: list[RunModelUsageRead]
+
+
+# ---------- agent calls of a project (registro de chamadas, D7) ----------
+
+CallSort = Literal["cost", "tokens", "steps", "date"]
+SortOrder = Literal["asc", "desc"]
+
+
+class AgentCallRead(BaseModel):
+    """One call (usage record) in the project list."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    agent_run_id: uuid.UUID | None
+    discover_turn_id: uuid.UUID | None
+    retry_of_run_id: uuid.UUID | None
+    source: UsageSource
+    agent_id: uuid.UUID | None
+    agent_name: str
+    agent_version: int | None
+    stage_kind: str | None
+    stage_key: str | None
+    stage_label: str | None
+    run_status: str
+    occurred_at: datetime
+    state: UsageState
+    tokens: TokenTotals
+    cost_usd: float | None
+    duration_ms: int | None
+    num_turns: int | None
+    output_chars: int | None
+    output_kind: str | None
+    tool_signature: str | None
+    # False when the call has totals only: the client shows "sem detalhe por passo".
+    steps_reported: bool
+    steps_count: int | None
+    mechanical_steps: int | None
+    tool_call_count: int | None
+
+
+class AgentCallPage(BaseModel):
+    items: list[AgentCallRead]
+    total: int
+    limit: int
+    offset: int
+    # Earliest `occurred_at` among the project's calls with per-step detail; None if there is none.
+    steps_since: datetime | None
+

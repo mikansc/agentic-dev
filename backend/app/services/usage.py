@@ -30,7 +30,11 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.schemas.usage import (
+    AgentCallPage,
+    AgentCallRead,
+    CallSort,
     Granularity,
+    SortOrder,
     TokenTotals,
     UsageAgentOption,
     UsageAgentRow,
@@ -515,3 +519,76 @@ async def list_agent_options(session: AsyncSession, project_id: uuid.UUID | None
         for key, (agent_id, pid, name) in seen.items()
     ]
     return sorted(options, key=lambda o: (o.project_name.lower(), o.name.lower(), o.key))
+
+
+# ---------- agent calls of a project (registro de chamadas, D7) ----------
+
+
+def _call_read(record: UsageRecord) -> dict[str, Any]:
+    data = {name: getattr(record, name) for name in AgentCallRead.model_fields if name not in ("tokens", "cost_usd")}
+    data["tokens"] = _token_totals([getattr(record, name) for name in TOKEN_FIELDS])
+    data["cost_usd"] = _money(record.cost_usd)
+    data["occurred_at"] = _utc(record.occurred_at)
+    return data
+
+
+def _call_order(sort: CallSort, order: SortOrder) -> list[Any]:
+    """Calls without a value (no cost, no steps) come last in both directions; ties fall to date, then id."""
+    expression: Any = {
+        "cost": UsageRecord.cost_usd,
+        "tokens": UsageRecord.input_tokens + UsageRecord.output_tokens + UsageRecord.cache_read_tokens
+        + UsageRecord.cache_write_tokens,
+        "steps": UsageRecord.steps_count,
+        "date": UsageRecord.occurred_at,
+    }[sort]
+    primary = expression.asc() if order == "asc" else expression.desc()
+    return [primary.nulls_last(), UsageRecord.occurred_at.desc(), UsageRecord.id]
+
+
+async def list_calls(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    date_from: date,
+    date_to: date,
+    tz_name: str,
+    agent: str | None = None,
+    stage_kind: str | None = None,
+    stage_key: str | None = None,
+    statuses: Sequence[str] | None = None,
+    states: Sequence[UsageState] | None = None,
+    sort: CallSort = "cost",
+    order: SortOrder = "desc",
+    limit: int = 50,
+    offset: int = 0,
+) -> AgentCallPage:
+    """The project's calls in a range of local days, filtered, sorted and paged (CA-01, CA-02).
+
+    `steps_since` looks at the whole project: filters and paging do not move it."""
+    tz, agent_key = parse_query(date_from, date_to, tz_name, agent)
+    start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
+    end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
+    conditions = _filters(start, end, project_id, agent_key, None, statuses)
+    if stage_kind is not None:
+        conditions.append(UsageRecord.stage_kind == stage_kind)
+    if stage_key is not None:
+        conditions.append(UsageRecord.stage_key == stage_key)
+    if states:
+        conditions.append(UsageRecord.state.in_(states))
+    total = await session.scalar(select(func.count()).select_from(UsageRecord).where(*conditions)) or 0
+    records = await session.scalars(
+        select(UsageRecord).where(*conditions).order_by(*_call_order(sort, order)).limit(limit).offset(offset)
+    )
+    steps_since = await session.scalar(
+        select(func.min(UsageRecord.occurred_at)).where(
+            UsageRecord.project_id == project_id, UsageRecord.steps_reported.is_(True)
+        )
+    )
+    return AgentCallPage(
+        items=[AgentCallRead.model_validate(_call_read(record)) for record in records],
+        total=total,
+        limit=limit,
+        offset=offset,
+        steps_since=_utc(steps_since) if steps_since is not None else None,
+    )
+
