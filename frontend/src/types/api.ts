@@ -85,6 +85,31 @@ export type LogStream = 'stdout' | 'stderr' | 'system';
 /** `phase`: runs of the delivery phases removed by feature 029, kept in history and reports. */
 export type PipelineScope = 'column' | 'discover' | 'technical' | 'card_generation' | 'phase';
 
+/** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
+export interface CatalogModel {
+  id: string;
+  title: string;
+  identifier: string;
+  harness: string;
+  usage_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelInput {
+  title: string;
+  identifier: string;
+  harness: 'claude';
+}
+
+/** One agent linked to a catalog model. */
+export interface CatalogModelUsage {
+  project_id: string;
+  project_name: string;
+  agent_id: string;
+  agent_name: string;
+}
+
 export interface AgentInput {
   name: string;
   description: string;

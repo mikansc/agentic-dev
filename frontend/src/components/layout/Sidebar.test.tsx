@@ -116,12 +116,14 @@ describe('SettingsSidebar', () => {
     expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual([
       'Voltar ao dashboard',
       'Configurações globais',
+      'Modelos',
       'Tokens de acesso',
       'Usuários',
     ]);
     expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('href', '/settings/tokens');
     expect(screen.getByRole('link', { name: 'Configurações globais' })).toHaveAttribute('href', '/settings/globals');
+    expect(screen.getByRole('link', { name: 'Modelos' })).toHaveAttribute('href', '/settings/models');
     expect(screen.getByRole('link', { name: 'Usuários' })).toHaveAttribute('href', '/settings/users');
     expect(screen.getByRole('link', { name: 'Voltar ao dashboard' })).not.toHaveAttribute('aria-current');
   });
@@ -133,8 +135,10 @@ describe('SettingsSidebar', () => {
     expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual([
       'Voltar ao dashboard',
       'Configurações globais',
+      'Modelos',
       'Tokens de acesso',
     ]);
+    expect(screen.getByRole('link', { name: 'Modelos' })).toHaveAttribute('href', '/settings/models');
     expect(screen.queryByRole('link', { name: 'Usuários' })).not.toBeInTheDocument();
   });
 
