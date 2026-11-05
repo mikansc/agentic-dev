@@ -1,6 +1,6 @@
 import { AxiosError } from 'axios';
 import { errorMessage, type ApiErrorBody } from '../../services/api';
-import type { CatalogModel, ModelInput } from '../../types/api';
+import type { CatalogModel, CatalogModelUsage, ModelInput } from '../../types/api';
 
 /** Client-side copy of the server rules for catalog entries (backend app.schemas.model_catalog). */
 export const MAX_MODEL_TITLE = 200;
@@ -45,6 +45,12 @@ export function modelChanges(model: CatalogModel, form: ModelForm): Partial<Mode
   const title = changed(model.title, form.title);
   const identifier = changed(model.identifier, form.identifier);
   return { ...(title === undefined ? {} : { title }), ...(identifier === undefined ? {} : { identifier }) };
+}
+
+/** "3 agentes em 2 projetos". */
+export function usageSummary(usages: CatalogModelUsage[]): string {
+  const projects = new Set(usages.map((usage) => usage.project_id)).size;
+  return `${usages.length} ${usages.length === 1 ? 'agente' : 'agentes'} em ${projects} ${projects === 1 ? 'projeto' : 'projetos'}`;
 }
 
 /** Where to show a failed write. The API answers conflicts with a generic code, so only `detail` names the field. */

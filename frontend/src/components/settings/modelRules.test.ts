@@ -1,6 +1,6 @@
 import { AxiosError, AxiosHeaders } from 'axios';
-import { makeModel } from '../../test/utils';
-import { identifierError, modelChanges, modelWriteErrors, titleError } from './modelRules';
+import { makeModel, makeModelUsage } from '../../test/utils';
+import { identifierError, modelChanges, modelWriteErrors, titleError, usageSummary } from './modelRules';
 
 function apiError(status: number, body: object): AxiosError {
   const headers = new AxiosHeaders();
@@ -56,6 +56,20 @@ describe('modelChanges', () => {
   it('leaves out an untouched identifier imported with stray spaces', () => {
     const imported = makeModel({ identifier: ' sonnet legado ' });
     expect(modelChanges(imported, { title: 'Novo', identifier: ' sonnet legado ' })).toEqual({ title: 'Novo' });
+  });
+});
+
+describe('usageSummary', () => {
+  it('counts the agents and the distinct projects, with the right plural', () => {
+    expect(usageSummary([makeModelUsage()])).toBe('1 agente em 1 projeto');
+    expect(usageSummary([makeModelUsage(), makeModelUsage({ agent_id: 'a2' })])).toBe('2 agentes em 1 projeto');
+    expect(
+      usageSummary([
+        makeModelUsage(),
+        makeModelUsage({ agent_id: 'a2' }),
+        makeModelUsage({ agent_id: 'a3', project_id: 'p2' }),
+      ]),
+    ).toBe('3 agentes em 2 projetos');
   });
 });
 
