@@ -1,8 +1,8 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeAgent, makeModel, renderWithProviders } from '../../test/utils';
 import { AgentCatalog } from './AgentCatalog';
@@ -19,6 +19,10 @@ function apiError(status: number, data: object): AxiosError {
 }
 
 describe('AgentCatalog', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'listModels').mockResolvedValue([]);
+  });
+
   it('lists agents and flags the ones that can write', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([
       makeAgent({ id: 'a', name: 'Dev', can_write: true, usage_count: 2 }),
@@ -67,6 +71,89 @@ describe('AgentCatalog', () => {
       can_write: false,
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  describe('modelo do agente', () => {
+    const sonnet = makeModel({ id: 'sonnet', title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' });
+    const opus = makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' });
+
+    async function openEdit(agent = makeAgent({ name: 'Reviewer', model: sonnet })) {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([agent]);
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+      await userEvent.click(await screen.findByRole('button', { name: `Editar ${agent.name}` }));
+      return update;
+    }
+
+    const options = () => within(screen.getByLabelText('Modelo')).getAllByRole('option').map((o) => o.textContent);
+
+    it('lists the default option and the catalog by title', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
+      await screen.findByRole('option', { name: 'Sonnet Rápido' });
+      expect(options()).toEqual(['modelo padrão', 'Opus Principal', 'Sonnet Rápido']);
+      expect(screen.getByLabelText('Modelo')).toHaveValue('');
+    });
+
+    it('creates an agent with the chosen model', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
+      await userEvent.type(screen.getByLabelText('Nome'), 'Analyst');
+      await userEvent.type(screen.getByLabelText('Prompt'), 'x');
+      await screen.findByRole('option', { name: 'Opus Principal' });
+      await userEvent.selectOptions(screen.getByLabelText('Modelo'), 'opus');
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'opus' });
+      expect(create.mock.calls[0]![1]).not.toHaveProperty('model');
+    });
+
+    it('sends null when an agent goes back to the default model', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
+      const update = await openEdit();
+
+      await screen.findByRole('option', { name: 'Opus Principal' });
+      expect(screen.getByLabelText('Modelo')).toHaveValue('sonnet');
+      await userEvent.selectOptions(screen.getByLabelText('Modelo'), '');
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update.mock.calls[0]![2]).toMatchObject({ model_id: null });
+      expect(update.mock.calls[0]![2]).not.toHaveProperty('model');
+    });
+
+    it('does not repeat the current model that is in the catalog', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
+      await openEdit();
+
+      await screen.findByRole('option', { name: 'Opus Principal' });
+      expect(options()).toEqual(['modelo padrão', 'Opus Principal', 'Sonnet Rápido']);
+    });
+
+    it('keeps the current model and saves it while the catalog loads', async () => {
+      vi.spyOn(api, 'listModels').mockReturnValue(new Promise(() => {}));
+      const update = await openEdit();
+
+      expect(options()).toEqual(['modelo padrão', 'Sonnet Rápido']);
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      expect(update.mock.calls[0]![2]).toMatchObject({ model_id: 'sonnet' });
+    });
+
+    it('keeps the current model and saves it when the catalog fails', async () => {
+      const list = vi.spyOn(api, 'listModels').mockRejectedValue(new Error('offline'));
+      const update = await openEdit();
+
+      await waitFor(() => expect(list).toHaveBeenCalled());
+      expect(screen.getByLabelText('Modelo')).toHaveValue('sonnet');
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      expect(update.mock.calls[0]![2]).toMatchObject({ model_id: 'sonnet' });
+    });
   });
 
   it('shows a duplicate-name error inside the form', async () => {
