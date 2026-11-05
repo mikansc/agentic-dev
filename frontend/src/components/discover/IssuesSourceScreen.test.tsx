@@ -1,10 +1,12 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { renderWithProviders } from '../../test/utils';
-import type { GitHubIssue, GitHubIssuePage } from '../../types/api';
+import type { GitHubIssue, GitHubIssuePage, GitHubLabelList } from '../../types/api';
 import { IssuesSourceScreen } from './IssuesSourceScreen';
 
 function issue(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
@@ -24,6 +26,17 @@ function page(overrides: Partial<GitHubIssuePage> = {}): GitHubIssuePage {
   return { items: [issue()], next_page: null, truncated: false, ...overrides };
 }
 
+function apiError(status: number, code: string, extra: object = {}) {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError(String(status), 'ERR_BAD_RESPONSE', config, null, {
+    status,
+    statusText: '',
+    headers: {},
+    config,
+    data: { detail: 'GitHub is unavailable', code, ...extra },
+  });
+}
+
 const NO_FILTERS = { q: '', labels: [], order: 'desc' };
 
 const more = () => screen.getByRole('button', { name: 'Carregar mais' });
@@ -31,6 +44,7 @@ const searchBox = () => screen.getByRole('searchbox', { name: 'Buscar por palavr
 const orderSelect = () => screen.getByRole('combobox', { name: 'Ordenar' });
 
 const labelBox = (name: string) => screen.findByRole('checkbox', { name });
+const retry = () => screen.findByRole('button', { name: 'Tentar de novo' });
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -62,8 +76,10 @@ describe('IssuesSourceScreen', () => {
 
   it('shows a loading state, then the empty state', async () => {
     let resolve: (value: GitHubIssuePage) => void = () => {};
-    vi.spyOn(api, 'listGitHubIssues').mockReturnValue(new Promise((r) => (resolve = r)));
+    const list = vi.spyOn(api, 'listGitHubIssues').mockReturnValue(new Promise((r) => (resolve = r)));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    expect(screen.getByText('Carregando issues…')).toBeInTheDocument();
+    await waitFor(() => expect(list).toHaveBeenCalled());
     expect(screen.getByText('Carregando issues…')).toBeInTheDocument();
     resolve(page({ items: [] }));
     expect(await screen.findByTestId('issues-empty')).toHaveTextContent(/nenhuma issue aberta/i);
@@ -348,12 +364,157 @@ describe('IssuesSourceScreen', () => {
     expect(screen.queryByRole('group', { name: 'Labels' })).not.toBeInTheDocument();
   });
 
-  it('keeps the list and a quiet notice when the labels fail', async () => {
-    vi.mocked(api.listGitHubLabels).mockRejectedValue(new Error('GitHub fora do ar'));
-    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+  it('waits for the labels before searching', async () => {
+    let resolve: (value: GitHubLabelList) => void = () => {};
+    vi.mocked(api.listGitHubLabels).mockReturnValue(new Promise((r) => (resolve = r)));
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
-    expect(await screen.findByText(/não foi possível carregar os labels/i)).toBeInTheDocument();
+    await waitFor(() => expect(api.listGitHubLabels).toHaveBeenCalled());
+    expect(screen.getByText('Carregando issues…')).toBeInTheDocument();
+    expect(list).not.toHaveBeenCalled();
+    resolve({ items: [], truncated: false });
+    expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
+  });
+
+  it('does not show cached issues while the labels fail', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.githubIssues('p1', NO_FILTERS), { pages: [page()], pageParams: [1] });
+    vi.mocked(api.listGitHubLabels).mockRejectedValue(apiError(403, 'github_issues_permission_missing'));
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />, { client });
+    await screen.findByRole('alert');
+    expect(screen.queryByText('Exportar PDF')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('issues-empty')).not.toBeInTheDocument();
+  });
+
+  it('explains the missing permission instead of an empty list, and loads after a retry', async () => {
+    vi.mocked(api.listGitHubLabels)
+      .mockRejectedValueOnce(apiError(403, 'github_issues_permission_missing'))
+      .mockResolvedValue({ items: ['bug'], truncated: false });
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Issues: Read');
+    expect(alert).toHaveTextContent('administrador da instalação');
+    expect(screen.queryByTestId('issues-empty')).not.toBeInTheDocument();
+    expect(list).not.toHaveBeenCalled();
+    await userEvent.click(await retry());
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each(['labels', 'issues'])('offers to reauthorize GitHub when the %s need it', async (source) => {
+    const refused = apiError(409, 'github_authorization_required');
+    if (source === 'labels') vi.mocked(api.listGitHubLabels).mockRejectedValue(refused);
+    vi.spyOn(api, 'listGitHubIssues').mockRejectedValue(refused);
+    window.history.replaceState(null, '', '/projects/p1/discover');
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    const link = await screen.findByRole('link', { name: 'Reautorize o GitHub' });
+    expect(link.getAttribute('href')).toContain(`next=${encodeURIComponent('/projects/p1/discover')}`);
+    expect(screen.getByText('Para listar as issues, reautorize o GitHub.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('says how long a limit of GitHub lasts, from the labels or from the search', async () => {
+    const limit = apiError(503, 'github_unavailable', { reason: 'rate_limited', retry_after: 120 });
+    vi.mocked(api.listGitHubLabels).mockRejectedValueOnce(limit).mockResolvedValue({ items: [], truncated: false });
+    vi.spyOn(api, 'listGitHubIssues').mockRejectedValue(limit);
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tente de novo em 2 minutos.');
+    await userEvent.click(await retry());
+    await waitFor(() => expect(api.listGitHubIssues).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tente de novo em 2 minutos.');
+  });
+
+  it('does not make up a wait when GitHub gives none', async () => {
+    const limit = apiError(503, 'github_unavailable', { reason: 'rate_limited', retry_after: null });
+    vi.mocked(api.listGitHubLabels).mockRejectedValue(limit);
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tente de novo em alguns minutos.');
+  });
+
+  it('searches for the term typed while the labels were failing', async () => {
+    vi.mocked(api.listGitHubLabels)
+      .mockRejectedValueOnce(apiError(503, 'github_unavailable'))
+      .mockResolvedValue({ items: [], truncated: false });
+    const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByRole('alert');
+    await userEvent.type(searchBox(), 'pdf');
+    expect(list).not.toHaveBeenCalled();
+    await userEvent.click(await retry());
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf' }, expect.any(AbortSignal)),
+    );
+    expect(searchBox()).toHaveValue('pdf');
+  });
+
+  it('keeps the filters after a failure and repeats the same search', async () => {
+    const list = vi
+      .spyOn(api, 'listGitHubIssues')
+      .mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(page())
+      .mockRejectedValueOnce(apiError(503, 'github_unavailable'))
+      .mockResolvedValue(page({ items: [issue({ number: 9, title: 'Depois do erro' })] }));
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.selectOptions(orderSelect(), 'asc');
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await userEvent.type(searchBox(), 'pdf');
+    await userEvent.click(await labelBox('bug'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível falar com o GitHub agora.');
+    expect(searchBox()).toHaveValue('pdf');
+    expect(await labelBox('bug')).toBeChecked();
+    expect(orderSelect()).toHaveValue('asc');
+    await userEvent.click(await retry());
+    expect(await screen.findByText('Depois do erro')).toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith(
+      'p1',
+      1,
+      { q: 'pdf', labels: ['bug'], order: 'asc' },
+      expect.any(AbortSignal),
+    );
+    expect(searchBox()).toHaveValue('pdf');
+  });
+
+  it('keeps the filters when the labels fail on a refetch', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />, { client });
+    await userEvent.click(await labelBox('bug'));
+    vi.mocked(api.listGitHubLabels).mockRejectedValue(apiError(503, 'github_unavailable'));
+    await client.refetchQueries({ queryKey: queryKeys.githubLabels('p1') });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(await labelBox('bug')).toBeChecked();
+  });
+
+  it('shows the refusal of a search and repeats it', async () => {
+    const detail = 'O GitHub recusou esta busca. Confira o termo, os labels e o acesso ao repositório.';
+    const list = vi
+      .spyOn(api, 'listGitHubIssues')
+      .mockRejectedValueOnce(apiError(422, 'validation_error', { detail }))
+      .mockResolvedValue(page());
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    await userEvent.click(await retry());
+    expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('repeats only the page that failed', async () => {
+    const list = vi
+      .spyOn(api, 'listGitHubIssues')
+      .mockResolvedValueOnce(page({ next_page: 2 }))
+      .mockRejectedValueOnce(apiError(503, 'github_unavailable'))
+      .mockResolvedValue(page({ items: [issue({ number: 1, title: 'Segunda' })] }));
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Exportar PDF');
+    await userEvent.click(more());
+    await userEvent.click(await retry());
+    expect(await screen.findByText('Segunda')).toBeInTheDocument();
+    expect(screen.getByText('Exportar PDF')).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(list).toHaveBeenLastCalledWith('p1', 2, NO_FILTERS, expect.any(AbortSignal));
   });
 });

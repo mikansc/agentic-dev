@@ -4,12 +4,14 @@ import { useState } from 'react';
 import styled from 'styled-components';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { api, errorMessage } from '../../services/api';
+import { api, isGitHubAuthorizationRequired } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import type { GitHubIssue, GitHubIssueOrder } from '../../types/api';
+import { GitHubReauthorize } from '../common/GitHubReauthorize';
 import { Notice } from './DiscoverNotices';
 import { formatIssueIdea } from './formatIssueIdea';
 import type { IdeaSourceScreenProps } from './ideaSources';
+import { issuesErrorMessage } from './issuesErrorMessage';
 
 const SEARCH_DEBOUNCE_MS = 400;
 const ISSUES_STALE_MS = 60_000;
@@ -117,6 +119,9 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
     staleTime: LABELS_STALE_MS,
     retry: false,
   });
+  // Labels are the probe for Issues: Read (D4), so nothing about the issues shows before they answer.
+  // A query turned off still returns what it has in cache: the render has to check this too.
+  const ready = labels.isSuccess;
 
   // Each combination of filters is its own list, so a change always starts from the first page.
   const issues = useInfiniteQuery({
@@ -126,9 +131,18 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
     getNextPageParam: (last) => last.next_page ?? undefined,
     staleTime: ISSUES_STALE_MS,
     retry: false,
+    enabled: ready,
   });
-  const pages = issues.data?.pages ?? [];
+  const pages = ready ? (issues.data?.pages ?? []) : [];
   const items = uniqueIssues(pages.flatMap((p) => p.items));
+  const failure = labels.error ?? issues.error;
+
+  // Repeats what failed: a page that did not load must not reload the ones already on the screen.
+  const retry = () => {
+    if (labels.error) void labels.refetch();
+    else if (issues.isFetchNextPageError) void issues.fetchNextPage();
+    else void issues.refetch();
+  };
 
   // Sorted, so the same labels ticked in another order are the same list.
   const toggleLabel = (name: string) =>
@@ -181,12 +195,11 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
       )}
       {atLabelLimit && <Muted>Selecione até {MAX_FILTER_LABELS} labels por busca.</Muted>}
       {labels.data?.truncated && <Muted>Este repositório tem mais labels do que os listados aqui.</Muted>}
-      {labels.isError && <Muted>Não foi possível carregar os labels. A busca e a ordenação continuam disponíveis.</Muted>}
       {pages.some((p) => p.truncated) && (
         <Notice role="status">O GitHub limita esta busca: nem todas as issues abertas aparecem na lista.</Notice>
       )}
-      {issues.isLoading && <Muted>Carregando issues…</Muted>}
-      {issues.isSuccess && items.length === 0 && (
+      {(labels.isPending || issues.isLoading) && <Muted>Carregando issues…</Muted>}
+      {ready && issues.isSuccess && items.length === 0 && (
         <Muted data-testid="issues-empty">
           {filters.q || filters.labels.length > 0
             ? 'Nenhuma issue encontrada com esses filtros.'
@@ -227,8 +240,18 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
           ))}
         </List>
       )}
-      {issues.error && <ErrorText role="alert">{errorMessage(issues.error)}</ErrorText>}
-      {issues.hasNextPage && (
+      {failure &&
+        (isGitHubAuthorizationRequired(failure) ? (
+          <GitHubReauthorize message="Para listar as issues, reautorize o GitHub." />
+        ) : (
+          <Row>
+            <ErrorText role="alert">{issuesErrorMessage(failure)}</ErrorText>
+            <Button type="button" onClick={retry} disabled={labels.isFetching || issues.isFetching}>
+              Tentar de novo
+            </Button>
+          </Row>
+        ))}
+      {ready && issues.hasNextPage && (
         <Button type="button" onClick={() => void issues.fetchNextPage()} disabled={issues.isFetchingNextPage}>
           Carregar mais
         </Button>
