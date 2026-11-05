@@ -531,6 +531,25 @@ Desenvolvimento do servidor: [`mcp-server/README.md`](mcp-server/README.md).
 Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 [`deploy/README.md`](deploy/README.md).
 
+### Atualizando para o catálogo de modelos
+
+A migração `0019` importa cada valor distinto do campo Modelo dos agentes para o catálogo, sem validar nenhum deles.
+Até aqui os comandos padrão ignoravam esses valores; com o runner atualizado, eles passam a ir para o Claude em
+`--model`, e um identificador antigo ou errado faz a execução falhar (a falha aparece nos logs). Nada na interface
+avisa disso, então siga esta ordem:
+
+1. **Implante o backend.** A migração roda sozinha no deploy; em ambiente local, rode `alembic upgrade head`.
+2. **Revise a página Modelos** (`/settings/models`, menu do avatar → **Configurações**) logo depois de implantar. Cada
+   entrada importada tem o identificador também como título. Corrija os identificadores errados; a alteração vale
+   para todos os agentes vinculados. Excluir uma entrada em uso devolve esses agentes ao modelo padrão. Editar e
+   excluir exigem `settings.manage`.
+3. **Atualize o runner** e reinicie-o. O protocolo continua na versão 7, então o runner antigo não é recusado: ele
+   segue rodando sem `--model`, sem nenhum aviso, e o modelo dos agentes continua sem efeito.
+
+Com o runner novo, agentes com modelo passam a usá-lo de fato, o que pode mudar custo e qualidade. Agentes sem modelo,
+agentes com `command` próprio e templates de `--agent-command` sem `{model_flags}` não mudam. Detalhes na
+[nota de release](docs/releases/cadastro-de-modelos.md).
+
 ## Protocolo do Runner
 
 O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 7`; nenhuma
