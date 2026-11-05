@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import type { UsageQuery, UsageRunStatus, UsageSource } from '../types/api';
+import type { AgentCallQuery, AgentCallSort, SortOrder, UsageQuery, UsageRunStatus, UsageSource, UsageState } from '../types/api';
 
 export type UsagePeriod = '7d' | '30d' | 'month' | 'custom';
 
@@ -11,7 +11,21 @@ export interface UsageFilters {
   agent: string | null;
   source: UsageSource | null;
   status: UsageRunStatus[];
+  /** Stage of the call list, `kind:key` (e.g. `column:doing`). */
+  stage: string | null;
+  /** Consumption state of the call list. */
+  state: UsageState[];
+  sort: AgentCallSort;
+  order: SortOrder;
+  /** Zero-based page of the call list. */
+  page: number;
 }
+
+export const CALLS_PAGE_SIZE = 50;
+export const DEFAULT_SORT: AgentCallSort = 'cost';
+export const DEFAULT_ORDER: SortOrder = 'desc';
+const SORTS: AgentCallSort[] = ['cost', 'tokens', 'steps', 'date'];
+const STATES: UsageState[] = ['complete', 'partial', 'none'];
 
 export const DEFAULT_PERIOD: UsagePeriod = '30d';
 const PERIODS: UsagePeriod[] = ['7d', '30d', 'month', 'custom'];
@@ -49,18 +63,26 @@ export function useUsageFilters(projectId: string) {
     const period: UsagePeriod = custom ? 'custom' : raw && PERIODS.includes(raw) && raw !== 'custom' ? raw : DEFAULT_PERIOD;
     const range = custom ? { from, to } : periodRange(period as Exclude<UsagePeriod, 'custom'>);
     const source = params.get('source') as UsageSource | null;
+    const sort = params.get('sort') as AgentCallSort | null;
+    const page = Number(params.get('page'));
     return {
       period,
       ...range,
       agent: params.get('agent'),
       source: source && SOURCES.includes(source) ? source : null,
       status: (params.get('status') ?? '').split(',').filter((s): s is UsageRunStatus => STATUSES.includes(s as UsageRunStatus)),
+      stage: params.get('stage'),
+      state: (params.get('state') ?? '').split(',').filter((s): s is UsageState => STATES.includes(s as UsageState)),
+      sort: sort && SORTS.includes(sort) ? sort : DEFAULT_SORT,
+      order: params.get('order') === 'asc' ? 'asc' : DEFAULT_ORDER,
+      page: Number.isInteger(page) && page > 0 ? page : 0,
     };
   }, [params]);
 
   const update = useCallback(
     (patch: Partial<UsageFilters>) => {
-      const next = { ...filters, ...patch };
+      // Any change other than the page itself goes back to the first page.
+      const next = { ...filters, page: 0, ...patch };
       const out = new URLSearchParams();
       if (next.period !== DEFAULT_PERIOD) out.set('period', next.period);
       if (next.period === 'custom') {
@@ -70,6 +92,11 @@ export function useUsageFilters(projectId: string) {
       if (next.agent) out.set('agent', next.agent);
       if (next.source) out.set('source', next.source);
       if (next.status.length) out.set('status', next.status.join(','));
+      if (next.stage) out.set('stage', next.stage);
+      if (next.state.length) out.set('state', next.state.join(','));
+      if (next.sort !== DEFAULT_SORT) out.set('sort', next.sort);
+      if (next.order !== DEFAULT_ORDER) out.set('order', next.order);
+      if (next.page > 0) out.set('page', String(next.page));
       setParams(out, { replace: true });
     },
     [filters, setParams],
@@ -88,5 +115,22 @@ export function useUsageFilters(projectId: string) {
     [filters, projectId],
   );
 
-  return { filters, query, update };
+  const callQuery = useMemo<AgentCallQuery>(() => {
+    const [stageKind, ...stageKey] = (filters.stage ?? '').split(':');
+    return {
+      from: filters.from,
+      to: filters.to,
+      tz: browserTimeZone(),
+      ...(filters.agent ? { agent: filters.agent } : {}),
+      ...(stageKind && stageKey.length ? { stage_kind: stageKind, stage_key: stageKey.join(':') } : {}),
+      ...(filters.status.length ? { status: filters.status } : {}),
+      ...(filters.state.length ? { state: filters.state } : {}),
+      sort: filters.sort,
+      order: filters.order,
+      limit: CALLS_PAGE_SIZE,
+      offset: filters.page * CALLS_PAGE_SIZE,
+    };
+  }, [filters]);
+
+  return { filters, query, callQuery, update };
 }
