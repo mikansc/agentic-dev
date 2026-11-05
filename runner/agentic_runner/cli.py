@@ -45,7 +45,7 @@ def start(
             "--agent-command",
             envvar="AGENTIC_AGENT_COMMAND",
             help=(
-                "Shell template used to run an agent. Placeholders: {prompt} {model} {name} (already shell-quoted)"
+                "Shell template used to run an agent. Placeholders: {prompt} {model} {name} (already shell-quoted) {model_flags} (`--model <id>`, empty without a model)"
                 " and {tool_flags}: for agents without write access it blocks the edit tools, allows read"
                 " commands (git, gh, ls, grep, ..., with and without `rtk`) and denies the ones with effects"
                 " outside the worktree (git push, gh pr create, gh api, * publish); for agents with write access"

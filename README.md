@@ -169,8 +169,8 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 [Execução em paralelo e worktrees](#execução-em-paralelo-e-worktrees)), nunca para o seu clone.
 
 Por padrão cada agente é executado com
-`claude -p --output-format stream-json --verbose {tool_flags} -- <prompt>`; troque com `--agent-command`
-(placeholders `{prompt}`, `{model}`, `{name}` e `{tool_flags}`, já com escape de shell) ou defina um comando
+`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- <prompt>`; troque com `--agent-command`
+(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}` e `{tool_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
 nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
 
