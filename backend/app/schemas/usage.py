@@ -183,3 +183,48 @@ class AgentCallStepRead(BaseModel):
 class AgentCallDetail(AgentCallRead):
     models: list[RunModelUsageRead]
     steps: list[AgentCallStepRead]
+
+
+# ---------- candidates for savings (registro de chamadas, D8) ----------
+
+
+class CandidateSignal(BaseModel):
+    """One of the five savings signals of a group, with the lever it suggests."""
+
+    key: str
+    label: str
+    active: bool
+    # The measured value (a ratio; tokens per step for the inflated context) and the limit that turns it on.
+    value: float | None
+    threshold: float
+    lever: str
+
+
+class SignatureCount(BaseModel):
+    tool_signature: str
+    calls: int
+
+
+class AgentCallGroupRead(BaseModel):
+    """Calls of one agent in one stage, with their metrics and signals."""
+
+    stage_kind: str | None
+    stage_key: str | None
+    stage_label: str | None
+    agent_id: uuid.UUID | None
+    agent_name: str
+    deleted: bool
+    calls: int
+    # Sum of the known costs only; None when no call has a cost.
+    cost_usd: float | None
+    # Average over the calls that have a cost.
+    avg_cost_usd: float | None
+    calls_without_cost: int
+    tokens: TokenTotals
+    top_signatures: list[SignatureCount]
+    wasted_tokens: int
+    signals: list[CandidateSignal]
+
+
+class AgentCallGroupList(BaseModel):
+    items: list[AgentCallGroupRead]
