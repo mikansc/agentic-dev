@@ -109,6 +109,16 @@ async def test_us1_card_runs_are_chronological(env: Env) -> None:
     assert logs["items"] == [] and logs["older_available"] is False
 
 
+async def test_us1_lists_the_model_catalog(env: Env) -> None:
+    response = await env.rest.post("/api/v1/models", json={"title": "Sonnet", "identifier": "claude-sonnet-5-5"})
+    assert response.status_code == 201, response.text
+    created = response.json()
+
+    page = await env.read.call("list_models")
+    [listed] = [m for m in page["items"] if m["id"] == created["id"]]
+    assert listed == {"id": created["id"], "title": "Sonnet", "identifier": "claude-sonnet-5-5", "harness": "claude"}
+
+
 async def test_us1_unknown_project_is_not_found(env: Env) -> None:
     failure = await env.read.fail("get_project", project_id=MISSING)
     assert failure.categoria == "nao_encontrado"
