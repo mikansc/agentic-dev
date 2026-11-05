@@ -33,10 +33,16 @@ O login usa um GitHub App. Crie um para a produção e outro para desenvolviment
    serviço no Render; se ainda não souber, ajuste depois do primeiro deploy).
 3. Deixe **Expire user authorization tokens** ligado, **Request user authorization (OAuth) during
    installation** desligado e o **Webhook** desligado.
-4. Permissões: **Account → Email addresses: Read** e **Repository → Metadata: Read**. Nada mais.
+4. Permissões: **Account → Email addresses: Read**, **Repository → Metadata: Read** e
+   **Repository → Issues: Read**. Nada mais.
 5. Anote o **Client ID**, gere um **Client secret** e anote o *slug* (o final de
    `https://github.com/apps/<slug>`). Não é preciso gerar private key.
 6. Instale o App nas contas e organizações cujos repositórios os projetos vão usar.
+
+**App que já existe:** acrescente **Repository → Issues: Read** nas permissões do App. O GitHub pede a
+aprovação da permissão nova em cada instalação, e quem aprova é um administrador da instalação. O deploy não
+depende dessas aprovações: enquanto uma instalação não aprovar, a modal **Importar ideias** do Discover explica
+o que falta, e o resto do sistema continua funcionando.
 
 ## 3. Serviço no Render
 
