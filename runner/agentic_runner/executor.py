@@ -49,7 +49,7 @@ PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str
 StepFinisher = Callable[[dict[str, Any], AgentOutputParser], dict[str, Any]]
 
 # `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
-DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} -- {prompt}"
+DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- {prompt}"
 # Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
@@ -87,7 +87,7 @@ def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
 WRITE_TOOL_FLAGS = write_tool_flags()
 # Discover turns: read-only flags plus the discover MCP tools (an agent must not drive its own idea), and
 # `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
-DISCOVER_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {tool_flags} {session_flags} -- {prompt}"
+DISCOVER_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
 DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
 DISCOVER_TOOL_FLAGS = read_only_tool_flags(DEFAULT_POLICY, DISCOVER_MCP_DENIED)
 # Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
@@ -285,6 +285,16 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
     return "\n\n".join(p for p in parts if p)
 
 
+def model_flags(model: str | None) -> str:
+    """`--model <id>` for an agent with a model, empty without one. A leading `-` would be read as another
+    option by the CLI, so it is refused."""
+    if not model:
+        return ""
+    if model.startswith("-"):
+        raise ValueError(f"Invalid model identifier {model!r}: it must not start with '-'")
+    return shlex.join(["--model", model])
+
+
 def render_discover_command(
     template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
 ) -> str:
@@ -293,6 +303,7 @@ def render_discover_command(
     return template.format(
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
+        model_flags=model_flags(step.get("model")),
         name=shlex.quote(step["name"]),
         tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
@@ -305,6 +316,7 @@ def render_command(template: str, step: dict[str, Any], prompt: str, policy: Com
     return template.format(
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
+        model_flags=model_flags(step.get("model")),
         name=shlex.quote(step["name"]),
         tool_flags=write_tool_flags(policy) if step.get("can_write") else read_only_tool_flags(policy),
     )
@@ -476,7 +488,10 @@ class Executor:
                 await log(stream, shown)
 
         await log("system", f"▶ Agent '{step['name']}' started\n")
-        command = command or render_command(self.agent_command, step, prompt, self.policy)
+        try:
+            command = command or render_command(self.agent_command, step, prompt, self.policy)
+        except ValueError as exc:
+            raise AgentFailed(f"Agent '{step['name']}' cannot run: {exc}", parser) from exc
         code = await run_streaming(command, cwd, on_output, env=env)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
@@ -773,7 +788,10 @@ class Executor:
         """
         step = job["step"]
         prompt = build_discover_prompt(job, with_context=session_id is None, transcript=transcript)
-        command = render_discover_command(self.discover_command, step, prompt, session_id, self.policy)
+        try:
+            command = render_discover_command(self.discover_command, step, prompt, session_id, self.policy)
+        except ValueError as exc:
+            raise AgentFailed(f"Agent '{step['name']}' cannot run: {exc}") from exc
         try:
             snap = await workspace_guard.snapshot(cwd)
         except workspace_guard.NotAGitRepository as exc:
