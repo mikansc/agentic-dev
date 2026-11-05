@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { makeAgent } from '../../test/utils';
+import { makeAgent, makeModel } from '../../test/utils';
 import { filterAgents } from './agentSearch';
+
+const opus = makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' });
+const sonnet = makeModel({ id: 'sonnet', title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' });
 
 const agents = [
   makeAgent({ id: 'a', name: 'Revisor', skills: [] }),
@@ -56,13 +59,18 @@ describe('filterAgents', () => {
       expect(names(filterAgents(list, 'pull'))).toEqual(['A']);
     });
 
-    it('matches the model', () => {
-      const list = [makeAgent({ id: 'a', name: 'A', model: 'sonnet' }), makeAgent({ id: 'b', name: 'B', model: 'opus' })];
-      expect(names(filterAgents(list, 'sonnet'))).toEqual(['A']);
+    it('matches the model title', () => {
+      const list = [makeAgent({ id: 'a', name: 'A', model: sonnet }), makeAgent({ id: 'b', name: 'B', model: opus })];
+      expect(names(filterAgents(list, 'rapido'))).toEqual(['A']);
+    });
+
+    it('does not search the model identifier', () => {
+      const list = [makeAgent({ name: 'A', model: sonnet })];
+      expect(filterAgents(list, 'claude-sonnet')).toEqual([]);
     });
 
     it('matches the displayed label of the default model', () => {
-      const list = [makeAgent({ id: 'a', name: 'A', model: null }), makeAgent({ id: 'b', name: 'B', model: 'opus' })];
+      const list = [makeAgent({ id: 'a', name: 'A', model: null }), makeAgent({ id: 'b', name: 'B', model: opus })];
       expect(names(filterAgents(list, 'padrão'))).toEqual(['A']);
       expect(names(filterAgents(list, 'padrao'))).toEqual(['A']);
     });

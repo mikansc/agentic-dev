@@ -85,11 +85,15 @@ export type LogStream = 'stdout' | 'stderr' | 'system';
 /** `phase`: runs of the delivery phases removed by feature 029, kept in history and reports. */
 export type PipelineScope = 'column' | 'discover' | 'technical' | 'card_generation' | 'phase';
 
-/** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
-export interface CatalogModel {
+/** The model of an agent as its readers see it. */
+export interface ModelRef {
   id: string;
   title: string;
   identifier: string;
+}
+
+/** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
+export interface CatalogModel extends ModelRef {
   harness: string;
   usage_count: number;
   created_at: string;
@@ -113,7 +117,7 @@ export interface CatalogModelUsage {
 export interface AgentInput {
   name: string;
   description: string;
-  model: string | null;
+  model_id: string | null;
   prompt: string;
   skills: string[];
   command: string | null;
@@ -123,6 +127,7 @@ export interface AgentInput {
 export interface Agent extends AgentInput {
   id: string;
   project_id: string;
+  model: ModelRef | null;
   version: number;
   usage_count: number;
   created_at: string;
@@ -147,7 +152,7 @@ export interface AgentDetail extends Agent {
 
 export interface AgentSummary {
   name: string;
-  model: string | null;
+  model: ModelRef | null;
   skills: string[];
   can_write: boolean;
 }
@@ -724,6 +729,11 @@ export function usageLabel(usage: AgentUsage): string {
   // Columns are per board (feature 026): "Speckit · Doing #2".
   const board = usage.scope === 'column' && usage.board_name ? `${usage.board_name} · ` : '';
   return `${board}${name} #${usage.position + 1}`;
+}
+
+/** Title of an agent's model; an agent without one runs on the default model. */
+export function modelLabel(model: ModelRef | null): string {
+  return model?.title ?? 'modelo padrão';
 }
 
 export type ServerEvent =

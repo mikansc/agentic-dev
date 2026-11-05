@@ -171,12 +171,14 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
 }
 
 export function makeAgent(overrides: Partial<Agent> = {}): Agent {
+  const model = overrides.model === undefined ? makeModel() : overrides.model;
   return {
     id: 'agent-1',
     project_id: 'p1',
     name: 'Reviewer',
     description: '',
-    model: 'claude-sonnet-5-5',
+    model_id: model?.id ?? null,
+    model,
     prompt: 'Review the diff',
     skills: ['review'],
     command: null,
