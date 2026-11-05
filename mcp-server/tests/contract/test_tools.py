@@ -104,7 +104,7 @@ REMOVED = {
 # Rough check that a text is Portuguese: accents or frequent short words.
 PORTUGUESE = re.compile(r"[ãõçáéíóúâêô]|\b(de|do|da|dos|das|para|com|uma?|não|que)\b", re.IGNORECASE)
 
-P, E, C, A, I = "p1", "e1", "c1", "a1", "i1"
+P, E, C, A, I, M = "p1", "e1", "c1", "a1", "i1", "m1"
 
 
 @dataclass
@@ -411,11 +411,32 @@ CONFIG_CALLS = [
         body={"name": "Dev", "prompt": "Implemente.", "skills": ["git"], "can_write": False},
     ),
     Call(
+        "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "model_id": M},
+        "POST",
+        f"/projects/{P}/agents",
+        body={"name": "Dev", "prompt": "Implemente.", "model_id": M, "can_write": False},
+    ),
+    Call(
         "update_agent",
         {"project_id": P, "agent_id": A, "can_write": True},
         "PATCH",
         f"/projects/{P}/agents/{A}",
         body={"can_write": True},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "model_id": M},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"model_id": M},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "clear_model": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"model_id": None},
     ),
     Call("delete_agent", {"project_id": P, "agent_id": A, "confirm": True}, "DELETE", f"/projects/{P}/agents/{A}"),
     Call(
@@ -799,6 +820,12 @@ async def test_delete_card_requires_confirmation(mcp: Client, mock_api: MockApi,
 )
 async def test_update_card_refuses_invalid_combinations(mcp: Client, mock_api: MockApi, arguments: dict[str, Any]) -> None:
     is_error, text = await call(mcp, "update_card", arguments)
+    assert is_error and text.startswith("validacao:")
+    assert mock_api.requests == []
+
+
+async def test_update_agent_refuses_model_id_with_clear_model(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "update_agent", {"project_id": P, "agent_id": A, "model_id": M, "clear_model": True})
     assert is_error and text.startswith("validacao:")
     assert mock_api.requests == []
 
