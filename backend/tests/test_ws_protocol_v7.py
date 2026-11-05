@@ -295,3 +295,48 @@ def test_resumed_restart_carries_the_setup_command(client: TestClient) -> None:
         [dispatch] = [m for m in sync_runner(ws) if m["type"] == "JOB_DISPATCH"]
     assert [s["step_index"] for s in dispatch["steps"]] == [1]
     assert dispatch["setup_command"] == SETUP
+
+
+# ---------- usage.steps: additive in v7 (ADR D3) ----------
+
+
+def _finished(usage: dict[str, Any]) -> Any:
+    return runner_message_adapter.validate_python(
+        {"type": "AGENT_RUN_FINISHED", "job_id": str(uuid.uuid4()), "step_index": 0, "status": "success", "usage": usage}
+    )
+
+
+def test_usage_without_steps_is_still_valid_and_protocol_stays_v7() -> None:
+    assert RUNNER_PROTOCOL_VERSION == 7
+    usage = _finished({"state": "complete", "input_tokens": 3}).usage
+    assert usage is not None
+    assert (usage.steps, usage.output_chars, usage.output_kind, usage.tool_signature, usage.truncated) == (
+        None, None, None, None, False,
+    )
+
+
+def test_usage_with_steps_is_parsed_and_unknown_fields_are_ignored() -> None:
+    usage = _finished(
+        {
+            "state": "partial",
+            "output_kind": "markdown",
+            "output_chars": 120,
+            "tool_signature": ["Bash", "Read"],
+            "future_field": 1,
+            "steps": [
+                {
+                    "position": 1, "model": "claude-opus-5-5", "input_tokens": 5, "text_chars": 40, "extra": True,
+                    "tools": [{"name": "Bash", "target": "git commit"}, {"name": "Skill"}],
+                }
+            ],
+        }
+    ).usage
+    assert usage is not None and usage.steps is not None
+    assert usage.output_kind == "markdown" and usage.tool_signature == ["Bash", "Read"]
+    assert (usage.steps[0].position, usage.steps[0].input_tokens, usage.steps[0].text_chars) == (1, 5, 40)
+    assert [(t.name, t.target) for t in usage.steps[0].tools] == [("Bash", "git commit"), ("Skill", None)]
+
+
+def test_unknown_output_kind_is_dropped_instead_of_failing_the_message() -> None:
+    usage = _finished({"state": "complete", "output_kind": "yaml"}).usage
+    assert usage is not None and usage.output_kind is None
