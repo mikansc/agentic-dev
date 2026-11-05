@@ -8,6 +8,7 @@ import {
   ideaReviewPath,
   GLOBAL_SETTINGS_PATH,
   isSettingsPath,
+  MODELS_PATH,
   parseEpicsTab,
   parseEpicTab,
   parsePipelinesTab,
@@ -118,6 +119,7 @@ describe('settings area', () => {
 
   it('holds the account pages', () => {
     expect(GLOBAL_SETTINGS_PATH).toBe('/settings/globals');
+    expect(MODELS_PATH).toBe('/settings/models');
     expect(TOKENS_PATH).toBe('/settings/tokens');
     expect(USERS_PATH).toBe('/settings/users');
   });

@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   BarChart3,
   BrainCircuit,
+  Cpu,
   KanbanSquare,
   KeyRound,
   Layers,
@@ -21,6 +22,8 @@ import {
   BACK_TO_DASHBOARD_LABEL,
   GLOBAL_SETTINGS_LABEL,
   GLOBAL_SETTINGS_PATH,
+  MODELS_LABEL,
+  MODELS_PATH,
   projectPath,
   projectSettingsPath,
   PROPERTIES_LABELS,
@@ -177,6 +180,7 @@ export function SettingsSidebar(collapse: CollapseProps) {
   const items: SidebarItem[] = [
     { to: projectId ? projectPath(projectId) : '/', label: BACK_TO_DASHBOARD_LABEL, icon: ArrowLeft },
     { to: GLOBAL_SETTINGS_PATH, label: GLOBAL_SETTINGS_LABEL, icon: Settings },
+    { to: MODELS_PATH, label: MODELS_LABEL, icon: Cpu },
     { to: TOKENS_PATH, label: TOKENS_LABEL, icon: KeyRound },
     ...(can('users.manage') ? [{ to: USERS_PATH, label: USERS_LABEL, icon: Users }] : []),
   ];
