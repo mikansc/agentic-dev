@@ -477,7 +477,7 @@ class Executor:
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
-        parser = parser or AgentOutputParser()
+        parser = parser or AgentOutputParser(cwd)
 
         async def on_output(stream: str, chunk: str) -> None:
             if stream == "stderr" and stderr is not None:
@@ -526,7 +526,7 @@ class Executor:
         }
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         snap: workspace_guard.Snapshot | None = None
-        parser = AgentOutputParser()
+        parser = AgentOutputParser(cwd)
         try:
             if not step.get("can_write"):
                 try:
@@ -797,7 +797,7 @@ class Executor:
         except workspace_guard.NotAGitRepository as exc:
             raise AgentFailed("Discover worktree is not a git repository") from exc
         stderr: list[str] = []
-        parser = AgentOutputParser()
+        parser = AgentOutputParser(cwd)
         parsers.append(parser)
         try:
             await self._run_agent(step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser)

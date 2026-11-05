@@ -384,3 +384,35 @@ def test_a_failing_step_record_does_not_break_the_run(monkeypatch: pytest.Monkey
     # The totals and the step's tokens survive; only the tool that failed to be summarized is missing.
     assert usage is not None and usage["input_tokens"] == 4
     assert steps_of(parser)[0]["input_tokens"] == 4 and steps_of(parser)[0]["tools"] == []
+
+
+def test_merge_usage_concatenates_steps_and_renumbers_positions() -> None:
+    first = AgentOutputParser(REPO)
+    feed(first, message("m1", use("Bash", "t", command="ls"), input_tokens=1), message("m2", input_tokens=1))
+    second = AgentOutputParser(REPO)
+    feed(second, message("m1", use("Read", "r", file_path="a.py"), input_tokens=2),
+         {"type": "result", "subtype": "success", "result": "## Resposta", "usage": {"input_tokens": 2}})
+    merged = merge_usage(first.usage, second.usage)
+    assert merged is not None
+    assert [(s["position"], s["input_tokens"]) for s in merged["steps"]] == [(1, 1), (2, 1), (3, 2)]
+    assert merged["tool_signature"] == ["Bash", "Read"]
+    assert (merged["output_chars"], merged["output_kind"], merged["truncated"]) == (11, "markdown", False)
+    # The inputs are not mutated.
+    assert [s["position"] for s in second.usage["steps"]] == [1]  # type: ignore[index]
+
+
+def test_merge_usage_with_steps_on_one_side_only_and_cap() -> None:
+    plain = AgentOutputParser(REPO)
+    feed(plain, {**RESULT_WITH_USAGE})
+    stepped = AgentOutputParser(REPO)
+    feed(stepped, message("m1", input_tokens=1))
+    merged = merge_usage(plain.usage, stepped.usage)
+    assert merged is not None and [s["position"] for s in merged["steps"]] == [1]
+    assert merge_usage(plain.usage, plain.usage) is not None
+    assert "steps" not in (merge_usage(plain.usage, plain.usage) or {})
+
+    big = AgentOutputParser(REPO)
+    feed(big, *(message(f"m{i}", input_tokens=1) for i in range(MAX_STEPS)))
+    capped = merge_usage(big.usage, big.usage)
+    assert capped is not None and len(capped["steps"]) == MAX_STEPS and capped["truncated"] is True
+    assert capped["steps"][-1]["position"] == MAX_STEPS

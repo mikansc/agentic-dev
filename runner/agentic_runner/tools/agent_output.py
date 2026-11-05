@@ -216,7 +216,7 @@ def merge_usage(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str,
         for key in TOKEN_FIELDS.values():
             entry[key] += m[key]
         entry["cost_usd"] = _add(entry["cost_usd"], m["cost_usd"]) if complete else None
-    return _usage(
+    merged = _usage(
         "complete" if complete else "partial",
         {key: a[key] + b[key] for key in TOKEN_FIELDS.values()},
         _add(a["cost_usd"], b["cost_usd"]) if complete else None,
@@ -224,6 +224,29 @@ def merge_usage(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str,
         _add(a["num_turns"], b["num_turns"]),
         list(models.values()),
     )
+    return {**merged, **_merge_steps(a, b)}
+
+
+def _merge_steps(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """The steps of both runs one after the other, renumbered from 1 and cut at MAX_STEPS.
+
+    The answer is the second run's (the replayed turn), so its output size and kind win when it has them.
+    """
+    if not a.get("steps") and not b.get("steps"):
+        return {}
+    steps = [{**step} for step in [*(a.get("steps") or []), *(b.get("steps") or [])]]
+    truncated = bool(a.get("truncated") or b.get("truncated")) or len(steps) > MAX_STEPS
+    steps = steps[:MAX_STEPS]
+    for position, step in enumerate(steps, start=1):
+        step["position"] = position
+    later = b if b.get("steps") else a
+    return {
+        "steps": steps,
+        "output_chars": later.get("output_chars"),
+        "output_kind": later.get("output_kind"),
+        "tool_signature": _tool_signature(steps),
+        "truncated": truncated,
+    }
 
 
 def _tool_signature(steps: list[dict[str, Any]]) -> list[str]:
