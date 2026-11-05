@@ -13,13 +13,18 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import MECHANICAL_MAX_TEXT_CHARS, MECHANICAL_TOOLS
 from app.models import (
     Agent,
     AgentRun,
+    BoardColumn,
     DiscoverTurn,
+    IdeaKind,
+    PipelineScope,
     Project,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordStep,
     UsageSource,
     UsageState,
 )
@@ -49,6 +54,48 @@ def _decimal(value: float | None) -> Decimal | None:
     return None if value is None else Decimal(str(value))
 
 
+@dataclass(frozen=True)
+class Stage:
+    """Where a call happened, kept as text so it stays readable after the board or column is gone (D2)."""
+
+    kind: str
+    key: str
+    label: str
+
+
+CARD_GENERATION_STAGE = Stage("card_generation", "card_generation", "Geração de cards")
+DISCOVER_STAGE = Stage("discover", "discover", "Discover")
+TECHNICAL_STAGE = Stage("technical", "technical", "Refinamento técnico")
+
+
+async def run_stage(session: AsyncSession, run: AgentRun) -> Stage:
+    """The stage of an agent run: its column (named as the column is now, or by its key), or its project-level scope."""
+    if run.scope == PipelineScope.COLUMN:
+        name = None
+        if run.board_id is not None:
+            name = await session.scalar(
+                select(BoardColumn.name).where(BoardColumn.board_id == run.board_id, BoardColumn.key == run.target)
+            )
+        return Stage("column", run.target[:100], (name or run.target)[:200])
+    if run.scope == PipelineScope.CARD_GENERATION:
+        return CARD_GENERATION_STAGE
+    if run.scope == PipelineScope.TECHNICAL:
+        return TECHNICAL_STAGE
+    if run.scope == PipelineScope.DISCOVER:
+        return DISCOVER_STAGE
+    return Stage(run.scope.value, run.target[:100], run.target[:200])
+
+
+def turn_stage(idea_kind: IdeaKind) -> Stage:
+    """The stage of a conversation turn. Closing the conversation (`close`, `tech_close`) stays in its stage."""
+    return TECHNICAL_STAGE if idea_kind == IdeaKind.TECHNICAL else DISCOVER_STAGE
+
+
+def _is_mechanical(step: Any) -> bool:
+    names = {tool.name for tool in step.tools}
+    return bool(names) and names <= MECHANICAL_TOOLS and step.text_chars <= MECHANICAL_MAX_TEXT_CHARS
+
+
 async def record_usage(
     session: AsyncSession,
     *,
@@ -57,22 +104,27 @@ async def record_usage(
     run: AgentRun | None = None,
     turn: DiscoverTurn | None = None,
     project_id: uuid.UUID | None = None,
+    idea_kind: IdeaKind | None = None,
 ) -> UsageRecord | None:
-    """Adds the usage record of a finished run or turn (once); returns None if it already had one.
+    """Adds the call of a finished run or turn (once): its stage, totals and steps. Returns None if it already had one.
 
-    A run with nothing reported is still recorded (`none`), so the dashboard can count it."""
+    A run with nothing reported is still recorded (`none`), so the dashboard can count it. `idea_kind`
+    is the kind of the conversation of a turn."""
     assert (run is None) != (turn is None)
     if run is not None:
         existing = select(UsageRecord.id).where(UsageRecord.agent_run_id == run.id)
         source = UsageSource.CARD if run.card_id is not None else UsageSource.EPIC
         owner_project, agent_id, snapshot = run.project_id, run.agent_id, run.agent_snapshot
         started: datetime | None = run.started_at or run.finished_at
+        stage = await run_stage(session, run)
     else:
         assert turn is not None and project_id is not None
         existing = select(UsageRecord.id).where(UsageRecord.discover_turn_id == turn.id)
         source = UsageSource.DISCOVER
         owner_project, agent_id, snapshot = project_id, turn.agent_id, turn.agent_snapshot
         started = turn.started_at or turn.finished_at
+        assert idea_kind is not None
+        stage = turn_stage(idea_kind)
     if await session.scalar(existing) is not None:
         return None
 
@@ -84,7 +136,9 @@ async def record_usage(
     if state != UsageState.COMPLETE:
         cost = None
     version = snapshot.get("version")
+    steps = usage.steps if usage is not None else None
     record = UsageRecord(
+        id=uuid.uuid4(),
         agent_run_id=run.id if run is not None else None,
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
@@ -98,6 +152,17 @@ async def record_usage(
         cost_usd=_decimal(cost),
         duration_ms=usage.duration_ms if usage is not None else None,
         num_turns=usage.num_turns if usage is not None else None,
+        stage_kind=stage.kind,
+        stage_key=stage.key,
+        stage_label=stage.label,
+        output_chars=usage.output_chars if usage is not None else None,
+        output_kind=usage.output_kind if usage is not None else None,
+        tool_signature=",".join(usage.tool_signature)[:200] if usage is not None and usage.tool_signature else None,
+        # Older runners send totals only: the call is kept without per-step detail (CA-06).
+        steps_reported=steps is not None,
+        steps_count=len(steps) if steps is not None else None,
+        mechanical_steps=sum(_is_mechanical(step) for step in steps) if steps is not None else None,
+        tool_call_count=sum(len(step.tools) for step in steps) if steps is not None else None,
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
@@ -113,6 +178,18 @@ async def record_usage(
                     **{field: getattr(model, field) for field in TOKEN_FIELDS},
                 )
             )
+    for position, step in enumerate(steps or [], start=1):
+        # Numbered here: the runner's own numbers may be missing or repeat, and (call, position) is unique.
+        session.add(
+            UsageRecordStep(
+                usage_record_id=record.id,
+                position=position,
+                model=step.model,
+                text_chars=step.text_chars,
+                tools=[tool.model_dump() for tool in step.tools],
+                **{field: getattr(step, field) for field in TOKEN_FIELDS},
+            )
+        )
     session.add(record)
     return record
 

@@ -1242,7 +1242,7 @@ class Orchestrator:
                 session_reset=msg.session_reset,
             )
             await usage_service.record_usage_safely(
-                session, turn=turn, project_id=idea.project_id, run_status=msg.status, usage=msg.usage
+                session, turn=turn, project_id=idea.project_id, idea_kind=idea.kind, run_status=msg.status, usage=msg.usage
             )
             await session.commit()
             await self._broadcast_conversation(session, idea)
