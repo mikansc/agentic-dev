@@ -9,7 +9,7 @@ import { useProjectContext } from '../components/layout/ProjectLayout';
 import { boardByPrefix, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
-import { boardPath, projectPath, projectSettingsPath, PROPERTIES_LABELS } from '../routes/paths';
+import { boardPath, projectSettingsPath, PROPERTIES_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../styles/ui';
 import type { Board } from '../types/api';
@@ -92,7 +92,7 @@ export function BoardEditPage() {
         key={board.id}
         projectId={project.id}
         boardId={board.id}
-        onOpenAgents={() => void navigate(projectPath(project.id, 'agents'))}
+        onOpenAgents={() => void navigate(projectSettingsPath(project.id, 'agents'))}
       />
 
       {confirm === 'default' && (

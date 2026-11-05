@@ -169,13 +169,14 @@ describe('ProjectSettingsSidebar (feature 026)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('starts with the way back, then Geral, Consumo, Pipelines and Quadros Kanban', () => {
+  it('starts with the way back, then Geral, Consumo, Agentes, Pipelines and Quadros Kanban', () => {
     renderProperties('/projects/p1/settings');
     const links = screen.getAllByRole('link');
     expect(links.map((l) => [l.textContent, l.getAttribute('href')])).toEqual([
       ['Voltar ao dashboard', '/projects/p1/board'],
       ['Geral', '/projects/p1/settings'],
       ['Consumo', '/projects/p1/settings/usage'],
+      ['Agentes', '/projects/p1/settings/agents'],
       ['Pipelines', '/projects/p1/settings/pipelines'],
       ['Quadros Kanban', '/projects/p1/settings/boards'],
     ]);

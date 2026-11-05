@@ -4,7 +4,7 @@ export type EpicsTab = 'active' | 'archive';
 export type EpicTab = 'produto' | 'tecnico' | 'tarefas';
 export type PipelinesTab = 'discover' | 'technical' | 'card_generation';
 /** Pages of the project properties, each an item of their own sidebar (feature 026). */
-export type PropertiesPage = 'general' | 'usage' | 'pipelines' | 'boards';
+export type PropertiesPage = 'general' | 'usage' | 'agents' | 'pipelines' | 'boards';
 
 export const DEFAULT_SECTION: Section = 'board';
 
@@ -40,13 +40,14 @@ export const USAGE_LABEL = 'Consumo';
 export const PROPERTIES_LABELS: Record<PropertiesPage, string> = {
   general: 'Geral',
   usage: USAGE_LABEL,
+  agents: 'Agentes',
   pipelines: 'Pipelines',
   boards: 'Quadros Kanban',
 };
 
 /**
- * A page of the project properties: /settings (Geral), /settings/usage, /settings/pipelines[/technical],
- * /settings/boards[/PREFIX]. `sub` is the pipelines tab or a board prefix.
+ * A page of the project properties: /settings (Geral), /settings/usage, /settings/agents,
+ * /settings/pipelines[/technical], /settings/boards[/PREFIX]. `sub` is the pipelines tab or a board prefix.
  */
 export function projectSettingsPath(projectId: string, page: PropertiesPage = 'general', sub?: string | null): string {
   const base = projectPath(projectId, 'settings');

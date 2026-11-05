@@ -337,6 +337,16 @@ describe('AppRoutes', () => {
     });
   });
 
+  it('opens the agents page of the properties by URL, with the properties sidebar', async () => {
+    renderApp('/projects/p2/settings/agents');
+    expect(await screen.findByText('Agentes do projeto')).toBeInTheDocument();
+    const properties = screen.getByRole('navigation', { name: 'Propriedades' });
+    expect(within(properties).getByRole('link', { name: 'Agentes' })).toHaveAttribute('aria-current', 'page');
+    expect(within(properties).getByRole('link', { name: 'Geral' })).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('Agentes · Beta · Agentic Dev'));
+  });
+
   it('opens a deep link to a pipelines tab of the properties', async () => {
     renderApp('/projects/p1/settings/pipelines/discover');
     expect(await screen.findByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true');

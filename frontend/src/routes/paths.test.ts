@@ -68,6 +68,7 @@ describe('switchProjectPath', () => {
     ['/projects/a/runner', '/projects/b/runner'],
     ['/projects/a/settings', '/projects/b/settings'],
     ['/projects/a/settings/usage', '/projects/b/settings/usage'],
+    ['/projects/a/settings/agents', '/projects/b/settings/agents'],
     ['/projects/a/discover', '/projects/b/discover'],
     ['/projects/a/discover/i1', '/projects/b/discover'],
     ['/projects/a/discover/i1/review', '/projects/b/discover'],
@@ -96,6 +97,7 @@ describe('properties and boards (feature 026)', () => {
   it('builds the properties pages', () => {
     expect(projectSettingsPath('a')).toBe('/projects/a/settings');
     expect(projectSettingsPath('a', 'usage')).toBe('/projects/a/settings/usage');
+    expect(projectSettingsPath('a', 'agents')).toBe('/projects/a/settings/agents');
     expect(projectSettingsPath('a', 'pipelines')).toBe('/projects/a/settings/pipelines');
     expect(projectSettingsPath('a', 'pipelines', 'discover')).toBe('/projects/a/settings/pipelines');
     expect(projectSettingsPath('a', 'pipelines', 'technical')).toBe('/projects/a/settings/pipelines/technical');

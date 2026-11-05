@@ -107,7 +107,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             </option>
           ))}
         </Select>
-        <Button $variant="ghost" type="button" onClick={onOpenAgent} aria-label={`Abrir ${label}`} title="Abrir na aba Agentes">
+        <Button $variant="ghost" type="button" onClick={onOpenAgent} aria-label={`Abrir ${label}`} title="Abrir em Propriedades → Agentes">
           <ExternalLink size={14} />
         </Button>
         <Button $variant="ghost" type="button" onClick={onRemove} disabled={disabled} aria-label={`Remover ${label}`}>
