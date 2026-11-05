@@ -2,10 +2,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
+import { useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
-import type { Agent, AgentInput } from '../../types/api';
+import { modelLabel, type Agent, type AgentInput } from '../../types/api';
 import { Modal } from '../layout/Modal';
 
 const Fields = styled.form`
@@ -31,7 +32,7 @@ const WriteToggle = styled.label<{ $on: boolean }>`
 const empty: AgentInput = {
   name: '',
   description: '',
-  model: null,
+  model_id: null,
   prompt: '',
   skills: [],
   command: null,
@@ -40,8 +41,8 @@ const empty: AgentInput = {
 
 function toInput(agent: Agent | null): AgentInput {
   if (!agent) return empty;
-  const { name, description, model, prompt, skills, command, can_write } = agent;
-  return { name, description, model, prompt, skills, command, can_write };
+  const { name, description, model_id, prompt, skills, command, can_write } = agent;
+  return { name, description, model_id, prompt, skills, command, can_write };
 }
 
 interface Props {
@@ -56,6 +57,10 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
   const [skillsText, setSkillsText] = useState(form.skills.join(', '));
   const [advanced, setAdvanced] = useState(Boolean(agent?.command));
   const set = <K extends keyof AgentInput>(key: K, value: AgentInput[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const catalog = useModels().data ?? [];
+  // The agent's model stays an option while the catalog loads or if it fails, so saving never changes it by accident.
+  const current = agent?.model;
+  const models = current && !catalog.some((m) => m.id === current.id) ? [current, ...catalog] : catalog;
 
   const save = useMutation({
     mutationFn: (body: AgentInput) =>
@@ -70,7 +75,7 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const skills = skillsText.split(',').map((s) => s.trim()).filter(Boolean);
-    save.mutate({ ...form, skills, name: form.name.trim(), model: form.model?.trim() || null });
+    save.mutate({ ...form, skills, name: form.name.trim() });
   };
   const invalid = !form.name.trim() || !form.prompt.trim();
 
@@ -83,11 +88,14 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
         </Label>
         <Label>
           Modelo
-          <Input
-            value={form.model ?? ''}
-            onChange={(e) => set('model', e.target.value || null)}
-            placeholder="claude-sonnet-5-5"
-          />
+          <Input as="select" value={form.model_id ?? ''} onChange={(e) => set('model_id', e.target.value || null)}>
+            <option value="">{modelLabel(null)}</option>
+            {models.map((model) => (
+              <option key={model.id} value={model.id}>
+                {model.title}
+              </option>
+            ))}
+          </Input>
         </Label>
         <Label className="wide">
           Descrição
