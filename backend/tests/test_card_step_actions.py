@@ -12,7 +12,17 @@ from app.core.database import db
 from app.models import TaskCard
 from app.services.errors import CardBusyError
 from app.services.orchestrator import orchestrator
-from tests.conftest import add_card_run, bearer, chain_card, issue, make_chain, make_project, set_card, set_column_pipelines
+from tests.conftest import (
+    add_card_run,
+    bearer,
+    chain_card,
+    issue,
+    make_chain,
+    make_project,
+    run_db,
+    set_card,
+    set_column_pipelines,
+)
 from tests.test_websocket_protocol import register
 
 API = "/api/v1"
@@ -373,3 +383,86 @@ def test_queued_restart_uses_the_version_at_dispatch(client: TestClient) -> None
         register(runner, project["runner_token"])
         dispatch = runner.receive_json()
     assert (dispatch["steps"][0]["version"], dispatch["steps"][0]["prompt"]) == (2, "Edited while queued")
+
+
+# ---------- retry_of_run_id (registro de chamadas, D6) ----------
+
+
+def _retry_of(job_id: str) -> dict[int, uuid.UUID | None]:
+    """`step_index -> retry_of_run_id` of the runs of a job."""
+    from sqlalchemy import select
+
+    from app.models import AgentRun
+
+    async def work(session: Any) -> dict[int, uuid.UUID | None]:
+        rows = await session.scalars(select(AgentRun).where(AgentRun.job_id == uuid.UUID(job_id)))
+        return {r.step_index: r.retry_of_run_id for r in rows}
+
+    return run_db(work)
+
+
+def _run_ids(job_id: uuid.UUID) -> dict[int, uuid.UUID]:
+    from sqlalchemy import select
+
+    from app.models import AgentRun
+
+    async def work(session: Any) -> dict[int, uuid.UUID]:
+        rows = await session.scalars(select(AgentRun).where(AgentRun.job_id == job_id))
+        return {r.step_index: r.id for r in rows}
+
+    return run_db(work)
+
+
+def test_retry_links_every_step_to_the_previous_run_of_the_same_step(client: TestClient) -> None:
+    project, _, card, old_job = _failed_at_coder(client)
+    old = _run_ids(old_job)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        retried = client.post(f"{API}/cards/{card['id']}/retry").json()
+        runner.receive_json()
+    assert _retry_of(retried["current_job_id"]) == {0: old[0], 1: old[1], 2: old[2]}
+
+
+def test_restart_links_the_restarted_steps_to_their_previous_runs(client: TestClient) -> None:
+    project, agents, card, old_job = _failed_at_coder(client)
+    old = _run_ids(old_job)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        restarted = _restart(client, card["id"], 1, agents[1]["id"]).json()
+        runner.receive_json()
+    assert _retry_of(restarted["current_job_id"]) == {1: old[1], 2: old[2]}
+
+
+def test_a_second_retry_points_to_the_latest_run(client: TestClient) -> None:
+    project, _, card, _ = _failed_at_coder(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        first = client.post(f"{API}/cards/{card['id']}/retry").json()
+        runner.receive_json()
+        first_runs = _run_ids(uuid.UUID(first["current_job_id"]))
+        set_card(card["id"], status="failed")
+        second = client.post(f"{API}/cards/{card['id']}/retry").json()
+        runner.receive_json()
+    assert _retry_of(second["current_job_id"]) == first_runs
+
+
+def test_queued_restart_keeps_the_link_when_it_resumes(client: TestClient) -> None:
+    project, agents, card, old_job = _failed_at_coder(client)
+    old = _run_ids(old_job)
+    _restart(client, card["id"], 1, agents[1]["id"])
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        dispatch = runner.receive_json()
+    assert _retry_of(dispatch["job_id"]) == {1: old[1], 2: old[2]}
+
+
+def test_moving_the_card_back_does_not_link_runs(client: TestClient) -> None:
+    project, _, card, _ = _failed_at_coder(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        assert client.post(f"{API}/cards/{card['id']}/move", json={"column": "todo"}).status_code == 200
+        moved = client.post(f"{API}/cards/{card['id']}/move", json={"column": "doing"})
+        assert moved.status_code == 200, moved.text
+        job = moved.json()["current_job_id"]
+    assert job is not None
+    assert set(_retry_of(job).values()) == {None}

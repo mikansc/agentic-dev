@@ -116,6 +116,7 @@ async def record_usage(
         source = UsageSource.CARD if run.card_id is not None else UsageSource.EPIC
         owner_project, agent_id, snapshot = run.project_id, run.agent_id, run.agent_snapshot
         started: datetime | None = run.started_at or run.finished_at
+        retry_of = run.retry_of_run_id
         stage = await run_stage(session, run)
     else:
         assert turn is not None and project_id is not None
@@ -123,6 +124,7 @@ async def record_usage(
         source = UsageSource.DISCOVER
         owner_project, agent_id, snapshot = project_id, turn.agent_id, turn.agent_snapshot
         started = turn.started_at or turn.finished_at
+        retry_of = None
         assert idea_kind is not None
         stage = turn_stage(idea_kind)
     if await session.scalar(existing) is not None:
@@ -140,6 +142,7 @@ async def record_usage(
     record = UsageRecord(
         id=uuid.uuid4(),
         agent_run_id=run.id if run is not None else None,
+        retry_of_run_id=retry_of,
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
         source=source,

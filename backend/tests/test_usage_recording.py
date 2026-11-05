@@ -459,3 +459,33 @@ def test_a_recording_failure_is_logged_and_does_not_change_the_run(
         return run.status, run.output
 
     assert run_db(status) == ("success", "done")
+
+
+def test_call_carries_the_retry_of_run_id_of_its_run(client: TestClient) -> None:
+    project, agent, job = card_run(client)
+    card_id = run_db(lambda s: _card_of(s, job))
+    original = run_db(lambda s: _run_id(s, job))
+    retry_job = add_card_run({"id": card_id, "project_id": project["id"]}, 0, agent["id"], "running")
+
+    async def link(session: AsyncSession) -> None:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == retry_job))
+        assert run is not None
+        run.retry_of_run_id = original
+
+    run_db(link)
+    finish_run(client, project["id"], retry_job, usage=COMPLETE)
+    [record] = records()
+    assert record.retry_of_run_id == original
+
+
+def test_call_without_a_retry_link_has_no_retry_of(client: TestClient) -> None:
+    project, agent, job = card_run(client)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert record.retry_of_run_id is None
+
+
+async def _run_id(session: AsyncSession, job: uuid.UUID) -> uuid.UUID:
+    run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+    assert run is not None
+    return run.id
