@@ -108,7 +108,7 @@ describe('AppRoutes', () => {
   });
 
   it('records the opened project as recent', async () => {
-    renderApp('/projects/p2/agents');
+    renderApp('/projects/p2/settings/agents');
     await waitFor(() => expect(readRecent('alice')).toEqual(['p2']));
     await waitFor(() => expect(document.title).toBe('Agentes · Beta · Agentic Dev'));
   });
@@ -360,6 +360,11 @@ describe('AppRoutes', () => {
       await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     },
   )
+
+  it('does not redirect the old agents address: it falls back to the board', async () => {
+    renderApp('/projects/p1/agents');
+    await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+  });
 
   it('shows a fresh runner token from history state once, without putting it in the URL', async () => {
     renderApp({ pathname: '/projects/p1/runner', state: { runnerToken: 'proj_tok_secret' } });

@@ -32,7 +32,7 @@ describe('ProjectSidebar', () => {
     renderAt('/projects/p1/epics/archive');
     const links = screen.getAllByRole('link');
     // Pipelines moved into the project properties (feature 026).
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Agentes', 'Propriedades']);
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Épicos' })).toHaveAttribute('aria-current', 'page');
   });
 
@@ -60,8 +60,8 @@ describe('ProjectSidebar', () => {
 
   it('navigates to a section', async () => {
     renderAt('/projects/p1/board');
-    await userEvent.click(screen.getByRole('link', { name: 'Agentes' }));
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
+    await userEvent.click(screen.getByRole('link', { name: 'Épicos' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/epics');
   });
 
   it('collapses to icons with native tooltips and remembers the choice', async () => {

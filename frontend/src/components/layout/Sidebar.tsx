@@ -39,7 +39,6 @@ const PROJECT_ITEMS: { section: Section; icon: LucideIcon }[] = [
   { section: 'board', icon: KanbanSquare },
   { section: 'discover', icon: Lightbulb },
   { section: 'epics', icon: Layers },
-  { section: 'agents', icon: BrainCircuit },
   { section: 'settings', icon: Settings },
 ];
 
