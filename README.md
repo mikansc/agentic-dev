@@ -169,8 +169,8 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 [Execução em paralelo e worktrees](#execução-em-paralelo-e-worktrees)), nunca para o seu clone.
 
 Por padrão cada agente é executado com
-`claude -p --output-format stream-json --verbose {tool_flags} -- <prompt>`; troque com `--agent-command`
-(placeholders `{prompt}`, `{model}`, `{name}` e `{tool_flags}`, já com escape de shell) ou defina um comando
+`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- <prompt>`; troque com `--agent-command`
+(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}` e `{tool_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
 nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
 
@@ -489,10 +489,11 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (55).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (56).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
-`list_agents`, `get_agent`, `get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
+`list_agents`, `get_agent`, `list_models` (ID, título, identificador e harness do catálogo de modelos),
+`get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
 `get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
@@ -502,7 +503,8 @@ arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, d
 `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`, `update_project`,
-`create_agent`, `update_agent`, `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
+`create_agent` e `update_agent` (modelo por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
+e `clear_model=true` volta ao padrão), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
 `produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
 primeiro passo). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
@@ -530,6 +532,25 @@ Desenvolvimento do servidor: [`mcp-server/README.md`](mcp-server/README.md).
 
 Hospedagem gratuita no Render + Neon (sem servidor para administrar): veja
 [`deploy/README.md`](deploy/README.md).
+
+### Atualizando para o catálogo de modelos
+
+A migração `0019` importa cada valor distinto do campo Modelo dos agentes para o catálogo, sem validar nenhum deles.
+Até aqui os comandos padrão ignoravam esses valores; com o runner atualizado, eles passam a ir para o Claude em
+`--model`, e um identificador antigo ou errado faz a execução falhar (a falha aparece nos logs). Nada na interface
+avisa disso, então siga esta ordem:
+
+1. **Implante o backend.** A migração roda sozinha no deploy; em ambiente local, rode `alembic upgrade head`.
+2. **Revise a página Modelos** (`/settings/models`, menu do avatar → **Configurações**) logo depois de implantar. Cada
+   entrada importada tem o identificador também como título. Corrija os identificadores errados; a alteração vale
+   para todos os agentes vinculados. Excluir uma entrada em uso devolve esses agentes ao modelo padrão. Editar e
+   excluir exigem `settings.manage`.
+3. **Atualize o runner** e reinicie-o. O protocolo continua na versão 7, então o runner antigo não é recusado: ele
+   segue rodando sem `--model`, sem nenhum aviso, e o modelo dos agentes continua sem efeito.
+
+Com o runner novo, agentes com modelo passam a usá-lo de fato, o que pode mudar custo e qualidade. Agentes sem modelo,
+agentes com `command` próprio e templates de `--agent-command` sem `{model_flags}` não mudam. Detalhes na
+[nota de release](docs/releases/cadastro-de-modelos.md).
 
 ## Protocolo do Runner
 

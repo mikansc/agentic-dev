@@ -41,7 +41,7 @@ class ColumnPipeline(BaseModel):
 AgentName = Annotated[str, Field(description="Nome do agente, único no projeto.")]
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
-Model = Annotated[str | None, Field(description="Modelo usado pelo agente (ex.: claude-sonnet-5-5); omitido, o padrão do runner.")]
+ModelId = Annotated[str | None, Field(description="ID (UUID) de um modelo do catálogo (list_models); omitido, o padrão do runner.")]
 Skills = Annotated[list[str] | None, Field(description="Skills disponíveis ao agente (nomes).")]
 Command = Annotated[str | None, Field(description="Comando customizado que o runner executa no lugar do padrão.")]
 
@@ -123,7 +123,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         name: AgentName,
         prompt: Prompt,
         description: Description = None,
-        model: Model = None,
+        model_id: ModelId = None,
         skills: Skills = None,
         command: Command = None,
         can_write: Annotated[bool, Field(description="true para o agente poder escrever no repositório.")] = False,
@@ -132,7 +132,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "name": name,
             "prompt": prompt,
             "description": description,
-            "model": model,
+            "model_id": model_id,
             "skills": skills,
             "command": command,
             "can_write": can_write,
@@ -143,7 +143,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=WRITE,
-        description="Altera um agente do catálogo; só os campos enviados mudam e as próximas execuções usam a nova versão.",
+        description=(
+            "Altera um agente do catálogo; só os campos enviados mudam e as próximas execuções usam a nova versão. "
+            "Sem model_id, o modelo atual é mantido; clear_model=true volta ao padrão do runner."
+        ),
     )
     async def update_agent(
         project_id: ProjectId,
@@ -151,21 +154,32 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         name: Annotated[str | None, Field(description="Novo nome.")] = None,
         prompt: Annotated[str | None, Field(description="Novo prompt.")] = None,
         description: Description = None,
-        model: Model = None,
+        model_id: Annotated[
+            str | None, Field(description="ID (UUID) de um modelo do catálogo (list_models); omitido, mantém o atual.")
+        ] = None,
+        clear_model: Annotated[bool, Field(description="true para o agente voltar ao modelo padrão do runner.")] = False,
         skills: Skills = None,
         command: Command = None,
         can_write: Annotated[bool | None, Field(description="Permite (true) ou impede (false) a escrita.")] = None,
     ) -> dict[str, Any]:
+        if clear_model and model_id is not None:
+            raise ToolError(
+                "validacao",
+                "use model_id ou clear_model=true, não os dois",
+                detalhes={"campos": [{"campo": "clear_model", "regra": "não combina com model_id"}]},
+            )
         body = {
             "name": name,
             "prompt": prompt,
             "description": description,
-            "model": model,
+            "model_id": model_id,
             "skills": skills,
             "command": command,
             "can_write": can_write,
         }
-        result: dict[str, Any] = await client.patch(f"/projects/{project_id}/agents/{agent_id}", json=body)
+        result: dict[str, Any] = await client.patch(
+            f"/projects/{project_id}/agents/{agent_id}", json=body, keep_null=("model_id",) if clear_model else ()
+        )
         return result
 
     @tool(

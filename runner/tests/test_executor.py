@@ -20,6 +20,7 @@ from agentic_runner.executor import (
     build_card_prompt,
     build_discover_prompt,
     render_command,
+    render_discover_command,
 )
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
 from tests.conftest import Recorder, card_job, epic_job, git
@@ -102,6 +103,51 @@ def test_render_prefers_explicit_command() -> None:
     assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "command": "make test", "can_write": True}, "p") == "make test"
     # A custom template without {tool_flags} gets no permission flags at all.
     assert render_command("mytool {prompt}", {"name": "a", "can_write": True}, "p") == "mytool p"
+
+
+def test_model_flags_in_default_commands() -> None:
+    assert DEFAULT_AGENT_COMMAND == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- {prompt}"
+    for can_write in (False, True):
+        args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus", "can_write": can_write}, "p"))
+        assert args[args.index("--model") + 1] == "opus"
+        assert args.index("--model") < args.index("--")
+    discover = shlex.split(render_discover_command(DISCOVER_AGENT_COMMAND, {"name": "a", "model": "opus"}, "p", "s1"))
+    assert discover[discover.index("--model") + 1] == "opus" and discover.index("--model") < discover.index("--")
+
+
+@pytest.mark.parametrize("model", [None, ""])
+def test_no_model_means_no_model_flag(model: str | None) -> None:
+    step = {"name": "a", "model": model}
+    assert "--model" not in shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
+    assert "--model" not in shlex.split(render_discover_command(DISCOVER_AGENT_COMMAND, step, "p", None))
+
+
+def test_model_with_special_characters_is_one_argument() -> None:
+    model = "m; touch /tmp/x $(id) `y` 'z'"
+    args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": model}, "p"))
+    assert args[args.index("--model") + 1] == model
+
+
+def test_model_flags_ignored_by_explicit_command_and_custom_templates() -> None:
+    step = {"name": "a", "model": "opus", "command": "make test"}
+    assert render_command(DEFAULT_AGENT_COMMAND, step, "p") == "make test"
+    assert render_discover_command(DISCOVER_AGENT_COMMAND, step, "p", None) == "make test"
+    assert render_command("mytool {prompt}", {"name": "a", "model": "opus"}, "p") == "mytool p"
+
+
+def test_model_starting_with_dash_is_refused() -> None:
+    with pytest.raises(ValueError):
+        render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "--dangerous"}, "p")
+    with pytest.raises(ValueError):
+        render_discover_command(DISCOVER_AGENT_COMMAND, {"name": "a", "model": "-x"}, "p", None)
+
+
+async def test_model_starting_with_dash_fails_the_step(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec)
+    await executor.run_card_job(card_job([{"name": "Dev", "model": "--bad"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed", rec.messages
+    assert "must not start with '-'" in rec.output()
 
 
 def test_read_only_agents_get_no_write_permissions() -> None:
@@ -464,7 +510,7 @@ async def wait_for(predicate: Callable[[], object], timeout: float = 10.0) -> No
 
 
 def test_discover_command_template() -> None:
-    assert DISCOVER_AGENT_COMMAND == "claude -p --output-format stream-json --verbose {tool_flags} {session_flags} -- {prompt}"
+    assert DISCOVER_AGENT_COMMAND == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
 
 
 def test_discover_prompt_with_and_without_context() -> None:

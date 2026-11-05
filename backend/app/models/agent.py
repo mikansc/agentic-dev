@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 from app.models.enums import AgentRunStatus, PipelineScope
 from app.models.mixins import Timestamps, UUIDPrimaryKey
+from app.models.model_catalog import ModelCatalogEntry
 from app.models.types import JSONType, str_enum
 
 if TYPE_CHECKING:
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from app.models.usage import UsageRecord
 
 # Fields whose change alters what the runner executes; editing any of them bumps `Agent.version`.
-EXECUTION_FIELDS = ("model", "prompt", "skills", "command", "can_write")
+EXECUTION_FIELDS = ("model_id", "prompt", "skills", "command", "can_write")
 
 
 class Agent(UUIDPrimaryKey, Timestamps, Base):
@@ -28,7 +29,10 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
-    model: Mapped[str | None] = mapped_column(String(200), default=None)
+    # RESTRICT: a catalog model cannot be deleted while an agent references it (the service clears the links first).
+    model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_catalog.id", ondelete="RESTRICT"), index=True, default=None
+    )
     prompt: Mapped[str] = mapped_column(Text)
     skills: Mapped[list[str]] = mapped_column(JSONType, default=list)
     # Optional explicit shell command for the runner instead of invoking the default agent CLI.
@@ -38,11 +42,12 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
 
     project: Mapped["Project"] = relationship(back_populates="agents")
+    model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined")
 
     def snapshot(self) -> dict[str, Any]:
         return {
             "name": self.name,
-            "model": self.model,
+            "model": self.model.identifier if self.model is not None else None,
             "prompt": self.prompt,
             "skills": list(self.skills),
             "command": self.command,

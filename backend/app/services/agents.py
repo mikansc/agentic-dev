@@ -5,12 +5,11 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import PROJECT_SCOPE_TARGETS, Agent, AgentRun, BoardColumn, PipelineScope, PipelineStep
+from app.models import PROJECT_SCOPE_TARGETS, Agent, AgentRun, BoardColumn, ModelCatalogEntry, PipelineScope, PipelineStep
 from app.models.agent import EXECUTION_FIELDS
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
 from app.services import boards as board_service
-from app.services.errors import ConflictError, NotFoundError
-
+from app.services.errors import ConflictError, NotFoundError, ValidationFailed
 
 
 async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[AgentRead]:
@@ -98,9 +97,20 @@ async def _ensure_name_free(
         raise ConflictError("Agent name already in use")
 
 
+async def _find_model(session: AsyncSession, model_id: uuid.UUID | None) -> ModelCatalogEntry | None:
+    """The catalog entry an agent write references; `None` (the default model) needs no lookup."""
+    if model_id is None:
+        return None
+    entry = await session.get(ModelCatalogEntry, model_id)
+    if entry is None:
+        raise ValidationFailed("Unknown model", errors=[{"loc": ["body", "model_id"], "msg": "model not found"}])
+    return entry
+
+
 async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
     await _ensure_name_free(session, project_id, data.name)
-    agent = Agent(project_id=project_id, version=1, **data.model_dump())
+    entry = await _find_model(session, data.model_id)
+    agent = Agent(project_id=project_id, version=1, model=entry, **data.model_dump())
     session.add(agent)
     await session.commit()
     return agent
@@ -109,9 +119,12 @@ async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: Agent
 async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -> Agent:
     changes = data.model_dump(exclude_unset=True)
     # `None` is meaningful only for the nullable fields; ignore it for the required ones.
-    changes = {k: v for k, v in changes.items() if v is not None or k in ("model", "command")}
+    changes = {k: v for k, v in changes.items() if v is not None or k in ("model_id", "command")}
     if "name" in changes and changes["name"] != agent.name:
         await _ensure_name_free(session, agent.project_id, changes["name"], exclude=agent.id)
+    if "model_id" in changes:
+        # Assigning the relation too: the session does not expire on commit, so `agent.model` would stay stale.
+        agent.model = await _find_model(session, changes["model_id"])
     if any(k in EXECUTION_FIELDS and getattr(agent, k) != v for k, v in changes.items()):
         agent.version += 1
     for key, value in changes.items():

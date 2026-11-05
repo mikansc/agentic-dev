@@ -112,7 +112,6 @@ async def ensure_stage_default(session: AsyncSession, project_id: uuid.UUID, sco
                 project_id=project_id,
                 name=name,
                 description=stage.description,
-                model=None,
                 prompt=stage.prompt,
                 skills=[],
                 command=None,

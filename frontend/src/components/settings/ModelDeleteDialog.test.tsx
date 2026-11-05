@@ -1,0 +1,150 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { api } from '../../services/api';
+import { makeModel, makeModelUsage, renderWithProviders } from '../../test/utils';
+import type { CatalogModel } from '../../types/api';
+import { ModelDeleteDialog } from './ModelDeleteDialog';
+
+function apiError(status: number, body: object): AxiosError {
+  const headers = new AxiosHeaders();
+  return new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+    status,
+    statusText: '',
+    data: body,
+    headers,
+    config: { headers },
+  });
+}
+
+function renderDialog(model: CatalogModel = makeModel()) {
+  const onClose = vi.fn();
+  return { onClose, ...renderWithProviders(<ModelDeleteDialog model={model} onClose={onClose} />) };
+}
+
+const USAGES = [
+  makeModelUsage({ agent_id: 'a1', agent_name: 'Dev' }),
+  makeModelUsage({ project_id: 'p2', project_name: 'Beta', agent_id: 'a2', agent_name: 'Docs' }),
+];
+
+describe('ModelDeleteDialog', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('asks for a plain confirmation when unused and sends no title', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+    const remove = vi.spyOn(api, 'deleteModel').mockResolvedValue(undefined);
+    const { client, onClose } = renderDialog();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(remove).toHaveBeenCalledWith('m1', undefined);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    for (const queryKey of [['models'], ['agents'], ['pipeline'], ['boardPipeline'], ['cardChain']]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey });
+    }
+  });
+
+  it('offers no deletion until the usage is known', () => {
+    vi.spyOn(api, 'getModelUsage').mockReturnValue(new Promise(() => {}));
+    renderDialog();
+    expect(screen.getByText('Carregando…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();
+  });
+
+  it('shows who is affected and enables deletion only with the exact title', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue(USAGES);
+    const remove = vi.spyOn(api, 'deleteModel').mockResolvedValue(undefined);
+    const { onClose } = renderDialog();
+
+    const input = await screen.findByLabelText('Digite o título do modelo para confirmar');
+    expect(screen.getByText(/afeta 2 agentes em 2 projetos/)).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Alpha: Dev', 'Beta: Docs']);
+
+    const submit = screen.getByRole('button', { name: 'Excluir definitivamente' });
+    expect(submit).toBeDisabled();
+    await userEvent.type(input, 'sonnet');
+    expect(submit).toBeDisabled();
+    await userEvent.type(input, '{Enter}');
+    expect(remove).not.toHaveBeenCalled();
+
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Sonnet');
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+
+    expect(remove).toHaveBeenCalledWith('m1', 'Sonnet');
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('decides by the API, not by a stale usage_count', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue(USAGES);
+    renderDialog(makeModel({ usage_count: 0 }));
+    expect(await screen.findByLabelText('Digite o título do modelo para confirmar')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
+  });
+
+  it('switches to typing the title when a usage came up after the confirmation opened', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+    const remove = vi
+      .spyOn(api, 'deleteModel')
+      .mockRejectedValueOnce(apiError(409, { detail: 'Model is used by agents', code: 'model_in_use', usages: USAGES }))
+      .mockResolvedValueOnce(undefined);
+    const { onClose } = renderDialog();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+
+    const input = await screen.findByLabelText('Digite o título do modelo para confirmar');
+    expect(input).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('passou a ser usado por agentes');
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Alpha: Dev', 'Beta: Docs']);
+    expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.type(input, 'Sonnet{Enter}');
+    expect(remove).toHaveBeenLastCalledWith('m1', 'Sonnet');
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('explains a title the API refused and keeps the dialog open', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue(USAGES);
+    vi.spyOn(api, 'deleteModel').mockRejectedValue(
+      apiError(422, { detail: 'Confirmation does not match', code: 'validation_error', errors: [] }),
+    );
+    const { onClose } = renderDialog();
+
+    await userEvent.type(await screen.findByLabelText('Digite o título do modelo para confirmar'), 'Sonnet{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('não coincide com o título atual');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('shows any other failure of the deletion', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+    vi.spyOn(api, 'deleteModel').mockRejectedValue(new Error('offline'));
+    renderDialog();
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline');
+    expect(screen.getByRole('button', { name: 'Excluir' })).toBeEnabled();
+  });
+
+  it('offers no deletion when the usage cannot be read', async () => {
+    vi.spyOn(api, 'getModelUsage').mockRejectedValue(new Error('offline'));
+    renderDialog();
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline');
+    expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
+  });
+
+  it('reads the usage again each time it opens', async () => {
+    const usage = vi.spyOn(api, 'getModelUsage').mockResolvedValueOnce([]).mockResolvedValueOnce(USAGES);
+    const { client, unmount } = renderDialog();
+    await screen.findByRole('button', { name: 'Excluir' });
+    unmount();
+
+    renderWithProviders(<ModelDeleteDialog model={makeModel()} onClose={() => {}} />, client);
+    expect(await screen.findByLabelText('Digite o título do modelo para confirmar')).toBeInTheDocument();
+    expect(usage).toHaveBeenCalledTimes(2);
+  });
+});

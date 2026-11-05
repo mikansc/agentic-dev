@@ -15,6 +15,8 @@ import {
   type Board,
   type BoardColumn,
   type BoardColumns,
+  type CatalogModel,
+  type CatalogModelUsage,
   type EpicSummary,
   type Epic,
   type Idea,
@@ -169,12 +171,14 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
 }
 
 export function makeAgent(overrides: Partial<Agent> = {}): Agent {
+  const model = overrides.model === undefined ? makeModel() : overrides.model;
   return {
     id: 'agent-1',
     project_id: 'p1',
     name: 'Reviewer',
     description: '',
-    model: 'claude-sonnet-5-5',
+    model_id: model?.id ?? null,
+    model,
     prompt: 'Review the diff',
     skills: ['review'],
     command: null,
@@ -263,6 +267,23 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     cards: [],
     ...overrides,
   };
+}
+
+export function makeModel(overrides: Partial<CatalogModel> = {}): CatalogModel {
+  return {
+    id: 'm1',
+    title: 'Sonnet',
+    identifier: 'claude-sonnet-5',
+    harness: 'claude',
+    usage_count: 0,
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeModelUsage(overrides: Partial<CatalogModelUsage> = {}): CatalogModelUsage {
+  return { project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', ...overrides };
 }
 
 export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettings {

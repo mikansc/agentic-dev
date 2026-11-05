@@ -30,6 +30,10 @@ export function isSettingsPath(pathname: string): boolean {
 export const GLOBAL_SETTINGS_PATH = '/settings/globals';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';
 
+/** The instance's model catalog, in the settings area: everyone reads it, `settings.manage` changes it. */
+export const MODELS_PATH = '/settings/models';
+export const MODELS_LABEL = 'Modelos';
+
 /** Claude usage of the project (feature 020): a page of the project properties. */
 export const USAGE_LABEL = 'Consumo';
 

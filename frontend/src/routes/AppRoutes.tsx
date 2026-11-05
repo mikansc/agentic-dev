@@ -16,6 +16,7 @@ import { IdeaChatPage } from '../pages/IdeaChatPage';
 import { IdeaReviewPage } from '../pages/IdeaReviewPage';
 import { LegacyUsageRedirect } from '../pages/LegacyUsageRedirect';
 import { LoginPage } from '../pages/LoginPage';
+import { ModelsPage } from '../pages/ModelsPage';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
 import { SettingsPage } from '../pages/SettingsPage';
@@ -71,6 +72,7 @@ export function AppRoutes() {
         <Route path="settings" element={<SettingsLayout />}>
           <Route index element={<Navigate replace to="globals" />} />
           <Route path="globals" element={<GlobalSettingsPage />} />
+          <Route path="models" element={<ModelsPage />} />
           <Route path="tokens" element={<TokensPage />} />
           <Route path="users" element={<UsersPage />} />
         </Route>

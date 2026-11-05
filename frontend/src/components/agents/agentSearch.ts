@@ -1,11 +1,11 @@
-import type { Agent } from '../../types/api';
+import { modelLabel, type Agent } from '../../types/api';
 import { normalize } from '../../utils/text';
 
 /** Fields the search looks at, compared one by one so a term never matches across two of them. */
 const searchableFields = (agent: Agent): string[] => [
   agent.name,
   agent.description,
-  agent.model ?? 'modelo padrão',
+  modelLabel(agent.model),
   ...agent.skills,
 ];
 

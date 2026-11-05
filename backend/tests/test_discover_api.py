@@ -697,7 +697,7 @@ def test_without_discover_agent_ideas_are_refused(client: TestClient) -> None:
 
 def test_turn_uses_the_linked_discover_agent(client: TestClient) -> None:
     project = make_project(client)
-    agent = make_agent(client, project["id"], name="Grill", can_write=False, model=None, skills=[])
+    agent = make_agent(client, project["id"], name="Grill", can_write=False, skills=[])
     client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"discover": [{"agent_id": agent["id"]}]})
     with runner_online(client, project) as runner:
         idea = create(client, project)
