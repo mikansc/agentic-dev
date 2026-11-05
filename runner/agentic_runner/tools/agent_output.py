@@ -8,12 +8,28 @@ is the answer", with no denials.
 The parser also collects the run's Claude usage (feature 020, ADR-0013): the `result` event's
 tokens, cost and per-model breakdown ("complete"), or, when the run never reached it, the tokens of
 the `assistant` events seen so far ("partial", cost unknown). Other output reports no usage.
+
+Alongside the totals it records one step per assistant message (ADR D3, D4): model, the four token
+kinds, the size of its text and the tools it called, never the text itself (RF-06). The steps are
+deduplicated by `message.id` and are not guaranteed to add up to the `result` totals, which also count
+the calls of subagents.
 """
 
 import json
+import logging
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from agentic_runner.tools.step_summary import summarize_target
+
+logger = logging.getLogger(__name__)
+
+# Caps of the per-step record (ADR D3); beyond them the excess is cut and the usage is marked `truncated`.
+MAX_STEPS = 500
+MAX_STEP_TOOLS = 20
+MAX_TOOL_TARGET_CHARS = 200
 
 # Bounds of the permission_denied warning: it lists what was denied without flooding the run history.
 MAX_DENIALS_LISTED = 20
@@ -37,8 +53,13 @@ MODEL_TOKEN_FIELDS = {
 }
 
 
+_MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
+
+
 class AgentOutputParser:
-    def __init__(self) -> None:
+    def __init__(self, repo: Path | None = None) -> None:
+        # Repository the agent runs in: file targets of a step are recorded relative to it.
+        self._repo = repo
         self.mode: str | None = None  # "json" | "raw", decided by the first non-empty line
         self.skills_called: list[str] = []
         self.is_error = False
@@ -52,6 +73,10 @@ class AgentOutputParser:
         # message id → (model, usage): Claude Code repeats a message's usage on each of its events.
         self._message_usage: dict[str, tuple[str, dict[str, Any]]] = {}
         self._final_usage: dict[str, Any] | None = None
+        # message id → step; only the first MAX_STEPS messages, the totals above still count every one.
+        self._steps: dict[str, dict[str, Any]] = {}
+        self._tool_ids: dict[str, set[str]] = {}
+        self._steps_truncated = False
 
     @property
     def output(self) -> str:
@@ -63,7 +88,7 @@ class AgentOutputParser:
     def usage(self) -> dict[str, Any] | None:
         """The run's usage in the protocol's `RunUsage` shape, or None when nothing was reported."""
         if self._final_usage is not None:
-            return self._final_usage
+            return {**self._final_usage, **self._steps_usage()}
         if not self._message_usage:
             return None
         models: dict[str, dict[str, Any]] = {}
@@ -71,7 +96,22 @@ class AgentOutputParser:
             entry = models.setdefault(model, _model_entry(model, {}, None))
             for key, value in _tokens(usage, TOKEN_FIELDS).items():
                 entry[key] += value
-        return _usage("partial", _sum_tokens(models.values()), None, None, None, list(models.values()))
+        partial = _usage("partial", _sum_tokens(models.values()), None, None, None, list(models.values()))
+        return {**partial, **self._steps_usage()}
+
+    def _steps_usage(self) -> dict[str, Any]:
+        """The additive `RunUsage` fields (steps, output size and kind, tool signature); empty without steps."""
+        if not self._steps:
+            return {}
+        steps = [{**step, "tools": list(step["tools"])} for step in self._steps.values()]
+        output = self.output
+        return {
+            "steps": steps,
+            "output_chars": len(output),
+            "output_kind": _output_kind(output),
+            "tool_signature": _tool_signature(steps),
+            "truncated": self._steps_truncated,
+        }
 
     @property
     def error_text(self) -> str | None:
@@ -103,6 +143,10 @@ class AgentOutputParser:
             if isinstance(message.get("usage"), dict):
                 key = str(message.get("id") or f"anonymous-{len(self._message_usage)}")
                 self._message_usage[key] = (str(message.get("model") or "unknown"), message["usage"])
+                try:
+                    self._collect_step(key, message)
+                except Exception:  # noqa: BLE001 - the step record never fails a run (D21)
+                    logger.warning("Could not record a step of the agent's output", exc_info=True)
             lines: list[str] = []
             for block in message.get("content") or []:
                 if block.get("type") == "text" and block.get("text"):
@@ -129,6 +173,38 @@ class AgentOutputParser:
         return None
 
 
+    def _collect_step(self, key: str, message: dict[str, Any]) -> None:
+        """Records (or updates) the step of an assistant message; Claude Code emits one event per content block."""
+        step = self._steps.get(key)
+        if step is None:
+            if len(self._steps) >= MAX_STEPS:
+                self._steps_truncated = True
+                return
+            step = {"position": len(self._steps) + 1, "model": str(message.get("model") or "unknown"), "text_chars": 0, "tools": []}
+            self._steps[key] = step
+        # The usage is repeated on each event of the message; the last one wins.
+        step.update(_tokens(message["usage"], TOKEN_FIELDS))
+        seen = self._tool_ids.setdefault(key, set())
+        for block in message.get("content") or []:
+            if block.get("type") == "text":
+                step["text_chars"] += len(str(block.get("text") or ""))
+            elif block.get("type") == "tool_use":
+                block_id = block.get("id")
+                if block_id is not None:
+                    if str(block_id) in seen:
+                        continue
+                    seen.add(str(block_id))
+                if len(step["tools"]) >= MAX_STEP_TOOLS:
+                    self._steps_truncated = True
+                    continue
+                name = str(block.get("name") or "tool")
+                target = summarize_target(name, block.get("input"), self._repo)
+                if target is not None and len(target) > MAX_TOOL_TARGET_CHARS:
+                    target = target[:MAX_TOOL_TARGET_CHARS]
+                    self._steps_truncated = True
+                step["tools"].append({"name": name, "target": target})
+
+
 def merge_usage(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any] | None:
     """Usage of two runs that count as one (a discover turn replayed after a lost session)."""
     if a is None or b is None:
@@ -148,6 +224,23 @@ def merge_usage(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str,
         _add(a["num_turns"], b["num_turns"]),
         list(models.values()),
     )
+
+
+def _tool_signature(steps: list[dict[str, Any]]) -> list[str]:
+    return sorted({tool["name"] for step in steps for tool in step["tools"]})
+
+
+def _output_kind(output: str) -> str | None:
+    """`json` for a JSON document, `markdown` for text with headings (the fixed sections of the agents' reports), else `text`."""
+    if not output:
+        return None
+    if output[0] in "{[":
+        try:
+            json.loads(output)
+            return "json"
+        except ValueError:
+            pass
+    return "markdown" if _MARKDOWN_HEADING.search(output) else "text"
 
 
 def _result_usage(event: dict[str, Any]) -> dict[str, Any]:
