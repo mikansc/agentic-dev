@@ -109,6 +109,16 @@ async def test_us1_card_runs_are_chronological(env: Env) -> None:
     assert logs["items"] == [] and logs["older_available"] is False
 
 
+async def test_us1_lists_the_model_catalog(env: Env) -> None:
+    response = await env.rest.post("/api/v1/models", json={"title": "Sonnet", "identifier": "claude-sonnet-5-5"})
+    assert response.status_code == 201, response.text
+    created = response.json()
+
+    page = await env.read.call("list_models")
+    [listed] = [m for m in page["items"] if m["id"] == created["id"]]
+    assert listed == {"id": created["id"], "title": "Sonnet", "identifier": "claude-sonnet-5-5", "harness": "claude"}
+
+
 async def test_us1_unknown_project_is_not_found(env: Env) -> None:
     failure = await env.read.fail("get_project", project_id=MISSING)
     assert failure.categoria == "nao_encontrado"
@@ -317,6 +327,48 @@ async def test_us4_create_agent_and_put_it_in_review(env: Env) -> None:
     assert updated["description"] == "PRs"
     renamed = await env.write.call("update_project", project_id=project["id"], description="Projeto novo")
     assert (renamed["name"], renamed["description"]) == ("Novo", "Projeto novo")
+
+
+async def test_us4_agent_model_comes_from_the_catalog(env: Env) -> None:
+    project = await env.project()
+    response = await env.rest.post("/api/v1/models", json={"title": "Sonnet", "identifier": "claude-sonnet-5-5"})
+    assert response.status_code == 201, response.text
+    model = response.json()
+    ref = {"id": model["id"], "title": "Sonnet", "identifier": "claude-sonnet-5-5"}
+    ids = {"project_id": project["id"]}
+
+    default = await env.write.call("create_agent", **ids, name="Padrão", prompt="Nada.")
+    assert (default["model_id"], default["model"]) == (None, None)
+
+    agent = await env.write.call("create_agent", **ids, name="Dev", prompt="Implemente.", model_id=model["id"])
+    assert (agent["model_id"], agent["model"]) == (model["id"], ref)
+    read = await env.read.call("get_agent", **ids, agent_id=agent["id"])
+    assert (read["model_id"], read["model"]) == (model["id"], ref)
+    catalog = await env.read.call("list_agents", **ids)
+    [listed] = [a for a in catalog["items"] if a["id"] == agent["id"]]
+    assert listed["model"] == ref
+
+    kept = await env.write.call("update_agent", **ids, agent_id=agent["id"], description="Mantém o modelo")
+    assert (kept["description"], kept["model_id"]) == ("Mantém o modelo", model["id"])
+
+    cleared = await env.write.call("update_agent", **ids, agent_id=agent["id"], clear_model=True)
+    assert (cleared["model_id"], cleared["model"]) == (None, None)
+    assert (await env.read.call("get_agent", **ids, agent_id=agent["id"]))["model_id"] is None
+
+    linked = await env.write.call("update_agent", **ids, agent_id=default["id"], model_id=model["id"])
+    assert linked["model"] == ref
+
+
+@pytest.mark.parametrize("model_id", [MISSING, "nao-e-uuid"], ids=["unknown", "malformed"])
+async def test_us4_model_outside_the_catalog_is_refused(env: Env, model_id: str) -> None:
+    project = await env.project()
+    ids = {"project_id": project["id"]}
+    failure = await env.write.fail("create_agent", **ids, name="Dev", prompt="Implemente.", model_id=model_id)
+    assert failure.categoria == "validacao"
+
+    agent = await env.write.call("create_agent", **ids, name="Dev", prompt="Implemente.")
+    failure = await env.write.fail("update_agent", **ids, agent_id=agent["id"], model_id=model_id)
+    assert failure.categoria == "validacao"
 
 
 async def test_us4_delete_agent_in_use_lists_usages(env: Env) -> None:

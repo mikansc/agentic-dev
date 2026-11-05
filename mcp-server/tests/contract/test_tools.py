@@ -32,6 +32,7 @@ READ_TOOLS = {
     "get_card_logs",
     "list_agents",
     "get_agent",
+    "list_models",
     "get_pipeline",
     "list_boards",
     "get_global_settings",
@@ -103,7 +104,7 @@ REMOVED = {
 # Rough check that a text is Portuguese: accents or frequent short words.
 PORTUGUESE = re.compile(r"[ãõçáéíóúâêô]|\b(de|do|da|dos|das|para|com|uma?|não|que)\b", re.IGNORECASE)
 
-P, E, C, A, I = "p1", "e1", "c1", "a1", "i1"
+P, E, C, A, I, M = "p1", "e1", "c1", "a1", "i1", "m1"
 
 
 @dataclass
@@ -179,6 +180,7 @@ READ_CALLS = [
     ),
     Call("list_agents", {"project_id": P}, "GET", f"/projects/{P}/agents", response=[]),
     Call("get_agent", {"project_id": P, "agent_id": A}, "GET", f"/projects/{P}/agents/{A}"),
+    Call("list_models", {}, "GET", "/models", response=[]),
     Call(
         "get_pipeline",
         {"project_id": P},
@@ -409,11 +411,32 @@ CONFIG_CALLS = [
         body={"name": "Dev", "prompt": "Implemente.", "skills": ["git"], "can_write": False},
     ),
     Call(
+        "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "model_id": M},
+        "POST",
+        f"/projects/{P}/agents",
+        body={"name": "Dev", "prompt": "Implemente.", "model_id": M, "can_write": False},
+    ),
+    Call(
         "update_agent",
         {"project_id": P, "agent_id": A, "can_write": True},
         "PATCH",
         f"/projects/{P}/agents/{A}",
         body={"can_write": True},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "model_id": M},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"model_id": M},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "clear_model": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"model_id": None},
     ),
     Call("delete_agent", {"project_id": P, "agent_id": A, "confirm": True}, "DELETE", f"/projects/{P}/agents/{A}"),
     Call(
@@ -593,6 +616,22 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
     assert page["items"][0] == {k: project[k] for k in fields}
 
 
+async def test_list_models_returns_a_page_of_summaries(mcp: Client, mock_api: MockApi) -> None:
+    models = [
+        {"id": f"m{i}", "title": f"Modelo {i}", "identifier": f"id-{i}", "harness": "claude", "usage_count": i}
+        for i in range(3)
+    ]
+    mock_api.respond("GET /models", models)
+    is_error, text = await call(mcp, "list_models", {"limit": 2, "offset": 1})
+    assert not is_error, text
+    page = json.loads(text)
+    assert page["items"] == [
+        {"id": "m1", "title": "Modelo 1", "identifier": "id-1", "harness": "claude"},
+        {"id": "m2", "title": "Modelo 2", "identifier": "id-2", "harness": "claude"},
+    ]
+    assert page["next_offset"] is None
+
+
 async def test_kanban_board_filters_by_column_and_sorts(mcp: Client, mock_api: MockApi) -> None:
     cards = [
         {"id": "3", "column": "review", "position": 0},
@@ -692,8 +731,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_55_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 55
+async def test_catalog_has_56_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 56
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -781,6 +820,12 @@ async def test_delete_card_requires_confirmation(mcp: Client, mock_api: MockApi,
 )
 async def test_update_card_refuses_invalid_combinations(mcp: Client, mock_api: MockApi, arguments: dict[str, Any]) -> None:
     is_error, text = await call(mcp, "update_card", arguments)
+    assert is_error and text.startswith("validacao:")
+    assert mock_api.requests == []
+
+
+async def test_update_agent_refuses_model_id_with_clear_model(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "update_agent", {"project_id": P, "agent_id": A, "model_id": M, "clear_model": True})
     assert is_error and text.startswith("validacao:")
     assert mock_api.requests == []
 
