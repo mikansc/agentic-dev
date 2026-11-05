@@ -212,6 +212,8 @@ def test_card_runs_carry_their_usage(client: TestClient) -> None:
     assert finished["usage"]["cost_usd"] == 0.4213
     assert [m["model"] for m in finished["usage"]["models"]] == ["claude-haiku-5-5", "claude-opus-5-5"]
     assert next(r for r in runs if r["step_index"] == 1)["usage"] is None
+    assert finished["usage_record_id"] == str(records()[0].id)
+    assert next(r for r in runs if r["step_index"] == 1)["usage_record_id"] is None
 
 
 async def _card_of(session: AsyncSession, job: uuid.UUID) -> str:
