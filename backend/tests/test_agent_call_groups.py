@@ -120,3 +120,111 @@ def test_period_keeps_whole_local_days_and_only_this_project(client: TestClient,
     period = {"date_from": date(2026, 10, 1), "date_to": date(2026, 10, 31), "tz_name": "America/Sao_Paulo"}
     assert groups(project["id"], **period).items[0].calls == 1
     assert groups(project["id"]).items[0].calls == 2
+
+
+def signals(project_id: str) -> dict[str, Any]:
+    [group] = groups(project_id).items
+    assert [s.key for s in group.signals] == [
+        "mechanical", "repeated", "predictable_output", "inflated_context", "waste",
+    ]
+    return {s.key: s for s in group.signals}
+
+
+def active(project_id: str) -> set[str]:
+    return {key for key, signal in signals(project_id).items() if signal.active}
+
+
+def add_calls(project_id: str, count: int = 3, **fields: Any) -> None:
+    for _ in range(count):
+        add_call(project_id, **fields)
+
+
+def test_a_plain_group_has_no_signal_and_every_signal_carries_its_lever(project: dict[str, Any]) -> None:
+    add_calls(project["id"])
+    assert active(project["id"]) == set()
+    assert all(signal.lever for signal in signals(project["id"]).values())
+
+
+def test_mechanical_turns_on_with_enough_mechanical_steps(project: dict[str, Any]) -> None:
+    add_calls(project["id"], mechanical_steps=6)
+    assert active(project["id"]) == {"mechanical"}
+    assert signals(project["id"])["mechanical"].value == 0.6
+
+
+def test_mechanical_stays_off_below_the_ratio_or_without_step_detail(project: dict[str, Any]) -> None:
+    add_calls(project["id"], mechanical_steps=4)
+    assert "mechanical" not in active(project["id"])
+    add_calls(project["id"], 10, mechanical_steps=None, steps_reported=False, steps_count=None, agent_name="Old")
+    [group] = [g for g in groups(project["id"]).items if g.agent_name == "Old"]
+    assert not {s.key: s for s in group.signals}["mechanical"].active
+
+
+def test_repeated_turns_on_when_most_calls_share_a_signature(project: dict[str, Any]) -> None:
+    add_calls(project["id"], 3, tool_signature="Read,Edit")
+    add_call(project["id"], tool_signature="Bash")
+    assert active(project["id"]) == {"repeated"}
+
+
+def test_repeated_stays_off_when_signatures_differ(project: dict[str, Any]) -> None:
+    for signature in ("A", "B", "C", "A"):
+        add_call(project["id"], tool_signature=signature)
+    assert active(project["id"]) == set()
+
+
+def test_predictable_output_needs_structured_output_and_a_low_output_ratio(project: dict[str, Any]) -> None:
+    add_calls(project["id"], output_kind="json", input_tokens=10_000, output_tokens=100)
+    assert active(project["id"]) == {"predictable_output"}
+
+
+def test_predictable_output_stays_off_for_text_or_a_high_output_ratio(project: dict[str, Any]) -> None:
+    add_calls(project["id"], output_kind="markdown", input_tokens=10_000, output_tokens=100)
+    add_calls(project["id"], output_kind="json", input_tokens=1_000, output_tokens=900, agent_name="Talker")
+    assert all(not s.active for g in groups(project["id"]).items for s in g.signals if s.key == "predictable_output")
+
+
+def test_inflated_context_needs_big_steps_with_little_cache_read(project: dict[str, Any]) -> None:
+    add_calls(project["id"], input_tokens=250_000, cache_read_tokens=10_000)
+    assert active(project["id"]) == {"inflated_context"}
+
+
+def test_inflated_context_stays_off_when_the_cache_is_read_or_the_steps_are_small(project: dict[str, Any]) -> None:
+    add_calls(project["id"], input_tokens=10_000, cache_read_tokens=250_000, agent_name="Cached")
+    add_calls(project["id"], input_tokens=50_000, cache_read_tokens=0, agent_name="Small")
+    assert all(not s.active for g in groups(project["id"]).items for s in g.signals)
+
+
+def test_waste_sums_the_tokens_of_failed_cancelled_and_retried_runs(project: dict[str, Any]) -> None:
+    add_call(project["id"], input_tokens=100, output_tokens=0)
+    add_call(project["id"], input_tokens=100, output_tokens=0, run_status="failed")
+    add_call(project["id"], input_tokens=100, output_tokens=0, run_status="cancelled")
+    add_call(project["id"], input_tokens=100, output_tokens=0, retry_of_run_id=uuid.uuid4())
+    [group] = groups(project["id"]).items
+    assert group.wasted_tokens == 300  # CA-11: retry, failed and cancelled
+    assert active(project["id"]) == {"waste"}
+    assert signals(project["id"])["waste"].value == 0.75
+
+
+def test_waste_stays_off_for_a_small_share(project: dict[str, Any]) -> None:
+    add_calls(project["id"], 9, input_tokens=100, output_tokens=0)
+    add_call(project["id"], input_tokens=100, output_tokens=0, run_status="failed")
+    assert active(project["id"]) == set()
+    assert groups(project["id"]).items[0].wasted_tokens == 100
+
+
+def test_a_group_with_too_few_calls_shows_no_signal(project: dict[str, Any]) -> None:
+    add_calls(project["id"], 2, mechanical_steps=10, run_status="failed")
+    assert active(project["id"]) == set()
+
+
+def test_none_calls_stay_out_of_every_signal(project: dict[str, Any]) -> None:
+    """CA-10: three failed, mechanical, repeated calls that reported nothing turn no signal on."""
+    add_calls(
+        project["id"], state="none", mechanical_steps=10, tool_signature="Read", run_status="failed",
+        output_kind="json", input_tokens=900_000, output_tokens=0,
+    )
+    assert active(project["id"]) == set()
+    add_calls(project["id"], 3, input_tokens=100, output_tokens=0)
+    # They neither add to the numerator nor weigh on the denominator of the live calls.
+    assert active(project["id"]) == set()
+    assert groups(project["id"]).items[0].calls == 6
+    assert signals(project["id"])["waste"].value == 0.0

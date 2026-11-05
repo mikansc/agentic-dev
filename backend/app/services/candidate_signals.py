@@ -33,6 +33,8 @@ TOP_SIGNATURES = 5
 
 @dataclass(frozen=True)
 class SignalSpec:
+    """A signal and the value of its `threshold`: the group's measured value must reach it."""
+
     key: str
     label: str
     threshold: float
@@ -49,11 +51,11 @@ SIGNALS = (
         "Transformar a sequência repetida de ferramentas em um script ou em um resultado reaproveitado.",
     ),
     SignalSpec(
-        "predictable_output", "Saída previsível", PREDICTABLE_MAX_OUTPUT_RATIO,
+        "predictable_output", "Saída previsível", PREDICTABLE_MIN_CALL_RATIO,
         "Usar um modelo menor ou uma saída com schema fixo, pois a resposta é estruturada e curta.",
     ),
     SignalSpec(
-        "inflated_context", "Contexto inflado", INFLATED_MAX_CACHE_READ_RATIO,
+        "inflated_context", "Contexto inflado", INFLATED_MIN_TOKENS_PER_STEP,
         "Reduzir o contexto por passo (menos arquivos e histórico) e preservar o prefixo para o cache.",
     ),
     SignalSpec(

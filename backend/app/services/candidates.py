@@ -13,7 +13,7 @@ from sqlalchemy import ColumnElement, Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import UsageRecord, UsageState
-from app.schemas.usage import AgentCallGroupList, AgentCallGroupRead, SignatureCount, TokenTotals
+from app.schemas.usage import AgentCallGroupList, AgentCallGroupRead, CandidateSignal, SignatureCount, TokenTotals
 from app.services import candidate_signals as limits
 from app.services.errors import ValidationFailed
 from app.services.usage import parse_query
@@ -42,6 +42,71 @@ def _period(date_from: date | None, date_to: date | None, tz_name: str) -> list[
     return [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]
 
 
+def _signal_aggregates() -> list[Any]:
+    """The inputs of the signals. Calls without usage (`none`) are out of every one of them, numerator and denominator (CA-10)."""
+    live = UsageRecord.state != UsageState.NONE
+    detailed = live & UsageRecord.steps_reported.is_(True) & (UsageRecord.steps_count > 0)
+    predictable = (
+        live
+        & UsageRecord.output_kind.in_(limits.PREDICTABLE_OUTPUT_KINDS)
+        & (INPUT_SIDE > 0)
+        & (UsageRecord.output_tokens <= limits.PREDICTABLE_MAX_OUTPUT_RATIO * INPUT_SIDE)
+    )
+    wasted = live & (UsageRecord.run_status.in_(limits.WASTE_STATUSES) | UsageRecord.retry_of_run_id.is_not(None))
+    return [
+        func.count().filter(live).label("live_calls"),
+        func.sum(UsageRecord.steps_count).filter(detailed).label("steps"),
+        func.sum(UsageRecord.mechanical_steps).filter(detailed).label("mechanical_steps"),
+        func.count().filter(live & UsageRecord.tool_signature.is_not(None)).label("signature_calls"),
+        func.count().filter(predictable).label("predictable_calls"),
+        func.sum(INPUT_SIDE).filter(detailed).label("step_input_tokens"),
+        func.sum(UsageRecord.cache_read_tokens).filter(detailed).label("step_cache_read_tokens"),
+        func.sum(ALL_TOKENS).filter(live).label("live_tokens"),
+        func.sum(ALL_TOKENS).filter(wasted).label("wasted_tokens"),
+    ]
+
+
+def _ratio(part: Any, whole: Any) -> float | None:
+    return int(part or 0) / int(whole) if whole else None
+
+
+def _signals(row: Any, signatures: list[SignatureCount]) -> list[CandidateSignal]:
+    """The five signals of a group; each is on when its value passes its limit and the group has enough calls."""
+    steps = int(row.steps or 0)
+    top_signature = signatures[0].calls if signatures else 0
+    values: dict[str, tuple[float | None, bool]] = {}
+
+    mechanical = _ratio(row.mechanical_steps, row.steps)
+    values["mechanical"] = (mechanical, mechanical is not None and steps >= limits.MECHANICAL_MIN_STEPS and mechanical >= limits.MECHANICAL_MIN_RATIO)
+    repeated = _ratio(top_signature, row.signature_calls)
+    values["repeated"] = (
+        repeated,
+        repeated is not None and row.signature_calls >= limits.MIN_CALLS and repeated >= limits.REPEATED_MIN_RATIO,
+    )
+    predictable = _ratio(row.predictable_calls, row.live_calls)
+    values["predictable_output"] = (predictable, predictable is not None and predictable >= limits.PREDICTABLE_MIN_CALL_RATIO)
+    tokens_per_step = _ratio(row.step_input_tokens, row.steps)
+    cache_read = _ratio(row.step_cache_read_tokens, row.step_input_tokens)
+    values["inflated_context"] = (
+        tokens_per_step,
+        tokens_per_step is not None
+        and tokens_per_step >= limits.INFLATED_MIN_TOKENS_PER_STEP
+        and cache_read is not None
+        and cache_read <= limits.INFLATED_MAX_CACHE_READ_RATIO,
+    )
+    waste = _ratio(row.wasted_tokens, row.live_tokens)
+    values["waste"] = (waste, waste is not None and int(row.wasted_tokens or 0) > 0 and waste >= limits.WASTE_MIN_RATIO)
+
+    enough = row.live_calls >= limits.MIN_CALLS
+    return [
+        CandidateSignal(
+            key=spec.key, label=spec.label, active=enough and values[spec.key][1], value=values[spec.key][0],
+            threshold=spec.threshold, lever=spec.lever,
+        )
+        for spec in limits.SIGNALS
+    ]
+
+
 def _metrics_query(conditions: list[ColumnElement[bool]]) -> Select[Any]:
     return (
         select(
@@ -55,6 +120,7 @@ def _metrics_query(conditions: list[ColumnElement[bool]]) -> Select[Any]:
             func.sum(UsageRecord.output_tokens).label("output"),
             func.sum(UsageRecord.cache_read_tokens).label("cache_read"),
             func.sum(UsageRecord.cache_write_tokens).label("cache_write"),
+            *_signal_aggregates(),
         )
         .where(*conditions)
         .group_by(*GROUP_COLUMNS)
@@ -105,8 +171,8 @@ def _group(row: Any, signatures: list[SignatureCount]) -> AgentCallGroupRead:
         calls_without_cost=row.calls - with_cost,
         tokens=TokenTotals(input=tokens[0], output=tokens[1], cache_read=tokens[2], cache_write=tokens[3], total=sum(tokens)),
         top_signatures=signatures,
-        wasted_tokens=0,
-        signals=[],
+        wasted_tokens=int(row.wasted_tokens or 0),
+        signals=_signals(row, signatures),
     )
 
 
