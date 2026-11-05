@@ -29,7 +29,7 @@ describe('PipelineSettings', () => {
     renderPage();
 
     await userEvent.click(await screen.findByRole('button', { name: /cadastrar agente/i }));
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/agents');
   });
 
   it('has the Discover, technical and card generation tabs, Discover first', async () => {

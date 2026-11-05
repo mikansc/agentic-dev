@@ -153,7 +153,7 @@ Decisão registrada em
 
 ## Agentes e pipelines
 
-Os agentes são cadastrados uma vez por projeto na aba **Agentes** (nome, descrição, modelo, prompt, skills) e
+Os agentes são cadastrados uma vez por projeto em **Propriedades → Agentes** (nome, descrição, modelo, prompt, skills) e
 selecionados nos pipelines do projeto (**Propriedades → Pipelines**: Discover, Técnico e Geração de cards) e
 de cada coluna de cada quadro (**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
 "usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
@@ -300,7 +300,7 @@ tinha. Decisão registrada em
 A navbar traz o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por nome),
 o botão **Novo projeto** e o status do runner, que leva à configuração dele. A sidebar lista as seções
 do projeto e pode ser recolhida; **Propriedades** abre uma sidebar própria (Voltar ao dashboard, Geral, Consumo,
-Pipelines e Quadros Kanban). Cada página tem endereço próprio:
+Agentes, Pipelines e Quadros Kanban). Cada página tem endereço próprio:
 
 | Endereço | Página |
 |----------|--------|
@@ -308,9 +308,9 @@ Pipelines e Quadros Kanban). Cada página tem endereço próprio:
 | `/projects/<id>/board?epic=<id>` | Kanban filtrado pelos cards de um épico |
 | `/projects/<id>/epics` · `/epics/archive` | Épicos: abas Ativos e Arquivo |
 | `/projects/<id>/epics/<épico>/<aba>` | Épico: abas `produto` (padrão), `tecnico` e `tarefas` |
-| `/projects/<id>/agents` | Agentes |
 | `/projects/<id>/runner` | Configuração do runner |
 | `/projects/<id>/settings` · `/settings/usage` | Propriedades: Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
+| `/projects/<id>/settings/agents` | Propriedades: Agentes |
 | `/projects/<id>/settings/pipelines` · `/pipelines/technical` · `/pipelines/card_generation` | Propriedades: Pipelines, abas Discover, Técnico e Geração de cards |
 | `/projects/<id>/settings/boards` · `/boards/<PREFIXO>` | Propriedades: Quadros Kanban e a edição de um quadro |
 

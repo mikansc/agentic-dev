@@ -3,7 +3,7 @@ import { useProjectContext } from '../components/layout/ProjectLayout';
 import { RouteTabs } from '../components/layout/RouteTabs';
 import { PIPELINES_PANEL, PipelineSettings } from '../components/settings/PipelineSettings';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { parsePipelinesTab, projectPath, projectSettingsPath, PROPERTIES_LABELS } from '../routes/paths';
+import { parsePipelinesTab, projectSettingsPath, PROPERTIES_LABELS } from '../routes/paths';
 
 /** Properties › Pipelines: the Discover, technical refinement and card generation agents. Column agents live on
  * each board (feature 026). */
@@ -37,7 +37,7 @@ export function PipelinesPage() {
       projectId={project.id}
       tab={tab}
       tabs={tabs}
-      onOpenAgents={() => void navigate(projectPath(project.id, 'agents'))}
+      onOpenAgents={() => void navigate(projectSettingsPath(project.id, 'agents'))}
     />
   );
 }

@@ -32,7 +32,7 @@ describe('ProjectSidebar', () => {
     renderAt('/projects/p1/epics/archive');
     const links = screen.getAllByRole('link');
     // Pipelines moved into the project properties (feature 026).
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Agentes', 'Propriedades']);
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Épicos' })).toHaveAttribute('aria-current', 'page');
   });
 
@@ -60,8 +60,8 @@ describe('ProjectSidebar', () => {
 
   it('navigates to a section', async () => {
     renderAt('/projects/p1/board');
-    await userEvent.click(screen.getByRole('link', { name: 'Agentes' }));
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/agents');
+    await userEvent.click(screen.getByRole('link', { name: 'Épicos' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/epics');
   });
 
   it('collapses to icons with native tooltips and remembers the choice', async () => {
@@ -169,13 +169,14 @@ describe('ProjectSettingsSidebar (feature 026)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('starts with the way back, then Geral, Consumo, Pipelines and Quadros Kanban', () => {
+  it('starts with the way back, then Geral, Consumo, Agentes, Pipelines and Quadros Kanban', () => {
     renderProperties('/projects/p1/settings');
     const links = screen.getAllByRole('link');
     expect(links.map((l) => [l.textContent, l.getAttribute('href')])).toEqual([
       ['Voltar ao dashboard', '/projects/p1/board'],
       ['Geral', '/projects/p1/settings'],
       ['Consumo', '/projects/p1/settings/usage'],
+      ['Agentes', '/projects/p1/settings/agents'],
       ['Pipelines', '/projects/p1/settings/pipelines'],
       ['Quadros Kanban', '/projects/p1/settings/boards'],
     ]);

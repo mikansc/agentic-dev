@@ -108,7 +108,7 @@ describe('AppRoutes', () => {
   });
 
   it('records the opened project as recent', async () => {
-    renderApp('/projects/p2/agents');
+    renderApp('/projects/p2/settings/agents');
     await waitFor(() => expect(readRecent('alice')).toEqual(['p2']));
     await waitFor(() => expect(document.title).toBe('Agentes · Beta · Agentic Dev'));
   });
@@ -337,6 +337,16 @@ describe('AppRoutes', () => {
     });
   });
 
+  it('opens the agents page of the properties by URL, with the properties sidebar', async () => {
+    renderApp('/projects/p2/settings/agents');
+    expect(await screen.findByText('Agentes do projeto')).toBeInTheDocument();
+    const properties = screen.getByRole('navigation', { name: 'Propriedades' });
+    expect(within(properties).getByRole('link', { name: 'Agentes' })).toHaveAttribute('aria-current', 'page');
+    expect(within(properties).getByRole('link', { name: 'Geral' })).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('Agentes · Beta · Agentic Dev'));
+  });
+
   it('opens a deep link to a pipelines tab of the properties', async () => {
     renderApp('/projects/p1/settings/pipelines/discover');
     expect(await screen.findByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true');
@@ -350,6 +360,11 @@ describe('AppRoutes', () => {
       await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     },
   )
+
+  it('does not redirect the old agents address: it falls back to the board', async () => {
+    renderApp('/projects/p1/agents');
+    await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+  });
 
   it('shows a fresh runner token from history state once, without putting it in the URL', async () => {
     renderApp({ pathname: '/projects/p1/runner', state: { runnerToken: 'proj_tok_secret' } });

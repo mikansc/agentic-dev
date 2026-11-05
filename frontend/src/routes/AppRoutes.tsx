@@ -58,11 +58,11 @@ export function AppRoutes() {
           <Route path="epics" element={<EpicsPage tab="active" />} />
           <Route path="epics/archive" element={<EpicsPage tab="archive" />} />
           <Route path="epics/:epicId/:tab?" element={<EpicPage />} />
-          <Route path="agents" element={<AgentsPage />} />
           <Route path="runner" element={<RunnerPage />} />
-          {/* Project properties (feature 026): pages of their own sidebar. Old /pipelines URLs are not redirected. */}
+          {/* Project properties (feature 026): pages of their own sidebar. Old /pipelines and /agents URLs are not redirected. */}
           <Route path="settings" element={<SettingsPage page="general" />} />
           <Route path="settings/usage" element={<SettingsPage page="usage" />} />
+          <Route path="settings/agents" element={<AgentsPage />} />
           <Route path="settings/pipelines/:tab?" element={<PipelinesPage />} />
           <Route path="settings/boards" element={<BoardsSettingsPage />} />
           <Route path="settings/boards/:prefix" element={<BoardEditPage />} />

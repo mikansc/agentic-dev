@@ -18,7 +18,7 @@ function renderModal(client?: QueryClient) {
   const onCreateProject = vi.fn();
   renderWithProviders(<AllProjectsModal onClose={onClose} onCreateProject={onCreateProject} />, {
     client,
-    route: '/projects/p1/agents',
+    route: '/projects/p1/settings/agents',
     path: '/projects/:projectId/*',
   });
   return { onClose, onCreateProject };
@@ -74,7 +74,7 @@ describe('AllProjectsModal', () => {
     const { onClose } = renderModal();
     await userEvent.click(await screen.findByRole('button', { name: 'Ágil Board' }));
     expect(onClose).toHaveBeenCalled();
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p2/agents');
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p2/settings/agents');
   });
 
   it('starts project creation', async () => {
