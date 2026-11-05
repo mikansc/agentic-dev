@@ -124,6 +124,36 @@ describe('AgentRunList', () => {
       expect(total).toHaveTextContent('inclui consumo parcial');
     });
 
+    it('links each run with a recorded call to its detail, under the properties of the project (CA-07)', () => {
+      const runs = [
+        makeRun({ id: 'n1', job_id: 'new', status: 'success', usage: usage(), usage_record_id: 'call-1' }),
+        makeRun({ id: 'n2', job_id: 'new', step_index: 1, status: 'success', usage: usage(), usage_record_id: 'call-2' }),
+        makeRun({ id: 'n3', job_id: 'new', step_index: 2, status: 'pending', usage: null, usage_record_id: null }),
+      ];
+      renderWithProviders(<AgentRunList runs={runs} showUsage projectId="p1" />, { route: '/projects/p1/board' });
+      const links = screen.getAllByRole('link', { name: 'Ver chamada em Consumo' });
+      expect(links.map((l) => l.getAttribute('href'))).toEqual([
+        '/projects/p1/settings/usage/calls/call-1',
+        '/projects/p1/settings/usage/calls/call-2',
+      ]);
+    });
+
+    it('opens the call detail of the run when the link is followed (CA-07)', async () => {
+      const runs = [makeRun({ status: 'success', usage: usage(), usage_record_id: 'call-9' })];
+      renderWithProviders(<AgentRunList runs={runs} showUsage projectId="p1" />, { route: '/projects/p1/board' });
+      await userEvent.click(screen.getByRole('link', { name: 'Ver chamada em Consumo' }));
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/usage/calls/call-9');
+    });
+
+    it('has no link without a project or without usage shown', () => {
+      const runs = [makeRun({ status: 'success', usage: usage(), usage_record_id: 'call-1' })];
+      const { unmount } = renderWithProviders(<AgentRunList runs={runs} showUsage />, { route: '/' });
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+      unmount();
+      renderWithProviders(<AgentRunList runs={runs} projectId="p1" />, { route: '/' });
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    });
+
     it('stays hidden unless asked', () => {
       renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', usage: usage() })]} />);
       expect(screen.queryByTestId('run-usage')).not.toBeInTheDocument();

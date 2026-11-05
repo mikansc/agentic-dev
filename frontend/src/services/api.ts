@@ -16,6 +16,10 @@ import type {
   HandoffContent,
   CardInput,
   CatalogModel,
+  AgentCallDetail,
+  AgentCallGroupList,
+  AgentCallPage,
+  AgentCallQuery,
   CatalogModelUsage,
   Epic,
   EpicInput,
@@ -306,6 +310,15 @@ export const api = {
     data<UsageSummary>(http.get('/usage/summary', { params: query, paramsSerializer: { indexes: null } })),
   getUsageAgents: (projectId?: string) =>
     data<UsageAgentOption[]>(http.get('/usage/agents', { params: projectId ? { project_id: projectId } : {} })),
+  // Agent calls of a project (registro de chamadas, D7).
+  getAgentCalls: (projectId: string, query: AgentCallQuery) =>
+    data<AgentCallPage>(
+      http.get(`/projects/${projectId}/agent-calls`, { params: query, paramsSerializer: { indexes: null } }),
+    ),
+  getAgentCall: (projectId: string, callId: string) =>
+    data<AgentCallDetail>(http.get(`/projects/${projectId}/agent-calls/${callId}`)),
+  getAgentCallStages: (projectId: string, query: Pick<AgentCallQuery, 'from' | 'to' | 'tz'>) =>
+    data<AgentCallGroupList>(http.get(`/projects/${projectId}/agent-call-groups`, { params: query })),
   restartCardStep: (cardId: string, stepIndex: number, agentId: string) =>
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/restart`, { agent_id: agentId })),
   stopCardStep: (cardId: string, stepIndex: number, agentId: string) =>

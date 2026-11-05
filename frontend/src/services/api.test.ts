@@ -1,5 +1,8 @@
 import type { InternalAxiosRequestConfig } from 'axios';
 import { afterEach, describe, expect, it } from 'vitest';
+import { makeAgentCallDetail, makeAgentCallPage } from '../test/usage';
+import { makeRun } from '../test/utils';
+import type { AgentRun } from '../types/api';
 import { api, http } from './api';
 
 const adapter = http.defaults.adapter;
@@ -45,5 +48,50 @@ describe('listGitHubIssues', () => {
     expect(url.pathname).toMatch(/\/projects\/p1\/github\/issues$/);
     expect(url.searchParams.getAll('labels')).toEqual(['bug', 'good first issue']);
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ page: '2', q: 'pdf', order: 'asc' });
+  });
+});
+
+describe('agent calls (registro de chamadas, D7)', () => {
+  function capture(body: unknown) {
+    const urls: URL[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      urls.push(new URL(http.getUri(config), 'http://localhost'));
+      return { data: body, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return urls;
+  }
+
+  it('lists the calls of a project with repeated list params, the way the API reads them', async () => {
+    const urls = capture(makeAgentCallPage());
+    const page = await api.getAgentCalls('p1', {
+      from: '2026-10-01',
+      to: '2026-10-30',
+      tz: 'America/Sao_Paulo',
+      status: ['failed', 'cancelled'],
+      state: ['partial', 'none'],
+      sort: 'cost',
+      order: 'desc',
+      limit: 50,
+      offset: 0,
+    });
+    expect(urls[0]?.pathname).toMatch(/\/projects\/p1\/agent-calls$/);
+    expect(urls[0]?.searchParams.getAll('status')).toEqual(['failed', 'cancelled']);
+    expect(urls[0]?.searchParams.getAll('state')).toEqual(['partial', 'none']);
+    expect(urls[0]?.searchParams.get('sort')).toBe('cost');
+    expect(page.items[0]).toMatchObject({ steps_reported: true, tokens: { total: 4000 } });
+  });
+
+  it('reads one call with its steps from the project route', async () => {
+    const urls = capture(makeAgentCallDetail());
+    const call = await api.getAgentCall('p1', 'c1');
+    expect(urls[0]?.pathname).toMatch(/\/projects\/p1\/agent-calls\/c1$/);
+    expect(call.steps.map((s) => s.position)).toEqual([0, 1]);
+    expect(call.steps[0]?.tools[0]).toEqual({ name: 'Bash', target: 'git commit' });
+  });
+
+  it('keeps the run field that links a run to its call optional', () => {
+    const run: AgentRun = makeRun({ usage_record_id: 'c1' });
+    expect(run.usage_record_id).toBe('c1');
+    expect(makeRun().usage_record_id).toBeUndefined();
   });
 });

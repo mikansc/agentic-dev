@@ -1,4 +1,4 @@
-import type { UsageAgentRow, UsageSummary } from '../types/api';
+import type { AgentCall, AgentCallDetail, AgentCallPage, AgentCallStep, UsageAgentRow, UsageSummary } from '../types/api';
 
 const tokens = (total: number) => ({ input: total / 4, output: total / 4, cache_read: total / 4, cache_write: total / 4, total });
 
@@ -40,6 +40,71 @@ export function makeUsageSummary(overrides: Partial<UsageSummary> = {}): UsageSu
     series: { series_keys: ['a1'], buckets: [{ start: '2026-10-01', cost_usd: { a1: 1 }, tokens: { a1: 100 } }] },
     agents: [makeUsageAgent()],
     models: [{ model: 'claude-opus-5-5', cost_usd: 11.9, tokens: tokens(9_000_000) }],
+    ...overrides,
+  };
+}
+
+export function makeAgentCall(overrides: Partial<AgentCall> = {}): AgentCall {
+  return {
+    id: 'c1',
+    agent_run_id: 'r1',
+    discover_turn_id: null,
+    retry_of_run_id: null,
+    source: 'card',
+    agent_id: 'a1',
+    agent_name: 'Implementer',
+    agent_version: 3,
+    stage_kind: 'column',
+    stage_key: 'doing',
+    stage_label: 'Doing',
+    run_status: 'success',
+    occurred_at: '2026-10-20T14:05:00Z',
+    state: 'complete',
+    tokens: tokens(4000),
+    cost_usd: 0.42,
+    duration_ms: 61234,
+    num_turns: 7,
+    output_chars: 1200,
+    output_kind: 'text',
+    tool_signature: 'Bash×3',
+    steps_reported: true,
+    steps_count: 2,
+    mechanical_steps: 1,
+    tool_call_count: 3,
+    ...overrides,
+  };
+}
+
+export function makeAgentCallPage(overrides: Partial<AgentCallPage> = {}): AgentCallPage {
+  const items = overrides.items ?? [makeAgentCall()];
+  return { items, total: items.length, limit: 50, offset: 0, steps_since: '2026-10-02T13:02:11Z', ...overrides };
+}
+
+export function makeAgentCallStep(overrides: Partial<AgentCallStep> = {}): AgentCallStep {
+  return {
+    position: 0,
+    model: 'claude-opus-5-5',
+    tokens: tokens(1000),
+    text_chars: 320,
+    tools: [{ name: 'Bash', target: 'git commit' }],
+    ...overrides,
+  };
+}
+
+export function makeAgentCallDetail(overrides: Partial<AgentCallDetail> = {}): AgentCallDetail {
+  return {
+    ...makeAgentCall(),
+    models: [
+      {
+        model: 'claude-opus-5-5',
+        input_tokens: 1000,
+        output_tokens: 1000,
+        cache_read_tokens: 1000,
+        cache_write_tokens: 1000,
+        cost_usd: 0.42,
+      },
+    ],
+    steps: [makeAgentCallStep(), makeAgentCallStep({ position: 1, tools: [{ name: 'Read', target: 'src/app.ts' }] })],
     ...overrides,
   };
 }
