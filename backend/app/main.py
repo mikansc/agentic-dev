@@ -13,6 +13,7 @@ from agentic_mcp.http import McpHttpApp, build_http_app
 
 from app.api import websocket
 from app.api.v1 import (
+    agent_call_groups,
     agent_calls,
     agents,
     auth,
@@ -143,6 +144,7 @@ def create_app() -> FastAPI:
         users.router,
         github.router,
         usage.router,
+        agent_call_groups.router,
         agent_calls.router,
     ):
         app.include_router(router, prefix="/api/v1")

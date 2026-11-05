@@ -28,6 +28,8 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint("(agent_run_id IS NULL) <> (discover_turn_id IS NULL)", name="run_xor_turn"),
         CheckConstraint("state = 'complete' OR cost_usd IS NULL", name="cost_only_when_complete"),
         Index("ix_usage_records_occurred_at_project_id", "occurred_at", "project_id"),
+        # The call groups of one project in a period.
+        Index("ix_usage_records_project_id_occurred_at", "project_id", "occurred_at"),
         # Grouping by stage + agent, and ordering the groups by cost.
         Index(
             "ix_usage_records_project_id_stage_kind_stage_key_agent_name",

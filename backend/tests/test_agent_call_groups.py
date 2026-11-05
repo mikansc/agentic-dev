@@ -1,7 +1,7 @@
 """Candidates for savings: call groups by stage + agent and their signals (registro de chamadas, D8)."""
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -228,3 +228,60 @@ def test_none_calls_stay_out_of_every_signal(project: dict[str, Any]) -> None:
     assert active(project["id"]) == set()
     assert groups(project["id"]).items[0].calls == 6
     assert signals(project["id"])["waste"].value == 0.0
+
+
+def api(client: TestClient, project_id: str, **params: Any) -> Any:
+    return client.get(f"/api/v1/projects/{project_id}/agent-call-groups", params=params)
+
+
+def test_endpoint_returns_groups_with_signatures_cost_and_signals(client: TestClient, project: dict[str, Any]) -> None:
+    for signature in ("Read,Edit", "Read,Edit", "Read,Edit", "Bash"):
+        add_call(project["id"], tool_signature=signature, mechanical_steps=8)
+    add_call(project["id"], state="partial")
+    response = api(client, project["id"])
+    assert response.status_code == 200, response.text
+    [group] = response.json()["items"]
+    assert (group["calls"], group["cost_usd"], group["calls_without_cost"]) == (5, 4.0, 1)
+    assert group["top_signatures"][0] == {"tool_signature": "Read,Edit", "calls": 3}
+    assert {s["key"] for s in group["signals"] if s["active"]} == {"mechanical", "repeated"}
+
+
+def test_endpoint_filters_by_period_and_validates_the_query(client: TestClient, project: dict[str, Any]) -> None:
+    add_call(project["id"], occurred_at=datetime(2026, 9, 1, 15, tzinfo=UTC))
+    period = {"from": "2026-10-01", "to": "2026-10-31", "tz": "America/Sao_Paulo"}
+    assert api(client, project["id"], **period).json()["items"] == []
+    assert len(api(client, project["id"]).json()["items"]) == 1
+    assert api(client, project["id"], **{**period, "tz": "Nowhere/Land"}).status_code == 422
+    assert api(client, project["id"], **{"from": "2026-10-31", "to": "2026-10-01"}).status_code == 422
+    assert api(client, project["id"], **{"from": "2026-10-01"}).status_code == 422
+    assert api(client, str(uuid.uuid4())).status_code == 404
+
+
+def test_any_signed_in_user_can_read_the_groups(client: TestClient, login_as: Any, project: dict[str, Any]) -> None:
+    add_call(project["id"])
+    member, _ = login_as(role="member")
+    assert len(api(member, project["id"]).json()["items"]) == 1
+
+
+def test_a_year_of_calls_is_aggregated_by_the_database(project: dict[str, Any], client: TestClient) -> None:
+    """RNF-03: many calls are summed by SQL; the answer has one row per group, not per call."""
+    stages = [("column", f"stage{n}", f"Stage {n}") for n in range(4)]
+
+    async def work(session: AsyncSession) -> None:
+        for n in range(3000):
+            stage = stages[n % 4]
+            session.add(
+                UsageRecord(
+                    agent_run_id=uuid.uuid4(), project_id=uuid.UUID(project["id"]), source="card", agent_name="Implementer",
+                    run_status="success", occurred_at=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(hours=n * 2),
+                    state="complete", cost_usd=Decimal("0.5"), stage_kind=stage[0], stage_key=stage[1], stage_label=stage[2],
+                    input_tokens=100, tool_signature=f"sig{n % 7}",
+                )
+            )
+
+    run_db(work)
+    response = api(client, project["id"], **{"from": "2026-01-01", "to": "2026-12-31", "tz": "UTC"})
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert len(items) == 4 and sum(item["calls"] for item in items) == 3000
+    assert all(len(item["top_signatures"]) == 5 for item in items)
