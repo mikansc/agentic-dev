@@ -1,5 +1,5 @@
 import { AxiosError } from 'axios';
-import { errorMessage, type ApiErrorBody } from '../../services/api';
+import { errorCode, errorMessage, type ApiErrorBody } from '../../services/api';
 import type { CatalogModel, CatalogModelUsage, ModelInput } from '../../types/api';
 
 /** Client-side copy of the server rules for catalog entries (backend app.schemas.model_catalog). */
@@ -51,6 +51,13 @@ export function modelChanges(model: CatalogModel, form: ModelForm): Partial<Mode
 export function usageSummary(usages: CatalogModelUsage[]): string {
   const projects = new Set(usages.map((usage) => usage.project_id)).size;
   return `${usages.length} ${usages.length === 1 ? 'agente' : 'agentes'} em ${projects} ${projects === 1 ? 'projeto' : 'projetos'}`;
+}
+
+export function modelDeleteError(error: unknown): string {
+  const code = errorCode(error);
+  if (code === 'model_in_use') return 'Este modelo passou a ser usado por agentes. Digite o título para confirmar a exclusão.';
+  if (code === 'validation_error') return 'O título digitado não coincide com o título atual do modelo.';
+  return errorMessage(error);
 }
 
 /** Where to show a failed write. The API answers conflicts with a generic code, so only `detail` names the field. */

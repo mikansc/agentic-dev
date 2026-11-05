@@ -193,6 +193,9 @@ export const api = {
   createModel: (body: ModelInput) => data<CatalogModel>(http.post('/models', body)),
   updateModel: (id: string, body: Partial<ModelInput>) => data<CatalogModel>(http.patch(`/models/${id}`, body)),
   getModelUsage: (id: string) => data<CatalogModelUsage[]>(http.get(`/models/${id}/usage`)),
+  // Unlike deleteEpic, `confirm_title` goes in the query; left out, a model in use answers 409 `model_in_use`.
+  deleteModel: (id: string, confirmTitle?: string) =>
+    http.delete(`/models/${id}`, { params: { confirm_title: confirmTitle } }).then(() => undefined),
   listTokens: () => data<PersonalToken[]>(http.get('/tokens')),
   createToken: (body: PersonalTokenCreate) => data<PersonalTokenIssued>(http.post('/tokens', body)),
   revokeToken: (id: string) => http.delete(`/tokens/${id}`).then(() => undefined),

@@ -71,4 +71,24 @@ describe('ModelsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.listModels).toHaveBeenCalledTimes(2);
   });
+
+  it('deletes a model from its row and refreshes the list', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+    vi.spyOn(api, 'deleteModel').mockResolvedValue(undefined);
+    renderPage([makeModel()]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir Sonnet' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Excluir "Sonnet"' });
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Excluir' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.listModels).toHaveBeenCalledTimes(2);
+  });
+
+  it('never reads the usage for a member, who has no access to it', async () => {
+    const usage = vi.spyOn(api, 'getModelUsage');
+    renderPage([makeModel({ usage_count: 2 })], 'member');
+    await screen.findByText('Sonnet');
+    expect(usage).not.toHaveBeenCalled();
+  });
 });

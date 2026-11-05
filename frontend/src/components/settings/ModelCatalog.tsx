@@ -1,9 +1,10 @@
-import { Pencil, Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import styled from 'styled-components';
 import { usePermissions } from '../../hooks/usePermissions';
 import { Button, Muted, Row } from '../../styles/ui';
 import type { CatalogModel } from '../../types/api';
+import { ModelDeleteDialog } from './ModelDeleteDialog';
 import { ModelFormDialog } from './ModelFormDialog';
 
 const Table = styled.table`
@@ -24,6 +25,7 @@ const Table = styled.table`
 export function ModelCatalog({ models }: { models: CatalogModel[] }) {
   const canEdit = usePermissions().can('settings.manage');
   const [editing, setEditing] = useState<CatalogModel | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<CatalogModel | null>(null);
   return (
     <>
       {canEdit ? (
@@ -63,9 +65,19 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
                 <td>{model.usage_count}</td>
                 {canEdit && (
                   <td>
-                    <Button type="button" onClick={() => setEditing(model)} aria-label={`Editar ${model.title}`}>
-                      <Pencil size={14} /> Editar
-                    </Button>
+                    <Row>
+                      <Button type="button" onClick={() => setEditing(model)} aria-label={`Editar ${model.title}`}>
+                        <Pencil size={14} /> Editar
+                      </Button>
+                      <Button
+                        type="button"
+                        $variant="danger"
+                        onClick={() => setDeleting(model)}
+                        aria-label={`Excluir ${model.title}`}
+                      >
+                        <Trash2 size={14} /> Excluir
+                      </Button>
+                    </Row>
                   </td>
                 )}
               </tr>
@@ -74,6 +86,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
         </Table>
       )}
       {editing && <ModelFormDialog model={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {deleting && <ModelDeleteDialog model={deleting} onClose={() => setDeleting(null)} />}
     </>
   );
 }

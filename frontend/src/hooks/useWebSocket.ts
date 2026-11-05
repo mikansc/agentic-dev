@@ -9,6 +9,7 @@ export const queryKeys = {
   me: ['me'] as const,
   appSettings: ['appSettings'] as const,
   models: ['models'] as const,
+  modelUsage: (id: string) => ['modelUsage', id] as const,
   tokens: ['tokens'] as const,
   users: ['users'] as const,
   auditEvents: (offset: number) => ['auditEvents', offset] as const,
