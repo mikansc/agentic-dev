@@ -389,17 +389,20 @@ class Orchestrator:
         await self.trigger_column(session, card, inherit_slot=inherit_slot)
         return card
 
-    async def trigger_column(self, session: AsyncSession, card: TaskCard, *, inherit_slot: bool = False) -> None:
+    async def trigger_column(
+        self, session: AsyncSession, card: TaskCard, *, inherit_slot: bool = False, retry: bool = False
+    ) -> None:
         """Reacts to a card entering (or being retried in) its current column.
 
         A card queued by a restart (`resume_step_index`) resumes from that step if the chain still allows it.
+        `retry` marks a re-execution (retry or restart), whose runs point to the ones they redo (D6).
         """
         if card.resume_step_index is not None:
             await self._resume_card_job(session, card, card.resume_step_index, inherit_slot=inherit_slot)
             return
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
         if steps or await self._merges_into_feature(session, card):
-            await self._dispatch_card_job(session, card, steps, inherit_slot=inherit_slot)
+            await self._dispatch_card_job(session, card, steps, inherit_slot=inherit_slot, retry=retry)
         elif card.column == FINAL_KEY:
             await self.archive_card(session, card)
         else:
@@ -413,7 +416,7 @@ class Orchestrator:
     async def _resume_card_job(
         self, session: AsyncSession, card: TaskCard, start: int, *, inherit_slot: bool = False
     ) -> None:
-        """Dispatches a queued restart; fails the card if the chain changed while it waited (research R4)."""
+        """Dispatches a queued restart (a re-execution, so its runs point to the ones they redo); fails the card if the chain changed while it waited (research R4)."""
         steps, latest = await card_chain.load_chain(session, card)
         try:
             card_chain.validate_resume(steps, latest, start)
@@ -427,7 +430,9 @@ class Orchestrator:
             await self.broadcast_card(card)
             return
         previous_output = card_chain.previous_output_for(steps, latest, start)
-        await self._dispatch_card_job(session, card, steps, start, previous_output, inherit_slot=inherit_slot)
+        await self._dispatch_card_job(
+            session, card, steps, start, previous_output, inherit_slot=inherit_slot, retry=True
+        )
 
     async def _dispatch_card_job(
         self,
@@ -438,6 +443,7 @@ class Orchestrator:
         previous_output: str | None = None,
         *,
         inherit_slot: bool = False,
+        retry: bool = False,
     ) -> None:
         """Dispatches the chain from `start_index`; without a runner (`queued`) or a free slot
         (`waiting_slot`) the card waits in the project's queue and remembers where to resume.
@@ -477,7 +483,7 @@ class Orchestrator:
                 await self.broadcast_slot_queue(card.project_id)
                 return
             await self._send_card_job(
-                session, card, runner, project, column, handoff, steps, start_index, previous_output
+                session, card, runner, project, column, handoff, steps, start_index, previous_output, retry=retry
             )
 
     @staticmethod
@@ -532,6 +538,8 @@ class Orchestrator:
         steps: list[PipelineStep],
         start_index: int,
         previous_output: str | None,
+        *,
+        retry: bool = False,
     ) -> None:
         job_id = uuid.uuid4()
         card.current_job_id = job_id
@@ -547,6 +555,8 @@ class Orchestrator:
         # Only the chain's first agent gets the handoff; a restart from step N > 0 does not run it (R7).
         if handoff is not None and start_index == 0 and runs:
             runs[0].consumed_handoff_id = handoff.id
+        if retry:
+            await self._link_retries(session, card, runs)
         session.add_all(runs)
         await session.commit()
         await self._broadcast_runs(card.project_id, runs)
@@ -584,6 +594,23 @@ class Orchestrator:
             await session.commit()
         await self.broadcast_card(card)
 
+    @staticmethod
+    async def _link_retries(session: AsyncSession, card: TaskCard, runs: list[AgentRun]) -> None:
+        """Points each new run to the card's latest run of the same step in the current column (D6, D8).
+        Only explicit re-executions come here: moving the card back is rework, not a retry."""
+        for run in runs:
+            run.retry_of_run_id = await session.scalar(
+                select(AgentRun.id)
+                .where(
+                    AgentRun.card_id == card.id,
+                    AgentRun.scope == PipelineScope.COLUMN,
+                    AgentRun.target == card.column,
+                    AgentRun.step_index == run.step_index,
+                )
+                .order_by(AgentRun.created_at.desc(), AgentRun.id)
+                .limit(1)
+            )
+
     async def _cancel_job(self, card: TaskCard) -> None:
         if card.current_job_id is None:
             return
@@ -612,7 +639,7 @@ class Orchestrator:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
         # Retry always runs the whole chain, even over a queued restart.
         card.resume_step_index = None
-        await self.trigger_column(session, card)
+        await self.trigger_column(session, card, retry=True)
         return card
 
     async def restart_step(
@@ -635,7 +662,7 @@ class Orchestrator:
         card.status = CardStatus.QUEUED
         card.last_error = None
         previous_output = card_chain.previous_output_for(steps, latest, step_index)
-        await self._dispatch_card_job(session, card, steps, step_index, previous_output)
+        await self._dispatch_card_job(session, card, steps, step_index, previous_output, retry=True)
         return card
 
     async def stop_step(
