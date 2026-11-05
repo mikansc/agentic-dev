@@ -158,5 +158,6 @@ class UsageTriage(UUIDPrimaryKey, Timestamps, Base):
     # Version of the agent when the decision was made; compared with the group's latest call.
     agent_version: Mapped[int | None] = mapped_column(Integer, default=None)
     decision: Mapped[UsageTriageDecision] = mapped_column(str_enum(UsageTriageDecision))
+    note: Mapped[str | None] = mapped_column(String(280), default=None)
     decided_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), default=None)
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
