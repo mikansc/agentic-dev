@@ -11,6 +11,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import MECHANICAL_MAX_TEXT_CHARS, MECHANICAL_TOOLS
@@ -30,10 +31,14 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.schemas.usage import (
+    AgentCallDetail,
     AgentCallPage,
     AgentCallRead,
+    AgentCallStepRead,
+    AgentCallStepTool,
     CallSort,
     Granularity,
+    RunModelUsageRead,
     SortOrder,
     TokenTotals,
     UsageAgentOption,
@@ -47,7 +52,7 @@ from app.schemas.usage import (
     UsageTotals,
 )
 from app.schemas.ws_messages import RunUsage
-from app.services.errors import ValidationFailed
+from app.services.errors import NotFoundError, ValidationFailed
 
 logger = logging.getLogger(__name__)
 
@@ -592,3 +597,30 @@ async def list_calls(
         steps_since=_utc(steps_since) if steps_since is not None else None,
     )
 
+
+async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.UUID) -> AgentCallDetail:
+    """One call with its steps in order; a call of another project is a 404."""
+    record = await session.scalar(
+        select(UsageRecord)
+        .where(UsageRecord.id == call_id, UsageRecord.project_id == project_id)
+        .options(selectinload(UsageRecord.models))
+    )
+    if record is None:
+        raise NotFoundError("Call not found")
+    steps = await session.scalars(
+        select(UsageRecordStep).where(UsageRecordStep.usage_record_id == record.id).order_by(UsageRecordStep.position)
+    )
+    return AgentCallDetail(
+        **_call_read(record),
+        models=[RunModelUsageRead.model_validate(model) for model in record.models],
+        steps=[
+            AgentCallStepRead(
+                position=step.position,
+                model=step.model,
+                tokens=_token_totals([getattr(step, name) for name in TOKEN_FIELDS]),
+                text_chars=step.text_chars,
+                tools=[AgentCallStepTool(name=tool["name"], target=tool.get("target")) for tool in step.tools],
+            )
+            for step in steps
+        ],
+    )

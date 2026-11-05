@@ -166,3 +166,20 @@ class AgentCallPage(BaseModel):
     # Earliest `occurred_at` among the project's calls with per-step detail; None if there is none.
     steps_since: datetime | None
 
+
+class AgentCallStepTool(BaseModel):
+    name: str
+    target: str | None = None
+
+
+class AgentCallStepRead(BaseModel):
+    position: int
+    model: str | None
+    tokens: TokenTotals
+    text_chars: int | None
+    tools: list[AgentCallStepTool]
+
+
+class AgentCallDetail(AgentCallRead):
+    models: list[RunModelUsageRead]
+    steps: list[AgentCallStepRead]
