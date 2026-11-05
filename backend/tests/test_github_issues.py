@@ -319,20 +319,32 @@ def test_without_authorization_asks_to_reauthorize(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("status", [403, 502])
-def test_github_refusal_is_503_for_now(client: TestClient, github: respx.MockRouter, status: int) -> None:
+def test_github_refusal_is_503(client: TestClient, github: respx.MockRouter, status: int) -> None:
     authorize()
     github.get(SEARCH).mock(return_value=httpx.Response(status))
     response = client.get(url(project()))
     assert (response.status_code, response.json()["code"]) == (503, "github_unavailable")
+    assert "reason" not in response.json()
 
 
-def test_search_under_a_rate_limit_says_so(client: TestClient, github: respx.MockRouter) -> None:
+@pytest.mark.parametrize(
+    ("status", "headers", "retry_after"),
+    [
+        (403, {"retry-after": "30"}, 30),
+        (403, {"x-ratelimit-remaining": "0"}, None),
+        (429, {"retry-after": "60"}, 60),
+    ],
+    ids=["secondary", "primary", "429"],
+)
+def test_search_under_a_rate_limit_says_so(
+    client: TestClient, github: respx.MockRouter, status: int, headers: dict[str, str], retry_after: int | None
+) -> None:
     authorize()
-    github.get(SEARCH).mock(return_value=httpx.Response(403, headers={"retry-after": "30"}))
+    github.get(SEARCH).mock(return_value=httpx.Response(status, headers=headers))
     response = client.get(url(project()))
     assert response.status_code == 503
     body = response.json()
-    assert (body["code"], body["reason"], body["retry_after"]) == ("github_unavailable", "rate_limited", 30)
+    assert (body["code"], body["reason"], body["retry_after"]) == ("github_unavailable", "rate_limited", retry_after)
 
 
 # ---------- labels ----------
@@ -397,7 +409,7 @@ def test_labels_without_authorization_asks_to_reauthorize(client: TestClient) ->
 
 
 @pytest.mark.parametrize("status", [404, 502])
-def test_labels_refusal_is_503_for_now(client: TestClient, github: respx.MockRouter, status: int) -> None:
+def test_labels_refusal_is_503(client: TestClient, github: respx.MockRouter, status: int) -> None:
     authorize()
     github.get(LABELS).mock(return_value=httpx.Response(status))
     response = client.get(labels_url(project()))
@@ -411,6 +423,8 @@ def test_labels_refused_without_a_limit_is_the_missing_permission(client: TestCl
     github.get(LABELS).mock(return_value=httpx.Response(403, json=body))
     response = client.get(labels_url(project()))
     assert (response.status_code, response.json()["code"]) == (403, "github_issues_permission_missing")
+    assert "ghu_old" not in response.text
+    assert "ghr_old" not in response.text
 
 
 def test_labels_refused_on_a_later_page_is_the_missing_permission(client: TestClient, github: respx.MockRouter) -> None:
