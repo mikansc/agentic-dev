@@ -370,6 +370,10 @@ Cada pessoa entra com a própria conta do GitHub, por um GitHub App (feature 012
 - A aba **Auditoria** registra logins (inclusive recusados, com o motivo) e toda mudança de usuários.
 - Ao criar um projeto, o repositório é escolhido numa lista dos repositórios que você acessa nas instalações
   do App. Ao abrir um projeto cujo repositório você não acessa, aparece um aviso (o projeto continua usável).
+- O App pede **Account → Email addresses: Read**, **Repository → Metadata: Read** e **Repository → Issues: Read**,
+  esta última para importar issues no Discover. Em um App que já existe, cada instalação precisa aprovar a
+  permissão nova, e quem aprova é um administrador da instalação. O deploy não depende dessas aprovações: até lá,
+  a modal **Importar ideias** explica o que falta.
 
 Variáveis obrigatórias (o backend não sobe sem elas):
 

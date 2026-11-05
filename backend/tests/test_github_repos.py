@@ -2,6 +2,7 @@
 (contracts/github-repos-api.md, research R6 and R7). GitHub is mocked with respx."""
 
 import asyncio
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -171,6 +172,58 @@ def test_github_down_is_503(client: TestClient, github: respx.MockRouter, failur
     assert (response.status_code, response.json()["code"]) == (503, "github_unavailable")
 
 
+@pytest.mark.parametrize(
+    ("failure", "retry_after"),
+    [
+        (httpx.Response(429, headers={"retry-after": "60"}), 60),
+        (httpx.Response(429), None),
+        (httpx.Response(403, headers={"retry-after": "30"}), 30),
+        (httpx.Response(403, headers={"x-ratelimit-remaining": "0"}), None),
+        (httpx.Response(403, headers={"retry-after": "30", "x-ratelimit-reset": "1000"}), 30),
+        (httpx.Response(403, headers={"retry-after": "soon"}), None),
+    ],
+    ids=["429", "429-no-header", "secondary", "primary-no-reset", "retry-after-wins", "unreadable"],
+)
+def test_rate_limit_says_so_and_when_to_retry(
+    client: TestClient, github: respx.MockRouter, failure: httpx.Response, retry_after: int | None
+) -> None:
+    authorize()
+    github.get(f"{API}/user/installations").mock(return_value=failure)
+    response = client.get("/api/v1/github/repositories")
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": "GitHub is unavailable",
+        "code": "github_unavailable",
+        "reason": "rate_limited",
+        "retry_after": retry_after,
+    }
+
+
+def test_rate_limit_falls_back_to_the_reset_time(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + 90)}
+    github.get(f"{API}/user/installations").mock(return_value=httpx.Response(403, headers=headers))
+    assert 0 < client.get("/api/v1/github/repositories").json()["retry_after"] <= 90
+
+
+def test_rate_limit_past_its_reset_time_is_zero(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1000"}
+    github.get(f"{API}/user/installations").mock(return_value=httpx.Response(403, headers=headers))
+    assert client.get("/api/v1/github/repositories").json()["retry_after"] == 0
+
+
+@pytest.mark.parametrize("failure", [httpx.Response(502), httpx.ConnectTimeout("slow")], ids=["5xx", "timeout"])
+def test_github_down_is_not_a_rate_limit(client: TestClient, github: respx.MockRouter, failure: Any) -> None:
+    authorize()
+    route = github.get(f"{API}/user/installations")
+    route.mock(side_effect=failure) if isinstance(failure, Exception) else route.mock(return_value=failure)
+    assert client.get("/api/v1/github/repositories").json() == {
+        "detail": "GitHub is unavailable",
+        "code": "github_unavailable",
+    }
+
+
 def test_concurrent_refreshes_call_github_once(client: TestClient, github: respx.MockRouter) -> None:
     uid = authorize(expires_in=timedelta(minutes=2))
     refresh = github.post(TOKEN_URL).mock(
@@ -284,6 +337,38 @@ def test_access_is_unknown_when_github_cannot_answer(
     authorize()
     github.get(f"{API}/repos/acme/demo").mock(return_value=failure)
     assert access(client, _project()) == "unknown"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"retry-after": "30"}, {"x-ratelimit-remaining": "0"}],
+    ids=["secondary", "primary"],
+)
+def test_access_under_a_rate_limit_is_unknown_and_not_cached(
+    client: TestClient, github: respx.MockRouter, headers: dict[str, str]
+) -> None:
+    authorize()
+    pid = _project()
+    route = github.get(f"{API}/repos/acme/demo").mock(
+        side_effect=[httpx.Response(403, headers=headers), httpx.Response(200, json=DEMO)]
+    )
+    assert access(client, pid) == "unknown"
+    assert access(client, pid) == "granted"
+    assert route.call_count == 2
+
+
+def test_access_refused_without_a_limit_stays_denied(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(403))
+    assert access(client, _project()) == "denied"
+
+
+def test_create_under_a_secondary_limit_is_503(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(403, headers={"retry-after": "30"}))
+    response = client.post("/api/v1/projects", json=NEW)
+    assert (response.status_code, response.json()["code"]) == (503, "github_unavailable")
+    assert response.json()["reason"] == "rate_limited"
 
 
 def test_access_without_authorization_is_unknown(client: TestClient) -> None:

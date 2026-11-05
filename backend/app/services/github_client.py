@@ -1,27 +1,30 @@
 """GitHub API calls made on behalf of a user (GitHub App user-to-server tokens, research R1 and R7).
 
 Nothing here logs or returns a token: callers pass them in and get typed results back. Network
-failures, 5xx and rate limits become GitHubUnavailableError; a 401 means the user's authorization is
-gone (App revoked or token invalid) and becomes GitHubTokenRevokedError.
+failures, 5xx and rate limits become GitHubUnavailableError, and a rate limit also says so in `reason` and
+`retry_after`; a 401 means the user's authorization is gone (App revoked or token invalid) and becomes
+GitHubTokenRevokedError. A search GitHub refuses (422) becomes ValidationFailed.
 """
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
 
 from app.core.config import get_settings
 from app.models.mixins import utcnow
-from app.services.errors import GitHubUnavailableError
+from app.services.errors import GitHubIssuesPermissionError, GitHubUnavailableError, ValidationFailed
 
 OAUTH_BASE = "https://github.com/login/oauth"
 API_BASE = "https://api.github.com"
 TIMEOUT = httpx.Timeout(10.0)
 API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 PAGE_SIZE = 100
+ISSUES_PAGE_SIZE = 30
+SearchOrder = Literal["asc", "desc"]
 # Tokens of an App without "Expire user authorization tokens" never expire and come without a refresh token.
 NON_EXPIRING = timedelta(days=3650)
 
@@ -70,6 +73,24 @@ class GitHubRepo:
     owner: str
 
 
+@dataclass(frozen=True)
+class GitHubIssue:
+    number: int
+    title: str
+    html_url: str
+    labels: list[str]
+    created_at: str
+    comments: int
+    body: str | None
+
+
+@dataclass(frozen=True)
+class GitHubIssueSearch:
+    items: list[GitHubIssue]
+    total_count: int
+    incomplete_results: bool
+
+
 def authorize_url(state: str, code_challenge: str) -> str:
     settings = get_settings()
     query = urlencode(
@@ -96,6 +117,37 @@ def _repo(data: dict[str, Any]) -> GitHubRepo:
         private=bool(data.get("private")),
         owner=data["owner"]["login"],
     )
+
+
+def _issue(data: dict[str, Any]) -> GitHubIssue:
+    return GitHubIssue(
+        number=int(data["number"]),
+        title=data["title"],
+        html_url=data["html_url"],
+        labels=[label["name"] for label in data.get("labels", [])],
+        created_at=data["created_at"],
+        comments=int(data.get("comments") or 0),
+        body=data.get("body"),
+    )
+
+
+def _rate_limited(response: httpx.Response) -> bool:
+    """429, or a 403 with the primary (`x-ratelimit-remaining: 0`) or the secondary (`retry-after`) limit's header."""
+    if response.status_code == 429:
+        return True
+    headers = response.headers
+    return response.status_code == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers)
+
+
+def _retry_after(response: httpx.Response) -> int | None:
+    """Seconds until GitHub takes requests again, when it says so."""
+    wait = response.headers.get("retry-after", "")
+    if wait.isdigit():
+        return int(wait)
+    reset = response.headers.get("x-ratelimit-reset", "")
+    if reset.isdigit():
+        return max(0, int(reset) - int(utcnow().timestamp()))
+    return None
 
 
 def _tokens(body: dict[str, Any]) -> GitHubTokens:
@@ -149,10 +201,11 @@ class GitHubClient:
             raise GitHubUnavailableError("GitHub is unavailable") from exc
         if response.status_code == 401:
             raise GitHubTokenRevokedError()
-        rate_limited = response.status_code == 429 or (
-            response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
-        )
-        if response.status_code >= 500 or rate_limited:
+        if _rate_limited(response):
+            raise GitHubUnavailableError(
+                "GitHub is unavailable", reason="rate_limited", retry_after=_retry_after(response)
+            )
+        if response.status_code >= 500:
             raise GitHubUnavailableError("GitHub is unavailable")
         return response
 
@@ -203,6 +256,49 @@ class GitHubClient:
         if response.status_code != 200:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         return _repo(response.json())
+
+    async def list_labels(self, token: str, owner: str, repo: str, limit: int) -> list[str]:
+        """Names of the repository's labels, at most `limit`. This endpoint answers a bare list, unlike `_pages`.
+
+        It is also the probe for Issues: Read (D4): the search can come back empty instead of refusing.
+        """
+        names: list[str] = []
+        page = 1
+        while True:
+            response = await self._get(token, f"/repos/{owner}/{repo}/labels", {"per_page": PAGE_SIZE, "page": page})
+            if response.status_code == 403:
+                raise GitHubIssuesPermissionError("The GitHub App is missing the Issues: Read permission")
+            if response.status_code != 200:
+                raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+            items: list[dict[str, Any]] = response.json()
+            names.extend(item["name"] for item in items)
+            if len(names) >= limit or len(items) < PAGE_SIZE:
+                return names[:limit]
+            page += 1
+
+    async def search_issues(
+        self, token: str, query: str, page: int, order: SearchOrder = "desc"
+    ) -> GitHubIssueSearch:
+        """One page of `GET /search/issues`, sorted by creation date."""
+        response = await self._get(
+            token,
+            "/search/issues",
+            {"q": query, "sort": "created", "order": order, "per_page": ISSUES_PAGE_SIZE, "page": page},
+        )
+        # GitHub also answers 422 for a repository the user cannot see, so the text cannot blame the filters alone.
+        if response.status_code == 422:
+            raise ValidationFailed(
+                "O GitHub recusou esta busca. Confira o termo, os labels e o acesso ao repositório.",
+                errors=[{"loc": ["query", "q"], "msg": "refused by GitHub"}],
+            )
+        if response.status_code != 200:
+            raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+        data = response.json()
+        return GitHubIssueSearch(
+            items=[_issue(item) for item in data.get("items", [])],
+            total_count=int(data.get("total_count") or 0),
+            incomplete_results=bool(data.get("incomplete_results")),
+        )
 
 
 _client = GitHubClient()

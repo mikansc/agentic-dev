@@ -35,6 +35,16 @@ describe('BoardsSettingsPage (feature 026)', () => {
     expect(items[1]).toHaveAttribute('href', '/projects/p1/settings/boards/SPEC');
   });
 
+  it('starts on the name and returns the focus to the button on close', async () => {
+    render();
+    const open = await screen.findByRole('button', { name: /novo quadro/i });
+    await userEvent.click(open);
+    expect(within(screen.getByRole('dialog', { name: 'Novo quadro' })).getByLabelText('Nome')).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(open).toHaveFocus();
+  });
+
   it('suggests the prefix from the name until it is edited, upper-casing what is typed', async () => {
     render();
     await userEvent.click(await screen.findByRole('button', { name: /novo quadro/i }));

@@ -108,6 +108,8 @@ class GitHubAuthorizationRequiredError(ConflictError):
 
 
 class GitHubUnavailableError(DomainError):
+    """Rate limits carry `reason: "rate_limited"` and `retry_after` (seconds or null) as extras (D4)."""
+
     status_code = 503
     code = "github_unavailable"
 
@@ -117,6 +119,13 @@ class RepoAccessDeniedError(DomainError):
 
     status_code = 403
     code = "repo_access_denied"
+
+
+class GitHubIssuesPermissionError(DomainError):
+    """GitHub refused the labels of the repository: the App lacks Issues: Read on this installation (D4)."""
+
+    status_code = 403
+    code = "github_issues_permission_missing"
 
 
 # ---------- restart / stop of one chain step (feature 016, research R10) ----------
