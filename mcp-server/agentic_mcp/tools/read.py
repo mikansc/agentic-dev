@@ -32,6 +32,7 @@ PROJECT_FIELDS = (
     "max_parallel",
     "worktree_setup_command",
 )
+MODEL_FIELDS = ("id", "title", "identifier", "harness")
 # The API returns at most this many log lines (the most recent ones).
 LOG_FETCH = 2000
 UI_HINT = "o texto completo está na interface web do Agentic Dev."
@@ -309,7 +310,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=READ_ONLY,
-        description="Lista o catálogo de agentes do projeto: nome, descrição, modelo, skills, se pode escrever e quantos usos tem.",
+        description=(
+            "Lista o catálogo de agentes do projeto: nome, descrição, modelo (model_id e o objeto model, nulos no "
+            "modelo padrão), skills, se pode escrever e quantos usos tem."
+        ),
     )
     async def list_agents(project_id: ProjectId, limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
         return paginate(await client.get(f"/projects/{project_id}/agents"), limit, offset)
@@ -317,11 +321,26 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=READ_ONLY,
-        description="Detalhes de um agente, com o prompt completo e onde ele é usado (pipelines do projeto e colunas).",
+        description=(
+            "Detalhes de um agente, com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo "
+            "padrão) e onde ele é usado (pipelines do projeto e colunas)."
+        ),
     )
     async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:
         result: dict[str, Any] = await client.get(f"/projects/{project_id}/agents/{agent_id}")
         return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lista o catálogo de modelos da instância: ID, título, identificador e harness. Use o ID como model_id em "
+            "create_agent e update_agent."
+        ),
+    )
+    async def list_models(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
+        models = await client.get("/models")
+        return paginate([{k: m.get(k) for k in MODEL_FIELDS} for m in models], limit, offset)
 
     @tool(
         mcp,

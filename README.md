@@ -489,10 +489,11 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (55).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (56).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
-`list_agents`, `get_agent`, `get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
+`list_agents`, `get_agent`, `list_models` (ID, título, identificador e harness do catálogo de modelos),
+`get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
 `get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
@@ -502,7 +503,8 @@ arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, d
 `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`, `update_project`,
-`create_agent`, `update_agent`, `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
+`create_agent` e `update_agent` (modelo por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
+e `clear_model=true` volta ao padrão), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
 `produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
 primeiro passo). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
