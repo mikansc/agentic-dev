@@ -64,6 +64,42 @@ class RunModelUsage(BaseModel):
     cost_usd: CostUsd = None
 
 
+# The runner's caps (ADR D3): beyond them it cuts and sets `RunUsage.truncated`.
+MAX_RUN_STEPS = 500
+MAX_STEP_TOOLS = 20
+MAX_TOOL_TARGET_CHARS = 200
+
+OutputKind = Literal["json", "markdown", "text"]
+
+
+def _output_kind(value: Any) -> str | None:
+    return value if value in ("json", "markdown", "text") else None
+
+
+class RunStepTool(BaseModel):
+    """A tool the assistant called in one step: its name and a short summary of the target (never raw input)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(min_length=1, max_length=200)
+    target: str | None = Field(default=None, max_length=MAX_TOOL_TARGET_CHARS)
+
+
+class RunStep(BaseModel):
+    """One assistant message of a run (one model call). No prompt and no response text, only sizes (RF-06)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    position: OptionalCount = None
+    model: str = Field(min_length=1, max_length=200)
+    input_tokens: TokenCount = 0
+    output_tokens: TokenCount = 0
+    cache_read_tokens: TokenCount = 0
+    cache_write_tokens: TokenCount = 0
+    text_chars: TokenCount = 0
+    tools: list[RunStepTool] = Field(default_factory=list)
+
+
 class RunUsage(BaseModel):
     """Claude usage of one execution, as the runner normalizes it (feature 020, contracts/runner-protocol.md).
 
@@ -80,6 +116,14 @@ class RunUsage(BaseModel):
     duration_ms: OptionalCount = None
     num_turns: OptionalCount = None
     models: list[RunModelUsage] = Field(default_factory=list)
+    # Additive (ADR D3, protocol stays v7): absent from older runners. The sum of the steps may differ from the
+    # totals above, since the `result` event also counts subagents' calls.
+    steps: list[RunStep] | None = None
+    output_chars: OptionalCount = None
+    output_kind: Annotated[OutputKind | None, BeforeValidator(_output_kind)] = None
+    tool_signature: list[str] | None = None
+    # The runner cut steps, tools or targets beyond its caps.
+    truncated: bool = False
 
 
 class RunnerRegister(_Msg):
