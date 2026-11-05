@@ -4,7 +4,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeAgent, renderWithProviders } from '../../test/utils';
+import { makeAgent, makeModel, renderWithProviders } from '../../test/utils';
 import { AgentCatalog } from './AgentCatalog';
 
 function apiError(status: number, data: object): AxiosError {
@@ -32,6 +32,19 @@ describe('AgentCatalog', () => {
     expect(within(screen.getByTestId('agent-Reviewer')).queryByText('pode gravar')).not.toBeInTheDocument();
   });
 
+  it('shows the title of the agent model, or the default label', async () => {
+    vi.spyOn(api, 'listAgents').mockResolvedValue([
+      makeAgent({ id: 'a', name: 'Dev', model: makeModel({ title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' }) }),
+      makeAgent({ id: 'b', name: 'Reviewer', model: null }),
+    ]);
+    renderWithProviders(<AgentCatalog projectId="p1" />);
+
+    const dev = await screen.findByTestId('agent-Dev');
+    expect(within(dev).getByText(/Sonnet Rápido/)).toBeInTheDocument();
+    expect(within(dev).queryByText(/claude-sonnet-5-5/)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('agent-Reviewer')).getByText(/modelo padrão/)).toBeInTheDocument();
+  });
+
   it('creates an agent with write access off by default', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([]);
     const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
@@ -47,7 +60,7 @@ describe('AgentCatalog', () => {
     expect(create).toHaveBeenCalledWith('p1', {
       name: 'Analyst',
       description: '',
-      model: null,
+      model_id: null,
       prompt: 'Gather requirements',
       skills: ['docs', 'search'],
       command: null,
@@ -89,11 +102,13 @@ describe('AgentCatalog', () => {
   });
 
   describe('busca', () => {
+    const opus = makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' });
+    const sonnet = makeModel({ id: 'sonnet', title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' });
     const agents = () => [
-      makeAgent({ id: 'a', name: 'Revisor', description: 'revisa pull requests', model: 'opus', skills: ['review'] }),
-      makeAgent({ id: 'b', name: 'Implementador', model: 'sonnet', skills: ['code'] }),
-      makeAgent({ id: 'c', name: 'Testador', model: 'opus', skills: ['speckit-plan'] }),
-      makeAgent({ id: 'd', name: 'Revisão', model: 'opus', skills: [] }),
+      makeAgent({ id: 'a', name: 'Revisor', description: 'revisa pull requests', model: opus, skills: ['review'] }),
+      makeAgent({ id: 'b', name: 'Implementador', model: sonnet, skills: ['code'] }),
+      makeAgent({ id: 'c', name: 'Testador', model: opus, skills: ['speckit-plan'] }),
+      makeAgent({ id: 'd', name: 'Revisão', model: opus, skills: [] }),
     ];
     const allNames = ['Revisor', 'Implementador', 'Testador', 'Revisão'];
 
@@ -158,8 +173,8 @@ describe('AgentCatalog', () => {
     it.each([
       ['plan', 'Testador'],
       ['pull', 'Revisor'],
-      ['sonnet', 'Implementador'],
-    ])('matches skills, description and model (%s)', async (term, name) => {
+      ['rapido', 'Implementador'],
+    ])('matches skills, description and model title (%s)', async (term, name) => {
       const { search } = await renderCatalog();
       await userEvent.type(search, term);
       expect(visible()).toEqual([name]);

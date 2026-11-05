@@ -5,7 +5,7 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Muted, Panel, Row } from '../../styles/ui';
-import { usageLabel, type Agent, type AgentUsage } from '../../types/api';
+import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
 import { AgentForm } from './AgentForm';
 import { filterAgents } from './agentSearch';
 
@@ -68,7 +68,7 @@ function AgentItem({
           <strong>{agent.name}</strong>
           {agent.can_write && <CanWriteBadge />}
           <Muted>
-            {agent.model ?? 'modelo padrão'} · v{agent.version}
+            {modelLabel(agent.model)} · v{agent.version}
           </Muted>
         </Row>
         {agent.description && <span>{agent.description}</span>}

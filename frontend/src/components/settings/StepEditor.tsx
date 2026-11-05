@@ -3,7 +3,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { ExternalLink, GripVertical, Link2, Trash2 } from 'lucide-react';
 import styled from 'styled-components';
 import { Button, Muted } from '../../styles/ui';
-import type { Agent } from '../../types/api';
+import { modelLabel, type Agent } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 
 const Item = styled.li`
@@ -117,7 +117,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
       <Details>
         {agent && (
           <Muted>
-            {agent.model ?? 'modelo padrão'}
+            {modelLabel(agent.model)}
             {agent.skills.length > 0 && ` · ${agent.skills.join(', ')}`}
           </Muted>
         )}

@@ -31,7 +31,7 @@ const WriteToggle = styled.label<{ $on: boolean }>`
 const empty: AgentInput = {
   name: '',
   description: '',
-  model: null,
+  model_id: null,
   prompt: '',
   skills: [],
   command: null,
@@ -40,8 +40,8 @@ const empty: AgentInput = {
 
 function toInput(agent: Agent | null): AgentInput {
   if (!agent) return empty;
-  const { name, description, model, prompt, skills, command, can_write } = agent;
-  return { name, description, model, prompt, skills, command, can_write };
+  const { name, description, model_id, prompt, skills, command, can_write } = agent;
+  return { name, description, model_id, prompt, skills, command, can_write };
 }
 
 interface Props {
@@ -70,7 +70,7 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const skills = skillsText.split(',').map((s) => s.trim()).filter(Boolean);
-    save.mutate({ ...form, skills, name: form.name.trim(), model: form.model?.trim() || null });
+    save.mutate({ ...form, skills, name: form.name.trim() });
   };
   const invalid = !form.name.trim() || !form.prompt.trim();
 
@@ -80,14 +80,6 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
         <Label>
           Nome
           <Input value={form.name} onChange={(e) => set('name', e.target.value)} required maxLength={200} />
-        </Label>
-        <Label>
-          Modelo
-          <Input
-            value={form.model ?? ''}
-            onChange={(e) => set('model', e.target.value || null)}
-            placeholder="claude-sonnet-5-5"
-          />
         </Label>
         <Label className="wide">
           Descrição
