@@ -655,6 +655,8 @@ export interface AgentRun {
   finished_at: string | null;
   /** Claude usage (feature 020); null or absent when the run has none recorded. */
   usage?: RunUsage | null;
+  /** The call recorded for this run (registro de chamadas, D7); null or absent when the run has no usage loaded. */
+  usage_record_id?: string | null;
   /** The handoff version the run's first agent received (feature 027). */
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
 }
@@ -1009,4 +1011,93 @@ export interface RunUsage {
   duration_ms: number | null;
   num_turns: number | null;
   models: RunModelUsage[];
+}
+
+// ---------- agent calls of a project (registro de chamadas, D7) ----------
+
+export type AgentCallSort = 'cost' | 'tokens' | 'steps' | 'date';
+export type SortOrder = 'asc' | 'desc';
+
+/** One call (usage record) in the project list. */
+export interface AgentCall {
+  id: string;
+  agent_run_id: string | null;
+  discover_turn_id: string | null;
+  retry_of_run_id: string | null;
+  source: UsageSource;
+  agent_id: string | null;
+  agent_name: string;
+  agent_version: number | null;
+  stage_kind: string | null;
+  stage_key: string | null;
+  stage_label: string | null;
+  run_status: string;
+  occurred_at: string;
+  state: UsageState;
+  tokens: TokenTotals;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  num_turns: number | null;
+  output_chars: number | null;
+  output_kind: string | null;
+  tool_signature: string | null;
+  /** False when the call has totals only: shown as "sem detalhe por passo". */
+  steps_reported: boolean;
+  steps_count: number | null;
+  mechanical_steps: number | null;
+  tool_call_count: number | null;
+}
+
+export interface AgentCallPage {
+  items: AgentCall[];
+  total: number;
+  limit: number;
+  offset: number;
+  /** Earliest call with per-step detail; null when the project has none. */
+  steps_since: string | null;
+}
+
+export interface AgentCallStepTool {
+  name: string;
+  /** Summarized target of the tool call (e.g. `git commit`), never the full command. */
+  target: string | null;
+}
+
+export interface AgentCallStep {
+  position: number;
+  model: string | null;
+  tokens: TokenTotals;
+  text_chars: number | null;
+  tools: AgentCallStepTool[];
+}
+
+export interface AgentCallDetail extends AgentCall {
+  models: RunModelUsage[];
+  steps: AgentCallStep[];
+}
+
+export interface AgentCallQuery {
+  from: string;
+  to: string;
+  tz: string;
+  agent?: string;
+  stage_kind?: string;
+  stage_key?: string;
+  status?: UsageRunStatus[];
+  state?: UsageState[];
+  sort?: AgentCallSort;
+  order?: SortOrder;
+  limit?: number;
+  offset?: number;
+}
+
+/** A stage a call happened in (from the call groups), to fill the stage filter. */
+export interface AgentCallStageOption {
+  stage_kind: string | null;
+  stage_key: string | null;
+  stage_label: string | null;
+}
+
+export interface AgentCallGroupList {
+  items: AgentCallStageOption[];
 }

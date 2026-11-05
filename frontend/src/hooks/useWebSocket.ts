@@ -39,6 +39,9 @@ export const queryKeys = {
   githubIssues: (projectId: string, filters: object) => ['githubIssues', projectId, filters] as const,
   githubLabels: (projectId: string) => ['githubLabels', projectId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
+  agentCalls: (projectId: string, query: object) => ['usage', 'calls', projectId, query] as const,
+  agentCall: (projectId: string, callId: string) => ['usage', 'call', projectId, callId] as const,
+  agentCallStages: (projectId: string, query: object) => ['usage', 'call-stages', projectId, query] as const,
   usageAgents: (projectId: string) => ['usage', 'agents', projectId] as const,
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
 };
