@@ -6,14 +6,22 @@ import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import type { CatalogModel, CatalogModelUsage } from '../../types/api';
 import { Modal } from '../layout/Modal';
 import { ModelImpactDialog } from './ModelImpactDialog';
-import { identifierError, modelChanges, modelWriteErrors, titleError, type ModelForm } from './modelRules';
+import {
+  identifierError,
+  initialForm,
+  modelChanges,
+  modelCreation,
+  modelWriteErrors,
+  titleError,
+  type ModelForm,
+} from './modelRules';
 
 /** Registers a model, or edits `model`. A new identifier of a model in use shows its impact first; a title just saves. */
 export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null; onClose: () => void }) {
   const queryClient = useQueryClient();
   const titleErrorId = useId();
   const identifierErrorId = useId();
-  const [form, setForm] = useState<ModelForm>({ title: model?.title ?? '', identifier: model?.identifier ?? '' });
+  const [form, setForm] = useState<ModelForm>(initialForm(model));
   const [touched, setTouched] = useState(false);
   const [impact, setImpact] = useState<CatalogModelUsage[] | null>(null);
   const changes = model ? modelChanges(model, form) : null;
@@ -29,7 +37,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
     mutationFn: () =>
       model
         ? api.updateModel(model.id, modelChanges(model, form))
-        : api.createModel({ title: form.title.trim(), identifier: form.identifier.trim(), harness: 'claude' }),
+        : api.createModel(modelCreation(form)),
     onSuccess: () => {
       invalidateModelQueries(queryClient);
       onClose();
@@ -47,7 +55,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
   const titleMessage = (touched && localErrors.title) || serverErrors.title;
   const identifierMessage = (touched && localErrors.identifier) || serverErrors.identifier;
 
-  const edit = (field: keyof ModelForm) => (e: ChangeEvent<HTMLInputElement>) => {
+  const edit = (field: 'title' | 'identifier') => (e: ChangeEvent<HTMLInputElement>) => {
     // What is being checked or saved must stay what the form shows.
     if (busy) return;
     setForm((current) => ({ ...current, [field]: e.target.value }));
