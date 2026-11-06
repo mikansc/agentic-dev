@@ -27,6 +27,7 @@ export const queryKeys = {
   epicProgress: (projectId: string, epicId: string) => ['epicProgress', projectId, epicId] as const,
   decisionVersions: (projectId: string, epicId: string, key: string) =>
     ['decisionVersions', projectId, epicId, key] as const,
+  epicUsage: (projectId: string, epicId: string) => ['epicUsage', projectId, epicId] as const,
   epicReport: (projectId: string, epicId: string) => ['epicReport', projectId, epicId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
   agents: (projectId: string) => ['agents', projectId] as const,
@@ -74,6 +75,7 @@ function dropFromEpics(client: QueryClient, projectId: string, cardId: string, k
 function invalidateEpicDerived(client: QueryClient, projectId: string, epicId: string): void {
   void client.invalidateQueries({ queryKey: queryKeys.epicProgress(projectId, epicId) });
   void client.invalidateQueries({ queryKey: queryKeys.epicReport(projectId, epicId) });
+  void client.invalidateQueries({ queryKey: queryKeys.epicUsage(projectId, epicId) });
   void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
 }
 
