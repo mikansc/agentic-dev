@@ -8,6 +8,7 @@ import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
 import { modelLabel, type Agent, type AgentInput } from '../../types/api';
 import { Modal } from '../layout/Modal';
+import { ToolUseWarning } from '../settings/ToolUseWarning';
 
 const Fields = styled.form`
   display: grid;
@@ -97,6 +98,9 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
             ))}
           </Input>
         </Label>
+        <div className="wide">
+          <ToolUseWarning />
+        </div>
         <Label className="wide">
           Descrição
           <Input
