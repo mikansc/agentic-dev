@@ -380,6 +380,15 @@ def _ratio(cost: Decimal | None, count: int) -> float | None:
     return None if cost is None or count == 0 else round(float(cost / count), 6)
 
 
+def _cost_source(sources: set[str]) -> Literal["cli", "calculated", "mixed"] | None:
+    """The shared source of the costed lines, `mixed` when both appear, None when no line has a cost."""
+    if not sources:
+        return None
+    if len(sources) > 1:
+        return "mixed"
+    return COST_CALCULATED if COST_CALCULATED in sources else COST_CLI
+
+
 @dataclass
 class _Acc:
     """Running sums of a group of usage records."""
@@ -476,7 +485,10 @@ async def summarize(
     ).all()
     model_rows = (
         await session.execute(
-            select(UsageRecordModel.model, UsageRecordModel.cost_usd, *(getattr(UsageRecordModel, n) for n in TOKEN_FIELDS))
+            select(
+                UsageRecordModel.model, UsageRecordModel.cost_usd, UsageRecordModel.cost_source,
+                *(getattr(UsageRecordModel, n) for n in TOKEN_FIELDS),
+            )
             .join(UsageRecord, UsageRecord.id == UsageRecordModel.usage_record_id)
             .where(*conditions)
         )
@@ -550,15 +562,18 @@ async def summarize(
         current = _next_bucket(current, granularity)
 
     models: dict[str, list[Any]] = {}
+    all_sources: set[str] = set()
     for m in model_rows:
-        entry = models.setdefault(m.model, [None, [0, 0, 0, 0]])
+        entry = models.setdefault(m.model, [None, [0, 0, 0, 0], set()])
         if m.cost_usd is not None:
             entry[0] = (entry[0] or Decimal(0)) + m.cost_usd
+            entry[2].add(m.cost_source)
+            all_sources.add(m.cost_source)
         for i, name in enumerate(TOKEN_FIELDS):
             entry[1][i] += getattr(m, name)
     model_list = [
-        UsageModelRow(model=name, cost_usd=_money(cost), tokens=_token_totals(tokens))
-        for name, (cost, tokens) in models.items()
+        UsageModelRow(model=name, cost_usd=_money(cost), tokens=_token_totals(tokens), cost_source=_cost_source(sources))
+        for name, (cost, tokens, sources) in models.items()
     ]
     model_list.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.model))
 
@@ -572,6 +587,7 @@ async def summarize(
             runs_with_cost=totals.with_cost,
             avg_cost_per_run=_ratio(totals.cost, totals.with_cost),
             no_data_runs=totals.no_data,
+            mixed_cost_sources={COST_CLI, COST_CALCULATED} <= all_sources,
         ),
         series=UsageSeries(series_keys=series_keys, buckets=buckets),
         agents=agents,
