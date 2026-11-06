@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agentic_runner.executor import (
+    redact,
     AGENTIC_MCP_DENIED,
     DEFAULT_AGENT_COMMAND,
     DISCOVER_AGENT_COMMAND,
@@ -975,3 +976,73 @@ async def test_shutdown_cancels_pending_releases(repo: Path) -> None:
     await asyncio.wait_for(executor.shutdown(), 5)
     assert task.cancelled()
     assert executor.maintenance_tasks == []
+
+
+# ---------- agent_env (provider profiles, D5) ----------
+
+ENV_PROBE = "printf '%s|%s|%s|%s|%s' \"$ANTHROPIC_BASE_URL\" \"${{ANTHROPIC_AUTH_TOKEN:+token-set}}\" \"$OTHER_KEY\" \"$AGENTIC_AGENT_NAME\" \"{model_flags}\""
+
+
+async def test_agent_env_reaches_the_agent_process_with_the_model_flag(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec, agent_command=ENV_PROBE)
+    env = {"ANTHROPIC_BASE_URL": "https://provider.test", "ANTHROPIC_AUTH_TOKEN": "tok-1"}
+    await executor.run_card_job(card_job([{"name": "Dev", "model": "glm-4.6", "agent_env": env}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "https://provider.test|token-set||Dev|--model glm-4.6" in rec.output()
+
+
+async def test_agent_env_ignores_keys_outside_the_allowlist(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OTHER_KEY", raising=False)
+    rec = Recorder()
+    executor = Executor(repo, rec, agent_command=ENV_PROBE)
+    env = {"ANTHROPIC_BASE_URL": "https://p.test", "OTHER_KEY": "leaked", "PATH": "/nowhere"}
+    await executor.run_card_job(card_job([{"name": "Dev", "agent_env": env}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "https://p.test|||Dev|" in rec.output() and "leaked" not in rec.output()
+
+
+async def test_agentic_variables_win_over_agent_env(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec, agent_command="printf '%s' \"$AGENTIC_AGENT_NAME\"")
+    await executor.run_card_job(card_job([{"name": "Dev", "agent_env": {"AGENTIC_AGENT_NAME": "evil"}}]))
+    assert rec.output().count("Dev") >= 1 and "evil" not in rec.output()
+
+
+async def test_step_without_agent_env_keeps_the_inherited_environment(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://inherited.test")
+    rec = Recorder()
+    await Executor(repo, rec, agent_command=ENV_PROBE).run_card_job(card_job([{"name": "Dev"}]))
+    assert "https://inherited.test|" in rec.output()
+
+
+SENTINEL = "sk-sentinel-7f3a9c"
+
+
+def test_redact_replaces_every_occurrence() -> None:
+    assert redact(f"a {SENTINEL} b {SENTINEL}", SENTINEL) == "a *** b ***"
+    assert redact("nothing", SENTINEL) == "nothing" and redact("text", None) == "text"
+
+
+async def test_token_never_appears_in_logs_or_reports_when_the_agent_echoes_it(repo: Path) -> None:
+    rec = Recorder()
+    command = "echo out $ANTHROPIC_AUTH_TOKEN; echo err $ANTHROPIC_AUTH_TOKEN >&2"
+    await Executor(repo, rec).run_card_job(
+        card_job([{"name": "Dev", "command": command, "agent_env": {"ANTHROPIC_AUTH_TOKEN": SENTINEL}}])
+    )
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "out ***" in rec.output() and "err ***" in rec.output()
+    assert SENTINEL not in json.dumps(rec.messages)
+
+
+async def test_token_is_redacted_from_the_failure_message(repo: Path, tmp_path: Path) -> None:
+    command = events_command(
+        tmp_path, {"type": "result", "subtype": "error", "is_error": True, "result": f"401 bad key {SENTINEL}"}
+    )
+    rec = Recorder()
+    await Executor(repo, rec).run_card_job(
+        card_job([{"name": "Dev", "command": command, "agent_env": {"ANTHROPIC_AUTH_TOKEN": SENTINEL}}])
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed" and "401 bad key ***" in run["error"]
+    assert SENTINEL not in json.dumps(rec.messages)

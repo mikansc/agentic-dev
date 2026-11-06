@@ -53,6 +53,10 @@ DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {model_
 # Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
+# The only variables a step's `agent_env` may set in the agent process (provider profiles, D5).
+AGENT_ENV_ALLOWED = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")
+AGENT_TOKEN_KEY = "ANTHROPIC_AUTH_TOKEN"
+REDACTED = "***"
 AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"]
 
 
@@ -117,6 +121,17 @@ class BuiltinActionError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def agent_env(step: dict[str, Any]) -> dict[str, str]:
+    """The step's `agent_env` limited to the allowed keys; anything else is ignored."""
+    raw = step.get("agent_env") or {}
+    return {key: str(raw[key]) for key in AGENT_ENV_ALLOWED if raw.get(key)}
+
+
+def redact(text: str, secret: str | None) -> str:
+    """Replaces every occurrence of `secret` in `text` with `***`."""
+    return text.replace(secret, REDACTED) if secret else text
 
 
 def _now() -> str:
@@ -462,14 +477,16 @@ class Executor:
         self,
         step: dict[str, Any],
         prompt: str,
-        log: Log,
+        emit_log: Log,
         *,
         cwd: Path,
         command: str | None = None,
         stderr: list[str] | None = None,
         parser: AgentOutputParser | None = None,
     ) -> AgentOutputParser:
+        # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
+            **agent_env(step),
             "AGENTIC_AGENT_NAME": step["name"],
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
@@ -478,6 +495,11 @@ class Executor:
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
         parser = parser or AgentOutputParser(cwd)
+        # The token never reaches a log or a failure message (D6).
+        token = agent_env(step).get(AGENT_TOKEN_KEY)
+
+        async def log(stream: str, chunk: str) -> None:
+            await emit_log(stream, redact(chunk, token))
 
         async def on_output(stream: str, chunk: str) -> None:
             if stream == "stderr" and stderr is not None:
@@ -491,12 +513,12 @@ class Executor:
         try:
             command = command or render_command(self.agent_command, step, prompt, self.policy)
         except ValueError as exc:
-            raise AgentFailed(f"Agent '{step['name']}' cannot run: {exc}", parser) from exc
+            raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact(str(exc), token)}", parser) from exc
         code = await run_streaming(command, cwd, on_output, env=env)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
-            raise AgentFailed(f"Agent '{step['name']}' reported an error: {parser.output[:500]}", parser)
+            raise AgentFailed(f"Agent '{step['name']}' reported an error: {redact(parser.output[:500], token)}", parser)
         await log("system", f"✔ Agent '{step['name']}' finished\n")
         return parser
 
@@ -527,6 +549,7 @@ class Executor:
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         snap: workspace_guard.Snapshot | None = None
         parser = AgentOutputParser(cwd)
+        token = agent_env(step).get(AGENT_TOKEN_KEY)
         try:
             if not step.get("can_write"):
                 try:
@@ -553,15 +576,15 @@ class Executor:
                     )
             if finish is not None:
                 result.update(finish(step, parser))
-            result.update(status="success", output=parser.output, skills_called=parser.skills_called)
+            result.update(status="success", output=redact(parser.output, token), skills_called=parser.skills_called)
             return parser.output
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
             raise
         except Exception as exc:
             if isinstance(exc, AgentFailed) and exc.parser is not None:
-                result.update(output=exc.parser.output, skills_called=exc.parser.skills_called)
-            result.update(status="failed", error=str(exc))
+                result.update(output=redact(exc.parser.output, token), skills_called=exc.parser.skills_called)
+            result.update(status="failed", error=redact(str(exc), token))
             raise
         finally:
             result["finished_at"] = _now()
