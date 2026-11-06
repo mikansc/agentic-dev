@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models import (
+    ModelCatalogEntry,
     AgentRun,
     AgentRunStatus,
     DiscoverIdea,
@@ -558,3 +559,105 @@ async def _run_id(session: AsyncSession, job: uuid.UUID) -> uuid.UUID:
     run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
     assert run is not None
     return run.id
+
+
+# ---------- calculated cost (D7) ----------
+
+
+def add_priced_model(identifier: str, price_in: str | None, price_out: str | None) -> None:
+    async def work(session: AsyncSession) -> None:
+        session.add(
+            ModelCatalogEntry(
+                title=identifier,
+                identifier=identifier,
+                input_price_per_mtok=None if price_in is None else Decimal(price_in),
+                output_price_per_mtok=None if price_out is None else Decimal(price_out),
+            )
+        )
+        await session.commit()
+
+    run_db(work)
+
+
+def set_price(identifier: str, price_in: str, price_out: str) -> None:
+    async def work(session: AsyncSession) -> None:
+        entry = await session.scalar(select(ModelCatalogEntry).where(ModelCatalogEntry.identifier == identifier))
+        assert entry is not None
+        entry.input_price_per_mtok, entry.output_price_per_mtok = Decimal(price_in), Decimal(price_out)
+        await session.commit()
+
+    run_db(work)
+
+
+def million_usage(model: str = "glm-5", state: str = "complete", **model_extra: int) -> dict[str, Any]:
+    line = {"model": model, "input_tokens": 2_000_000, "output_tokens": 1_000_000, "cache_read_tokens": 0,
+            "cache_write_tokens": 0, "cost_usd": 0.5, **model_extra}
+    return {**COMPLETE, "state": state, "cost_usd": 0.5 if state == "complete" else None, "models": [line]}
+
+
+def test_calculate_cost_ignores_cache_tokens() -> None:
+    assert usage_service.calculate_cost(2_000_000, 1_000_000, Decimal(3), Decimal(15)) == Decimal(21)
+    assert usage_service.calculate_cost(0, 0, Decimal(0), Decimal(0)) == Decimal(0)
+
+
+def test_priced_model_cost_is_calculated_and_recorded(client: TestClient) -> None:
+    add_priced_model("glm-5", "3", "15")
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=million_usage(cache_read_tokens=9_000_000, cache_write_tokens=9_000_000))
+    [record] = records()
+    [line] = record.models
+    assert (line.cost_usd, line.cost_source) == (Decimal(21), "calculated")
+    assert (record.cost_usd, record.cost_source) == (Decimal(21), "calculated")
+
+
+def test_price_change_does_not_touch_recorded_cost(client: TestClient) -> None:
+    add_priced_model("glm-5", "3", "15")
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=million_usage())
+    set_price("glm-5", "30", "150")
+    [record] = records()
+    assert record.models[0].cost_usd == Decimal(21)
+    other = chain_card(client, project["id"], status="running")
+    second = add_card_run(other, 0, make_agent(client, project["id"], name="Other")["id"], "running")
+    finish_run(client, project["id"], second, usage=million_usage())
+    assert sorted(r.cost_usd for r in records()) == [Decimal(21), Decimal(210)]
+
+
+def test_model_without_both_prices_keeps_the_cli_cost(client: TestClient) -> None:
+    add_priced_model("glm-5", "3", None)
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=million_usage())
+    [record] = records()
+    assert (record.models[0].cost_usd, record.models[0].cost_source) == (Decimal("0.5"), "cli")
+    assert (record.cost_usd, record.cost_source) == (Decimal("0.5"), "cli")
+
+
+def test_model_missing_from_the_catalog_keeps_the_cli_cost(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=million_usage(model="unlisted"))
+    [record] = records()
+    assert (record.models[0].cost_usd, record.models[0].cost_source) == (Decimal("0.5"), "cli")
+
+
+def test_calculated_cost_is_kept_when_the_state_is_not_complete(client: TestClient) -> None:
+    add_priced_model("glm-5", "3", "15")
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, status="cancelled", usage=million_usage(state="partial"))
+    [record] = records()
+    assert (record.state, record.cost_usd) == ("partial", None)
+    assert (record.models[0].cost_usd, record.models[0].cost_source) == (Decimal(21), "calculated")
+
+
+def test_record_total_is_the_sum_of_the_model_lines(client: TestClient) -> None:
+    add_priced_model("glm-5", "3", "15")
+    project, _, job = card_run(client)
+    usage = million_usage()
+    usage["models"].append({"model": "claude-opus-5-5", "input_tokens": 10, "output_tokens": 10,
+                            "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.25})
+    finish_run(client, project["id"], job, usage=usage)
+    [record] = records()
+    assert {m.model: (m.cost_usd, m.cost_source) for m in record.models} == {
+        "glm-5": (Decimal(21), "calculated"),
+        "claude-opus-5-5": (Decimal("0.25"), "cli"),
+    }
+    assert record.cost_usd == Decimal("21.25")
