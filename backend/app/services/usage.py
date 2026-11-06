@@ -16,8 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     Agent,
     AgentRun,
+    DiscoverIdea,
     DiscoverTurn,
     Project,
+    TaskCard,
     UsageRecord,
     UsageRecordModel,
     UsageSource,
@@ -47,6 +49,16 @@ TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_wri
 
 def _decimal(value: float | None) -> Decimal | None:
     return None if value is None else Decimal(str(value))
+
+
+async def _epic_of(session: AsyncSession, run: AgentRun | None, turn: DiscoverTurn | None) -> uuid.UUID | None:
+    """The epic a run or turn belongs to: the run's, else its card's, else its idea's; None if standalone."""
+    if run is not None:
+        if run.epic_id is not None or run.card_id is None:
+            return run.epic_id
+        return await session.scalar(select(TaskCard.epic_id).where(TaskCard.id == run.card_id))
+    assert turn is not None
+    return await session.scalar(select(DiscoverIdea.epic_id).where(DiscoverIdea.id == turn.idea_id))
 
 
 async def record_usage(
@@ -88,6 +100,7 @@ async def record_usage(
         agent_run_id=run.id if run is not None else None,
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
+        epic_id=await _epic_of(session, run, turn),
         source=source,
         agent_id=agent_id,
         agent_name=str(snapshot.get("name") or "?")[:200],
