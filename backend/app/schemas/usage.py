@@ -35,6 +35,15 @@ class UsageTotals(BaseModel):
     no_data_runs: int
 
 
+class EpicUsageRead(BaseModel):
+    """All the consumption of one epic, over its whole history (Discover, card generation and cards)."""
+
+    cost_usd: float
+    tokens: TokenTotals
+    runs: int
+    no_data_runs: int
+
+
 class UsageBucket(BaseModel):
     start: date
     cost_usd: dict[str, float]

@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.schemas.usage import (
+    EpicUsageRead,
     Granularity,
     TokenTotals,
     UsageAgentOption,
@@ -444,6 +445,30 @@ async def summarize(
         series=UsageSeries(series_keys=series_keys, buckets=buckets),
         agents=agents,
         models=model_list,
+    )
+
+
+async def epic_usage(session: AsyncSession, epic_id: uuid.UUID) -> EpicUsageRead:
+    """Total consumption of an epic over its whole history, in one aggregate query.
+
+    `no_data_runs` counts the records without a cost (no data or partial): their tokens are summed, their US$ is not."""
+    sums = [func.coalesce(func.sum(getattr(UsageRecord, name)), 0) for name in TOKEN_FIELDS]
+    row = (
+        await session.execute(
+            select(
+                func.count(UsageRecord.id),
+                func.count(UsageRecord.id).filter(UsageRecord.cost_usd.is_(None)),
+                func.sum(UsageRecord.cost_usd),
+                *sums,
+            ).where(UsageRecord.epic_id == epic_id)
+        )
+    ).one()
+    runs, no_data, cost, *tokens = row
+    return EpicUsageRead(
+        cost_usd=_money(None if cost is None else Decimal(str(cost))) or 0.0,
+        tokens=_token_totals([int(t) for t in tokens]),
+        runs=runs,
+        no_data_runs=no_data,
     )
 
 
