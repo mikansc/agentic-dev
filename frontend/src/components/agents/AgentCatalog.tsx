@@ -151,27 +151,27 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
       {remove.error && !blocked && <ErrorText role="alert">{errorMessage(remove.error)}</ErrorText>}
       {list.length > 0 && (
         <>
-        <Input
-          type="search"
-          aria-label="Buscar agentes"
-          placeholder="Buscar por nome, descrição, modelo ou skill…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setQuery('');
-          }}
-        />
-        <Row $justify="flex-end">
-          <Button
-            $variant="ghost"
-            aria-pressed={view === 'grid'}
-            aria-label="Visualizar agentes em grade"
-            title="Alternar entre lista e grade (até 3 colunas)"
-            onClick={() => setView((v) => (v === 'grid' ? 'list' : 'grid'))}
-          >
-            <LayoutGrid size={14} /> Grade
-          </Button>
-        </Row>
+          <Input
+            type="search"
+            aria-label="Buscar agentes"
+            placeholder="Buscar por nome, descrição, modelo ou skill…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQuery('');
+            }}
+          />
+          <Row $justify="flex-end">
+            <Button
+              $variant="ghost"
+              aria-pressed={view === 'grid'}
+              aria-label="Visualizar agentes em grade"
+              title="Alternar entre lista e grade (até 3 colunas)"
+              onClick={() => setView((v) => (v === 'grid' ? 'list' : 'grid'))}
+            >
+              <LayoutGrid size={14} /> Grade
+            </Button>
+          </Row>
         </>
       )}
       {list.length === 0 ? (
