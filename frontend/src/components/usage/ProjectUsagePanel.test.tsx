@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
-import { renderWithProviders } from '../../test/utils';
+import { makeEpicSummary, renderWithProviders } from '../../test/utils';
 import { makeUsageSummary } from '../../test/usage';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
@@ -9,6 +9,8 @@ vi.mock('./UsageChart', () => ({ default: () => <div data-testid="usage-chart" /
 
 const render = (route = '/projects/p1/settings/usage') =>
   renderWithProviders(<ProjectUsagePanel projectId="p1" />, { route, path: '/projects/:projectId/settings/:tab' });
+const EPIC_A = '11111111-1111-4111-8111-111111111111';
+const EPIC_B = '22222222-2222-4222-8222-222222222222';
 const lastQuery = () => vi.mocked(api.getUsageSummary).mock.lastCall?.[0];
 
 describe('ProjectUsagePanel', () => {
@@ -18,6 +20,10 @@ describe('ProjectUsagePanel', () => {
       { key: 'deleted:p1:Old', name: 'Old', project_id: 'p1', project_name: 'Alpha', deleted: true },
     ]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: EPIC_A, title: 'Autenticação' })]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([
+      makeEpicSummary({ id: EPIC_B, title: 'Legado', archived_at: '2026-10-01T10:00:00Z' }),
+    ]);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -59,6 +65,46 @@ describe('ProjectUsagePanel', () => {
     await waitFor(() => expect(lastQuery()).toMatchObject({ source: 'card', project_id: 'p1' }));
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agente' }), 'a1');
     await waitFor(() => expect(lastQuery()).toMatchObject({ agent: 'a1', project_id: 'p1' }));
+  });
+
+  it('lists all epics, marks the archived ones and filters by epic or by none', async () => {
+    render();
+    const epic = await screen.findByRole('combobox', { name: 'Épico' });
+    await waitFor(() => expect(within(epic).getByRole('option', { name: 'Legado (arquivado)' })).toBeInTheDocument());
+    expect(within(epic).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Todos os épicos',
+      'Sem épico',
+      'Autenticação',
+      'Legado (arquivado)',
+    ]);
+    expect(lastQuery()).not.toHaveProperty('epic_id');
+    await userEvent.selectOptions(epic, EPIC_A);
+    await waitFor(() => expect(lastQuery()).toMatchObject({ epic_id: EPIC_A, project_id: 'p1' }));
+    await userEvent.selectOptions(epic, 'none');
+    await waitFor(() => expect(lastQuery()?.epic_id).toBe('none'));
+    await userEvent.selectOptions(epic, '');
+    await waitFor(() => expect(lastQuery()).not.toHaveProperty('epic_id'));
+  });
+
+  it('reads the epic from the URL', async () => {
+    render(`/projects/p1/settings/usage?epic=${EPIC_B}`);
+    await screen.findByRole('region', { name: 'Runs' });
+    expect(lastQuery()?.epic_id).toBe(EPIC_B);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Épico' })).toHaveValue(EPIC_B));
+  });
+
+  it('tolerates an epic in the URL that is not in the list', async () => {
+    const missing = '33333333-3333-4333-8333-333333333333';
+    render(`/projects/p1/settings/usage?epic=${missing}`);
+    await screen.findByRole('region', { name: 'Runs' });
+    expect(lastQuery()?.epic_id).toBe(missing);
+    expect(within(screen.getByRole('combobox', { name: 'Épico' })).getByRole('option', { name: 'Épico não encontrado' })).toBeInTheDocument();
+  });
+
+  it('ignores an epic in the URL that is neither an id nor none', async () => {
+    render('/projects/p1/settings/usage?epic=bogus');
+    await screen.findByRole('region', { name: 'Runs' });
+    expect(lastQuery()).not.toHaveProperty('epic_id');
   });
 
   it('ignores a project in the URL', async () => {
