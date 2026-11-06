@@ -987,6 +987,8 @@ export interface UsageQuery {
   agent?: string;
   source?: UsageSource;
   status?: UsageRunStatus[];
+  /** An epic id or `none` (usage without an epic). */
+  epic_id?: string;
 }
 
 export interface RunModelUsage {
