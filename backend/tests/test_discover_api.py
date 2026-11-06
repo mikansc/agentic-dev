@@ -9,7 +9,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import DiscoverIdea, DiscoverTurn, Epic, IdeaKind
+from app.models import DiscoverIdea, DiscoverTurn, Epic, IdeaKind, UsageRecord
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
 from tests.conftest import (
@@ -484,6 +484,28 @@ def test_confirm_creates_the_epic_with_the_prd_approved(client: TestClient) -> N
     # Confirming is the PRD's approval (feature 029).
     assert epic["status"] == "planning"
     assert epic["prd_approved_at"] is not None and epic["prd_approved_by"] == ADMIN_LOGIN
+
+
+def test_confirm_links_the_turns_usage_to_the_new_epic(client: TestClient) -> None:
+    project = make_project(client)
+    other_project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+    with runner_online(client, other_project) as other_runner:
+        other = replied_idea(client, other_project, other_runner)
+
+    async def usage_of(session: AsyncSession, idea_id: str) -> list[uuid.UUID | None]:
+        turns = select(DiscoverTurn.id).where(DiscoverTurn.idea_id == uuid.UUID(idea_id))
+        rows = await session.scalars(select(UsageRecord.epic_id).where(UsageRecord.discover_turn_id.in_(turns)))
+        return list(rows)
+
+    before = run_db(lambda s: usage_of(s, idea["id"]))
+    assert len(before) >= 2 and set(before) == {None}
+    response = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "objective": "", "prd": "P"})
+    assert response.status_code == 201, response.text
+    epic_id = uuid.UUID(response.json()["epic_id"])
+    assert set(run_db(lambda s: usage_of(s, idea["id"]))) == {epic_id}
+    assert set(run_db(lambda s: usage_of(s, other["id"]))) == {None}
 
 
 def test_epic_without_idea_has_no_source(client: TestClient) -> None:
