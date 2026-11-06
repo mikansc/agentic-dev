@@ -18,12 +18,14 @@ from app.schemas.epic import (
 )
 from app.schemas.epic_report import SNAPSHOT_SCHEMAS, EpicReport
 from app.schemas.tech_decision import ApproveRequest, ReviewRequest, TechDecisionVersionRead
+from app.schemas.usage import EpicUsageRead
 from app.services import epic_archive as archive_service
 from app.services import epic_execution as execution_service
 from app.services import epic_report as report_service
 from app.services import epic_technical as technical_service
 from app.services import epics as service
 from app.services import projects as project_service
+from app.services import usage as usage_service
 from app.services.errors import ArchivePermanentError, NotFoundError
 
 router = APIRouter(tags=["epics"])
@@ -81,6 +83,12 @@ async def update_epic(project_id: uuid.UUID, epic_id: uuid.UUID, data: EpicUpdat
 async def epic_progress(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicProgress:
     """Total and done cards, and the active ones per column of each board they are on."""
     return await service.progress(session, await _get(session, project_id, epic_id))
+
+
+@router.get("/projects/{project_id}/epics/{epic_id}/usage", response_model=EpicUsageRead)
+async def epic_usage(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicUsageRead:
+    """Tokens and US$ spent on the epic, over its whole history (Discover, card generation and cards)."""
+    return await usage_service.epic_usage(session, (await _get(session, project_id, epic_id)).id)
 
 
 @router.post(

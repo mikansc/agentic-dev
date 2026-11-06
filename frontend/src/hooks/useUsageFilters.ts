@@ -19,6 +19,8 @@ export interface UsageFilters {
   order: SortOrder;
   /** Zero-based page of the call list. */
   page: number;
+  /** An epic id, `none` for usage without an epic, or null for all. */
+  epic: string | null;
 }
 
 export const CALLS_PAGE_SIZE = 50;
@@ -31,6 +33,7 @@ export const DEFAULT_PERIOD: UsagePeriod = '30d';
 const PERIODS: UsagePeriod[] = ['7d', '30d', 'month', 'custom'];
 const SOURCES: UsageSource[] = ['card', 'epic', 'discover'];
 const STATUSES: UsageRunStatus[] = ['success', 'failed', 'cancelled'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** `YYYY-MM-DD` of a date in the browser's time zone. */
@@ -65,11 +68,13 @@ export function useUsageFilters(projectId: string) {
     const source = params.get('source') as UsageSource | null;
     const sort = params.get('sort') as AgentCallSort | null;
     const page = Number(params.get('page'));
+    const epic = params.get('epic');
     return {
       period,
       ...range,
       agent: params.get('agent'),
       source: source && SOURCES.includes(source) ? source : null,
+      epic: epic && (epic === 'none' || UUID.test(epic)) ? epic : null,
       status: (params.get('status') ?? '').split(',').filter((s): s is UsageRunStatus => STATUSES.includes(s as UsageRunStatus)),
       stage: params.get('stage'),
       state: (params.get('state') ?? '').split(',').filter((s): s is UsageState => STATES.includes(s as UsageState)),
@@ -97,6 +102,7 @@ export function useUsageFilters(projectId: string) {
       if (next.sort !== DEFAULT_SORT) out.set('sort', next.sort);
       if (next.order !== DEFAULT_ORDER) out.set('order', next.order);
       if (next.page > 0) out.set('page', String(next.page));
+      if (next.epic) out.set('epic', next.epic);
       setParams(out, { replace: true });
     },
     [filters, setParams],
@@ -111,6 +117,7 @@ export function useUsageFilters(projectId: string) {
       ...(filters.agent ? { agent: filters.agent } : {}),
       ...(filters.source ? { source: filters.source } : {}),
       ...(filters.status.length ? { status: filters.status } : {}),
+      ...(filters.epic ? { epic_id: filters.epic } : {}),
     }),
     [filters, projectId],
   );

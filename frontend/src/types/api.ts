@@ -929,6 +929,15 @@ export interface UsageTotals {
   no_data_runs: number;
 }
 
+/** GET /projects/{id}/epics/{id}/usage: everything the epic consumed, over its whole history. */
+export interface EpicUsage {
+  cost_usd: number;
+  tokens: TokenTotals;
+  runs: number;
+  /** Records without a cost: their tokens are in `tokens`, their US$ is not in `cost_usd` (partial estimate). */
+  no_data_runs: number;
+}
+
 export interface UsageBucket {
   start: string;
   cost_usd: Record<string, number>;
@@ -989,6 +998,8 @@ export interface UsageQuery {
   agent?: string;
   source?: UsageSource;
   status?: UsageRunStatus[];
+  /** An epic id or `none` (usage without an epic). */
+  epic_id?: string;
 }
 
 export interface RunModelUsage {

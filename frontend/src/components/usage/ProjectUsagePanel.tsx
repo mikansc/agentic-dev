@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import styled from 'styled-components';
+import { useUsageEpics } from '../../hooks/useUsageEpics';
 import { useUsageFilters } from '../../hooks/useUsageFilters';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
@@ -32,6 +33,7 @@ function formatDay(iso: string): string {
 /** Claude usage of one project (feature 020), in the usage tab of the project properties. */
 export function ProjectUsagePanel({ projectId }: { projectId: string }) {
   const { filters, query, callQuery, update } = useUsageFilters(projectId);
+  const epics = useUsageEpics(projectId);
   const agents = useQuery({ queryKey: queryKeys.usageAgents(projectId), queryFn: () => api.getUsageAgents(projectId) });
   const summary = useQuery({ queryKey: queryKeys.usageSummary(query), queryFn: () => api.getUsageSummary(query) });
   const data = summary.data;
@@ -40,7 +42,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
   return (
     <>
       <Muted>Tokens e custo estimado das execuções do Claude disparadas pela plataforma neste projeto.</Muted>
-      <UsageFilters filters={filters} agents={agents.data ?? []} onChange={update} />
+      <UsageFilters filters={filters} agents={agents.data ?? []} epics={epics} onChange={update} />
       {summary.isPending && <Muted>Carregando…</Muted>}
       {summary.error && (
         <Row $gap={2}>

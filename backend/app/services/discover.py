@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -35,6 +35,7 @@ from app.models import (
     IdeaStatus,
     PipelineScope,
     PipelineStep,
+    UsageRecord,
 )
 from app.models.discover import IDEA_TITLE_MAX
 from app.models.mixins import utcnow
@@ -671,6 +672,12 @@ async def confirm_idea(
     idea.epic_id = epic.id
     idea.closed_at = utcnow()
     idea.touch()
+    # The turns' usage was recorded before the epic existed: link it now, in the same transaction.
+    await session.execute(
+        update(UsageRecord)
+        .where(UsageRecord.discover_turn_id.in_(select(DiscoverTurn.id).where(DiscoverTurn.idea_id == idea.id)))
+        .values(epic_id=epic.id)
+    )
     await session.commit()
     await broadcast_epic(epic)
     read = await _broadcast(session, idea)

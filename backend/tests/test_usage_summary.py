@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import UsageRecord, UsageRecordModel
-from tests.conftest import make_agent, make_project, run_db
+from tests.conftest import make_agent, make_epic, make_project, run_db
 
 TZ = "America/Sao_Paulo"
 
@@ -30,11 +30,13 @@ def add_record(
     models: list[tuple[str, str | None]] | None = None,
     duration_ms: int | None = 1000,
     num_turns: int | None = 2,
+    epic_id: str | None = None,
 ) -> None:
     async def work(session: AsyncSession) -> None:
         record = UsageRecord(
             agent_run_id=uuid.uuid4(),
             project_id=uuid.UUID(project_id),
+            epic_id=uuid.UUID(epic_id) if epic_id else None,
             source=source,
             agent_id=uuid.UUID(agent_id) if agent_id else None,
             agent_name=name,
@@ -135,6 +137,7 @@ def test_data_since_ignores_filters_and_is_null_without_data(client: TestClient,
         {"from": "2024-01-01", "to": "2026-01-01", "tz": TZ},
         {"from": "2026-10-01", "to": "2026-10-02", "tz": "Mars/Olympus"},
         {"from": "2026-10-01", "to": "2026-10-02", "tz": TZ, "agent": "nope"},
+        {"from": "2026-10-01", "to": "2026-10-02", "tz": TZ, "epic_id": "nope"},
     ],
 )
 def test_invalid_queries_are_refused(client: TestClient, params: dict[str, str]) -> None:
@@ -242,3 +245,37 @@ def test_agent_options_by_project(client: TestClient, two_projects: Any) -> None
     assert [(o["project_name"], o["name"]) for o in everything] == [("Alpha", "Implementer"), ("Beta", "Reviewer")]
     only_b = client.get("/api/v1/usage/agents", params={"project_id": b["id"]}).json()
     assert [o["key"] for o in only_b] == [rev["id"]]
+
+
+# ---------- epic filter ----------
+
+
+def test_epic_filter_by_id_and_none_covers_totals_series_agents_and_models(client: TestClient, two_projects: Any) -> None:
+    a, impl = two_projects["a"], two_projects["impl"]
+    epic = make_epic(client, a["id"])
+    add_record(a["id"], impl["id"], at=NOON, cost="1", epic_id=epic["id"], models=[("opus", "1")])
+    add_record(a["id"], impl["id"], at=NOON, cost="4", name="Other", models=[("sonnet", "4")])
+    scoped = summary(client, project_id=a["id"], epic_id=epic["id"])
+    assert scoped["totals"]["cost_usd"] == 1.0 and scoped["totals"]["runs"] == 1
+    assert [m["model"] for m in scoped["models"]] == ["opus"]
+    assert [row["cost_usd"] for row in scoped["agents"]] == [1.0]
+    assert sum(sum(b["cost_usd"].values()) for b in scoped["series"]["buckets"]) == 1.0
+    without = summary(client, project_id=a["id"], epic_id="none")
+    assert without["totals"]["cost_usd"] == 4.0 and without["totals"]["runs"] == 1
+    assert [m["model"] for m in without["models"]] == ["sonnet"]
+    assert summary(client, project_id=a["id"], epic_id=str(uuid.uuid4()))["totals"]["runs"] == 0
+
+
+def test_epic_filter_combines_with_the_other_filters(client: TestClient, two_projects: Any) -> None:
+    a, impl = two_projects["a"], two_projects["impl"]
+    epic = make_epic(client, a["id"])
+    add_record(a["id"], impl["id"], at=NOON, cost="1", epic_id=epic["id"])
+    add_record(a["id"], impl["id"], at=NOON, cost="2", epic_id=epic["id"], status="failed", source="epic")
+    add_record(a["id"], impl["id"], at=NOON, cost="4", status="failed", source="epic")
+    add_record(a["id"], impl["id"], at=datetime(2026, 9, 1, 12, tzinfo=UTC), cost="8", epic_id=epic["id"])
+    epic_id = epic["id"]
+    assert summary(client, epic_id=epic_id)["totals"]["cost_usd"] == 3.0
+    assert summary(client, epic_id=epic_id, status=["failed"], source="epic")["totals"]["cost_usd"] == 2.0
+    assert summary(client, epic_id=epic_id, agent=impl["id"], project_id=a["id"])["totals"]["cost_usd"] == 3.0
+    assert summary(client, epic_id="none", status=["failed"])["totals"]["cost_usd"] == 4.0
+    assert summary(client, "2026-09-01", "2026-09-30", epic_id=epic_id)["totals"]["cost_usd"] == 8.0
