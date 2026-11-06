@@ -336,3 +336,9 @@ class ModelInUseError(ConflictError):
     """Delete of a model that agents still use; `usages` lists them and `confirm_title` must repeat the title."""
 
     code = "model_in_use"
+
+
+class ProviderProfileInUseError(ConflictError):
+    """Delete of a provider profile that catalog models still use; `models` lists them."""
+
+    code = "provider_profile_in_use"
