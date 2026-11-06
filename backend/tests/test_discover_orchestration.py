@@ -1,11 +1,13 @@
 """Discover turns on the runner: DISCOVER_DISPATCH / DISCOVER_FINISHED, LOG_STREAM and runner loss (feature 019)."""
 
 import uuid
+from collections.abc import Callable
 
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurn, DiscoverTurnKind
+from app.models import Agent, DiscoverAuthor, ModelCatalogEntry, DiscoverIdea, DiscoverMessageKind, DiscoverTurn, DiscoverTurnKind
 from app.services import discover
 from app.services.connection_manager import manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
@@ -20,6 +22,7 @@ from tests.conftest import (
     runner_online,
     sync_runner,
 )
+from tests.test_agent_env_dispatch import make_model
 from tests.test_websocket_protocol import receive_until, wait_for
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. **Quem** vai exportar?"}
@@ -129,6 +132,79 @@ def test_second_turn_resumes_the_session_with_the_transcript(client: TestClient)
     assert dispatch["session_id"] == "sess-1"
     assert dispatch["message"] == "Só admins"
     assert dispatch["transcript"] == f"### Usuário\nExportar PDF\n\n### Agente\n{TEXT_REPLY['text']}"
+
+
+def second_turn_dispatch(
+    client: TestClient, project: dict, first_model: uuid.UUID, second_model: uuid.UUID | None, before_second: Callable[[], None] | None = None
+) -> dict:
+    """Runs a first turn on `first_model`, switches the project's agents to `second_model`, and returns the
+    second turn's dispatch."""
+
+    def use(model_id: uuid.UUID | None) -> None:
+        async def work(session: AsyncSession) -> None:
+            await session.execute(update(Agent).where(Agent.project_id == uuid.UUID(project["id"])).values(model_id=model_id))
+            await session.commit()
+
+        run_db(work)
+
+    use(first_model)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar PDF")
+        runner.receive_json()
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-1")
+        use(second_model)
+        if before_second is not None:
+            before_second()
+
+        async def second(session: AsyncSession) -> None:
+            locked = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+            step = await discover.check_can_start_turn(session, locked)
+            message = await discover.add_message(
+                session, locked, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body="Só admins"
+            )
+            turn = await discover.start_turn(session, locked, DiscoverTurnKind.CHAT, message, step)
+            await session.commit()
+            await orchestrator.dispatch_discover_turn(session, locked, turn)
+
+        run_in_app(client, second)
+        dispatch: dict = runner.receive_json()
+    return dispatch
+
+
+def test_changing_the_model_does_not_resume_the_session(client: TestClient) -> None:
+    project = make_project(client)
+    first = make_model(with_profile=False, identifier="model-a")
+    second = make_model(with_profile=False, identifier="model-b")
+    dispatch = second_turn_dispatch(client, project, first, second)
+
+    assert dispatch["session_id"] is None
+    assert dispatch["transcript"] == f"### Usuário\nExportar PDF\n\n### Agente\n{TEXT_REPLY['text']}"
+
+
+def test_changing_the_provider_profile_does_not_resume_the_session(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(identifier="glm-4.6")
+
+    def unlink_profile() -> None:
+        async def work(session: AsyncSession) -> None:
+            await session.execute(update(ModelCatalogEntry).where(ModelCatalogEntry.id == model).values(provider_profile_id=None))
+            await session.commit()
+
+        run_db(work)
+
+    # Same model identifier throughout: only its provider profile changes between the turns.
+    dispatch = second_turn_dispatch(client, project, model, model, before_second=unlink_profile)
+
+    assert dispatch["session_id"] is None
+    assert dispatch["transcript"].startswith("### Usuário\nExportar PDF")
+
+
+def test_same_model_and_profile_keeps_resuming_the_session(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(identifier="glm-4.6")
+    dispatch = second_turn_dispatch(client, project, model, model)
+
+    assert dispatch["session_id"] == "sess-1"
 
 
 def test_questions_reply_creates_a_pending_card(client: TestClient) -> None:
