@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import UsageSource, UsageState
+from app.models.enums import UsageSource, UsageState, UsageTriageDecision
+from app.schemas.user import UserRef
 
 Granularity = Literal["day", "week", "month"]
 
@@ -205,6 +206,33 @@ class SignatureCount(BaseModel):
     calls: int
 
 
+class AgentCallTriageRead(BaseModel):
+    """The current decision of a group: only the last one is kept (D9)."""
+
+    decision: UsageTriageDecision
+    note: str | None
+    decided_by: UserRef | None
+    decided_at: datetime
+    # Version of the agent when the decision was made.
+    agent_version: int | None
+
+
+TRIAGE_NOTE_MAX = 280
+# `none` ("sem decisão") is not stored: saving it removes the group's triage.
+TriageDecisionInput = Literal["script", "smaller_model", "cache", "keep", "none"]
+
+
+class AgentCallTriageWrite(BaseModel):
+    """Identifies the group (stage + agent: by id, or by name when the agent was deleted) and its decision."""
+
+    stage_kind: str = Field(min_length=1, max_length=32)
+    stage_key: str = Field(min_length=1, max_length=100)
+    agent_id: uuid.UUID | None = None
+    agent_name: str = Field(min_length=1, max_length=200)
+    decision: TriageDecisionInput = "none"
+    note: str | None = Field(default=None, max_length=TRIAGE_NOTE_MAX)
+
+
 class AgentCallGroupRead(BaseModel):
     """Calls of one agent in one stage, with their metrics and signals."""
 
@@ -224,6 +252,9 @@ class AgentCallGroupRead(BaseModel):
     top_signatures: list[SignatureCount]
     wasted_tokens: int
     signals: list[CandidateSignal]
+    triage: AgentCallTriageRead | None = None
+    # The agent's version in the group's latest call differs from the one the decision was made on.
+    agent_changed: bool = False
 
 
 class AgentCallGroupList(BaseModel):
