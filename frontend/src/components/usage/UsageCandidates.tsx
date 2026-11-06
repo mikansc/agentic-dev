@@ -9,6 +9,7 @@ import type { AgentCallGroup } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
 import { stageValue } from './UsageCallList';
+import { UsageTriage } from './UsageTriage';
 
 const Group = styled.article`
   display: flex;
@@ -120,6 +121,7 @@ function GroupCard({ group, projectId }: { group: AgentCallGroup; projectId: str
           ))}
         </Signals>
       )}
+      <UsageTriage key={group.triage ? `${group.triage.decided_at}:${group.triage.decision}` : 'none'} group={group} projectId={projectId} />
     </Group>
   );
 }
