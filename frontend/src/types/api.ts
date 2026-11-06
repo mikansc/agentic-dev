@@ -106,6 +106,33 @@ export interface ModelInput {
   harness: 'claude';
 }
 
+/** A provider profile as the API returns it: whether a token is set, never the token (D1). */
+export interface ProviderProfile {
+  id: string;
+  name: string;
+  base_url: string;
+  token_configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Body of POST /provider-profiles. */
+export interface ProviderProfileCreate {
+  name: string;
+  base_url: string;
+  token: string;
+}
+
+/** Body of PATCH /provider-profiles/{id}: `token` is left out unless a new one was typed. */
+export type ProviderProfileUpdate = Partial<ProviderProfileCreate>;
+
+/** A catalog model that uses a provider profile, listed when the profile cannot be deleted. */
+export interface ProviderProfileModelRef {
+  id: string;
+  title: string;
+  identifier: string;
+}
+
 /** One agent linked to a catalog model. */
 export interface CatalogModelUsage {
   project_id: string;
