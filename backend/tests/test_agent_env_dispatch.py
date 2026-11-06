@@ -1,0 +1,248 @@
+"""`agent_env` at dispatch: the provider profile's endpoint and token reach the runner, never the database or logs (perfis de provedor, D4/D6)."""
+
+import json
+import logging
+import uuid
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Agent, AgentRun, DiscoverTurn, ModelCatalogEntry, ProviderProfile, TaskCard
+from app.schemas.agents import StepSpec
+from app.schemas.provider_profiles import ProviderProfileCreate
+from app.services import provider_profiles as profiles
+from tests.conftest import (
+    make_agent,
+    make_idea,
+    make_project,
+    run_db,
+    runner_online,
+    set_column_pipelines,
+    sync_runner,
+)
+from tests.test_epic_execution import finish, refine_and_approve
+from tests.test_websocket_protocol import register
+
+SENTINEL = "sk-sentinel-4f9c1e7a"
+BASE_URL = "https://glm.example.com/anthropic"
+GENERIC = "Não foi possível usar o perfil de provedor do modelo do agente"
+
+
+def make_model(with_profile: bool = True, identifier: str = "glm-4.6") -> uuid.UUID:
+    """A catalog model, linked to a provider profile whose token is the sentinel unless `with_profile` is off."""
+
+    async def work(session: AsyncSession) -> uuid.UUID:
+        profile_id = None
+        if with_profile:
+            read = await profiles.create_profile(
+                session, ProviderProfileCreate(name=f"GLM {identifier}", base_url=BASE_URL, token=SENTINEL)
+            )
+            profile_id = read.id
+        model = ModelCatalogEntry(title=identifier, identifier=identifier, provider_profile_id=profile_id)
+        session.add(model)
+        await session.commit()
+        return model.id
+
+    return run_db(work)
+
+
+def break_token() -> None:
+    async def work(session: AsyncSession) -> None:
+        await session.execute(update(ProviderProfile).values(token_encrypted="not-a-fernet-token"))
+        await session.commit()
+
+    run_db(work)
+
+
+def use_model_everywhere(project_id: str, model_id: uuid.UUID) -> None:
+    async def work(session: AsyncSession) -> None:
+        await session.execute(update(Agent).where(Agent.project_id == uuid.UUID(project_id)).values(model_id=model_id))
+        await session.commit()
+
+    run_db(work)
+
+
+def doing_card(client: TestClient, project: dict[str, Any], model_id: uuid.UUID | None) -> dict[str, Any]:
+    agent = make_agent(client, project["id"], name="Dev", **({"model_id": str(model_id)} if model_id else {}))
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    response = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix login"})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def stored_runs() -> list[AgentRun]:
+    async def work(session: AsyncSession) -> list[AgentRun]:
+        return list((await session.scalars(select(AgentRun))).all())
+
+    return run_db(work)
+
+
+def test_card_step_with_a_profile_carries_agent_env_but_stores_no_token(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    model_id = make_model()
+    project = make_project(client)
+    card = doing_card(client, project, model_id)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        sync_runner(runner)
+
+    [step] = dispatch["steps"]
+    assert step["model"] == "glm-4.6"
+    assert step["agent_env"] == {"ANTHROPIC_BASE_URL": BASE_URL, "ANTHROPIC_AUTH_TOKEN": SENTINEL}
+    [run] = stored_runs()
+    assert "agent_env" not in run.agent_snapshot and SENTINEL not in json.dumps(run.agent_snapshot)
+    assert SENTINEL not in caplog.text
+    assert SENTINEL not in client.get(f"/api/v1/cards/{card['id']}").text
+
+
+def test_card_step_without_a_profile_omits_agent_env(client: TestClient) -> None:
+    model_id = make_model(with_profile=False)
+    project = make_project(client)
+    card = doing_card(client, project, model_id)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+
+    [step] = dispatch["steps"]
+    assert step["model"] == "glm-4.6" and "agent_env" not in step
+
+
+def test_resend_resolves_the_profile_again(client: TestClient) -> None:
+    model_id = make_model()
+    project = make_project(client)
+    card = doing_card(client, project, model_id)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        first = runner.receive_json()
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": first["job_id"], "status": "failed", "error": "x"})
+        sync_runner(runner)
+        profile_update = {"token": "sk-rotated-token"}
+        [profile_id] = [p["id"] for p in client.get("/api/v1/provider-profiles").json()]
+        assert client.patch(f"/api/v1/provider-profiles/{profile_id}", json=profile_update).status_code == 200
+        assert client.post(f"/api/v1/cards/{card['id']}/retry").status_code == 200
+        second = runner.receive_json()
+
+    assert second["steps"][0]["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == "sk-rotated-token"
+
+
+def test_undecryptable_token_fails_the_card_with_a_generic_message(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    model_id = make_model()
+    project = make_project(client)
+    card = doing_card(client, project, model_id)
+    break_token()
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        sync_runner(runner)
+
+    async def work(session: AsyncSession) -> TaskCard:
+        stored = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert stored is not None
+        return stored
+
+    stored = run_db(work)
+    assert stored.status.value == "failed" and stored.current_job_id is None
+    assert stored.last_error is not None and stored.last_error.startswith(GENERIC)
+    assert stored_runs() == []
+    assert SENTINEL not in caplog.text and "not-a-fernet-token" not in (stored.last_error or "")
+
+
+def test_discover_turn_carries_agent_env_and_the_snapshot_has_no_token(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    project = make_project(client)
+    use_model_everywhere(project["id"], make_model())
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar relatórios")
+        dispatch = runner.receive_json()
+
+    assert dispatch["type"] == "DISCOVER_DISPATCH"
+    assert dispatch["step"]["agent_env"] == {"ANTHROPIC_BASE_URL": BASE_URL, "ANTHROPIC_AUTH_TOKEN": SENTINEL}
+
+    async def work(session: AsyncSession) -> dict[str, Any]:
+        turn = await session.get(DiscoverTurn, uuid.UUID(idea["active_turn"]["id"]))
+        assert turn is not None
+        return turn.agent_snapshot
+
+    snapshot = run_db(work)
+    assert snapshot["model"] == "glm-4.6" and "agent_env" not in snapshot and SENTINEL not in json.dumps(snapshot)
+    assert SENTINEL not in caplog.text and SENTINEL not in json.dumps(idea)
+
+
+def test_discover_turn_without_a_profile_omits_agent_env(client: TestClient) -> None:
+    project = make_project(client)
+    use_model_everywhere(project["id"], make_model(with_profile=False))
+    with runner_online(client, project) as runner:
+        make_idea(client, project["id"], "Exportar relatórios")
+        dispatch = runner.receive_json()
+
+    assert dispatch["step"]["model"] == "glm-4.6" and "agent_env" not in dispatch["step"]
+
+
+def test_discover_turn_with_an_undecryptable_token_fails_with_a_generic_error(client: TestClient) -> None:
+    project = make_project(client)
+    use_model_everywhere(project["id"], make_model())
+    break_token()
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar relatórios")
+        assert [m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH"] == []
+
+    detail = client.get(f"/api/v1/ideas/{idea['id']}").text
+    assert GENERIC in detail and SENTINEL not in detail and "not-a-fernet-token" not in detail
+
+
+def test_card_generation_step_carries_agent_env(client: TestClient) -> None:
+    project = make_project(client)
+    use_model_everywhere(project["id"], make_model())
+    with runner_online(client, project) as runner:
+        _, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+
+    assert generate["action"] == "generate_cards"
+    assert generate["steps"][0]["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == SENTINEL
+    assert all(SENTINEL not in json.dumps(run.agent_snapshot) for run in stored_runs())
+
+
+def test_step_spec_omits_agent_env_from_the_wire_when_unset_and_hides_it_from_repr() -> None:
+    spec = StepSpec(step_index=0, agent_id=uuid.uuid4(), version=1, name="Dev", prompt="p")
+    assert "agent_env" not in spec.model_dump(mode="json")
+    spec.agent_env = {"ANTHROPIC_AUTH_TOKEN": SENTINEL}
+    assert spec.model_dump(mode="json")["agent_env"] == {"ANTHROPIC_AUTH_TOKEN": SENTINEL}
+    assert SENTINEL not in repr(spec) and SENTINEL not in str(spec)
+    persisted = spec.model_dump(mode="json", include={"name", "model", "prompt", "skills", "command", "can_write", "version"})
+    assert "agent_env" not in persisted
+
+
+def test_agent_snapshot_never_carries_the_token(client: TestClient) -> None:
+    model_id = make_model()
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev", model_id=str(model_id))
+
+    async def work(session: AsyncSession) -> dict[str, Any]:
+        stored = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert stored is not None
+        return stored.snapshot()
+
+    snapshot = run_db(work)
+    assert snapshot["model"] == "glm-4.6" and SENTINEL not in json.dumps(snapshot)
+
+
+def test_older_runner_parser_ignores_the_extra_field() -> None:
+    """A runner without agent_env reads steps as plain dicts by key; the extra key changes nothing it uses."""
+    spec = StepSpec(step_index=0, agent_id=uuid.uuid4(), version=1, name="Dev", prompt="p", agent_env={"ANTHROPIC_AUTH_TOKEN": "x"})
+    step = spec.model_dump(mode="json")
+    read_by_old_runner = {key: step[key] for key in ("step_index", "name", "model", "prompt", "skills", "command", "can_write")}
+    assert read_by_old_runner["name"] == "Dev"
