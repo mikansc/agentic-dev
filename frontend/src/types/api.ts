@@ -1098,6 +1098,68 @@ export interface AgentCallStageOption {
   stage_label: string | null;
 }
 
+/** One of the savings signals of a group, with the lever it suggests. */
+export interface CandidateSignal {
+  key: string;
+  label: string;
+  active: boolean;
+  /** The measured value (a ratio; tokens per step for the inflated context) and the limit that turns it on. */
+  value: number | null;
+  threshold: number;
+  lever: string;
+}
+
+export interface SignatureCount {
+  tool_signature: string;
+  calls: number;
+}
+
+/** What the user decided for a group; `none` ("sem decisão") is only sent, never stored. */
+export type TriageDecision = 'script' | 'smaller_model' | 'cache' | 'keep';
+export type TriageDecisionInput = TriageDecision | 'none';
+
+/** The current decision of a group: only the last one is kept (D9). */
+export interface AgentCallTriage {
+  decision: TriageDecision;
+  note: string | null;
+  decided_by: UserRef | null;
+  decided_at: string;
+  /** Version of the agent when the decision was made. */
+  agent_version: number | null;
+}
+
+export const TRIAGE_NOTE_MAX = 280;
+
+/** Identifies the group (stage + agent: by id, or by name once the agent was deleted) and its decision. */
+export interface AgentCallTriageWrite {
+  stage_kind: string;
+  stage_key: string;
+  agent_id: string | null;
+  agent_name: string;
+  decision: TriageDecisionInput;
+  note: string | null;
+}
+
+/** Calls of one agent in one stage, with their metrics and savings signals (registro de chamadas, D8). */
+export interface AgentCallGroup extends AgentCallStageOption {
+  agent_id: string | null;
+  agent_name: string;
+  deleted: boolean;
+  calls: number;
+  /** Sum of the known costs only; null when no call has a cost. */
+  cost_usd: number | null;
+  /** Average over the calls that have a cost. */
+  avg_cost_usd: number | null;
+  calls_without_cost: number;
+  tokens: TokenTotals;
+  top_signatures: SignatureCount[];
+  wasted_tokens: number;
+  signals: CandidateSignal[];
+  triage: AgentCallTriage | null;
+  /** The agent's version in the group's latest call differs from the one the decision was made on. */
+  agent_changed: boolean;
+}
+
 export interface AgentCallGroupList {
-  items: AgentCallStageOption[];
+  items: AgentCallGroup[];
 }

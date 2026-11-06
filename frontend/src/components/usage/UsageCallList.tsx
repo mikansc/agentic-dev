@@ -120,8 +120,8 @@ export function UsageCallList({ projectId, filters, query, onChange }: Props) {
   const calls = useQuery({ queryKey: queryKeys.agentCalls(projectId, query), queryFn: () => api.getAgentCalls(projectId, query) });
   const stageQuery = { from: query.from, to: query.to, tz: query.tz };
   const groups = useQuery({
-    queryKey: queryKeys.agentCallStages(projectId, stageQuery),
-    queryFn: () => api.getAgentCallStages(projectId, stageQuery),
+    queryKey: queryKeys.agentCallGroups(projectId, stageQuery),
+    queryFn: () => api.getAgentCallGroups(projectId, stageQuery),
   });
   const stages = useMemo(() => {
     const seen = new Map<string, string>();

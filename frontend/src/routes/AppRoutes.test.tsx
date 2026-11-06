@@ -153,7 +153,7 @@ describe('AppRoutes', () => {
       vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
       vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
       vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
-      vi.spyOn(api, 'getAgentCallStages').mockResolvedValue({ items: [] });
+      vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
     });
     const lastQuery = () => vi.mocked(api.getUsageSummary).mock.lastCall?.[0];
 

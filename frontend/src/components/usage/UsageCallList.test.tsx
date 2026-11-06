@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
-import { makeAgentCall, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
+import { makeAgentCall, makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
 import { renderWithProviders } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
@@ -15,11 +15,11 @@ describe('UsageCallList', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
-    vi.spyOn(api, 'getAgentCallStages').mockResolvedValue({
+    vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
       items: [
-        { stage_kind: 'column', stage_key: 'doing', stage_label: 'Doing' },
-        { stage_kind: 'column', stage_key: 'doing', stage_label: 'Doing' },
-        { stage_kind: 'discover', stage_key: 'discover', stage_label: 'Discover' },
+        makeAgentCallGroup(),
+        makeAgentCallGroup({ agent_id: 'a2', agent_name: 'Reviewer' }),
+        makeAgentCallGroup({ stage_kind: 'discover', stage_key: 'discover', stage_label: 'Discover' }),
       ],
     });
     vi.spyOn(api, 'getAgentCalls').mockResolvedValue(

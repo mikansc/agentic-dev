@@ -1,6 +1,6 @@
 import type { InternalAxiosRequestConfig } from 'axios';
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeAgentCallDetail, makeAgentCallPage } from '../test/usage';
+import { makeAgentCallDetail, makeAgentCallGroup, makeAgentCallPage } from '../test/usage';
 import { makeRun } from '../test/utils';
 import type { AgentRun } from '../types/api';
 import { api, http } from './api';
@@ -87,6 +87,48 @@ describe('agent calls (registro de chamadas, D7)', () => {
     expect(urls[0]?.pathname).toMatch(/\/projects\/p1\/agent-calls\/c1$/);
     expect(call.steps.map((s) => s.position)).toEqual([0, 1]);
     expect(call.steps[0]?.tools[0]).toEqual({ name: 'Bash', target: 'git commit' });
+  });
+
+  it('lists the call groups with signals and the current triage, from the project route', async () => {
+    const urls = capture({
+      items: [
+        makeAgentCallGroup({
+          triage: {
+            decision: 'script',
+            note: 'virar script',
+            decided_by: { id: 'u1', email: 'ana@x.dev', github_login: 'ana' },
+            decided_at: '2026-10-21T10:00:00Z',
+            agent_version: 3,
+          },
+          agent_changed: true,
+        }),
+      ],
+    });
+    const groups = await api.getAgentCallGroups('p1', { from: '2026-10-01', to: '2026-10-30', tz: 'UTC' });
+    expect(urls[0]?.pathname).toMatch(/\/projects\/p1\/agent-call-groups$/);
+    expect(urls[0]?.searchParams.get('tz')).toBe('UTC');
+    expect(groups.items[0]).toMatchObject({
+      calls: 12,
+      calls_without_cost: 3,
+      signals: [{ key: 'mechanical_steps', active: true, lever: expect.any(String) }, { active: false }],
+      triage: { decision: 'script', agent_version: 3 },
+      agent_changed: true,
+    });
+  });
+
+  it('saves the triage of a group with a PUT on the triage route and reads the decision back', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      const body = { decision: 'keep', note: null, decided_by: null, decided_at: '2026-10-21T10:00:00Z', agent_version: 3 };
+      return { data: body, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    const write = { stage_kind: 'column', stage_key: 'doing', agent_id: 'a1', agent_name: 'Implementer', decision: 'keep' as const, note: null };
+    const triage = await api.saveAgentCallTriage('p1', write);
+    expect(requests[0]?.method).toBe('put');
+    expect(requests[0]?.url.pathname).toMatch(/\/projects\/p1\/agent-call-groups\/triage$/);
+    expect(JSON.parse(String(requests[0]?.body))).toEqual(write);
+    expect(triage).toMatchObject({ decision: 'keep', agent_version: 3 });
   });
 
   it('keeps the run field that links a run to its call optional', () => {

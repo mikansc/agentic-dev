@@ -8,6 +8,7 @@ import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import { UsageAgentTable } from './UsageAgentTable';
 import { UsageCards } from './UsageCards';
 import { UsageFilters } from './UsageFilters';
+import { UsageCandidates } from './UsageCandidates';
 import { UsageCallList } from './UsageCallList';
 import { UsageModelTable } from './UsageModelTable';
 
@@ -79,6 +80,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
               {data.models.length > 0 && <UsageModelTable models={data.models} />}
             </>
           )}
+          <UsageCandidates projectId={projectId} filters={filters} />
           <UsageCallList projectId={projectId} filters={filters} query={callQuery} onChange={update} />
         </>
       )}

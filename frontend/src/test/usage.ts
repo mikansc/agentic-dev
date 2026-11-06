@@ -1,4 +1,4 @@
-import type { AgentCall, AgentCallDetail, AgentCallPage, AgentCallStep, UsageAgentRow, UsageSummary } from '../types/api';
+import type { AgentCall, AgentCallDetail, AgentCallGroup, AgentCallPage, AgentCallStep, UsageAgentRow, UsageSummary } from '../types/api';
 
 const tokens = (total: number) => ({ input: total / 4, output: total / 4, cache_read: total / 4, cache_write: total / 4, total });
 
@@ -105,6 +105,34 @@ export function makeAgentCallDetail(overrides: Partial<AgentCallDetail> = {}): A
       },
     ],
     steps: [makeAgentCallStep(), makeAgentCallStep({ position: 1, tools: [{ name: 'Read', target: 'src/app.ts' }] })],
+    ...overrides,
+  };
+}
+
+export function makeAgentCallGroup(overrides: Partial<AgentCallGroup> = {}): AgentCallGroup {
+  return {
+    stage_kind: 'column',
+    stage_key: 'doing',
+    stage_label: 'Doing',
+    agent_id: 'a1',
+    agent_name: 'Implementer',
+    deleted: false,
+    calls: 12,
+    cost_usd: 3.6,
+    avg_cost_usd: 0.4,
+    calls_without_cost: 3,
+    tokens: tokens(48000),
+    top_signatures: [
+      { tool_signature: 'Bash×3', calls: 7 },
+      { tool_signature: 'Read×2 Edit', calls: 3 },
+    ],
+    wasted_tokens: 9000,
+    signals: [
+      { key: 'mechanical_steps', label: 'Passos mecânicos', active: true, value: 0.7, threshold: 0.6, lever: 'Trocar por um script' },
+      { key: 'inflated_context', label: 'Contexto inflado', active: false, value: 1200, threshold: 5000, lever: 'Reduzir o contexto' },
+    ],
+    triage: null,
+    agent_changed: false,
     ...overrides,
   };
 }
