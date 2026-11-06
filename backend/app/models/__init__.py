@@ -44,6 +44,7 @@ from app.models.github_authorization import GitHubAuthorization
 from app.models.model_catalog import ModelCatalogEntry
 from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project, RunnerToken
+from app.models.provider_profile import ProviderProfile
 from app.models.runner import Runner
 from app.models.session import UserSession
 from app.models.task_card import AgentRunLog, TaskCard
@@ -96,6 +97,7 @@ __all__ = [
     "PipelineScope",
     "PipelineStep",
     "Project",
+    "ProviderProfile",
     "Runner",
     "RunnerToken",
     "TaskCard",

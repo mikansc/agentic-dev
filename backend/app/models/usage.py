@@ -66,6 +66,8 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     # The CLI's estimate at API prices; only known when the run reached its final `result` event.
     cost_usd: Mapped[Decimal | None] = mapped_column(COST, default=None)
+    # Where `cost_usd` came from: `cli` (the CLI's estimate) or, later, a price calculated from the catalog.
+    cost_source: Mapped[str] = mapped_column(String(20), default="cli", server_default="cli")
     duration_ms: Mapped[int | None] = mapped_column(Integer, default=None)
     num_turns: Mapped[int | None] = mapped_column(Integer, default=None)
     # Call detail (registro de chamadas, D1). The stage is kept as text so the call outlives the board
@@ -104,6 +106,7 @@ class UsageRecordModel(UUIDPrimaryKey, Base):
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     cost_usd: Mapped[Decimal | None] = mapped_column(COST, default=None)
+    cost_source: Mapped[str] = mapped_column(String(20), default="cli", server_default="cli")
 
 
 class UsageRecordStep(UUIDPrimaryKey, Base):
