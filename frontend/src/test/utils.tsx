@@ -290,8 +290,8 @@ export function makeModel(overrides: Partial<CatalogModel> = {}): CatalogModel {
 export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
   return {
     id: 'pp1',
-    name: 'OpenRouter',
-    base_url: 'https://openrouter.ai/api',
+    name: 'GLM',
+    base_url: 'https://api.z.ai/api/anthropic',
     token_configured: true,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',

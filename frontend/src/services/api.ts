@@ -44,6 +44,8 @@ import type {
   Me,
   ModelInput,
   ProviderProfile,
+  ProviderProfileCreate,
+  ProviderProfileUpdate,
   PersonalToken,
   PersonalTokenCreate,
   PersonalTokenIssued,
@@ -202,6 +204,11 @@ export const api = {
   updateModel: (id: string, body: Partial<ModelInput>) => data<CatalogModel>(http.patch(`/models/${id}`, body)),
   // Needs `settings.manage`; readers of the catalog get the profile name from the model itself.
   listProviderProfiles: () => data<ProviderProfile[]>(http.get('/provider-profiles')),
+  createProviderProfile: (body: ProviderProfileCreate) => data<ProviderProfile>(http.post('/provider-profiles', body)),
+  updateProviderProfile: (id: string, body: ProviderProfileUpdate) =>
+    data<ProviderProfile>(http.patch(`/provider-profiles/${id}`, body)),
+  // 409 `provider_profile_in_use` carries `models`, the catalog models that still use the profile.
+  deleteProviderProfile: (id: string) => http.delete(`/provider-profiles/${id}`).then(() => undefined),
   getModelUsage: (id: string) => data<CatalogModelUsage[]>(http.get(`/models/${id}/usage`)),
   // Unlike deleteEpic, `confirm_title` goes in the query; left out, a model in use answers 409 `model_in_use`.
   deleteModel: (id: string, confirmTitle?: string) =>

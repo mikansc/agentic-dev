@@ -162,7 +162,7 @@ describe('formatPrice', () => {
 describe('profile and prices in the form payloads', () => {
   const linked = makeModel({
     provider_profile_id: 'pp1',
-    provider_profile_name: 'OpenRouter',
+    provider_profile_name: 'GLM',
     input_price_per_mtok: '3.500000',
     output_price_per_mtok: '15.000000',
   });

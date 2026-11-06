@@ -33,7 +33,7 @@ const save = () => userEvent.click(screen.getByRole('button', { name: 'Salvar' }
 describe('ModelFormDialog', () => {
   beforeEach(() => {
     vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([
-      makeProviderProfile(),
+      makeProviderProfile({ name: 'OpenRouter' }),
       makeProviderProfile({ id: 'pp2', name: 'GLM' }),
     ]);
   });

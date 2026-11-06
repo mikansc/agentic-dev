@@ -100,7 +100,7 @@ describe('ModelsPage', () => {
         title: 'GPT-5',
         identifier: 'openai/gpt-5',
         provider_profile_id: 'pp1',
-        provider_profile_name: 'OpenRouter',
+        provider_profile_name: 'GLM',
         input_price_per_mtok: '1.250000',
         output_price_per_mtok: '10.000000',
       }),
@@ -110,7 +110,7 @@ describe('ModelsPage', () => {
       'GPT-5',
       'openai/gpt-5',
       'claude',
-      'OpenRouter',
+      'GLM',
       '1.25 / 10',
       '0',
     ]);
@@ -119,9 +119,9 @@ describe('ModelsPage', () => {
 
   it('shows the profile and prices to a member, without asking for the profiles list', async () => {
     const profiles = vi.spyOn(api, 'listProviderProfiles');
-    renderPage([makeModel({ provider_profile_id: 'pp1', provider_profile_name: 'OpenRouter', input_price_per_mtok: '3', output_price_per_mtok: '15' })], 'member');
+    renderPage([makeModel({ provider_profile_id: 'pp1', provider_profile_name: 'GLM', input_price_per_mtok: '3', output_price_per_mtok: '15' })], 'member');
     const row = (await screen.findByText('Sonnet')).closest('tr')!;
-    expect(row).toHaveTextContent('OpenRouter');
+    expect(row).toHaveTextContent('GLM');
     expect(row).toHaveTextContent('3 / 15');
     expect(profiles).not.toHaveBeenCalled();
   });
@@ -134,7 +134,7 @@ describe('ModelsPage', () => {
     expect(within(dialog).getByRole('note')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Título'), 'GPT-5');
     await userEvent.type(within(dialog).getByLabelText('Identificador do modelo'), 'openai/gpt-5');
-    await userEvent.selectOptions(within(dialog).getByLabelText('Perfil de provedor'), await within(dialog).findByRole('option', { name: 'OpenRouter' }));
+    await userEvent.selectOptions(within(dialog).getByLabelText('Perfil de provedor'), await within(dialog).findByRole('option', { name: 'GLM' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'openai/gpt-5', provider_profile_id: 'pp1' })));
     await waitFor(() => expect(api.listModels).toHaveBeenCalledTimes(2));
