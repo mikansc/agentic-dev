@@ -157,7 +157,7 @@ class StepSpec(BaseModel):
 
     @model_serializer(mode="wrap")
     def _omit_unset_agent_env(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        data = handler(self)
+        data: dict[str, Any] = handler(self)
         if data.get("agent_env") is None:
             data.pop("agent_env", None)
         return data
