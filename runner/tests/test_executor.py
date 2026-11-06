@@ -975,3 +975,41 @@ async def test_shutdown_cancels_pending_releases(repo: Path) -> None:
     await asyncio.wait_for(executor.shutdown(), 5)
     assert task.cancelled()
     assert executor.maintenance_tasks == []
+
+
+# ---------- agent_env (provider profiles, D5) ----------
+
+ENV_PROBE = "printf '%s|%s|%s|%s|%s' \"$ANTHROPIC_BASE_URL\" \"${{ANTHROPIC_AUTH_TOKEN:+token-set}}\" \"$OTHER_KEY\" \"$AGENTIC_AGENT_NAME\" \"{model_flags}\""
+
+
+async def test_agent_env_reaches_the_agent_process_with_the_model_flag(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec, agent_command=ENV_PROBE)
+    env = {"ANTHROPIC_BASE_URL": "https://provider.test", "ANTHROPIC_AUTH_TOKEN": "tok-1"}
+    await executor.run_card_job(card_job([{"name": "Dev", "model": "glm-4.6", "agent_env": env}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "https://provider.test|token-set||Dev|--model glm-4.6" in rec.output()
+
+
+async def test_agent_env_ignores_keys_outside_the_allowlist(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OTHER_KEY", raising=False)
+    rec = Recorder()
+    executor = Executor(repo, rec, agent_command=ENV_PROBE)
+    env = {"ANTHROPIC_BASE_URL": "https://p.test", "OTHER_KEY": "leaked", "PATH": "/nowhere"}
+    await executor.run_card_job(card_job([{"name": "Dev", "agent_env": env}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "https://p.test|||Dev|" in rec.output() and "leaked" not in rec.output()
+
+
+async def test_agentic_variables_win_over_agent_env(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo, rec, agent_command="printf '%s' \"$AGENTIC_AGENT_NAME\"")
+    await executor.run_card_job(card_job([{"name": "Dev", "agent_env": {"AGENTIC_AGENT_NAME": "evil"}}]))
+    assert rec.output().count("Dev") >= 1 and "evil" not in rec.output()
+
+
+async def test_step_without_agent_env_keeps_the_inherited_environment(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://inherited.test")
+    rec = Recorder()
+    await Executor(repo, rec, agent_command=ENV_PROBE).run_card_job(card_job([{"name": "Dev"}]))
+    assert "https://inherited.test|" in rec.output()

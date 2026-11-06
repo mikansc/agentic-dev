@@ -53,6 +53,10 @@ DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {model_
 # Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
+# The only variables a step's `agent_env` may set in the agent process (provider profiles, D5).
+AGENT_ENV_ALLOWED = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")
+AGENT_TOKEN_KEY = "ANTHROPIC_AUTH_TOKEN"
+REDACTED = "***"
 AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"]
 
 
@@ -117,6 +121,17 @@ class BuiltinActionError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def agent_env(step: dict[str, Any]) -> dict[str, str]:
+    """The step's `agent_env` limited to the allowed keys; anything else is ignored."""
+    raw = step.get("agent_env") or {}
+    return {key: str(raw[key]) for key in AGENT_ENV_ALLOWED if raw.get(key)}
+
+
+def redact(text: str, secret: str | None) -> str:
+    """Replaces every occurrence of `secret` in `text` with `***`."""
+    return text.replace(secret, REDACTED) if secret else text
 
 
 def _now() -> str:
@@ -469,7 +484,9 @@ class Executor:
         stderr: list[str] | None = None,
         parser: AgentOutputParser | None = None,
     ) -> AgentOutputParser:
+        # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
+            **agent_env(step),
             "AGENTIC_AGENT_NAME": step["name"],
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
