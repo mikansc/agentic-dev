@@ -185,6 +185,8 @@ class AgentRunRead(BaseModel):
     finished_at: datetime | None
     # Claude usage (feature 020): only when the query loaded it, else None.
     usage: RunUsageRead | None = None
+    # The call recorded for this run (registro de chamadas, D7); derived from `usage`, so None when it is not loaded.
+    usage_record_id: uuid.UUID | None = None
     # Feature 027: only when the query loaded it, else None.
     consumed_handoff: ConsumedHandoffRead | None = None
 
@@ -195,4 +197,8 @@ class AgentRunRead(BaseModel):
         if isinstance(data, dict) or not hasattr(data, "__mapper__"):
             return data
         unloaded = sa_inspect(data).unloaded
-        return {name: None if name in unloaded else getattr(data, name) for name in cls.model_fields}
+        values = {
+            name: None if name in unloaded else getattr(data, name) for name in cls.model_fields if name != "usage_record_id"
+        }
+        values["usage_record_id"] = None if values["usage"] is None else values["usage"].id
+        return values

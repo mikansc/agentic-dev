@@ -131,7 +131,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         </Tab>
       </Tabs>
       {view === 'answers' ? (
-        <CardRuns cardId={card.id} />
+        <CardRuns cardId={card.id} projectId={card.project_id} />
       ) : view === 'handoff' ? (
         <CardHandoff card={card} />
       ) : (

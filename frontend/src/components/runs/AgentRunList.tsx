@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ChevronRight, Link2 } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import styled, { keyframes, type DefaultTheme } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
+import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
@@ -170,7 +172,7 @@ function Collapsible({ label, children, initiallyOpen = false }: { label: string
   );
 }
 
-function RunStep({ run, showUsage }: { run: AgentRun; showUsage: boolean }) {
+function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: boolean; projectId?: string }) {
   const { agent_snapshot: agent } = run;
   return (
     <Step data-testid={`run-step-${run.step_index}`}>
@@ -198,6 +200,9 @@ function RunStep({ run, showUsage }: { run: AgentRun; showUsage: boolean }) {
         </Muted>
       )}
       {showUsage && run.usage && <RunUsageLine usage={run.usage} />}
+      {showUsage && projectId && run.usage_record_id && (
+        <Link to={usageCallPath(projectId, run.usage_record_id)}>Ver chamada em Consumo</Link>
+      )}
       {run.error && <ErrorText>{run.error}</ErrorText>}
       {run.skills_called.length > 0 && <Muted>Skills chamadas: {run.skills_called.join(', ')}</Muted>}
       {run.chained_input !== null && (
@@ -217,17 +222,19 @@ function RunStep({ run, showUsage }: { run: AgentRun; showUsage: boolean }) {
 }
 
 /** Agent step runs grouped by job (most recent job first), each with its answer, skills and warnings.
- * `showUsage` adds each run's Claude usage and the total (cards only). */
+ * `showUsage` adds each run's Claude usage and the total (cards only); with `projectId`, each run links to its call. */
 export function AgentRunList({
   runs,
   loading,
   error,
   showUsage = false,
+  projectId,
 }: {
   runs: AgentRun[] | undefined;
   loading?: boolean;
   error?: unknown;
   showUsage?: boolean;
+  projectId?: string;
 }) {
   if (error) return <ErrorText>{errorMessage(error)}</ErrorText>;
   if (loading) return <Muted>Carregando execuções…</Muted>;
@@ -251,7 +258,7 @@ export function AgentRunList({
           </Muted>
           <Steps>
             {list.map((run) => (
-              <RunStep key={run.id} run={run} showUsage={showUsage} />
+              <RunStep key={run.id} run={run} showUsage={showUsage} projectId={projectId} />
             ))}
           </Steps>
         </section>
@@ -260,7 +267,7 @@ export function AgentRunList({
   );
 }
 
-export function CardRuns({ cardId }: { cardId: string }) {
+export function CardRuns({ cardId, projectId }: { cardId: string; projectId?: string }) {
   const runs = useQuery({ queryKey: queryKeys.cardRuns(cardId), queryFn: () => api.getCardRuns(cardId) });
-  return <AgentRunList runs={runs.data} loading={runs.isLoading} error={runs.error} showUsage />;
+  return <AgentRunList runs={runs.data} loading={runs.isLoading} error={runs.error} showUsage projectId={projectId} />;
 }

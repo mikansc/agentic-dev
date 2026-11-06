@@ -2,6 +2,7 @@ import {
   BACK_TO_DASHBOARD_LABEL,
   boardPath,
   boardSettingsPath,
+  usageCallPath,
   epicBoardPath,
   epicPath,
   ideaPath,
@@ -146,5 +147,11 @@ describe('discover paths', () => {
     expect(epicBoardPath('a', 'e1')).toBe('/projects/a/board?epic=e1');
     expect(epicBoardPath('a', 'e1', 'SPEC')).toBe('/projects/a/board?board=SPEC&epic=e1');
     expect(parseProjectPath('/projects/a/discover/i1')).toEqual({ projectId: 'a', section: 'discover', tab: 'i1' });
+  });
+});
+
+describe('usageCallPath', () => {
+  it('opens one agent call under Properties > Consumo', () => {
+    expect(usageCallPath('a', 'c1')).toBe('/projects/a/settings/usage/calls/c1');
   });
 });

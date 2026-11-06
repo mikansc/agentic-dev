@@ -2,7 +2,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
+import pytest
+
+from agentic_runner.tools.agent_output import (
+    MAX_STEP_TOOLS,
+    MAX_STEPS,
+    MAX_TOOL_TARGET_CHARS,
+    AgentOutputParser,
+    format_denials,
+    merge_usage,
+)
 from agentic_runner.tools.command_policy import requires_write
 
 
@@ -169,10 +178,19 @@ RESULT_WITH_USAGE: dict[str, Any] = {
 }
 
 
+STEP_KEYS = ("steps", "output_chars", "output_kind", "tool_signature", "truncated")
+
+
+def totals(parser: AgentOutputParser) -> dict[str, Any] | None:
+    """The usage without the additive per-step fields (covered by the steps tests below)."""
+    usage = parser.usage
+    return None if usage is None else {k: v for k, v in usage.items() if k not in STEP_KEYS}
+
+
 def test_result_usage_is_complete_and_normalized() -> None:
     parser = AgentOutputParser()
     feed(parser, assistant("m1", input_tokens=5, output_tokens=5), RESULT_WITH_USAGE)
-    assert parser.usage == {
+    assert totals(parser) == {
         "state": "complete",
         "input_tokens": 1200, "output_tokens": 3400, "cache_read_tokens": 85000, "cache_write_tokens": 9100,
         "cost_usd": 0.4213, "duration_ms": 61234, "num_turns": 7,
@@ -191,7 +209,7 @@ def test_without_result_usage_is_partial_and_each_message_counts_once() -> None:
     # Claude Code repeats a message's usage on every event of that message (one per content block).
     feed(parser, assistant("m1", **tokens), assistant("m1", **tokens), assistant("m1", **tokens),
          assistant("m2", model="claude-haiku-5-5", input_tokens=1, output_tokens=2))
-    assert parser.usage == {
+    assert totals(parser) == {
         "state": "partial",
         "input_tokens": 11, "output_tokens": 22, "cache_read_tokens": 30, "cache_write_tokens": 40,
         "cost_usd": None, "duration_ms": None, "num_turns": None,
@@ -239,3 +257,162 @@ def test_merge_usage_sums_attempts() -> None:
     assert (mixed["state"], mixed["input_tokens"], mixed["cost_usd"]) == ("partial", 1201, None)
     assert all(m["cost_usd"] is None for m in mixed["models"])
     assert mixed["models"][0]["input_tokens"] == 1101
+
+
+# ---------- usage.steps (ADR D3, D4) ----------
+
+REPO = Path("/work/repo")
+
+
+def message(message_id: str, *blocks: dict[str, Any], model: str = "claude-opus-5-5", **usage: int) -> dict[str, Any]:
+    return {"type": "assistant", "message": {"id": message_id, "model": model, "content": list(blocks), "usage": usage}}
+
+
+def use(name: str, block_id: str = "t", **tool_input: Any) -> dict[str, Any]:
+    return {"type": "tool_use", "id": block_id, "name": name, "input": tool_input}
+
+
+def text(value: str) -> dict[str, Any]:
+    return {"type": "text", "text": value}
+
+
+def steps_of(parser: AgentOutputParser) -> list[dict[str, Any]]:
+    usage = parser.usage
+    assert usage is not None
+    return usage["steps"]  # type: ignore[no-any-return]
+
+
+def test_one_step_per_message_id_with_tokens_text_and_tools() -> None:
+    parser = AgentOutputParser(REPO)
+    tokens: dict[str, Any] = {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 40}
+    feed(
+        parser,
+        message("m1", text("hello"), **tokens),
+        message("m1", use("Bash", "t1", command='git commit -m "texto"'), **tokens),
+        message("m1", use("Read", "t2", file_path="/work/repo/a.py"), use("Skill", "t3", skill="review"), **tokens),
+        message("m2", use("Read", "t4", file_path="/etc/passwd"), model="claude-haiku-5-5", input_tokens=1),
+    )
+    assert steps_of(parser) == [
+        {"position": 1, "model": "claude-opus-5-5", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 30,
+         "cache_write_tokens": 40, "text_chars": 5,
+         "tools": [{"name": "Bash", "target": "git commit"}, {"name": "Read", "target": "a.py"},
+                   {"name": "Skill", "target": None}]},
+        {"position": 2, "model": "claude-haiku-5-5", "input_tokens": 1, "output_tokens": 0, "cache_read_tokens": 0,
+         "cache_write_tokens": 0, "text_chars": 0, "tools": [{"name": "Read", "target": "(fora do repo)"}]},
+    ]
+
+
+def test_repeated_events_of_a_tool_call_are_not_duplicated() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, message("m1", use("Bash", "t1", command="ls"), input_tokens=1),
+         message("m1", use("Bash", "t1", command="ls"), input_tokens=1))
+    assert steps_of(parser)[0]["tools"] == [{"name": "Bash", "target": "ls"}]
+
+
+def test_usage_carries_output_size_kind_and_sorted_tool_signature() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, message("m1", use("Read", "a", file_path="x"), use("Bash", "b", command="ls"), input_tokens=1),
+         message("m2", use("Read", "c", file_path="y"), input_tokens=1),
+         {"type": "result", "subtype": "success", "result": "## Resumo\nok", "usage": {"input_tokens": 2}})
+    usage = parser.usage
+    assert usage is not None
+    assert (usage["state"], usage["output_chars"], usage["output_kind"], usage["truncated"]) == ("complete", 12, "markdown", False)
+    assert usage["tool_signature"] == ["Bash", "Read"]
+
+
+def test_output_kind_is_json_markdown_or_text() -> None:
+    def kind(result: str) -> Any:
+        parser = AgentOutputParser(REPO)
+        feed(parser, message("m1", input_tokens=1), {"type": "result", "subtype": "success", "result": result})
+        return (parser.usage or {})["output_kind"]
+
+    assert kind('{"a": 1}') == "json"
+    assert kind("{not json") == "text"
+    assert kind("# Título\ncorpo") == "markdown"
+    assert kind("só texto livre") == "text"
+
+
+def test_no_prompt_or_raw_text_in_the_usage() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, message("m1", text("SEGREDO-NA-RESPOSTA"), use("Bash", "t", command="curl -H 'Authorization: SEGREDO' x"),
+                         use("Write", "w", file_path="/work/repo/f", content="SEGREDO-CONTEUDO"), input_tokens=1))
+    assert "SEGREDO" not in json.dumps(parser.usage)
+
+
+def test_run_cut_before_result_reports_collected_steps_as_partial_without_cost() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, message("m1", use("Bash", "t", command="git status"), input_tokens=7, output_tokens=3))
+    usage = parser.usage
+    assert usage is not None
+    assert (usage["state"], usage["cost_usd"], usage["input_tokens"]) == ("partial", None, 7)
+    assert usage["steps"][0]["tools"] == [{"name": "Bash", "target": "git status"}]
+
+
+def test_steps_beyond_the_cap_are_cut_and_marked_truncated() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, *(message(f"m{i}", input_tokens=1) for i in range(MAX_STEPS + 5)))
+    usage = parser.usage
+    assert usage is not None
+    assert len(usage["steps"]) == MAX_STEPS and usage["truncated"] is True
+    assert usage["steps"][-1]["position"] == MAX_STEPS
+    assert usage["input_tokens"] == MAX_STEPS + 5  # the totals still count every message
+
+
+def test_tools_per_step_and_target_length_are_capped() -> None:
+    parser = AgentOutputParser(REPO)
+    blocks = [use("Read", f"t{i}", file_path=f"f{i}") for i in range(MAX_STEP_TOOLS + 3)]
+    feed(parser, message("m1", *blocks, input_tokens=1))
+    assert len(steps_of(parser)[0]["tools"]) == MAX_STEP_TOOLS
+    assert (parser.usage or {})["truncated"] is True
+
+    long_path = AgentOutputParser(REPO)
+    feed(long_path, message("m1", use("Read", "t", file_path="d/" + "x" * 500), input_tokens=1))
+    target = steps_of(long_path)[0]["tools"][0]["target"]
+    assert len(target) == MAX_TOOL_TARGET_CHARS and (long_path.usage or {})["truncated"] is True
+
+
+def test_a_failing_step_record_does_not_break_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.agent_output.summarize_target", boom)
+    parser = AgentOutputParser(REPO)
+    feed(parser, message("m1", use("Bash", "t", command="ls"), input_tokens=4),
+         {"type": "result", "subtype": "success", "result": "ok"})
+    assert parser.output == "ok"
+    usage = parser.usage
+    # The totals and the step's tokens survive; only the tool that failed to be summarized is missing.
+    assert usage is not None and usage["input_tokens"] == 4
+    assert steps_of(parser)[0]["input_tokens"] == 4 and steps_of(parser)[0]["tools"] == []
+
+
+def test_merge_usage_concatenates_steps_and_renumbers_positions() -> None:
+    first = AgentOutputParser(REPO)
+    feed(first, message("m1", use("Bash", "t", command="ls"), input_tokens=1), message("m2", input_tokens=1))
+    second = AgentOutputParser(REPO)
+    feed(second, message("m1", use("Read", "r", file_path="a.py"), input_tokens=2),
+         {"type": "result", "subtype": "success", "result": "## Resposta", "usage": {"input_tokens": 2}})
+    merged = merge_usage(first.usage, second.usage)
+    assert merged is not None
+    assert [(s["position"], s["input_tokens"]) for s in merged["steps"]] == [(1, 1), (2, 1), (3, 2)]
+    assert merged["tool_signature"] == ["Bash", "Read"]
+    assert (merged["output_chars"], merged["output_kind"], merged["truncated"]) == (11, "markdown", False)
+    # The inputs are not mutated.
+    assert [s["position"] for s in second.usage["steps"]] == [1]  # type: ignore[index]
+
+
+def test_merge_usage_with_steps_on_one_side_only_and_cap() -> None:
+    plain = AgentOutputParser(REPO)
+    feed(plain, {**RESULT_WITH_USAGE})
+    stepped = AgentOutputParser(REPO)
+    feed(stepped, message("m1", input_tokens=1))
+    merged = merge_usage(plain.usage, stepped.usage)
+    assert merged is not None and [s["position"] for s in merged["steps"]] == [1]
+    assert merge_usage(plain.usage, plain.usage) is not None
+    assert "steps" not in (merge_usage(plain.usage, plain.usage) or {})
+
+    big = AgentOutputParser(REPO)
+    feed(big, *(message(f"m{i}", input_tokens=1) for i in range(MAX_STEPS)))
+    capped = merge_usage(big.usage, big.usage)
+    assert capped is not None and len(capped["steps"]) == MAX_STEPS and capped["truncated"] is True
+    assert capped["steps"][-1]["position"] == MAX_STEPS

@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import UsageState
+from app.models.enums import UsageSource, UsageState, UsageTriageDecision
+from app.schemas.user import UserRef
 
 Granularity = Literal["day", "week", "month"]
 
@@ -117,3 +118,144 @@ class RunUsageRead(BaseModel):
     duration_ms: int | None
     num_turns: int | None
     models: list[RunModelUsageRead]
+
+
+# ---------- agent calls of a project (registro de chamadas, D7) ----------
+
+CallSort = Literal["cost", "tokens", "steps", "date"]
+SortOrder = Literal["asc", "desc"]
+
+
+class AgentCallRead(BaseModel):
+    """One call (usage record) in the project list."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    agent_run_id: uuid.UUID | None
+    discover_turn_id: uuid.UUID | None
+    retry_of_run_id: uuid.UUID | None
+    source: UsageSource
+    agent_id: uuid.UUID | None
+    agent_name: str
+    agent_version: int | None
+    stage_kind: str | None
+    stage_key: str | None
+    stage_label: str | None
+    run_status: str
+    occurred_at: datetime
+    state: UsageState
+    tokens: TokenTotals
+    cost_usd: float | None
+    duration_ms: int | None
+    num_turns: int | None
+    output_chars: int | None
+    output_kind: str | None
+    tool_signature: str | None
+    # False when the call has totals only: the client shows "sem detalhe por passo".
+    steps_reported: bool
+    steps_count: int | None
+    mechanical_steps: int | None
+    tool_call_count: int | None
+
+
+class AgentCallPage(BaseModel):
+    items: list[AgentCallRead]
+    total: int
+    limit: int
+    offset: int
+    # Earliest `occurred_at` among the project's calls with per-step detail; None if there is none.
+    steps_since: datetime | None
+
+
+class AgentCallStepTool(BaseModel):
+    name: str
+    target: str | None = None
+
+
+class AgentCallStepRead(BaseModel):
+    position: int
+    model: str | None
+    tokens: TokenTotals
+    text_chars: int | None
+    tools: list[AgentCallStepTool]
+
+
+class AgentCallDetail(AgentCallRead):
+    models: list[RunModelUsageRead]
+    steps: list[AgentCallStepRead]
+
+
+# ---------- candidates for savings (registro de chamadas, D8) ----------
+
+
+class CandidateSignal(BaseModel):
+    """One of the five savings signals of a group, with the lever it suggests."""
+
+    key: str
+    label: str
+    active: bool
+    # The measured value (a ratio; tokens per step for the inflated context) and the limit that turns it on.
+    value: float | None
+    threshold: float
+    lever: str
+
+
+class SignatureCount(BaseModel):
+    tool_signature: str
+    calls: int
+
+
+class AgentCallTriageRead(BaseModel):
+    """The current decision of a group: only the last one is kept (D9)."""
+
+    decision: UsageTriageDecision
+    note: str | None
+    decided_by: UserRef | None
+    decided_at: datetime
+    # Version of the agent when the decision was made.
+    agent_version: int | None
+
+
+TRIAGE_NOTE_MAX = 280
+# `none` ("sem decisão") is not stored: saving it removes the group's triage.
+TriageDecisionInput = Literal["script", "smaller_model", "cache", "keep", "none"]
+
+
+class AgentCallTriageWrite(BaseModel):
+    """Identifies the group (stage + agent: by id, or by name when the agent was deleted) and its decision."""
+
+    stage_kind: str = Field(min_length=1, max_length=32)
+    stage_key: str = Field(min_length=1, max_length=100)
+    agent_id: uuid.UUID | None = None
+    agent_name: str = Field(min_length=1, max_length=200)
+    decision: TriageDecisionInput = "none"
+    note: str | None = Field(default=None, max_length=TRIAGE_NOTE_MAX)
+
+
+class AgentCallGroupRead(BaseModel):
+    """Calls of one agent in one stage, with their metrics and signals."""
+
+    stage_kind: str | None
+    stage_key: str | None
+    stage_label: str | None
+    agent_id: uuid.UUID | None
+    agent_name: str
+    deleted: bool
+    calls: int
+    # Sum of the known costs only; None when no call has a cost.
+    cost_usd: float | None
+    # Average over the calls that have a cost.
+    avg_cost_usd: float | None
+    calls_without_cost: int
+    tokens: TokenTotals
+    top_signatures: list[SignatureCount]
+    wasted_tokens: int
+    signals: list[CandidateSignal]
+    triage: AgentCallTriageRead | None = None
+    # The agent's version in the group's latest call differs from the one the decision was made on.
+    agent_changed: bool = False
+
+
+class AgentCallGroupList(BaseModel):
+    items: list[AgentCallGroupRead]

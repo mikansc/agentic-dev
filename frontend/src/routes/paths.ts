@@ -54,6 +54,11 @@ export function projectSettingsPath(projectId: string, page: PropertiesPage = 'g
   return sub && sub !== 'discover' ? `${base}/${page}/${sub}` : `${base}/${page}`;
 }
 
+/** Detail of one agent call of the project, under Properties › Consumo (registro de chamadas, D7). */
+export function usageCallPath(projectId: string, callId: string): string {
+  return projectSettingsPath(projectId, 'usage', `calls/${callId}`);
+}
+
 /** Edit page of one board, identified by its prefix (feature 026). */
 export function boardSettingsPath(projectId: string, prefix: string): string {
   return projectSettingsPath(projectId, 'boards', prefix);

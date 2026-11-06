@@ -14,6 +14,7 @@ import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
 import { HomeRedirect } from '../pages/HomeRedirect';
 import { IdeaChatPage } from '../pages/IdeaChatPage';
 import { IdeaReviewPage } from '../pages/IdeaReviewPage';
+import { UsageCallPage } from '../pages/UsageCallPage';
 import { LegacyUsageRedirect } from '../pages/LegacyUsageRedirect';
 import { LoginPage } from '../pages/LoginPage';
 import { ModelsPage } from '../pages/ModelsPage';
@@ -62,6 +63,7 @@ export function AppRoutes() {
           {/* Project properties (feature 026): pages of their own sidebar. Old /pipelines and /agents URLs are not redirected. */}
           <Route path="settings" element={<SettingsPage page="general" />} />
           <Route path="settings/usage" element={<SettingsPage page="usage" />} />
+          <Route path="settings/usage/calls/:callId" element={<UsageCallPage />} />
           <Route path="settings/agents" element={<AgentsPage />} />
           <Route path="settings/pipelines/:tab?" element={<PipelinesPage />} />
           <Route path="settings/boards" element={<BoardsSettingsPage />} />

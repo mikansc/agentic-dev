@@ -11,21 +11,35 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import MECHANICAL_MAX_TEXT_CHARS, MECHANICAL_TOOLS
 from app.models import (
     Agent,
     AgentRun,
+    BoardColumn,
     DiscoverTurn,
+    IdeaKind,
+    PipelineScope,
     Project,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordStep,
     UsageSource,
     UsageState,
 )
 from app.models.mixins import utcnow
 from app.schemas.usage import (
+    AgentCallDetail,
+    AgentCallPage,
+    AgentCallRead,
+    AgentCallStepRead,
+    AgentCallStepTool,
+    CallSort,
     Granularity,
+    RunModelUsageRead,
+    SortOrder,
     TokenTotals,
     UsageAgentOption,
     UsageAgentRow,
@@ -38,7 +52,7 @@ from app.schemas.usage import (
     UsageTotals,
 )
 from app.schemas.ws_messages import RunUsage
-from app.services.errors import ValidationFailed
+from app.services.errors import NotFoundError, ValidationFailed
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +63,48 @@ def _decimal(value: float | None) -> Decimal | None:
     return None if value is None else Decimal(str(value))
 
 
+@dataclass(frozen=True)
+class Stage:
+    """Where a call happened, kept as text so it stays readable after the board or column is gone (D2)."""
+
+    kind: str
+    key: str
+    label: str
+
+
+CARD_GENERATION_STAGE = Stage("card_generation", "card_generation", "Geração de cards")
+DISCOVER_STAGE = Stage("discover", "discover", "Discover")
+TECHNICAL_STAGE = Stage("technical", "technical", "Refinamento técnico")
+
+
+async def run_stage(session: AsyncSession, run: AgentRun) -> Stage:
+    """The stage of an agent run: its column (named as the column is now, or by its key), or its project-level scope."""
+    if run.scope == PipelineScope.COLUMN:
+        name = None
+        if run.board_id is not None:
+            name = await session.scalar(
+                select(BoardColumn.name).where(BoardColumn.board_id == run.board_id, BoardColumn.key == run.target)
+            )
+        return Stage("column", run.target[:100], (name or run.target)[:200])
+    if run.scope == PipelineScope.CARD_GENERATION:
+        return CARD_GENERATION_STAGE
+    if run.scope == PipelineScope.TECHNICAL:
+        return TECHNICAL_STAGE
+    if run.scope == PipelineScope.DISCOVER:
+        return DISCOVER_STAGE
+    return Stage(run.scope.value, run.target[:100], run.target[:200])
+
+
+def turn_stage(idea_kind: IdeaKind) -> Stage:
+    """The stage of a conversation turn. Closing the conversation (`close`, `tech_close`) stays in its stage."""
+    return TECHNICAL_STAGE if idea_kind == IdeaKind.TECHNICAL else DISCOVER_STAGE
+
+
+def _is_mechanical(step: Any) -> bool:
+    names = {tool.name for tool in step.tools}
+    return bool(names) and names <= MECHANICAL_TOOLS and step.text_chars <= MECHANICAL_MAX_TEXT_CHARS
+
+
 async def record_usage(
     session: AsyncSession,
     *,
@@ -57,22 +113,29 @@ async def record_usage(
     run: AgentRun | None = None,
     turn: DiscoverTurn | None = None,
     project_id: uuid.UUID | None = None,
+    idea_kind: IdeaKind | None = None,
 ) -> UsageRecord | None:
-    """Adds the usage record of a finished run or turn (once); returns None if it already had one.
+    """Adds the call of a finished run or turn (once): its stage, totals and steps. Returns None if it already had one.
 
-    A run with nothing reported is still recorded (`none`), so the dashboard can count it."""
+    A run with nothing reported is still recorded (`none`), so the dashboard can count it. `idea_kind`
+    is the kind of the conversation of a turn."""
     assert (run is None) != (turn is None)
     if run is not None:
         existing = select(UsageRecord.id).where(UsageRecord.agent_run_id == run.id)
         source = UsageSource.CARD if run.card_id is not None else UsageSource.EPIC
         owner_project, agent_id, snapshot = run.project_id, run.agent_id, run.agent_snapshot
         started: datetime | None = run.started_at or run.finished_at
+        retry_of = run.retry_of_run_id
+        stage = await run_stage(session, run)
     else:
         assert turn is not None and project_id is not None
         existing = select(UsageRecord.id).where(UsageRecord.discover_turn_id == turn.id)
         source = UsageSource.DISCOVER
         owner_project, agent_id, snapshot = project_id, turn.agent_id, turn.agent_snapshot
         started = turn.started_at or turn.finished_at
+        retry_of = None
+        assert idea_kind is not None
+        stage = turn_stage(idea_kind)
     if await session.scalar(existing) is not None:
         return None
 
@@ -84,8 +147,11 @@ async def record_usage(
     if state != UsageState.COMPLETE:
         cost = None
     version = snapshot.get("version")
+    steps = usage.steps if usage is not None else None
     record = UsageRecord(
+        id=uuid.uuid4(),
         agent_run_id=run.id if run is not None else None,
+        retry_of_run_id=retry_of,
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
         source=source,
@@ -98,6 +164,17 @@ async def record_usage(
         cost_usd=_decimal(cost),
         duration_ms=usage.duration_ms if usage is not None else None,
         num_turns=usage.num_turns if usage is not None else None,
+        stage_kind=stage.kind,
+        stage_key=stage.key,
+        stage_label=stage.label,
+        output_chars=usage.output_chars if usage is not None else None,
+        output_kind=usage.output_kind if usage is not None else None,
+        tool_signature=",".join(usage.tool_signature)[:200] if usage is not None and usage.tool_signature else None,
+        # Older runners send totals only: the call is kept without per-step detail (CA-06).
+        steps_reported=steps is not None,
+        steps_count=len(steps) if steps is not None else None,
+        mechanical_steps=sum(_is_mechanical(step) for step in steps) if steps is not None else None,
+        tool_call_count=sum(len(step.tools) for step in steps) if steps is not None else None,
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
@@ -113,6 +190,18 @@ async def record_usage(
                     **{field: getattr(model, field) for field in TOKEN_FIELDS},
                 )
             )
+    for position, step in enumerate(steps or [], start=1):
+        # Numbered here: the runner's own numbers may be missing or repeat, and (call, position) is unique.
+        session.add(
+            UsageRecordStep(
+                usage_record_id=record.id,
+                position=position,
+                model=step.model,
+                text_chars=step.text_chars,
+                tools=[tool.model_dump() for tool in step.tools],
+                **{field: getattr(step, field) for field in TOKEN_FIELDS},
+            )
+        )
     session.add(record)
     return record
 
@@ -438,3 +527,103 @@ async def list_agent_options(session: AsyncSession, project_id: uuid.UUID | None
         for key, (agent_id, pid, name) in seen.items()
     ]
     return sorted(options, key=lambda o: (o.project_name.lower(), o.name.lower(), o.key))
+
+
+# ---------- agent calls of a project (registro de chamadas, D7) ----------
+
+
+def _call_read(record: UsageRecord) -> dict[str, Any]:
+    data = {name: getattr(record, name) for name in AgentCallRead.model_fields if name not in ("tokens", "cost_usd")}
+    data["tokens"] = _token_totals([getattr(record, name) for name in TOKEN_FIELDS])
+    data["cost_usd"] = _money(record.cost_usd)
+    data["occurred_at"] = _utc(record.occurred_at)
+    return data
+
+
+def _call_order(sort: CallSort, order: SortOrder) -> list[Any]:
+    """Calls without a value (no cost, no steps) come last in both directions; ties fall to date, then id."""
+    expression: Any = {
+        "cost": UsageRecord.cost_usd,
+        "tokens": UsageRecord.input_tokens + UsageRecord.output_tokens + UsageRecord.cache_read_tokens
+        + UsageRecord.cache_write_tokens,
+        "steps": UsageRecord.steps_count,
+        "date": UsageRecord.occurred_at,
+    }[sort]
+    primary = expression.asc() if order == "asc" else expression.desc()
+    return [primary.nulls_last(), UsageRecord.occurred_at.desc(), UsageRecord.id]
+
+
+async def list_calls(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    date_from: date,
+    date_to: date,
+    tz_name: str,
+    agent: str | None = None,
+    stage_kind: str | None = None,
+    stage_key: str | None = None,
+    statuses: Sequence[str] | None = None,
+    states: Sequence[UsageState] | None = None,
+    sort: CallSort = "cost",
+    order: SortOrder = "desc",
+    limit: int = 50,
+    offset: int = 0,
+) -> AgentCallPage:
+    """The project's calls in a range of local days, filtered, sorted and paged (CA-01, CA-02).
+
+    `steps_since` looks at the whole project: filters and paging do not move it."""
+    tz, agent_key = parse_query(date_from, date_to, tz_name, agent)
+    start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
+    end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
+    conditions = _filters(start, end, project_id, agent_key, None, statuses)
+    if stage_kind is not None:
+        conditions.append(UsageRecord.stage_kind == stage_kind)
+    if stage_key is not None:
+        conditions.append(UsageRecord.stage_key == stage_key)
+    if states:
+        conditions.append(UsageRecord.state.in_(states))
+    total = await session.scalar(select(func.count()).select_from(UsageRecord).where(*conditions)) or 0
+    records = await session.scalars(
+        select(UsageRecord).where(*conditions).order_by(*_call_order(sort, order)).limit(limit).offset(offset)
+    )
+    steps_since = await session.scalar(
+        select(func.min(UsageRecord.occurred_at)).where(
+            UsageRecord.project_id == project_id, UsageRecord.steps_reported.is_(True)
+        )
+    )
+    return AgentCallPage(
+        items=[AgentCallRead.model_validate(_call_read(record)) for record in records],
+        total=total,
+        limit=limit,
+        offset=offset,
+        steps_since=_utc(steps_since) if steps_since is not None else None,
+    )
+
+
+async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.UUID) -> AgentCallDetail:
+    """One call with its steps in order; a call of another project is a 404."""
+    record = await session.scalar(
+        select(UsageRecord)
+        .where(UsageRecord.id == call_id, UsageRecord.project_id == project_id)
+        .options(selectinload(UsageRecord.models))
+    )
+    if record is None:
+        raise NotFoundError("Call not found")
+    steps = await session.scalars(
+        select(UsageRecordStep).where(UsageRecordStep.usage_record_id == record.id).order_by(UsageRecordStep.position)
+    )
+    return AgentCallDetail(
+        **_call_read(record),
+        models=[RunModelUsageRead.model_validate(model) for model in record.models],
+        steps=[
+            AgentCallStepRead(
+                position=step.position,
+                model=step.model,
+                tokens=_token_totals([getattr(step, name) for name in TOKEN_FIELDS]),
+                text_chars=step.text_chars,
+                tools=[AgentCallStepTool(name=tool["name"], target=tool.get("target")) for tool in step.tools],
+            )
+            for step in steps
+        ],
+    )
