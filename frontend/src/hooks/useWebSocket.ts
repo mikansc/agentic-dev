@@ -41,7 +41,7 @@ export const queryKeys = {
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
   agentCalls: (projectId: string, query: object) => ['usage', 'calls', projectId, query] as const,
   agentCall: (projectId: string, callId: string) => ['usage', 'call', projectId, callId] as const,
-  agentCallStages: (projectId: string, query: object) => ['usage', 'call-stages', projectId, query] as const,
+  agentCallGroups: (projectId: string, query: object) => ['usage', 'call-groups', projectId, query] as const,
   usageAgents: (projectId: string) => ['usage', 'agents', projectId] as const,
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
 };

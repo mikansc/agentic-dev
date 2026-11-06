@@ -18,6 +18,8 @@ import type {
   CatalogModel,
   AgentCallDetail,
   AgentCallGroupList,
+  AgentCallTriage,
+  AgentCallTriageWrite,
   AgentCallPage,
   AgentCallQuery,
   CatalogModelUsage,
@@ -317,8 +319,11 @@ export const api = {
     ),
   getAgentCall: (projectId: string, callId: string) =>
     data<AgentCallDetail>(http.get(`/projects/${projectId}/agent-calls/${callId}`)),
-  getAgentCallStages: (projectId: string, query: Pick<AgentCallQuery, 'from' | 'to' | 'tz'>) =>
+  getAgentCallGroups: (projectId: string, query: Pick<AgentCallQuery, 'from' | 'to' | 'tz'>) =>
     data<AgentCallGroupList>(http.get(`/projects/${projectId}/agent-call-groups`, { params: query })),
+  // Saves the current decision of a group (D9); `none` clears it, and the API answers null.
+  saveAgentCallTriage: (projectId: string, body: AgentCallTriageWrite) =>
+    data<AgentCallTriage | null>(http.put(`/projects/${projectId}/agent-call-groups/triage`, body)),
   restartCardStep: (cardId: string, stepIndex: number, agentId: string) =>
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/restart`, { agent_id: agentId })),
   stopCardStep: (cardId: string, stepIndex: number, agentId: string) =>
