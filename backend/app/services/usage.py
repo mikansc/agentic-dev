@@ -22,6 +22,7 @@ from app.models import (
     DiscoverIdea,
     DiscoverTurn,
     IdeaKind,
+    ModelCatalogEntry,
     PipelineScope,
     Project,
     TaskCard,
@@ -207,18 +208,32 @@ async def record_usage(
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
+        prices = await _catalog_prices(session, {model.model for model in usage.models})
         seen: set[str] = set()
         for model in usage.models:
             if model.model in seen:
                 continue
             seen.add(model.model)
+            price = prices.get(model.model)
+            if price is not None:
+                # Priced in the catalog: the cost is computed now, at today's price, and never recalculated (D7).
+                line_cost: Decimal | None = calculate_cost(model.input_tokens, model.output_tokens, *price)
+                line_source = COST_CALCULATED
+            else:
+                line_cost = _decimal(model.cost_usd) if state == UsageState.COMPLETE else None
+                line_source = COST_CLI
             record.models.append(
                 UsageRecordModel(
                     model=model.model,
-                    cost_usd=_decimal(model.cost_usd) if state == UsageState.COMPLETE else None,
+                    cost_usd=line_cost,
+                    cost_source=line_source,
                     **{field: getattr(model, field) for field in TOKEN_FIELDS},
                 )
             )
+        if any(line.cost_source == COST_CALCULATED for line in record.models) and state == UsageState.COMPLETE:
+            # The record's own cost is only allowed when complete (`cost_only_when_complete`); then it is the lines' sum.
+            record.cost_usd = sum((line.cost_usd or Decimal(0) for line in record.models), Decimal(0))
+            record.cost_source = COST_CALCULATED
     for position, step in enumerate(steps or [], start=1):
         # Numbered here: the runner's own numbers may be missing or repeat, and (call, position) is unique.
         session.add(
@@ -233,6 +248,18 @@ async def record_usage(
         )
     session.add(record)
     return record
+
+
+async def _catalog_prices(session: AsyncSession, identifiers: set[str]) -> dict[str, tuple[Decimal, Decimal]]:
+    """Input and output price per million tokens of the catalog models that have both (0 is a valid price)."""
+    if not identifiers:
+        return {}
+    rows = await session.execute(
+        select(
+            ModelCatalogEntry.identifier, ModelCatalogEntry.input_price_per_mtok, ModelCatalogEntry.output_price_per_mtok
+        ).where(ModelCatalogEntry.identifier.in_(identifiers))
+    )
+    return {ident: (pin, pout) for ident, pin, pout in rows if pin is not None and pout is not None}
 
 
 async def record_usage_safely(session: AsyncSession, **kwargs: object) -> None:
