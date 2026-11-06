@@ -254,6 +254,25 @@ async def add_message(
     return message
 
 
+async def resumed_session_id(session: AsyncSession, idea: DiscoverIdea, snapshot: dict[str, Any]) -> str | None:
+    """The session a new turn resumes: the idea's, unless the model or provider profile changed since the
+    previous turn (a session from another model/provider cannot be resumed; the transcript carries the context, D9).
+
+    A key missing from an older snapshot counts as None.
+    """
+    if idea.agent_session_id is None:
+        return None
+    previous = await session.scalar(
+        select(DiscoverTurn.agent_snapshot)
+        .where(DiscoverTurn.idea_id == idea.id)
+        .order_by(DiscoverTurn.started_at.desc())
+        .limit(1)
+    )
+    if previous is not None and any(previous.get(key) != snapshot.get(key) for key in ("model", "provider_profile_id")):
+        return None
+    return idea.agent_session_id
+
+
 async def start_turn(
     session: AsyncSession,
     idea: DiscoverIdea,
@@ -271,6 +290,7 @@ async def start_turn(
         step = await discover_step(session, idea.project_id, idea.kind)
         if step is None:
             raise DiscoverAgentMissingError(_PIPELINES[idea.kind][2])
+    snapshot = step.agent.snapshot()
     turn = DiscoverTurn(
         id=uuid.uuid4(),
         idea_id=idea.id,
@@ -279,8 +299,8 @@ async def start_turn(
         trigger_message_id=message.id,
         status=DiscoverTurnStatus.RUNNING,
         agent_id=step.agent_id,
-        agent_snapshot=step.agent.snapshot(),
-        resumed_session_id=idea.agent_session_id,
+        agent_snapshot=snapshot,
+        resumed_session_id=await resumed_session_id(session, idea, snapshot),
         session_reset=False,
         started_at=utcnow(),
     )
