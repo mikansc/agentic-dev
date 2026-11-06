@@ -8,15 +8,16 @@ aggregating never reads JSON snapshots and survives the agent's deletion.
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import UsageSource, UsageState
+from app.models.enums import UsageSource, UsageState, UsageTriageDecision
 from app.models.mixins import Timestamps, UUIDPrimaryKey
-from app.models.types import str_enum
+from app.models.types import JSONType, str_enum
 
 COST = Numeric(14, 6)
 
@@ -27,6 +28,17 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint("(agent_run_id IS NULL) <> (discover_turn_id IS NULL)", name="run_xor_turn"),
         CheckConstraint("state = 'complete' OR cost_usd IS NULL", name="cost_only_when_complete"),
         Index("ix_usage_records_occurred_at_project_id", "occurred_at", "project_id"),
+        # The call groups of one project in a period.
+        Index("ix_usage_records_project_id_occurred_at", "project_id", "occurred_at"),
+        # Grouping by stage + agent, and ordering the groups by cost.
+        Index(
+            "ix_usage_records_project_id_stage_kind_stage_key_agent_name",
+            "project_id",
+            "stage_kind",
+            "stage_key",
+            "agent_name",
+        ),
+        Index("ix_usage_records_project_id_cost_usd", "project_id", "cost_usd"),
     )
 
     agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -52,6 +64,23 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     cost_usd: Mapped[Decimal | None] = mapped_column(COST, default=None)
     duration_ms: Mapped[int | None] = mapped_column(Integer, default=None)
     num_turns: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Call detail (registro de chamadas, D1). The stage is kept as text so the call outlives the board
+    # and its columns; every field is NULL on calls recorded before it existed.
+    stage_kind: Mapped[str | None] = mapped_column(String(32), default=None)
+    stage_key: Mapped[str | None] = mapped_column(String(100), default=None)
+    stage_label: Mapped[str | None] = mapped_column(String(200), default=None)
+    output_chars: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    output_kind: Mapped[str | None] = mapped_column(String(32), default=None)
+    tool_signature: Mapped[str | None] = mapped_column(String(200), default=None)
+    # The run this one re-executes (D6); a plain reference that is cleared if that run goes away.
+    retry_of_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"), default=None
+    )
+    # False for calls without per-step detail (older runners, discover turns).
+    steps_reported: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    steps_count: Mapped[int | None] = mapped_column(Integer, default=None)
+    mechanical_steps: Mapped[int | None] = mapped_column(Integer, default=None)
+    tool_call_count: Mapped[int | None] = mapped_column(Integer, default=None)
 
     models: Mapped[list["UsageRecordModel"]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True, order_by="UsageRecordModel.model", lazy="selectin"
@@ -71,3 +100,64 @@ class UsageRecordModel(UUIDPrimaryKey, Base):
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     cost_usd: Mapped[Decimal | None] = mapped_column(COST, default=None)
+
+
+class UsageRecordStep(UUIDPrimaryKey, Base):
+    """One model turn of a call (registro de chamadas, D1)."""
+
+    __tablename__ = "usage_record_steps"
+    __table_args__ = (UniqueConstraint("usage_record_id", "position"),)
+
+    usage_record_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("usage_records.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    model: Mapped[str | None] = mapped_column(String(200), default=None)
+    input_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    output_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    text_chars: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    tools: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+
+
+class UsageTriage(UUIDPrimaryKey, Timestamps, Base):
+    """The current decision for a group of calls: stage + agent (D9). No history is kept.
+
+    The agent is identified by `agent_id`, or by `agent_name` once the agent is deleted; the two
+    partial unique indexes keep one row per group in both cases.
+    """
+
+    __tablename__ = "usage_triages"
+    __table_args__ = (
+        Index(
+            "uq_usage_triages_group_agent",
+            "project_id",
+            "stage_kind",
+            "stage_key",
+            "agent_id",
+            unique=True,
+            postgresql_where=text("agent_id IS NOT NULL"),
+            sqlite_where=text("agent_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_usage_triages_group_deleted_agent",
+            "project_id",
+            "stage_kind",
+            "stage_key",
+            "agent_name",
+            unique=True,
+            postgresql_where=text("agent_id IS NULL"),
+            sqlite_where=text("agent_id IS NULL"),
+        ),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    stage_kind: Mapped[str] = mapped_column(String(32))
+    stage_key: Mapped[str] = mapped_column(String(100))
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"), default=None)
+    agent_name: Mapped[str] = mapped_column(String(200))
+    # Version of the agent when the decision was made; compared with the group's latest call.
+    agent_version: Mapped[int | None] = mapped_column(Integer, default=None)
+    decision: Mapped[UsageTriageDecision] = mapped_column(str_enum(UsageTriageDecision))
+    note: Mapped[str | None] = mapped_column(String(280), default=None)
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), default=None)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

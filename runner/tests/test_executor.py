@@ -456,7 +456,8 @@ if "WRITE" in prompt:
 session = resume or "new-session"
 for event in (
     {"type": "system", "subtype": "init", "session_id": session},
-    {"type": "assistant", "message": {"content": [{"type": "text", "text": "thinking"}]}},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "thinking"}],
+                                      **({"id": "m1", "model": "m", "usage": usage} if os.environ.get("FAKE_CLAUDE_USAGE") else {})}},
     {"type": "result", "subtype": "success", "is_error": False, "result": '{"type":"text","text":"ok"}', "session_id": session,
      **({"usage": usage, "total_cost_usd": 0.5, "modelUsage": {"m": {"inputTokens": 10, "outputTokens": 20, "costUSD": 0.5}}}
         if os.environ.get("FAKE_CLAUDE_USAGE") else {})},
@@ -693,6 +694,8 @@ async def test_finished_step_reports_complete_usage(repo: Path, tmp_path: Path) 
     usage = rec.of("AGENT_RUN_FINISHED")[0]["usage"]
     assert (usage["state"], usage["input_tokens"], usage["output_tokens"], usage["cost_usd"]) == ("complete", 10, 20, 0.25)
     assert (usage["duration_ms"], usage["num_turns"], [m["model"] for m in usage["models"]]) == (900, 2, ["m"])
+    assert [(s["position"], s["model"], s["input_tokens"], s["output_tokens"]) for s in usage["steps"]] == [(1, "m", 10, 20)]
+    assert (usage["output_chars"], usage["output_kind"], usage["truncated"]) == (4, "text", False)
 
 
 async def test_custom_command_reports_no_usage(repo: Path) -> None:
@@ -703,8 +706,10 @@ async def test_custom_command_reports_no_usage(repo: Path) -> None:
 
 async def test_cancelled_step_reports_partial_usage(repo: Path, tmp_path: Path) -> None:
     script = tmp_path / "events.jsonl"
-    event = {"type": "assistant", "message": {"id": "m1", "model": "m", "content": [{"type": "text", "text": "working"}],
-                                              "usage": {"input_tokens": 10, "output_tokens": 20}}}
+    event = {"type": "assistant", "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 10, "output_tokens": 20},
+                                              "content": [{"type": "text", "text": "working"},
+                                                          {"type": "tool_use", "id": "t1", "name": "Bash",
+                                                           "input": {"command": 'git commit -m "texto"'}}]}}
     script.write_text(json.dumps(event) + "\n")
     rec = Recorder()
     executor = Executor(repo, rec)
@@ -716,6 +721,11 @@ async def test_cancelled_step_reports_partial_usage(repo: Path, tmp_path: Path) 
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "cancelled"
     assert (run["usage"]["state"], run["usage"]["input_tokens"], run["usage"]["cost_usd"]) == ("partial", 10, None)
+    # CA-05: the steps collected before the cut are sent too.
+    assert run["usage"]["steps"] == [
+        {"position": 1, "model": "m", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 0,
+         "cache_write_tokens": 0, "text_chars": 7, "tools": [{"name": "Bash", "target": "git commit"}]}
+    ]
 
 
 async def test_discover_turn_reports_usage(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -734,6 +744,8 @@ async def test_discover_retry_sums_both_attempts(repo: Path, tmp_path: Path, mon
     assert finished["session_reset"] is True
     # The failed attempt never reached its result: the turn's cost is unknown, its tokens add up.
     assert (finished["usage"]["state"], finished["usage"]["input_tokens"], finished["usage"]["cost_usd"]) == ("partial", 20, None)
+    # The steps of both attempts are concatenated and renumbered.
+    assert [step["position"] for step in finished["usage"]["steps"]] == [1, 2]
 
 
 def test_card_prompt_uses_the_column_and_board_names_when_sent() -> None:

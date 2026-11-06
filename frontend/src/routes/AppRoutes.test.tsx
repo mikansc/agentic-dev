@@ -18,7 +18,7 @@ import {
   makeMe,
   makeProject,
 } from '../test/utils';
-import { makeUsageSummary } from '../test/usage';
+import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
 import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
 
@@ -152,6 +152,8 @@ describe('AppRoutes', () => {
     beforeEach(() => {
       vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
       vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+      vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
+      vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
     });
     const lastQuery = () => vi.mocked(api.getUsageSummary).mock.lastCall?.[0];
 
@@ -162,6 +164,15 @@ describe('AppRoutes', () => {
       expect(within(properties).getByRole('link', { name: 'Consumo' })).toHaveAttribute('aria-current', 'page');
       expect(await screen.findByRole('button', { name: 'Projeto atual: Alpha' })).toBeInTheDocument();
       expect(lastQuery()).toMatchObject({ project_id: 'p1' });
+    });
+
+    it('opens the detail of a call inside the usage page of the properties', async () => {
+      vi.spyOn(api, 'getAgentCall').mockResolvedValue(makeAgentCallDetail());
+      renderApp('/projects/p1/settings/usage/calls/c1');
+      expect(await screen.findByRole('region', { name: 'Passos' })).toBeInTheDocument();
+      expect(api.getAgentCall).toHaveBeenCalledWith('p1', 'c1');
+      const properties = screen.getByRole('navigation', { name: 'Propriedades' });
+      expect(within(properties).getByRole('link', { name: 'Consumo' })).toHaveAttribute('aria-current', 'page');
     });
 
     it('sends an unknown properties page to the board, like any unknown address', async () => {

@@ -8,6 +8,8 @@ import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import { UsageAgentTable } from './UsageAgentTable';
 import { UsageCards } from './UsageCards';
 import { UsageFilters } from './UsageFilters';
+import { UsageCandidates } from './UsageCandidates';
+import { UsageCallList } from './UsageCallList';
 import { UsageModelTable } from './UsageModelTable';
 
 // Recharts is only needed here: kept out of the initial bundle.
@@ -29,7 +31,7 @@ function formatDay(iso: string): string {
 
 /** Claude usage of one project (feature 020), in the usage tab of the project properties. */
 export function ProjectUsagePanel({ projectId }: { projectId: string }) {
-  const { filters, query, update } = useUsageFilters(projectId);
+  const { filters, query, callQuery, update } = useUsageFilters(projectId);
   const agents = useQuery({ queryKey: queryKeys.usageAgents(projectId), queryFn: () => api.getUsageAgents(projectId) });
   const summary = useQuery({ queryKey: queryKeys.usageSummary(query), queryFn: () => api.getUsageSummary(query) });
   const data = summary.data;
@@ -78,6 +80,8 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
               {data.models.length > 0 && <UsageModelTable models={data.models} />}
             </>
           )}
+          <UsageCandidates projectId={projectId} filters={filters} />
+          <UsageCallList projectId={projectId} filters={filters} query={callQuery} onChange={update} />
         </>
       )}
     </>

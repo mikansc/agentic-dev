@@ -140,6 +140,15 @@ class UsageSource(StrEnum):
     DISCOVER = "discover"
 
 
+class UsageTriageDecision(StrEnum):
+    """What the user decided for a group of agent calls (registro de chamadas, D9)."""
+
+    SCRIPT = "script"
+    SMALLER_MODEL = "smaller_model"
+    CACHE = "cache"
+    KEEP = "keep"
+
+
 class TokenScope(StrEnum):
     """What a personal access token may do: `read` is limited to GET/HEAD/OPTIONS (ADR-0007)."""
 
