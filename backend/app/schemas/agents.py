@@ -2,7 +2,15 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from sqlalchemy import inspect as sa_inspect
 
 from app.models.enums import AgentRunStatus, PipelineScope
@@ -143,6 +151,16 @@ class StepSpec(BaseModel):
     command: str | None = None
     can_write: bool = False
     chain_previous: bool = False
+    # Provider credentials resolved at send time (perfis de provedor, D4): never part of the persisted
+    # `agent_snapshot` (`Agent.snapshot()` does not carry it), hidden from repr and omitted from the wire when unset.
+    agent_env: dict[str, str] | None = Field(default=None, repr=False)
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_agent_env(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("agent_env") is None:
+            data.pop("agent_env", None)
+        return data
 
 
 # ---------- runs ----------

@@ -5,20 +5,29 @@ row lock and refuses while a model uses it, so a link made meanwhile waits for t
 """
 
 import uuid
+from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.crypto import encrypt
+from app.core.crypto import InvalidToken, decrypt, encrypt
 from app.models import ModelCatalogEntry, ProviderProfile
+from app.schemas.agents import StepSpec
 from app.schemas.provider_profiles import (
     ProviderProfileCreate,
     ProviderProfileModelRef,
     ProviderProfileRead,
     ProviderProfileUpdate,
 )
-from app.services.errors import ConflictError, NotFoundError, ProviderProfileInUseError
+from app.services.errors import (
+    ConflictError,
+    NotFoundError,
+    ProviderProfileInUseError,
+    ProviderProfileUnavailableError,
+)
+
+PROFILE_UNAVAILABLE = "Não foi possível usar o perfil de provedor do modelo do agente. Reinforme o token do perfil."
 
 
 def _read(profile: ProviderProfile) -> ProviderProfileRead:
@@ -115,3 +124,36 @@ async def delete_profile(session: AsyncSession, profile_id: uuid.UUID) -> None:
         raise ProviderProfileInUseError(
             "Provider profile is used by models", models=[m.model_dump(mode="json") for m in await models_of(session, profile_id)]
         ) from None
+
+
+async def agent_envs(session: AsyncSession, identifiers: Iterable[str | None]) -> dict[str, dict[str, str]]:
+    """The `agent_env` of each model identifier that runs against a provider profile (D4, D6).
+
+    Resolved at every dispatch, never cached or stored: the token is decrypted only here and travels in
+    the message to the runner. Models without a profile are absent from the result. The token is never
+    logged; an undecryptable one raises a generic error, with the cause suppressed.
+    """
+    wanted = {i for i in identifiers if i}
+    if not wanted:
+        return {}
+    rows = await session.execute(
+        select(ModelCatalogEntry.identifier, ProviderProfile.base_url, ProviderProfile.token_encrypted)
+        .join(ProviderProfile, ProviderProfile.id == ModelCatalogEntry.provider_profile_id)
+        .where(ModelCatalogEntry.identifier.in_(wanted))
+    )
+    envs: dict[str, dict[str, str]] = {}
+    for identifier, base_url, token_encrypted in rows.all():
+        try:
+            token = decrypt(token_encrypted)
+        except InvalidToken:
+            raise ProviderProfileUnavailableError(PROFILE_UNAVAILABLE) from None
+        envs[identifier] = {"ANTHROPIC_BASE_URL": base_url, "ANTHROPIC_AUTH_TOKEN": token}
+    return envs
+
+
+async def attach_agent_env(session: AsyncSession, specs: list[StepSpec]) -> None:
+    """Sets `agent_env` on the specs whose model has a provider profile; the others stay without it."""
+    envs = await agent_envs(session, (spec.model for spec in specs))
+    for spec in specs:
+        if spec.model in envs:
+            spec.agent_env = envs[spec.model]
