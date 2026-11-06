@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
 import { makeBoard, makeCard, makeEpic, renderWithProviders, withProject } from '../test/utils';
+import type { EpicUsage } from '../types/api';
 import { EpicPage } from './EpicPage';
 
 const render = (route: string) =>
@@ -69,10 +70,56 @@ describe('EpicPage (feature 029)', () => {
     );
   });
 
+  const usage = (over: Partial<EpicUsage> = {}): EpicUsage => ({
+    cost_usd: 3.5,
+    tokens: { input: 100, output: 200, cache_read: 300, cache_write: 400, total: 1000 },
+    runs: 3,
+    no_data_runs: 0,
+    ...over,
+  });
+
+  it('shows the total tokens and US$ of the epic in the header', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ title: 'Auth' }));
+    const spy = vi.spyOn(api, 'getEpicUsage').mockResolvedValue(usage());
+    render('/projects/p1/epics/e1');
+    const line = await screen.findByLabelText('Consumo do épico');
+    expect(spy).toHaveBeenCalledWith('p1', 'e1');
+    expect(line).toHaveTextContent('Consumo: 1 mil tokens · US$ 3,50 estimados');
+    expect(screen.queryByText(/estimativa parcial/)).not.toBeInTheDocument();
+  });
+
+  it('warns of a partial estimate when some runs have no cost', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
+    vi.spyOn(api, 'getEpicUsage').mockResolvedValue(usage({ no_data_runs: 2 }));
+    render('/projects/p1/epics/e1');
+    expect(await screen.findByText(/estimativa parcial/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Consumo do épico')).toHaveTextContent('US$ 3,50');
+  });
+
+  it('shows zero tokens for an epic without consumption', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
+    vi.spyOn(api, 'getEpicUsage').mockResolvedValue(
+      usage({ cost_usd: 0, runs: 0, tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 } }),
+    );
+    render('/projects/p1/epics/e1');
+    expect(await screen.findByLabelText('Consumo do épico')).toHaveTextContent('Consumo: 0 tokens · US$ 0,00');
+  });
+
+  it('does not break the page when the consumption fails to load', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ title: 'Auth' }));
+    vi.spyOn(api, 'getEpicUsage').mockRejectedValue(new Error('boom'));
+    render('/projects/p1/epics/e1');
+    expect(await screen.findByRole('heading', { name: 'Auth' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Consumo do épico')).not.toBeInTheDocument();
+  });
+
   it('shows the report of an archived epic', async () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ archived_at: '2026-10-24T12:00:00Z', archived_by: 'ana', archive_reason: 'x' }));
     const report = vi.spyOn(api, 'getEpicReport').mockReturnValue(new Promise(() => {}));
     render('/projects/p1/epics/e1');
+    const spy = vi.spyOn(api, 'getEpicUsage');
     await waitFor(() => expect(report).toHaveBeenCalledWith('p1', 'e1'));
+    expect(spy).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Consumo do épico')).not.toBeInTheDocument();
   });
 });

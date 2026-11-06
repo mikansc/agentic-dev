@@ -1,9 +1,13 @@
 import { screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../services/api';
 import { makeEpic, makeProject, renderWithProviders, withProject } from '../../test/utils';
 import type { Epic } from '../../types/api';
 import { EpicHeader } from './EpicHeader';
 
+beforeEach(() => {
+  vi.spyOn(api, 'getEpicUsage').mockReturnValue(new Promise(() => {}));
+});
 afterEach(() => vi.restoreAllMocks());
 
 const PR = 'https://github.com/acme/demo/pull/7';
