@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import UsageRecord, UsageState
 from app.schemas.usage import AgentCallGroupList, AgentCallGroupRead, CandidateSignal, SignatureCount, TokenTotals
 from app.services import candidate_signals as limits
+from app.services import triage as triage_service
 from app.services.errors import ValidationFailed
 from app.services.usage import parse_query
 
@@ -150,6 +151,21 @@ async def _top_signatures(session: AsyncSession, conditions: list[ColumnElement[
     return result
 
 
+async def _latest_versions(session: AsyncSession, project_id: uuid.UUID) -> dict[GroupKey, int | None]:
+    """The agent version of each group's most recent call, whatever the period (D9)."""
+    ranked = (
+        select(
+            *GROUP_COLUMNS,
+            UsageRecord.agent_version.label("version"),
+            func.row_number().over(partition_by=GROUP_COLUMNS, order_by=UsageRecord.occurred_at.desc()).label("rank"),
+        )
+        .where(UsageRecord.project_id == project_id)
+        .subquery()
+    )
+    rows = await session.execute(select(ranked).where(ranked.c.rank == 1))
+    return {(kind, key, agent_id, name): version for kind, key, agent_id, name, version, _rank in rows}
+
+
 def _money(value: Decimal | None) -> float | None:
     return None if value is None else float(value)
 
@@ -188,6 +204,17 @@ async def list_groups(
     conditions = [UsageRecord.project_id == project_id, *_period(date_from, date_to, tz_name)]
     rows = (await session.execute(_metrics_query(conditions))).all()
     signatures = await _top_signatures(session, conditions)
-    groups = [_group(row, signatures.get((row.stage_kind, row.stage_key, row.agent_id, row.deleted_name), [])) for row in rows]
+    triages = await triage_service.read_all(session, project_id)
+    versions = await _latest_versions(session, project_id)
+    groups = []
+    for row in rows:
+        key: GroupKey = (row.stage_kind, row.stage_key, row.agent_id, row.deleted_name)
+        group = _group(row, signatures.get(key, []))
+        if row.stage_kind is not None and row.stage_key is not None:
+            group.triage = triages.get(triage_service.triage_key(row.stage_kind, row.stage_key, row.agent_id, row.agent_name))
+        # Unknown versions (older calls) never raise the warning.
+        decided, latest = (group.triage.agent_version if group.triage else None), versions.get(key)
+        group.agent_changed = decided is not None and latest is not None and decided != latest
+        groups.append(group)
     groups.sort(key=lambda g: (g.cost_usd is None, -(g.cost_usd or 0), -g.tokens.total, g.agent_name))
     return AgentCallGroupList(items=groups)
