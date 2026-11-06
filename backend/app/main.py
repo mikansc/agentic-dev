@@ -5,8 +5,10 @@ import os
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from agentic_mcp.http import McpHttpApp, build_http_app
@@ -25,6 +27,7 @@ from app.api.v1 import (
     me,
     models,
     projects,
+    provider_profiles,
     settings as app_settings,
     tokens,
     usage,
@@ -125,6 +128,14 @@ def create_app() -> FastAPI:
             status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code, **exc.extra}
         )
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(request: Request, exc: RequestValidationError) -> Response:
+        """FastAPI's 422, except that provider profile errors drop `input` and `ctx`: they would echo the token (D11)."""
+        if not request.url.path.startswith("/api/v1/provider-profiles"):
+            return await request_validation_exception_handler(request, exc)
+        errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": errors})
+
     @app.get("/health", tags=["meta"])
     async def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -134,6 +145,7 @@ def create_app() -> FastAPI:
         boards.router,
         agents.router,
         models.router,
+        provider_profiles.router,
         epics.router,
         discover.router,
         cards.router,
