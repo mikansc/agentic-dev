@@ -22,6 +22,7 @@ from app.models import (
     DiscoverIdea,
     DiscoverTurn,
     IdeaKind,
+    ModelCatalogEntry,
     PipelineScope,
     Project,
     TaskCard,
@@ -64,6 +65,21 @@ TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_wri
 
 def _decimal(value: float | None) -> Decimal | None:
     return None if value is None else Decimal(str(value))
+
+
+COST_CALCULATED: Final = "calculated"
+COST_CLI: Final = "cli"
+TOKENS_PER_PRICE_UNIT: Final = Decimal(1_000_000)
+
+
+def calculate_cost(
+    input_tokens: int, output_tokens: int, input_price_per_mtok: Decimal, output_price_per_mtok: Decimal
+) -> Decimal:
+    """USD cost of a model's tokens at the catalog prices (per million tokens); cache tokens are not charged (D7)."""
+    return (
+        Decimal(input_tokens) * input_price_per_mtok / TOKENS_PER_PRICE_UNIT
+        + Decimal(output_tokens) * output_price_per_mtok / TOKENS_PER_PRICE_UNIT
+    )
 
 
 @dataclass(frozen=True)
@@ -192,18 +208,32 @@ async def record_usage(
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
+        prices = await _catalog_prices(session, {model.model for model in usage.models})
         seen: set[str] = set()
         for model in usage.models:
             if model.model in seen:
                 continue
             seen.add(model.model)
+            price = prices.get(model.model)
+            if price is not None:
+                # Priced in the catalog: the cost is computed now, at today's price, and never recalculated (D7).
+                line_cost: Decimal | None = calculate_cost(model.input_tokens, model.output_tokens, *price)
+                line_source = COST_CALCULATED
+            else:
+                line_cost = _decimal(model.cost_usd) if state == UsageState.COMPLETE else None
+                line_source = COST_CLI
             record.models.append(
                 UsageRecordModel(
                     model=model.model,
-                    cost_usd=_decimal(model.cost_usd) if state == UsageState.COMPLETE else None,
+                    cost_usd=line_cost,
+                    cost_source=line_source,
                     **{field: getattr(model, field) for field in TOKEN_FIELDS},
                 )
             )
+        if any(line.cost_source == COST_CALCULATED for line in record.models) and state == UsageState.COMPLETE:
+            # The record's own cost is only allowed when complete (`cost_only_when_complete`); then it is the lines' sum.
+            record.cost_usd = sum((line.cost_usd or Decimal(0) for line in record.models), Decimal(0))
+            record.cost_source = COST_CALCULATED
     for position, step in enumerate(steps or [], start=1):
         # Numbered here: the runner's own numbers may be missing or repeat, and (call, position) is unique.
         session.add(
@@ -218,6 +248,18 @@ async def record_usage(
         )
     session.add(record)
     return record
+
+
+async def _catalog_prices(session: AsyncSession, identifiers: set[str]) -> dict[str, tuple[Decimal, Decimal]]:
+    """Input and output price per million tokens of the catalog models that have both (0 is a valid price)."""
+    if not identifiers:
+        return {}
+    rows = await session.execute(
+        select(
+            ModelCatalogEntry.identifier, ModelCatalogEntry.input_price_per_mtok, ModelCatalogEntry.output_price_per_mtok
+        ).where(ModelCatalogEntry.identifier.in_(identifiers))
+    )
+    return {ident: (pin, pout) for ident, pin, pout in rows if pin is not None and pout is not None}
 
 
 async def record_usage_safely(session: AsyncSession, **kwargs: object) -> None:
@@ -338,6 +380,15 @@ def _ratio(cost: Decimal | None, count: int) -> float | None:
     return None if cost is None or count == 0 else round(float(cost / count), 6)
 
 
+def _cost_source(sources: set[str]) -> Literal["cli", "calculated", "mixed"] | None:
+    """The shared source of the costed lines, `mixed` when both appear, None when no line has a cost."""
+    if not sources:
+        return None
+    if len(sources) > 1:
+        return "mixed"
+    return COST_CALCULATED if COST_CALCULATED in sources else COST_CLI
+
+
 @dataclass
 class _Acc:
     """Running sums of a group of usage records."""
@@ -434,7 +485,10 @@ async def summarize(
     ).all()
     model_rows = (
         await session.execute(
-            select(UsageRecordModel.model, UsageRecordModel.cost_usd, *(getattr(UsageRecordModel, n) for n in TOKEN_FIELDS))
+            select(
+                UsageRecordModel.model, UsageRecordModel.cost_usd, UsageRecordModel.cost_source,
+                *(getattr(UsageRecordModel, n) for n in TOKEN_FIELDS),
+            )
             .join(UsageRecord, UsageRecord.id == UsageRecordModel.usage_record_id)
             .where(*conditions)
         )
@@ -508,15 +562,18 @@ async def summarize(
         current = _next_bucket(current, granularity)
 
     models: dict[str, list[Any]] = {}
+    all_sources: set[str] = set()
     for m in model_rows:
-        entry = models.setdefault(m.model, [None, [0, 0, 0, 0]])
+        entry = models.setdefault(m.model, [None, [0, 0, 0, 0], set()])
         if m.cost_usd is not None:
             entry[0] = (entry[0] or Decimal(0)) + m.cost_usd
+            entry[2].add(m.cost_source)
+            all_sources.add(m.cost_source)
         for i, name in enumerate(TOKEN_FIELDS):
             entry[1][i] += getattr(m, name)
     model_list = [
-        UsageModelRow(model=name, cost_usd=_money(cost), tokens=_token_totals(tokens))
-        for name, (cost, tokens) in models.items()
+        UsageModelRow(model=name, cost_usd=_money(cost), tokens=_token_totals(tokens), cost_source=_cost_source(sources))
+        for name, (cost, tokens, sources) in models.items()
     ]
     model_list.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.model))
 
@@ -530,6 +587,7 @@ async def summarize(
             runs_with_cost=totals.with_cost,
             avg_cost_per_run=_ratio(totals.cost, totals.with_cost),
             no_data_runs=totals.no_data,
+            mixed_cost_sources={COST_CLI, COST_CALCULATED} <= all_sources,
         ),
         series=UsageSeries(series_keys=series_keys, buckets=buckets),
         agents=agents,

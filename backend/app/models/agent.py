@@ -48,6 +48,12 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
         return {
             "name": self.name,
             "model": self.model.identifier if self.model is not None else None,
+            # Only the profile's id (never its token): Discover compares it between turns to decide on --resume (D9).
+            "provider_profile_id": (
+                str(self.model.provider_profile_id)
+                if self.model is not None and self.model.provider_profile_id is not None
+                else None
+            ),
             "prompt": self.prompt,
             "skills": list(self.skills),
             "command": self.command,

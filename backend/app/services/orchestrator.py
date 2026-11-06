@@ -79,6 +79,7 @@ from app.services import card_chain
 from app.services import discover as discover_service
 from app.services import epic_execution
 from app.services import handoffs as handoff_service
+from app.services import provider_profiles as provider_profile_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
 from app.services.discover_envelope import render_transcript
@@ -88,6 +89,7 @@ from app.services.errors import (
     DiscoverAgentMissingError,
     JobRunningError,
     NotFoundError,
+    ProviderProfileUnavailableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -541,6 +543,19 @@ class Orchestrator:
         *,
         retry: bool = False,
     ) -> None:
+        specs = step_specs(steps, start_index)
+        try:
+            # Resolved at every send, before the card changes state: the token only lives in this message (D4).
+            await provider_profile_service.attach_agent_env(session, specs)
+        except ProviderProfileUnavailableError as exc:
+            card.status = CardStatus.FAILED
+            card.last_error = exc.detail
+            card.current_job_id = None
+            card.resume_step_index = None
+            card.queued_at = None
+            await session.commit()
+            await self.broadcast_card(card)
+            return
         job_id = uuid.uuid4()
         card.current_job_id = job_id
         card.status = CardStatus.RUNNING
@@ -548,7 +563,6 @@ class Orchestrator:
         card.resume_step_index = None
         card.queued_at = None
         card.branch_name = card.branch_name or branch_name_for(card)
-        specs = step_specs(steps, start_index)
         runs = self._pending_runs(
             card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board_id=card.board_id
         )
@@ -1055,6 +1069,13 @@ class Orchestrator:
                     await self.broadcast_epic(epic)
                     return
                 specs = step_specs([step])
+                try:
+                    await provider_profile_service.attach_agent_env(session, specs)
+                except ProviderProfileUnavailableError as exc:
+                    epic_execution.fail_queued_job(epic, exc.detail)
+                    await session.commit()
+                    await self.broadcast_epic(epic)
+                    return
             message = await epic_execution.build_dispatch(session, epic, project, job_id, specs)
             runs = self._pending_runs(
                 epic.project_id, job_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET, specs, epic_id=epic.id
@@ -1165,6 +1186,19 @@ class Orchestrator:
             for m in await discover_service.list_messages(session, idea.id)
             if trigger is None or m.seq < trigger.seq
         ]
+        step = StepSpec(
+            step_index=0,
+            agent_id=turn.agent_id or uuid.UUID(int=0),
+            chain_previous=False,
+            **{k: v for k, v in turn.agent_snapshot.items() if k in StepSpec.model_fields and k != "agent_env"},
+        )
+        try:
+            # The turn's snapshot has no token: the profile is resolved again on every send (D4).
+            await provider_profile_service.attach_agent_env(session, [step])
+        except ProviderProfileUnavailableError as exc:
+            await self._fail_discover_job(session, turn.job_id, exc.detail, broadcast=False)
+            await self.broadcast_idea(idea.project_id, idea.id)
+            return False
         message = DiscoverDispatch(
             job_id=turn.job_id,
             idea_id=idea.id,
@@ -1177,12 +1211,7 @@ class Orchestrator:
             session_id=turn.resumed_session_id,
             message=discover_service.turn_content(turn, trigger),
             transcript=render_transcript(earlier),
-            step=StepSpec(
-                step_index=0,
-                agent_id=turn.agent_id or uuid.UUID(int=0),
-                chain_previous=False,
-                **{k: v for k, v in turn.agent_snapshot.items() if k in StepSpec.model_fields},
-            ),
+            step=step,
         )
         sent = False
         if runner is not None:

@@ -4,6 +4,12 @@ import type { UsageAgentOption, UsageAgentRow, UsageRunStatus, UsageState } from
 export const ESTIMATE_LABEL = 'custo estimado (preço de API)';
 export const ESTIMATE_HINT =
   'Calculado pelo Claude Code com preços de API. Em assinatura Pro/Max não corresponde ao valor cobrado.';
+/** Badge of a model cost computed from the catalog price (D8); lines with the CLI cost carry no badge. */
+export const CALCULATED_LABEL = 'calculado';
+export const CALCULATED_HINT = 'Custo calculado com o preço cadastrado do modelo, não o reportado pela CLI.';
+export const MIXED_HINT = 'Parte do custo foi calculada com o preço cadastrado e parte veio da CLI.';
+export const MIXED_TOTAL_NOTE =
+  'O total soma custo calculado (preço cadastrado) e custo reportado pela CLI.';
 export const OTHERS_KEY = 'others';
 export const OTHERS_LABEL = 'Outros';
 

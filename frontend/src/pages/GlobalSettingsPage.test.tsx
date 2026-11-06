@@ -1,0 +1,31 @@
+import { screen } from '@testing-library/react';
+import { api } from '../services/api';
+import { makeAppSettings, makeMe, makeProviderProfile, renderWithProviders } from '../test/utils';
+import { GlobalSettingsPage } from './GlobalSettingsPage';
+
+function renderPage(permissions: string[]) {
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: permissions as never }));
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+  return renderWithProviders(<GlobalSettingsPage />);
+}
+
+describe('GlobalSettingsPage provider profiles', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the profiles section to an admin, with the token indicator and no token', async () => {
+    const list = vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([makeProviderProfile()]);
+    renderPage(['settings.manage']);
+    expect(await screen.findByRole('heading', { name: 'Perfis de provedor' })).toBeInTheDocument();
+    expect(await screen.findByText('Token configurado')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Novo perfil' })).toBeInTheDocument();
+    expect(list).toHaveBeenCalled();
+  });
+
+  it('does not show or load the section without settings.manage', async () => {
+    const list = vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([]);
+    renderPage([]);
+    await screen.findByRole('heading', { name: 'Configurações globais' });
+    expect(screen.queryByRole('heading', { name: 'Perfis de provedor' })).not.toBeInTheDocument();
+    expect(list).not.toHaveBeenCalled();
+  });
+});

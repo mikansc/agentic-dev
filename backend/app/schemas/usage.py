@@ -34,6 +34,8 @@ class UsageTotals(BaseModel):
     runs_with_cost: int
     avg_cost_per_run: float | None
     no_data_runs: int
+    # True when the summed cost mixes the CLI's estimate with prices calculated from the catalog (D8).
+    mixed_cost_sources: bool = False
 
 
 class EpicUsageRead(BaseModel):
@@ -79,10 +81,15 @@ class UsageAgentRow(BaseModel):
     versions: list[UsageAgentVersion]
 
 
+CostSource = Literal["cli", "calculated", "mixed"]
+
+
 class UsageModelRow(BaseModel):
     model: str
     cost_usd: float | None
     tokens: TokenTotals
+    # Where the cost came from; `mixed` when the range has both kinds for the model, None without a cost (D8).
+    cost_source: CostSource | None = None
 
 
 class UsageSummaryRead(BaseModel):

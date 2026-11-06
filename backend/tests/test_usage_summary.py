@@ -27,7 +27,7 @@ def add_record(
     tokens: tuple[int, int, int, int] = (100, 200, 300, 400),
     status: str = "success",
     source: str = "card",
-    models: list[tuple[str, str | None]] | None = None,
+    models: list[tuple[str, str | None] | tuple[str, str | None, str]] | None = None,
     duration_ms: int | None = 1000,
     num_turns: int | None = 2,
     epic_id: str | None = None,
@@ -52,10 +52,11 @@ def add_record(
             duration_ms=duration_ms if state == "complete" else None,
             num_turns=num_turns if state == "complete" else None,
         )
-        for model, model_cost in models or []:
+        for model, model_cost, *line_source in models or []:
             record.models.append(UsageRecordModel(
                 model=model, input_tokens=tokens[0], output_tokens=tokens[1], cache_read_tokens=0, cache_write_tokens=0,
                 cost_usd=Decimal(model_cost) if model_cost else None,
+                cost_source=line_source[0] if line_source else "cli",
             ))
         session.add(record)
 
@@ -98,6 +99,7 @@ def test_totals_count_complete_and_partial_and_average_only_known_costs(client: 
         "runs_with_cost": 2,
         "avg_cost_per_run": 1.0,
         "no_data_runs": 1,
+        "mixed_cost_sources": False,
     }
 
 
@@ -279,3 +281,33 @@ def test_epic_filter_combines_with_the_other_filters(client: TestClient, two_pro
     assert summary(client, epic_id=epic_id, agent=impl["id"], project_id=a["id"])["totals"]["cost_usd"] == 3.0
     assert summary(client, epic_id="none", status=["failed"])["totals"]["cost_usd"] == 4.0
     assert summary(client, "2026-09-01", "2026-09-30", epic_id=epic_id)["totals"]["cost_usd"] == 8.0
+
+
+# ---------- cost source (D8) ----------
+
+
+def test_models_report_cost_source_and_flag_mixed_totals(client: TestClient, two_projects: Any) -> None:
+    a, impl = two_projects["a"], two_projects["impl"]
+    add_record(a["id"], impl["id"], at=NOON, cost="3", models=[("opus", "1"), ("glm", "2", "calculated")])
+    mixed = summary(client)
+    assert mixed["totals"]["mixed_cost_sources"] is True
+    by_model = {m["model"]: m["cost_source"] for m in mixed["models"]}
+    assert by_model == {"opus": "cli", "glm": "calculated"}
+    assert mixed["totals"]["cost_usd"] == 3.0
+
+
+def test_model_with_both_sources_is_mixed_and_costless_line_has_no_source(client: TestClient, two_projects: Any) -> None:
+    a, impl = two_projects["a"], two_projects["impl"]
+    add_record(a["id"], impl["id"], at=NOON, cost="1", models=[("glm", "1")])
+    add_record(a["id"], impl["id"], at=NOON, cost="2", models=[("glm", "2", "calculated"), ("free", None)])
+    body = summary(client)
+    by_model = {m["model"]: m["cost_source"] for m in body["models"]}
+    assert by_model == {"glm": "mixed", "free": None}
+    assert body["totals"]["cost_usd"] == 3.0
+
+
+def test_totals_are_not_mixed_with_a_single_source(client: TestClient, two_projects: Any) -> None:
+    a, impl = two_projects["a"], two_projects["impl"]
+    add_record(a["id"], impl["id"], at=NOON, cost="1", models=[("opus", "1")])
+    assert summary(client)["totals"]["mixed_cost_sources"] is False
+    assert summary(client, "2026-01-01", "2026-01-02")["totals"]["mixed_cost_sources"] is False

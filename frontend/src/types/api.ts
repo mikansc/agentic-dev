@@ -95,6 +95,12 @@ export interface ModelRef {
 /** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
 export interface CatalogModel extends ModelRef {
   harness: string;
+  /** Only the profile's id and name reach readers; its URL and token need `settings.manage`. */
+  provider_profile_id: string | null;
+  provider_profile_name: string | null;
+  /** USD per million tokens. Decimals travel as strings; both are set or neither. */
+  input_price_per_mtok: string | null;
+  output_price_per_mtok: string | null;
   usage_count: number;
   created_at: string;
   updated_at: string;
@@ -104,6 +110,46 @@ export interface ModelInput {
   title: string;
   identifier: string;
   harness: 'claude';
+  provider_profile_id?: string | null;
+  input_price_per_mtok?: string | null;
+  output_price_per_mtok?: string | null;
+}
+
+/** A provider profile as the settings area lists it (admins only): the token is never returned. */
+export interface ProviderProfile {
+  id: string;
+  name: string;
+  base_url: string;
+  token_configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A provider profile as the API returns it: whether a token is set, never the token (D1). */
+export interface ProviderProfile {
+  id: string;
+  name: string;
+  base_url: string;
+  token_configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Body of POST /provider-profiles. */
+export interface ProviderProfileCreate {
+  name: string;
+  base_url: string;
+  token: string;
+}
+
+/** Body of PATCH /provider-profiles/{id}: `token` is left out unless a new one was typed. */
+export type ProviderProfileUpdate = Partial<ProviderProfileCreate>;
+
+/** A catalog model that uses a provider profile, listed when the profile cannot be deleted. */
+export interface ProviderProfileModelRef {
+  id: string;
+  title: string;
+  identifier: string;
 }
 
 /** One agent linked to a catalog model. */
@@ -927,6 +973,8 @@ export interface UsageTotals {
   runs_with_cost: number;
   avg_cost_per_run: number | null;
   no_data_runs: number;
+  /** True when the total sums CLI-reported and calculated costs. Absent on older servers. */
+  mixed_cost_sources?: boolean;
 }
 
 /** GET /projects/{id}/epics/{id}/usage: everything the epic consumed, over its whole history. */
@@ -967,10 +1015,14 @@ export interface UsageAgentRow {
   versions: UsageAgentVersion[];
 }
 
+export type UsageCostSource = 'cli' | 'calculated' | 'mixed';
+
 export interface UsageModelRow {
   model: string;
   cost_usd: number | null;
   tokens: TokenTotals;
+  /** Where the cost came from; absent on older servers (treated as CLI). */
+  cost_source?: UsageCostSource | null;
 }
 
 export interface UsageSummary {

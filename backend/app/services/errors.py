@@ -336,3 +336,16 @@ class ModelInUseError(ConflictError):
     """Delete of a model that agents still use; `usages` lists them and `confirm_title` must repeat the title."""
 
     code = "model_in_use"
+
+
+class ProviderProfileInUseError(ConflictError):
+    """Delete of a provider profile that catalog models still use; `models` lists them."""
+
+    code = "provider_profile_in_use"
+
+
+class ProviderProfileUnavailableError(DomainError):
+    """The token of a model's provider profile cannot be decrypted at dispatch. The detail is generic on
+    purpose: it ends up in card errors and turn errors, which must never carry the token or its ciphertext."""
+
+    code = "provider_profile_unavailable"

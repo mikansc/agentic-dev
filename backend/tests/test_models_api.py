@@ -1,6 +1,7 @@
 """Model catalog API: permissions, uniqueness, validation, atomic edit / delete and agent links (cadastro de modelos)."""
 
 import uuid
+from decimal import Decimal
 from collections.abc import Callable
 from typing import Any
 
@@ -267,3 +268,128 @@ def test_deleting_with_the_right_title_returns_agents_to_the_default_model(clien
         assert (detail["model_id"], detail["model"], detail["version"]) == (None, None, 2)
     assert client.get(agent_url(project["id"], kept["id"])).json()["version"] == 1
     assert [m["title"] for m in client.get(MODELS).json()] == ["Opus"]
+
+
+# ---------- provider profile and prices ----------
+
+PROFILES = "/api/v1/provider-profiles"
+PRICES = {"input_price_per_mtok": "3.5", "output_price_per_mtok": "15"}
+
+
+def make_profile(client: TestClient, name: str = "OpenRouter") -> dict[str, Any]:
+    response = client.post(PROFILES, json={"name": name, "base_url": "https://openrouter.ai/api", "token": "sk-secret"})
+    assert response.status_code == 201, response.text
+    created: dict[str, Any] = response.json()
+    return created
+
+
+def test_claude_models_have_no_profile_and_no_price(client: TestClient) -> None:
+    model = make_model(client)
+    assert model["provider_profile_id"] is None
+    assert model["provider_profile_name"] is None
+    assert model["input_price_per_mtok"] is None
+    assert model["output_price_per_mtok"] is None
+
+
+def test_non_anthropic_model_is_created_with_profile_and_prices(client: TestClient) -> None:
+    profile = make_profile(client)
+    model = make_model(client, "GPT-5", "openai/gpt-5", provider_profile_id=profile["id"], **PRICES)
+    assert model["identifier"] == "openai/gpt-5"
+    assert model["harness"] == "claude"
+    assert model["provider_profile_id"] == profile["id"]
+    assert model["provider_profile_name"] == "OpenRouter"
+    assert (Decimal(model["input_price_per_mtok"]), Decimal(model["output_price_per_mtok"])) == (Decimal("3.5"), Decimal("15"))
+    listed = client.get(MODELS).json()[0]
+    assert listed["provider_profile_name"] == "OpenRouter"
+    assert Decimal(listed["input_price_per_mtok"]) == Decimal("3.5")
+
+
+def test_an_agent_can_use_the_non_anthropic_model(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, "GPT-5", "openai/gpt-5", provider_profile_id=make_profile(client)["id"])
+    agent = linked_agent(client, project["id"], model)
+    assert agent["model"]["identifier"] == "openai/gpt-5"
+
+
+def test_only_one_price_or_a_negative_price_is_rejected(client: TestClient) -> None:
+    payload = {"title": "X", "identifier": "x"}
+    for prices in (
+        {"input_price_per_mtok": "1"},
+        {"output_price_per_mtok": "1"},
+        {"input_price_per_mtok": "-1", "output_price_per_mtok": "1"},
+        {"input_price_per_mtok": "1", "output_price_per_mtok": "-0.5"},
+        {"input_price_per_mtok": "1.1234567", "output_price_per_mtok": "1"},
+    ):
+        assert client.post(MODELS, json={**payload, **prices}).status_code == 422, prices
+    assert client.get(MODELS).json() == []
+    model = make_model(client)
+    assert client.patch(f"{MODELS}/{model['id']}", json={"input_price_per_mtok": "1"}).status_code == 422
+    assert client.patch(f"{MODELS}/{model['id']}", json={**PRICES, "output_price_per_mtok": "-1"}).status_code == 422
+
+
+def test_unknown_profile_is_a_422_on_the_field(client: TestClient) -> None:
+    response = client.post(MODELS, json={"title": "X", "identifier": "x", "provider_profile_id": MISSING})
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["loc"] == ["body", "provider_profile_id"]
+    model = make_model(client)
+    assert client.patch(f"{MODELS}/{model['id']}", json={"provider_profile_id": MISSING}).status_code == 422
+
+
+def test_patch_sets_and_clears_profile_and_prices(client: TestClient) -> None:
+    profile = make_profile(client)
+    model = make_model(client)
+    url = f"{MODELS}/{model['id']}"
+    updated = client.patch(url, json={"provider_profile_id": profile["id"], **PRICES}).json()
+    assert updated["provider_profile_name"] == "OpenRouter"
+    assert Decimal(updated["output_price_per_mtok"]) == Decimal("15")
+    # Fields not sent stay.
+    assert client.patch(url, json={"title": "Renamed"}).json()["provider_profile_id"] == profile["id"]
+    cleared = client.patch(
+        url, json={"provider_profile_id": None, "input_price_per_mtok": None, "output_price_per_mtok": None}
+    ).json()
+    assert cleared["provider_profile_id"] is None
+    assert cleared["provider_profile_name"] is None
+    assert cleared["input_price_per_mtok"] is None
+    assert cleared["output_price_per_mtok"] is None
+    # A null title still means "unchanged".
+    assert client.patch(url, json={"title": None}).json()["title"] == "Renamed"
+
+
+def test_changing_the_profile_bumps_agents_but_a_price_does_not(client: TestClient) -> None:
+    project = make_project(client)
+    profile = make_profile(client)
+    model = make_model(client)
+    agent = linked_agent(client, project["id"], model)
+    before = version(client, agent)
+    client.patch(f"{MODELS}/{model['id']}", json=PRICES)
+    assert version(client, agent) == before
+    client.patch(f"{MODELS}/{model['id']}", json={"provider_profile_id": profile["id"]})
+    assert version(client, agent) == before + 1
+    client.patch(f"{MODELS}/{model['id']}", json={"provider_profile_id": profile["id"]})
+    assert version(client, agent) == before + 1
+
+
+def test_reading_the_catalog_never_leaks_url_or_token(
+    client: TestClient, login_as: Callable[..., tuple[TestClient, Any]]
+) -> None:
+    profile = make_profile(client)
+    make_model(client, "GPT-5", "openai/gpt-5", provider_profile_id=profile["id"], **PRICES)
+    member, _ = login_as(role="member")
+    response = member.get(MODELS)
+    assert response.status_code == 200
+    assert response.json()[0]["provider_profile_name"] == "OpenRouter"
+    assert "openrouter.ai" not in response.text
+    assert "sk-secret" not in response.text
+    assert "base_url" not in response.text
+    assert "token" not in response.text
+
+
+def test_members_cannot_set_profile_or_prices(
+    client: TestClient, login_as: Callable[..., tuple[TestClient, Any]]
+) -> None:
+    profile = make_profile(client)
+    model = make_model(client)
+    member, _ = login_as(role="member")
+    assert member.post(MODELS, json={"title": "X", "identifier": "x", "provider_profile_id": profile["id"], **PRICES}).status_code == 403
+    assert member.patch(f"{MODELS}/{model['id']}", json=PRICES).status_code == 403
+    assert member.get(PROFILES).status_code == 403

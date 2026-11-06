@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 from pydantic import ValidationError
 
@@ -33,3 +35,32 @@ def test_update_validates_only_what_is_sent() -> None:
     assert ModelUpdate(title="New").model_dump(exclude_unset=True) == {"title": "New"}
     with pytest.raises(ValidationError):
         ModelUpdate(title="  ")
+
+
+def test_non_anthropic_identifier_with_claude_harness_is_accepted() -> None:
+    assert ModelCreate(title="GPT-5", identifier="openai/gpt-5").identifier == "openai/gpt-5"
+    assert ModelUpdate(identifier="openai/gpt-5").identifier == "openai/gpt-5"
+
+
+def test_prices_come_in_pairs() -> None:
+    assert ModelCreate(title="T", identifier="x", input_price_per_mtok="3", output_price_per_mtok="15.5").output_price_per_mtok == Decimal("15.5")
+    assert ModelCreate(title="T", identifier="x").input_price_per_mtok is None
+    with pytest.raises(ValidationError):
+        ModelCreate(title="T", identifier="x", input_price_per_mtok="3")
+    with pytest.raises(ValidationError):
+        ModelUpdate(output_price_per_mtok="3")
+    with pytest.raises(ValidationError):
+        ModelUpdate(input_price_per_mtok="3", output_price_per_mtok=None)
+    cleared = ModelUpdate(input_price_per_mtok=None, output_price_per_mtok=None)
+    assert cleared.model_dump(exclude_unset=True) == {"input_price_per_mtok": None, "output_price_per_mtok": None}
+
+
+@pytest.mark.parametrize("price", ["-1", "-0.000001", "NaN", "Infinity", "1.1234567", "100000000"])
+def test_invalid_prices_are_rejected(price: str) -> None:
+    with pytest.raises(ValidationError):
+        ModelCreate(title="T", identifier="x", input_price_per_mtok=price, output_price_per_mtok="1")
+
+
+def test_price_limits_are_inclusive() -> None:
+    model = ModelCreate(title="T", identifier="x", input_price_per_mtok="0", output_price_per_mtok="99999999.999999")
+    assert model.output_price_per_mtok == Decimal("99999999.999999")

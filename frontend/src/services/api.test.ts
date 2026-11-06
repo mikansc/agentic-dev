@@ -137,3 +137,29 @@ describe('agent calls (registro de chamadas, D7)', () => {
     expect(makeRun().usage_record_id).toBeUndefined();
   });
 });
+
+describe('provider profiles', () => {
+  function captureRequests() {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 204, statusText: 'No Content', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('sends an edit without a token as it is, so the stored token stays', async () => {
+    const requests = captureRequests();
+    await api.updateProviderProfile('pp1', { name: 'GLM 2' });
+    expect(requests[0]?.method).toBe('patch');
+    expect(requests[0]?.url.pathname).toMatch(/\/provider-profiles\/pp1$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ name: 'GLM 2' });
+  });
+
+  it('deletes by id', async () => {
+    const requests = captureRequests();
+    await api.deleteProviderProfile('pp1');
+    expect(requests[0]?.method).toBe('delete');
+    expect(requests[0]?.url.pathname).toMatch(/\/provider-profiles\/pp1$/);
+  });
+});
