@@ -202,6 +202,7 @@ export const api = {
   listModels: () => data<CatalogModel[]>(http.get('/models')),
   createModel: (body: ModelInput) => data<CatalogModel>(http.post('/models', body)),
   updateModel: (id: string, body: Partial<ModelInput>) => data<CatalogModel>(http.patch(`/models/${id}`, body)),
+  // Needs `settings.manage`; readers of the catalog get the profile name from the model itself.
   listProviderProfiles: () => data<ProviderProfile[]>(http.get('/provider-profiles')),
   createProviderProfile: (body: ProviderProfileCreate) => data<ProviderProfile>(http.post('/provider-profiles', body)),
   updateProviderProfile: (id: string, body: ProviderProfileUpdate) =>

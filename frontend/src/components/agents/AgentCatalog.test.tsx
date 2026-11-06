@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeAgent, makeModel, renderWithProviders } from '../../test/utils';
+import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
 
 function apiError(status: number, data: object): AxiosError {
@@ -113,6 +114,37 @@ describe('AgentCatalog', () => {
 
       expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'opus' });
       expect(create.mock.calls[0]![1]).not.toHaveProperty('model');
+    });
+
+    it('shows the tool use/MCP warning with the shared text, in the new and edit forms', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ name: 'Reviewer', model: sonnet })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
+      expect(screen.getByRole('note')).toHaveTextContent(TOOL_USE_WARNING);
+      await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Editar Reviewer' }));
+      expect(screen.getByRole('note')).toHaveTextContent(TOOL_USE_WARNING);
+    });
+
+    it('does not block choosing a model or saving the agent', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
+      await userEvent.type(screen.getByLabelText('Nome'), 'Analyst');
+      await userEvent.type(screen.getByLabelText('Prompt'), 'x');
+      await screen.findByRole('option', { name: 'Sonnet Rápido' });
+      await userEvent.selectOptions(screen.getByLabelText('Modelo'), 'sonnet');
+      expect(screen.getByRole('note')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /salvar agente/i })).toBeEnabled();
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'sonnet' });
     });
 
     it('sends null when an agent goes back to the default model', async () => {
