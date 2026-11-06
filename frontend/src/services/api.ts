@@ -26,6 +26,7 @@ import type {
   Epic,
   EpicInput,
   EpicProgress,
+  EpicUsage,
   EpicReport,
   EpicSummary,
   GitHubIssueFilters,
@@ -250,6 +251,8 @@ export const api = {
     data<Epic>(http.patch(`/projects/${projectId}/epics/${epicId}`, body)),
   getEpicProgress: (projectId: string, epicId: string) =>
     data<EpicProgress>(http.get(`/projects/${projectId}/epics/${epicId}/progress`)),
+  getEpicUsage: (projectId: string, epicId: string) =>
+    data<EpicUsage>(http.get(`/projects/${projectId}/epics/${epicId}/usage`)),
   /** Starts the technical refinement: the conversation (a technical idea) and its initial round (feature 029). */
   startTechnical: (projectId: string, epicId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/start`)),

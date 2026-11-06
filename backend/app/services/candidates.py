@@ -37,7 +37,7 @@ def _period(date_from: date | None, date_to: date | None, tz_name: str) -> list[
         raise ValidationFailed(
             "Invalid usage query", errors=[{"loc": ["query", "from" if date_from is None else "to"], "msg": "`from` and `to` go together"}]
         )
-    tz, _ = parse_query(date_from, date_to, tz_name, None)
+    tz, _, _ = parse_query(date_from, date_to, tz_name, None)
     start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
     end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
     return [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]

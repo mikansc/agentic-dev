@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import type { UsageEpicOption } from '../../hooks/useUsageEpics';
 import type { UsageFilters as Filters, UsagePeriod } from '../../hooks/useUsageFilters';
 import { Input, Label } from '../../styles/ui';
 import type { UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
@@ -44,10 +45,11 @@ const Statuses = styled.fieldset`
 interface Props {
   filters: Filters;
   agents: UsageAgentOption[];
+  epics: UsageEpicOption[];
   onChange: (patch: Partial<Filters>) => void;
 }
 
-export function UsageFilters({ filters, agents, onChange }: Props) {
+export function UsageFilters({ filters, agents, epics, onChange }: Props) {
   const toggleStatus = (status: UsageRunStatus) =>
     onChange({
       status: filters.status.includes(status) ? filters.status.filter((s) => s !== status) : [...filters.status, status],
@@ -103,6 +105,21 @@ export function UsageFilters({ filters, agents, onChange }: Props) {
               {agentLabel(a)}
             </option>
           ))}
+        </Select>
+      </Label>
+      <Label>
+        Épico
+        <Select value={filters.epic ?? ''} onChange={(e) => onChange({ epic: e.target.value || null })}>
+          <option value="">Todos os épicos</option>
+          <option value="none">Sem épico</option>
+          {epics.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.archived ? `${e.title} (arquivado)` : e.title}
+            </option>
+          ))}
+          {filters.epic && filters.epic !== 'none' && !epics.some((e) => e.id === filters.epic) && (
+            <option value={filters.epic}>Épico não encontrado</option>
+          )}
         </Select>
       </Label>
       <Label>

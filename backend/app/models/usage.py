@@ -25,7 +25,8 @@ COST = Numeric(14, 6)
 class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "usage_records"
     __table_args__ = (
-        CheckConstraint("(agent_run_id IS NULL) <> (discover_turn_id IS NULL)", name="run_xor_turn"),
+        # Deleting the run or turn leaves both null (SET NULL), so only "both set" is invalid.
+        CheckConstraint("agent_run_id IS NULL OR discover_turn_id IS NULL", name="run_xor_turn"),
         CheckConstraint("state = 'complete' OR cost_usd IS NULL", name="cost_only_when_complete"),
         Index("ix_usage_records_occurred_at_project_id", "occurred_at", "project_id"),
         # The call groups of one project in a period.
@@ -39,15 +40,18 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
             "agent_name",
         ),
         Index("ix_usage_records_project_id_cost_usd", "project_id", "cost_usd"),
+        Index("ix_usage_records_project_id_epic_id", "project_id", "epic_id"),
     )
 
     agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("agent_runs.id", ondelete="CASCADE"), unique=True, default=None
+        ForeignKey("agent_runs.id", ondelete="SET NULL"), unique=True, default=None
     )
     discover_turn_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("discover_turns.id", ondelete="CASCADE"), unique=True, default=None
+        ForeignKey("discover_turns.id", ondelete="SET NULL"), unique=True, default=None
     )
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    # The epic the usage belongs to; kept apart from the run so it survives deleting the card or run.
+    epic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("epics.id", ondelete="SET NULL"), default=None)
     source: Mapped[UsageSource] = mapped_column(str_enum(UsageSource))
     agent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"), default=None)
     agent_name: Mapped[str] = mapped_column(String(200))

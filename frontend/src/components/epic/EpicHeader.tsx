@@ -2,10 +2,12 @@ import { ExternalLink, GitBranch, MessagesSquare } from 'lucide-react';
 import { useContext } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
+import { useEpicUsage } from '../../hooks/useEpicUsage';
 import { ideaPath } from '../../routes/paths';
 import { repoWebUrl } from '../../services/repoUrl';
 import { Muted, Row } from '../../styles/ui';
-import type { Epic, FeaturePrState } from '../../types/api';
+import type { Epic, EpicUsage, FeaturePrState } from '../../types/api';
+import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { ProjectContext } from '../layout/ProjectLayout';
 import { EpicActions } from './EpicActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
@@ -28,10 +30,22 @@ export function featurePrLabel(epic: Epic): string {
   return 'PR em rascunho';
 }
 
+/** Total tokens and estimated US$ of the epic; "estimativa parcial" when some records have no cost. */
+function EpicUsageLine({ usage }: { usage: EpicUsage }) {
+  return (
+    <Muted aria-label="Consumo do épico">
+      Consumo: {formatTokens(usage.tokens.total)} tokens · {formatUsd(usage.cost_usd)} estimados
+      {usage.no_data_runs > 0 && <Warning role="status"> · estimativa parcial</Warning>}
+    </Muted>
+  );
+}
+
 /** Title, objective, state, links (source idea, feature branch, feature PR) and the archive/delete actions. */
 export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => void }) {
   // The repository is known inside a project page; elsewhere the branch is shown without a link.
   const repoUrl = useContext(ProjectContext)?.project.repo_url;
+  // An archived epic shows only its report, so it does not ask for the consumption.
+  const usage = useEpicUsage(epic.project_id, epic.id, epic.archived_at === null).data;
   return (
     <Row $justify="space-between" style={{ alignItems: 'flex-start' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -40,6 +54,7 @@ export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => 
           <EpicStatusBadge status={epic.status} archived={epic.archived_at !== null} />
         </Row>
         {epic.objective && <Muted>{epic.objective}</Muted>}
+        {usage && <EpicUsageLine usage={usage} />}
         <Links>
           {epic.source_idea_id && (
             <Link to={ideaPath(epic.project_id, epic.source_idea_id)}>

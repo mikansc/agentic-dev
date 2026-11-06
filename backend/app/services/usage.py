@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, and_, func, select
@@ -19,10 +19,12 @@ from app.models import (
     Agent,
     AgentRun,
     BoardColumn,
+    DiscoverIdea,
     DiscoverTurn,
     IdeaKind,
     PipelineScope,
     Project,
+    TaskCard,
     UsageRecord,
     UsageRecordModel,
     UsageRecordStep,
@@ -37,6 +39,7 @@ from app.schemas.usage import (
     AgentCallStepRead,
     AgentCallStepTool,
     CallSort,
+    EpicUsageRead,
     Granularity,
     RunModelUsageRead,
     SortOrder,
@@ -105,6 +108,16 @@ def _is_mechanical(step: Any) -> bool:
     return bool(names) and names <= MECHANICAL_TOOLS and step.text_chars <= MECHANICAL_MAX_TEXT_CHARS
 
 
+async def _epic_of(session: AsyncSession, run: AgentRun | None, turn: DiscoverTurn | None) -> uuid.UUID | None:
+    """The epic a run or turn belongs to: the run's, else its card's, else its idea's; None if standalone."""
+    if run is not None:
+        if run.epic_id is not None or run.card_id is None:
+            return run.epic_id
+        return await session.scalar(select(TaskCard.epic_id).where(TaskCard.id == run.card_id))
+    assert turn is not None
+    return await session.scalar(select(DiscoverIdea.epic_id).where(DiscoverIdea.id == turn.idea_id))
+
+
 async def record_usage(
     session: AsyncSession,
     *,
@@ -154,6 +167,7 @@ async def record_usage(
         retry_of_run_id=retry_of,
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
+        epic_id=await _epic_of(session, run, turn),
         source=source,
         agent_id=agent_id,
         agent_name=str(snapshot.get("name") or "?")[:200],
@@ -223,7 +237,12 @@ OTHERS = "others"
 DELETED_PREFIX = "deleted:"
 
 
-def parse_query(date_from: date, date_to: date, tz_name: str, agent: str | None) -> "tuple[ZoneInfo, AgentKey | None]":
+NO_EPIC: Final = "none"
+
+
+def parse_query(
+    date_from: date, date_to: date, tz_name: str, agent: str | None, epic_id: str | None = None
+) -> "tuple[ZoneInfo, AgentKey | None, uuid.UUID | Literal['none'] | None]":
     errors: list[dict[str, Any]] = []
     tz: ZoneInfo | None = None
     try:
@@ -239,9 +258,17 @@ def parse_query(date_from: date, date_to: date, tz_name: str, agent: str | None)
         key = AgentKey.parse(agent)
         if key is None:
             errors.append({"loc": ["query", "agent"], "msg": "Invalid agent key"})
+    epic: uuid.UUID | Literal["none"] | None = None
+    if epic_id == NO_EPIC:
+        epic = NO_EPIC
+    elif epic_id is not None:
+        try:
+            epic = uuid.UUID(epic_id)
+        except ValueError:
+            errors.append({"loc": ["query", "epic_id"], "msg": "Must be an epic id or `none`"})
     if errors or tz is None:
         raise ValidationFailed("Invalid usage query", errors=errors)
-    return tz, key
+    return tz, key, epic
 
 
 @dataclass(frozen=True)
@@ -353,7 +380,7 @@ def _token_totals(tokens: list[int]) -> TokenTotals:
 
 def _filters(
     start: datetime, end: datetime, project_id: uuid.UUID | None, agent: AgentKey | None,
-    source: UsageSource | None, statuses: Sequence[str] | None,
+    source: UsageSource | None, statuses: Sequence[str] | None, epic: uuid.UUID | Literal["none"] | None = None,
 ) -> list[ColumnElement[bool]]:
     conditions = [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]
     if project_id is not None:
@@ -364,6 +391,10 @@ def _filters(
         conditions.append(UsageRecord.source == source)
     if statuses:
         conditions.append(UsageRecord.run_status.in_(statuses))
+    if epic == NO_EPIC:
+        conditions.append(UsageRecord.epic_id.is_(None))
+    elif epic is not None:
+        conditions.append(UsageRecord.epic_id == epic)
     return conditions
 
 
@@ -385,12 +416,13 @@ async def summarize(
     agent: str | None = None,
     source: UsageSource | None = None,
     statuses: Sequence[str] | None = None,
+    epic_id: str | None = None,
 ) -> UsageSummaryRead:
     """Aggregates the usage records of the range in Python, by local day of `tz_name` (research R5)."""
-    tz, agent_key = parse_query(date_from, date_to, tz_name, agent)
+    tz, agent_key, epic = parse_query(date_from, date_to, tz_name, agent, epic_id)
     start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
     end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
-    conditions = _filters(start, end, project_id, agent_key, source, statuses)
+    conditions = _filters(start, end, project_id, agent_key, source, statuses, epic)
     rows = (
         await session.execute(
             select(
@@ -505,6 +537,30 @@ async def summarize(
     )
 
 
+async def epic_usage(session: AsyncSession, epic_id: uuid.UUID) -> EpicUsageRead:
+    """Total consumption of an epic over its whole history, in one aggregate query.
+
+    `no_data_runs` counts the records without a cost (no data or partial): their tokens are summed, their US$ is not."""
+    sums = [func.coalesce(func.sum(getattr(UsageRecord, name)), 0) for name in TOKEN_FIELDS]
+    row = (
+        await session.execute(
+            select(
+                func.count(UsageRecord.id),
+                func.count(UsageRecord.id).filter(UsageRecord.cost_usd.is_(None)),
+                func.sum(UsageRecord.cost_usd),
+                *sums,
+            ).where(UsageRecord.epic_id == epic_id)
+        )
+    ).one()
+    runs, no_data, cost, *tokens = row
+    return EpicUsageRead(
+        cost_usd=_money(None if cost is None else Decimal(str(cost))) or 0.0,
+        tokens=_token_totals([int(t) for t in tokens]),
+        runs=runs,
+        no_data_runs=no_data,
+    )
+
+
 async def list_agent_options(session: AsyncSession, project_id: uuid.UUID | None = None) -> list[UsageAgentOption]:
     """Agents with any usage record, of all time: the dashboard's agent filter."""
     query = select(UsageRecord.agent_id, UsageRecord.project_id, UsageRecord.agent_name).distinct()
@@ -573,7 +629,7 @@ async def list_calls(
     """The project's calls in a range of local days, filtered, sorted and paged (CA-01, CA-02).
 
     `steps_since` looks at the whole project: filters and paging do not move it."""
-    tz, agent_key = parse_query(date_from, date_to, tz_name, agent)
+    tz, agent_key, _ = parse_query(date_from, date_to, tz_name, agent)
     start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
     end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
     conditions = _filters(start, end, project_id, agent_key, None, statuses)
