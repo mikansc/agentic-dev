@@ -558,3 +558,8 @@ async def _run_id(session: AsyncSession, job: uuid.UUID) -> uuid.UUID:
     run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
     assert run is not None
     return run.id
+
+
+def test_calculate_cost_ignores_cache_tokens() -> None:
+    assert usage_service.calculate_cost(2_000_000, 1_000_000, Decimal(3), Decimal(15)) == Decimal(21)
+    assert usage_service.calculate_cost(0, 0, Decimal(0), Decimal(0)) == Decimal(0)

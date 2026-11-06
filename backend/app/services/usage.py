@@ -66,6 +66,21 @@ def _decimal(value: float | None) -> Decimal | None:
     return None if value is None else Decimal(str(value))
 
 
+COST_CALCULATED: Final = "calculated"
+COST_CLI: Final = "cli"
+TOKENS_PER_PRICE_UNIT: Final = Decimal(1_000_000)
+
+
+def calculate_cost(
+    input_tokens: int, output_tokens: int, input_price_per_mtok: Decimal, output_price_per_mtok: Decimal
+) -> Decimal:
+    """USD cost of a model's tokens at the catalog prices (per million tokens); cache tokens are not charged (D7)."""
+    return (
+        Decimal(input_tokens) * input_price_per_mtok / TOKENS_PER_PRICE_UNIT
+        + Decimal(output_tokens) * output_price_per_mtok / TOKENS_PER_PRICE_UNIT
+    )
+
+
 @dataclass(frozen=True)
 class Stage:
     """Where a call happened, kept as text so it stays readable after the board or column is gone (D2)."""
