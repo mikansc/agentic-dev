@@ -973,6 +973,8 @@ export interface UsageTotals {
   runs_with_cost: number;
   avg_cost_per_run: number | null;
   no_data_runs: number;
+  /** True when the total sums CLI-reported and calculated costs. Absent on older servers. */
+  mixed_cost_sources?: boolean;
 }
 
 /** GET /projects/{id}/epics/{id}/usage: everything the epic consumed, over its whole history. */
@@ -1013,10 +1015,14 @@ export interface UsageAgentRow {
   versions: UsageAgentVersion[];
 }
 
+export type UsageCostSource = 'cli' | 'calculated' | 'mixed';
+
 export interface UsageModelRow {
   model: string;
   cost_usd: number | null;
   tokens: TokenTotals;
+  /** Where the cost came from; absent on older servers (treated as CLI). */
+  cost_source?: UsageCostSource | null;
 }
 
 export interface UsageSummary {

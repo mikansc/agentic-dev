@@ -3,7 +3,7 @@ import styled from 'styled-components';
 import { Muted } from '../../styles/ui';
 import type { UsageTotals } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
-import { ESTIMATE_HINT, ESTIMATE_LABEL } from './labels';
+import { ESTIMATE_HINT, ESTIMATE_LABEL, MIXED_TOTAL_NOTE } from './labels';
 
 const Grid = styled.div`
   display: grid;
@@ -47,6 +47,7 @@ export function UsageCards({ totals }: { totals: UsageTotals }) {
         </h2>
         <strong>{formatUsd(totals.cost_usd ?? 0)}</strong>
         <Muted>{ESTIMATE_LABEL}</Muted>
+        {totals.mixed_cost_sources && <Muted>{MIXED_TOTAL_NOTE}</Muted>}
       </Card>
       <Card aria-label="Tokens">
         <h2>Tokens</h2>
