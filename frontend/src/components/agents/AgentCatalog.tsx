@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
+import { LayoutGrid, Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -9,13 +9,22 @@ import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types
 import { AgentForm } from './AgentForm';
 import { filterAgents } from './agentSearch';
 
-const List = styled.ul`
+type ViewMode = 'list' | 'grid';
+
+const List = styled.ul<{ $view: ViewMode }>`
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
+  display: ${({ $view }) => ($view === 'grid' ? 'grid' : 'flex')};
   flex-direction: column;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: ${({ theme }) => theme.space(2)};
+  @media (max-width: 1100px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (max-width: 760px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 `;
 
 const Item = styled.li`
@@ -26,7 +35,13 @@ const Item = styled.li`
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surfaceRaised};
-  > .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  > .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+  &[data-view='grid'] {
+    flex-direction: column;
+    > .info { width: 100%; }
+    > .actions { align-self: flex-end; }
+  }
+  > .actions { display: flex; gap: ${({ theme }) => theme.space(1)}; }
 `;
 
 export const WriteBadge = styled.span`
@@ -54,15 +69,17 @@ function AgentItem({
   onDelete,
   deleting,
   blockedBy,
+  view,
 }: {
   agent: Agent;
   onEdit: () => void;
   onDelete: () => void;
   deleting: boolean;
   blockedBy: AgentUsage[] | undefined;
+  view: ViewMode;
 }) {
   return (
-    <Item data-testid={`agent-${agent.name}`}>
+    <Item data-testid={`agent-${agent.name}`} data-view={view}>
       <div className="info">
         <Row $gap={2}>
           <strong>{agent.name}</strong>
@@ -84,12 +101,14 @@ function AgentItem({
           </ErrorText>
         )}
       </div>
-      <Button $variant="ghost" onClick={onEdit} aria-label={`Editar ${agent.name}`}>
-        <Pencil size={14} />
-      </Button>
-      <Button $variant="ghost" onClick={onDelete} disabled={deleting} aria-label={`Excluir ${agent.name}`}>
-        <Trash2 size={14} />
-      </Button>
+      <div className="actions">
+        <Button $variant="ghost" onClick={onEdit} aria-label={`Editar ${agent.name}`}>
+          <Pencil size={14} />
+        </Button>
+        <Button $variant="ghost" onClick={onDelete} disabled={deleting} aria-label={`Excluir ${agent.name}`}>
+          <Trash2 size={14} />
+        </Button>
+      </div>
     </Item>
   );
 }
@@ -100,6 +119,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   const [editing, setEditing] = useState<Agent | 'new' | null>(null);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
   const [query, setQuery] = useState('');
+  const [view, setView] = useState<ViewMode>('list');
   const filtered = useMemo(() => filterAgents(agents.data ?? [], query), [agents.data, query]);
 
   const remove = useMutation({
@@ -130,6 +150,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
       </Row>
       {remove.error && !blocked && <ErrorText role="alert">{errorMessage(remove.error)}</ErrorText>}
       {list.length > 0 && (
+        <>
         <Input
           type="search"
           aria-label="Buscar agentes"
@@ -140,13 +161,25 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
             if (e.key === 'Escape') setQuery('');
           }}
         />
+        <Row $justify="flex-end">
+          <Button
+            $variant="ghost"
+            aria-pressed={view === 'grid'}
+            aria-label="Visualizar agentes em grade"
+            title="Alternar entre lista e grade (até 3 colunas)"
+            onClick={() => setView((v) => (v === 'grid' ? 'list' : 'grid'))}
+          >
+            <LayoutGrid size={14} /> Grade
+          </Button>
+        </Row>
+        </>
       )}
       {list.length === 0 ? (
         <Muted>Nenhum agente cadastrado ainda.</Muted>
       ) : filtered.length === 0 ? (
         <Muted role="status">Nenhum agente encontrado para "{query.trim()}"</Muted>
       ) : (
-        <List>
+        <List role="list" $view={view}>
           {filtered.map((agent) => (
             <AgentItem
               key={agent.id}
@@ -155,6 +188,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
               onDelete={() => remove.mutate(agent)}
               deleting={remove.isPending}
               blockedBy={blocked?.id === agent.id ? blocked.usages : undefined}
+              view={view}
             />
           ))}
         </List>

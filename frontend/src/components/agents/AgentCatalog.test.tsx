@@ -372,4 +372,30 @@ describe('AgentCatalog', () => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
   });
+
+  describe('view mode', () => {
+    it('toggles between list and grid, defaulting to list', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      const toggle = screen.getByRole('button', { name: /visualizar agentes em grade/i });
+      expect(item).toHaveAttribute('data-view', 'list');
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+      await userEvent.click(toggle);
+      expect(screen.getByTestId('agent-Dev')).toHaveAttribute('data-view', 'grid');
+      expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+      await userEvent.click(toggle);
+      expect(screen.getByTestId('agent-Dev')).toHaveAttribute('data-view', 'list');
+    });
+
+    it('hides the toggle when there are no agents', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+      await screen.findByText(/nenhum agente cadastrado/i);
+      expect(screen.queryByRole('button', { name: /visualizar agentes em grade/i })).not.toBeInTheDocument();
+    });
+  });
 });
