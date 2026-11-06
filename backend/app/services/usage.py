@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, and_, func, select
@@ -134,7 +134,7 @@ OTHERS = "others"
 DELETED_PREFIX = "deleted:"
 
 
-NO_EPIC = "none"
+NO_EPIC: Final = "none"
 
 
 def parse_query(
