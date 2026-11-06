@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, and_, func, select
@@ -147,7 +147,12 @@ OTHERS = "others"
 DELETED_PREFIX = "deleted:"
 
 
-def parse_query(date_from: date, date_to: date, tz_name: str, agent: str | None) -> "tuple[ZoneInfo, AgentKey | None]":
+NO_EPIC: Final = "none"
+
+
+def parse_query(
+    date_from: date, date_to: date, tz_name: str, agent: str | None, epic_id: str | None = None
+) -> "tuple[ZoneInfo, AgentKey | None, uuid.UUID | Literal['none'] | None]":
     errors: list[dict[str, Any]] = []
     tz: ZoneInfo | None = None
     try:
@@ -163,9 +168,17 @@ def parse_query(date_from: date, date_to: date, tz_name: str, agent: str | None)
         key = AgentKey.parse(agent)
         if key is None:
             errors.append({"loc": ["query", "agent"], "msg": "Invalid agent key"})
+    epic: uuid.UUID | Literal["none"] | None = None
+    if epic_id == NO_EPIC:
+        epic = NO_EPIC
+    elif epic_id is not None:
+        try:
+            epic = uuid.UUID(epic_id)
+        except ValueError:
+            errors.append({"loc": ["query", "epic_id"], "msg": "Must be an epic id or `none`"})
     if errors or tz is None:
         raise ValidationFailed("Invalid usage query", errors=errors)
-    return tz, key
+    return tz, key, epic
 
 
 @dataclass(frozen=True)
@@ -277,7 +290,7 @@ def _token_totals(tokens: list[int]) -> TokenTotals:
 
 def _filters(
     start: datetime, end: datetime, project_id: uuid.UUID | None, agent: AgentKey | None,
-    source: UsageSource | None, statuses: Sequence[str] | None,
+    source: UsageSource | None, statuses: Sequence[str] | None, epic: uuid.UUID | Literal["none"] | None = None,
 ) -> list[ColumnElement[bool]]:
     conditions = [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]
     if project_id is not None:
@@ -288,6 +301,10 @@ def _filters(
         conditions.append(UsageRecord.source == source)
     if statuses:
         conditions.append(UsageRecord.run_status.in_(statuses))
+    if epic == NO_EPIC:
+        conditions.append(UsageRecord.epic_id.is_(None))
+    elif epic is not None:
+        conditions.append(UsageRecord.epic_id == epic)
     return conditions
 
 
@@ -309,12 +326,13 @@ async def summarize(
     agent: str | None = None,
     source: UsageSource | None = None,
     statuses: Sequence[str] | None = None,
+    epic_id: str | None = None,
 ) -> UsageSummaryRead:
     """Aggregates the usage records of the range in Python, by local day of `tz_name` (research R5)."""
-    tz, agent_key = parse_query(date_from, date_to, tz_name, agent)
+    tz, agent_key, epic = parse_query(date_from, date_to, tz_name, agent, epic_id)
     start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
     end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
-    conditions = _filters(start, end, project_id, agent_key, source, statuses)
+    conditions = _filters(start, end, project_id, agent_key, source, statuses, epic)
     rows = (
         await session.execute(
             select(

@@ -11,12 +11,15 @@ export interface UsageFilters {
   agent: string | null;
   source: UsageSource | null;
   status: UsageRunStatus[];
+  /** An epic id, `none` for usage without an epic, or null for all. */
+  epic: string | null;
 }
 
 export const DEFAULT_PERIOD: UsagePeriod = '30d';
 const PERIODS: UsagePeriod[] = ['7d', '30d', 'month', 'custom'];
 const SOURCES: UsageSource[] = ['card', 'epic', 'discover'];
 const STATUSES: UsageRunStatus[] = ['success', 'failed', 'cancelled'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** `YYYY-MM-DD` of a date in the browser's time zone. */
@@ -49,11 +52,13 @@ export function useUsageFilters(projectId: string) {
     const period: UsagePeriod = custom ? 'custom' : raw && PERIODS.includes(raw) && raw !== 'custom' ? raw : DEFAULT_PERIOD;
     const range = custom ? { from, to } : periodRange(period as Exclude<UsagePeriod, 'custom'>);
     const source = params.get('source') as UsageSource | null;
+    const epic = params.get('epic');
     return {
       period,
       ...range,
       agent: params.get('agent'),
       source: source && SOURCES.includes(source) ? source : null,
+      epic: epic && (epic === 'none' || UUID.test(epic)) ? epic : null,
       status: (params.get('status') ?? '').split(',').filter((s): s is UsageRunStatus => STATUSES.includes(s as UsageRunStatus)),
     };
   }, [params]);
@@ -70,6 +75,7 @@ export function useUsageFilters(projectId: string) {
       if (next.agent) out.set('agent', next.agent);
       if (next.source) out.set('source', next.source);
       if (next.status.length) out.set('status', next.status.join(','));
+      if (next.epic) out.set('epic', next.epic);
       setParams(out, { replace: true });
     },
     [filters, setParams],
@@ -84,6 +90,7 @@ export function useUsageFilters(projectId: string) {
       ...(filters.agent ? { agent: filters.agent } : {}),
       ...(filters.source ? { source: filters.source } : {}),
       ...(filters.status.length ? { status: filters.status } : {}),
+      ...(filters.epic ? { epic_id: filters.epic } : {}),
     }),
     [filters, projectId],
   );
