@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import AgentRun, AgentRunStatus, PipelineScope, UsageRecord
+from app.models import AgentRun, DiscoverIdea, AgentRunStatus, PipelineScope, UsageRecord
 from app.schemas.ws_messages import AgentRunFinished
 from app.services.connection_manager import RunnerConnection
 from app.services.orchestrator import orchestrator
@@ -23,6 +23,7 @@ from tests.conftest import (
     make_project,
     run_db,
     run_in_app,
+    set_card,
 )
 from tests.test_discover_orchestration import _start_chat
 
@@ -162,6 +163,72 @@ def test_discover_turns_are_recorded(client: TestClient) -> None:
         "discover", "complete", True, None,
     )
     assert record.cost_usd == Decimal("0.4213")
+
+
+def _new_epic(client: TestClient, project_id: str) -> uuid.UUID:
+    return uuid.UUID(client.post(f"/api/v1/projects/{project_id}/epics", json={"title": "E"}).json()["id"])
+
+
+def test_standalone_card_usage_has_no_epic(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert record.epic_id is None
+
+
+def test_epic_card_usage_carries_the_card_epic(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    epic_id = _new_epic(client, project["id"])
+    set_card(run_db(lambda s: _card_of(s, job)), epic_id=epic_id)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert (record.source, record.epic_id) == ("card", epic_id)
+
+
+def test_epic_run_usage_carries_the_run_epic(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Analyst")
+    epic_id = _new_epic(client, project["id"])
+    job = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        session.add(AgentRun(
+            project_id=uuid.UUID(project["id"]), job_id=job, epic_id=epic_id,
+            scope=PipelineScope.CARD_GENERATION, target="card_generation", step_index=0,
+            agent_id=uuid.UUID(agent["id"]), agent_snapshot={"name": "Analyst", "version": 2},
+            status=AgentRunStatus.RUNNING,
+        ))
+
+    run_db(work)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert (record.source, record.epic_id) == ("epic", epic_id)
+
+
+def test_discover_turn_usage_carries_the_idea_epic_once_it_has_one(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    epic_id = _new_epic(client, project["id"])
+
+    async def link(session: AsyncSession) -> None:
+        stored = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+        assert stored is not None
+        stored.epic_id = epic_id
+
+    run_db(link)
+    finish_discover_turn(client, idea, "ok", usage=COMPLETE)
+    [record] = records()
+    assert (record.source, record.epic_id) == ("discover", epic_id)
+
+
+def test_second_finish_keeps_the_first_epic(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    set_card(run_db(lambda s: _card_of(s, job)), epic_id=_new_epic(client, project["id"]))
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert record.epic_id is None
 
 
 def test_deleting_the_agent_keeps_the_record(client: TestClient) -> None:
