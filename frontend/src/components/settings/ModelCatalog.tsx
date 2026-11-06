@@ -6,6 +6,7 @@ import { Button, Muted, Row } from '../../styles/ui';
 import type { CatalogModel } from '../../types/api';
 import { ModelDeleteDialog } from './ModelDeleteDialog';
 import { ModelFormDialog } from './ModelFormDialog';
+import { formatPrice } from './modelRules';
 
 const Table = styled.table`
   width: 100%;
@@ -20,6 +21,12 @@ const Table = styled.table`
   th { color: ${({ theme }) => theme.colors.textMuted}; font-weight: 500; font-size: 12px; }
   code { font-family: ${({ theme }) => theme.font.mono}; font-size: 12px; }
 `;
+
+/** "3.5 / 15" (USD per million tokens, input / output), or a dash for a model without prices. */
+function priceLabel(model: CatalogModel): string {
+  if (model.input_price_per_mtok === null || model.output_price_per_mtok === null) return '—';
+  return `${formatPrice(model.input_price_per_mtok)} / ${formatPrice(model.output_price_per_mtok)}`;
+}
 
 /** The catalog as a table, read-only without `settings.manage`. */
 export function ModelCatalog({ models }: { models: CatalogModel[] }) {
@@ -50,6 +57,8 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
               <th>Título</th>
               <th>Identificador</th>
               <th>Harness</th>
+              <th>Perfil</th>
+              <th>Preço entrada / saída (USD por 1M)</th>
               <th>Agentes</th>
               {canEdit && <th aria-label="Ações" />}
             </tr>
@@ -62,6 +71,8 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
                   <code>{model.identifier}</code>
                 </td>
                 <td>{model.harness}</td>
+                <td>{model.provider_profile_name ?? '—'}</td>
+                <td>{priceLabel(model)}</td>
                 <td>{model.usage_count}</td>
                 {canEdit && (
                   <td>

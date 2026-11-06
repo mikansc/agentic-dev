@@ -1,6 +1,26 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { makeModel, makeModelUsage } from '../../test/utils';
-import { identifierError, modelChanges, modelWriteErrors, titleError, usageSummary } from './modelRules';
+import {
+  formatPrice,
+  identifierError,
+  initialForm,
+  modelChanges,
+  modelCreation,
+  modelWriteErrors,
+  pricesError,
+  titleError,
+  usageSummary,
+  type ModelForm,
+} from './modelRules';
+
+const form = (overrides: Partial<ModelForm> = {}): ModelForm => ({
+  title: 'Sonnet',
+  identifier: 'claude-sonnet-5',
+  providerProfileId: '',
+  inputPrice: '',
+  outputPrice: '',
+  ...overrides,
+});
 
 function apiError(status: number, body: object): AxiosError {
   const headers = new AxiosHeaders();
@@ -34,6 +54,11 @@ describe('identifierError', () => {
     expect(identifierError(value)).toBe(message);
   });
 
+  it('accepts a free-text identifier of another provider, such as openai/gpt-5', () => {
+    expect(identifierError('openai/gpt-5')).toBeNull();
+    expect(identifierError('anthropic/claude-sonnet-4.5:thinking')).toBeNull();
+  });
+
   it('accepts a valid identifier with spaces around it', () => {
     expect(identifierError(' claude-sonnet-5 ')).toBeNull();
     expect(identifierError('claude-sonnet-5[1m]')).toBeNull();
@@ -44,18 +69,18 @@ describe('modelChanges', () => {
   const model = makeModel({ title: 'Sonnet', identifier: 'claude-sonnet-5' });
 
   it('sends only the fields that changed, trimmed', () => {
-    expect(modelChanges(model, { title: ' Rápido ', identifier: 'claude-sonnet-5' })).toEqual({ title: 'Rápido' });
-    expect(modelChanges(model, { title: 'Sonnet', identifier: 'claude-opus-5' })).toEqual({ identifier: 'claude-opus-5' });
-    expect(modelChanges(model, { title: 'Rápido', identifier: 'x' })).toEqual({ title: 'Rápido', identifier: 'x' });
+    expect(modelChanges(model, form({ title: ' Rápido ', identifier: 'claude-sonnet-5' }))).toEqual({ title: 'Rápido' });
+    expect(modelChanges(model, form({ title: 'Sonnet', identifier: 'claude-opus-5' }))).toEqual({ identifier: 'claude-opus-5' });
+    expect(modelChanges(model, form({ title: 'Rápido', identifier: 'x' }))).toEqual({ title: 'Rápido', identifier: 'x' });
   });
 
   it('sends nothing when only the spaces around a value changed', () => {
-    expect(modelChanges(model, { title: 'Sonnet ', identifier: ' claude-sonnet-5' })).toEqual({});
+    expect(modelChanges(model, form({ title: 'Sonnet ', identifier: ' claude-sonnet-5' }))).toEqual({});
   });
 
   it('leaves out an untouched identifier imported with stray spaces', () => {
     const imported = makeModel({ identifier: ' sonnet legado ' });
-    expect(modelChanges(imported, { title: 'Novo', identifier: ' sonnet legado ' })).toEqual({ title: 'Novo' });
+    expect(modelChanges(imported, form({ title: 'Novo', identifier: ' sonnet legado ' }))).toEqual({ title: 'Novo' });
   });
 });
 
@@ -97,5 +122,98 @@ describe('modelWriteErrors', () => {
   it('falls back to the general error for anything else', () => {
     expect(modelWriteErrors(apiError(500, { detail: 'boom' }))).toEqual({ general: 'boom' });
     expect(modelWriteErrors(apiError(422, { detail: [{ loc: ['body'], msg: 'bad body' }] }))).toEqual({ general: 'bad body' });
+  });
+});
+
+describe('pricesError', () => {
+  it('accepts both prices empty or both filled, with a dot or a comma', () => {
+    expect(pricesError('', '')).toBeNull();
+    expect(pricesError(' ', '')).toBeNull();
+    expect(pricesError('3', '15')).toBeNull();
+    expect(pricesError('0', '0.000001')).toBeNull();
+    expect(pricesError('2,5', '99999999.999999')).toBeNull();
+  });
+
+  it.each([
+    ['3', '', 'Informe os dois preços ou nenhum.'],
+    ['', '3', 'Informe os dois preços ou nenhum.'],
+    ['-1', '3', 'Os preços não podem ser negativos.'],
+    ['3', '-0.5', 'Os preços não podem ser negativos.'],
+    ['abc', '3', 'Use apenas números nos preços, por exemplo 3.5.'],
+    ['1e3', '3', 'Use apenas números nos preços, por exemplo 3.5.'],
+    ['1.1234567', '3', 'Use no máximo 6 casas decimais nos preços.'],
+    ['100000000', '3', 'O preço é grande demais.'],
+  ])('rejects %j / %j', (input, output, message) => {
+    expect(pricesError(input, output)).toBe(message);
+  });
+});
+
+describe('formatPrice', () => {
+  it('drops the zeros that carry no information', () => {
+    expect(formatPrice(null)).toBe('');
+    expect(formatPrice('3.500000')).toBe('3.5');
+    expect(formatPrice('15.000000')).toBe('15');
+    expect(formatPrice('0.000001')).toBe('0.000001');
+    expect(formatPrice('0')).toBe('0');
+    expect(formatPrice('10')).toBe('10');
+  });
+});
+
+describe('profile and prices in the form payloads', () => {
+  const linked = makeModel({
+    provider_profile_id: 'pp1',
+    provider_profile_name: 'GLM',
+    input_price_per_mtok: '3.500000',
+    output_price_per_mtok: '15.000000',
+  });
+
+  it('starts the form from the saved profile and prices', () => {
+    expect(initialForm(linked)).toEqual(form({ providerProfileId: 'pp1', inputPrice: '3.5', outputPrice: '15' }));
+    expect(initialForm(null)).toEqual(form({ title: '', identifier: '' }));
+  });
+
+  it('leaves profile and prices out of a creation that has none', () => {
+    expect(modelCreation(form({ title: ' A ', identifier: ' b ' }))).toEqual({ title: 'A', identifier: 'b', harness: 'claude' });
+  });
+
+  it('sends profile and both prices on creation', () => {
+    expect(modelCreation(form({ providerProfileId: 'pp1', inputPrice: '3,5', outputPrice: '15' }))).toEqual({
+      title: 'Sonnet',
+      identifier: 'claude-sonnet-5',
+      harness: 'claude',
+      provider_profile_id: 'pp1',
+      input_price_per_mtok: '3.5',
+      output_price_per_mtok: '15',
+    });
+  });
+
+  it('sends nothing for a profile and prices left as saved, whatever the zeros', () => {
+    expect(modelChanges(linked, initialForm(linked))).toEqual({});
+    expect(modelChanges(linked, { ...initialForm(linked), inputPrice: '3.50' })).toEqual({});
+  });
+
+  it('sends both prices when one changes, and the profile alone when only it changes', () => {
+    expect(modelChanges(linked, { ...initialForm(linked), outputPrice: '20' })).toEqual({
+      input_price_per_mtok: '3.5',
+      output_price_per_mtok: '20',
+    });
+    expect(modelChanges(linked, { ...initialForm(linked), providerProfileId: 'pp2' })).toEqual({ provider_profile_id: 'pp2' });
+  });
+
+  it('clears the profile and the prices with null', () => {
+    expect(modelChanges(linked, form({ title: linked.title, identifier: linked.identifier }))).toEqual({
+      provider_profile_id: null,
+      input_price_per_mtok: null,
+      output_price_per_mtok: null,
+    });
+  });
+
+  it('reads the profile and price fields of a 422, from detail or from errors', () => {
+    expect(
+      modelWriteErrors(apiError(422, { detail: 'Provider profile not found', errors: [{ loc: ['body', 'provider_profile_id'], msg: 'x' }] })),
+    ).toEqual({ providerProfile: 'O perfil de provedor não existe mais. Escolha outro.' });
+    expect(modelWriteErrors(apiError(422, { detail: [{ loc: ['body', 'input_price_per_mtok'], msg: 'too low' }] }))).toEqual({
+      prices: 'too low',
+    });
   });
 });

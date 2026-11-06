@@ -95,6 +95,12 @@ export interface ModelRef {
 /** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
 export interface CatalogModel extends ModelRef {
   harness: string;
+  /** Only the profile's id and name reach readers; its URL and token need `settings.manage`. */
+  provider_profile_id: string | null;
+  provider_profile_name: string | null;
+  /** USD per million tokens. Decimals travel as strings; both are set or neither. */
+  input_price_per_mtok: string | null;
+  output_price_per_mtok: string | null;
   usage_count: number;
   created_at: string;
   updated_at: string;
@@ -104,6 +110,19 @@ export interface ModelInput {
   title: string;
   identifier: string;
   harness: 'claude';
+  provider_profile_id?: string | null;
+  input_price_per_mtok?: string | null;
+  output_price_per_mtok?: string | null;
+}
+
+/** A provider profile as the settings area lists it (admins only): the token is never returned. */
+export interface ProviderProfile {
+  id: string;
+  name: string;
+  base_url: string;
+  token_configured: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 /** A provider profile as the API returns it: whether a token is set, never the token (D1). */

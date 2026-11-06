@@ -7,6 +7,11 @@ export function useModels() {
   return useQuery({ queryKey: queryKeys.models, queryFn: api.listModels });
 }
 
+/** Provider profiles for the model form. They need `settings.manage`, so the query stays off for everyone else. */
+export function useProviderProfiles(enabled: boolean) {
+  return useQuery({ queryKey: queryKeys.providerProfiles, queryFn: api.listProviderProfiles, enabled });
+}
+
 /** After a catalog write. The settings area has no project socket, so AGENTS_CHANGED does not refresh these here. */
 export function invalidateModelQueries(client: QueryClient): void {
   for (const queryKey of [queryKeys.models, ['agents'], ['pipeline'], ['boardPipeline'], ['cardChain']]) {

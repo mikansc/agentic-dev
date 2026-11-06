@@ -11,13 +11,28 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, ModelCatalogEntry, Project
+from app.models import Agent, ModelCatalogEntry, Project, ProviderProfile
 from app.schemas.model_catalog import ModelCreate, ModelRead, ModelUpdate, ModelUsage
 from app.services.errors import ConflictError, ModelInUseError, NotFoundError, ValidationFailed
 
 
-def _read(entry: ModelCatalogEntry, usage_count: int) -> ModelRead:
-    return ModelRead.model_validate(entry).model_copy(update={"usage_count": usage_count})
+def _read(entry: ModelCatalogEntry, usage_count: int, profile_names: dict[uuid.UUID, str]) -> ModelRead:
+    name = profile_names.get(entry.provider_profile_id) if entry.provider_profile_id else None
+    return ModelRead.model_validate(entry).model_copy(update={"usage_count": usage_count, "provider_profile_name": name})
+
+
+async def _profile_names(session: AsyncSession) -> dict[uuid.UUID, str]:
+    rows = await session.execute(select(ProviderProfile.id, ProviderProfile.name))
+    return {profile_id: name for profile_id, name in rows.all()}
+
+
+async def _ensure_profile(session: AsyncSession, profile_id: uuid.UUID | None) -> None:
+    """An unknown profile is a 422 on the field, not a 500 on the foreign key."""
+    if profile_id is not None and await session.get(ProviderProfile, profile_id) is None:
+        raise ValidationFailed(
+            "Provider profile not found",
+            errors=[{"loc": ["body", "provider_profile_id"], "msg": "provider profile not found"}],
+        )
 
 
 async def list_models(session: AsyncSession) -> list[ModelRead]:
@@ -29,7 +44,8 @@ async def list_models(session: AsyncSession) -> list[ModelRead]:
         ).all()
     )
     entries = (await session.scalars(select(ModelCatalogEntry).order_by(ModelCatalogEntry.title))).all()
-    return [_read(e, counts.get(e.id, 0)) for e in entries]
+    names = await _profile_names(session)
+    return [_read(e, counts.get(e.id, 0), names) for e in entries]
 
 
 async def get_model(session: AsyncSession, model_id: uuid.UUID, *, lock: bool = False) -> ModelCatalogEntry:
@@ -87,19 +103,30 @@ async def _commit(session: AsyncSession) -> None:
 
 async def create_model(session: AsyncSession, data: ModelCreate) -> ModelRead:
     await _ensure_free(session, title=data.title, identifier=data.identifier)
-    entry = ModelCatalogEntry(title=data.title, identifier=data.identifier, harness=data.harness)
+    await _ensure_profile(session, data.provider_profile_id)
+    entry = ModelCatalogEntry(
+        title=data.title,
+        identifier=data.identifier,
+        harness=data.harness,
+        provider_profile_id=data.provider_profile_id,
+        input_price_per_mtok=data.input_price_per_mtok,
+        output_price_per_mtok=data.output_price_per_mtok,
+    )
     session.add(entry)
     await _commit(session)
-    return _read(entry, 0)
+    return _read(entry, 0, await _profile_names(session))
 
 
 async def update_model(
     session: AsyncSession, model_id: uuid.UUID, data: ModelUpdate
 ) -> tuple[ModelRead, set[uuid.UUID]]:
-    """Applies the fields sent. A new identifier bumps the version of every linked agent (it changes what
-    they run); a title never does. Returns the model and the projects whose agents show it."""
+    """Applies the fields sent. A new identifier or profile bumps the version of every linked agent (it changes
+    what they run); a title or a price never does. Profile and prices accept null to clear them; the other
+    fields ignore it. Returns the model and the projects whose agents show it."""
     entry = await get_model(session, model_id, lock=True)
-    changes = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None}
+    nullable = {"provider_profile_id", "input_price_per_mtok", "output_price_per_mtok"}
+    changes = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None or k in nullable}
+    await _ensure_profile(session, changes.get("provider_profile_id"))
     # Only values that differ from the current ones can collide with another entry.
     await _ensure_free(
         session,
@@ -108,13 +135,16 @@ async def update_model(
         exclude=entry.id,
     )
     agents = (await session.scalars(select(Agent).where(Agent.model_id == entry.id))).all()
-    if "identifier" in changes and changes["identifier"] != entry.identifier:
+    runs_differently = ("identifier" in changes and changes["identifier"] != entry.identifier) or (
+        "provider_profile_id" in changes and changes["provider_profile_id"] != entry.provider_profile_id
+    )
+    if runs_differently:
         for agent in agents:
             agent.version += 1
     for key, value in changes.items():
         setattr(entry, key, value)
     await _commit(session)
-    return _read(entry, len(agents)), {a.project_id for a in agents}
+    return _read(entry, len(agents), await _profile_names(session)), {a.project_id for a in agents}
 
 
 async def delete_model(
