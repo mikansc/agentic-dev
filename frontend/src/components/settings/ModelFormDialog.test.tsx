@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeModel, makeModelUsage, renderWithProviders } from '../../test/utils';
+import { makeModel, makeModelUsage, makeProviderProfile, renderWithProviders } from '../../test/utils';
 import type { CatalogModel, CatalogModelUsage } from '../../types/api';
 import { ModelFormDialog } from './ModelFormDialog';
 
@@ -31,6 +31,12 @@ async function retype(label: string, value: string) {
 const save = () => userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
 
 describe('ModelFormDialog', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([
+      makeProviderProfile(),
+      makeProviderProfile({ id: 'pp2', name: 'GLM' }),
+    ]);
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it('shows the harness disabled with claude when registering and when editing', () => {
@@ -258,6 +264,112 @@ describe('ModelFormDialog', () => {
 
       answer(USAGES);
       await impactDialog();
+    });
+  });
+
+  describe('provider profile, prices and the tool use warning', () => {
+    const priced = makeModel({
+      provider_profile_id: 'pp1',
+      provider_profile_name: 'OpenRouter',
+      input_price_per_mtok: '3.500000',
+      output_price_per_mtok: '15.000000',
+    });
+
+    it('shows the tool use / MCP warning, and it does not stop the save', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
+      const { onClose } = renderForm();
+      expect(screen.getByRole('note')).toHaveTextContent('tool use e MCP');
+
+      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
+      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await save();
+
+      expect(create).toHaveBeenCalled();
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('registers openai/gpt-5 with a profile and both prices', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
+      renderForm();
+      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
+      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), await screen.findByRole('option', { name: 'OpenRouter' }));
+      await userEvent.type(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'), '1.25');
+      await userEvent.type(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'), '10');
+      await save();
+
+      expect(create).toHaveBeenCalledWith({
+        title: 'GPT-5',
+        identifier: 'openai/gpt-5',
+        harness: 'claude',
+        provider_profile_id: 'pp1',
+        input_price_per_mtok: '1.25',
+        output_price_per_mtok: '10',
+      });
+    });
+
+    it('refuses a single price or a negative one without calling the API', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
+      renderForm();
+      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
+      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await userEvent.type(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'), '1');
+      await save();
+      expect(await screen.findByText('Informe os dois preços ou nenhum.')).toBeInTheDocument();
+
+      await userEvent.type(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'), '-2');
+      expect(await screen.findByText('Os preços não podem ser negativos.')).toBeInTheDocument();
+      await save();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('starts from the saved profile and prices and has nothing to save', async () => {
+      renderForm(priced);
+      expect(screen.getByLabelText('Perfil de provedor')).toHaveValue('pp1');
+      expect(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)')).toHaveValue('3.5');
+      expect(screen.getByLabelText('Preço de saída (USD por 1M de tokens)')).toHaveValue('15');
+      expect(screen.getByRole('button', { name: 'Salvar' })).toBeDisabled();
+    });
+
+    it('clears the profile and the prices with null, asking the impact only for the profile', async () => {
+      vi.spyOn(api, 'getModelUsage').mockResolvedValue([makeModelUsage()]);
+      const update = vi.spyOn(api, 'updateModel').mockResolvedValue(makeModel());
+      renderForm(priced);
+      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), '');
+      await userEvent.clear(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'));
+      await userEvent.clear(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'));
+      await save();
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Confirmar alteração' }));
+      expect(update).toHaveBeenCalledWith('m1', {
+        provider_profile_id: null,
+        input_price_per_mtok: null,
+        output_price_per_mtok: null,
+      });
+    });
+
+    it('saves a price change with no confirmation', async () => {
+      const usage = vi.spyOn(api, 'getModelUsage');
+      const update = vi.spyOn(api, 'updateModel').mockResolvedValue(makeModel());
+      const { onClose } = renderForm(priced);
+      await retype('Preço de saída (USD por 1M de tokens)', '20');
+      await save();
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(usage).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledWith('m1', { input_price_per_mtok: '3.5', output_price_per_mtok: '20' });
+    });
+
+    it('shows a profile that no longer exists on its field', async () => {
+      vi.spyOn(api, 'createModel').mockRejectedValue(
+        apiError(422, { detail: 'Provider profile not found', errors: [{ loc: ['body', 'provider_profile_id'], msg: 'provider profile not found' }] }),
+      );
+      renderForm();
+      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
+      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), await screen.findByRole('option', { name: 'GLM' }));
+      await save();
+      expect(await screen.findByText('O perfil de provedor não existe mais. Escolha outro.')).toBeInTheDocument();
     });
   });
 });
