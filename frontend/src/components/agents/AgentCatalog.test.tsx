@@ -188,6 +188,78 @@ describe('AgentCatalog', () => {
     });
   });
 
+  describe('duplicar agente', () => {
+    const agent = makeAgent({
+      id: 'a',
+      name: '[downstream] Desenvolvedor',
+      description: 'Implementa a tarefa',
+      model: makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' }),
+      prompt: 'Implemente a tarefa do card',
+      skills: ['code', 'git'],
+      can_write: true,
+    });
+
+    async function openDuplicate() {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([agent]);
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Duplicar [downstream] Desenvolvedor' }));
+      return { create, update };
+    }
+
+    it('offers the action next to edit and delete', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([agent]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-[downstream] Desenvolvedor');
+      expect(within(item).getByRole('button', { name: 'Duplicar [downstream] Desenvolvedor' })).toBeInTheDocument();
+    });
+
+    it('opens the creation form prefilled with the agent and the suffixed name', async () => {
+      await openDuplicate();
+
+      expect(screen.getByRole('dialog', { name: 'Duplicar agente — [downstream] Desenvolvedor' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Nome')).toHaveValue('[downstream] Desenvolvedor - duplicado');
+      expect(screen.getByLabelText('Descrição')).toHaveValue('Implementa a tarefa');
+      expect(screen.getByLabelText('Prompt')).toHaveValue('Implemente a tarefa do card');
+      expect(screen.getByLabelText(/skills/i)).toHaveValue('code, git');
+      expect(screen.getByLabelText('Modelo')).toHaveValue('opus');
+      expect(screen.getByLabelText('Pode gravar no repositório')).toBeChecked();
+    });
+
+    it('creates a new agent on save instead of changing the original', async () => {
+      const { create, update } = await openDuplicate();
+
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledWith('p1', {
+        name: '[downstream] Desenvolvedor - duplicado',
+        description: 'Implementa a tarefa',
+        model_id: 'opus',
+        prompt: 'Implemente a tarefa do card',
+        skills: ['code', 'git'],
+        command: null,
+        can_write: true,
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('keeps the form open with the conflict error when the name is already taken', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([agent]);
+      vi.spyOn(api, 'createAgent').mockRejectedValue(
+        apiError(409, { detail: 'Agent name already in use', code: 'conflict' }),
+      );
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Duplicar [downstream] Desenvolvedor' }));
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Agent name already in use');
+    });
+  });
+
   it('shows a duplicate-name error inside the form', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([]);
     vi.spyOn(api, 'createAgent').mockRejectedValue(apiError(409, { detail: 'Agent name already in use', code: 'conflict' }));

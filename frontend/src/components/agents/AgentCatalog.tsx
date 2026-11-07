@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutGrid, Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
+import { Copy, LayoutGrid, Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -10,6 +10,9 @@ import { AgentForm } from './AgentForm';
 import { filterAgents } from './agentSearch';
 
 type ViewMode = 'list' | 'grid';
+
+/** What the form modal is open for: one state keeps the create, edit and duplicate flows from opening two modals (D13). */
+type FormTarget = { kind: 'new' } | { kind: 'edit'; agent: Agent } | { kind: 'duplicate'; agent: Agent };
 
 const List = styled.ul<{ $view: ViewMode }>`
   list-style: none;
@@ -66,6 +69,7 @@ export function CanWriteBadge() {
 function AgentItem({
   agent,
   onEdit,
+  onDuplicate,
   onDelete,
   deleting,
   blockedBy,
@@ -73,6 +77,7 @@ function AgentItem({
 }: {
   agent: Agent;
   onEdit: () => void;
+  onDuplicate: () => void;
   onDelete: () => void;
   deleting: boolean;
   blockedBy: AgentUsage[] | undefined;
@@ -105,6 +110,9 @@ function AgentItem({
         <Button $variant="ghost" onClick={onEdit} aria-label={`Editar ${agent.name}`}>
           <Pencil size={14} />
         </Button>
+        <Button $variant="ghost" onClick={onDuplicate} aria-label={`Duplicar ${agent.name}`}>
+          <Copy size={14} />
+        </Button>
         <Button $variant="ghost" onClick={onDelete} disabled={deleting} aria-label={`Excluir ${agent.name}`}>
           <Trash2 size={14} />
         </Button>
@@ -116,7 +124,7 @@ function AgentItem({
 export function AgentCatalog({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
-  const [editing, setEditing] = useState<Agent | 'new' | null>(null);
+  const [target, setTarget] = useState<FormTarget | null>(null);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
   const [query, setQuery] = useState('');
   const [view, setView] = useState<ViewMode>('list');
@@ -144,7 +152,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
           <br />
           <Muted>Cadastre cada agente uma vez e selecione-o nos pipelines do projeto e nas colunas dos quadros.</Muted>
         </div>
-        <Button $variant="primary" onClick={() => setEditing('new')}>
+        <Button $variant="primary" onClick={() => setTarget({ kind: 'new' })}>
           <Plus size={14} /> Novo agente
         </Button>
       </Row>
@@ -184,7 +192,8 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
             <AgentItem
               key={agent.id}
               agent={agent}
-              onEdit={() => setEditing(agent)}
+              onEdit={() => setTarget({ kind: 'edit', agent })}
+              onDuplicate={() => setTarget({ kind: 'duplicate', agent })}
               onDelete={() => remove.mutate(agent)}
               deleting={remove.isPending}
               blockedBy={blocked?.id === agent.id ? blocked.usages : undefined}
@@ -193,8 +202,13 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
           ))}
         </List>
       )}
-      {editing && (
-        <AgentForm projectId={projectId} agent={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+      {target && (
+        <AgentForm
+          projectId={projectId}
+          agent={target.kind === 'new' ? null : target.agent}
+          duplicate={target.kind === 'duplicate'}
+          onClose={() => setTarget(null)}
+        />
       )}
     </Panel>
   );
