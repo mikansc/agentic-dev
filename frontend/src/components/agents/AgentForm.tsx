@@ -9,6 +9,7 @@ import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../sty
 import { modelLabel, type Agent, type AgentInput } from '../../types/api';
 import { Modal } from '../layout/Modal';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
+import { duplicateName } from './agentDuplicate';
 
 const Fields = styled.form`
   display: grid;
@@ -40,21 +41,23 @@ const empty: AgentInput = {
   can_write: false,
 };
 
-function toInput(agent: Agent | null): AgentInput {
+function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
   const { name, description, model_id, prompt, skills, command, can_write } = agent;
-  return { name, description, model_id, prompt, skills, command, can_write };
+  return { name: duplicate ? duplicateName(name) : name, description, model_id, prompt, skills, command, can_write };
 }
 
 interface Props {
   projectId: string;
   agent: Agent | null; // null creates a new agent
+  /** Prefills every field from `agent` but saves a new one; the name gets the " - duplicado" suffix. */
+  duplicate?: boolean;
   onClose: () => void;
 }
 
-export function AgentForm({ projectId, agent, onClose }: Props) {
+export function AgentForm({ projectId, agent, duplicate = false, onClose }: Props) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<AgentInput>(() => toInput(agent));
+  const [form, setForm] = useState<AgentInput>(() => toInput(agent, duplicate));
   const [skillsText, setSkillsText] = useState(form.skills.join(', '));
   const [advanced, setAdvanced] = useState(Boolean(agent?.command));
   const set = <K extends keyof AgentInput>(key: K, value: AgentInput[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -65,7 +68,7 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
 
   const save = useMutation({
     mutationFn: (body: AgentInput) =>
-      agent ? api.updateAgent(projectId, agent.id, body) : api.createAgent(projectId, body),
+      agent && !duplicate ? api.updateAgent(projectId, agent.id, body) : api.createAgent(projectId, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
@@ -79,9 +82,10 @@ export function AgentForm({ projectId, agent, onClose }: Props) {
     save.mutate({ ...form, skills, name: form.name.trim() });
   };
   const invalid = !form.name.trim() || !form.prompt.trim();
+  const title = agent ? `${duplicate ? 'Duplicar' : 'Editar'} agente — ${agent.name}` : 'Novo agente';
 
   return (
-    <Modal title={agent ? `Editar agente — ${agent.name}` : 'Novo agente'} onClose={onClose}>
+    <Modal title={title} onClose={onClose}>
       <Fields onSubmit={submit} aria-label="Formulário de agente">
         <Label>
           Nome
