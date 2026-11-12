@@ -179,13 +179,17 @@ async def runners_endpoint(websocket: WebSocket) -> None:
 
 
 async def heartbeat_monitor() -> None:
-    """Drops runners silent for longer than the heartbeat timeout (default 30s)."""
+    """Drops machines silent for longer than the heartbeat timeout (default 30s): the `runners` row goes
+    offline and the browsers of the projects it served get RUNNER_STATUS. Registering again marks it online."""
     settings = get_settings()
     while True:
         await asyncio.sleep(settings.heartbeat_check_interval_seconds)
         for conn in manager.stale_runners(settings.heartbeat_timeout_seconds):
             logger.warning("Runner %s missed heartbeats; marking disconnected", conn.name)
-            await disconnect_runner(conn)
+            try:
+                await disconnect_runner(conn)
+            except Exception:  # noqa: BLE001 - one failing machine must not stop the monitor
+                logger.exception("Failed to mark runner %s offline", conn.name)
             await _close_quietly(conn, status.WS_1001_GOING_AWAY)
 
 
