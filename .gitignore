@@ -76,6 +76,8 @@ postgres_data/
 .env.*.local
 !.env.example
 
+# Temporary files of runner agents with write access (issue #106)
+.agentic-tmp/
 
 # Private keys (e.g. SSH keys downloaded from a cloud console)
 *.key

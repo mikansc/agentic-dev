@@ -17,6 +17,7 @@ from agentic_runner.executor import (
     DISCOVER_MCP_DENIED,
     MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
+    WRITE_AGENT_INSTRUCTION,
     Executor,
     build_card_prompt,
     build_discover_prompt,
@@ -153,13 +154,32 @@ async def test_model_starting_with_dash_fails_the_step(repo: Path) -> None:
 
 def test_read_only_agents_get_no_write_permissions() -> None:
     assert shlex.split(READ_ONLY_TOOL_FLAGS) == [
+        "--setting-sources", "project,local",
         "--allowedTools", "mcp__agentic-dev", *DEFAULT_POLICY.read_only_allowed(),
         "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
     ]
     for step in ({"name": "a", "can_write": False}, {"name": "a"}):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
         assert "Bash" not in args
-        assert not any(flag in args for flag in ("--permission-mode", "--setting-sources"))
+        assert "--permission-mode" not in args
+
+
+def test_read_only_agents_skip_user_settings() -> None:
+    """Issue #106: user hooks (`git` -> `rtk git`) and `~/.claude` must not reach read-only agents."""
+    for command in (
+        render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, "p"),
+        render_discover_command(DISCOVER_AGENT_COMMAND, {"name": "a"}, "p", None),
+    ):
+        args = shlex.split(command)
+        assert args[args.index("--setting-sources") + 1] == "project,local"
+
+
+def test_agents_get_no_extra_dirs_nor_monitor() -> None:
+    """Issue #106: temporary files stay in the worktree and nobody waits in the background."""
+    for step in ({"name": "a"}, {"name": "a", "can_write": True}):
+        args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
+        assert "--add-dir" not in args
+        assert not any("Monitor" in arg for arg in args[: args.index("--disallowedTools")])
 
 
 def test_read_only_agents_get_read_commands_and_deny_external_effects() -> None:
@@ -540,6 +560,16 @@ def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
     assert "- D2: OAuth" in prompt
     # Standalone cards have no epic section.
     assert "## Épico" not in build_card_prompt(card_job([{"name": "Dev"}]), card_job([{"name": "Dev"}])["steps"][0])
+
+
+def test_write_agents_prompt_keeps_temporary_files_in_the_worktree() -> None:
+    """Issue #106: no `/tmp`, no files outside the worktree and no background waits for write agents."""
+    job = card_job([{"name": "Dev", "can_write": True}, {"name": "Reviewer"}])
+    prompt = build_card_prompt(job, job["steps"][0])
+    assert WRITE_AGENT_INSTRUCTION in prompt
+    assert "`.agentic-tmp/`" in prompt and "Never write to `/tmp`" in prompt
+    assert "Do not use `Monitor`" in prompt and "foreground" in prompt
+    assert WRITE_AGENT_INSTRUCTION not in build_card_prompt(job, job["steps"][1])
 
 
 def test_technical_prompt_carries_the_epic_context() -> None:

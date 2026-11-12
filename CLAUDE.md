@@ -1,1 +1,1 @@
-Always push graphify files when opening a PR. Default message: "chore: update graphify"
+When opening a PR, commit any pending changes under `graphify-out/` (`graph.json`, `manifest.json`) in their own commit. Default message: "chore: update graphify". The git hooks already regenerate these files: do not run graphify and do not read its skill or anything else under `~/.claude`. If `graphify-out/` has no changes, skip the commit.
