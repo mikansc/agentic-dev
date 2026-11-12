@@ -62,9 +62,11 @@ AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete
 
 def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: Sequence[str] = ()) -> str:
     """Flags of agents without write access: the policy's read commands, edit tools and the commands with
-    effects outside the worktree denied (the guard still reverts anything else in the repository)."""
+    effects outside the worktree denied (the guard still reverts anything else in the repository). User
+    settings are skipped as for agents with write access: user hooks and `~/.claude` must not leak in."""
     return shlex.join(
         [
+            "--setting-sources", "project,local",
             "--allowedTools", AGENTIC_MCP_ALLOWED, *policy.read_only_allowed(),
             "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *policy.read_only_denied(),
             *extra_denied,

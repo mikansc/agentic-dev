@@ -153,13 +153,32 @@ async def test_model_starting_with_dash_fails_the_step(repo: Path) -> None:
 
 def test_read_only_agents_get_no_write_permissions() -> None:
     assert shlex.split(READ_ONLY_TOOL_FLAGS) == [
+        "--setting-sources", "project,local",
         "--allowedTools", "mcp__agentic-dev", *DEFAULT_POLICY.read_only_allowed(),
         "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
     ]
     for step in ({"name": "a", "can_write": False}, {"name": "a"}):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
         assert "Bash" not in args
-        assert not any(flag in args for flag in ("--permission-mode", "--setting-sources"))
+        assert "--permission-mode" not in args
+
+
+def test_read_only_agents_skip_user_settings() -> None:
+    """Issue #106: user hooks (`git` -> `rtk git`) and `~/.claude` must not reach read-only agents."""
+    for command in (
+        render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, "p"),
+        render_discover_command(DISCOVER_AGENT_COMMAND, {"name": "a"}, "p", None),
+    ):
+        args = shlex.split(command)
+        assert args[args.index("--setting-sources") + 1] == "project,local"
+
+
+def test_agents_get_no_extra_dirs_nor_monitor() -> None:
+    """Issue #106: temporary files stay in the worktree and nobody waits in the background."""
+    for step in ({"name": "a"}, {"name": "a", "can_write": True}):
+        args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
+        assert "--add-dir" not in args
+        assert not any("Monitor" in arg for arg in args[: args.index("--disallowedTools")])
 
 
 def test_read_only_agents_get_read_commands_and_deny_external_effects() -> None:
