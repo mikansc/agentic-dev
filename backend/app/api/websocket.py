@@ -46,6 +46,11 @@ router = APIRouter()
 REGISTER_TIMEOUT_SECONDS = 10.0
 # Close code for runners whose protocol is too old (mirrors HTTP 426 Upgrade Required).
 WS_RUNNER_OUTDATED = 4426
+# v7 runners authenticate with a project token, which no longer exists (D3, D5).
+RUNNER_OUTDATED_DETAIL = (
+    "Runner desatualizado: atualize o agentic-runner e execute `agentic-runner setup` "
+    "para configurá-lo com um token de usuário"
+)
 # Tests resolve tokens with this prefix through a seam; production never accepts them.
 TEST_RUNNER_TOKEN_PREFIX = "test-"
 
@@ -80,8 +85,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return None
     if msg.protocol_version < RUNNER_PROTOCOL_VERSION:
-        detail = f"Runner outdated: upgrade agentic-runner (protocol {RUNNER_PROTOCOL_VERSION} required)"
-        await websocket.send_json(ErrorMsg(detail=detail).model_dump(mode="json"))
+        await websocket.send_json(ErrorMsg(detail=RUNNER_OUTDATED_DETAIL).model_dump(mode="json"))
         await websocket.close(code=WS_RUNNER_OUTDATED)
         return None
 
@@ -128,7 +132,6 @@ async def runners_endpoint(websocket: WebSocket) -> None:
     await websocket.send_json(
         RunnerRegistered(
             runner_id=conn.runner_id,
-            project_id=conn.project_id,
             heartbeat_interval_seconds=max(1.0, settings.heartbeat_timeout_seconds / 3),
             max_parallel=max_parallel,
         ).model_dump(mode="json")

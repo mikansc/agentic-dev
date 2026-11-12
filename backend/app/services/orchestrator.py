@@ -583,6 +583,8 @@ class Orchestrator:
         if await self._merges_into_feature(session, card):
             actions.append("merge_pull_request")
         message = JobDispatch(
+            project_id=project.id,
+            repo_url=project.repo_url,
             task_id=card.id,
             job_id=job_id,
             epic_id=card.epic_id,
@@ -1203,6 +1205,8 @@ class Orchestrator:
             await self.broadcast_idea(idea.project_id, idea.id)
             return False
         message = DiscoverDispatch(
+            project_id=project.id,
+            repo_url=project.repo_url,
             job_id=turn.job_id,
             idea_id=idea.id,
             turn_id=turn.id,

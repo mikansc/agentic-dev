@@ -7,6 +7,8 @@ from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION, AgentRunFinished, J
 
 def _dispatch(**extra: object) -> JobDispatch:
     return JobDispatch(
+        project_id=uuid.uuid4(),
+        repo_url="https://github.com/acme/demo",
         task_id=uuid.uuid4(),
         job_id=uuid.uuid4(),
         column="review",

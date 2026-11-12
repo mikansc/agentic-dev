@@ -1,4 +1,4 @@
-"""Protocol v7: epic jobs replace phase jobs (feature 029); job worktrees and the per-project slot limit
+"""Protocol v7 and later: epic jobs replace phase jobs (feature 029); job worktrees and the per-project slot limit
 (feature 028). See contracts/runner-protocol.md of both features."""
 
 import uuid
@@ -59,8 +59,8 @@ async def _manager(*conns: RunnerConnection) -> ConnectionManager:
     return manager
 
 
-def test_protocol_is_7() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 7
+def test_protocol_is_8() -> None:
+    assert RUNNER_PROTOCOL_VERSION == 8
 
 
 def test_v6_runner_is_refused(client: TestClient) -> None:
@@ -70,24 +70,25 @@ def test_v6_runner_is_refused(client: TestClient) -> None:
             {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 6}
         )
         error = ws.receive_json()
-        assert error["type"] == "ERROR" and error["detail"].startswith("Runner outdated")
-        assert "protocol 7 required" in error["detail"]
+        assert error["type"] == "ERROR" and error["detail"].startswith("Runner desatualizado")
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
     assert "runner_online" not in client.get(f"/api/v1/projects/{project['id']}").json()
 
 
-def test_v7_runner_receives_max_parallel(client: TestClient) -> None:
+def test_runner_receives_the_machine_max_parallel(client: TestClient) -> None:
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
         reply = register_runner(ws, project["runner_token"])
-    assert reply["project_id"] == project["id"]
+    assert "project_id" not in reply
     assert reply["max_parallel"] == 2
 
 
 def test_dispatch_messages_shape() -> None:
     job = JobDispatch(
+        project_id=uuid.uuid4(),
+        repo_url="https://github.com/acme/demo",
         task_id=uuid.uuid4(),
         job_id=uuid.uuid4(),
         column="doing",
@@ -99,6 +100,8 @@ def test_dispatch_messages_shape() -> None:
     ).model_dump(mode="json")
     assert (job["setup_command"], job["epic_id"]) == (None, None)
     epic = EpicDispatch(
+        project_id=uuid.uuid4(),
+        repo_url="https://github.com/acme/demo",
         epic_id=uuid.uuid4(),
         job_id=uuid.uuid4(),
         action="prepare",
@@ -115,7 +118,13 @@ def test_dispatch_messages_shape() -> None:
     assert (epic["steps"], epic["context"], epic["pr"]) == ([], {}, None)
     with pytest.raises(ValueError):
         EpicDispatch(
-            epic_id=uuid.uuid4(), job_id=uuid.uuid4(), action="deploy", base_branch="main", feature_branch="b"
+            project_id=uuid.uuid4(),
+            repo_url="https://github.com/acme/demo",
+            epic_id=uuid.uuid4(),
+            job_id=uuid.uuid4(),
+            action="deploy",
+            base_branch="main",
+            feature_branch="b",
         )
 
 
@@ -156,11 +165,7 @@ def test_job_dispatch_of_an_epic_card_carries_the_epic(client: TestClient) -> No
 
 def test_new_cloud_messages_shape() -> None:
     pid, cid, did = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    assert RunnerConfig(project_id=pid, max_parallel=3).model_dump(mode="json") == {
-        "type": "RUNNER_CONFIG",
-        "project_id": str(pid),
-        "max_parallel": 3,
-    }
+    assert RunnerConfig(max_parallel=3).model_dump(mode="json") == {"type": "RUNNER_CONFIG", "max_parallel": 3}
     assert WorktreeSync(project_id=pid, cards=[cid], epics=[did]).model_dump(mode="json") == {
         "type": "WORKTREE_SYNC",
         "project_id": str(pid),
@@ -305,8 +310,8 @@ def _finished(usage: dict[str, Any]) -> Any:
     )
 
 
-def test_usage_without_steps_is_still_valid_and_protocol_stays_v7() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 7
+def test_usage_without_steps_is_still_valid() -> None:
+    # Additive (ADR D3 of feature 020): the steps never required a protocol bump; v8 is about sessions (D5).
     usage = _finished({"state": "complete", "input_tokens": 3}).usage
     assert usage is not None
     assert (usage.steps, usage.output_chars, usage.output_kind, usage.tool_signature, usage.truncated) == (

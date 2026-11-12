@@ -22,8 +22,9 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # DISCOVER_DISPATCH as a stage job (feature 019, ADR-0012), v4 would ignore the column handoff
 # (feature 027, ADR-0017), v5 would run jobs in the user's clone and ignore the slot limit and
 # WORKTREE_* (feature 028, ADR-0018), v6 would expect STAGE_DISPATCH and ignore EPIC_DISPATCH
-# (feature 029, ADR-0019).
-RUNNER_PROTOCOL_VERSION = 7
+# (feature 029, ADR-0019), v7 would bind the session to one project and ignore the `project_id` of each
+# message (epic 07dacfbb, D5).
+RUNNER_PROTOCOL_VERSION = 8
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
 
@@ -116,7 +117,7 @@ class RunUsage(BaseModel):
     duration_ms: OptionalCount = None
     num_turns: OptionalCount = None
     models: list[RunModelUsage] = Field(default_factory=list)
-    # Additive (ADR D3, protocol stays v7): absent from older runners. The sum of the steps may differ from the
+    # Additive (ADR D3, no protocol bump of its own): absent from older runners. The sum of the steps may differ from the
     # totals above, since the `result` event also counts subagents' calls.
     steps: list[RunStep] | None = None
     output_chars: OptionalCount = None
@@ -126,12 +127,28 @@ class RunUsage(BaseModel):
     truncated: bool = False
 
 
+# `owner/repo` of a clone under the runner's root folder, as the runner normalizes its `origin` (D17).
+RepoSlug = Annotated[str, Field(min_length=3, max_length=300)]
+
+
 class RunnerRegister(_Msg):
+    """First message of a session (v8, D5): one machine, authenticated by its owner's runner-scoped token."""
+
     type: Literal["RUNNER_REGISTER"]
     token: str
     runner_name: str = Field(min_length=1, max_length=200)
+    version: str | None = Field(default=None, max_length=50)
+    # `root_dir` holds the clones; v8 runners no longer send a single `repo_path`.
     system_info: dict[str, Any] = Field(default_factory=dict)
+    repos: list[RepoSlug] = Field(default_factory=list)
     protocol_version: int = 1
+
+
+class RunnerRepos(_Msg):
+    """The clones under the root folder changed (D17): replaces the set of projects the machine serves."""
+
+    type: Literal["RUNNER_REPOS"]
+    repos: list[RepoSlug]
 
 
 class Heartbeat(_Msg):
@@ -226,6 +243,7 @@ class AgentRunFinished(_Msg):
 
 RunnerMessage = Annotated[
     RunnerRegister
+    | RunnerRepos
     | Heartbeat
     | JobStarted
     | LogStreamMsg
@@ -245,17 +263,15 @@ runner_message_adapter: TypeAdapter[RunnerMessage] = TypeAdapter(RunnerMessage)
 class RunnerRegistered(_Msg):
     type: Literal["RUNNER_REGISTERED"] = "RUNNER_REGISTERED"
     runner_id: uuid.UUID
-    project_id: uuid.UUID
     heartbeat_interval_seconds: float
-    # Card and epic jobs the runner may run at once (feature 028); it calls slots.set_limit with it.
+    # Card and epic jobs the machine may run at once, across every project (D6); it calls slots.set_limit with it.
     max_parallel: int
 
 
 class RunnerConfig(_Msg):
-    """The project's `max_parallel` changed; sent to every connected runner of the project (feature 028)."""
+    """The machine's `max_parallel` changed (D6); the session has no project (v8, D5)."""
 
     type: Literal["RUNNER_CONFIG"] = "RUNNER_CONFIG"
-    project_id: uuid.UUID
     max_parallel: int
 
 
@@ -295,6 +311,9 @@ class DispatchEpic(BaseModel):
 
 class JobDispatch(_Msg):
     type: Literal["JOB_DISPATCH"] = "JOB_DISPATCH"
+    # v8 (D5): the session serves many projects, so every job names its project and repository.
+    project_id: uuid.UUID
+    repo_url: str
     task_id: uuid.UUID
     job_id: uuid.UUID
     # None for standalone cards; the runner does not read it for card jobs.
@@ -345,6 +364,8 @@ class EpicDispatch(_Msg):
     """A job on an epic's feature branch (feature 029, contracts/runner-protocol.md)."""
 
     type: Literal["EPIC_DISPATCH"] = "EPIC_DISPATCH"
+    project_id: uuid.UUID
+    repo_url: str
     epic_id: uuid.UUID
     job_id: uuid.UUID
     action: EpicAction
@@ -360,6 +381,8 @@ class EpicDispatch(_Msg):
 
 class DiscoverDispatch(_Msg):
     type: Literal["DISCOVER_DISPATCH"] = "DISCOVER_DISPATCH"
+    project_id: uuid.UUID
+    repo_url: str
     job_id: uuid.UUID
     idea_id: uuid.UUID
     turn_id: uuid.UUID
