@@ -1,5 +1,7 @@
 # Contrato — Protocolo runner ↔ cloud v6
 
+> **Substituído em parte pela v8** (épico 07dacfbb): `RUNNER_REGISTERED` e `RUNNER_CONFIG` não têm mais `project_id`, o `max_parallel` é da máquina e o `WORKTREE_SYNC` sai uma vez por projeto atendido. Veja a seção "Protocolo v8" em `specs/029-epics-replace-deliveries/contracts/runner-protocol.md`.
+
 Substitui a v5 da feature 027 (`RUNNER_PROTOCOL_VERSION = 6`). Runners com `protocol_version < 6` são recusados com `ERROR "Runner outdated…"` e close code 4426 (research R8, R20). Abaixo só as mudanças; as mensagens que não aparecem aqui não mudam, incluindo os campos de quadro (026: `column`, `column_name`, `board_name`) e de handoff (027: `produce_handoff`, `handoff`, `AGENT_RUN_FINISHED.handoff`).
 
 ## Cloud → Runner

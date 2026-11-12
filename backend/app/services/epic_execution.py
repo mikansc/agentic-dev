@@ -186,6 +186,8 @@ async def build_dispatch(
     """The EPIC_DISPATCH of the epic's pending job (contracts/runner-protocol.md)."""
     action = epic.job_action or PREPARE
     message = EpicDispatch(
+        project_id=project.id,
+        repo_url=project.repo_url,
         epic_id=epic.id,
         job_id=job_id,
         action=action,

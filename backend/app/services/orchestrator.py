@@ -324,23 +324,25 @@ class Orchestrator:
     async def release_worktree(self, project_id: uuid.UUID, kind: WorktreeKind, item_id: uuid.UUID) -> None:
         await self.release_worktrees(project_id, [(kind, item_id)])
 
-    async def send_worktree_sync(self, conn: RunnerConnection) -> None:
-        """Sent right after RUNNER_REGISTERED: the ids whose worktrees the runner keeps (research R2)."""
-        async with db.session() as session:
-            cards = await session.scalars(
-                select(TaskCard.id)
-                .outerjoin(Epic, Epic.id == TaskCard.epic_id)
-                .where(TaskCard.project_id == conn.project_id, TaskCard.is_archived.is_(False), active_card_filter())
-                .order_by(TaskCard.id)
+    async def send_worktree_sync(self, conn: RunnerConnection, project_ids: Iterable[uuid.UUID] | None = None) -> None:
+        """Sent right after RUNNER_REGISTERED, one per served project (v8): the ids whose worktrees the
+        runner keeps (research R2). `project_ids` narrows it to projects a RUNNER_REPOS just added."""
+        for project_id in sorted(conn.projects if project_ids is None else project_ids):
+            async with db.session() as session:
+                cards = await session.scalars(
+                    select(TaskCard.id)
+                    .outerjoin(Epic, Epic.id == TaskCard.epic_id)
+                    .where(TaskCard.project_id == project_id, TaskCard.is_archived.is_(False), active_card_filter())
+                    .order_by(TaskCard.id)
+                )
+                card_ids = list(cards)
+                epics = await session.scalars(
+                    select(Epic.id).where(Epic.project_id == project_id, Epic.archived_at.is_(None)).order_by(Epic.id)
+                )
+                epic_ids = list(epics)
+            await self.connections.send_to_runner(
+                conn, WorktreeSync(project_id=project_id, cards=card_ids, epics=epic_ids)
             )
-            card_ids = list(cards)
-            epics = await session.scalars(
-                select(Epic.id).where(Epic.project_id == conn.project_id, Epic.archived_at.is_(None)).order_by(Epic.id)
-            )
-            epic_ids = list(epics)
-        await self.connections.send_to_runner(
-            conn, WorktreeSync(project_id=conn.project_id, cards=card_ids, epics=epic_ids)
-        )
 
     # ---------- card transitions ----------
 
@@ -583,6 +585,8 @@ class Orchestrator:
         if await self._merges_into_feature(session, card):
             actions.append("merge_pull_request")
         message = JobDispatch(
+            project_id=project.id,
+            repo_url=project.repo_url,
             task_id=card.id,
             job_id=job_id,
             epic_id=card.epic_id,
@@ -631,11 +635,11 @@ class Orchestrator:
     async def _cancel_job(self, card: TaskCard) -> None:
         if card.current_job_id is None:
             return
-        runner = self.connections.find_job(card.project_id, card.current_job_id)
+        runner = self.connections.find_job(card.current_job_id)
         if runner is not None:
             runner.active_jobs.pop(card.current_job_id, None)
             await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=card.current_job_id))
-        await self._close_runs_of_job(card.project_id, card.current_job_id, "Job cancelled", AgentRunStatus.CANCELLED)
+        await self._close_runs_of_job(card.current_job_id, "Job cancelled", AgentRunStatus.CANCELLED)
 
     async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         if card.status != CardStatus.RUNNING:
@@ -784,7 +788,8 @@ class Orchestrator:
                 else:
                     await self._fail_discover_job(session, job_id, discover_service.RUNNER_LOST)
             conn.active_jobs.clear()
-        await self.broadcast_runner_status(conn.project_id)
+        for project_id in sorted(conn.projects):
+            await self.broadcast_runner_status(project_id)
 
     # ---------- agent runs ----------
 
@@ -855,7 +860,6 @@ class Orchestrator:
 
     async def _close_runs_of_job(
         self,
-        project_id: uuid.UUID,
         job_id: uuid.UUID,
         reason: str,
         running_status: AgentRunStatus = AgentRunStatus.FAILED,
@@ -863,12 +867,15 @@ class Orchestrator:
         async with db.session() as session:
             runs = await self._close_runs(session, job_id, reason, running_status)
             await session.commit()
-        await self._broadcast_runs(project_id, runs)
+        for run in runs:
+            await self._broadcast_runs(run.project_id, [run])
 
     async def _get_run(self, session: AsyncSession, conn: RunnerConnection, job_id: uuid.UUID, step: int) -> AgentRun | None:
         return await session.scalar(
             select(AgentRun).where(
-                AgentRun.job_id == job_id, AgentRun.step_index == step, AgentRun.project_id == conn.project_id
+                AgentRun.job_id == job_id,
+                AgentRun.step_index == step,
+                AgentRun.project_id.in_(conn.projects)
             )
         )
 
@@ -880,7 +887,7 @@ class Orchestrator:
             run.status = AgentRunStatus.RUNNING
             run.started_at = msg.started_at or utcnow()
             await session.commit()
-        await self._broadcast_runs(conn.project_id, [run])
+        await self._broadcast_runs(run.project_id, [run])
 
     async def handle_agent_run_finished(self, conn: RunnerConnection, msg: AgentRunFinished) -> None:
         async with db.session() as session:
@@ -905,7 +912,7 @@ class Orchestrator:
             await usage_service.record_usage_safely(session, run=run, run_status=msg.status, usage=msg.usage)
             await session.commit()
             await session.refresh(run, ["usage"])  # browsers show the run's usage right away (US3)
-        await self._broadcast_runs(conn.project_id, [run])
+        await self._broadcast_runs(run.project_id, [run])
 
     # ---------- runner messages ----------
 
@@ -913,7 +920,7 @@ class Orchestrator:
         if msg.task_id is not None:
             async with db.session() as session:
                 card = await session.get(TaskCard, msg.task_id)
-                if card is None or card.project_id != conn.project_id:
+                if card is None or not conn.serves(card.project_id):
                     return
                 job_id = msg.job_id or card.current_job_id or uuid.UUID(int=0)
                 self._log_seq[job_id] += 1
@@ -930,11 +937,15 @@ class Orchestrator:
                 )
                 await session.commit()
             await self.connections.broadcast(
-                conn.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
+                card.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.epic_id is not None:
+            async with db.session() as session:
+                epic_project = await session.scalar(select(Epic.project_id).where(Epic.id == msg.epic_id))
+            if epic_project is None or not conn.serves(epic_project):
+                return
             await self.connections.broadcast(
-                conn.project_id, EpicLogEvent(epic_id=msg.epic_id, stream=msg.stream, chunk=msg.chunk)
+                epic_project, EpicLogEvent(epic_id=msg.epic_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.idea_id is not None:
             await self._relay_discover_log(conn, msg)
@@ -942,16 +953,21 @@ class Orchestrator:
     async def handle_job_finished(self, conn: RunnerConnection, msg: JobFinished) -> None:
         await self._finish_card_job(conn, msg)
         # After the auto-advance (which inherits the freed slot) and the produced handoff (R22).
-        await self.drain_queue(conn.project_id)
+        await self._drain_served(conn)
+
+    async def _drain_served(self, conn: RunnerConnection) -> None:
+        """A slot of the machine opened: any project it serves may take it (per-owner drain is AD-137)."""
+        for project_id in sorted(conn.projects):
+            await self.drain_queue(project_id)
 
     async def _finish_card_job(self, conn: RunnerConnection, msg: JobFinished) -> None:
         if msg.job_id is not None:
             conn.active_jobs.pop(msg.job_id, None)
             self._log_seq.pop(msg.job_id, None)
-            await self._close_runs_of_job(conn.project_id, msg.job_id, msg.error or msg.status)
+            await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
-            if card is None or card.project_id != conn.project_id:
+            if card is None or not conn.serves(card.project_id):
                 return
             if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
                 logger.info("Ignoring stale JOB_FINISHED for card %s", card.id)
@@ -1148,11 +1164,11 @@ class Orchestrator:
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
         conn.active_jobs.pop(msg.job_id, None)
-        await self._close_runs_of_job(conn.project_id, msg.job_id, msg.error or msg.status)
+        await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
         async with db.session() as session:
             epic = await session.get(Epic, msg.epic_id)
-            if epic is None or epic.project_id != conn.project_id or epic.job_id != msg.job_id:
+            if epic is None or not conn.serves(epic.project_id) or epic.job_id != msg.job_id:
                 logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
             else:
                 cards = await epic_execution.on_epic_finished(session, epic, msg)
@@ -1167,7 +1183,7 @@ class Orchestrator:
                 if epic.job_queued_at is not None:
                     # The next action (cards after the branch) takes the slot this job freed.
                     await self.dispatch_epic_job(session, epic, inherit_slot=True)
-        await self.drain_queue(conn.project_id)
+        await self._drain_served(conn)
 
     # ---------- discover turns (feature 019) ----------
 
@@ -1203,6 +1219,8 @@ class Orchestrator:
             await self.broadcast_idea(idea.project_id, idea.id)
             return False
         message = DiscoverDispatch(
+            project_id=project.id,
+            repo_url=project.repo_url,
             job_id=turn.job_id,
             idea_id=idea.id,
             turn_id=turn.id,
@@ -1250,7 +1268,7 @@ class Orchestrator:
     async def cancel_discover_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> None:
         """Asks the runner running `job_id` to stop it (JOB_CANCEL without a card). The turn itself is
         finished by the caller: a late DISCOVER_FINISHED is then ignored as stale (R14)."""
-        runner = self.connections.find_job(project_id, job_id)
+        runner = self.connections.find_job(job_id)
         if runner is not None:
             runner.active_jobs.pop(job_id, None)
             await self.connections.send_to_runner(runner, JobCancel(task_id=None, job_id=job_id))
@@ -1279,7 +1297,7 @@ class Orchestrator:
                 logger.info("Ignoring DISCOVER_FINISHED of unknown job %s", msg.job_id)
                 return
             idea = await discover_service.lock_idea(session, turn.idea_id)
-            if idea.project_id != conn.project_id:
+            if not conn.serves(idea.project_id):
                 return
             await session.refresh(turn)
             if turn.status != DiscoverTurnStatus.RUNNING:
@@ -1311,15 +1329,16 @@ class Orchestrator:
         assert msg.idea_id is not None
         async with db.session() as session:
             idea = await session.get(DiscoverIdea, msg.idea_id)
-            if idea is None or idea.project_id != conn.project_id:
+            if idea is None or not conn.serves(idea.project_id):
                 return
+            project_id = idea.project_id
             turn_id = idea.active_turn_id
             if msg.job_id is not None:
                 turn_id = await session.scalar(
                     select(DiscoverTurn.id).where(DiscoverTurn.job_id == msg.job_id, DiscoverTurn.idea_id == idea.id)
                 )
         await self.connections.broadcast(
-            conn.project_id, DiscoverLogEvent(idea_id=msg.idea_id, turn_id=turn_id, chunk=msg.chunk)
+            project_id, DiscoverLogEvent(idea_id=msg.idea_id, turn_id=turn_id, chunk=msg.chunk)
         )
 
 

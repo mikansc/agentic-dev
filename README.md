@@ -554,9 +554,13 @@ agentes com `command` próprio e templates de `--agent-command` sem `{model_flag
 
 ## Protocolo do Runner
 
-O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 7`; nenhuma
-porta é aberta localmente. Runners de versões anteriores são recusados ("Runner outdated") — atualize o runner
-junto com o backend. Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
+O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 8`; nenhuma
+porta é aberta localmente. Runners de versões anteriores são recusados com close `4426` e a orientação "Runner
+desatualizado: atualize o agentic-runner e execute `agentic-runner setup`…" — atualize o runner junto com o backend.
+A versão 8 torna o runner **da máquina**: ele se autentica com um token pessoal de escopo `runner` (tokens `read`/`write`
+não conectam), informa em `repos` os repositórios (`owner/repo`) da pasta raiz e atualiza a lista com `RUNNER_REPOS`;
+`RUNNER_REGISTERED`/`RUNNER_CONFIG` perdem o `project_id` e trazem o `max_parallel` da máquina, e os dispatches passam a
+levar `project_id` e `repo_url`. Revogar ou expirar o token fecha a conexão com `1008` ("Token revogado"). Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
 reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. A versão 4
 acrescenta os turnos de Discover: `DISCOVER_DISPATCH` (nuvem → runner) e `DISCOVER_FINISHED` (runner → nuvem), `LOG_STREAM`
 com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED` levam o campo

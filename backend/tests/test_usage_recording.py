@@ -62,7 +62,14 @@ COMPLETE: dict[str, Any] = {
 
 def finish_run(client: TestClient, project_id: str, job_id: uuid.UUID, status: str = "success", **extra: Any) -> None:
     """Sends AGENT_RUN_FINISHED for step 0 of `job_id` straight into the orchestrator."""
-    conn = RunnerConnection(socket=_NullSocket(), runner_id=uuid.uuid4(), project_id=uuid.UUID(project_id), name="fake")
+    conn = RunnerConnection(
+        socket=_NullSocket(),
+        runner_id=uuid.uuid4(),
+        owner_id=uuid.uuid4(),
+        token_id=uuid.uuid4(),
+        name="fake",
+        projects=frozenset({uuid.UUID(project_id)}),
+    )
     msg = AgentRunFinished.model_validate(
         {"type": "AGENT_RUN_FINISHED", "job_id": str(job_id), "step_index": 0, "status": status, **extra}
     )

@@ -16,6 +16,7 @@ from app.schemas.personal_token import (
     as_utc,
     token_state,
 )
+from app.services.connection_manager import manager
 from app.services.errors import ConflictError, NotFoundError
 
 # last_used_at is written at most this often per token, so reads do not turn into writes.
@@ -70,6 +71,9 @@ async def revoke(session: AsyncSession, owner: uuid.UUID, token_id: uuid.UUID) -
     if token.revoked_at is None:
         token.revoked_at = utcnow()
         await session.commit()
+    if token.scope == TokenScope.RUNNER:
+        # The machine using it is disconnected right away (D3, CA-06).
+        await manager.disconnect_token(token.id)
 
 
 async def revoke_all_for(session: AsyncSession, owner: uuid.UUID) -> None:
@@ -97,6 +101,25 @@ async def authenticate(session: AsyncSession, raw: str) -> tuple[PersonalAccessT
     if not _is_active(token) or owner.status != UserStatus.ACTIVE:
         return None
     return token, owner
+
+
+async def disconnect_invalid_runner_tokens(session: AsyncSession) -> int:
+    """Closes the runner sessions whose token expired, or was revoked without `revoke` (owner disabled).
+
+    Expiry is not an event: the heartbeat monitor calls this on every tick (D3)."""
+    live = manager.token_ids()
+    if not live:
+        return 0
+    rows = await session.execute(
+        select(PersonalAccessToken, User.status)
+        .join(User, User.id == PersonalAccessToken.owner_id)
+        .where(PersonalAccessToken.id.in_(live))
+    )
+    valid = {token.id for token, owner_status in rows if _is_active(token) and owner_status == UserStatus.ACTIVE}
+    closed = 0
+    for token_id in live - valid:
+        closed += await manager.disconnect_token(token_id)
+    return closed
 
 
 async def touch_last_used(session: AsyncSession, token: PersonalAccessToken) -> None:
