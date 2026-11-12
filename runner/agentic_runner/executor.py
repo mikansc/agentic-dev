@@ -99,6 +99,16 @@ DISCOVER_TOOL_FLAGS = read_only_tool_flags(DEFAULT_POLICY, DISCOVER_MCP_DENIED)
 # Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
 SESSION_NOT_FOUND = "No conversation found"
 DEFAULT_DATA_DIR = Path.home() / ".agentic-runner"
+# Agents with write access only get edits inside the worktree auto-approved and `Monitor` is not allowed, so
+# anything else is denied (issue #106). Their prompt says so instead of widening the flags (`--add-dir`).
+WORKTREE_TMP_DIR = ".agentic-tmp"
+WRITE_AGENT_INSTRUCTION = f"""## Workspace rules
+Nobody approves permission prompts in this run: whatever falls outside these rules is denied.
+- Keep every temporary file, test output and PR body inside the worktree, under `{WORKTREE_TMP_DIR}/` (never commit it),
+  e.g. `gh pr create --body-file {WORKTREE_TMP_DIR}/pr_body.md`. Never write to `/tmp` or anywhere outside the worktree.
+- Do not read or write files outside the worktree, such as `~/.claude`.
+- Do not use `Monitor` and do not wait on background commands: run long commands (e.g. the test suite) in the
+  foreground and wait for them to finish."""
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 
@@ -179,6 +189,8 @@ def build_card_prompt(
     ]
     if job.get("epic"):
         parts.append(render_epic_context(job["epic"], job["base_branch"]))
+    if step.get("can_write"):
+        parts.append(WRITE_AGENT_INSTRUCTION)
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
     # Feature 027: only the chain's first agent gets the previous column's handoff.

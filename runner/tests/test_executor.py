@@ -17,6 +17,7 @@ from agentic_runner.executor import (
     DISCOVER_MCP_DENIED,
     MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
+    WRITE_AGENT_INSTRUCTION,
     Executor,
     build_card_prompt,
     build_discover_prompt,
@@ -559,6 +560,16 @@ def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
     assert "- D2: OAuth" in prompt
     # Standalone cards have no epic section.
     assert "## Épico" not in build_card_prompt(card_job([{"name": "Dev"}]), card_job([{"name": "Dev"}])["steps"][0])
+
+
+def test_write_agents_prompt_keeps_temporary_files_in_the_worktree() -> None:
+    """Issue #106: no `/tmp`, no files outside the worktree and no background waits for write agents."""
+    job = card_job([{"name": "Dev", "can_write": True}, {"name": "Reviewer"}])
+    prompt = build_card_prompt(job, job["steps"][0])
+    assert WRITE_AGENT_INSTRUCTION in prompt
+    assert "`.agentic-tmp/`" in prompt and "Never write to `/tmp`" in prompt
+    assert "Do not use `Monitor`" in prompt and "foreground" in prompt
+    assert WRITE_AGENT_INSTRUCTION not in build_card_prompt(job, job["steps"][1])
 
 
 def test_technical_prompt_carries_the_epic_context() -> None:
