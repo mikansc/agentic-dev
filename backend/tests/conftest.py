@@ -47,7 +47,8 @@ def runner_auth_seam(monkeypatch: pytest.MonkeyPatch) -> None:
         if not raw.startswith(TEST_RUNNER_TOKEN_PREFIX):
             return None
         try:
-            project_id = uuid.UUID(raw[len(TEST_RUNNER_TOKEN_PREFIX) :])
+            # `test-<project_id>[-<machine>]`: the suffix tells machines of the same project apart.
+            project_id = uuid.UUID(raw[len(TEST_RUNNER_TOKEN_PREFIX) : len(TEST_RUNNER_TOKEN_PREFIX) + 36])
         except ValueError:
             return None
         owner_id = await session.scalar(select(User.id).order_by(User.created_at).limit(1))
@@ -88,8 +89,7 @@ def reset_database(database_url: str) -> None:
             await conn.run_sync(Base.metadata.create_all)
 
     asyncio.run(create_schema())
-    manager._runners.clear()
-    manager._clients.clear()
+    manager.clear()
     # Slot locks are bound to the event loop that first waits on them; each test has its own loop.
     from app.services.orchestrator import orchestrator
 
@@ -274,6 +274,11 @@ def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:
     # `runner_auth_seam` resolves this synthetic token; production fails closed (AD-134, D16).
     body["runner_token"] = f"test-{body['id']}"
     return body
+
+
+def machine_token(client: TestClient, project: dict[str, Any], machine: str) -> str:
+    """A runner token of another machine serving `project` (v8: one token per machine, D4)."""
+    return f"{project['runner_token']}-{machine}"
 
 
 AGENT = {"name": "Backend Senior Developer", "prompt": "Implement it", "skills": ["git"]}
@@ -598,7 +603,12 @@ def finish_discover_turn(
         sync_runner(runner)
     else:
         conn = RunnerConnection(
-            socket=_NullSocket(), runner_id=uuid.uuid4(), project_id=uuid.UUID(idea["project_id"]), name="fake"
+            socket=_NullSocket(),
+            runner_id=uuid.uuid4(),
+            owner_id=uuid.uuid4(),
+            token_id=uuid.uuid4(),
+            name="fake",
+            projects=frozenset({uuid.UUID(idea["project_id"])}),
         )
         assert client.portal is not None
         client.portal.call(orchestrator.handle_discover_finished, conn, msg)

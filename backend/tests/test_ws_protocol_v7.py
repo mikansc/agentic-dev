@@ -32,6 +32,7 @@ from tests.conftest import (
     make_epic_cards,
     make_idea,
     make_project,
+    machine_token,
     register_runner,
     sync_runner,
 )
@@ -46,7 +47,14 @@ class _NullSocket:
 
 
 def _conn(project_id: uuid.UUID, name: str, *kinds: JobKind) -> RunnerConnection:
-    conn = RunnerConnection(socket=_NullSocket(), runner_id=uuid.uuid4(), project_id=project_id, name=name)
+    conn = RunnerConnection(
+        socket=_NullSocket(),
+        runner_id=uuid.uuid4(),
+        owner_id=uuid.uuid4(),
+        token_id=uuid.uuid4(),
+        name=name,
+        projects=frozenset({project_id}),
+    )
     for kind in kinds:
         conn.active_jobs[uuid.uuid4()] = ActiveJob(kind, uuid.uuid4() if kind == JobKind.CARD else None)
     return conn
@@ -245,7 +253,7 @@ def test_card_jobs_go_to_the_least_busy_runner_up_to_the_limit(client: TestClien
         client.websocket_connect("/ws/runners") as second,
     ):
         register_runner(first, project["runner_token"], "a")
-        register_runner(second, project["runner_token"], "b")
+        register_runner(second, machine_token(client, project, "b"), "b")
         receivers: list[str] = []
         for _ in range(4):
             card = _move_to_doing(client, project["id"])

@@ -104,7 +104,14 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
         runner.online = True
         runner.last_seen_at = utcnow()
         await session.commit()
-        conn = RunnerConnection(socket=websocket, runner_id=runner.id, project_id=auth.project_id, name=runner.name)
+        conn = RunnerConnection(
+            socket=websocket,
+            runner_id=runner.id,
+            owner_id=runner.owner_id,
+            token_id=runner.token_id,
+            name=runner.name,
+            projects=frozenset({auth.project_id}),
+        )
         return conn, runner.max_parallel
 
 
@@ -128,7 +135,11 @@ async def runners_endpoint(websocket: WebSocket) -> None:
         return
     conn, max_parallel = registered
     settings = get_settings()
-    await manager.add_runner(conn)
+    replaced = await manager.add_runner(conn)
+    if replaced is not None:
+        # The same machine reconnected before its old socket was seen dead: that session's jobs are lost.
+        await orchestrator.on_runner_lost(replaced)
+        await _close_quietly(replaced, status.WS_1001_GOING_AWAY)
     await websocket.send_json(
         RunnerRegistered(
             runner_id=conn.runner_id,
@@ -136,10 +147,11 @@ async def runners_endpoint(websocket: WebSocket) -> None:
             max_parallel=max_parallel,
         ).model_dump(mode="json")
     )
-    logger.info("Runner %s online for project %s", conn.name, conn.project_id)
-    # Worktrees of cards and epics gone while the runner was offline (research R2), then the queue.
+    logger.info("Runner %s online serving %d project(s)", conn.name, len(conn.projects))
+    # Worktrees of cards and epics gone while the runner was offline (research R2), then the queues.
     await orchestrator.send_worktree_sync(conn)
-    await orchestrator.on_runner_online(conn.project_id)
+    for project_id in sorted(conn.projects):
+        await orchestrator.on_runner_online(project_id)
     try:
         while True:
             raw = await websocket.receive_text()
@@ -186,10 +198,14 @@ async def heartbeat_monitor() -> None:
         for conn in manager.stale_runners(settings.heartbeat_timeout_seconds):
             logger.warning("Runner %s missed heartbeats; marking disconnected", conn.name)
             await disconnect_runner(conn)
-            try:
-                await conn.socket.close(code=status.WS_1001_GOING_AWAY)
-            except Exception:  # noqa: BLE001
-                pass
+            await _close_quietly(conn, status.WS_1001_GOING_AWAY)
+
+
+async def _close_quietly(conn: RunnerConnection, code: int, reason: str | None = None) -> None:
+    try:
+        await conn.socket.close(code=code, reason=reason)
+    except Exception:  # noqa: BLE001 - the socket may already be gone
+        pass
 
 
 @router.websocket("/ws/clients")

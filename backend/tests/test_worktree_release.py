@@ -8,6 +8,7 @@ from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
     make_chain,
     make_project,
+    machine_token,
     register_runner,
     set_card,
     sync_runner,
@@ -47,7 +48,7 @@ def test_archiving_a_card_releases_its_worktree_on_every_runner(client: TestClie
     card = _card(client, project["id"])
     with client.websocket_connect("/ws/runners") as first, client.websocket_connect("/ws/runners") as second:
         register_runner(first, project["runner_token"], "a")
-        register_runner(second, project["runner_token"], "b")
+        register_runner(second, machine_token(client, project, "b"), "b")
         # Production has no agents: entering it archives the card.
         moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "production"})
         assert moved.status_code == 200 and moved.json()["is_archived"] is True
@@ -63,7 +64,7 @@ def test_deleting_a_card_releases_its_worktree(client: TestClient) -> None:
     card = _card(client, project["id"])
     with client.websocket_connect("/ws/runners") as first, client.websocket_connect("/ws/runners") as second:
         register_runner(first, project["runner_token"], "a")
-        register_runner(second, project["runner_token"], "b")
+        register_runner(second, machine_token(client, project, "b"), "b")
         assert client.delete(f"/api/v1/cards/{card['id']}").status_code == 204
         sent = [sync_runner(first), sync_runner(second)]
     assert [_releases(m) for m in sent] == [[("card", card["id"])]] * 2
