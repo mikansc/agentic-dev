@@ -75,7 +75,7 @@ def test_v6_runner_is_refused(client: TestClient) -> None:
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
-    assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is False
+    assert "runner_online" not in client.get(f"/api/v1/projects/{project['id']}").json()
 
 
 def test_v7_runner_receives_max_parallel(client: TestClient) -> None:
@@ -235,7 +235,6 @@ def test_card_jobs_go_to_the_least_busy_runner_up_to_the_limit(client: TestClien
     turn still runs with every slot busy (US2, SC-005)."""
     project = make_project(client)
     make_chain(client, project["id"], ("Dev",))
-    assert client.patch(f"/api/v1/projects/{project['id']}", json={"max_parallel": 2}).status_code == 200
     with (
         client.websocket_connect("/ws/runners") as first,
         client.websocket_connect("/ws/runners") as second,

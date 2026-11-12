@@ -5,6 +5,8 @@ research R5, R10, R18, R19, R22, R23, R24; contracts/api-and-events.md.
 
 import asyncio
 import uuid
+
+import pytest
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -35,9 +37,19 @@ from tests.test_handoff_dispatch import CONTENT, _human_version, _setup
 # ---------- helpers ----------
 
 
+@pytest.fixture(autouse=True)
+def _default_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The global limit is process state until AD-137; keep it at 2 between tests."""
+    from app.services import orchestrator as orchestrator_module
+
+    monkeypatch.setattr(orchestrator_module, "DEFAULT_MAX_PARALLEL", 2)
+
+
 def _limit(client: TestClient, project_id: str, max_parallel: int) -> None:
-    response = client.patch(f"/api/v1/projects/{project_id}", json={"max_parallel": max_parallel})
-    assert response.status_code == 200, response.text
+    # AD-137 replaces the global constant with each machine's limit; the platform API no longer accepts one.
+    from app.services import orchestrator as orchestrator_module
+
+    orchestrator_module.DEFAULT_MAX_PARALLEL = max_parallel
 
 
 def _project(client: TestClient, max_parallel: int = 1, *, auto_advance: bool = False) -> dict[str, Any]:
@@ -248,18 +260,6 @@ def test_retry_refuses_a_waiting_card(client: TestClient) -> None:
         waiting = _waiting(client, runner, project["id"], "Second")
         response = client.post(f"/api/v1/cards/{waiting['id']}/retry")
     assert response.status_code == 409, response.text
-
-
-def test_raising_max_parallel_drains_the_queue(client: TestClient) -> None:
-    project = _project(client, 1)
-    with runner_online(client, project) as runner:
-        _running(client, runner, project["id"])
-        waiting = _waiting(client, runner, project["id"], "Second")
-        _limit(client, project["id"], 2)
-        messages = sync_runner(runner)
-        assert _status(client, waiting) == "running"
-    assert [m["type"] for m in messages if m["type"] != "JOB_DISPATCH"] == ["RUNNER_CONFIG"]
-    assert [d["task_id"] for d in _dispatches(messages)] == [waiting["id"]]
 
 
 def test_runner_connecting_dispatches_queued_and_waiting_in_one_pass_by_queued_at(client: TestClient) -> None:

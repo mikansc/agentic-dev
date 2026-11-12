@@ -1,25 +1,14 @@
 import uuid
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from app.core.security import display_prefix, generate_runner_token, hash_token
-from app.models import (
-    PROJECT_SCOPE_TARGETS,
-    Agent,
-    PipelineScope,
-    PipelineStep,
-    Project,
-    RunnerToken,
-)
+from app.models import PROJECT_SCOPE_TARGETS, Agent, PipelineScope, PipelineStep, Project
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.agents import AgentSummary, StepRead, StepWrite
-from app.schemas.ws_messages import RunnerConfig
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.services import boards as board_service
 from app.services.default_agents import ensure_default_agents
-from app.services.connection_manager import manager
 from app.services.errors import (
     DiscoverAgentCanWriteError,
     DiscoverAgentCustomCommandError,
@@ -36,66 +25,26 @@ async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
     return project
 
 
-async def create_project(session: AsyncSession, data: ProjectCreate) -> tuple[Project, str]:
+async def create_project(session: AsyncSession, data: ProjectCreate) -> Project:
     project = Project(**data.model_dump())
     # The default board copies the global auto-advance once: later changes never reach existing boards.
     project.boards = [await board_service.new_default_board(session, project)]
     session.add(project)
     await session.flush()
     await ensure_default_agents(session, project)
-    token = await issue_runner_token(session, project)
     await session.commit()
-    return project, token
-
-
-async def update_project(session: AsyncSession, project: Project, data: ProjectUpdate) -> Project:
-    previous_max_parallel = project.max_parallel
-    for key, value in data.model_dump(exclude_unset=True).items():
-        setattr(project, key, value)
-    await session.commit()
-    if project.max_parallel != previous_max_parallel:
-        # Runners apply the new limit without reconnecting (feature 028, contracts/runner-protocol.md).
-        config = RunnerConfig(project_id=project.id, max_parallel=project.max_parallel)
-        for runner in manager.runners_for(project.id):
-            await manager.send_to_runner(runner, config)
-        # A higher limit opens slots right away (contracts/api-and-events.md). Imported here: the
-        # orchestrator depends on this module.
-        from app.services.orchestrator import orchestrator
-
-        await orchestrator.drain_queue(project.id)
     return project
 
 
-async def issue_runner_token(session: AsyncSession, project: Project) -> str:
-    """Revokes existing tokens of the project and issues a fresh one (plaintext returned once)."""
-    await session.execute(
-        update(RunnerToken).where(RunnerToken.project_id == project.id).values(revoked=True)
-    )
-    token = generate_runner_token()
-    session.add(RunnerToken(project_id=project.id, token_hash=hash_token(token), token_prefix=display_prefix(token)))
-    await session.flush()
-    return token
-
-
-async def find_project_by_token(session: AsyncSession, token: str) -> tuple[Project, RunnerToken] | None:
-    row = await session.scalar(
-        select(RunnerToken)
-        .options(selectinload(RunnerToken.project))
-        .where(RunnerToken.token_hash == hash_token(token), RunnerToken.revoked.is_(False))
-    )
-    return None if row is None else (row.project, row)
+async def update_project(session: AsyncSession, project: Project, data: ProjectUpdate) -> Project:
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(project, key, value)
+    await session.commit()
+    return project
 
 
 async def to_read(session: AsyncSession, project: Project) -> ProjectRead:
-    prefix = await session.scalar(
-        select(RunnerToken.token_prefix).where(
-            RunnerToken.project_id == project.id, RunnerToken.revoked.is_(False)
-        )
-    )
-    runners = manager.runners_for(project.id)
-    return ProjectRead.model_validate(project).model_copy(
-        update={"runner_token_prefix": prefix, "runner_online": bool(runners), "runners": [r.name for r in runners]}
-    )
+    return ProjectRead.model_validate(project)
 
 
 def _step_read(step: PipelineStep) -> StepRead:

@@ -43,7 +43,7 @@ from app.models.handoff import CardHandoff
 from app.models.github_authorization import GitHubAuthorization
 from app.models.model_catalog import ModelCatalogEntry
 from app.models.personal_token import PersonalAccessToken
-from app.models.project import Project, RunnerToken
+from app.models.project import Project
 from app.models.provider_profile import ProviderProfile
 from app.models.runner import Runner
 from app.models.session import UserSession
@@ -99,7 +99,6 @@ __all__ = [
     "Project",
     "ProviderProfile",
     "Runner",
-    "RunnerToken",
     "TaskCard",
     "TechDecision",
     "TechDecisionVersion",

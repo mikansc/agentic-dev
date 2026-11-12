@@ -9,11 +9,10 @@ from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import Project
 from app.schemas.github import GitHubIssueList, GitHubLabelList, RepositoryAccess
-from app.schemas.project import ProjectCreate, ProjectCreated, ProjectRead, ProjectUpdate, RunnerTokenIssued
+from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.slot_queue import SlotQueueRead
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.schemas.ws_messages import AgentsChanged
-from app.core.security import display_prefix
 from app.services import projects as service
 from app.services import github_issues, repo_access
 from app.services.connection_manager import manager
@@ -23,14 +22,13 @@ from app.services.orchestrator import orchestrator
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-@router.post("", response_model=ProjectCreated, status_code=status.HTTP_201_CREATED)
-async def create_project(data: ProjectCreate, user: CurrentUserDep, session: SessionDep) -> ProjectCreated:
+@router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
+async def create_project(data: ProjectCreate, user: CurrentUserDep, session: SessionDep) -> ProjectRead:
     # Only repositories the creator can see through the GitHub App, stored by their canonical URL (FR-028).
     repo = await repo_access.require_access(session, user, data.repo_url)
     data = data.model_copy(update={"repo_url": repo.html_url})
-    project, token = await service.create_project(session, data)
-    read = await service.to_read(session, project)
-    return ProjectCreated(**read.model_dump(), runner_token=token)
+    project = await service.create_project(session, data)
+    return await service.to_read(session, project)
 
 
 @router.get("", response_model=list[ProjectRead])
@@ -63,13 +61,6 @@ async def get_slot_queue(project_id: uuid.UUID, session: SessionDep) -> SlotQueu
     await service.get_project(session, project_id)
     return await orchestrator.slot_queue(session, project_id)
 
-
-@router.post("/{project_id}/runner-token", response_model=RunnerTokenIssued)
-async def rotate_runner_token(project_id: uuid.UUID, session: SessionDep) -> RunnerTokenIssued:
-    project = await service.get_project(session, project_id)
-    token = await service.issue_runner_token(session, project)
-    await session.commit()
-    return RunnerTokenIssued(runner_token=token, runner_token_prefix=display_prefix(token))
 
 
 @router.get("/{project_id}/pipeline", response_model=PipelineRead)

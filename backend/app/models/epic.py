@@ -35,6 +35,10 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
     title: Mapped[str] = mapped_column(String(300))
     objective: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[EpicStatus] = mapped_column(str_enum(EpicStatus), default=EpicStatus.PLANNING)
+    # Who asked for the epic's work; filled at dispatch (AD-137). Null on legacy rows.
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
     # The first gate: confirming the idea (or creating the epic) approves the PRD.
     prd: Mapped[str] = mapped_column(Text, default="")
     prd_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

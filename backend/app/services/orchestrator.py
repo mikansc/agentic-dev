@@ -94,6 +94,9 @@ from app.services.errors import (
 
 logger = logging.getLogger(__name__)
 
+# Global dispatch limit until AD-137 applies each machine's `runners.max_parallel` (epic D-07).
+DEFAULT_MAX_PARALLEL = 2
+
 # Column key -> built-in runner actions executed before the column's agents. Only the default
 # columns have them: custom columns (c_<hex>) run just their agents (feature 026, research R8).
 COLUMN_ACTIONS: dict[str, list[str]] = {
@@ -288,7 +291,7 @@ class Orchestrator:
                 if not queue:
                     return
                 for item in queue:
-                    if self.connections.pick_runner(project_id, project.max_parallel) is None:
+                    if self.connections.pick_runner(project_id, DEFAULT_MAX_PARALLEL) is None:
                         break
                     # The head of the queue takes the free slot: no "queue not empty" check.
                     if isinstance(item, Epic):
@@ -477,7 +480,7 @@ class Orchestrator:
             if not self.connections.has_runner(card.project_id):
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
-            runner = self.connections.pick_runner(card.project_id, project.max_parallel)
+            runner = self.connections.pick_runner(card.project_id, DEFAULT_MAX_PARALLEL)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, card.project_id, except_card=card.id)
             ):
@@ -1049,7 +1052,7 @@ class Orchestrator:
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
                 return
-            runner = self.connections.pick_runner(epic.project_id, project.max_parallel)
+            runner = self.connections.pick_runner(epic.project_id, DEFAULT_MAX_PARALLEL)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, epic.project_id, except_epic=epic.id)
             ):

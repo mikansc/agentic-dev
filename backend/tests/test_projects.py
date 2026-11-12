@@ -4,14 +4,15 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import AGENT, default_board, make_agent, make_project, register_runner, sync_runner
+from tests.conftest import AGENT, default_board, make_agent, make_project
 
 
-def test_create_project_returns_runner_token(client: TestClient) -> None:
-    project = make_project(client)
-    assert project["runner_token"].startswith("proj_tok_")
-    assert project["runner_token"].startswith(project["runner_token_prefix"])
-    assert project["runner_online"] is False
+def test_create_project_does_not_expose_a_project_token(client: TestClient) -> None:
+    response = client.post("/api/v1/projects", json={"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    assert response.status_code == 201, response.text
+    body = response.json()
+    for removed in ("runner_token", "runner_token_prefix", "runner_online", "runners", "max_parallel"):
+        assert removed not in body
 
 
 def test_rejects_non_github_repo(client: TestClient) -> None:
@@ -65,10 +66,10 @@ def test_update_keeps_multiline_description(client: TestClient) -> None:
     assert response.json()["description"] == "linha 1\nlinha 2"
 
 
-def test_updating_name_and_description_keeps_repo_branch_and_token(client: TestClient) -> None:
+def test_updating_name_and_description_keeps_repo_and_branch(client: TestClient) -> None:
     project = make_project(client, repo_url="git@github.com:acme/demo.git")
     updated = client.patch(f"/api/v1/projects/{project['id']}", json={"name": "A", "description": "B"}).json()
-    for key in ("repo_url", "default_branch", "runner_token_prefix"):
+    for key in ("repo_url", "default_branch"):
         assert updated[key] == project[key]
 
 
@@ -85,12 +86,9 @@ def test_get_unknown_project_is_404(client: TestClient) -> None:
     assert response.json()["code"] == "not_found"
 
 
-def test_rotating_token_changes_prefix(client: TestClient) -> None:
+def test_project_token_rotation_route_is_gone(client: TestClient) -> None:
     project = make_project(client)
-    rotated = client.post(f"/api/v1/projects/{project['id']}/runner-token").json()
-    assert rotated["runner_token"] != project["runner_token"]
-    fetched = client.get(f"/api/v1/projects/{project['id']}").json()
-    assert fetched["runner_token_prefix"] == rotated["runner_token_prefix"]
+    assert client.post(f"/api/v1/projects/{project['id']}/runner-token").status_code == 404
 
 
 def test_default_pipeline_has_the_project_level_scopes(client: TestClient) -> None:
@@ -342,28 +340,20 @@ def test_agent_used_by_discover_cannot_be_deleted(client: TestClient) -> None:
 # ---------- slots and worktree setup (feature 028, US2) ----------
 
 
-def test_project_exposes_max_parallel_and_setup_command(client: TestClient) -> None:
+def test_project_exposes_setup_command_without_max_parallel(client: TestClient) -> None:
     project = make_project(client)
-    assert (project["max_parallel"], project["worktree_setup_command"]) == (2, None)
+    assert "max_parallel" not in project
+    assert project["worktree_setup_command"] is None
     fetched = client.get(f"/api/v1/projects/{project['id']}").json()
-    assert (fetched["max_parallel"], fetched["worktree_setup_command"]) == (2, None)
+    assert "max_parallel" not in fetched
+    assert fetched["worktree_setup_command"] is None
 
 
-@pytest.mark.parametrize("value", [1, 8])
-def test_update_accepts_max_parallel_in_range(client: TestClient, value: int) -> None:
+def test_update_rejects_max_parallel(client: TestClient) -> None:
     project = make_project(client)
-    response = client.patch(f"/api/v1/projects/{project['id']}", json={"max_parallel": value})
-    assert response.status_code == 200, response.text
-    assert response.json()["max_parallel"] == value
-    assert client.get(f"/api/v1/projects/{project['id']}").json()["max_parallel"] == value
-
-
-@pytest.mark.parametrize("value", [0, 9, None])
-def test_update_rejects_invalid_max_parallel(client: TestClient, value: int | None) -> None:
-    project = make_project(client)
-    response = client.patch(f"/api/v1/projects/{project['id']}", json={"max_parallel": value})
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"max_parallel": 2})
     assert response.status_code == 422
-    assert client.get(f"/api/v1/projects/{project['id']}").json()["max_parallel"] == 2
+    assert response.json()["detail"][0]["loc"] == ["body", "max_parallel"]
 
 
 def test_update_sets_and_clears_setup_command(client: TestClient) -> None:
@@ -383,25 +373,6 @@ def test_update_rejects_setup_command_over_2000_chars(client: TestClient) -> Non
     url = f"/api/v1/projects/{project['id']}"
     assert client.patch(url, json={"worktree_setup_command": "x" * 2000}).status_code == 200
     assert client.patch(url, json={"worktree_setup_command": "x" * 2001}).status_code == 422
-
-
-def test_changing_max_parallel_sends_runner_config_to_each_runner(client: TestClient) -> None:
-    project = make_project(client)
-    url = f"/api/v1/projects/{project['id']}"
-    with (
-        client.websocket_connect("/ws/runners") as first,
-        client.websocket_connect("/ws/runners") as second,
-    ):
-        register_runner(first, project["runner_token"], "a")
-        register_runner(second, project["runner_token"], "b")
-        assert client.patch(url, json={"max_parallel": 3}).status_code == 200
-        expected = {"type": "RUNNER_CONFIG", "project_id": project["id"], "max_parallel": 3}
-        assert first.receive_json() == expected
-        assert second.receive_json() == expected
-        # Unchanged limit (or another field): nothing is sent.
-        assert client.patch(url, json={"max_parallel": 3, "name": "Again"}).status_code == 200
-        assert sync_runner(first) == []
-        assert sync_runner(second) == []
 
 
 def test_adr_dir_defaults_and_is_editable(client: TestClient) -> None:
