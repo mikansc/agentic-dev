@@ -1,7 +1,8 @@
 """Reverse-connection hub.
 
 /ws/runners — Local Runners connect OUTBOUND here; the first message must be RUNNER_REGISTER
-              with the project token. Any later message (HEARTBEAT included) refreshes liveness.
+              with a runner-scoped personal access token (AD-134). Any later message
+              (HEARTBEAT included) refreshes liveness.
 /ws/clients — browsers subscribe to one project's real-time events.
 """
 
@@ -9,9 +10,12 @@ import asyncio
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import db
@@ -35,7 +39,6 @@ from app.schemas.ws_messages import (
 from app.services import projects as project_service
 from app.services.connection_manager import RunnerConnection, manager
 from app.services.orchestrator import orchestrator
-from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -43,10 +46,30 @@ router = APIRouter()
 REGISTER_TIMEOUT_SECONDS = 10.0
 # Close code for runners whose protocol is too old (mirrors HTTP 426 Upgrade Required).
 WS_RUNNER_OUTDATED = 4426
+# Tests resolve tokens with this prefix through a seam; production never accepts them.
+TEST_RUNNER_TOKEN_PREFIX = "test-"
+
+
+@dataclass(frozen=True)
+class RunnerAuth:
+    """Who a runner token belongs to, plus the project it serves during the v7 transition (AD-135)."""
+
+    project_id: uuid.UUID
+    owner_id: uuid.UUID
+    token_id: uuid.UUID
+
+
+async def authenticate_runner_token(session: AsyncSession, raw: str) -> RunnerAuth | None:
+    """Authenticates a runner-scoped personal access token.
+
+    The real flow (AD-135) is out of scope for this card, so production fails closed here. Tests
+    replace this function through the `runner_auth_seam` fixture.
+    """
+    return None
 
 
 async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | None:
-    """Validates RUNNER_REGISTER; returns the connection and the project's `max_parallel` (feature 028)."""
+    """Validates RUNNER_REGISTER; returns the connection and the runner's `max_parallel`."""
     try:
         raw = await asyncio.wait_for(websocket.receive_text(), REGISTER_TIMEOUT_SECONDS)
         msg = runner_message_adapter.validate_json(raw)
@@ -63,25 +86,22 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
         return None
 
     async with db.session() as session:
-        found = await project_service.find_project_by_token(session, msg.token)
-        if found is None:
+        auth = await authenticate_runner_token(session, msg.token)
+        if auth is None:
             await websocket.send_json(ErrorMsg(detail="Invalid runner token").model_dump(mode="json"))
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return None
-        project, token = found
-        token.last_used_at = utcnow()
-        runner = await session.scalar(
-            select(Runner).where(Runner.project_id == project.id, Runner.name == msg.runner_name)
-        )
+        runner = await session.scalar(select(Runner).where(Runner.token_id == auth.token_id))
         if runner is None:
-            runner = Runner(project_id=project.id, name=msg.runner_name)
+            runner = Runner(owner_id=auth.owner_id, token_id=auth.token_id, name=msg.runner_name)
             session.add(runner)
+        runner.name = msg.runner_name
         runner.system_info = msg.system_info
         runner.online = True
         runner.last_seen_at = utcnow()
         await session.commit()
-        conn = RunnerConnection(socket=websocket, runner_id=runner.id, project_id=project.id, name=runner.name)
-        return conn, project.max_parallel
+        conn = RunnerConnection(socket=websocket, runner_id=runner.id, project_id=auth.project_id, name=runner.name)
+        return conn, runner.max_parallel
 
 
 async def disconnect_runner(conn: RunnerConnection) -> None:

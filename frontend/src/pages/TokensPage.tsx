@@ -42,7 +42,8 @@ export function TokensPage() {
         <div>
           <h1>{TOKENS_LABEL}</h1>
           <Muted>
-            Use um token para conectar assistentes de IA ao Agentic Dev pelo servidor MCP. Veja o README para instalar.
+            Use um token para conectar assistentes de IA ao Agentic Dev pelo servidor MCP ou para conectar um
+            runner local. Tokens de runner só funcionam na conexão do runner. Veja o README para instalar.
           </Muted>
         </div>
         <Button type="button" $variant="primary" onClick={() => setCreating(true)}>
@@ -51,7 +52,9 @@ export function TokensPage() {
       </Header>
       {tokens.isPending && <Muted>Carregando…</Muted>}
       {tokens.error && <ErrorText role="alert">{errorMessage(tokens.error)}</ErrorText>}
-      {tokens.data && <TokenList tokens={tokens.data} onRevoke={setRevoking} />}
+      {tokens.data && (
+        <TokenList tokens={tokens.data} onRevoke={setRevoking} />
+      )}
       {creating && (
         <CreateTokenDialog
           onClose={() => setCreating(false)}

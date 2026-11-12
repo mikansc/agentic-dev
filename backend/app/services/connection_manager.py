@@ -45,7 +45,7 @@ class RunnerConnection:
 
     @property
     def slot_jobs(self) -> int:
-        """Card and epic jobs in flight: what the project's `max_parallel` limits."""
+        """Card and epic jobs in flight: what the runner's `max_parallel` limits."""
         return sum(1 for job in self.active_jobs.values() if job.kind in SLOT_KINDS and job.takes_slot)
 
     def touch(self) -> None:
@@ -91,7 +91,8 @@ class ConnectionManager:
 
         Without a limit (discover turns): the least-busy runner online, counting every job.
         With `max_parallel`: among the runners with `slot_jobs < max_parallel`, the one with the fewest
-        slot jobs; None when every runner is full (or none is online)."""
+        slot jobs; None when every runner is full (or none is online). Until AD-137 the orchestrator
+        passes the global `DEFAULT_MAX_PARALLEL` instead of each machine's limit."""
         conns = self._runners.get(project_id)
         if not conns:
             return None

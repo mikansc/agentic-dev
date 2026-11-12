@@ -91,6 +91,9 @@ export function CreateTokenDialog({
             </label>
           ))}
         </Fieldset>
+        {scope === 'runner' && (
+          <Muted>Um token de runner só conecta um runner local: ele não acessa a API nem o servidor MCP.</Muted>
+        )}
         <Label>
           Validade
           <Select value={expiry} onChange={(e) => setExpiry(e.target.value)}>

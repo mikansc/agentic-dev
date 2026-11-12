@@ -1,11 +1,10 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { ThemeProvider } from 'styled-components';
-import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
@@ -19,7 +18,6 @@ import {
   makeProject,
 } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
-import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
@@ -285,14 +283,11 @@ describe('AppRoutes', () => {
       expect(within(main).queryByRole('link', { name: /quem pode entrar/ })).not.toBeInTheDocument();
     });
 
-    it('keeps the most recent project in the navbar, with its runner and live status', async () => {
+    it('keeps the most recent project in the navbar, with its live status', async () => {
       touchRecent('alice', 'p2');
-      const client = renderApp('/settings/tokens');
+      renderApp('/settings/tokens');
       expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
-      expect(await screen.findByText('Runner offline')).toBeInTheDocument();
-      expect(screen.getByText('Tempo real')).toBeInTheDocument();
-      act(() => client.setQueryData<Project>(queryKeys.project('p2'), { ...projects[1]!, runner_online: true }));
-      expect(await screen.findByText('Runner online')).toBeInTheDocument();
+      expect(await screen.findByText('Tempo real')).toBeInTheDocument();
     });
 
     it('keeps the project shown when coming from it', async () => {
@@ -302,14 +297,12 @@ describe('AppRoutes', () => {
       await userEvent.click(screen.getByRole('menuitem', { name: 'Configurações' }));
       await screen.findByRole('heading', { level: 1, name: 'Configurações globais' });
       expect(screen.getByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
-      expect(await screen.findByTestId('runner-status')).toBeInTheDocument();
     });
 
-    it('shows no project, runner or live status without a recent project', async () => {
+    it('shows no project or live status without a recent project', async () => {
       renderApp('/settings/globals');
       await screen.findByRole('heading', { level: 1, name: 'Configurações globais' });
       expect(await screen.findByRole('button', { name: 'Projeto atual: Nenhum projeto' })).toBeInTheDocument();
-      expect(screen.queryByTestId('runner-status')).not.toBeInTheDocument();
       expect(screen.queryByText('Tempo real')).not.toBeInTheDocument();
     });
 
@@ -377,26 +370,13 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
   });
 
-  it('shows a fresh runner token from history state once, without putting it in the URL', async () => {
-    renderApp({ pathname: '/projects/p1/runner', state: { runnerToken: 'proj_tok_secret' } });
-    expect(await screen.findByTestId('runner-command')).toHaveTextContent('proj_tok_secret');
-    expect(location()).toBe('/projects/p1/runner');
-  });
-
-  it('opens the runner page from the navbar status, with no sidebar item selected', async () => {
-    renderApp('/projects/p1/board');
-    await userEvent.click(await screen.findByTestId('runner-status'));
-    expect(location()).toBe('/projects/p1/runner');
+  it('shows the transitional runner notice on the runner page', async () => {
+    renderApp('/projects/p1/runner');
     expect(await screen.findByText('Local Runner')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /token de runner/i })).toHaveAttribute('href', '/settings/tokens');
+    expect(location()).toBe('/projects/p1/runner');
     const sections = screen.getByRole('navigation', { name: 'Seções do projeto' });
     for (const link of within(sections).getAllByRole('link')) expect(link).not.toHaveAttribute('aria-current');
-  });
-
-  it('updates the navbar status when the runner connects', async () => {
-    const client = renderApp('/projects/p1/board');
-    expect(await screen.findByText('Runner offline')).toBeInTheDocument();
-    act(() => client.setQueryData<Project>(queryKeys.project('p1'), { ...projects[0]!, runner_online: true }));
-    expect(await screen.findByText('Runner online')).toBeInTheDocument();
   });
 
   describe('project creation', () => {
@@ -418,18 +398,18 @@ describe('AppRoutes', () => {
       const created = makeProject({ id: 'p9', name: 'Gamma' });
       vi.spyOn(api, 'createProject').mockImplementation(async () => {
         projects.push(created);
-        return { ...created, runner_token: 'proj_tok_secret' };
+        return created;
       });
     });
     afterEach(() => {
       projects.splice(2);
     });
 
-    it('from the navbar opens the new project runner page with the token, keeping it out of the URL', async () => {
+    it('from the navbar opens the new project runner page', async () => {
       renderApp('/projects/p1/board');
       await userEvent.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
-      expect(await screen.findByTestId('runner-command')).toHaveTextContent('proj_tok_secret');
+      expect(await screen.findByText('Local Runner')).toBeInTheDocument();
       expect(location()).toBe('/projects/p9/runner');
       await waitFor(() => expect(readRecent('alice')[0]).toBe('p9'));
     });
@@ -439,7 +419,7 @@ describe('AppRoutes', () => {
       renderApp('/settings/tokens');
       await userEvent.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
-      expect(await screen.findByTestId('runner-command')).toHaveTextContent('proj_tok_secret');
+      expect(await screen.findByText('Local Runner')).toBeInTheDocument();
       expect(location()).toBe('/projects/p9/runner');
     });
 
@@ -451,7 +431,7 @@ describe('AppRoutes', () => {
       await userEvent.click(within(modal).getByRole('button', { name: /novo projeto/i }));
       expect(screen.queryByRole('dialog', { name: 'Todos os projetos' })).not.toBeInTheDocument();
       await fillAndSubmit();
-      expect(await screen.findByTestId('runner-command')).toHaveTextContent('proj_tok_secret');
+      expect(await screen.findByText('Local Runner')).toBeInTheDocument();
       expect(location()).toBe('/projects/p9/runner');
     });
   });

@@ -21,9 +21,9 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-const online = makeProject({ runner_online: true });
+const project = makeProject();
 
-const render = (epic: Epic, project = online) => renderWithProviders(withProject(<TechnicalTab epic={epic} />, project));
+const render = (epic: Epic) => renderWithProviders(withProject(<TechnicalTab epic={epic} />, project));
 
 const round: TechRound = {
   id: 'r1',
@@ -77,10 +77,9 @@ describe('TechnicalTab (feature 029)', () => {
     );
   });
 
-  it('cannot start without a runner and shows the legacy technical text', () => {
-    render(makeEpic({ technical_summary: 'Spike feito' }), makeProject({ runner_online: false }));
-    expect(screen.getByRole('button', { name: 'Iniciar refinamento técnico' })).toBeDisabled();
-    expect(screen.getByText(/Runner offline/)).toBeInTheDocument();
+  it('shows the legacy technical text in the empty state', () => {
+    render(makeEpic({ technical_summary: 'Spike feito' }));
+    expect(screen.getByRole('button', { name: 'Iniciar refinamento técnico' })).toBeEnabled();
     expect(screen.getByText('Texto técnico anterior')).toBeInTheDocument();
     expect(screen.getByText('Spike feito')).toBeInTheDocument();
   });

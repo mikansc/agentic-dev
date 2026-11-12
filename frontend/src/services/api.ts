@@ -53,7 +53,6 @@ import type {
   PipelineKey,
   Project,
   PipelineStep,
-  ProjectCreated,
   ProjectUpdate,
   RepositoryAccess,
   SlotQueue,
@@ -219,10 +218,8 @@ export const api = {
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
-    data<ProjectCreated>(http.post('/projects', body)),
+    data<Project>(http.post('/projects', body)),
   updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
-  rotateToken: (id: string) =>
-    data<{ runner_token: string; runner_token_prefix: string }>(http.post(`/projects/${id}/runner-token`)),
 
   getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),

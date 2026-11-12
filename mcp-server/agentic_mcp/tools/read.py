@@ -28,8 +28,6 @@ PROJECT_FIELDS = (
     "description",
     "repo_url",
     "default_branch",
-    "runner_online",
-    "max_parallel",
     "worktree_setup_command",
 )
 MODEL_FIELDS = ("id", "title", "identifier", "harness")
@@ -98,8 +96,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista os projetos do Agentic Dev (id, nome, descrição, repositório, branch padrão e se o runner local "
-            "está online). Comece por aqui para descobrir o project_id usado nas outras operações."
+            "Lista os projetos do Agentic Dev (id, nome, descrição, repositório, branch padrão e comando de preparo das "
+            "worktrees). Comece por aqui para descobrir o project_id usado nas outras operações."
         ),
     )
     async def list_projects(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
@@ -110,8 +108,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Detalhes de um projeto: nome, descrição, repositório GitHub, branch padrão, runners conectados, jobs "
-            "paralelos por runner (max_parallel) e comando de preparo das worktrees."
+            "Detalhes de um projeto: nome, descrição, repositório GitHub, branch padrão e comando de preparo das "
+            "worktrees."
         ),
     )
     async def get_project(project_id: ProjectId) -> dict[str, Any]:

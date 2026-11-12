@@ -263,6 +263,17 @@ def test_concurrent_calls_never_mix_owners(client: TestClient) -> None:
         assert all(owner == seen for owner, seen in pool.map(whoami, owners))
 
 
+def test_runner_token_is_refused_on_mcp(client: TestClient) -> None:
+    _, token = issue(scope="runner")
+
+    response = rpc(client, "tools/list", token=token)
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "A runner token only connects a Local Runner",
+        "code": "runner_scope_not_allowed",
+    }
+
+
 def test_concurrent_writes_keep_each_tokens_scope(client: TestClient) -> None:
     # A read token and a write token creating projects at once: a mixed-up call would let a read
     # call through or refuse a write one.

@@ -27,15 +27,13 @@ describe('Navbar', () => {
     expect(screen.queryByRole('link', { name: 'Configurações globais' })).not.toBeInTheDocument();
   });
 
-  it('groups the selector, "Novo projeto" and the runner status in the center, in order', async () => {
+  it('groups the selector and "Novo projeto" in the center, in order', async () => {
     renderNavbar('/projects/p1/board', true);
     const center = screen.getByTestId('navbar-center');
     const selector = within(center).getByRole('button', { name: /Projeto atual/ });
     const create = within(center).getByRole('button', { name: 'Novo projeto' });
-    const runner = within(center).getByTestId('runner-status');
     expect(selector).toHaveAttribute('aria-haspopup', 'menu');
     expect(selector.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(create.compareDocumentPosition(runner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('keeps only the selector and "Novo projeto" in the center without a project', () => {
@@ -43,7 +41,6 @@ describe('Navbar', () => {
     const center = screen.getByTestId('navbar-center');
     expect(within(center).getByRole('button', { name: /Projeto atual/ })).toBeInTheDocument();
     expect(within(center).getByRole('button', { name: 'Novo projeto' })).toBeInTheDocument();
-    expect(screen.queryByTestId('runner-status')).not.toBeInTheDocument();
   });
 
   it('puts the connection pill and the user menu on the right, outside the center', async () => {

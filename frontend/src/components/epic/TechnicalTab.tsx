@@ -1,14 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import styled from 'styled-components';
-import { useRunnerOnline } from '../../hooks/useRunnerOnline';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import type { Epic } from '../../types/api';
 import { Markdown } from '../common/Markdown';
-import { Notice } from '../discover/DiscoverNotices';
-import { BLOCK_RUNNER } from '../discover/ideaState';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
 import { ApprovalBar, canDecide } from './ApprovalBar';
 import { DecisionList } from './DecisionList';
@@ -28,7 +25,6 @@ function useApplyEpic(epic: Epic) {
 
 /** No technical conversation yet: start one (needs a runner). Migrated epics show their legacy text above. */
 function StartRefinement({ epic }: { epic: Epic }) {
-  const online = useRunnerOnline(epic.project_id);
   const start = useMutation({ mutationFn: () => api.startTechnical(epic.project_id, epic.id), onSuccess: useApplyEpic(epic) });
   const planning = epic.status === 'planning' && !epic.archived_at;
   return (
@@ -46,14 +42,13 @@ function StartRefinement({ epic }: { epic: Epic }) {
         </Muted>
         {planning ? (
           <Row>
-            <Button type="button" onClick={() => start.mutate()} disabled={!online || start.isPending}>
+            <Button type="button" onClick={() => start.mutate()} disabled={start.isPending}>
               Iniciar refinamento técnico
             </Button>
           </Row>
         ) : (
           <Muted>O refinamento técnico só começa enquanto o épico está em planejamento.</Muted>
         )}
-        {planning && !online && <Notice role="status">{BLOCK_RUNNER}</Notice>}
         {start.error && <ErrorText role="alert">{technicalError(start.error)}</ErrorText>}
       </Section>
     </>
@@ -62,7 +57,6 @@ function StartRefinement({ epic }: { epic: Epic }) {
 
 /** A round is open: the chat, "Fechar refinamento" and the current decisions read-only. */
 function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: string }) {
-  const online = useRunnerOnline(epic.project_id);
   const busy = useConversationBusy(conversationId);
   const close = useMutation({ mutationFn: () => api.closeTechnical(epic.project_id, epic.id), onSuccess: useApplyEpic(epic) });
   return (
@@ -70,11 +64,11 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
       <Section aria-label="Conversa técnica">
         <Row $justify="space-between">
           <h3>{epic.open_round?.kind === 'review' ? 'Rodada de revisão' : 'Refinamento técnico'}</h3>
-          <Button type="button" onClick={() => close.mutate()} disabled={!online || busy || close.isPending}>
+          <Button type="button" onClick={() => close.mutate()} disabled={busy || close.isPending}>
             Fechar refinamento
           </Button>
         </Row>
-        <TechnicalChat projectId={epic.project_id} conversationId={conversationId} open />
+        <TechnicalChat conversationId={conversationId} open />
         {close.error && <ErrorText role="alert">{technicalError(close.error)}</ErrorText>}
       </Section>
       {epic.decisions.length > 0 && (
@@ -124,7 +118,7 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
             {showChat ? 'Ocultar conversa' : 'Ver conversa'}
           </Button>
         </Row>
-        {showChat && <TechnicalChat projectId={epic.project_id} conversationId={conversationId} open={false} />}
+        {showChat && <TechnicalChat conversationId={conversationId} open={false} />}
       </Section>
     </>
   );

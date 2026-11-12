@@ -80,15 +80,6 @@ const Separator = styled.hr`
   border-top: 1px solid ${({ theme }) => theme.colors.border};
 `;
 
-const Dot = styled.span<{ $on: boolean }>`
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  margin-left: auto;
-  background: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.border)};
-`;
-
 /** Navbar project selector: the five most recently opened projects plus "Visualizar todos". */
 export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
   const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
@@ -168,7 +159,6 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
               onClick={() => select(p.id)}
             >
               <Name style={{ fontWeight: 400 }}>{p.name}</Name>
-              <Dot $on={p.runner_online} aria-hidden />
             </Item>
           ))}
           {listed.length > 0 && <Separator />}

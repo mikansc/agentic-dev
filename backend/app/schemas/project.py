@@ -59,8 +59,6 @@ class ProjectUpdate(BaseModel):
     repo_url: str | None = None
     description: str | None = None
     default_branch: str | None = Field(default=None, min_length=1, max_length=200)
-    # Feature 028: slots per runner and the command run once in each new job worktree.
-    max_parallel: int | None = Field(default=None, ge=1, le=8)
     worktree_setup_command: str | None = Field(default=None, max_length=2000)
     # Feature 029: where the approved epics' ADRs are written in the repository.
     adr_dir: str | None = Field(default=None, max_length=200)
@@ -68,14 +66,6 @@ class ProjectUpdate(BaseModel):
     _check_description = field_validator("description", mode="before")(_normalize_description)
     _check_adr_dir = field_validator("adr_dir")(_validate_adr_dir)
     _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
-
-    @field_validator("max_parallel")
-    @classmethod
-    def _check_max_parallel(cls, value: int | None) -> int:
-        # The field may be omitted, but an explicit null would violate NOT NULL (FR-013).
-        if value is None:
-            raise ValueError("max_parallel must not be null")
-        return value
 
     @field_validator("repo_url")
     @classmethod
@@ -101,19 +91,5 @@ class ProjectRead(BaseModel):
     default_branch: str
     created_at: datetime
     updated_at: datetime
-    runner_token_prefix: str | None = None
-    runner_online: bool = False
-    runners: list[str] = Field(default_factory=list)
-    max_parallel: int
     worktree_setup_command: str | None
     adr_dir: str = "docs/adr"
-
-
-class ProjectCreated(ProjectRead):
-    # Plaintext token, returned only once.
-    runner_token: str
-
-
-class RunnerTokenIssued(BaseModel):
-    runner_token: str
-    runner_token_prefix: str

@@ -217,11 +217,6 @@ export interface Project {
   default_branch: string;
   created_at: string;
   updated_at: string;
-  runner_token_prefix: string | null;
-  runner_online: boolean;
-  runners: string[];
-  /** Card and epic jobs each runner executes at once, each in its own worktree (feature 028, 1..8). */
-  max_parallel: number;
   /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
   worktree_setup_command: string | null;
   /** Where the approved epics' ADRs go in the repository (feature 029). */
@@ -232,7 +227,6 @@ export interface Project {
 export interface ProjectUpdate {
   name?: string;
   description?: string | null;
-  max_parallel?: number;
   /** Empty text or null removes the command. */
   worktree_setup_command?: string | null;
   adr_dir?: string;
@@ -252,10 +246,6 @@ export interface SlotQueue {
 export interface SlotQueueEvent extends SlotQueue {
   type: 'SLOT_QUEUE';
   project_id: string;
-}
-
-export interface ProjectCreated extends Project {
-  runner_token: string;
 }
 
 /** Project-level pipelines (column agents live on each board); each has at most one step, empty = none. */
@@ -440,7 +430,8 @@ export interface RunWarning {
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
 export type Permission = 'epic.delete' | 'settings.manage' | 'users.manage';
 
-export type TokenScope = 'read' | 'write';
+/** A runner token only connects a Local Runner; REST and MCP refuse it (AD-134). */
+export type TokenScope = 'read' | 'write' | 'runner';
 export type TokenState = 'active' | 'expired' | 'revoked';
 
 export type UserRole = 'admin' | 'member';
@@ -785,7 +776,6 @@ export function modelLabel(model: ModelRef | null): string {
 }
 
 export type ServerEvent =
-  | { type: 'RUNNER_STATUS'; project_id: string; online: boolean; runners: string[] }
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
   | { type: 'EPIC_LOG'; epic_id: string; stream: LogStream; chunk: string }

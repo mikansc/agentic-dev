@@ -51,21 +51,6 @@ const Badge = styled.span`
   color: ${({ theme }) => theme.colors.primary};
 `;
 
-const Status = styled.span<{ $on: boolean }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.textMuted)};
-  &::before {
-    content: '';
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.border)};
-  }
-`;
-
 interface Props {
   onClose: () => void;
   onCreateProject: () => void;
@@ -117,7 +102,6 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
             <tr>
               <th scope="col">Nome</th>
               <th scope="col">Repositório</th>
-              <th scope="col">Runner</th>
             </tr>
           </thead>
           <tbody>
@@ -132,14 +116,11 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
                 <td title={p.repo_url}>
                   <Muted>{p.repo_url}</Muted>
                 </td>
-                <td>
-                  <Status $on={p.runner_online}>{p.runner_online ? 'online' : 'offline'}</Status>
-                </td>
               </tr>
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={3}>
+                <td colSpan={2}>
                   <Muted>Nenhum projeto corresponde à busca.</Muted>
                 </td>
               </tr>

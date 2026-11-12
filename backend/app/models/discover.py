@@ -112,6 +112,10 @@ class DiscoverTurn(UUIDPrimaryKey, Base):
     trigger_message_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("discover_messages.id", ondelete="SET NULL", use_alter=True), default=None
     )
+    # Who asked for this turn; filled at dispatch (AD-137). Null on legacy rows.
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
     status: Mapped[DiscoverTurnStatus] = mapped_column(
         str_enum(DiscoverTurnStatus), default=DiscoverTurnStatus.RUNNING
     )

@@ -19,7 +19,6 @@ import { MessageBubble } from '../components/discover/MessageBubble';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { useRunnerOnline } from '../hooks/useRunnerOnline';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
@@ -84,7 +83,6 @@ export function IdeaChatPage() {
   const { project } = useProjectContext();
   const { ideaId = '' } = useParams();
   const queryClient = useQueryClient();
-  const online = useRunnerOnline(project.id);
   const agentMissing = useDiscoverAgentMissing(project.id);
   const idea = useQuery({ queryKey: queryKeys.idea(ideaId), queryFn: () => api.getIdea(ideaId) });
   useDocumentTitle(idea.data?.title, SECTION_LABELS.discover, project.name);
@@ -135,8 +133,7 @@ export function IdeaChatPage() {
   const reviewHref = ideaReviewPath(project.id, current.id);
   const lastError = [send, answer, retry, cancel, close].find((m) => m.error)?.error;
   const missing = agentMissing || [send, answer, retry, close].some((m) => isAgentMissing(m.error));
-  const blockedReason =
-    chatBlockReason(current, online) ?? (missing ? <AgentMissingNotice projectId={project.id} /> : null);
+  const blockedReason = chatBlockReason(current) ?? (missing ? <AgentMissingNotice projectId={project.id} /> : null);
 
   return (
     <Page>
@@ -144,7 +141,6 @@ export function IdeaChatPage() {
       <Layout>
         <IdeaSideCard
           idea={current}
-          runnerOnline={online}
           onClose={() => close.mutate()}
           closing={close.isPending}
           onDiscard={() => discard.mutateAsync()}
@@ -170,7 +166,7 @@ export function IdeaChatPage() {
                 onAnswer={
                   refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
                 }
-                answerDisabled={!online || Boolean(turn) || answer.isPending || missing}
+                answerDisabled={Boolean(turn) || answer.isPending || missing}
                 reviewHref={refining && current.draft ? reviewHref : undefined}
               />
             )}

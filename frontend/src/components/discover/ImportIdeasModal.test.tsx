@@ -20,12 +20,11 @@ const fake: IdeaSource = { id: 'fake', label: 'Fonte fictícia', description: 'S
 const importButton = () => screen.findByRole('button', { name: 'Importar ideias' });
 const issuesCta = () => screen.getByRole('button', { name: 'Abrir Issues do repositório' });
 
-function renderComposer({ online = true, sources }: { online?: boolean; sources?: IdeaSource[] } = {}) {
+function renderComposer({ sources }: { sources?: IdeaSource[] } = {}) {
   vi.spyOn(api, 'getPipeline').mockResolvedValue(emptyPipeline());
-  return renderWithProviders(
-    withProject(<IdeaComposer projectId="p1" sources={sources} />, makeProject({ runner_online: online })),
-    { route: '/projects/p1/discover' },
-  );
+  return renderWithProviders(withProject(<IdeaComposer projectId="p1" sources={sources} />, makeProject()), {
+    route: '/projects/p1/discover',
+  });
 }
 
 beforeEach(() => {
@@ -63,7 +62,7 @@ describe('Importar ideias in the composer', () => {
     expect(screen.getByLabelText('Descreva sua ideia')).toHaveValue('Rascunho');
   });
 
-  it('lists issues with the runner offline and no discover agent', async () => {
+  it('lists issues without a discover agent', async () => {
     vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue({
       items: [
@@ -80,8 +79,7 @@ describe('Importar ideias in the composer', () => {
       next_page: null,
       truncated: false,
     });
-    renderComposer({ online: false });
-    expect(await screen.findByText(/runner offline/i)).toBeInTheDocument();
+    renderComposer();
     expect(await screen.findByText(/Configurar em Propriedades/)).toBeInTheDocument();
     const button = await importButton();
     expect(button).toBeEnabled();

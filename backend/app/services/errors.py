@@ -62,6 +62,12 @@ class PermissionDeniedError(DomainError):
     code = "forbidden"
 
 
+class RunnerScopeNotAllowedError(PermissionDeniedError):
+    """A runner-scoped token only connects a Local Runner; REST and MCP refuse it (AD-134)."""
+
+    code = "runner_scope_not_allowed"
+
+
 class EpicStateError(ConflictError):
     """The action does not apply to the epic's current status (e.g. editing the PRD after approval)."""
 

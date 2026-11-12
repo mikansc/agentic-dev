@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { makeCard, makeRun } from '../test/utils';
-import type { Epic, Project, TaskCard } from '../types/api';
+import type { Epic, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { discoverLogStore, MAX_DISCOVER_LOG_LINES } from './useDiscoverLog';
 import { applyServerEvent, queryKeys } from './useWebSocket';
@@ -116,11 +116,8 @@ describe('applyServerEvent', () => {
     expect(client.getQueryData(queryKeys.cardChain('card-1'))).toBeUndefined();
   });
 
-  it('tracks runner status and live logs', () => {
+  it('streams live logs', () => {
     const client = new QueryClient();
-    client.setQueryData<Project>(queryKeys.project('p1'), { id: 'p1', runner_online: false, runners: [] } as unknown as Project);
-    applyServerEvent(client, 'p1', { type: 'RUNNER_STATUS', project_id: 'p1', online: true, runners: ['mac'] });
-    expect(client.getQueryData<Project>(queryKeys.project('p1'))).toMatchObject({ runner_online: true, runners: ['mac'] });
 
     applyServerEvent(client, 'p1', { type: 'LOG_STREAM', task_id: 'card-9', job_id: null, stream: 'stdout', chunk: 'hi\n' });
     expect(logStore.get(taskLogKey('card-9'))).toEqual([{ stream: 'stdout', chunk: 'hi\n' }]);

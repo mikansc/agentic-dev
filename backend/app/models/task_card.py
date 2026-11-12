@@ -30,6 +30,10 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     epic_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("epics.id", ondelete="CASCADE"), index=True, default=None
     )
+    # Who asked for this card's work; filled at dispatch (AD-137). Null on legacy rows.
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
     # Traceability of epic cards: PRD requirement ids and technical decision keys the card serves.
     requirement_refs: Mapped[list[str]] = mapped_column(JSONType, default=list)
     decision_keys: Mapped[list[str]] = mapped_column(JSONType, default=list)

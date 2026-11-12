@@ -14,10 +14,10 @@ function summary(overrides: Partial<IdeaSummary> = {}): IdeaSummary {
   return { ...rest, ...overrides };
 }
 
-function renderPage({ items = [] as IdeaSummary[], online = true, pipeline = linked } = {}) {
+function renderPage({ items = [] as IdeaSummary[], pipeline = linked } = {}) {
   vi.spyOn(api, 'listIdeas').mockResolvedValue({ items, next_offset: null });
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
-  return renderWithProviders(withProject(<DiscoverPage />, makeProject({ runner_online: online })), {
+  return renderWithProviders(withProject(<DiscoverPage />, makeProject()), {
     route: '/projects/p1/discover',
     path: '/projects/:projectId/discover',
   });
@@ -93,13 +93,6 @@ describe('DiscoverPage', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
   });
 
-  it('blocks starting while the runner is offline', async () => {
-    renderPage({ online: false });
-    await userEvent.type(await screen.findByLabelText('Descreva sua ideia'), 'Ideia');
-    expect(screen.getByRole('button', { name: /iniciar refinamento/i })).toBeDisabled();
-    expect(screen.getByText(/runner offline/i)).toBeInTheDocument();
-  });
-
   it('points to Pipelines when no discover agent is linked', async () => {
     renderPage({ pipeline: { ...emptyPipeline(), discover: [] } });
     const link = await screen.findByRole('link', { name: /pipelines → discover/i });
@@ -135,8 +128,8 @@ describe('DiscoverPage', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('keeps Importar ideias available with the runner offline and no discover agent', async () => {
-    renderPage({ online: false, pipeline: { ...emptyPipeline(), discover: [] } });
+  it('keeps Importar ideias available without a discover agent', async () => {
+    renderPage({ pipeline: { ...emptyPipeline(), discover: [] } });
     await screen.findByRole('link', { name: /pipelines → discover/i });
     const button = screen.getByRole('button', { name: 'Importar ideias' });
     expect(button).toBeEnabled();
@@ -201,12 +194,11 @@ describe('DiscoverPage', () => {
     expect(start()).toBeEnabled();
   });
 
-  it('imports with the runner offline, and starting stays blocked with the notice', async () => {
-    renderPage({ online: false });
+  it('imports an issue and keeps it in the composer', async () => {
+    renderPage();
     await importIssue();
     expect(composer()).toHaveValue(`${HEADING}\n\nCorpo da issue`);
-    expect(start()).toBeDisabled();
-    expect(screen.getByText(/runner offline: conecte um runner/i)).toBeInTheDocument();
+    expect(start()).toBeEnabled();
   });
 
   it('keeps the body as plain text in the composer', async () => {

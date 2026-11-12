@@ -100,7 +100,7 @@ def test_outdated_runner_protocol_is_refused(client: TestClient) -> None:
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
-    assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is False
+    assert "runner_online" not in client.get(f"/api/v1/projects/{project['id']}").json()
 
 
 def test_protocol_2_runner_is_refused(client: TestClient) -> None:
@@ -209,16 +209,6 @@ def test_first_message_must_be_register(client: TestClient) -> None:
         assert ws.receive_json()["type"] == "ERROR"
 
 
-def test_revoked_token_is_rejected(client: TestClient) -> None:
-    project = make_project(client)
-    client.post(f"/api/v1/projects/{project['id']}/runner-token")
-    with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "x", "protocol_version": 7}
-        )
-        assert ws.receive_json()["detail"] == "Invalid runner token"
-
-
 def test_runner_registration_notifies_clients(client: TestClient) -> None:
     project = make_project(client)
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
@@ -234,7 +224,7 @@ def test_runner_registration_notifies_clients(client: TestClient) -> None:
             status = browser.receive_json()
             assert status["type"] == "RUNNER_STATUS" and status["online"] is True
             assert status["runners"] == ["dev-laptop"]
-            assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is True
+            assert "runner_online" not in client.get(f"/api/v1/projects/{project['id']}").json()
             runner.send_json({"type": "HEARTBEAT"})
             assert runner.receive_json() == {"type": "HEARTBEAT_ACK"}
         assert browser.receive_json()["online"] is False
@@ -377,7 +367,7 @@ def test_heartbeat_timeout_marks_runner_disconnected(client: TestClient) -> None
         client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
         runner.receive_json()
         wait_for(lambda: client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "runner_disconnected")
-        assert client.get(f"/api/v1/projects/{project['id']}").json()["runner_online"] is False
+        assert "runner_online" not in client.get(f"/api/v1/projects/{project['id']}").json()
 
 
 def test_production_archives_card(client: TestClient) -> None:

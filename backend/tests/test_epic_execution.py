@@ -229,9 +229,11 @@ def test_without_a_runner_the_job_waits_and_leaves_when_one_connects(client: Tes
     assert "desconectou" in client.get(epic_url(epic)).json()["prepare_error"]
 
 
-def test_epic_jobs_wait_for_a_free_slot(client: TestClient) -> None:
+def test_epic_jobs_wait_for_a_free_slot(client: TestClient, monkeypatch) -> None:
+    from app.services import orchestrator as orchestrator_module
+
+    monkeypatch.setattr(orchestrator_module, "DEFAULT_MAX_PARALLEL", 1)
     project = make_project(client)
-    client.patch(f"/api/v1/projects/{project['id']}", json={"max_parallel": 1})
     with runner_online(client, project) as runner:
         first, _, prepare = refine_and_approve(client, project, runner)
         second, _ = refined_epic(client, project, runner)

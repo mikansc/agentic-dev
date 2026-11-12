@@ -14,7 +14,7 @@ from app.models import User, UserRole
 from app.services.errors import UnauthenticatedError
 
 AuthMethod = Literal["session", "token"]
-TokenScopeName = Literal["read", "write"]
+TokenScopeName = Literal["read", "write", "runner"]
 
 
 @dataclass(frozen=True)
