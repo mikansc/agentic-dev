@@ -89,7 +89,7 @@ export const MERGE_CONFLICT_TEXT = 'Conflito com a feature branch: o agente est√
 
 interface ContentProps {
   card: TaskCard;
-  /** Project-wide position in the runner slot queue (feature 028); null/omitted when unknown. */
+  /** Position in the owner's runner slot queue (features 028 and AD-137); null/omitted when unknown. */
   queuePosition?: number | null;
 }
 

@@ -59,15 +59,18 @@ export function stageWaitingText(queuePosition: number | null | undefined): stri
   return queuePosition ? `${LABELS.waiting_slot} — posição ${queuePosition} na fila` : LABELS.waiting_slot;
 }
 
-/** Label of a status; a card waiting for a slot shows its project-wide queue position, e.g. "Aguardando vaga (1º)". */
+/** Label of a status; a card waiting for a slot shows its position in the owner's queue, e.g.
+ * "Aguardando vaga (posição 1)" — the owner's machines serve all their projects (AD-137). */
 export function statusLabel(status: CardStatus, queuePosition?: number | null): string {
-  if (status === 'waiting_slot' && queuePosition) return `${LABELS.waiting_slot} (${queuePosition}º)`;
+  if (status === 'waiting_slot' && queuePosition) {
+    return `${LABELS.waiting_slot} (posição ${queuePosition})`;
+  }
   return LABELS[status];
 }
 
 interface Props {
   status: CardStatus;
-  /** Position in the project's slot queue (feature 028); only used with `waiting_slot`. */
+  /** Position in the owner's slot queue (features 028 and AD-137); only used with `waiting_slot`. */
   queuePosition?: number | null;
 }
 
