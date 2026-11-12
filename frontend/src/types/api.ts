@@ -440,7 +440,8 @@ export interface RunWarning {
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
 export type Permission = 'epic.delete' | 'settings.manage' | 'users.manage';
 
-export type TokenScope = 'read' | 'write';
+/** A runner token only connects a Local Runner; REST and MCP refuse it (AD-134). */
+export type TokenScope = 'read' | 'write' | 'runner';
 export type TokenState = 'active' | 'expired' | 'revoked';
 
 export type UserRole = 'admin' | 'member';

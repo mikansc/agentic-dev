@@ -26,7 +26,7 @@ class PersonalTokenCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-    scope: Literal["read", "write"]
+    scope: Literal["read", "write", "runner"]
     # None = never expires.
     expires_in_days: Literal[30, 90] | None = 30
 

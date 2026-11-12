@@ -10,10 +10,11 @@
 - /mcp (the MCP server over HTTP, feature 011) accepts only a token, and of any scope: every MCP call
   is a POST, and the token's scope is applied when the tools call /api/v1 with it. A refusal there
   asks for `Bearer`; with the endpoint turned off, /mcp is a plain 404.
+- A `runner` token only connects a Local Runner over /ws/runners: REST and MCP refuse it (AD-134, D3).
 - Sessions and tokens of users who are not active are refused on every request (FR-018).
 
 Everything else is open: the frontend (its /login page included) holds no data of its own. The Local
-Runner authenticates with its project token inside /ws/runners, and /health serves the hosting
+Runner authenticates with its user runner token inside /ws/runners, and /health serves the hosting
 platform's health checks.
 """
 
@@ -41,6 +42,10 @@ READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 UNAUTHENTICATED = {"detail": "Authentication required", "code": "unauthenticated"}
 INVALID_TOKEN = {"detail": "Invalid or expired access token", "code": "unauthenticated"}
 READ_ONLY = {"detail": "This access token is read-only", "code": "token_read_only"}
+RUNNER_SCOPE_NOT_ALLOWED = {
+    "detail": "A runner token only connects a Local Runner",
+    "code": "runner_scope_not_allowed",
+}
 ORIGIN_NOT_ALLOWED = {"detail": "Request origin not allowed", "code": "origin_not_allowed"}
 NOT_FOUND = {"detail": "Not Found"}
 # No basic realm: an MCP client (or a browser) must be told to send a token, not a password.
@@ -54,7 +59,7 @@ def _accepts_tokens(path: str) -> bool:
 
 
 def _scope_name(scope: TokenScope) -> TokenScopeName:
-    return "read" if scope == TokenScope.READ else "write"
+    return "read" if scope == TokenScope.READ else "write" if scope == TokenScope.WRITE else "runner"
 
 
 def _protected(path: str) -> bool:
@@ -141,6 +146,9 @@ class AuthMiddleware:
                 await self._refuse(scope, receive, send, 401, INVALID_TOKEN)
                 return
             token, owner = found
+            if token.scope == TokenScope.RUNNER:
+                await self._refuse(scope, receive, send, 403, RUNNER_SCOPE_NOT_ALLOWED)
+                return
             if token.scope == TokenScope.READ and scope["method"] not in READ_METHODS:
                 await self._refuse(scope, receive, send, 403, READ_ONLY)
                 return
@@ -162,6 +170,9 @@ class AuthMiddleware:
                 await self._refuse(scope, receive, send, 401, INVALID_TOKEN, MCP_CHALLENGE)
                 return
             token, owner = found
+            if token.scope == TokenScope.RUNNER:
+                await self._refuse(scope, receive, send, 403, RUNNER_SCOPE_NOT_ALLOWED)
+                return
             await personal_tokens.touch_last_used(session, token)
             user = CurrentUser.from_user(owner, auth_method="token", token_scope=_scope_name(token.scope))
         self._authenticate(scope, user)

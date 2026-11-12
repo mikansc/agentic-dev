@@ -68,6 +68,33 @@ describe('TokensPage', () => {
     expect(within(revoked).queryByRole('button', { name: /revogar/i })).not.toBeInTheDocument();
   });
 
+  it('labels runner tokens and filters the list by scope', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([
+      makeToken({ id: 'r', name: 'runner one', scope: 'runner' }),
+      makeToken({ id: 'w', name: 'write one' }),
+    ]);
+    renderWithProviders(<TokensPage />);
+
+    const runner = (await screen.findByText('runner one')).closest('tr')!;
+    expect(within(runner).getByText('Runner')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Filtrar por escopo'), 'runner');
+    expect(screen.getByText('runner one')).toBeInTheDocument();
+    expect(screen.queryByText('write one')).not.toBeInTheDocument();
+  });
+
+  it('creates a runner token and warns that it only connects a runner', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);
+    renderWithProviders(<TokensPage />);
+    await userEvent.click(await screen.findByRole('button', { name: /gerar token/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
+    await userEvent.type(within(dialog).getByLabelText('Nome'), 'runner laptop');
+    await userEvent.click(within(dialog).getByLabelText('Runner'));
+    expect(within(dialog).getByText(/só conecta um runner local/i)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
+    expect(create).toHaveBeenCalledWith({ name: 'runner laptop', scope: 'runner', expires_in_days: 30 });
+  });
+
   it('shows the empty state', async () => {
     vi.spyOn(api, 'listTokens').mockResolvedValue([]);
     renderWithProviders(<TokensPage />);

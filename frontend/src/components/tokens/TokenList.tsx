@@ -6,6 +6,7 @@ import type { PersonalToken, TokenScope, TokenState } from '../../types/api';
 export const SCOPE_LABELS: Record<TokenScope, string> = {
   read: 'Somente leitura',
   write: 'Leitura e escrita',
+  runner: 'Runner',
 };
 
 const STATE_LABELS: Record<TokenState, string> = {
