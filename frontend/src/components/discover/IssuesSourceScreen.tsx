@@ -12,6 +12,7 @@ import { Notice } from './DiscoverNotices';
 import { formatIssueIdea } from './formatIssueIdea';
 import type { IdeaSourceScreenProps } from './ideaSources';
 import { issuesErrorMessage } from './issuesErrorMessage';
+import { LabelsDropdown } from './LabelsDropdown';
 
 const SEARCH_DEBOUNCE_MS = 400;
 const ISSUES_STALE_MS = 60_000;
@@ -32,26 +33,6 @@ const Select = styled.select`
   border: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.bg};
   color: ${({ theme }) => theme.colors.text};
-`;
-
-const LabelOptions = styled.fieldset`
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px ${({ theme }) => theme.space(3)};
-  max-height: 96px;
-  overflow-y: auto;
-  border: none;
-  margin: 0;
-  padding: 0;
-  font-size: 13px;
-  legend { font-size: 12px; color: ${({ theme }) => theme.colors.textMuted}; padding: 0; margin-bottom: 4px; }
-`;
-
-const LabelOption = styled.label`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  overflow-wrap: anywhere;
 `;
 
 const List = styled.ul`
@@ -175,23 +156,12 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
         </Label>
       </Filters>
       {labels.data && labels.data.items.length > 0 && (
-        <LabelOptions>
-          <legend>Labels</legend>
-          {labels.data.items.map((name) => {
-            const checked = search.labels.includes(name);
-            return (
-              <LabelOption key={name}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={atLabelLimit && !checked}
-                  onChange={() => toggleLabel(name)}
-                />
-                {name}
-              </LabelOption>
-            );
-          })}
-        </LabelOptions>
+        <LabelsDropdown
+          options={labels.data.items}
+          selected={search.labels}
+          onToggle={toggleLabel}
+          max={MAX_FILTER_LABELS}
+        />
       )}
       {atLabelLimit && <Muted>Selecione até {MAX_FILTER_LABELS} labels por busca.</Muted>}
       {labels.data?.truncated && <Muted>Este repositório tem mais labels do que os listados aqui.</Muted>}
