@@ -24,8 +24,9 @@ class DiscoverWorktreeError(RuntimeError):
 
 
 class DiscoverWorktree:
-    def __init__(self, data_dir: Path, repo_path: Path, project_id: str) -> None:
-        self.repo_path = repo_path
+    def __init__(self, data_dir: Path, origin: Path, project_id: str) -> None:
+        # The project's clone at `<root>/<repo>` (D10); one instance per project.
+        self.origin = origin
         self.path = data_dir / "worktrees" / project_id / "discover"
         self.active = 0
         self._lock = asyncio.Lock()
@@ -53,14 +54,14 @@ class DiscoverWorktree:
                 self.active -= 1
 
     async def _fetch(self, base_branch: str, log: Log) -> bool:
-        code, out = await run_capture(["git", "fetch", "--quiet", "origin", base_branch], self.repo_path)
+        code, out = await run_capture(["git", "fetch", "--quiet", "origin", base_branch], self.origin)
         if code != 0:
             await log("system", f"⚠ git fetch origin {base_branch} failed; using the local version: {out}\n")
         return code == 0
 
     async def _start_point(self, base_branch: str) -> str | None:
         for start in (f"origin/{base_branch}", base_branch):
-            code, _ = await run_capture(["git", "rev-parse", "--verify", "--quiet", f"{start}^{{commit}}"], self.repo_path)
+            code, _ = await run_capture(["git", "rev-parse", "--verify", "--quiet", f"{start}^{{commit}}"], self.origin)
             if code == 0:
                 return start
         return None
@@ -70,9 +71,9 @@ class DiscoverWorktree:
         if start is None:
             raise DiscoverWorktreeError(f"Cannot create the discover worktree: branch '{base_branch}' not found")
         # A worktree directory deleted by hand leaves a stale registration that blocks `worktree add`.
-        await run_capture(["git", "worktree", "prune"], self.repo_path)
+        await run_capture(["git", "worktree", "prune"], self.origin)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        code, out = await run_capture(["git", "worktree", "add", "--detach", str(self.path), start], self.repo_path)
+        code, out = await run_capture(["git", "worktree", "add", "--detach", str(self.path), start], self.origin)
         if code != 0:
             raise DiscoverWorktreeError(f"Cannot create the discover worktree at {self.path}: {out}")
         await log("system", f"Discover worktree created at {self.path} ({start})\n")

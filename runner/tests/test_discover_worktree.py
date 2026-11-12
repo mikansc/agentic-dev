@@ -111,3 +111,21 @@ async def test_unknown_base_branch_fails_readably(tmp_path: Path, clone: Path) -
     wt = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
     with pytest.raises(DiscoverWorktreeError, match="nope"):
         await wt.prepare("nope", Logs())
+
+
+async def test_each_project_reads_its_own_clone(tmp_path: Path, origin: Path, clone: Path) -> None:
+    """Protocol v8: one discover worktree per project, created from that project's clone."""
+    other_origin = tmp_path / "other-origin"
+    subprocess.run(["git", "clone", "-q", str(origin), str(other_origin)], check=True)
+    git(other_origin, "config", "user.email", "t@example.com")
+    git(other_origin, "config", "user.name", "Test")
+    commit(other_origin, "other\n")
+    other_clone = tmp_path / "other-clone"
+    subprocess.run(["git", "clone", "-q", str(other_origin), str(other_clone)], check=True)
+    first = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+    second = DiscoverWorktree(tmp_path / "data", other_clone, "proj-2")
+    await first.prepare("main", Logs())
+    await second.prepare("main", Logs())
+    assert (first.path / "README.md").read_text() == "v1\n"
+    assert (second.path / "README.md").read_text() == "other\n"
+    assert first.origin == clone and second.origin == other_clone

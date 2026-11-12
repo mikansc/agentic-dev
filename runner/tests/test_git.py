@@ -88,3 +88,11 @@ async def test_worktree_remove_and_prune(repo: Path, tmp_path: Path) -> None:
 )
 def test_checked_out_at(stderr: str, expected: Path | None) -> None:
     assert git.checked_out_at(stderr) == expected
+
+
+async def test_remote_url_is_the_configured_one(repo: Path, tmp_path: Path) -> None:
+    assert await git.remote_url(repo, "upstream") is None
+    run_git(repo, "remote", "set-url", "origin", "git@github.com:acme/demo.git")
+    # An `insteadOf` rewrite changes where git fetches, not the origin the project is recognized by.
+    run_git(repo, "config", f"url.{tmp_path / 'mirror.git'}.insteadOf", "git@github.com:acme/demo.git")
+    assert await git.remote_url(repo) == "git@github.com:acme/demo.git"

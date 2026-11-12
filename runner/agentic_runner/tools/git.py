@@ -53,6 +53,12 @@ async def has_remote(repo: Path, name: str = "origin") -> bool:
     return code == 0
 
 
+async def remote_url(repo: Path, name: str = "origin") -> str | None:
+    """The remote's URL as configured (`remote.<name>.url`), before `url.*.insteadOf` rewrites; None if unset."""
+    code, out = await run_capture(["git", "config", "--get", f"remote.{name}.url"], repo)
+    return out if code == 0 and out else None
+
+
 async def is_clean(repo: Path) -> bool:
     """No tracked changes and no untracked files (`git status --porcelain` is empty)."""
     return await _git(repo, "status", "--porcelain") == ""
@@ -87,6 +93,15 @@ async def worktree_remove(origin: Path, path: Path) -> None:
 async def worktree_prune(origin: Path) -> None:
     """Forgets worktrees whose directory no longer exists, so their branches can be checked out again."""
     await _git(origin, "worktree", "prune")
+
+
+async def worktree_origin(path: Path) -> Path | None:
+    """The clone a linked worktree belongs to (the folder holding its common `.git`); None if unknown."""
+    code, out = await run_capture(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], path)
+    if code != 0 or not out:
+        return None
+    common = Path(out)
+    return common.parent if common.name == ".git" else None
 
 
 def checked_out_at(stderr: str) -> Path | None:

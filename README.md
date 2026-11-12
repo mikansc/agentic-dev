@@ -43,12 +43,17 @@ Crie um projeto na UI, copie o token exibido (aba **Runner**) e, no clone local 
 
 ```bash
 cd runner && uv sync
-uv run agentic-runner start --token <TOKEN> --server-url ws://localhost:8000 --repo /caminho/do/clone
+uv run agentic-runner start --token <TOKEN> --server-url ws://localhost:8000 --root /caminho/da/raiz
 ```
+
+`--root` é a pasta raiz dos clones: cada projeto é atendido a partir de `<raiz>/<repo>` (o nome do repositório,
+como o `git clone` cria), cujo `origin` precisa ser o repositório do projeto (HTTPS ou SSH). Sem o clone, ou com
+um `origin` de outro repositório, o job falha antes de qualquer agente com o comando `git clone` a rodar.
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 7 e runners antigos (v6) são recusados.
+juntos: o runner fala o protocolo 8 (uma conexão por máquina, com os repositórios da raiz) e runners
+antigos (v7 ou anterior) são recusados.
 
 ## Épicos: da ideia à main
 
@@ -246,7 +251,7 @@ tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do han
 
 ### Execução em paralelo e worktrees
 
-O clone passado em `--repo` serve **só de origem**: nenhum job troca o branch dele nem grava arquivos nele. Cada
+Cada clone em `<raiz>/<repo>` serve **só de origem**: nenhum job troca o branch dele nem grava arquivos nele. Cada
 card roda numa git worktree própria em `<data-dir>/worktrees/<projeto>/cards/<card>` (no branch do card,
 reaproveitada em todas as colunas de qualquer quadro), e os jobs de cada épico (branch, ADRs e geração de cards)
 rodam em `<data-dir>/worktrees/<projeto>/epics/<épico>`, com a feature branch do épico em checkout. O caminho aparece na primeira linha do log do job. Se o
