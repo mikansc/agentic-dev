@@ -52,7 +52,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 7 e runners antigos (v6) são recusados.
+juntos: o runner fala o protocolo 8 (uma conexão por máquina, com os repositórios da raiz) e runners
+antigos (v7 ou anterior) são recusados.
 
 ## Épicos: da ideia à main
 

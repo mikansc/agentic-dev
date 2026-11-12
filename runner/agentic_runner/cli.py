@@ -103,7 +103,8 @@ def start(
 
     def make_executor(client: RunnerClient) -> Executor:
         return Executor(
-            root, lambda m: emit_logs_locally(client, m), agent_command=agent_command, data_dir=data, policy=policy
+            client.root_dir, lambda m: emit_logs_locally(client, m), agent_command=agent_command, data_dir=data,
+            policy=policy,
         )
 
     async def main() -> None:
@@ -112,7 +113,7 @@ def start(
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        client = RunnerClient(server_url, token, name, make_executor, on_status=status)
+        client = RunnerClient(server_url, token, name, make_executor, root_dir=root, on_status=status)
         await client.run_forever(stop)
 
     try:

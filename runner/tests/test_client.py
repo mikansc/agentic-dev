@@ -1,14 +1,17 @@
 import asyncio
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
+from agentic_runner import __version__
 from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
-from tests.conftest import PROJECT_ID, REPO_URL, card_job
+from tests.conftest import PROJECT_ID, REPO_URL, card_job, git
 
 
 def test_runner_endpoint_normalization() -> None:
@@ -37,7 +40,7 @@ class FakeServer:
         self.registrations += 1
         self.connections.append(ws)
         registered: dict[str, Any] = {
-            "type": "RUNNER_REGISTERED", "runner_id": "r", "project_id": "p", "heartbeat_interval_seconds": 0.1
+            "type": "RUNNER_REGISTERED", "runner_id": "r", "heartbeat_interval_seconds": 0.1
         }
         if self.max_parallel is not None:
             registered["max_parallel"] = self.max_parallel
@@ -57,9 +60,11 @@ async def wait_until(predicate: Any, timeout: float = 10.0) -> None:
         await asyncio.sleep(0.02)
 
 
-def make_client(port: int, token: str, repo: Path) -> RunnerClient:
+def make_client(port: int, token: str, repo: Path, **options: Any) -> RunnerClient:
+    """A client whose root folder holds `repo` (the project's clone at `<root>/repo`)."""
     return RunnerClient(
-        f"ws://127.0.0.1:{port}", token, "test-runner", lambda c: Executor(repo.parent, c.send), max_backoff=0.2
+        f"ws://127.0.0.1:{port}", token, "test-runner", lambda c: Executor(c.root_dir, c.send), root_dir=repo.parent,
+        max_backoff=0.2, **options,
     )
 
 
@@ -71,8 +76,11 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        # Protocol 6: jobs in worktrees with a slot limit (feature 028).
-        assert fake.registers[0]["protocol_version"] == 7
+        # Protocol 8: one session per machine, with the clones under the root (D5, D17).
+        register = fake.registers[0]
+        assert register["protocol_version"] == 8
+        assert (register["version"], register["repos"]) == (__version__, ["acme/repo"])
+        assert register["system_info"]["root_dir"] == str(repo.parent) and "repo_path" not in register["system_info"]
         assert client.executor.slots.limit == 2
         await wait_until(lambda: fake.of("HEARTBEAT"))
 
@@ -130,7 +138,9 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
     fake = FakeServer()
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        client = RunnerClient(f"ws://127.0.0.1:{port}", "good", "r", lambda c: Executor(repo.parent, c.send))
+        client = RunnerClient(
+            f"ws://127.0.0.1:{port}", "good", "r", lambda c: Executor(c.root_dir, c.send), root_dir=repo.parent
+        )
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await wait_until(lambda: fake.registrations == 1)
@@ -139,8 +149,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_7() -> None:
-    assert PROTOCOL_VERSION == 7
+def test_protocol_version_is_8() -> None:
+    assert PROTOCOL_VERSION == 8
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -167,7 +177,8 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
             f"ws://127.0.0.1:{port}",
             "good",
             "test-runner",
-            lambda c: Executor(repo.parent, c.send, data_dir=tmp_path / "data", discover_command="echo answer; : {tool_flags} {session_flags} {prompt}"),
+            lambda c: Executor(c.root_dir, c.send, data_dir=tmp_path / "data", discover_command="echo answer; : {tool_flags} {session_flags} {prompt}"),
+            root_dir=repo.parent,
             max_backoff=0.2,
         )
         stop = asyncio.Event()
@@ -192,7 +203,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
 
 
 async def test_discover_finished_is_queued_while_offline(repo: Path) -> None:
-    client = RunnerClient("ws://127.0.0.1:1", "good", "r", lambda c: Executor(repo.parent, c.send))
+    client = RunnerClient("ws://127.0.0.1:1", "good", "r", lambda c: Executor(c.root_dir, c.send), root_dir=repo.parent)
     await client.send({"type": "DISCOVER_FINISHED", "job_id": "dj-1", "status": "success"})
     assert list(client._pending) == [{"type": "DISCOVER_FINISHED", "job_id": "dj-1", "status": "success"}]
 
@@ -251,4 +262,59 @@ async def test_worktree_release_and_sync_do_not_block_the_message_loop(repo: Pat
         assert executor.maintenance_tasks == []
         stop.set()
         await ws.close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_one_session_serves_jobs_of_two_projects(repo: Path, tmp_path: Path) -> None:
+    """D5: a single WebSocket runs jobs of two projects cloned under the root, each in its own worktree."""
+    api = tmp_path / "api"
+    subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
+    git(api, "remote", "set-url", "origin", "git@github.com:acme/api.git")
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        assert fake.registers[0]["repos"] == ["acme/api", "acme/repo"]
+        ws = fake.connections[0]
+        await ws.send(json.dumps(card_job([{"name": "A", "command": "pwd"}])))
+        await ws.send(
+            json.dumps(
+                card_job([{"name": "A", "command": "pwd"}], job_id="job-2", project_id="proj-2",
+                         repo_url="https://github.com/acme/api")
+            )
+        )
+        await wait_until(lambda: len(fake.of("JOB_FINISHED")) == 2)
+        assert [m["status"] for m in fake.of("JOB_FINISHED")] == ["success", "success"]
+        cwds = {Path(m["output"]).resolve() for m in fake.of("AGENT_RUN_FINISHED")}
+        assert cwds == {
+            client.executor.worktrees_of(PROJECT_ID, repo).card_path("task-1").resolve(),
+            client.executor.worktrees_of("proj-2", api).card_path("task-1").resolve(),
+        }
+        assert fake.registrations == 1 and len(fake.connections) == 1
+        stop.set()
+        await ws.close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_a_new_clone_is_reported_with_runner_repos(repo: Path, tmp_path: Path) -> None:
+    """D17: the root is scanned periodically; RUNNER_REPOS goes out only when the clones change."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo, repos_interval=0.1)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await asyncio.sleep(0.3)
+        assert fake.of("RUNNER_REPOS") == []  # nothing changed
+        api = tmp_path / "api"
+        subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
+        git(api, "remote", "set-url", "origin", "https://github.com/Acme/API.git")
+        await wait_until(lambda: fake.of("RUNNER_REPOS"))
+        assert fake.of("RUNNER_REPOS")[0]["repos"] == ["acme/api", "acme/repo"]
+        shutil.rmtree(api)
+        await wait_until(lambda: len(fake.of("RUNNER_REPOS")) == 2)
+        assert fake.of("RUNNER_REPOS")[1]["repos"] == ["acme/repo"]
+        await asyncio.sleep(0.3)
+        assert len(fake.of("RUNNER_REPOS")) == 2
+        stop.set()
+        await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
