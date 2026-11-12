@@ -95,6 +95,15 @@ async def worktree_prune(origin: Path) -> None:
     await _git(origin, "worktree", "prune")
 
 
+async def worktree_origin(path: Path) -> Path | None:
+    """The clone a linked worktree belongs to (the folder holding its common `.git`); None if unknown."""
+    code, out = await run_capture(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], path)
+    if code != 0 or not out:
+        return None
+    common = Path(out)
+    return common.parent if common.name == ".git" else None
+
+
 def checked_out_at(stderr: str) -> Path | None:
     """Where git says a branch is already checked out, from a failed `worktree add`; None for other errors."""
     match = _CHECKED_OUT_AT.search(stderr)

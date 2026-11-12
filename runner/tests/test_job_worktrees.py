@@ -442,3 +442,29 @@ async def test_sync_without_worktrees_only_prunes(repo: Path, tmp_path: Path) ->
     wt = worktrees(repo, tmp_path)
     await wt.sync([], [])
     assert not wt.root.exists()
+
+
+# ---------- one instance per project (protocol v8, D10) ----------
+
+
+async def test_projects_keep_their_worktrees_apart_in_one_data_dir(repo: Path, tmp_path: Path) -> None:
+    """Two clones under the root, one JobWorktrees each: same card id, different folders and origins."""
+    second = tmp_path / "second"
+    subprocess.run(["git", "clone", "-q", str(repo), str(second)], check=True)
+    log = LogRecorder()
+    first_wt = JobWorktrees(tmp_path / "data", repo, "proj-1")
+    second_wt = JobWorktrees(tmp_path / "data", second, "proj-2")
+    a = await first_wt.ensure_card_worktree("c-1", "feature/c-1", "main", log)
+    b = await second_wt.ensure_card_worktree("c-1", "feature/c-1", "main", log)
+    assert (a, b) == (first_wt.card_path("c-1"), second_wt.card_path("c-1"))
+    assert a.parent.parent.name == "proj-1" and b.parent.parent.name == "proj-2"
+    assert await git_tools.worktree_origin(a) == repo.resolve()
+    assert await git_tools.worktree_origin(b) == second.resolve()
+    await first_wt.sync([], [])
+    assert not a.exists() and b.exists()
+
+
+async def test_worktree_origin_of_a_plain_folder_is_unknown(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert await git_tools.worktree_origin(plain) is None
