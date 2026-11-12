@@ -141,6 +141,13 @@ class ConnectionManager:
         """Whether the owner has a machine online for the project (tells `queued` from `waiting_slot`)."""
         return bool(self.candidates(owner_id, project_id))
 
+    def has_serving_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
+        """Whether a machine of the owner with the project's clone is online: the condition for a
+        `queued` card to leave the queue (D6, D17). The clone-less fallback does not apply here."""
+        if owner_id is None:
+            return False
+        return any(conn.serves(project_id) for conn in self.runners_of(owner_id))
+
     def pick_runner(
         self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, slots: bool = True
     ) -> RunnerConnection | None:

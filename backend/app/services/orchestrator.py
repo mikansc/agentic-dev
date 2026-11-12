@@ -106,7 +106,7 @@ QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 
 WorktreeKind = Literal["card", "epic"]
 
-# Projects whose slot lock the current task already holds: `drain_queue` dispatches through the same
+# Owners whose slot lock the current task already holds: `drain_queue` dispatches through the same
 # code as a direct dispatch without acquiring the (non-reentrant) lock again (research R10).
 _held_slot_locks: ContextVar[frozenset[uuid.UUID]] = ContextVar("held_slot_locks", default=frozenset())
 
@@ -140,20 +140,21 @@ class Orchestrator:
     def __init__(self, connections: ConnectionManager) -> None:
         self.connections = connections
         self._log_seq: dict[uuid.UUID, int] = defaultdict(int)
-        # One lock per project around every "is there a free slot -> dispatch" decision (research R10).
+        # One lock per owner around every "is there a free slot -> dispatch" decision: a machine's slots
+        # are shared by all the owner's projects, so the decision is owner-wide (AD-137, research R10).
         self._slot_locks: dict[uuid.UUID, asyncio.Lock] = {}
 
     @contextlib.asynccontextmanager
-    async def _slot_lock(self, project_id: uuid.UUID) -> AsyncIterator[None]:
-        """Serializes slot decisions of a project. A task that already holds it (the dispatches made by
+    async def _slot_lock(self, owner_id: uuid.UUID) -> AsyncIterator[None]:
+        """Serializes slot decisions of an owner. A task that already holds it (the dispatches made by
         `drain_queue`) goes straight through instead of deadlocking on itself."""
         held = _held_slot_locks.get()
-        if project_id in held:
+        if owner_id in held:
             yield
             return
-        lock = self._slot_locks.setdefault(project_id, asyncio.Lock())
+        lock = self._slot_locks.setdefault(owner_id, asyncio.Lock())
         async with lock:
-            token = _held_slot_locks.set(held | {project_id})
+            token = _held_slot_locks.set(held | {owner_id})
             try:
                 yield
             finally:
@@ -224,12 +225,45 @@ class Orchestrator:
         """The project's single FIFO queue of cards and epic jobs by `queued_at`, then `id` (research R5)."""
         items: list[TaskCard | Epic] = [*await self._queued_cards(session, project_id, card_statuses)]
         items += await self._queued_epics(session, project_id)
+        return sorted(items, key=self._queue_key)
 
-        def key(item: TaskCard | Epic) -> tuple[bool, datetime | None, uuid.UUID]:
-            queued_at = item.job_queued_at if isinstance(item, Epic) else item.queued_at
-            return (queued_at is not None, queued_at, item.id)
+    @staticmethod
+    def _queue_key(item: TaskCard | Epic) -> tuple[bool, datetime | None, uuid.UUID]:
+        queued_at = item.job_queued_at if isinstance(item, Epic) else item.queued_at
+        return (queued_at is not None, queued_at, item.id)
 
-        return sorted(items, key=key)
+    @staticmethod
+    async def _owner_cards(
+        session: AsyncSession, owner_id: uuid.UUID, statuses: Iterable[CardStatus]
+    ) -> list[TaskCard]:
+        """Cards the user triggered, in any of their projects, oldest first (D6)."""
+        return list(
+            (
+                await session.scalars(
+                    select(TaskCard)
+                    .outerjoin(Epic, Epic.id == TaskCard.epic_id)
+                    .where(
+                        TaskCard.requested_by_id == owner_id,
+                        TaskCard.status.in_(tuple(statuses)),
+                        TaskCard.is_archived.is_(False),
+                        active_card_filter(),
+                    )
+                    .order_by(TaskCard.queued_at, TaskCard.id)
+                )
+            ).all()
+        )
+
+    async def _owner_queue(
+        self,
+        session: AsyncSession,
+        owner_id: uuid.UUID,
+        card_statuses: Iterable[CardStatus] = QUEUE_CARD_STATUSES,
+    ) -> list[TaskCard | Epic]:
+        """The user's queue across every project, in global arrival order: one machine's slots are
+        shared by all of the owner's projects, so its queue is drained owner-wide (AD-137, D6)."""
+        items: list[TaskCard | Epic] = [*await self._owner_cards(session, owner_id, card_statuses)]
+        items += await self._queued_epics(session, owner_id=owner_id)
+        return sorted(items, key=self._queue_key)
 
     async def _queue_not_empty(
         self,
@@ -263,18 +297,28 @@ class Orchestrator:
         return card is not None
 
     async def slot_queue(self, session: AsyncSession, project_id: uuid.UUID) -> SlotQueueRead:
-        """Items waiting for a free slot, with their global position in the project (research R24)."""
-        items: list[SlotQueueItem] = []
+        """Items of the project waiting for a free slot, with their position in the queue of their owner:
+        a machine's slots serve every project of the owner, so the position is owner-wide (AD-137)."""
         queue = await self._queue(session, project_id, (CardStatus.WAITING_SLOT,))
         # An epic job waits for a slot only when the user who asked for it has a machine online;
         # otherwise it waits for a runner, like `queued` cards.
         queue = [
             item
             for item in queue
-            if not isinstance(item, Epic)
-            or self.connections.has_runner_for(item.requested_by_id, project_id)
+            if not isinstance(item, Epic) or self.connections.has_runner_for(item.requested_by_id, item.project_id)
         ]
-        for position, item in enumerate(queue, start=1):
+        positions: dict[uuid.UUID, int] = {}
+        for owner_id in sorted({item.requested_by_id for item in queue if item.requested_by_id is not None}):
+            owner_queue = [
+                item
+                for item in await self._owner_queue(session, owner_id, (CardStatus.WAITING_SLOT,))
+                if not isinstance(item, Epic)
+                or self.connections.has_runner_for(owner_id, item.project_id)
+            ]
+            positions.update({item.id: position for position, item in enumerate(owner_queue, start=1)})
+        items: list[SlotQueueItem] = []
+        for fallback, item in enumerate(queue, start=1):
+            position = positions.get(item.id, fallback)
             if isinstance(item, Epic):
                 items.append(SlotQueueItem(kind="epic", epic_id=item.id, position=position))
             else:
@@ -286,45 +330,52 @@ class Orchestrator:
             queue = await self.slot_queue(session, project_id)
         await self.connections.broadcast(project_id, SlotQueueEvent(project_id=project_id, items=queue.items))
 
-    async def drain_queue(self, project_id: uuid.UUID) -> None:
-        """Dispatches the project's queue, oldest first, while a runner has a free slot (FR-021, FR-022).
+    async def drain_queue(self, owner_id: uuid.UUID) -> None:
+        """Dispatches the owner's queue, oldest first, while one of their machines has a free slot
+        (FR-021, FR-022). The queue spans every project of the owner, in global arrival order, so a slot
+        freed in one project starts a card of another (D6).
 
-        Called whenever a slot may have opened: a job finished, a runner connected, the limit grew.
-        Cards go through `trigger_column` (the column's agents, a queued restart and the handoff of the
-        moment, research R23). SLOT_QUEUE goes out only when there was a queue to look at.
+        Called whenever a slot may have opened for this owner: a job finished, a machine connected or
+        started serving a project. Cards go through `trigger_column` (the column's agents, a queued
+        restart and the handoff of the moment, research R23). SLOT_QUEUE goes out for the projects that
+        had waiting items.
         """
-        async with self._slot_lock(project_id):
+        async with self._slot_lock(owner_id):
+            touched: set[uuid.UUID] = set()
             async with db.session() as session:
-                project = await session.get(Project, project_id)
-                if project is None:
-                    return
-                queue = await self._queue(session, project_id, QUEUE_CARD_STATUSES)
-                if not queue:
-                    return
+                queue = await self._owner_queue(session, owner_id)
                 for item in queue:
-                    owner = item.requested_by_id
-                    if self.connections.pick_runner(owner, project_id) is None:
+                    if isinstance(item, TaskCard) and item.status == CardStatus.QUEUED:
+                        # A queued card waits for a machine with the project's clone; a card dispatched
+                        # while a machine is online is never queued (the clone-less fallback applies
+                        # directly, D6, D17).
+                        if not self.connections.has_serving_runner_for(owner_id, item.project_id):
+                            continue
+                    if self.connections.pick_runner(owner_id, item.project_id) is None:
                         continue
                     # The head of the queue takes the free slot: no "queue not empty" check.
                     if isinstance(item, Epic):
                         await self.dispatch_epic_job(session, item, inherit_slot=True)
                     else:
                         await self.trigger_column(session, item, inherit_slot=True)
-                if self.connections.has_runner(project_id):
-                    # Every slot is busy: cards whose requester has a machine now wait for a slot,
-                    # keeping their place (research R19). Cards of a user without a machine stay queued.
-                    leftover = [
-                        card
-                        for card in await self._queued_cards(session, project_id, (CardStatus.QUEUED,))
-                        if self.connections.has_runner_for(card.requested_by_id, project_id)
-                    ]
-                    for card in leftover:
-                        card.status = CardStatus.WAITING_SLOT
-                        card.queued_at = card.queued_at or utcnow()
+                    touched.add(item.project_id)
+                # Every slot is busy: cards of this owner in a project with a serving machine online now
+                # wait for a slot, keeping their place (research R19). Others stay `queued`.
+                leftover = [
+                    card
+                    for card in await self._owner_cards(session, owner_id, (CardStatus.QUEUED,))
+                    if self.connections.has_serving_runner_for(owner_id, card.project_id)
+                ]
+                for card in leftover:
+                    card.status = CardStatus.WAITING_SLOT
+                    card.queued_at = card.queued_at or utcnow()
+                    touched.add(card.project_id)
+                if leftover:
                     await session.commit()
-                    for card in leftover:
-                        await self.broadcast_card(card)
-        await self.broadcast_slot_queue(project_id)
+            for card in leftover:
+                await self.broadcast_card(card)
+        for project_id in sorted(touched):
+            await self.broadcast_slot_queue(project_id)
 
     # ---------- worktrees (feature 028, US5) ----------
 
@@ -501,12 +552,12 @@ class Orchestrator:
         project = await session.get(Project, card.project_id)
         assert project is not None
         owner_id = card.requested_by_id
-        async with self._slot_lock(card.project_id):
-            if owner_id is None:
-                # A legacy row nobody asked for: it runs nowhere, not even on a colleague's machine (D17).
-                logger.info("Card %s has no requester; it waits as queued (AD-137, D17)", card.id)
-                await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
-                return
+        if owner_id is None:
+            # A legacy row nobody asked for: it runs nowhere, not even on a colleague's machine (D17).
+            logger.info("Card %s has no requester; it waits as queued (AD-137, D17)", card.id)
+            await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
+            return
+        async with self._slot_lock(owner_id):
             if not self.connections.has_runner_for(owner_id, card.project_id):
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
@@ -796,11 +847,14 @@ class Orchestrator:
                     )
             await session.commit()
 
-    async def on_runner_online(self, project_id: uuid.UUID) -> None:
-        """Queued and waiting items leave in one FIFO pass by `queued_at` (research R19)."""
-        await self.broadcast_runner_status(project_id)
-        await self.drain_queue(project_id)
-        await self.check_feature_prs(project_id)
+    async def on_runner_online(self, conn: RunnerConnection) -> None:
+        """A machine of `conn.owner_id` came online: their whole queue leaves in one FIFO pass by
+        `queued_at`, across every project of the owner (research R19, AD-137)."""
+        for project_id in sorted(conn.projects):
+            await self.broadcast_runner_status(project_id)
+        await self.drain_queue(conn.owner_id)
+        for project_id in sorted(conn.projects):
+            await self.check_feature_prs(project_id)
 
     async def on_runner_lost(self, conn: RunnerConnection) -> None:
         """Runner disconnected or missed heartbeats: its in-flight jobs can no longer complete."""
@@ -996,9 +1050,8 @@ class Orchestrator:
         await self._drain_served(conn)
 
     async def _drain_served(self, conn: RunnerConnection) -> None:
-        """A slot of the machine opened: any project it serves may take it (per-owner drain is AD-137)."""
-        for project_id in sorted(conn.projects):
-            await self.drain_queue(project_id)
+        """A slot of the machine opened: every project of its owner may take it (AD-137)."""
+        await self.drain_queue(conn.owner_id)
 
     async def _finish_card_job(self, conn: RunnerConnection, msg: JobFinished) -> None:
         if msg.job_id is not None:
@@ -1105,14 +1158,20 @@ class Orchestrator:
         project = await session.get(Project, epic.project_id)
         assert project is not None
         owner_id = epic.requested_by_id
-        async with self._slot_lock(epic.project_id):
+        if owner_id is None:
+            # Nobody who asked for it: the job waits as queued, never on a colleague's machine (D17).
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
                 return
-            if owner_id is None or not self.connections.has_runner_for(owner_id, epic.project_id):
+            logger.info("Epic %s has no requester; its job waits as queued (AD-137, D17)", epic.id)
+            await self.broadcast_epic(epic)
+            return
+        async with self._slot_lock(owner_id):
+            await session.refresh(epic)
+            if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
+                return
+            if not self.connections.has_runner_for(owner_id, epic.project_id):
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
-                if owner_id is None:
-                    logger.info("Epic %s has no requester; its job waits as queued (AD-137, D17)", epic.id)
                 await self.broadcast_epic(epic)
                 return
             runner = self.connections.pick_runner(owner_id, epic.project_id)

@@ -130,6 +130,21 @@ async def test_a_full_machine_is_skipped_even_when_it_is_less_busy() -> None:
     assert manager.pick_runner(owner, project) is free
 
 
+async def test_a_queued_card_waits_for_a_machine_with_the_clone() -> None:
+    project, owner = uuid.uuid4(), uuid.uuid4()
+    manager = ConnectionManager()
+    without_clone = _conn(owner=owner)
+    await manager.add_runner(without_clone)
+    # The clone-less machine still takes a direct dispatch (and fails there), but it does not make a
+    # `queued` card leave the queue: that needs a machine serving the project (D6, D17).
+    assert manager.pick_runner(owner, project) is without_clone
+    assert not manager.has_serving_runner_for(owner, project)
+    with_clone = _conn(project, owner=owner)
+    await manager.add_runner(with_clone)
+    assert manager.has_serving_runner_for(owner, project)
+    assert not manager.has_serving_runner_for(uuid.uuid4(), project)
+
+
 async def test_discover_turns_ignore_the_slot_limit() -> None:
     project, owner = uuid.uuid4(), uuid.uuid4()
     manager = ConnectionManager()

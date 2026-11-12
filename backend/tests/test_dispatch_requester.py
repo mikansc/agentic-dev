@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import DiscoverTurn, TaskCard
 from app.services import repo_access
 from tests.conftest import (
+    RUNNER_REPOS,
     finish_discover_turn,
     get_user,
     issue_token,
@@ -21,8 +22,10 @@ from tests.conftest import (
     machine_token,
     make_agent,
     make_project,
+    repo_slug,
     run_db,
     runner_online,
+    set_card,
     set_column_pipelines,
     set_machine_limit,
     sync_runner,
@@ -238,6 +241,100 @@ def test_a_full_machine_leaves_the_next_card_waiting_for_a_slot(client: TestClie
         runner.send_json({"type": "JOB_FINISHED", "task_id": blocker["id"], "job_id": first["job_id"], "status": "success"})
         [next_job] = _dispatches(sync_runner(runner))
     assert next_job["task_id"] == waiting["id"]
+
+
+# ---------- one queue per owner, drained across their projects (D6) ----------
+
+
+def _owner_machine(client: TestClient, projects: list[dict[str, Any]], name: str = "dev-laptop") -> str:
+    """A machine of the signed-in user serving every one of `projects` (one runner per machine, v8)."""
+    token: str = issue_token(client, name=name)["token"]
+    RUNNER_REPOS[token] = [repo_slug(project["repo_url"]) for project in projects]
+    return token
+
+
+def _finish(runner: Any, card: dict[str, Any], dispatch: dict[str, Any]) -> list[dict[str, Any]]:
+    runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": dispatch["job_id"], "status": "success"})
+    return _dispatches(sync_runner(runner))
+
+
+def test_two_projects_of_the_owner_share_the_machine_limit(client: TestClient) -> None:
+    set_machine_limit(2)
+    first, second = _project(client), _project(client)
+    token = _owner_machine(client, [first, second])
+    with machine_online(client, token) as runner:
+        a = _card(client, first["id"], "A")
+        _move(client, a)
+        [job_a] = _dispatches(sync_runner(runner))
+        b = _card(client, second["id"], "B")
+        _move(client, b)
+        [job_b] = _dispatches(sync_runner(runner))
+        third = _card(client, second["id"], "Third")
+        assert _move(client, third)["status"] == "waiting_slot"
+        assert _dispatches(sync_runner(runner)) == []
+    assert {job_a["task_id"], job_b["task_id"]} == {a["id"], b["id"]}
+
+
+def test_a_slot_freed_in_one_project_starts_the_other_projects_card(client: TestClient) -> None:
+    set_machine_limit(1)
+    first, second = _project(client), _project(client)
+    token = _owner_machine(client, [first, second])
+    with machine_online(client, token) as runner:
+        blocker = _card(client, first["id"], "Blocker")
+        _move(client, blocker)
+        [job] = _dispatches(sync_runner(runner))
+        waiting = _card(client, second["id"], "Waiting")
+        assert _move(client, waiting)["status"] == "waiting_slot"
+        assert _dispatches(sync_runner(runner)) == []
+        [next_job] = _finish(runner, blocker, job)
+    assert next_job["task_id"] == waiting["id"]
+
+
+def test_the_owner_queue_keeps_the_global_arrival_order(client: TestClient) -> None:
+    set_machine_limit(1)
+    first, second = _project(client), _project(client)
+    token = _owner_machine(client, [first, second])
+    with machine_online(client, token) as runner:
+        blocker = _card(client, first["id"], "Blocker")
+        _move(client, blocker)
+        [blocking] = _dispatches(sync_runner(runner))
+        older = _card(client, second["id"], "Older")
+        assert _move(client, older)["status"] == "waiting_slot"
+        newer = _card(client, first["id"], "Newer")
+        assert _move(client, newer)["status"] == "waiting_slot"
+        [older_job] = _finish(runner, blocker, blocking)
+        [newer_job] = _finish(runner, older, older_job)
+    assert [older_job["task_id"], newer_job["task_id"]] == [older["id"], newer["id"]]
+
+
+def test_a_projects_queue_shows_the_position_in_the_owners_queue(client: TestClient) -> None:
+    set_machine_limit(1)
+    first, second = _project(client), _project(client)
+    token = _owner_machine(client, [first, second])
+    with machine_online(client, token) as runner:
+        blocker = _card(client, first["id"], "Blocker")
+        _move(client, blocker)
+        _dispatches(sync_runner(runner))
+        older = _card(client, second["id"], "Older")
+        _move(client, older)
+        newer = _card(client, first["id"], "Newer")
+        _move(client, newer)
+        first_queue = client.get(f"/api/v1/projects/{first['id']}/slot-queue").json()["items"]
+        second_queue = client.get(f"/api/v1/projects/{second['id']}/slot-queue").json()["items"]
+    assert [(i["card_id"], i["position"]) for i in first_queue] == [(newer["id"], 2)]
+    assert [(i["card_id"], i["position"]) for i in second_queue] == [(older["id"], 1)]
+
+
+def test_runner_repos_drains_the_owners_queue(client: TestClient) -> None:
+    project = _project(client)
+    token = issue_token(client, name="cold-laptop")["token"]
+    with machine_online(client, token, sync=False) as runner:
+        card = _card(client, project["id"])
+        # Waiting for a slot while the machine is free: a transient state a RUNNER_REPOS drain fixes.
+        set_card(card["id"], column="doing", status="waiting_slot", requested_by_id=get_user().id)
+        runner.send_json({"type": "RUNNER_REPOS", "repos": [repo_slug(project["repo_url"])]})
+        sent = sync_runner(runner)
+    assert [d["task_id"] for d in _dispatches(sent)] == [card["id"]]
 
 
 def test_an_epic_job_waits_for_a_runner_of_who_approved_it(client: TestClient, login_as: Any) -> None:
