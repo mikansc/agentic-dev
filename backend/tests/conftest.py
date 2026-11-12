@@ -34,44 +34,6 @@ ADMIN_LOGIN = "admin"
 ORIGIN = {"Origin": PUBLIC_URL}
 
 
-@pytest.fixture(autouse=True)
-def runner_auth_seam(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Resolves the synthetic `test-<project_id>` tokens of the suite (AD-134, D16).
-
-    Production `authenticate_runner_token` fails closed; AD-135 replaces both.
-    """
-    from app.api.websocket import TEST_RUNNER_TOKEN_PREFIX, RunnerAuth
-    from app.models import PersonalAccessToken, TokenScope
-
-    async def resolve(session: AsyncSession, raw: str) -> RunnerAuth | None:
-        if not raw.startswith(TEST_RUNNER_TOKEN_PREFIX):
-            return None
-        try:
-            # `test-<project_id>[-<machine>]`: the suffix tells machines of the same project apart.
-            project_id = uuid.UUID(raw[len(TEST_RUNNER_TOKEN_PREFIX) : len(TEST_RUNNER_TOKEN_PREFIX) + 36])
-        except ValueError:
-            return None
-        owner_id = await session.scalar(select(User.id).order_by(User.created_at).limit(1))
-        if owner_id is None:
-            return None
-        token_id = uuid.uuid5(uuid.NAMESPACE_URL, raw)
-        # The runner row has a FK to the token (AD-134); the real flow persists a runner-scoped token.
-        if await session.get(PersonalAccessToken, token_id) is None:
-            session.add(
-                PersonalAccessToken(
-                    id=token_id,
-                    owner_id=owner_id,
-                    name="Test runner",
-                    scope=TokenScope.RUNNER,
-                    token_hash=hash_token(raw),
-                    token_prefix=raw[:20],
-                )
-            )
-        return RunnerAuth(project_id=project_id, owner_id=owner_id, token_id=token_id)
-
-    monkeypatch.setattr("app.api.websocket.authenticate_runner_token", resolve)
-
-
 @pytest.fixture
 def database_url(tmp_path: Path) -> str:
     # Set AGENTIC_TEST_DATABASE_URL (e.g. postgresql+asyncpg://.../agentic_test) to run against PostgreSQL.
@@ -270,15 +232,38 @@ def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:
     response = client.post("/api/v1/projects", json=payload)
     assert response.status_code == 201, response.text
     body: dict[str, Any] = response.json()
-    # Transitional: the API no longer returns a project token, but the suite still registers runners.
-    # `runner_auth_seam` resolves this synthetic token; production fails closed (AD-134, D16).
-    body["runner_token"] = f"test-{body['id']}"
+    # The machine that serves this project in most tests: a runner token of the signed-in user whose
+    # `register_runner` reports the project's repository (D3, D17).
+    body["runner_token"] = machine_token(client, body, "dev-laptop")
     return body
 
 
+# Repositories each test runner token reports in RUNNER_REGISTER (`repos`, D17).
+RUNNER_REPOS: dict[str, list[str]] = {}
+
+
+def issue_token(client: TestClient, scope: str = "runner", name: str | None = None, **extra: Any) -> dict[str, Any]:
+    """A personal access token of the signed-in user, as POST /tokens returns it (with its value)."""
+    payload = {"name": name or f"{scope}-{uuid.uuid4().hex[:8]}", "scope": scope, **extra}
+    response = client.post("/api/v1/tokens", json=payload)
+    assert response.status_code == 201, response.text
+    issued: dict[str, Any] = response.json()
+    return issued
+
+
 def machine_token(client: TestClient, project: dict[str, Any], machine: str) -> str:
-    """A runner token of another machine serving `project` (v8: one token per machine, D4)."""
-    return f"{project['runner_token']}-{machine}"
+    """A runner token of a machine of the signed-in user that serves `project` (one token per machine, D4)."""
+    token: str = issue_token(client, name=f"{machine}-{uuid.uuid4().hex[:8]}")["token"]
+    RUNNER_REPOS[token] = [repo_slug(project["repo_url"])]
+    return token
+
+
+def repo_slug(url: str) -> str:
+    from app.services.runners import repo_slug as slug
+
+    value = slug(url)
+    assert value is not None, url
+    return value
 
 
 AGENT = {"name": "Backend Senior Developer", "prompt": "Implement it", "skills": ["git"]}
@@ -463,7 +448,8 @@ def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, 
             "type": "RUNNER_REGISTER",
             "token": token,
             "runner_name": name,
-            "system_info": {"os": "darwin"},
+            "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
+            "repos": RUNNER_REPOS.get(token, []),
             "protocol_version": RUNNER_PROTOCOL_VERSION,
         }
     )

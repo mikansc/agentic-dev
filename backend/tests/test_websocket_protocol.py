@@ -24,7 +24,7 @@ from app.schemas.ws_messages import (
     runner_message_adapter,
 )
 from app.services.connection_manager import manager
-from tests.conftest import AGENT, make_project, put_inline_pipeline, run_db, sign_in
+from tests.conftest import RUNNER_REPOS, AGENT, make_project, put_inline_pipeline, run_db, sign_in
 
 
 def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
@@ -33,7 +33,8 @@ def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> 
             "type": "RUNNER_REGISTER",
             "token": token,
             "runner_name": name,
-            "system_info": {"os": "darwin"},
+            "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
+            "repos": RUNNER_REPOS.get(token, []),
             "protocol_version": RUNNER_PROTOCOL_VERSION,
         }
     )

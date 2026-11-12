@@ -1,8 +1,8 @@
 """Reverse-connection hub.
 
-/ws/runners — Local Runners connect OUTBOUND here; the first message must be RUNNER_REGISTER
-              with a runner-scoped personal access token (AD-134). Any later message
-              (HEARTBEAT included) refreshes liveness.
+/ws/runners — Local Runners connect OUTBOUND here, one session per machine (protocol v8, D5); the first
+              message must be RUNNER_REGISTER with the owner's runner-scoped personal access token (D3).
+              Any later message (HEARTBEAT included) refreshes liveness.
 /ws/clients — browsers subscribe to one project's real-time events.
 """
 
@@ -10,17 +10,13 @@ import asyncio
 import json
 import logging
 import uuid
-from dataclasses import dataclass
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import ValidationError
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.websockets import WebSocketDisconnected
 
 from app.core.config import get_settings
 from app.core.database import db
-from app.models import Runner
-from app.models.mixins import utcnow
 from app.schemas.ws_messages import (
     RUNNER_PROTOCOL_VERSION,
     AgentRunFinished,
@@ -34,9 +30,11 @@ from app.schemas.ws_messages import (
     LogStreamMsg,
     RunnerRegister,
     RunnerRegistered,
+    RunnerRepos,
     runner_message_adapter,
 )
 from app.services import projects as project_service
+from app.services import runners as runner_service
 from app.services.connection_manager import RunnerConnection, manager
 from app.services.orchestrator import orchestrator
 
@@ -51,66 +49,42 @@ RUNNER_OUTDATED_DETAIL = (
     "Runner desatualizado: atualize o agentic-runner e execute `agentic-runner setup` "
     "para configurá-lo com um token de usuário"
 )
-# Tests resolve tokens with this prefix through a seam; production never accepts them.
-TEST_RUNNER_TOKEN_PREFIX = "test-"
-
-
-@dataclass(frozen=True)
-class RunnerAuth:
-    """Who a runner token belongs to, plus the project it serves during the v7 transition (AD-135)."""
-
-    project_id: uuid.UUID
-    owner_id: uuid.UUID
-    token_id: uuid.UUID
-
-
-async def authenticate_runner_token(session: AsyncSession, raw: str) -> RunnerAuth | None:
-    """Authenticates a runner-scoped personal access token.
-
-    The real flow (AD-135) is out of scope for this card, so production fails closed here. Tests
-    replace this function through the `runner_auth_seam` fixture.
-    """
-    return None
+async def _refuse(websocket: WebSocket, detail: str, code: int = status.WS_1008_POLICY_VIOLATION) -> None:
+    await websocket.send_json(ErrorMsg(detail=detail).model_dump(mode="json"))
+    await websocket.close(code=code)
 
 
 async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | None:
-    """Validates RUNNER_REGISTER; returns the connection and the runner's `max_parallel`."""
+    """Validates RUNNER_REGISTER; returns the connection and the machine's `max_parallel`.
+
+    Only runner-scoped tokens connect (D3). The protocol is checked first, before any row changes, so a v7
+    runner (still holding a project token) gets the upgrade hint rather than a token error (D5)."""
     try:
         raw = await asyncio.wait_for(websocket.receive_text(), REGISTER_TIMEOUT_SECONDS)
         msg = runner_message_adapter.validate_json(raw)
     except (TimeoutError, ValidationError):
         msg = None
     if not isinstance(msg, RunnerRegister):
-        await websocket.send_json(ErrorMsg(detail="First message must be RUNNER_REGISTER").model_dump(mode="json"))
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await _refuse(websocket, "First message must be RUNNER_REGISTER")
         return None
     if msg.protocol_version < RUNNER_PROTOCOL_VERSION:
-        await websocket.send_json(ErrorMsg(detail=RUNNER_OUTDATED_DETAIL).model_dump(mode="json"))
-        await websocket.close(code=WS_RUNNER_OUTDATED)
+        await _refuse(websocket, RUNNER_OUTDATED_DETAIL, WS_RUNNER_OUTDATED)
         return None
 
     async with db.session() as session:
-        auth = await authenticate_runner_token(session, msg.token)
+        auth = await runner_service.authenticate(session, msg.token)
         if auth is None:
-            await websocket.send_json(ErrorMsg(detail="Invalid runner token").model_dump(mode="json"))
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            await _refuse(websocket, "Invalid runner token")
             return None
-        runner = await session.scalar(select(Runner).where(Runner.token_id == auth.token_id))
-        if runner is None:
-            runner = Runner(owner_id=auth.owner_id, token_id=auth.token_id, name=msg.runner_name)
-            session.add(runner)
-        runner.name = msg.runner_name
-        runner.system_info = msg.system_info
-        runner.online = True
-        runner.last_seen_at = utcnow()
-        await session.commit()
+        projects = await runner_service.served_projects(session, msg.repos)
+        runner = await runner_service.register(session, auth, msg, projects)
         conn = RunnerConnection(
             socket=websocket,
             runner_id=runner.id,
             owner_id=runner.owner_id,
             token_id=runner.token_id,
             name=runner.name,
-            projects=frozenset({auth.project_id}),
+            projects=projects,
         )
         return conn, runner.max_parallel
 
@@ -119,12 +93,22 @@ async def disconnect_runner(conn: RunnerConnection) -> None:
     if not await manager.remove_runner(conn):
         return
     async with db.session() as session:
-        runner = await session.get(Runner, conn.runner_id)
-        if runner is not None:
-            runner.online = False
-            runner.last_seen_at = utcnow()
-            await session.commit()
+        await runner_service.mark_offline(session, conn.runner_id)
     await orchestrator.on_runner_lost(conn)
+
+
+async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
+    """RUNNER_REPOS (D17): a clone appeared or went away under the root folder."""
+    async with db.session() as session:
+        projects = await runner_service.served_projects(session, msg.repos)
+        await runner_service.set_repos(session, conn.runner_id, msg.repos, projects)
+    added, removed = projects - conn.projects, conn.projects - projects
+    conn.projects = projects
+    await orchestrator.send_worktree_sync(conn, added)
+    for project_id in sorted(added):
+        await orchestrator.on_runner_online(project_id)
+    for project_id in sorted(removed):
+        await orchestrator.broadcast_runner_status(project_id)
 
 
 @router.websocket("/ws/runners")
@@ -136,23 +120,24 @@ async def runners_endpoint(websocket: WebSocket) -> None:
     conn, max_parallel = registered
     settings = get_settings()
     replaced = await manager.add_runner(conn)
-    if replaced is not None:
-        # The same machine reconnected before its old socket was seen dead: that session's jobs are lost.
-        await orchestrator.on_runner_lost(replaced)
-        await _close_quietly(replaced, status.WS_1001_GOING_AWAY)
-    await websocket.send_json(
-        RunnerRegistered(
-            runner_id=conn.runner_id,
-            heartbeat_interval_seconds=max(1.0, settings.heartbeat_timeout_seconds / 3),
-            max_parallel=max_parallel,
-        ).model_dump(mode="json")
-    )
-    logger.info("Runner %s online serving %d project(s)", conn.name, len(conn.projects))
-    # Worktrees of cards and epics gone while the runner was offline (research R2), then the queues.
-    await orchestrator.send_worktree_sync(conn)
-    for project_id in sorted(conn.projects):
-        await orchestrator.on_runner_online(project_id)
+    # From here on the session is indexed: any exit (even a cancel mid-registration) marks it offline.
     try:
+        if replaced is not None:
+            # The same machine reconnected before its old socket was seen dead: that session's jobs are lost.
+            await orchestrator.on_runner_lost(replaced)
+            await _close_quietly(replaced, status.WS_1001_GOING_AWAY)
+        await websocket.send_json(
+            RunnerRegistered(
+                runner_id=conn.runner_id,
+                heartbeat_interval_seconds=max(1.0, settings.heartbeat_timeout_seconds / 3),
+                max_parallel=max_parallel,
+            ).model_dump(mode="json")
+        )
+        logger.info("Runner %s online serving %d project(s)", conn.name, len(conn.projects))
+        # Worktrees of cards and epics gone while the runner was offline (research R2), then the queues.
+        await orchestrator.send_worktree_sync(conn)
+        for project_id in sorted(conn.projects):
+            await orchestrator.on_runner_online(project_id)
         while True:
             raw = await websocket.receive_text()
             conn.touch()
@@ -181,9 +166,12 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     await orchestrator.handle_agent_run_finished(conn, msg)
                 case JobStarted():
                     pass
+                case RunnerRepos():
+                    await update_repos(conn, msg)
                 case RunnerRegister():
                     await websocket.send_json(ErrorMsg(detail="Already registered").model_dump(mode="json"))
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, WebSocketDisconnected):
+        # WebSocketDisconnected: the cloud closed this socket itself (session replaced, token revoked).
         pass
     finally:
         # Shielded so a cancelled handler (server shutdown, abrupt close) still releases the jobs.

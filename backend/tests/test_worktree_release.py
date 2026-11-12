@@ -156,6 +156,7 @@ def test_runner_receives_worktree_sync_before_the_queue_is_dispatched(client: Te
                 "type": "RUNNER_REGISTER",
                 "token": project["runner_token"],
                 "runner_name": "dev-laptop",
+                "repos": ["acme/demo"],
                 "protocol_version": RUNNER_PROTOCOL_VERSION,
             }
         )
