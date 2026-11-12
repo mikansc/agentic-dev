@@ -10,7 +10,8 @@
 - /mcp (the MCP server over HTTP, feature 011) accepts only a token, and of any scope: every MCP call
   is a POST, and the token's scope is applied when the tools call /api/v1 with it. A refusal there
   asks for `Bearer`; with the endpoint turned off, /mcp is a plain 404.
-- A `runner` token only connects a Local Runner over /ws/runners: REST and MCP refuse it (AD-134, D3).
+- A `runner` token only connects a Local Runner over /ws/runners and checks itself on
+  /api/v1/runner/whoami: the rest of REST and MCP refuse it (AD-134, D3).
 - Sessions and tokens of users who are not active are refused on every request (FR-018).
 
 Everything else is open: the frontend (its /login page included) holds no data of its own. The Local
@@ -31,7 +32,8 @@ from app.core.database import db
 from app.models import TokenScope
 from app.services import personal_tokens, sessions
 
-EXEMPT_PATHS = frozenset({"/health", "/ws/runners"})
+# /api/v1/runner/whoami checks the runner token itself, to tell `setup` why it is refused (D8).
+EXEMPT_PATHS = frozenset({"/health", "/ws/runners", "/api/v1/runner/whoami"})
 AUTH_PREFIX = "/api/v1/auth/"
 API_PREFIX = "/api/v1/"
 TOKENS_PATH = "/api/v1/tokens"
