@@ -41,10 +41,9 @@ def commit(path: Path, name: str, content: str, message: str) -> str:
 
 @pytest.fixture
 def remote(repo: Path, tmp_path: Path) -> Path:
-    """A bare `origin` for `repo`, plus `repo` fetched from it."""
+    """The bare `origin` of `repo` (REPO_URL, read from `remote.git`), plus `repo` fetched from it."""
     bare = tmp_path / "remote.git"
     subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(bare)], check=True)
-    git(repo, "remote", "add", "origin", str(bare))
     git(repo, "fetch", "-q", "origin")
     return bare
 

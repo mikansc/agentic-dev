@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from agentic_runner.executor import Executor, build_card_generation_prompt
-from tests.conftest import FakeGh, Recorder, epic_job, git, steps
+from tests.conftest import PROJECT_ID, FakeGh, Recorder, epic_job, git, steps
 
 BRANCH = "epic/e-1-auth"
 ADR = "docs/adr/e-1-D1-oauth.md"
@@ -24,7 +24,6 @@ def remote(repo: Path, tmp_path: Path) -> Path:
     git(repo, "commit", "-q", "-m", "readme")
     bare = tmp_path / "remote.git"
     subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(bare)], check=True)
-    git(repo, "remote", "add", "origin", str(bare))
     git(repo, "fetch", "-q", "origin")
     return bare
 
@@ -40,7 +39,7 @@ def other(remote: Path, tmp_path: Path) -> Path:
 
 
 def executor(repo: Path, tmp_path: Path, rec: Recorder) -> Executor:
-    return Executor(repo, rec, data_dir=tmp_path / "data")
+    return Executor(repo.parent, rec, data_dir=tmp_path / "data")
 
 
 def prepare_job(**extra: Any) -> dict[str, Any]:
@@ -169,7 +168,7 @@ async def test_generate_cards_runs_the_steps_in_the_epic_worktree(
     [run] = rec.of("AGENT_RUN_FINISHED")
     assert (started["job_id"], started["step_index"]) == ("e-job-1", 0)
     assert (run["status"], run["output"]) == ("success", envelope)
-    worktree = runner.worktrees.epic_path("e-1")
+    worktree = runner.worktrees_of(PROJECT_ID, repo).epic_path("e-1")
     assert str(worktree.resolve()) in rec.output() or str(worktree) in rec.output()
     assert git(worktree, "branch", "--show-current").strip() == BRANCH
 
@@ -183,7 +182,7 @@ async def test_failed_step_fails_the_generation(repo: Path, remote: Path, tmp_pa
 
 
 async def test_push_failure_fails_the_job(repo: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
-    """`repo` has no `origin`: the branch is created locally but cannot be pushed."""
+    """`remote.git` does not exist: the branch is created locally but cannot be pushed."""
     rec = Recorder()
     await executor(repo, tmp_path, rec).run_epic_job(prepare_job())
     result = finished(rec)
@@ -224,7 +223,7 @@ async def test_finalize_pr_edits_the_body_and_marks_ready_without_a_slot(
     assert (result["status"], result["pr_url"], result["pr_state"]) == ("success", "https://github.com/acme/demo/pull/9", "open")
     pr = fake_gh.prs[BRANCH]
     assert (pr["body"], pr["draft"]) == ("## Relatório", False)
-    assert not runner.worktrees.epic_path("e-1").exists()
+    assert not runner.worktrees_of(PROJECT_ID, repo).epic_path("e-1").exists()
 
 
 @pytest.mark.parametrize(
@@ -241,7 +240,7 @@ async def test_check_pr_reads_the_feature_pr_state_without_a_worktree(
     await asyncio.wait_for(runner.run_epic_job(epic_job("check_pr")), timeout=10)
     result = finished(rec)
     assert (result["status"], result["pr_state"], result["pr_url"]) == ("success", expected, "https://github.com/acme/demo/pull/9")
-    assert not runner.worktrees.epic_path("e-1").exists()
+    assert not runner.worktrees_of(PROJECT_ID, repo).epic_path("e-1").exists()
     assert ["pr", "view", BRANCH, "--json", "state,mergedAt,url"] in fake_gh.calls
 
 

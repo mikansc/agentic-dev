@@ -8,7 +8,7 @@ from websockets.asyncio.server import ServerConnection, serve
 
 from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
-from tests.conftest import card_job
+from tests.conftest import PROJECT_ID, REPO_URL, card_job
 
 
 def test_runner_endpoint_normalization() -> None:
@@ -59,7 +59,7 @@ async def wait_until(predicate: Any, timeout: float = 10.0) -> None:
 
 def make_client(port: int, token: str, repo: Path) -> RunnerClient:
     return RunnerClient(
-        f"ws://127.0.0.1:{port}", token, "test-runner", lambda c: Executor(repo, c.send), max_backoff=0.2
+        f"ws://127.0.0.1:{port}", token, "test-runner", lambda c: Executor(repo.parent, c.send), max_backoff=0.2
     )
 
 
@@ -130,7 +130,7 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
     fake = FakeServer()
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        client = RunnerClient(f"ws://127.0.0.1:{port}", "good", "r", lambda c: Executor(repo, c.send))
+        client = RunnerClient(f"ws://127.0.0.1:{port}", "good", "r", lambda c: Executor(repo.parent, c.send))
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await wait_until(lambda: fake.registrations == 1)
@@ -167,16 +167,16 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
             f"ws://127.0.0.1:{port}",
             "good",
             "test-runner",
-            lambda c: Executor(repo, c.send, data_dir=tmp_path / "data", discover_command="echo answer; : {tool_flags} {session_flags} {prompt}"),
+            lambda c: Executor(repo.parent, c.send, data_dir=tmp_path / "data", discover_command="echo answer; : {tool_flags} {session_flags} {prompt}"),
             max_backoff=0.2,
         )
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        # The project comes from RUNNER_REGISTERED: the discover worktree is keyed by it.
-        assert client.executor.project_id == "p"
+        # The project comes with the dispatch (v8): the discover worktree is keyed by it.
         dispatch: dict[str, Any] = {
             "type": "DISCOVER_DISPATCH", "job_id": "dj-1", "idea_id": "i-1", "turn_id": "t-1", "kind": "chat",
+            "project_id": "p", "repo_url": REPO_URL,
             "project_name": "P", "base_branch": "main", "session_id": None, "message": "hi", "transcript": "",
             "step": {"name": "Discover", "prompt": "x", "skills": [], "can_write": False, "command": None,
                      "chain_previous": False, "step_index": 0},
@@ -192,7 +192,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
 
 
 async def test_discover_finished_is_queued_while_offline(repo: Path) -> None:
-    client = RunnerClient("ws://127.0.0.1:1", "good", "r", lambda c: Executor(repo, c.send))
+    client = RunnerClient("ws://127.0.0.1:1", "good", "r", lambda c: Executor(repo.parent, c.send))
     await client.send({"type": "DISCOVER_FINISHED", "job_id": "dj-1", "status": "success"})
     assert list(client._pending) == [{"type": "DISCOVER_FINISHED", "job_id": "dj-1", "status": "success"}]
 
@@ -211,11 +211,10 @@ async def test_runner_config_resizes_slots_without_reconnecting(repo: Path) -> N
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         assert client.executor.slots.limit == 1
-        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "project_id": "p", "max_parallel": 3}))
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 3}))
         await wait_until(lambda: client.executor.slots.limit == 3)
-        # Another project's config and invalid values are ignored.
-        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "project_id": "other", "max_parallel": 5}))
-        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "project_id": "p", "max_parallel": 0}))
+        # Invalid values are ignored.
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 0}))
         await asyncio.sleep(0.2)
         assert client.executor.slots.limit == 3
         assert fake.registrations == 1
@@ -230,25 +229,24 @@ async def test_worktree_release_and_sync_do_not_block_the_message_loop(repo: Pat
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         executor = client.executor
-        worktrees = executor.worktrees
-        assert worktrees.root.name == "p"
+        worktrees = executor.worktrees_of(PROJECT_ID, repo)
         job_lock = worktrees.lock(worktrees.card_path("c-1"))
         await job_lock.acquire()  # a job is running in the card's worktree
         await worktrees.origin_lock.acquire()  # and the clone is busy: the sync's prune waits
         ws = fake.connections[0]
-        await ws.send(json.dumps({"type": "WORKTREE_RELEASE", "project_id": "p", "kind": "card", "id": "c-1"}))
-        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "p", "cards": [], "epics": []}))
-        await ws.send(json.dumps({"type": "RUNNER_CONFIG", "project_id": "p", "max_parallel": 4}))
+        await ws.send(json.dumps({"type": "WORKTREE_RELEASE", "project_id": PROJECT_ID, "kind": "card", "id": "c-1"}))
+        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": PROJECT_ID, "cards": [], "epics": []}))
+        await ws.send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
         await wait_until(lambda: executor.slots.limit == 4)
         assert len(executor.maintenance_tasks) == 2
         assert executor.active_jobs == []
         worktrees.origin_lock.release()
         job_lock.release()
         await wait_until(lambda: not executor.maintenance_tasks)
-        # A sync for another project, or without lists, never starts.
-        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "other", "cards": [], "epics": []}))
-        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": "p"}))
-        await ws.send(json.dumps({"type": "RUNNER_CONFIG", "project_id": "p", "max_parallel": 2}))
+        # A sync without project or without lists never starts.
+        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "cards": [], "epics": []}))
+        await ws.send(json.dumps({"type": "WORKTREE_SYNC", "project_id": PROJECT_ID}))
+        await ws.send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 2}))
         await wait_until(lambda: executor.slots.limit == 2)
         assert executor.maintenance_tasks == []
         stop.set()

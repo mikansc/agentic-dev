@@ -16,8 +16,16 @@ def default_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+# The project of the test jobs: its clone is `repo`, at `<root>/repo` with the root being `tmp_path` (D10).
+PROJECT_ID = "proj-1"
+REPO_URL = "https://github.com/acme/repo"
+REMOTE = "remote.git"
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
+    """The project's clone: `origin` is REPO_URL, which git fetches from and pushes to `tmp_path/remote.git`
+    (missing until a test creates it), so nothing reaches GitHub."""
     path = tmp_path / "repo"
     path.mkdir()
     for cmd in (
@@ -25,6 +33,8 @@ def repo(tmp_path: Path) -> Path:
         ["git", "config", "user.email", "t@example.com"],
         ["git", "config", "user.name", "Test"],
         ["git", "commit", "-q", "--allow-empty", "-m", "init"],
+        ["git", "remote", "add", "origin", f"{REPO_URL}.git"],
+        ["git", "config", f"url.{tmp_path / REMOTE}.insteadOf", f"{REPO_URL}.git"],
     ):
         subprocess.run(cmd, cwd=path, check=True)
     return path
@@ -66,6 +76,8 @@ def card_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
         "description": "Do it",
         "steps": steps(*step_specs),
         "actions": [],
+        "project_id": PROJECT_ID,
+        "repo_url": REPO_URL,
         **extra,
     }
 
@@ -78,6 +90,8 @@ def epic_job(action: str = "prepare", **extra: Any) -> dict[str, Any]:
         "action": action,
         "base_branch": "main",
         "feature_branch": "epic/e-1-auth",
+        "project_id": PROJECT_ID,
+        "repo_url": REPO_URL,
         **extra,
     }
 

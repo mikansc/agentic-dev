@@ -46,7 +46,7 @@ def test_columns_without_handoff_keep_the_same_prompt() -> None:
 
 async def test_valid_block_is_reported_on_the_last_step(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_card_job(
+    await Executor(repo.parent, rec).run_card_job(
         card_job(
             [{"name": "A", "command": count_in_prompt("<handoff>")}, {"name": "B", "command": emits(CONTENT)}],
             produce_handoff=True,
@@ -60,7 +60,7 @@ async def test_valid_block_is_reported_on_the_last_step(repo: Path) -> None:
 
 async def test_missing_block_fails_the_step_and_keeps_its_answer(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_card_job(card_job([{"name": "A", "command": "echo all done"}], produce_handoff=True))
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo all done"}], produce_handoff=True))
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "failed"
     assert run["error"] == "Invalid handoff: missing <handoff> block"
@@ -71,7 +71,7 @@ async def test_missing_block_fails_the_step_and_keeps_its_answer(repo: Path) -> 
 
 async def test_invalid_block_names_the_field(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_card_job(
+    await Executor(repo.parent, rec).run_card_job(
         card_job([{"name": "A", "command": emits({**CONTENT, "risks": "none"})}], produce_handoff=True)
     )
     assert rec.of("AGENT_RUN_FINISHED")[0]["error"] == "Invalid handoff: field 'risks' missing or invalid"
@@ -79,14 +79,14 @@ async def test_invalid_block_names_the_field(repo: Path) -> None:
 
 async def test_non_producing_column_ignores_blocks(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_card_job(card_job([{"name": "A", "command": "echo no block"}]))
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo no block"}]))
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "success" and "handoff" not in run
 
 
 async def test_first_agent_receives_the_handoff_section(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo, rec).run_card_job(
+    await Executor(repo.parent, rec).run_card_job(
         card_job(
             [
                 {"name": "A", "command": count_in_prompt("Handoff da coluna Doing")},
@@ -101,7 +101,7 @@ async def test_first_agent_receives_the_handoff_section(repo: Path) -> None:
 async def test_long_handoff_is_truncated_with_warning(repo: Path) -> None:
     rec = Recorder()
     big = {**HANDOFF, "content": {**CONTENT, "summary": "x" * (MAX_CHAIN_CHARS + 10)}}
-    await Executor(repo, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}], handoff=big))
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}], handoff=big))
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "success"
     assert [w["code"] for w in run["warnings"]] == ["handoff_truncated"]

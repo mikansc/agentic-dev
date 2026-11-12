@@ -12,7 +12,6 @@ from rich.logging import RichHandler
 from agentic_runner import __version__
 from agentic_runner.client import AuthenticationError, RunnerClient, RunnerOutdatedError
 from agentic_runner.executor import DEFAULT_AGENT_COMMAND, DEFAULT_DATA_DIR, Executor
-from agentic_runner.tools import git
 from agentic_runner.tools.command_policy import CommandPolicy, PolicyError, load_policy
 
 app = typer.Typer(help="Agentic Dev Local Runner — executes agent jobs on this machine.", no_args_is_help=True)
@@ -22,17 +21,18 @@ PERMISSIONS_FILE = "permissions.toml"
 
 @app.command()
 def start(
-    token: Annotated[str, typer.Option("--token", "-t", envvar="AGENTIC_RUNNER_TOKEN", help="Project runner token.")],
+    token: Annotated[str, typer.Option("--token", "-t", envvar="AGENTIC_RUNNER_TOKEN", help="Personal token of the runner owner, with the `runner` scope.")],
     server_url: Annotated[
         str, typer.Option("--server-url", "-s", envvar="AGENTIC_SERVER_URL", help="Cloud backend URL (ws/wss/http/https).")
     ] = "ws://localhost:8000",
-    repo_path: Annotated[
+    root_dir: Annotated[
         Path, typer.Option(
-            "--repo",
+            "--root",
             "-r",
             help=(
-                "Local clone of the project's repository, used only as the origin: card and epic jobs run in"
-                " their own git worktrees (under --data-dir) and never change this clone's branch or files."
+                "Folder holding the projects' clones: each project is served from <root>/<repo>, whose origin"
+                " must be the project's repository. The clones are only the origin: card and epic jobs run in"
+                " their own git worktrees (under --data-dir) and never change a clone's branch or files."
             ),
             file_okay=False,
             exists=True,
@@ -88,9 +88,9 @@ def start(
         format="%(message)s",
         handlers=[RichHandler(console=console, show_path=False)],
     )
-    repo = repo_path.resolve()
+    root = root_dir.expanduser().resolve()
     data = data_dir.expanduser().resolve()
-    console.print(f"[bold]agentic-runner[/] {__version__} · repo [cyan]{repo}[/] · name [cyan]{name}[/]")
+    console.print(f"[bold]agentic-runner[/] {__version__} · root [cyan]{root}[/] · name [cyan]{name}[/]")
     policy = _load_policy(permissions_file, data)
 
     def status(text: str) -> None:
@@ -103,21 +103,11 @@ def start(
 
     def make_executor(client: RunnerClient) -> Executor:
         return Executor(
-            repo, lambda m: emit_logs_locally(client, m), agent_command=agent_command, data_dir=data, policy=policy
+            root, lambda m: emit_logs_locally(client, m), agent_command=agent_command, data_dir=data, policy=policy
         )
 
-    async def prune_worktrees() -> None:
-        """FR-040: forget job worktrees deleted from disk while the runner was down."""
-        if not await git.is_repo(repo):
-            console.print(f"[yellow]⚠ {repo} is not a git repository; card and epic jobs will fail[/]")
-            return
-        try:
-            await git.worktree_prune(repo)
-        except git.GitError as exc:
-            console.print(f"[yellow]⚠ git worktree prune failed:[/] {exc}")
-
     async def main() -> None:
-        await prune_worktrees()
+        # FR-040: each clone forgets its deleted job worktrees when its first job resolves it (Executor).
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
