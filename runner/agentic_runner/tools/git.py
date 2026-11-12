@@ -53,6 +53,12 @@ async def has_remote(repo: Path, name: str = "origin") -> bool:
     return code == 0
 
 
+async def remote_url(repo: Path, name: str = "origin") -> str | None:
+    """The remote's URL as configured (`remote.<name>.url`), before `url.*.insteadOf` rewrites; None if unset."""
+    code, out = await run_capture(["git", "config", "--get", f"remote.{name}.url"], repo)
+    return out if code == 0 and out else None
+
+
 async def is_clean(repo: Path) -> bool:
     """No tracked changes and no untracked files (`git status --porcelain` is empty)."""
     return await _git(repo, "status", "--porcelain") == ""
