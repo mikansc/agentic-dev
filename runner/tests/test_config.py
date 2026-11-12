@@ -1,59 +1,15 @@
 """config.toml of the runner home and the token check against GET /api/v1/runner/whoami (D8)."""
 
-import json
 import stat
-import threading
-from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 from agentic_runner import config
 from agentic_runner.config import ConfigError, RunnerConfig, TokenValidationError
+from tests.conftest import FakeBackend
 
 TOKEN = "agd_pat_abc123SECRETpartThatMustNeverLeak"
-
-
-class FakeBackend:
-    """A local HTTP server answering GET /api/v1/runner/whoami with a configurable status and body."""
-
-    def __init__(self) -> None:
-        self.status = 200
-        self.body: object = {"github_login": "alice", "token_name": "laptop", "token_prefix": "agd_pat_abc123"}
-        self.requests: list[tuple[str, str | None]] = []
-        backend = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                backend.requests.append((self.path, self.headers.get("Authorization")))
-                payload = json.dumps(backend.body).encode()
-                self.send_response(backend.status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def log_message(self, format: str, *args: object) -> None:
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def refuse(self, status: int, code: str) -> None:
-        self.status, self.body = status, {"detail": "refused", "code": code}
-
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-
-
-@pytest.fixture
-def backend() -> Iterator[FakeBackend]:
-    fake = FakeBackend()
-    yield fake
-    fake.close()
 
 
 def sample(root: Path) -> RunnerConfig:

@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 PID_FILE = "runner.pid"
 STATE_FILE = "state.json"
 START_TIMEOUT_SECONDS = 5.0
+# The client cancels running jobs on SIGTERM; their worktree cleanup may take a few seconds.
+STOP_TIMEOUT_SECONDS = 30.0
 POLL_SECONDS = 0.1
 # `status` probes the lock with a shared flock for an instant; a child starting right then retries.
 LOCK_RETRIES = 10
@@ -275,6 +277,20 @@ def serve(
     writer.set_connection("stopped")
     logger.info("Runner stopped")
     return 0
+
+
+def terminate(home: Path, pid: int, timeout: float = STOP_TIMEOUT_SECONDS) -> bool:
+    """Asks the daemon to stop (SIGTERM) and waits for its lock; True once it is free.
+
+    Used by `setup` to restart with a new configuration; the `stop` command is another card."""
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if running_pid(home) is None:
+            return True
+        time.sleep(POLL_SECONDS)
+    return running_pid(home) is None
 
 
 def spawn(home: Path, *, verbose: bool = False, timeout: float = START_TIMEOUT_SECONDS) -> int:

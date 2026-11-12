@@ -3,19 +3,24 @@
 import asyncio
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 from websockets.asyncio.server import ServerConnection, serve
 
 from agentic_runner import daemon
+from agentic_runner.cli import app
 from agentic_runner.client import HEARTBEAT_STATUS
-from agentic_runner.config import RunnerConfig
+from agentic_runner.config import RunnerConfig, save_config
 from agentic_runner.executor import Executor
 
 TOKEN = "agd_pat_abc123SECRETpartThatMustNeverLeak"
@@ -174,3 +179,82 @@ def test_serve_refuses_a_second_instance(tmp_path: Path) -> None:
         lock.release()
     assert code == daemon.EXIT_ALREADY_RUNNING
     assert not daemon.state_path(tmp_path).exists()
+
+
+# ---------- start / status with a real daemon (CA-02, CA-03, CA-04, CA-14) ----------
+
+
+@pytest.fixture
+def accepting_server() -> Iterator[ThreadedServer]:
+    async def handler(ws: ServerConnection) -> None:
+        register = json.loads(await ws.recv())
+        if register.get("token") != TOKEN:
+            await ws.close(code=1008, reason="Invalid runner token")
+            return
+        await ws.send(json.dumps({"type": "RUNNER_REGISTERED", "runner_id": "r", "heartbeat_interval_seconds": 0.1}))
+        async for _ in ws:
+            pass
+
+    server = ThreadedServer(handler)
+    yield server
+    server.close()
+
+
+def wait_for(predicate: Any, timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out")
+        time.sleep(0.05)
+
+
+def test_start_runs_a_detached_daemon_that_status_reports_until_it_dies(
+    tmp_path: Path, accepting_server: ThreadedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, root = tmp_path / "home", tmp_path / "root"
+    root.mkdir()
+    save_config(home, RunnerConfig(f"ws://127.0.0.1:{accepting_server.port}", TOKEN, root, "laptop"))
+    # A token left in the environment by the old flow must not reach the daemon either.
+    monkeypatch.setenv("AGENTIC_RUNNER_TOKEN", TOKEN)
+    cli = CliRunner()
+
+    result = cli.invoke(app, ["start", "--home", str(home)])
+    assert result.exit_code == 0, result.output
+    match = re.search(r"Runner iniciado \(PID (\d+)\)\. Logs em (\S+)", result.output)
+    assert match is not None, result.output
+    pid = int(match.group(1))
+    assert Path(match.group(2)) == home.resolve() / "runner.log"
+    try:
+        # Its own session: closing the terminal (SIGHUP to the terminal's session) does not reach it.
+        assert os.getsid(pid) == pid
+        listing = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        assert "agentic_runner run" in listing and TOKEN not in listing
+
+        wait_for(lambda: "Conexão: online" in cli.invoke(app, ["status", "--home", str(home)]).output)
+        wait_for(lambda: (daemon.read_state(home.resolve()) or {}).get("last_heartbeat") is not None)
+        status = cli.invoke(app, ["status", "--home", str(home)])
+        assert status.exit_code == 0, status.output
+        for expected in (f"rodando (PID {pid})", f"Pasta raiz: {root}", "Jobs ativos: 0 de 1", "runner.log", "agd_pat_abc123…"):
+            assert expected in status.output
+        assert TOKEN not in status.output
+
+        again = cli.invoke(app, ["start", "--home", str(home)])
+        assert again.exit_code == 0 and f"já está rodando (PID {pid})" in again.output
+    finally:
+        os.kill(pid, signal.SIGKILL)
+    wait_for(lambda: daemon.running_pid(home.resolve()) is None)
+
+    stopped = cli.invoke(app, ["status", "--home", str(home)])
+    assert stopped.exit_code == 3
+    assert "parado" in stopped.output and "runner.log" in stopped.output
+    assert TOKEN not in (home / "runner.log").read_text()
+
+
+def test_start_reports_a_daemon_that_exits_right_away(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    save_config(home, RunnerConfig("ws://127.0.0.1:9", TOKEN, tmp_path, "laptop"))
+    (home / "permissions.toml").write_text("not toml")
+    result = CliRunner().invoke(app, ["start", "--home", str(home)])
+    assert result.exit_code == 1
+    assert "Não foi possível iniciar o runner" in result.output
+    assert "Invalid permissions file" in result.output
