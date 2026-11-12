@@ -29,6 +29,10 @@ class ActiveJob:
     takes_slot: bool = True
 
 
+# A runner session whose token was revoked or expired is closed with this code and reason (D3).
+TOKEN_REVOKED_CLOSE_CODE = 1008
+TOKEN_REVOKED_REASON = "Token revogado"
+
 # Kinds that take one of the runner's slots; discover turns run outside the limit (FR-011).
 SLOT_KINDS = frozenset({JobKind.CARD, JobKind.EPIC})
 
@@ -138,6 +142,23 @@ class ConnectionManager:
             if job_id in conn.active_jobs:
                 return conn
         return None
+
+    def token_ids(self) -> set[uuid.UUID]:
+        """Tokens of the sessions online, checked by the heartbeat monitor for expiry (D3)."""
+        return {conn.token_id for conn in self._runners.values()}
+
+    async def disconnect_token(self, token_id: uuid.UUID) -> int:
+        """Closes the sessions of a revoked or expired runner token with 1008 "Token revogado" (D3, CA-06).
+
+        Only closes: each session's handler then releases its jobs and marks the machine offline, as for any
+        disconnect. The runner stops reconnecting because the token now fails authentication."""
+        conns = [conn for conn in self._runners.values() if conn.token_id == token_id]
+        for conn in conns:
+            try:
+                await conn.socket.close(code=TOKEN_REVOKED_CLOSE_CODE, reason=TOKEN_REVOKED_REASON)
+            except Exception:  # noqa: BLE001 - already gone: its handler cleans up
+                logger.info("Runner %s socket already closed", conn.name)
+        return len(conns)
 
     def stale_runners(self, timeout_seconds: float) -> list[RunnerConnection]:
         deadline = time.monotonic() - timeout_seconds

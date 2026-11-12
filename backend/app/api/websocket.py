@@ -33,6 +33,7 @@ from app.schemas.ws_messages import (
     RunnerRepos,
     runner_message_adapter,
 )
+from app.services import personal_tokens
 from app.services import projects as project_service
 from app.services import runners as runner_service
 from app.services.connection_manager import RunnerConnection, manager
@@ -180,7 +181,8 @@ async def runners_endpoint(websocket: WebSocket) -> None:
 
 async def heartbeat_monitor() -> None:
     """Drops machines silent for longer than the heartbeat timeout (default 30s): the `runners` row goes
-    offline and the browsers of the projects it served get RUNNER_STATUS. Registering again marks it online."""
+    offline and the browsers of the projects it served get RUNNER_STATUS. Registering again marks it online.
+    Each tick also closes the sessions whose token expired (D3)."""
     settings = get_settings()
     while True:
         await asyncio.sleep(settings.heartbeat_check_interval_seconds)
@@ -191,6 +193,11 @@ async def heartbeat_monitor() -> None:
             except Exception:  # noqa: BLE001 - one failing machine must not stop the monitor
                 logger.exception("Failed to mark runner %s offline", conn.name)
             await _close_quietly(conn, status.WS_1001_GOING_AWAY)
+        try:
+            async with db.session() as session:
+                await personal_tokens.disconnect_invalid_runner_tokens(session)
+        except Exception:  # noqa: BLE001 - retried on the next tick
+            logger.exception("Failed to check the tokens of connected runners")
 
 
 async def _close_quietly(conn: RunnerConnection, code: int, reason: str | None = None) -> None:
