@@ -1,7 +1,7 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
-import type { AgentRun, Epic, Project, ServerEvent, SlotQueue, TaskCard } from '../types/api';
+import type { AgentRun, Epic, ServerEvent, SlotQueue, TaskCard } from '../types/api';
 import { epicLogKey, logStore, taskLogKey } from './logStore';
 import { discoverLogStore } from './useDiscoverLog';
 
@@ -164,13 +164,6 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       // Agent versions and the column chains shown in an open card change too.
       void client.invalidateQueries({ queryKey: ['cardChain'] });
       break;
-    case 'RUNNER_STATUS': {
-      const patch = (p: Project): Project =>
-        p.id === projectId ? { ...p, runner_online: event.online, runners: event.runners } : p;
-      client.setQueryData<Project>(queryKeys.project(projectId), (old) => (old ? patch(old) : old));
-      client.setQueryData<Project[]>(queryKeys.projects, (old) => old?.map(patch));
-      break;
-    }
     case 'DISCOVER_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.idea(event.idea_id) });

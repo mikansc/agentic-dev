@@ -5,7 +5,6 @@ import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { queryKeys } from '../../hooks/useWebSocket';
-import type { RunnerPageState } from '../../pages/RunnerPage';
 import { isSettingsPath, parseProjectPath, projectPath } from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
@@ -83,8 +82,7 @@ export function AppShell() {
               setCreating(false);
               void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
               touch(p.id);
-              const state: RunnerPageState = { runnerToken: p.runner_token };
-              void navigate(projectPath(p.id, 'runner'), { state });
+              void navigate(projectPath(p.id, 'runner'));
             }}
           />
         )}

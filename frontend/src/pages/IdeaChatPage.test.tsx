@@ -20,10 +20,10 @@ function pipelineWithDiscover(linked = true): Pipeline {
   return { ...emptyPipeline(), discover: linked ? [{ agent_id: 'disc', chain_previous: false }] : [] };
 }
 
-function renderPage(idea: Idea, { online = true, pipeline = pipelineWithDiscover() } = {}) {
+function renderPage(idea: Idea, { pipeline = pipelineWithDiscover() } = {}) {
   vi.spyOn(api, 'getIdea').mockResolvedValue(idea);
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
-  return renderWithProviders(withProject(<IdeaChatPage />, makeProject({ runner_online: online })), {
+  return renderWithProviders(withProject(<IdeaChatPage />, makeProject()), {
     route: `/projects/p1/discover/${idea.id}`,
     path: '/projects/:projectId/discover/:ideaId',
   });
@@ -92,13 +92,6 @@ describe('IdeaChatPage', () => {
     renderPage(makeIdea({ active_turn: turn }));
     await userEvent.click(await screen.findByRole('button', { name: /interromper/i }));
     expect(cancel).toHaveBeenCalledWith('i1', 't9');
-  });
-
-  it('blocks the input with a notice when the runner is offline', async () => {
-    renderPage(makeIdea(), { online: false });
-    expect(await screen.findByTestId('chat-input-blocked')).toHaveTextContent(/runner offline/i);
-    expect(input()).toBeDisabled();
-    expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
   });
 
   it('offers "Reenviar" on the latest failed message only', async () => {

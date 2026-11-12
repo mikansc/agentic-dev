@@ -68,7 +68,7 @@ describe('TokensPage', () => {
     expect(within(revoked).queryByRole('button', { name: /revogar/i })).not.toBeInTheDocument();
   });
 
-  it('labels runner tokens and filters the list by scope', async () => {
+  it('labels runner tokens', async () => {
     vi.spyOn(api, 'listTokens').mockResolvedValue([
       makeToken({ id: 'r', name: 'runner one', scope: 'runner' }),
       makeToken({ id: 'w', name: 'write one' }),
@@ -77,9 +77,7 @@ describe('TokensPage', () => {
 
     const runner = (await screen.findByText('runner one')).closest('tr')!;
     expect(within(runner).getByText('Runner')).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText('Filtrar por escopo'), 'runner');
-    expect(screen.getByText('runner one')).toBeInTheDocument();
-    expect(screen.queryByText('write one')).not.toBeInTheDocument();
+    expect(screen.getByText('write one')).toBeInTheDocument();
   });
 
   it('creates a runner token and warns that it only connects a runner', async () => {

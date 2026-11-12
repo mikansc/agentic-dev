@@ -86,10 +86,6 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     default_branch: 'main',
     created_at: '2026-10-25T00:00:00Z',
     updated_at: '2026-10-25T00:00:00Z',
-    runner_token_prefix: 'proj_tok_ab',
-    runner_online: false,
-    runners: [],
-    max_parallel: 2,
     worktree_setup_command: null,
     ...overrides,
   };
