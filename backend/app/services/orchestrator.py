@@ -94,9 +94,6 @@ from app.services.errors import (
 
 logger = logging.getLogger(__name__)
 
-# Global dispatch limit until AD-137 applies each machine's `runners.max_parallel` (epic D-07).
-DEFAULT_MAX_PARALLEL = 2
-
 # Column key -> built-in runner actions executed before the column's agents. Only the default
 # columns have them: custom columns (c_<hex>) run just their agents (feature 026, research R8).
 COLUMN_ACTIONS: dict[str, list[str]] = {
@@ -291,8 +288,9 @@ class Orchestrator:
                 if not queue:
                     return
                 for item in queue:
-                    if self.connections.pick_runner(project_id, DEFAULT_MAX_PARALLEL) is None:
-                        break
+                    owner = item.requested_by_id
+                    if self.connections.pick_runner(owner, project_id) is None:
+                        continue
                     # The head of the queue takes the free slot: no "queue not empty" check.
                     if isinstance(item, Epic):
                         await self.dispatch_epic_job(session, item, inherit_slot=True)
@@ -488,7 +486,7 @@ class Orchestrator:
             if not self.connections.has_runner(card.project_id):
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
-            runner = self.connections.pick_runner(card.project_id, DEFAULT_MAX_PARALLEL)
+            runner = self.connections.pick_runner(card.requested_by_id, card.project_id)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, card.project_id, except_card=card.id)
             ):
@@ -1086,7 +1084,7 @@ class Orchestrator:
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
                 return
-            runner = self.connections.pick_runner(epic.project_id, DEFAULT_MAX_PARALLEL)
+            runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, epic.project_id, except_epic=epic.id)
             ):
@@ -1134,7 +1132,7 @@ class Orchestrator:
     async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
         """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
         project = await session.get(Project, epic.project_id)
-        runner = self.connections.pick_runner(epic.project_id)
+        runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id, slots=False)
         if project is None or runner is None or epic.job_id is not None:
             return False
         if epic.job_action is None:
@@ -1214,7 +1212,7 @@ class Orchestrator:
         Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
         False is returned; the outcome is committed either way.
         """
-        runner = self.connections.pick_runner(idea.project_id)
+        runner = self.connections.pick_runner(turn.requested_by_id, idea.project_id, slots=False)
         project = await session.get(Project, idea.project_id)
         assert project is not None
         trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None

@@ -46,11 +46,11 @@ class _NullSocket:
         pass
 
 
-def _conn(project_id: uuid.UUID, name: str, *kinds: JobKind) -> RunnerConnection:
+def _conn(project_id: uuid.UUID, name: str, *kinds: JobKind, owner: uuid.UUID | None = None) -> RunnerConnection:
     conn = RunnerConnection(
         socket=_NullSocket(),
         runner_id=uuid.uuid4(),
-        owner_id=uuid.uuid4(),
+        owner_id=owner or uuid.uuid4(),
         token_id=uuid.uuid4(),
         name=name,
         projects=frozenset({project_id}),
@@ -207,31 +207,34 @@ async def test_has_runner() -> None:
     assert manager.has_runner(uuid.uuid4()) is False
 
 
-async def test_pick_runner_without_limit_counts_every_job() -> None:
-    pid = uuid.uuid4()
-    busy = _conn(pid, "busy", JobKind.DISCOVER, JobKind.DISCOVER)
-    idle = _conn(pid, "idle", JobKind.CARD)
+async def test_pick_runner_without_slots_counts_every_job() -> None:
+    pid, owner = uuid.uuid4(), uuid.uuid4()
+    busy = _conn(pid, "busy", JobKind.DISCOVER, JobKind.DISCOVER, owner=owner)
+    idle = _conn(pid, "idle", JobKind.CARD, owner=owner)
     manager = await _manager(busy, idle)
-    assert manager.pick_runner(pid) is idle
-    assert manager.pick_runner(uuid.uuid4()) is None
+    assert manager.pick_runner(owner, pid, slots=False) is idle
+    # Another user's machines never take this user's jobs (D1).
+    assert manager.pick_runner(uuid.uuid4(), pid, slots=False) is None
 
 
-async def test_pick_runner_with_limit_uses_slot_jobs() -> None:
-    pid = uuid.uuid4()
+async def test_pick_runner_with_free_slot_uses_slot_jobs() -> None:
+    pid, owner = uuid.uuid4(), uuid.uuid4()
     # Discover turns do not take a slot: "chatty" has 0 slot jobs despite 3 jobs in flight.
-    chatty = _conn(pid, "chatty", JobKind.DISCOVER, JobKind.DISCOVER, JobKind.DISCOVER)
-    working = _conn(pid, "working", JobKind.CARD)
+    chatty = _conn(pid, "chatty", JobKind.DISCOVER, JobKind.DISCOVER, JobKind.DISCOVER, owner=owner)
+    working = _conn(pid, "working", JobKind.CARD, owner=owner)
+    for conn in (chatty, working):
+        conn.max_parallel = 2
     manager = await _manager(chatty, working)
-    assert manager.pick_runner(pid, max_parallel=2) is chatty
+    assert manager.pick_runner(owner, pid) is chatty
     chatty.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.EPIC)
     chatty.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.CARD, uuid.uuid4())
     # chatty is full (2 slot jobs); working still has a free slot.
-    assert manager.pick_runner(pid, max_parallel=2) is working
+    assert manager.pick_runner(owner, pid) is working
     working.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.EPIC)
-    assert manager.pick_runner(pid, max_parallel=2) is None
+    assert manager.pick_runner(owner, pid) is None
     # Without a limit (discover) a runner is always returned.
-    assert manager.pick_runner(pid) is not None
-    assert manager.pick_runner(uuid.uuid4(), max_parallel=2) is None
+    assert manager.pick_runner(owner, pid, slots=False) is not None
+    assert manager.pick_runner(uuid.uuid4(), pid) is None
 
 
 def _move_to_doing(client: TestClient, project_id: str) -> dict[str, Any]:

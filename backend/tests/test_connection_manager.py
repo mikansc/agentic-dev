@@ -70,3 +70,72 @@ async def test_find_job_ignores_the_served_projects() -> None:
     await manager.add_runner(conn)
     assert manager.find_job(job) is conn
     assert manager.find_job(uuid.uuid4()) is None
+
+
+# ---------- dispatch among the requester's machines (AD-137, D1, D5, D17) ----------
+
+
+async def test_jobs_never_go_to_a_colleagues_machine() -> None:
+    project = uuid.uuid4()
+    manager = ConnectionManager()
+    mine, theirs = _conn(project), _conn(project)
+    for conn in (mine, theirs):
+        await manager.add_runner(conn)
+    assert manager.pick_runner(mine.owner_id, project) is mine
+    assert manager.pick_runner(theirs.owner_id, project) is theirs
+    assert manager.pick_runner(uuid.uuid4(), project) is None
+    assert manager.has_runner_for(mine.owner_id, project)
+    assert not manager.has_runner_for(uuid.uuid4(), project)
+
+
+async def test_a_machine_without_the_clone_is_only_the_fallback() -> None:
+    project = uuid.uuid4()
+    owner = uuid.uuid4()
+    manager = ConnectionManager()
+    with_clone = _conn(project, owner=owner)
+    without_clone = _conn(owner=owner)
+    for conn in (with_clone, without_clone):
+        await manager.add_runner(conn)
+    # The machine with the clone takes the project's jobs, even when it is not the least busy.
+    assert manager.pick_runner(owner, project) is with_clone
+    with_clone.max_parallel = 1
+    with_clone.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.CARD, uuid.uuid4())
+    # A project no machine clones still goes to one of the owner's machines, which then fails with the
+    # runner's message; it does not stay queued (D6).
+    assert manager.pick_runner(owner, uuid.uuid4()) is without_clone
+
+
+async def test_the_least_busy_machine_with_the_clone_takes_the_job() -> None:
+    project, owner = uuid.uuid4(), uuid.uuid4()
+    manager = ConnectionManager()
+    busy, idle = _conn(project, owner=owner), _conn(project, owner=owner)
+    busy.max_parallel = idle.max_parallel = 1
+    busy.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.CARD, uuid.uuid4())
+    for conn in (busy, idle):
+        await manager.add_runner(conn)
+    assert manager.pick_runner(owner, project) is idle
+    idle.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.CARD, uuid.uuid4())
+    # Both machines are at their limit: no free slot.
+    assert manager.pick_runner(owner, project) is None
+
+
+async def test_a_full_machine_is_skipped_even_when_it_is_less_busy() -> None:
+    project, owner = uuid.uuid4(), uuid.uuid4()
+    manager = ConnectionManager()
+    full, free = _conn(project, owner=owner), _conn(project, owner=owner)
+    full.max_parallel = 1
+    full.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.EPIC)
+    for conn in (full, free):
+        await manager.add_runner(conn)
+    assert manager.pick_runner(owner, project) is free
+
+
+async def test_discover_turns_ignore_the_slot_limit() -> None:
+    project, owner = uuid.uuid4(), uuid.uuid4()
+    manager = ConnectionManager()
+    full = _conn(project, owner=owner)
+    full.max_parallel = 1
+    full.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.CARD, uuid.uuid4())
+    await manager.add_runner(full)
+    assert manager.pick_runner(owner, project) is None
+    assert manager.pick_runner(owner, project, slots=False) is full

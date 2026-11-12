@@ -86,6 +86,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             token_id=runner.token_id,
             name=runner.name,
             projects=projects,
+            max_parallel=runner.max_parallel,
         )
         return conn, runner.max_parallel
 

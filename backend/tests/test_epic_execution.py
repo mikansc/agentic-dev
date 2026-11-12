@@ -6,7 +6,15 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app.services.orchestrator import orchestrator
-from tests.conftest import default_board, make_agent, make_project, runner_online, set_column_pipelines, sync_runner
+from tests.conftest import (
+    default_board,
+    make_agent,
+    make_project,
+    runner_online,
+    set_column_pipelines,
+    set_machine_limit,
+    sync_runner,
+)
 from tests.test_epic_technical import (
     THREE,
     approve,
@@ -229,10 +237,8 @@ def test_without_a_runner_the_job_waits_and_leaves_when_one_connects(client: Tes
     assert "desconectou" in client.get(epic_url(epic)).json()["prepare_error"]
 
 
-def test_epic_jobs_wait_for_a_free_slot(client: TestClient, monkeypatch) -> None:
-    from app.services import orchestrator as orchestrator_module
-
-    monkeypatch.setattr(orchestrator_module, "DEFAULT_MAX_PARALLEL", 1)
+def test_epic_jobs_wait_for_a_free_slot(client: TestClient) -> None:
+    set_machine_limit(1)
     project = make_project(client)
     with runner_online(client, project) as runner:
         first, _, prepare = refine_and_approve(client, project, runner)
