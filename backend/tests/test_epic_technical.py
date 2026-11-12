@@ -15,6 +15,7 @@ from tests.conftest import (
     default_board,
     finish_discover_turn,
     get_idea,
+    get_user,
     make_epic,
     make_epic_cards,
     make_project,
@@ -407,10 +408,10 @@ def approve(client: TestClient, epic: dict[str, Any], revision: int = 1, board_i
 def test_approve_records_the_gate_and_starts_preparing(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import epic_execution
 
-    prepared: list[str] = []
+    prepared: list[tuple[str, uuid.UUID | None]] = []
 
-    async def fake_start(session: AsyncSession, epic: Epic) -> None:
-        prepared.append(str(epic.id))
+    async def fake_start(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
+        prepared.append((str(epic.id), requested_by))
 
     monkeypatch.setattr(epic_execution, "start_preparation", fake_start)
     project = make_project(client)
@@ -425,7 +426,8 @@ def test_approve_records_the_gate_and_starts_preparing(client: TestClient, monke
     assert body["status"] == "preparing"
     assert body["approved_at"] is not None and body["approved_by"] == ADMIN_LOGIN
     assert body["approved_revision"] == 1 and body["target_board_id"] == other.json()["id"]
-    assert prepared == [epic["id"]]
+    # The preparation runs on the approver's runners (D1).
+    assert prepared == [(epic["id"], get_user().id)]
 
 
 def test_approve_refusals(client: TestClient) -> None:

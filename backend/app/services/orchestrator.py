@@ -364,12 +364,18 @@ class Orchestrator:
         position: int | None = None,
         force: bool = False,
         inherit_slot: bool = False,
+        requested_by: uuid.UUID | None = None,
     ) -> TaskCard:
         """Moves the card and runs the new column. `inherit_slot` is set only by the auto-advance, whose
-        card takes the slot its finished job just freed instead of joining the queue (research R22)."""
+        card takes the slot its finished job just freed instead of joining the queue (research R22).
+
+        `requested_by` is the user who moved it, whose runners run the column (D1); the auto-advance
+        passes none and the card keeps the previous step's requester."""
         if card.is_archived:
             raise ConflictError("Archived cards cannot be moved")
         await board_service.get_active_column(session, card.board_id, column)
+        if requested_by is not None:
+            card.requested_by_id = requested_by
         if card.column == column:
             if position is not None:
                 card.position = position
@@ -655,16 +661,26 @@ class Orchestrator:
         await self.broadcast_card(card)
         return card
 
-    async def retry_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
+    async def retry_card(
+        self, session: AsyncSession, card: TaskCard, *, requested_by: uuid.UUID | None = None
+    ) -> TaskCard:
         if card.status not in RETRYABLE:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
+        if requested_by is not None:
+            card.requested_by_id = requested_by
         # Retry always runs the whole chain, even over a queued restart.
         card.resume_step_index = None
         await self.trigger_column(session, card, retry=True)
         return card
 
     async def restart_step(
-        self, session: AsyncSession, card: TaskCard, step_index: int, agent_id: uuid.UUID
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        step_index: int,
+        agent_id: uuid.UUID,
+        *,
+        requested_by: uuid.UUID | None = None,
     ) -> TaskCard:
         """Runs the chain again from `step_index` as the automatic flow would (feature 016, R1):
         a new job with steps `step_index..end`, fed the output of the previous step."""
@@ -682,6 +698,8 @@ class Orchestrator:
             raise CardBusyError(card_chain.CARD_BUSY)
         card.status = CardStatus.QUEUED
         card.last_error = None
+        if requested_by is not None:
+            card.requested_by_id = requested_by
         previous_output = card_chain.previous_output_for(steps, latest, step_index)
         await self._dispatch_card_job(session, card, steps, step_index, previous_output, retry=True)
         return card

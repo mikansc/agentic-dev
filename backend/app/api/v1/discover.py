@@ -48,20 +48,27 @@ async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
 
 
 @router.post("/ideas/{idea_id}/messages", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
-async def send_message(idea_id: uuid.UUID, data: IdeaMessageCreate, session: SessionDep) -> IdeaRead:
-    return await service.send_message(session, idea_id, data.text)
+async def send_message(
+    idea_id: uuid.UUID, data: IdeaMessageCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """The turn runs on the runners of the user who sent the message (D1)."""
+    return await service.send_message(session, idea_id, data.text, user.id)
 
 
 @router.post("/ideas/{idea_id}/answers", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
-async def answer_questions(idea_id: uuid.UUID, data: IdeaAnswersCreate, session: SessionDep) -> IdeaRead:
-    return await service.answer_questions(session, idea_id, data.question_message_id, data.answers)
+async def answer_questions(
+    idea_id: uuid.UUID, data: IdeaAnswersCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    return await service.answer_questions(session, idea_id, data.question_message_id, data.answers, user.id)
 
 
 @router.post(
     "/ideas/{idea_id}/messages/{message_id}/retry", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED
 )
-async def retry_message(idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep) -> IdeaRead:
-    return await service.retry_message(session, idea_id, message_id)
+async def retry_message(
+    idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    return await service.retry_message(session, idea_id, message_id, user.id)
 
 
 @router.post("/ideas/{idea_id}/turns/{turn_id}/cancel", response_model=IdeaRead)
@@ -70,9 +77,9 @@ async def cancel_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDe
 
 
 @router.post("/ideas/{idea_id}/close", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
-async def close_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+async def close_idea(idea_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
     """Starts the close turn; the PRD draft lands on the idea when it finishes."""
-    return await service.close_idea(session, idea_id)
+    return await service.close_idea(session, idea_id, user.id)
 
 
 @router.post("/ideas/{idea_id}/confirm", response_model=IdeaConfirmed, status_code=status.HTTP_201_CREATED)

@@ -106,9 +106,11 @@ async def start_technical(
 @router.post(
     "/projects/{project_id}/epics/{epic_id}/technical/close", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
 )
-async def close_technical(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+async def close_technical(
+    project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
     """Asks the technical agent for the summary and decisions; the round closes when they arrive."""
-    await technical_service.close_round(session, await _get(session, project_id, epic_id))
+    await technical_service.close_round(session, await _get(session, project_id, epic_id), user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
@@ -135,18 +137,22 @@ async def approve_epic(
 
 
 @router.post("/projects/{project_id}/epics/{epic_id}/prepare/retry", response_model=EpicRead)
-async def retry_preparation(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+async def retry_preparation(
+    project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
     """Repeats the preparation step that failed (only in prepare_failed)."""
-    await execution_service.retry_preparation(session, await _get(session, project_id, epic_id))
+    await execution_service.retry_preparation(session, await _get(session, project_id, epic_id), user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
 @router.post(
     "/projects/{project_id}/epics/{epic_id}/cards/generate", response_model=EpicRead, status_code=status.HTTP_202_ACCEPTED
 )
-async def generate_cards(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicRead:
+async def generate_cards(
+    project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
     """Generates cards for the decisions changed since the last generation (executing epics re-approved)."""
-    await execution_service.generate_for_changes(session, await _get(session, project_id, epic_id))
+    await execution_service.generate_for_changes(session, await _get(session, project_id, epic_id), user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 

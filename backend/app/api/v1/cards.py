@@ -182,11 +182,11 @@ async def create_card_handoff(
 
 @router.post("/cards/{card_id}/steps/{step_index}/restart", response_model=TaskCardRead)
 async def restart_card_step(
-    card_id: uuid.UUID, step_index: int, data: StepActionRequest, session: SessionDep
+    card_id: uuid.UUID, step_index: int, data: StepActionRequest, session: SessionDep, user: CurrentUserDep
 ) -> TaskCard:
     """Runs the chain again from this agent, with the previous agent's output and current agent versions."""
     card = await _get_active_card(session, card_id)
-    return await orchestrator.restart_step(session, card, step_index, data.agent_id)
+    return await orchestrator.restart_step(session, card, step_index, data.agent_id, requested_by=user.id)
 
 
 @router.post("/cards/{card_id}/steps/{step_index}/stop", response_model=TaskCardRead)
@@ -197,14 +197,17 @@ async def stop_card_step(card_id: uuid.UUID, step_index: int, data: StepActionRe
 
 
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)
-async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep) -> TaskCard:
+async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, user: CurrentUserDep) -> TaskCard:
+    """The column's agents run on the runners of the user who moved the card (D1)."""
     card = await _get_active_card(session, card_id)
-    return await orchestrator.move_card(session, card, data.column, position=data.position, force=data.force)
+    return await orchestrator.move_card(
+        session, card, data.column, position=data.position, force=data.force, requested_by=user.id
+    )
 
 
 @router.post("/cards/{card_id}/retry", response_model=TaskCardRead)
-async def retry_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
-    return await orchestrator.retry_card(session, await _get_active_card(session, card_id))
+async def retry_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> TaskCard:
+    return await orchestrator.retry_card(session, await _get_active_card(session, card_id), requested_by=user.id)
 
 
 @router.post("/cards/{card_id}/cancel", response_model=TaskCardRead)
