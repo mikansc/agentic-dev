@@ -7,10 +7,12 @@ the automatic steps; the dispatch picks among that user's machines.
 import uuid
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DiscoverTurn, TaskCard
+from app.services import repo_access
 from tests.conftest import (
     finish_discover_turn,
     get_user,
@@ -119,3 +121,48 @@ def test_discover_turns_record_who_sent_the_message(client: TestClient) -> None:
 
     assert _turn_requester(first) == get_user().id
     assert _turn_requester(reply.json()["active_turn"]["id"]) == get_user().id
+
+
+# ---------- repository access at dispatch (D2) ----------
+
+
+def _access(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[str]:
+    """Makes GitHub answer `answer` for every user; returns the repositories asked about."""
+    asked: list[str] = []
+
+    async def check(session: AsyncSession, user: Any, repo_url: str) -> str:
+        asked.append(repo_url)
+        return answer
+
+    monkeypatch.setattr(repo_access, "check_access", check)
+    return asked
+
+
+def test_denied_access_refuses_the_dispatch_in_portuguese(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    asked = _access(monkeypatch, "denied")
+    with runner_online(client, project) as runner:
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        retried = client.post(f"/api/v1/cards/{card['id']}/retry")
+        idea = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"})
+        sent = sync_runner(runner)
+
+    assert moved.status_code == 403, moved.text
+    assert moved.json()["code"] == "repo_access_denied"
+    assert moved.json()["detail"] == repo_access.DISPATCH_DENIED
+    assert retried.status_code == 403 and idea.status_code == 403
+    assert asked and set(asked) == {project["repo_url"]}
+    assert _dispatches(sent) == [] and _dispatches(sent, "DISCOVER_DISPATCH") == []
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["column"] == "backlog"
+
+
+def test_unknown_access_does_not_block_the_dispatch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    _access(monkeypatch, "unknown")
+    with runner_online(client, project) as runner:
+        _move(client, card)
+        [dispatch] = _dispatches(sync_runner(runner))
+
+    assert dispatch["task_id"] == card["id"]

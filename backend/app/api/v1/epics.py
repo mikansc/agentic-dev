@@ -25,6 +25,7 @@ from app.services import epic_report as report_service
 from app.services import epic_technical as technical_service
 from app.services import epics as service
 from app.services import projects as project_service
+from app.services import repo_access
 from app.services import usage as usage_service
 from app.services.errors import ArchivePermanentError, NotFoundError
 
@@ -99,7 +100,9 @@ async def start_technical(
 ) -> EpicRead:
     """Creates the technical conversation with its initial round; its first turn is already running.
     The conversation is then driven through the Discover routes (/ideas/{technical_conversation_id}/…)."""
-    await technical_service.start_technical(session, await _get(session, project_id, epic_id), user.id)
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id)
+    await technical_service.start_technical(session, epic, user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
@@ -110,7 +113,9 @@ async def close_technical(
     project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
 ) -> EpicRead:
     """Asks the technical agent for the summary and decisions; the round closes when they arrive."""
-    await technical_service.close_round(session, await _get(session, project_id, epic_id), user.id)
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id)
+    await technical_service.close_round(session, epic, user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
@@ -122,6 +127,7 @@ async def review_technical(
 ) -> EpicRead:
     """Opens a review round on the given decisions; an approved epic loses its approval (cards untouched)."""
     epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id)
     await technical_service.submit_review(session, epic, data.revision, data.items, user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
@@ -132,6 +138,7 @@ async def approve_epic(
 ) -> EpicRead:
     """Approves the technical epic at `revision`; its cards will go to `board_id`. The epic starts preparing."""
     epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id)
     await service.approve_epic(session, epic, data.revision, data.board_id, user)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
@@ -141,7 +148,9 @@ async def retry_preparation(
     project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
 ) -> EpicRead:
     """Repeats the preparation step that failed (only in prepare_failed)."""
-    await execution_service.retry_preparation(session, await _get(session, project_id, epic_id), user.id)
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id)
+    await execution_service.retry_preparation(session, epic, user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
@@ -152,7 +161,9 @@ async def generate_cards(
     project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
 ) -> EpicRead:
     """Generates cards for the decisions changed since the last generation (executing epics re-approved)."""
-    await execution_service.generate_for_changes(session, await _get(session, project_id, epic_id), user.id)
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id)
+    await execution_service.generate_for_changes(session, epic, user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 

@@ -25,6 +25,7 @@ from app.services import cards as card_service
 from app.services import epics as epic_service
 from app.services import handoffs as handoff_service
 from app.services import projects as project_service
+from app.services import repo_access
 from app.services.errors import CardNotFoundError, ConflictError, ValidationFailed
 from app.services.orchestrator import active_card_filter, get_card, orchestrator
 
@@ -186,6 +187,7 @@ async def restart_card_step(
 ) -> TaskCard:
     """Runs the chain again from this agent, with the previous agent's output and current agent versions."""
     card = await _get_active_card(session, card_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id)
     return await orchestrator.restart_step(session, card, step_index, data.agent_id, requested_by=user.id)
 
 
@@ -198,8 +200,10 @@ async def stop_card_step(card_id: uuid.UUID, step_index: int, data: StepActionRe
 
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)
 async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, user: CurrentUserDep) -> TaskCard:
-    """The column's agents run on the runners of the user who moved the card (D1)."""
+    """The column's agents run on the runners of the user who moved the card (D1), if GitHub does not
+    deny them the repository (D2)."""
     card = await _get_active_card(session, card_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id)
     return await orchestrator.move_card(
         session, card, data.column, position=data.position, force=data.force, requested_by=user.id
     )
@@ -207,7 +211,9 @@ async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, use
 
 @router.post("/cards/{card_id}/retry", response_model=TaskCardRead)
 async def retry_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> TaskCard:
-    return await orchestrator.retry_card(session, await _get_active_card(session, card_id), requested_by=user.id)
+    card = await _get_active_card(session, card_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id)
+    return await orchestrator.retry_card(session, card, requested_by=user.id)
 
 
 @router.post("/cards/{card_id}/cancel", response_model=TaskCardRead)
