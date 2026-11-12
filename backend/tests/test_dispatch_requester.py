@@ -16,13 +16,18 @@ from app.services import repo_access
 from tests.conftest import (
     finish_discover_turn,
     get_user,
+    issue_token,
+    machine_online,
+    machine_token,
     make_agent,
     make_project,
     run_db,
     runner_online,
     set_column_pipelines,
+    set_machine_limit,
     sync_runner,
 )
+from tests.test_epic_technical import approve, refined_epic
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. Quem vai exportar?"}
 
@@ -166,3 +171,102 @@ def test_unknown_access_does_not_block_the_dispatch(client: TestClient, monkeypa
         [dispatch] = _dispatches(sync_runner(runner))
 
     assert dispatch["task_id"] == card["id"]
+
+
+# ---------- runner selection among the requester's machines (D1, D5, D6, D17) ----------
+
+
+def test_a_colleagues_runner_does_not_take_the_card_and_ours_starts_it(client: TestClient, login_as: Any) -> None:
+    project = _project(client)
+    colleague, _ = login_as()
+    peer_token = machine_token(colleague, project, "colleague-laptop")
+
+    with machine_online(client, peer_token, "colleague-laptop") as peer:
+        card = _card(client, project["id"])
+        moved = _move(client, card)
+        assert moved["status"] == "queued"
+        assert _dispatches(sync_runner(peer)) == []
+
+    # The card leaves when a machine of the user who moved it connects (D6).
+    with runner_online(client, project) as runner:
+        [dispatch] = _dispatches(sync_runner(runner))
+    assert dispatch["task_id"] == card["id"]
+
+
+def test_the_least_busy_machine_of_the_requester_takes_each_job(client: TestClient) -> None:
+    project = _project(client)
+    first_token = machine_token(client, project, "a-laptop")
+    second_token = machine_token(client, project, "b-laptop")
+    with (
+        machine_online(client, first_token, "a-laptop") as first,
+        machine_online(client, second_token, "b-laptop") as second,
+    ):
+        first_card = _card(client, project["id"], "First")
+        second_card = _card(client, project["id"], "Second")
+        _move(client, first_card)
+        _move(client, second_card)
+        sent_first = _dispatches(sync_runner(first))
+        sent_second = _dispatches(sync_runner(second))
+
+    # The first job goes to the first machine in the stable order; the second to the idle one.
+    assert [d["task_id"] for d in sent_first] == [first_card["id"]]
+    assert [d["task_id"] for d in sent_second] == [second_card["id"]]
+
+
+def test_a_project_nobody_clones_goes_to_the_least_busy_machine_and_fails_there(client: TestClient) -> None:
+    project = _project(client)
+    # A machine of the requester whose root folder has no clone for this project.
+    token = issue_token(client, name="no-clone-laptop")["token"]
+    with machine_online(client, token, sync=False) as runner:
+        card = _card(client, project["id"])
+        _move(client, card)
+        [dispatch] = _dispatches(sync_runner(runner))
+    assert dispatch["task_id"] == card["id"]
+
+
+def test_a_full_machine_leaves_the_next_card_waiting_for_a_slot(client: TestClient) -> None:
+    project = _project(client)
+    set_machine_limit(1)
+    with runner_online(client, project) as runner:
+        blocker = _card(client, project["id"], "Blocker")
+        _move(client, blocker)
+        [first] = _dispatches(sync_runner(runner))
+        waiting = _card(client, project["id"], "Waiting")
+        assert _move(client, waiting)["status"] == "waiting_slot"
+        assert _dispatches(sync_runner(runner)) == []
+
+        runner.send_json({"type": "JOB_FINISHED", "task_id": blocker["id"], "job_id": first["job_id"], "status": "success"})
+        [next_job] = _dispatches(sync_runner(runner))
+    assert next_job["task_id"] == waiting["id"]
+
+
+def test_an_epic_job_waits_for_a_runner_of_who_approved_it(client: TestClient, login_as: Any) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+    colleague, _ = login_as()
+    peer_token = machine_token(colleague, project, "colleague-laptop")
+
+    with machine_online(client, peer_token, "colleague-laptop") as peer:
+        approved = approve(client, epic)
+        assert approved.json()["job_state"] == "queued"
+        assert [m for m in sync_runner(peer) if m["type"] == "EPIC_DISPATCH"] == []
+
+    with runner_online(client, project) as runner:
+        [prepare] = [m for m in sync_runner(runner) if m["type"] == "EPIC_DISPATCH"]
+    assert prepare["action"] == "prepare"
+
+
+def test_discover_runs_on_the_requesters_machine_outside_the_slot_limit(client: TestClient) -> None:
+    project = _project(client)
+    set_machine_limit(1)
+    with runner_online(client, project) as runner:
+        card = _card(client, project["id"], "Blocker")
+        _move(client, card)
+        [job] = _dispatches(sync_runner(runner))
+        response = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"})
+        assert response.status_code == 201, response.text
+        sent = sync_runner(runner)
+
+    assert job["task_id"] == card["id"]
+    assert [m for m in sent if m["type"] == "DISCOVER_DISPATCH"]

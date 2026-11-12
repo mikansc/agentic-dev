@@ -467,7 +467,7 @@ def chain_card(client: TestClient, project_id: str, status: str = "failed", **va
 # ---------- discover (feature 019) ----------
 
 
-def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, Any]:
+def register_runner(ws: Any, token: str, name: str = "dev-laptop", *, sync: bool = True) -> dict[str, Any]:
     """Registers a fake Local Runner speaking the current protocol on an open /ws/runners session."""
     from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 
@@ -483,9 +483,11 @@ def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, 
     )
     reply: dict[str, Any] = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
-    # Feature 028: the worktree reconciliation always follows the registration (research R2).
-    sync: dict[str, Any] = ws.receive_json()
-    assert sync["type"] == "WORKTREE_SYNC", sync
+    # Feature 028: the worktree reconciliation always follows the registration (research R2); a machine
+    # that serves no project has nothing to reconcile and gets no message (AD-137).
+    if sync:
+        message: dict[str, Any] = ws.receive_json()
+        assert message["type"] == "WORKTREE_SYNC", message
     return reply
 
 
@@ -494,6 +496,15 @@ def runner_online(client: TestClient, project: dict[str, Any], name: str = "dev-
     """A fake runner connected to `project` for the duration of the block; yields its socket."""
     with client.websocket_connect("/ws/runners") as ws:
         register_runner(ws, project["runner_token"], name)
+        yield ws
+
+
+@contextlib.contextmanager
+def machine_online(client: TestClient, token: str, name: str = "dev-laptop", *, sync: bool = True) -> Iterator[Any]:
+    """A fake machine connected with `token`, for tests that need an owner's machine other than the
+    project's default one (AD-137); yields its socket."""
+    with client.websocket_connect("/ws/runners") as ws:
+        register_runner(ws, token, name, sync=sync)
         yield ws
 
 

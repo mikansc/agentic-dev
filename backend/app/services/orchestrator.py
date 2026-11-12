@@ -197,23 +197,26 @@ class Orchestrator:
         )
 
     @staticmethod
-    async def _queued_epics(session: AsyncSession, project_id: uuid.UUID) -> list[Epic]:
-        """Active epics whose job (prepare, update_adrs, generate_cards) waits to be dispatched (US4)."""
-        return list(
-            (
-                await session.scalars(
-                    select(Epic)
-                    .where(
-                        Epic.project_id == project_id,
-                        Epic.job_queued_at.is_not(None),
-                        Epic.job_id.is_(None),
-                        Epic.job_action.in_(epic_execution.SLOT_ACTIONS),
-                        Epic.archived_at.is_(None),
-                    )
-                    .order_by(Epic.job_queued_at, Epic.id)
-                )
-            ).all()
+    async def _queued_epics(
+        session: AsyncSession,
+        project_id: uuid.UUID | None = None,
+        *,
+        owner_id: uuid.UUID | None = None,
+    ) -> list[Epic]:
+        """Active epics whose job (prepare, update_adrs, generate_cards) waits to be dispatched (US4).
+
+        `project_id` limits it to one project; `owner_id` to the epics the user triggered (AD-137)."""
+        query = select(Epic).where(
+            Epic.job_queued_at.is_not(None),
+            Epic.job_id.is_(None),
+            Epic.job_action.in_(epic_execution.SLOT_ACTIONS),
+            Epic.archived_at.is_(None),
         )
+        if project_id is not None:
+            query = query.where(Epic.project_id == project_id)
+        if owner_id is not None:
+            query = query.where(Epic.requested_by_id == owner_id)
+        return list((await session.scalars(query.order_by(Epic.job_queued_at, Epic.id))).all())
 
     async def _queue(
         self, session: AsyncSession, project_id: uuid.UUID, card_statuses: Iterable[CardStatus]
@@ -231,19 +234,25 @@ class Orchestrator:
     async def _queue_not_empty(
         self,
         session: AsyncSession,
-        project_id: uuid.UUID,
+        owner_id: uuid.UUID | None,
         *,
         except_card: uuid.UUID | None = None,
         except_epic: uuid.UUID | None = None,
     ) -> bool:
-        """Whether a card or an epic job of the project is waiting for a free slot."""
-        if any(epic.id != except_epic for epic in await self._queued_epics(session, project_id)):
+        """Whether a card or an epic job of the user is waiting for a free slot, in any of their projects
+        (the queue is drained across the owner's projects, D6)."""
+        if owner_id is None:
+            return False
+        if any(
+            epic.id != except_epic
+            for epic in await self._queued_epics(session, owner_id=owner_id)
+        ):
             return True
         card = await session.scalar(
             select(TaskCard.id)
             .outerjoin(Epic, Epic.id == TaskCard.epic_id)
             .where(
-                TaskCard.project_id == project_id,
+                TaskCard.requested_by_id == owner_id,
                 TaskCard.status == CardStatus.WAITING_SLOT,
                 TaskCard.is_archived.is_(False),
                 active_card_filter(),
@@ -257,9 +266,14 @@ class Orchestrator:
         """Items waiting for a free slot, with their global position in the project (research R24)."""
         items: list[SlotQueueItem] = []
         queue = await self._queue(session, project_id, (CardStatus.WAITING_SLOT,))
-        if not self.connections.has_runner(project_id):
-            # Without a runner, epic jobs wait for one, not for a slot (like `queued` cards).
-            queue = [item for item in queue if not isinstance(item, Epic)]
+        # An epic job waits for a slot only when the user who asked for it has a machine online;
+        # otherwise it waits for a runner, like `queued` cards.
+        queue = [
+            item
+            for item in queue
+            if not isinstance(item, Epic)
+            or self.connections.has_runner_for(item.requested_by_id, project_id)
+        ]
         for position, item in enumerate(queue, start=1):
             if isinstance(item, Epic):
                 items.append(SlotQueueItem(kind="epic", epic_id=item.id, position=position))
@@ -297,9 +311,13 @@ class Orchestrator:
                     else:
                         await self.trigger_column(session, item, inherit_slot=True)
                 if self.connections.has_runner(project_id):
-                    # Every slot is busy: cards that waited for a runner now wait for a slot, keeping
-                    # their place (research R19).
-                    leftover = await self._queued_cards(session, project_id, (CardStatus.QUEUED,))
+                    # Every slot is busy: cards whose requester has a machine now wait for a slot,
+                    # keeping their place (research R19). Cards of a user without a machine stay queued.
+                    leftover = [
+                        card
+                        for card in await self._queued_cards(session, project_id, (CardStatus.QUEUED,))
+                        if self.connections.has_runner_for(card.requested_by_id, project_id)
+                    ]
                     for card in leftover:
                         card.status = CardStatus.WAITING_SLOT
                         card.queued_at = card.queued_at or utcnow()
@@ -482,13 +500,19 @@ class Orchestrator:
                 return
         project = await session.get(Project, card.project_id)
         assert project is not None
+        owner_id = card.requested_by_id
         async with self._slot_lock(card.project_id):
-            if not self.connections.has_runner(card.project_id):
+            if owner_id is None:
+                # A legacy row nobody asked for: it runs nowhere, not even on a colleague's machine (D17).
+                logger.info("Card %s has no requester; it waits as queued (AD-137, D17)", card.id)
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
-            runner = self.connections.pick_runner(card.requested_by_id, card.project_id)
+            if not self.connections.has_runner_for(owner_id, card.project_id):
+                await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
+                return
+            runner = self.connections.pick_runner(owner_id, card.project_id)
             if runner is None or (
-                not inherit_slot and await self._queue_not_empty(session, card.project_id, except_card=card.id)
+                not inherit_slot and await self._queue_not_empty(session, owner_id, except_card=card.id)
             ):
                 await self._enqueue_card(session, card, CardStatus.WAITING_SLOT, start_index)
                 await self.broadcast_slot_queue(card.project_id)
@@ -1080,17 +1104,23 @@ class Orchestrator:
         project's queue (FIFO with the cards, research R5) until `drain_queue` picks it."""
         project = await session.get(Project, epic.project_id)
         assert project is not None
+        owner_id = epic.requested_by_id
         async with self._slot_lock(epic.project_id):
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
                 return
-            runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id)
+            if owner_id is None or not self.connections.has_runner_for(owner_id, epic.project_id):
+                # Nobody who asked for it has a machine online: the job waits for one (D17).
+                if owner_id is None:
+                    logger.info("Epic %s has no requester; its job waits as queued (AD-137, D17)", epic.id)
+                await self.broadcast_epic(epic)
+                return
+            runner = self.connections.pick_runner(owner_id, epic.project_id)
             if runner is None or (
-                not inherit_slot and await self._queue_not_empty(session, epic.project_id, except_epic=epic.id)
+                not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
             ):
                 await self.broadcast_epic(epic)
-                if self.connections.has_runner(epic.project_id):
-                    await self.broadcast_slot_queue(epic.project_id)
+                await self.broadcast_slot_queue(epic.project_id)
                 return
             job_id = uuid.uuid4()
             specs: list[StepSpec] = []
@@ -1158,7 +1188,7 @@ class Orchestrator:
             if project_id is not None:
                 query = query.where(Epic.project_id == project_id)
             for epic in (await session.scalars(query)).all():
-                if self.connections.has_runner(epic.project_id):
+                if self.connections.has_runner_for(epic.requested_by_id, epic.project_id):
                     await self.dispatch_pr_job(session, epic)
 
     async def run_pr_poller(self) -> None:
