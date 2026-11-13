@@ -6,6 +6,10 @@ environment. The child reads the token from `config.toml`, and takes an exclusiv
 `runner.pid` for its whole life: a held lock means running, a free one means stopped, whatever PID the
 file still holds (it is then overwritten). While it runs, the child keeps `state.json` up to date from
 the client's `on_status` callbacks; `status` reads both files.
+
+`stop` (D9) signals the daemon: SIGUSR1 drains (RUNNER_DRAINING, waits for the running jobs, exits) and
+SIGTERM cancels (the jobs end as `cancelled` and their agents' process groups are killed). Either way the
+jobs' results reach the cloud before the connection closes.
 """
 
 import asyncio
@@ -38,12 +42,15 @@ logger = logging.getLogger(__name__)
 PID_FILE = "runner.pid"
 STATE_FILE = "state.json"
 START_TIMEOUT_SECONDS = 5.0
-# The client cancels running jobs on SIGTERM; their worktree cleanup may take a few seconds.
+# The daemon cancels running jobs on SIGTERM; their agents get 5 s to exit before SIGKILL (tools/process.py).
 STOP_TIMEOUT_SECONDS = 30.0
 POLL_SECONDS = 0.1
 # `status` probes the lock with a shared flock for an instant; a child starting right then retries.
 LOCK_RETRIES = 10
 SUPPORTED = sys.platform != "win32"
+# `stop --wait` drains (SIGUSR1) and `stop --cancel` cancels (SIGTERM), D9. Windows has no SIGUSR1 nor daemon.
+DRAIN_SIGNAL = signal.SIGTERM if sys.platform == "win32" else signal.SIGUSR1
+CANCEL_SIGNAL = signal.SIGTERM
 EXIT_ALREADY_RUNNING = 1
 EXIT_AUTH = 2
 
@@ -183,10 +190,18 @@ def _now() -> str:
 class StateWriter:
     """Keeps `state.json` in step with the client's status texts (D11)."""
 
-    def __init__(self, home: Path, config: RunnerConfig, jobs: Callable[[], tuple[int, int]]) -> None:
+    def __init__(
+        self,
+        home: Path,
+        config: RunnerConfig,
+        jobs: Callable[[], tuple[int, int]],
+        running: Callable[[], list[dict[str, str]]] = lambda: [],
+    ) -> None:
         self.path = state_path(home)
         # (active, limit) of the job slots, read on every update.
         self.jobs = jobs
+        # The running jobs `stop` lists (Executor.described_jobs, D9).
+        self.running = running
         self.state: dict[str, Any] = {
             "pid": os.getpid(),
             "started_at": _now(),
@@ -198,6 +213,9 @@ class StateWriter:
             "server_url": config.server_url,
             "active_jobs": 0,
             "max_parallel": 1,
+            "jobs": [],
+            # None while serving; "draining" or "cancelling" once `stop` signalled the daemon (D9).
+            "stopping": None,
         }
 
     def on_status(self, text: str) -> None:
@@ -217,13 +235,36 @@ class StateWriter:
         self.state["connection"] = connection
         self.write()
 
+    def set_stopping(self, mode: str) -> None:
+        self.state["stopping"] = mode
+        self.write()
+
     def write(self) -> None:
         with contextlib.suppress(RuntimeError):  # no event loop yet: the slots are still the defaults
             self.state["active_jobs"], self.state["max_parallel"] = self.jobs()
+        self.state["jobs"] = self.running()
         try:
             _write_json_atomic(self.path, self.state)
         except OSError as exc:
             logger.warning("Could not write %s: %s", self.path, exc)
+
+
+async def finish_jobs(client: RunnerClient, writer: StateWriter, stop: asyncio.Event, *, cancel: bool) -> None:
+    """What `stop` asked for (D9), then the daemon exits: cancel the running jobs, or drain and wait for them.
+
+    `stop` is set only after the jobs ended, so their JOB_FINISHED goes out before the connection closes."""
+    count = len(client.executor.active_jobs)
+    try:
+        if cancel:
+            logger.info("Stopping: cancelling %d running job(s)", count)
+            writer.set_stopping("cancelling")
+        else:
+            logger.info("Stopping: waiting for %d running job(s)", count)
+            writer.set_stopping("draining")
+            await client.drain()
+        await client.executor.shutdown(cancel=cancel)
+    finally:
+        stop.set()
 
 
 def serve(
@@ -244,7 +285,10 @@ def serve(
         slots = holder[0].executor.slots if holder else None
         return (slots.active, slots.limit) if slots else (0, 1)
 
-    writer = StateWriter(home, config, jobs)
+    def running() -> list[dict[str, str]]:
+        return holder[0].executor.described_jobs if holder else []
+
+    writer = StateWriter(home, config, jobs, running)
     writer.write()
     logger.info(
         "agentic-runner %s started (PID %d) · root %s · name %s", __version__, os.getpid(), config.root_dir, config.name
@@ -253,13 +297,23 @@ def serve(
     async def main() -> None:
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, stop.set)
         client = RunnerClient(
             config.server_url, config.token, config.name, make_executor, root_dir=config.root_dir,
             on_status=writer.on_status,
         )
         holder.append(client)
+        client.executor.on_jobs_change = writer.write
+        endings: set[asyncio.Task[None]] = set()
+
+        def on_signal(cancel: bool) -> None:
+            # A SIGTERM during a drain still cancels: both endings run, the jobs end and `stop` is set.
+            ending = asyncio.create_task(finish_jobs(client, writer, stop, cancel=cancel))
+            endings.add(ending)
+            ending.add_done_callback(endings.discard)
+
+        for sig in (signal.SIGINT, CANCEL_SIGNAL):
+            loop.add_signal_handler(sig, on_signal, True)
+        loop.add_signal_handler(DRAIN_SIGNAL, on_signal, False)
         await client.run_forever(stop)
 
     try:
@@ -280,9 +334,9 @@ def serve(
 
 
 def terminate(home: Path, pid: int, timeout: float = STOP_TIMEOUT_SECONDS) -> bool:
-    """Asks the daemon to stop (SIGTERM) and waits for its lock; True once it is free.
+    """Asks the daemon to stop, cancelling its jobs (SIGTERM), and waits for its lock; True once it is free.
 
-    Used by `setup` to restart with a new configuration; the `stop` command is another card."""
+    Used by `setup` to restart with a new configuration."""
     with contextlib.suppress(ProcessLookupError):
         os.kill(pid, signal.SIGTERM)
     deadline = time.monotonic() + timeout

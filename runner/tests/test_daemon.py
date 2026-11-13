@@ -22,6 +22,8 @@ from agentic_runner.cli import app
 from agentic_runner.client import HEARTBEAT_STATUS
 from agentic_runner.config import RunnerConfig, save_config
 from agentic_runner.executor import Executor
+from tests.conftest import card_job
+from tests.test_client import FakeServer, make_client, wait_until
 
 TOKEN = "agd_pat_abc123SECRETpartThatMustNeverLeak"
 
@@ -258,3 +260,63 @@ def test_start_reports_a_daemon_that_exits_right_away(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert "Não foi possível iniciar o runner" in result.output
     assert "Invalid permissions file" in result.output
+
+
+# ---------- stop: drain or cancel (D9) ----------
+
+
+async def test_finish_jobs_cancels_and_reports_before_closing(tmp_path: Path, repo: Path) -> None:
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo)
+        writer = daemon.StateWriter(tmp_path, sample(tmp_path), lambda: (0, 1), lambda: client.executor.described_jobs)
+        client.executor.on_jobs_change = writer.write
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo go; sleep 30"}])))
+        await wait_until(lambda: any(m.get("chunk") == "go\n" for m in fake.of("LOG_STREAM")))
+        assert [job["job_id"] for job in (daemon.read_state(tmp_path) or {})["jobs"]] == ["job-1"]
+
+        await asyncio.wait_for(daemon.finish_jobs(client, writer, stop, cancel=True), 15)
+        await asyncio.wait_for(task, 5)
+    assert [m["status"] for m in fake.of("JOB_FINISHED")] == ["cancelled"]
+    assert fake.of("RUNNER_DRAINING") == []
+    state = daemon.read_state(tmp_path) or {}
+    assert (state["stopping"], state["jobs"]) == ("cancelling", [])
+
+
+async def test_finish_jobs_drains_and_waits_for_the_running_job(tmp_path: Path, repo: Path) -> None:
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo)
+        writer = daemon.StateWriter(tmp_path, sample(tmp_path), lambda: (0, 1))
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo go; sleep 1; echo done"}])))
+        await wait_until(lambda: any(m.get("chunk") == "go\n" for m in fake.of("LOG_STREAM")))
+
+        await asyncio.wait_for(daemon.finish_jobs(client, writer, stop, cancel=False), 15)
+        await asyncio.wait_for(task, 5)
+    kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_DRAINING", "JOB_FINISHED")]
+    assert kinds == ["RUNNER_DRAINING", "JOB_FINISHED"]
+    assert fake.of("JOB_FINISHED")[0]["status"] == "success"
+    assert (daemon.read_state(tmp_path) or {})["stopping"] == "draining"
+
+
+def test_serve_drains_on_sigusr1_and_exits(tmp_path: Path, accepting_server: ThreadedServer) -> None:
+    config = sample(tmp_path, f"ws://127.0.0.1:{accepting_server.port}")
+
+    def drain_once_online() -> None:
+        wait_for(lambda: (daemon.read_state(tmp_path) or {}).get("connection") == "online")
+        os.kill(os.getpid(), daemon.DRAIN_SIGNAL)
+
+    signaller = threading.Thread(target=drain_once_online, daemon=True)
+    signaller.start()
+    code = daemon.serve(tmp_path, config, lambda c: Executor(c.root_dir, c.send, data_dir=tmp_path / "data"))
+    signaller.join(5)
+    assert code == 0
+    state = daemon.read_state(tmp_path) or {}
+    assert (state["connection"], state["stopping"], state["jobs"]) == ("stopped", "draining", [])
+    assert daemon.running_pid(tmp_path) is None
