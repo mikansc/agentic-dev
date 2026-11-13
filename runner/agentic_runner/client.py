@@ -91,6 +91,8 @@ class RunnerClient:
         self._pending: collections.deque[dict[str, Any]] = collections.deque(maxlen=buffer_size)
         self._send_lock = asyncio.Lock()
         self.registered = asyncio.Event()
+        # `agentic-runner stop` waits for the running jobs (SIGUSR1, D9): the cloud sends no new ones.
+        self.draining = False
 
     async def send(self, message: dict[str, Any]) -> None:
         async with self._send_lock:
@@ -163,6 +165,9 @@ class RunnerClient:
 
             await self._apply_max_parallel(reply)
             self._ws = ws
+            if self.draining:
+                # A new session is a new connection in the cloud: it does not know about the drain yet.
+                await ws.send(json.dumps({"type": "RUNNER_DRAINING"}))
             self.registered.set()
             self.on_status("online")
             await self._flush_pending(ws)
@@ -180,6 +185,18 @@ class RunnerClient:
                 heartbeat.cancel()
                 watcher.cancel()
                 stopper.cancel()
+
+    async def drain(self) -> None:
+        """Drain mode (D9): tells the cloud to send no more jobs here, now or right after the next registration.
+
+        Jobs dispatched before the cloud reads RUNNER_DRAINING still run: the protocol has no way to give one
+        back, and refusing it would fail or cancel the user's card."""
+        if self.draining:
+            return
+        self.draining = True
+        logger.info("Draining: no new jobs, waiting for %d running job(s)", len(self.executor.active_jobs))
+        if self._ws is not None:
+            await self.send({"type": "RUNNER_DRAINING"})
 
     async def _apply_max_parallel(self, message: dict[str, Any]) -> None:
         """Follows the machine's `max_parallel` (D6); a missing or invalid value keeps the current limit."""
@@ -215,6 +232,8 @@ class RunnerClient:
         kind = message.get("type")
         if kind in ("JOB_DISPATCH", "EPIC_DISPATCH"):
             target = message.get("task_id") or f"{message.get('action')} of epic {message.get('epic_id')}"
+            if self.draining:
+                logger.warning("Job %s dispatched before the cloud saw the drain: running it", target)
             self.on_status(f"job received: {target}")
             self.executor.submit(message)
         elif kind == "DISCOVER_DISPATCH":
