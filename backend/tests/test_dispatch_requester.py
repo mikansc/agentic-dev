@@ -11,8 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import DiscoverTurn, TaskCard
-from app.services import repo_access
+from app.models import DiscoverTurn, GitHubAuthorization, TaskCard
+from app.services import github_auth, repo_access
+from app.services.errors import GitHubUnavailableError
+from app.services.github_client import GitHubRepo, GitHubTokenRevokedError
 from tests.conftest import (
     RUNNER_REPOS,
     finish_discover_turn,
@@ -31,6 +33,7 @@ from tests.conftest import (
     sync_runner,
 )
 from tests.test_epic_technical import approve, refined_epic
+from tests.test_github_repos import authorize
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. Quem vai exportar?"}
 
@@ -173,6 +176,158 @@ def test_unknown_access_does_not_block_the_dispatch(client: TestClient, monkeypa
         _move(client, card)
         [dispatch] = _dispatches(sync_runner(runner))
 
+    assert dispatch["task_id"] == card["id"]
+
+
+# The real dispatch gate, taken before the autouse `github_repo_access` fixture grants every dispatch.
+_REAL_DISPATCH_ACCESS = repo_access._dispatch_access
+
+
+class _GitHub:
+    """What GitHub answers about any repository: `granted`, `denied`, `down` or `revoked` (a 401)."""
+
+    def __init__(self, answer: str) -> None:
+        self.answer = answer
+
+    async def get_repo(self, token: str, owner: str, repo: str) -> GitHubRepo | None:
+        if self.answer == "down":
+            raise GitHubUnavailableError("GitHub is unavailable")
+        if self.answer == "revoked":
+            raise GitHubTokenRevokedError
+        if self.answer == "denied":
+            return None
+        return GitHubRepo(f"{owner}/{repo}", f"https://github.com/{owner}/{repo}", "main", True, owner)
+
+
+def _real_gate(monkeypatch: pytest.MonkeyPatch, answer: str = "granted") -> _GitHub:
+    """Dispatches go through the real gate, with GitHub answering `answer` (changeable later)."""
+    github = _GitHub(answer)
+    monkeypatch.setattr(repo_access, "_dispatch_access", _REAL_DISPATCH_ACCESS)
+    monkeypatch.setattr(repo_access, "get_github_client", lambda: github)
+    return github
+
+
+def _drop_authorization() -> None:
+    user_id = get_user().id
+
+    async def work(session: AsyncSession) -> None:
+        await github_auth.delete(session, user_id)
+
+    run_db(work)
+
+
+def _authorization_stored() -> bool:
+    user_id = get_user().id
+
+    async def work(session: AsyncSession) -> bool:
+        return await session.get(GitHubAuthorization, user_id) is not None
+
+    return run_db(work)
+
+
+def _any_dispatch(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [m for m in messages if m["type"].endswith("_DISPATCH")]
+
+
+def _refused_to_sign_in(response: Any) -> bool:
+    body = response.json()
+    return bool(
+        response.status_code == 409
+        and body["code"] == "github_authorization_required"
+        and body["detail"] == repo_access.DISPATCH_SIGN_IN
+    )
+
+
+@pytest.mark.parametrize("answer", ["granted", "down"])
+def test_granted_or_github_down_lets_the_dispatch_go(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    _real_gate(monkeypatch, answer)
+    authorize()
+    with runner_online(client, project) as runner:
+        _move(client, card)
+        [dispatch] = _dispatches(sync_runner(runner))
+
+    assert dispatch["task_id"] == card["id"]
+
+
+def test_denied_by_github_refuses_the_dispatch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    _real_gate(monkeypatch, "denied")
+    authorize()
+    with runner_online(client, project) as runner:
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        sent = sync_runner(runner)
+
+    assert (moved.status_code, moved.json()["code"]) == (403, "repo_access_denied")
+    assert moved.json()["detail"] == repo_access.DISPATCH_DENIED
+    assert _any_dispatch(sent) == []
+
+
+def test_without_github_authorization_every_dispatch_is_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    _real_gate(monkeypatch)
+    authorize()
+    with runner_online(client, project) as runner:
+        idea = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"}).json()
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        epic, _ = refined_epic(client, project, runner)
+        # `granted` is still cached for this repository: the missing authorization wins over it.
+        _drop_authorization()
+        responses = {
+            "move": client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}),
+            "retry": client.post(f"/api/v1/cards/{card['id']}/retry"),
+            "restart": client.post(f"/api/v1/cards/{card['id']}/steps/0/restart", json={"agent_id": str(uuid.uuid4())}),
+            "new idea": client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Outra ideia"}),
+            "idea message": client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Só admins"}),
+            "approve epic": approve(client, epic),
+        }
+        sent = sync_runner(runner)
+
+    assert {name: _refused_to_sign_in(r) for name, r in responses.items()} == dict.fromkeys(responses, True)
+    assert _any_dispatch(sent) == []
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["column"] == "backlog"
+    assert _requester(card) is None
+
+
+def test_a_401_drops_the_authorization_and_the_next_dispatch_is_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    github = _real_gate(monkeypatch, "revoked")
+    authorize()
+    with runner_online(client, project) as runner:
+        first = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        github.answer = "granted"
+        second = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        sent = sync_runner(runner)
+
+    assert _refused_to_sign_in(first) and _refused_to_sign_in(second)
+    assert not _authorization_stored()
+    assert _any_dispatch(sent) == []
+
+
+def test_signing_in_with_github_again_lets_the_dispatch_go_at_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    _real_gate(monkeypatch)
+    with runner_online(client, project) as runner:
+        refused = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        authorize()
+        _move(client, card)
+        [dispatch] = _dispatches(sync_runner(runner))
+
+    assert _refused_to_sign_in(refused)
     assert dispatch["task_id"] == card["id"]
 
 
