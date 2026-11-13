@@ -1127,6 +1127,17 @@ async def test_step_without_agent_env_keeps_the_inherited_environment(repo: Path
     assert "https://inherited.test|" in rec.output()
 
 
+async def test_runner_settings_do_not_reach_the_agent(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The runner's token and home stay out of the agents' environment (D16).
+    monkeypatch.setenv("AGENTIC_RUNNER_TOKEN", "agd_pat_secret-runner-token")
+    monkeypatch.setenv("AGENTIC_RUNNER_HOME", "/runner/home")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://inherited.test")
+    probe = "printf '[%s|%s|%s]' \"$AGENTIC_RUNNER_TOKEN\" \"$AGENTIC_RUNNER_HOME\" \"$ANTHROPIC_BASE_URL\""
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=probe).run_card_job(card_job([{"name": "Dev"}]))
+    assert "[||https://inherited.test]" in rec.output()
+
+
 SENTINEL = "sk-sentinel-7f3a9c"
 
 
