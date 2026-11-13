@@ -1,0 +1,19 @@
+# Repository Guidelines
+
+## 1. Graphify para Consultas no Repositório
+- Sempre utilize o `graphify` para entender a arquitetura, relacionamentos e componentes da base de código:
+  - `graphify query "<pergunta>"`: Busca contextual no grafo de conhecimento.
+  - `graphify path "<A>" "<B>"`: Caminho e conexões entre nós/componentes.
+  - `graphify explain "<conceito>"`: Explicação focada de um nó e suas dependências.
+  - `graphify affected "<nó>"`: Análise de impacto e nós afetados reversamente.
+  - `graphify god-nodes`: Principais hubs arquiteturais.
+
+## 2. RTK para Comandos no Repositório
+- Sempre execute os comandos de terminal envelopados pelo `rtk` para otimização e redução de tokens:
+  - Git: `rtk git status`, `rtk git diff`, `rtk git log`, `rtk git branch`
+  - Busca: `rtk rg <pattern>`, `rtk grep <pattern>`
+  - Listagem e arquivos: `rtk ls`, `rtk tree`, `rtk find`, `rtk read <file>`
+  - Testes e linters: `rtk test`, `rtk pytest`, `rtk vitest`, `rtk lint`, `rtk tsc`
+  - Gerenciadores de pacote: `rtk pnpm`, `rtk npm`, `rtk bun`, `rtk cargo`
+  - Containers e infra: `rtk docker`, `rtk kubectl`
+  - Use `rtk bypass <comando>` apenas se a saída crua for estritamente necessária.
