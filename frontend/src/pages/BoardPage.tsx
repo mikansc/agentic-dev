@@ -6,6 +6,7 @@ import styled from 'styled-components';
 import { Board } from '../components/kanban/Board';
 import { BoardSelector } from '../components/kanban/BoardSelector';
 import { CardFormDialog } from '../components/kanban/CardFormDialog';
+import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -117,6 +118,7 @@ export function BoardPage() {
           <Plus size={14} /> Novo card
         </Button>
       </Row>
+      <RunnerOfflineBanner projectId={project.id} boardId={board.id} epicId={epicId} />
       <Board key={board.id} projectId={project.id} boardId={board.id} epicId={epicId} onOpenCard={openCard} />
       {creating && <CardFormDialog projectId={project.id} boardId={board.id} onClose={() => setCreating(false)} />}
     </>

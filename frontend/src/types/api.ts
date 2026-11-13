@@ -260,6 +260,12 @@ export interface Pipeline {
 
 export type PipelineKey = keyof Pipeline;
 
+/** Who asked for a card's work: `name` is the user's name or GitHub login, null when unknown (D13). */
+export interface RequestedBy {
+  id: string;
+  name: string | null;
+}
+
 export interface TaskCard {
   id: string;
   project_id: string;
@@ -282,6 +288,8 @@ export interface TaskCard {
   current_job_id: string | null;
   /** Chain step a queued restart resumes from (feature 016); null = the whole chain. */
   resume_step_index: number | null;
+  /** Who triggered the card's last dispatch, whose runner runs it (D13); null when never dispatched. */
+  requested_by?: RequestedBy | null;
   /** Traceability to the epic: PRD requirements and technical decisions the card serves (feature 029). */
   requirement_refs?: string[];
   decision_keys?: string[];

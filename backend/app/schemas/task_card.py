@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -53,6 +54,21 @@ class TaskCardUpdate(BaseModel):
         return self
 
 
+class RequestedByRead(BaseModel):
+    """Who asked for a card's work (D13): just enough for "Aguardando runner de <nome>"."""
+
+    id: uuid.UUID
+    # The user's name, else the GitHub login; None when neither is known yet (never the email).
+    name: str | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_user(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return value
+        return {"id": value.id, "name": value.name or value.github_login}
+
+
 class TaskCardRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -76,6 +92,8 @@ class TaskCardRead(BaseModel):
     last_error: str | None
     current_job_id: uuid.UUID | None
     resume_step_index: int | None
+    # Who triggered the card's last dispatch (AD-137); null on cards never dispatched (D13).
+    requested_by: RequestedByRead | None = None
     # Feature 029: traceability to the epic and the card's pull request.
     requirement_refs: list[str] = []
     decision_keys: list[str] = []

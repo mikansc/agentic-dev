@@ -12,6 +12,7 @@ from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
 from app.models.types import JSONType, str_enum
 
 from app.models.epic import Epic
+from app.models.user import User
 
 if TYPE_CHECKING:
     from app.models.board import KanbanBoard
@@ -69,6 +70,8 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     board: Mapped["KanbanBoard"] = relationship(lazy="joined", innerjoin=True)
     # Joined like the board: card reads show the epic's title (feature 029).
     epic: Mapped["Epic | None"] = relationship(back_populates="cards", lazy="joined")
+    # Joined too: the board tells the user's queued cards from a colleague's (D13). Set it with the id.
+    requested_by_user: Mapped["User | None"] = relationship(lazy="joined")
     logs: Mapped[list["AgentRunLog"]] = relationship(
         back_populates="card", cascade="all, delete-orphan", order_by="AgentRunLog.seq"
     )
@@ -78,6 +81,13 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
         """Title of the epic when it is loaded (it is joined on every query); None otherwise, never a lazy load."""
         epic = inspect(self).attrs.epic.loaded_value
         return epic.title if isinstance(epic, Epic) else None
+
+    @property
+    def requested_by(self) -> User | None:
+        """Who asked for the card's work when that user is loaded with the card; never a lazy load, and
+        None while the loaded user is not the current `requested_by_id` (changed and not reloaded)."""
+        user = inspect(self).attrs.requested_by_user.loaded_value
+        return user if isinstance(user, User) and user.id == self.requested_by_id else None
 
     @property
     def key(self) -> str:

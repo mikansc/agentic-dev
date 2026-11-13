@@ -43,6 +43,7 @@ from app.models import (
     Project,
     TaskCard,
     TechDecision,
+    User,
 )
 from app.models.enums import JobKind
 from app.models.mixins import utcnow
@@ -128,6 +129,13 @@ def active_card_filter() -> ColumnElement[bool]:
     Use with `outerjoin(Epic, Epic.id == TaskCard.epic_id)`.
     """
     return or_(TaskCard.epic_id.is_(None), Epic.archived_at.is_(None))
+
+
+async def set_requester(session: AsyncSession, card: TaskCard, user_id: uuid.UUID) -> None:
+    """Records who triggered the card's dispatch (D1) with the user loaded too, so the card events that
+    follow carry the new requester (D13) rather than the one loaded before."""
+    card.requested_by_id = user_id
+    card.requested_by_user = await session.get(User, user_id)
 
 
 def branch_name_for(card: TaskCard) -> str:
@@ -439,7 +447,7 @@ class Orchestrator:
             raise ConflictError("Archived cards cannot be moved")
         await board_service.get_active_column(session, card.board_id, column)
         if requested_by is not None:
-            card.requested_by_id = requested_by
+            await set_requester(session, card, requested_by)
         if card.column == column:
             if position is not None:
                 card.position = position
@@ -737,7 +745,7 @@ class Orchestrator:
         if card.status not in RETRYABLE:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
         if requested_by is not None:
-            card.requested_by_id = requested_by
+            await set_requester(session, card, requested_by)
         # Retry always runs the whole chain, even over a queued restart.
         card.resume_step_index = None
         await self.trigger_column(session, card, retry=True)
@@ -769,7 +777,7 @@ class Orchestrator:
         card.status = CardStatus.QUEUED
         card.last_error = None
         if requested_by is not None:
-            card.requested_by_id = requested_by
+            await set_requester(session, card, requested_by)
         previous_output = card_chain.previous_output_for(steps, latest, step_index)
         await self._dispatch_card_job(session, card, steps, step_index, previous_output, retry=True)
         return card
