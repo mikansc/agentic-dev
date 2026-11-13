@@ -29,6 +29,7 @@ from app.schemas.ws_messages import (
     JobFinished,
     JobStarted,
     LogStreamMsg,
+    RunnerDraining,
     RunnerRegister,
     RunnerRegistered,
     RunnerRepos,
@@ -173,6 +174,10 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     pass
                 case RunnerRepos():
                     await update_repos(conn, msg)
+                case RunnerDraining():
+                    # `agentic-runner stop` waits for the running jobs: new ones go elsewhere or stay queued (D9).
+                    conn.draining = True
+                    logger.info("Runner %s draining: %d job(s) still running", conn.name, len(conn.active_jobs))
                 case RunnerRegister():
                     await websocket.send_json(ErrorMsg(detail="Already registered").model_dump(mode="json"))
     except (WebSocketDisconnect, WebSocketDisconnected):

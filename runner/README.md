@@ -76,6 +76,36 @@ jobs ativos e o limite da máquina, servidor, prefixo do token e o caminho do lo
 Parado (nunca iniciado, ou o processo morreu): mostra `parado`, o caminho do log e as últimas linhas de
 erro dele, e sai com código **3**.
 
+## `stop`
+
+```bash
+uv run agentic-runner stop            # pergunta, se houver jobs em andamento
+uv run agentic-runner stop --wait     # espera os jobs terminarem
+uv run agentic-runner stop --cancel   # cancela os jobs agora
+```
+
+Para o runner sem deixar processos de agente órfãos. Sem jobs em andamento, só para o runner. Com jobs,
+lista cada um (card e coluna, ação do épico ou turno de Discover, e desde quando) e pergunta se espera
+terminarem ou cancela agora. `--wait` e `--cancel` pulam a pergunta (não valem juntos); sem terminal
+interativo (script, CI), o padrão é cancelar.
+
+- **Esperar** (`SIGUSR1` no runner): o runner avisa o backend (`RUNNER_DRAINING`), que deixa de enviar jobs
+  novos a esta máquina; um card novo vai para outra máquina sua ou fica em `queued`. Os jobs em andamento
+  terminam normalmente e o runner sai. `Ctrl+C` interrompe só a espera do comando: o runner continua sem
+  receber jobs e para sozinho no fim.
+- **Cancelar** (`SIGTERM`): cada job segue o caminho do cancelamento pelo board. O grupo de processos do
+  agente recebe `SIGTERM` (e `SIGKILL` 5 s depois, se preciso) e o job termina como `cancelled`, não como
+  falha.
+
+Nos dois casos, o resultado dos jobs chega ao backend antes de a conexão fechar, e as worktrees ficam no
+disco: o backend as libera (`WORKTREE_RELEASE`/`WORKTREE_SYNC`) e o `prune` do próximo início limpa o que
+sobrar. O `stop` espera até 30 s pela saída do runner (ao esperar, contados depois que os jobs terminam) e
+então remove o `runner.pid`. Se o runner não sair a tempo, o comando informa a falha, mantém o `runner.pid` e
+sai com código 1, sem `SIGKILL` automático: confira o log e, se preciso, rode `agentic-runner stop --force`,
+que envia `SIGKILL` ao runner e aos agentes (os jobs aparecem como runner desconectado).
+
+O `setup`, ao reiniciar o runner com a nova configuração, cancela os jobs em andamento como no `--cancel`.
+
 ## Pasta do runner
 
 Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` (padrão
@@ -85,7 +115,7 @@ Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` 
 | --- | --- |
 | `config.toml` | URL, token, pasta raiz e nome (permissão 600) |
 | `runner.pid` | PID do runner; o `flock` nele marca a instância viva |
-| `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos e limite |
+| `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos (com a lista que o `stop` mostra), limite e modo de parada |
 | `runner.log` | log com data e hora, rotacionado a cada 5 MB (3 arquivos antigos); o token aparece só pelo prefixo |
 | `worktrees/` | worktrees dos jobs e do Discover |
 | `permissions.toml` | permissões extras dos agentes (opcional) |

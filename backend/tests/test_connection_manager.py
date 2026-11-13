@@ -154,3 +154,23 @@ async def test_discover_turns_ignore_the_slot_limit() -> None:
     await manager.add_runner(full)
     assert manager.pick_runner(owner, project) is None
     assert manager.pick_runner(owner, project, slots=False) is full
+
+
+async def test_a_draining_machine_takes_no_new_job() -> None:
+    project, owner = uuid.uuid4(), uuid.uuid4()
+    manager = ConnectionManager()
+    draining, other = _conn(project, owner=owner), _conn(project, owner=owner)
+    for conn in (draining, other):
+        await manager.add_runner(conn)
+    draining.draining = True
+    # `stop` waits for the draining machine's jobs: new ones go to the owner's other machine (D9).
+    assert manager.pick_runner(owner, project) is other
+    assert manager.pick_runner(owner, project, slots=False) is other
+    await manager.remove_runner(other)
+    # Its only machine is draining: the card stays `queued`, not `waiting_slot`, and no queue drains to it.
+    assert manager.pick_runner(owner, project) is None
+    assert manager.pick_runner(owner, project, slots=False) is None
+    assert not manager.has_runner_for(owner, project)
+    assert not manager.has_serving_runner_for(owner, project)
+    # Still online: the browsers of the project still see it while its jobs finish.
+    assert manager.runners_for(project) == [draining]

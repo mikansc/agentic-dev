@@ -10,6 +10,7 @@ from app.schemas.ws_messages import (
     EpicDispatch,
     JobDispatch,
     RunnerConfig,
+    RunnerDraining,
     RunnerRegister,
     RunnerRegistered,
     RunnerRepos,
@@ -49,6 +50,11 @@ def test_runner_repos_replaces_the_list() -> None:
     assert isinstance(msg, RunnerRepos) and msg.repos == ["acme/demo"]
     with pytest.raises(ValueError):
         runner_message_adapter.validate_python({"type": "RUNNER_REPOS"})
+
+
+def test_runner_draining_has_no_payload() -> None:
+    msg = runner_message_adapter.validate_python({"type": "RUNNER_DRAINING"})
+    assert isinstance(msg, RunnerDraining)
 
 
 def test_session_messages_have_no_project() -> None:

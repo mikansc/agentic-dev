@@ -57,6 +57,8 @@ class RunnerConnection:
     last_seen: float = field(default_factory=time.monotonic)
     # Jobs dispatched to this runner and not yet finished.
     active_jobs: dict[uuid.UUID, ActiveJob] = field(default_factory=dict)
+    # RUNNER_DRAINING (D9): `stop` waits for the jobs above, so no new job goes here. Gone with the session.
+    draining: bool = False
 
     @property
     def slot_jobs(self) -> int:
@@ -125,6 +127,10 @@ class ConnectionManager:
         """The owner's machines online."""
         return [self._runners[rid] for rid in self._owners.get(owner_id, ()) if rid in self._runners]
 
+    def _dispatchable(self, owner_id: uuid.UUID) -> list[RunnerConnection]:
+        """The owner's machines online that take new jobs: not draining for a `stop` (D9)."""
+        return [conn for conn in self.runners_of(owner_id) if not conn.draining]
+
     def runners_for(self, project_id: uuid.UUID) -> list[RunnerConnection]:
         """Machines online, of any owner, with the project's clone: what the project's browsers see."""
         return [conn for conn in self._runners.values() if conn.serves(project_id)]
@@ -136,10 +142,11 @@ class ConnectionManager:
     def candidates(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> list[RunnerConnection]:
         """The owner's machines online that may take the project's jobs (D1, D17): those with the clone or,
         when none has it, every machine of the owner (the job then fails there with the runner's message
-        on how to clone it). Empty without an owner: a job nobody asked for runs nowhere."""
+        on how to clone it). Empty without an owner: a job nobody asked for runs nowhere. A machine draining
+        for a `stop` is never a candidate, so its jobs go to another machine or stay `queued` (D9)."""
         if owner_id is None:
             return []
-        machines = sorted(self.runners_of(owner_id), key=lambda c: (c.name, c.runner_id))
+        machines = sorted(self._dispatchable(owner_id), key=lambda c: (c.name, c.runner_id))
         return [c for c in machines if c.serves(project_id)] or machines
 
     def has_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
@@ -151,7 +158,7 @@ class ConnectionManager:
         `queued` card to leave the queue (D6, D17). The clone-less fallback does not apply here."""
         if owner_id is None:
             return False
-        return any(conn.serves(project_id) for conn in self.runners_of(owner_id))
+        return any(conn.serves(project_id) for conn in self._dispatchable(owner_id))
 
     def pick_runner(
         self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, slots: bool = True

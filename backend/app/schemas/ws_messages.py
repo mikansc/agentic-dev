@@ -151,6 +151,14 @@ class RunnerRepos(_Msg):
     repos: list[RepoSlug]
 
 
+class RunnerDraining(_Msg):
+    """`agentic-runner stop` is waiting for the machine's jobs (D9): no new job goes to this session.
+
+    Additive, no protocol bump: older runners never send it. Lasts until the session ends."""
+
+    type: Literal["RUNNER_DRAINING"]
+
+
 class Heartbeat(_Msg):
     type: Literal["HEARTBEAT"]
 
@@ -244,6 +252,7 @@ class AgentRunFinished(_Msg):
 RunnerMessage = Annotated[
     RunnerRegister
     | RunnerRepos
+    | RunnerDraining
     | Heartbeat
     | JobStarted
     | LogStreamMsg

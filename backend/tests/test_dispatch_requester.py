@@ -522,3 +522,55 @@ def test_discover_runs_on_the_requesters_machine_outside_the_slot_limit(client: 
 
     assert job["task_id"] == card["id"]
     assert [m for m in sent if m["type"] == "DISCOVER_DISPATCH"]
+
+
+# ---------- a machine draining for `agentic-runner stop` (D9) ----------
+
+
+def test_a_draining_machine_finishes_its_job_and_the_next_card_goes_to_another(client: TestClient) -> None:
+    project = _project(client)
+    first_token = machine_token(client, project, "a-laptop")
+    second_token = machine_token(client, project, "b-laptop")
+    with (
+        machine_online(client, first_token, "a-laptop") as draining,
+        machine_online(client, second_token, "b-laptop") as other,
+    ):
+        running = _card(client, project["id"], "Running")
+        _move(client, running)
+        [dispatch] = _dispatches(sync_runner(draining))
+        draining.send_json({"type": "RUNNER_DRAINING"})
+        sync_runner(draining)
+
+        new = _card(client, project["id"], "New")
+        assert _move(client, new)["status"] != "queued"
+        assert _dispatches(sync_runner(draining)) == []
+        [elsewhere] = _dispatches(sync_runner(other))
+
+        # The draining machine's job still finishes normally, without any new job in return.
+        draining.send_json({"type": "JOB_FINISHED", "task_id": running["id"], "job_id": dispatch["job_id"], "status": "success"})
+        assert _dispatches(sync_runner(draining)) == []
+    assert elsewhere["task_id"] == new["id"]
+
+
+def test_a_card_stays_queued_while_the_only_machine_drains(client: TestClient) -> None:
+    project = _project(client)
+    with runner_online(client, project) as runner:
+        runner.send_json({"type": "RUNNER_DRAINING"})
+        sync_runner(runner)
+        card = _card(client, project["id"])
+        assert _move(client, card)["status"] == "queued"
+        assert _dispatches(sync_runner(runner)) == []
+
+
+def test_a_job_cancelled_by_stop_ends_as_cancelled(client: TestClient) -> None:
+    project = _project(client)
+    with runner_online(client, project) as runner:
+        card = _card(client, project["id"])
+        _move(client, card)
+        [dispatch] = _dispatches(sync_runner(runner))
+        # `stop --cancel` (SIGTERM): the runner cancels its jobs and reports them before closing (D9).
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": dispatch["job_id"], "status": "cancelled"})
+        sync_runner(runner)
+    response = client.get(f"/api/v1/cards/{card['id']}")
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "cancelled"

@@ -318,3 +318,41 @@ async def test_a_new_clone_is_reported_with_runner_repos(repo: Path, tmp_path: P
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
+
+
+async def test_drain_tells_the_cloud_and_again_after_reconnecting(repo: Path) -> None:
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        await client.drain()
+        await client.drain()  # idempotent: a second `stop --wait` sends nothing new
+        await wait_until(lambda: len(fake.of("RUNNER_DRAINING")) == 1)
+        assert client.draining
+        # The new session is unknown to the cloud: the runner says it again after registering (D9).
+        await fake.connections[0].close()
+        await wait_until(lambda: len(fake.of("RUNNER_DRAINING")) == 2)
+        assert fake.registrations == 2
+        stop.set()
+        await fake.connections[1].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_drain_while_offline_is_sent_on_registration(repo: Path) -> None:
+    client = RunnerClient("ws://127.0.0.1:1", "good", "r", lambda c: Executor(c.root_dir, c.send), root_dir=repo.parent)
+    await client.drain()
+    # Not buffered: the next session sends it right after RUNNER_REGISTERED.
+    assert client.draining and list(client._pending) == []
+
+
+async def test_a_job_dispatched_during_the_drain_still_runs(repo: Path) -> None:
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        await client.drain()
+        # Dispatched before the cloud read RUNNER_DRAINING: giving it back would fail the user's card.
+        await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo late"}])))
+        await wait_until(lambda: fake.of("JOB_FINISHED"))
+        assert fake.of("JOB_FINISHED")[0]["status"] == "success"
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)

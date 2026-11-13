@@ -1,7 +1,9 @@
 import logging
 import socket
+import sys
+import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -229,6 +231,120 @@ def status(home: HomeOption = None) -> None:
     if current is not None:
         console.print(f"Servidor: {current.server_url} · token {mask_token(current.token)}")
     console.print(f"Log: [cyan]{daemon.log_path(home)}[/]")
+
+
+@app.command()
+def stop(
+    home: HomeOption = None,
+    wait: Annotated[
+        bool, typer.Option("--wait", help="Espera os jobs em andamento terminarem; nenhum job novo vem para esta máquina.")
+    ] = False,
+    cancel: Annotated[
+        bool, typer.Option("--cancel", help="Cancela agora os jobs em andamento (padrão sem terminal interativo).")
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Encerra à força (SIGKILL) o runner e os agentes, quando ele não para sozinho."),
+    ] = False,
+) -> None:
+    """Para o runner. Com jobs em andamento, pergunta se espera terminarem ou cancela agora."""
+    home = _home(home)
+    if not daemon.SUPPORTED:
+        console.print("O runner em segundo plano não é suportado no Windows.")
+        raise typer.Exit(code=1)
+    if wait and cancel:
+        console.print("[red]Use --wait ou --cancel, não os dois.[/]")
+        raise typer.Exit(code=2)
+    found = daemon.daemon_status(home)
+    if not found.running or found.pid is None:
+        daemon.remove_pid_file(home)
+        console.print("O runner não está rodando.")
+        return
+    pid = found.pid
+    if force:
+        _force_stop(home, pid)
+        return
+    jobs = _running_jobs(found.state)
+    if jobs:
+        console.print(f"O runner (PID {pid}) tem {len(jobs)} job(s) em andamento:")
+        for job in jobs:
+            since = f" · desde {job['started_at']}" if job.get("started_at") else ""
+            console.print(f"  • {job.get('label') or job.get('job_id')}{since}", markup=False, highlight=False)
+        cancel = cancel or (not wait and _choose_cancel())
+    # Without running jobs (and without --cancel) the daemon drains too: a job dispatched right now is not lost.
+    if not daemon.signal_stop(pid, cancel=cancel):
+        _stopped(home, "O runner já tinha parado.")
+        return
+    if cancel:
+        if jobs:
+            console.print("Cancelando os jobs e parando o runner…")
+    else:
+        if jobs:
+            console.print("Nenhum job novo vem para esta máquina. Aguardando os jobs em andamento terminarem…")
+        _wait_for_jobs(home, pid)
+    if not daemon.wait_stopped(home):
+        console.print(
+            f"[red]O runner (PID {pid}) não parou em {daemon.STOP_TIMEOUT_SECONDS:.0f} s.[/]"
+            f" Veja o log em [cyan]{daemon.log_path(home)}[/]. Para encerrá-lo à força, junto com os agentes,"
+            " rode [bold]agentic-runner stop --force[/]."
+        )
+        _print_errors(home)
+        raise typer.Exit(code=1)
+    _stopped(home, f"Runner parado{' e jobs cancelados' if cancel and jobs else ''}.")
+
+
+def _running_jobs(state: dict[str, Any] | None) -> list[dict[str, Any]]:
+    jobs = (state or {}).get("jobs")
+    return [job for job in jobs if isinstance(job, dict)] if isinstance(jobs, list) else []
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty()
+
+
+def _choose_cancel() -> bool:
+    """Esperar ou cancelar (D9); without a terminal to ask, cancels."""
+    if not _interactive():
+        console.print("Sem terminal interativo: os jobs serão cancelados (use --wait para esperar).")
+        return True
+    while True:
+        answer: str = typer.prompt("Esperar os jobs terminarem (e) ou cancelar agora (c)?", default="", show_default=False)
+        answer = answer.strip().lower()
+        if answer in ("e", "esperar", "w", "wait"):
+            return False
+        if answer in ("c", "cancelar", "cancel"):
+            return True
+        console.print("Responda e (esperar) ou c (cancelar).")
+
+
+def _wait_for_jobs(home: Path, pid: int) -> None:
+    """Follows the drain in state.json until the daemon's jobs end; Ctrl+C leaves it draining on its own."""
+    shown: int | None = None
+    try:
+        while daemon.running_pid(home) == pid:
+            jobs = _running_jobs(daemon.daemon_status(home).state)
+            if not jobs:
+                return
+            if len(jobs) != shown:
+                shown = len(jobs)
+                console.print(f"  {shown} job(s) em andamento…")
+            time.sleep(daemon.POLL_SECONDS * 5)
+    except KeyboardInterrupt:
+        console.print("\nO runner continua sem receber jobs novos e para sozinho quando os jobs terminarem.")
+        raise typer.Exit(code=1) from None
+
+
+def _force_stop(home: Path, pid: int) -> None:
+    daemon.force_kill(pid)
+    if not daemon.wait_stopped(home, timeout=5):
+        console.print(f"[red]Não foi possível encerrar o runner (PID {pid}).[/]")
+        raise typer.Exit(code=1)
+    _stopped(home, "Runner encerrado à força. Os jobs em andamento aparecem como runner desconectado.")
+
+
+def _stopped(home: Path, message: str) -> None:
+    daemon.remove_pid_file(home)
+    console.print(message)
 
 
 def _print_errors(home: Path) -> None:

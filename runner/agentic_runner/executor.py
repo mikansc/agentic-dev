@@ -168,6 +168,18 @@ def column_label(job: dict[str, Any]) -> str:
     return str(job.get("column_name") or job["column"])
 
 
+def describe_job(job: dict[str, Any]) -> dict[str, str]:
+    """What `agentic-runner stop` lists of a running job (state.json, D9): its id, kind and a label in Portuguese."""
+    kind = str(job.get("type"))
+    if kind == "JOB_DISPATCH":
+        info = {"kind": "card", "label": f"card {job.get('title') or job.get('task_id')} (coluna {column_label(job)})"}
+    elif kind == "EPIC_DISPATCH":
+        info = {"kind": "epic", "label": f"{job.get('action')} do épico {job.get('epic_id')}"}
+    else:
+        info = {"kind": "discover", "label": f"turno de discover da ideia {job.get('idea_id')}"}
+    return {"job_id": str(job["job_id"]), **info, "started_at": _now()}
+
+
 def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
     """A chain always runs to its end (restarts too), so the job's last step is the column's last agent."""
     return bool(job["steps"]) and step["step_index"] == job["steps"][-1]["step_index"]
@@ -415,6 +427,10 @@ class Executor:
         # Clones already pruned in this run: stale worktree registrations go away on first use (FR-040).
         self._pruned: set[Path] = set()
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        # What `stop` shows of each running job (describe_job), by job id.
+        self._described: dict[str, dict[str, str]] = {}
+        # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
+        self.on_jobs_change: Callable[[], None] = lambda: None
         # WORKTREE_RELEASE / WORKTREE_SYNC run in the background, apart from jobs: JOB_CANCEL never
         # targets them and a cancelled job releases nothing (R4). Cancelled on shutdown.
         self._maintenance: set[asyncio.Task[None]] = set()
@@ -487,6 +503,10 @@ class Executor:
     def active_jobs(self) -> list[str]:
         return list(self._tasks)
 
+    @property
+    def described_jobs(self) -> list[dict[str, str]]:
+        return [self._described[job_id] for job_id in self._tasks if job_id in self._described]
+
     def submit(self, message: dict[str, Any]) -> None:
         job_id = str(message["job_id"])
         handlers = {
@@ -500,7 +520,14 @@ class Executor:
             return
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
-        task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
+        self._described[job_id] = describe_job(message)
+        task.add_done_callback(lambda _: self._job_done(job_id))
+        self.on_jobs_change()
+
+    def _job_done(self, job_id: str) -> None:
+        self._tasks.pop(job_id, None)
+        self._described.pop(job_id, None)
+        self.on_jobs_change()
 
     def cancel(self, job_id: str | None) -> bool:
         task = self._tasks.get(str(job_id)) if job_id else None
@@ -546,11 +573,21 @@ class Executor:
 
         return self._background(sync(), f"worktree-sync-{project_id}")
 
-    async def shutdown(self) -> None:
-        tasks = [*self._tasks.values(), *self._maintenance]
-        for task in tasks:
+    async def shutdown(self, cancel: bool = True) -> None:
+        """Ends the running jobs, then the maintenance tasks (D9).
+
+        `cancel` takes the JOB_CANCEL path: each job kills its agent's process group (tools/process.py) and
+        reports `cancelled`. Without it, waits for every job to end on its own, including jobs submitted while
+        waiting. Worktrees stay on disk: WORKTREE_RELEASE / WORKTREE_SYNC and the next prune remove them."""
+        if cancel:
+            for job_id in list(self._tasks):
+                self.cancel(job_id)
+        while self._tasks:
+            await asyncio.wait(list(self._tasks.values()))
+        maintenance = list(self._maintenance)
+        for task in maintenance:
             task.cancel()
-        for task in tasks:
+        for task in maintenance:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 

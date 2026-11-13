@@ -93,6 +93,73 @@ async def test_cancel_terminates_process(repo: Path) -> None:
     assert not (executor.worktrees_of(PROJECT_ID, repo).card_path("task-1") / "partial.txt").exists()
 
 
+async def wait_for(predicate: Callable[[], object]) -> None:
+    for _ in range(200):
+        if predicate():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+async def test_shutdown_with_cancel_kills_the_agents_and_reports_cancelled(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    pid_file = tmp_path / "agent.pid"
+    # The agent starts a child of its own: the whole process group must go (tools/process.py).
+    executor.submit(card_job([{"name": "Slow", "command": f"sleep 60 & echo $! > {pid_file}; echo start; wait"}]))
+    await wait_for(lambda: "start" in rec.output())
+    child = int(pid_file.read_text())
+    await asyncio.wait_for(executor.shutdown(cancel=True), 15)
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["cancelled"]
+    assert executor.active_jobs == [] and executor.described_jobs == []
+    await wait_for(lambda: not alive(child))
+
+
+async def test_shutdown_without_cancel_waits_for_the_jobs(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    changes: list[list[str]] = []
+    executor.on_jobs_change = lambda: changes.append(executor.active_jobs)
+    executor.submit(card_job([{"name": "Short", "command": "echo start; sleep 1; echo done"}]))
+    assert [job["kind"] for job in executor.described_jobs] == ["card"]
+    assert executor.described_jobs[0]["label"] == "card Setup (coluna doing)"
+    await wait_for(lambda: "start" in rec.output())
+    await asyncio.wait_for(executor.shutdown(cancel=False), 15)
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success"]
+    assert "done" in rec.output()
+    # state.json is rewritten when the job starts and when it ends.
+    assert changes == [["job-1"], []]
+
+
+async def test_shutdown_without_cancel_also_waits_for_a_job_submitted_meanwhile(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    executor.submit(card_job([{"name": "First", "command": "sleep 0.5"}]))
+    waiting = asyncio.create_task(executor.shutdown(cancel=False))
+    await asyncio.sleep(0.1)
+    # Dispatched before the cloud saw RUNNER_DRAINING: it still runs before the daemon exits.
+    executor.submit(card_job([{"name": "Late", "command": "sleep 1"}], task_id="task-2", job_id="job-2", branch_name="feature/late"))
+    await asyncio.wait_for(waiting, 15)
+    assert sorted(m["job_id"] for m in rec.of("JOB_FINISHED")) == ["job-1", "job-2"]
+    assert all(m["status"] == "success" for m in rec.of("JOB_FINISHED"))
+
+
+def test_running_jobs_are_described_for_stop() -> None:
+    from agentic_runner.executor import describe_job
+
+    assert describe_job(epic_job("generate_cards"))["label"] == "generate_cards do épico e-1"
+    discover = describe_job({"type": "DISCOVER_DISPATCH", "job_id": "d-1", "idea_id": "i-1"})
+    assert discover["kind"] == "discover" and discover["label"] == "turno de discover da ideia i-1"
+
+
 async def test_agent_command_template_quotes_prompt(repo: Path) -> None:
     rec = Recorder()
     executor = Executor(repo.parent, rec, agent_command="printf '%s|%s' {name} {prompt}")
