@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import DiscoverTurn, GitHubAuthorization, TaskCard
+from app.models import DiscoverTurn, GitHubAuthorization, TaskCard, User
+from app.schemas.task_card import RequestedByRead
 from app.services import github_auth, repo_access
 from app.services.errors import GitHubUnavailableError
 from app.services.github_client import GitHubRepo, GitHubTokenRevokedError
@@ -329,6 +330,40 @@ def test_signing_in_with_github_again_lets_the_dispatch_go_at_once(
 
     assert _refused_to_sign_in(refused)
     assert dispatch["task_id"] == card["id"]
+
+
+# ---------- requested_by in TaskCardRead (D13) ----------
+
+
+def test_card_reads_carry_who_requested_the_card(client: TestClient) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    assert card["requested_by"] is None
+
+    moved = _move(client, card)
+    admin = get_user()
+    expected = {"id": str(admin.id), "name": admin.name or admin.github_login}
+    assert moved["requested_by"] == expected
+    board = client.get(f"/api/v1/projects/{project['id']}/board").json()
+    assert [c["requested_by"] for c in board] == [expected]
+
+
+def test_a_new_requester_shows_at_once_not_the_loaded_one(client: TestClient, login_as: Any) -> None:
+    project = _project(client)
+    card = _card(client, project["id"])
+    _move(client, card)
+    colleague, user = login_as(role="admin", github_login="ana-dev")
+
+    response = colleague.post(f"/api/v1/cards/{card['id']}/retry")
+    assert response.status_code == 200, response.text
+    assert response.json()["requested_by"] == {"id": str(user.id), "name": "ana-dev"}
+
+
+def test_requested_by_prefers_the_name_and_never_shows_the_email() -> None:
+    named = RequestedByRead.model_validate(User(id=uuid.uuid4(), name="Ana Souza", github_login="ana", email="a@x.io"))
+    assert named.name == "Ana Souza"
+    unknown = RequestedByRead.model_validate(User(id=uuid.uuid4(), email="a@x.io"))
+    assert unknown.name is None
 
 
 # ---------- runner selection among the requester's machines (D1, D5, D6, D17) ----------
