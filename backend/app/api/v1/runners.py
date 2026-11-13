@@ -1,0 +1,42 @@
+"""The current user's Local Runner machines: the /runner page (D12, RF-14, RF-16)."""
+
+import uuid
+
+from fastapi import APIRouter
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import SessionDep
+from app.core.current_user import CurrentUserDep
+from app.schemas.runner import RunnerRead, RunnersMe, RunnerUpdate
+from app.schemas.ws_messages import RunnerConfig
+from app.services import runners as runner_service
+from app.services.connection_manager import manager
+from app.services.orchestrator import orchestrator
+
+router = APIRouter(prefix="/runners", tags=["runners"])
+
+
+async def _read(session: AsyncSession, owner_id: uuid.UUID) -> list[RunnerRead]:
+    live = {conn.runner_id: conn for conn in manager.runners_of(owner_id)}
+    return await runner_service.read_runners(session, owner_id, live)
+
+
+@router.get("/me", response_model=RunnersMe)
+async def my_runners(user: CurrentUserDep, session: SessionDep) -> RunnersMe:
+    """The user's machines, online or not; never another user's (D8)."""
+    return RunnersMe(runners=await _read(session, user.id))
+
+
+@router.patch("/{runner_id}", response_model=RunnerRead)
+async def update_runner(
+    runner_id: uuid.UUID, body: RunnerUpdate, user: CurrentUserDep, session: SessionDep
+) -> RunnerRead:
+    """Changes the machine's `max_parallel` (1..8, D6). A connected machine gets RUNNER_CONFIG and follows
+    it without reconnecting; the owner's queue then drains into any slot that opened (CA-07)."""
+    runner = await runner_service.set_max_parallel(session, user.id, runner_id, body.max_parallel)
+    conn = manager.get_runner(runner.id)
+    if conn is not None:
+        conn.max_parallel = runner.max_parallel
+        await manager.send_to_runner(conn, RunnerConfig(max_parallel=runner.max_parallel))
+    await orchestrator.drain_queue(user.id)
+    return next(r for r in await _read(session, user.id) if r.id == runner.id)
