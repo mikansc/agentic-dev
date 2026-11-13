@@ -8,6 +8,7 @@ import {
   ideaPath,
   ideaReviewPath,
   GLOBAL_SETTINGS_PATH,
+  isRunnerPath,
   isSettingsPath,
   MODELS_PATH,
   parseEpicsTab,
@@ -16,6 +17,9 @@ import {
   parseProjectPath,
   projectPath,
   projectSettingsPath,
+  RUNNER_LABEL,
+  RUNNER_PATH,
+  SECTION_LABELS,
   SETTINGS_LABEL,
   SETTINGS_PATH,
   switchProjectPath,
@@ -49,6 +53,8 @@ describe('parseProjectPath', () => {
     expect(parseProjectPath('/projects/a/pipelines')).toEqual({ projectId: 'a', section: 'board', tab: null });
     // So did Agentes: the catalog is at /settings/agents.
     expect(parseProjectPath('/projects/a/agents')).toEqual({ projectId: 'a', section: 'board', tab: null });
+    // The runner page moved to the app level (D12): the old project address is no longer a section.
+    expect(parseProjectPath('/projects/a/runner')).toEqual({ projectId: 'a', section: 'board', tab: null });
   });
 
   it('returns null outside a project', () => {
@@ -67,7 +73,7 @@ describe('switchProjectPath', () => {
     ['/projects/a/settings/boards/SPEC', '/projects/b/settings/boards'],
     // The board of the Kanban is per project: switching drops `?board=` (FR-025).
     ['/projects/a/board?board=SPEC', '/projects/b/board'],
-    ['/projects/a/runner', '/projects/b/runner'],
+    ['/projects/a/runner', '/projects/b/board'],
     ['/projects/a/settings', '/projects/b/settings'],
     ['/projects/a/settings/usage', '/projects/b/settings/usage'],
     ['/projects/a/settings/agents', '/projects/b/settings/agents'],
@@ -153,5 +159,21 @@ describe('discover paths', () => {
 describe('usageCallPath', () => {
   it('opens one agent call under Properties > Consumo', () => {
     expect(usageCallPath('a', 'c1')).toBe('/projects/a/settings/usage/calls/c1');
+  });
+});
+
+describe('runner page', () => {
+  it('lives at the app level, outside any project', () => {
+    expect(RUNNER_PATH).toBe('/runner');
+    expect(RUNNER_LABEL).toBe('Runner');
+    expect(parseProjectPath(RUNNER_PATH)).toBeNull();
+    expect(Object.keys(SECTION_LABELS)).not.toContain('runner');
+  });
+
+  it('recognizes its address', () => {
+    expect(isRunnerPath('/runner')).toBe(true);
+    expect(isRunnerPath('/runner/x')).toBe(true);
+    expect(isRunnerPath('/runners')).toBe(false);
+    expect(isRunnerPath('/projects/a/runner')).toBe(false);
   });
 });

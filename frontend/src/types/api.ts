@@ -775,6 +775,46 @@ export function modelLabel(model: ModelRef | null): string {
   return model?.title ?? 'modelo padrão';
 }
 
+/** A project a runner machine serves: its repository is cloned under the runner's root folder. */
+export interface RunnerProject {
+  id: string;
+  name: string;
+}
+
+/** One of the current user's runner machines (GET /runners/me, D12). */
+export interface RunnerMachine {
+  id: string;
+  name: string;
+  /** Connected and heard from within the heartbeat timeout (30 s). */
+  online: boolean;
+  version: string | null;
+  /** Last message from the machine; the moment it went offline when it is offline. */
+  last_seen_at: string | null;
+  projects: RunnerProject[];
+  /** Card and epic jobs the machine runs at once, 1 to 8. */
+  max_parallel: number;
+  active_jobs: number;
+}
+
+export interface RunnersMe {
+  runners: RunnerMachine[];
+}
+
+export interface RunnerUpdate {
+  max_parallel: number;
+}
+
+/**
+ * The recipient's own machines online: those serving `project_id` on a project's socket, all of them on
+ * the socket without a project. Never about another user's machines (D8).
+ */
+export interface RunnerStatusEvent {
+  type: 'RUNNER_STATUS';
+  project_id: string | null;
+  online: boolean;
+  runners: string[];
+}
+
 export type ServerEvent =
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
@@ -787,6 +827,7 @@ export type ServerEvent =
   | { type: 'BOARDS_UPDATED'; project_id: string }
   | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
   | SlotQueueEvent
+  | RunnerStatusEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };

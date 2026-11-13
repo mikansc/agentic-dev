@@ -5,7 +5,7 @@ import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { isSettingsPath, parseProjectPath, projectPath } from '../../routes/paths';
+import { isSettingsPath, parseProjectPath, RUNNER_PATH } from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { Navbar } from './Navbar';
@@ -82,7 +82,8 @@ export function AppShell() {
               setCreating(false);
               void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
               touch(p.id);
-              void navigate(projectPath(p.id, 'runner'));
+              // The runner page shows whether one of the user's machines already serves the new project.
+              void navigate(RUNNER_PATH);
             }}
           />
         )}

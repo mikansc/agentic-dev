@@ -1,10 +1,9 @@
-import { useProjectContext } from '../components/layout/ProjectLayout';
 import { RunnerSetup } from '../components/projects/RunnerSetup';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { SECTION_LABELS } from '../routes/paths';
+import { RUNNER_LABEL } from '../routes/paths';
 
+/** The user's own runner machines (D12), outside any project. */
 export function RunnerPage() {
-  const { project } = useProjectContext();
-  useDocumentTitle(SECTION_LABELS.runner, project.name);
-  return <RunnerSetup project={project} />;
+  useDocumentTitle(RUNNER_LABEL);
+  return <RunnerSetup />;
 }

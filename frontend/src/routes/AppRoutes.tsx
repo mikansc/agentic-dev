@@ -23,7 +23,7 @@ import { RunnerPage } from '../pages/RunnerPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TokensPage } from '../pages/TokensPage';
 import { UsersPage } from '../pages/UsersPage';
-import { LEGACY_USAGE_PATH, LOGIN_PATH, projectPath } from './paths';
+import { LEGACY_USAGE_PATH, LOGIN_PATH, projectPath, RUNNER_PATH } from './paths';
 
 /** Remounts the layout (and reconnects the WebSocket) only when the project changes, not per page. */
 function ProjectLayoutKeyed() {
@@ -59,7 +59,6 @@ export function AppRoutes() {
           <Route path="epics" element={<EpicsPage tab="active" />} />
           <Route path="epics/archive" element={<EpicsPage tab="archive" />} />
           <Route path="epics/:epicId/:tab?" element={<EpicPage />} />
-          <Route path="runner" element={<RunnerPage />} />
           {/* Project properties (feature 026): pages of their own sidebar. Old /pipelines and /agents URLs are not redirected. */}
           <Route path="settings" element={<SettingsPage page="general" />} />
           <Route path="settings/usage" element={<SettingsPage page="usage" />} />
@@ -70,6 +69,8 @@ export function AppRoutes() {
           <Route path="settings/boards/:prefix" element={<BoardEditPage />} />
           <Route path="*" element={<ToBoard />} />
         </Route>
+        {/* The user's runner machines (D12): app level. /projects/:id/runner falls through to the board, not redirected. */}
+        <Route path={RUNNER_PATH} element={<RunnerPage />} />
         {/* Account settings: sibling of the project layout, with its own sidebar. Unknown pages fall through to "*". */}
         <Route path="settings" element={<SettingsLayout />}>
           <Route index element={<Navigate replace to="globals" />} />

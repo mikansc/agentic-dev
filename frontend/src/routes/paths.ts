@@ -1,4 +1,4 @@
-export type Section = 'board' | 'discover' | 'epics' | 'runner' | 'settings';
+export type Section = 'board' | 'discover' | 'epics' | 'settings';
 export type EpicsTab = 'active' | 'archive';
 /** Tabs of one epic's page (feature 029). */
 export type EpicTab = 'produto' | 'tecnico' | 'tarefas';
@@ -12,7 +12,6 @@ export const SECTION_LABELS: Record<Section, string> = {
   board: 'Kanban',
   discover: 'Discover',
   epics: 'Épicos',
-  runner: 'Runner',
   settings: 'Propriedades',
 };
 
@@ -23,6 +22,17 @@ export const BACK_TO_DASHBOARD_LABEL = 'Voltar ao dashboard';
 
 export function isSettingsPath(pathname: string): boolean {
   return pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`);
+}
+
+/**
+ * The user's own Local Runner machines (D12): an app-level page, not a project section. The old
+ * /projects/:id/runner address is not redirected: like any unknown section, it opens the project's board.
+ */
+export const RUNNER_PATH = '/runner';
+export const RUNNER_LABEL = 'Runner';
+
+export function isRunnerPath(pathname: string): boolean {
+  return pathname === RUNNER_PATH || pathname.startsWith(`${RUNNER_PATH}/`);
 }
 
 /** Instance-wide settings, in the settings area. */
