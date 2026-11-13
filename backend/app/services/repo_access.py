@@ -108,7 +108,11 @@ async def _dispatch_access(session: AsyncSession, user: CurrentUser, repo_url: s
 async def require_dispatch_access(session: AsyncSession, user: CurrentUser, project_id: uuid.UUID) -> None:
     """Refuses a dispatch by a user who cannot see the project's repository on GitHub (D2): `denied`, or no
     GitHub authorization stored (revoked App, or a 401 that dropped it). Only a GitHub outage (`unknown`)
-    lets the job go."""
+    lets the job go.
+
+    Called by every route a person dispatches from (the MCP tools call the same routes). The steps that follow
+    on their own (auto-advance, queue drain, epic jobs after an approval) keep `requested_by_id` and are not
+    checked again: the access was checked when that person dispatched."""
     project = await session.get(Project, project_id)
     if project is None:
         raise NotFoundError("Project not found")

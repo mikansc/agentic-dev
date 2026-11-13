@@ -19,7 +19,7 @@ from agentic_mcp.config import Settings
 from agentic_mcp.server import INSTRUCTIONS, build_server
 from app.core.config import get_settings
 from app.main import create_app
-from app.services import personal_tokens
+from app.services import personal_tokens, repo_access
 from tests.conftest import bearer, issue, user_with_login
 
 HEADERS = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
@@ -135,6 +135,26 @@ def test_write_and_business_refusal_match_stdio(client: TestClient) -> None:
     assert is_error
     assert remote.startswith("conflito: ")
     assert stdio_call(client, token, "create_card", arguments) == (True, remote)
+
+
+# The real dispatch gate, taken before the autouse `github_repo_access` fixture grants every dispatch.
+_REAL_DISPATCH_ACCESS = repo_access._dispatch_access
+
+
+def test_dispatch_tools_go_through_the_dispatch_gate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Kanban tools call the same routes, so a user without a GitHub authorization is refused there (D2)."""
+    _, token = issue(scope="write")
+    project = parsed(client, "create_project", token, name="Remoto", repo_url="https://github.com/acme/remoto")
+    card = parsed(client, "create_card", token, project_id=project["id"], title="Login")
+    monkeypatch.setattr(repo_access, "_dispatch_access", _REAL_DISPATCH_ACCESS)
+    refused = f"conflito: {repo_access.DISPATCH_SIGN_IN}\n"
+    for is_error, text in (
+        call(client, "move_card", token, card_id=card["id"], column="doing"),
+        call(client, "retry_card", token, card_id=card["id"]),
+    ):
+        assert is_error and text.startswith(refused), text
+        assert '"code": "github_authorization_required"' in text
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["column"] == "backlog"
 
 
 def stdio_call(client: TestClient, token: str, tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
