@@ -80,7 +80,7 @@ describe('Board', () => {
 
     renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
 
-    expect(await screen.findByText('Aguardando vaga (2º)')).toBeInTheDocument();
+    expect(await screen.findByText('Aguardando vaga (posição 2)')).toBeInTheDocument();
     expect(queue).toHaveBeenCalledWith('p1');
   });
 });

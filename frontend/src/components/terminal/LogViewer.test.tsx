@@ -108,7 +108,7 @@ describe('LogViewer', () => {
       <LogViewer card={makeCard({ status: 'waiting_slot', column: 'backlog', epic_id: null })} onClose={() => {}} />,
     );
 
-    expect(await screen.findByText('Aguardando vaga (1º)')).toBeInTheDocument();
+    expect(await screen.findByText('Aguardando vaga (posição 1)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();

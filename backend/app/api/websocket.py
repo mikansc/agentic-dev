@@ -86,6 +86,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             token_id=runner.token_id,
             name=runner.name,
             projects=projects,
+            max_parallel=runner.max_parallel,
         )
         return conn, runner.max_parallel
 
@@ -106,10 +107,13 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
     added, removed = projects - conn.projects, conn.projects - projects
     conn.projects = projects
     await orchestrator.send_worktree_sync(conn, added)
-    for project_id in sorted(added):
-        await orchestrator.on_runner_online(project_id)
-    for project_id in sorted(removed):
+    for project_id in sorted(added | removed):
         await orchestrator.broadcast_runner_status(project_id)
+    if added:
+        # The machine can now take the owner's queued work in the projects it just started serving (AD-137).
+        await orchestrator.drain_queue(conn.owner_id)
+        for project_id in sorted(added):
+            await orchestrator.check_feature_prs(project_id)
 
 
 @router.websocket("/ws/runners")
@@ -137,8 +141,7 @@ async def runners_endpoint(websocket: WebSocket) -> None:
         logger.info("Runner %s online serving %d project(s)", conn.name, len(conn.projects))
         # Worktrees of cards and epics gone while the runner was offline (research R2), then the queues.
         await orchestrator.send_worktree_sync(conn)
-        for project_id in sorted(conn.projects):
-            await orchestrator.on_runner_online(project_id)
+        await orchestrator.on_runner_online(conn)
         while True:
             raw = await websocket.receive_text()
             conn.touch()

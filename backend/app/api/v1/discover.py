@@ -19,8 +19,15 @@ from app.schemas.discover import (
 )
 from app.services import discover as service
 from app.services import projects as project_service
+from app.services import repo_access
 
 router = APIRouter(tags=["discover"])
+
+
+async def _require_dispatch_access(session: SessionDep, user: CurrentUserDep, idea_id: uuid.UUID) -> None:
+    """A turn is a dispatch: refused when GitHub denies the user the idea's repository (D2)."""
+    idea = await service.get_idea(session, idea_id)
+    await repo_access.require_dispatch_access(session, user, idea.project_id)
 
 
 @router.get("/projects/{project_id}/ideas", response_model=IdeaPage)
@@ -39,6 +46,8 @@ async def list_ideas(
 @router.post("/projects/{project_id}/ideas", response_model=IdeaRead, status_code=status.HTTP_201_CREATED)
 async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
     """The idea with the user's first message, its first turn already running."""
+    await project_service.get_project(session, project_id)
+    await repo_access.require_dispatch_access(session, user, project_id)
     return await service.create_idea(session, project_id, data.text, user.id)
 
 
@@ -48,20 +57,30 @@ async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
 
 
 @router.post("/ideas/{idea_id}/messages", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
-async def send_message(idea_id: uuid.UUID, data: IdeaMessageCreate, session: SessionDep) -> IdeaRead:
-    return await service.send_message(session, idea_id, data.text)
+async def send_message(
+    idea_id: uuid.UUID, data: IdeaMessageCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """The turn runs on the runners of the user who sent the message (D1)."""
+    await _require_dispatch_access(session, user, idea_id)
+    return await service.send_message(session, idea_id, data.text, user.id)
 
 
 @router.post("/ideas/{idea_id}/answers", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
-async def answer_questions(idea_id: uuid.UUID, data: IdeaAnswersCreate, session: SessionDep) -> IdeaRead:
-    return await service.answer_questions(session, idea_id, data.question_message_id, data.answers)
+async def answer_questions(
+    idea_id: uuid.UUID, data: IdeaAnswersCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    await _require_dispatch_access(session, user, idea_id)
+    return await service.answer_questions(session, idea_id, data.question_message_id, data.answers, user.id)
 
 
 @router.post(
     "/ideas/{idea_id}/messages/{message_id}/retry", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED
 )
-async def retry_message(idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep) -> IdeaRead:
-    return await service.retry_message(session, idea_id, message_id)
+async def retry_message(
+    idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    await _require_dispatch_access(session, user, idea_id)
+    return await service.retry_message(session, idea_id, message_id, user.id)
 
 
 @router.post("/ideas/{idea_id}/turns/{turn_id}/cancel", response_model=IdeaRead)
@@ -70,9 +89,10 @@ async def cancel_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDe
 
 
 @router.post("/ideas/{idea_id}/close", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
-async def close_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+async def close_idea(idea_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
     """Starts the close turn; the PRD draft lands on the idea when it finishes."""
-    return await service.close_idea(session, idea_id)
+    await _require_dispatch_access(session, user, idea_id)
+    return await service.close_idea(session, idea_id, user.id)
 
 
 @router.post("/ideas/{idea_id}/confirm", response_model=IdeaConfirmed, status_code=status.HTTP_201_CREATED)

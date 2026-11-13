@@ -183,12 +183,12 @@ async def start_technical(session: AsyncSession, epic: Epic, user_id: uuid.UUID 
     message = await discover_service.add_message(
         session, idea, author=DiscoverAuthor.SYSTEM, kind=DiscoverMessageKind.TEXT, body=text
     )
-    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     await session.commit()
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
 
 
-async def close_round(session: AsyncSession, epic: Epic) -> None:
+async def close_round(session: AsyncSession, epic: Epic, user_id: uuid.UUID | None = None) -> None:
     """Asks the technical agent for the summary and decisions of the open round (a `tech_close` turn)."""
     ensure_active(epic)
     idea = await conversation(session, epic.id)
@@ -204,7 +204,7 @@ async def close_round(session: AsyncSession, epic: Epic) -> None:
         body=discover_service.TECH_STATUS_TEXT["generating"],
         payload={"status": "generating"},
     )
-    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.TECH_CLOSE, status, step)
+    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.TECH_CLOSE, status, step, user_id)
     await session.commit()
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
 
@@ -278,7 +278,7 @@ async def submit_review(
         body=review_scope_text(scope),
         payload={"items": scope, "round_seq": seq},
     )
-    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     await session.commit()
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
 

@@ -279,8 +279,11 @@ async def start_turn(
     kind: DiscoverTurnKind,
     message: DiscoverMessage,
     step: PipelineStep | None = None,
+    requested_by: uuid.UUID | None = None,
 ) -> DiscoverTurn:
     """Creates the running turn triggered by `message` and marks it as the idea's active turn.
+
+    `requested_by` is the user who triggered it, whose runners run the turn (D1).
 
     What the agent receives comes from the trigger: its body for a chat turn (the user's text or the
     rendered answers), DISCOVER_CLOSE_INSTRUCTION for a close turn (see `turn_content`).
@@ -303,6 +306,7 @@ async def start_turn(
         resumed_session_id=await resumed_session_id(session, idea, snapshot),
         session_reset=False,
         started_at=utcnow(),
+        requested_by_id=requested_by,
     )
     session.add(turn)
     # Insert the turn before pointing at it: these foreign keys are not deferred on PostgreSQL.
@@ -539,15 +543,17 @@ async def create_idea(
     session.add(idea)
     await session.flush()
     message = await add_message(session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text)
-    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     return await _dispatch(session, idea, turn)
 
 
-async def send_message(session: AsyncSession, idea_id: uuid.UUID, text: str) -> IdeaRead:
+async def send_message(
+    session: AsyncSession, idea_id: uuid.UUID, text: str, user_id: uuid.UUID | None = None
+) -> IdeaRead:
     idea = await lock_idea(session, idea_id)
     step = await check_can_start_turn(session, idea)
     message = await add_message(session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text)
-    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     return await _dispatch(session, idea, turn)
 
 
@@ -583,7 +589,11 @@ def _validate_answers(questions: list[DiscoverQuestion], answers: list[DiscoverA
 
 
 async def answer_questions(
-    session: AsyncSession, idea_id: uuid.UUID, question_message_id: uuid.UUID, answers: list[DiscoverAnswer]
+    session: AsyncSession,
+    idea_id: uuid.UUID,
+    question_message_id: uuid.UUID,
+    answers: list[DiscoverAnswer],
+    user_id: uuid.UUID | None = None,
 ) -> IdeaRead:
     """Answers the pending questions card: the card becomes answered and the rendered answers start a turn (R8)."""
     idea = await lock_idea(session, idea_id)
@@ -608,11 +618,13 @@ async def answer_questions(
             "answers": [a.model_dump(mode="json") for a in ordered],
         },
     )
-    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     return await _dispatch(session, idea, turn)
 
 
-async def retry_message(session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID) -> IdeaRead:
+async def retry_message(
+    session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID, user_id: uuid.UUID | None = None
+) -> IdeaRead:
     """Sends the last user message again when its turn failed: a new turn, the same message."""
     idea = await lock_idea(session, idea_id)
     message = await session.get(DiscoverMessage, message_id)
@@ -629,7 +641,7 @@ async def retry_message(session: AsyncSession, idea_id: uuid.UUID, message_id: u
         raise NotRetryableError("Só a última mensagem que falhou pode ser reenviada")
     step = await check_can_start_turn(session, idea)
     message.state = DiscoverMessageState.NORMAL
-    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     return await _dispatch(session, idea, turn)
 
 
@@ -648,7 +660,7 @@ async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.U
     return await _broadcast(session, idea)
 
 
-async def close_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
+async def close_idea(session: AsyncSession, idea_id: uuid.UUID, user_id: uuid.UUID | None = None) -> IdeaRead:
     """Asks the agent for the PRD (a close turn); the draft lands on the idea when it finishes (R9)."""
     idea = await lock_idea(session, idea_id)
     check_product(idea)
@@ -661,7 +673,7 @@ async def close_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
         body=PRD_STATUS_TEXT["generating"],
         payload={"status": "generating"},
     )
-    turn = await start_turn(session, idea, DiscoverTurnKind.CLOSE, status, step)
+    turn = await start_turn(session, idea, DiscoverTurnKind.CLOSE, status, step, user_id)
     return await _dispatch(session, idea, turn)
 
 

@@ -11,9 +11,15 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
+from app.models import Project
 from app.schemas.project import GITHUB_URL_RE
 from app.services import github_auth
-from app.services.errors import GitHubAuthorizationRequiredError, GitHubUnavailableError, RepoAccessDeniedError
+from app.services.errors import (
+    GitHubAuthorizationRequiredError,
+    GitHubUnavailableError,
+    NotFoundError,
+    RepoAccessDeniedError,
+)
 from app.services.github_client import GitHubRepo, get_github_client
 
 Access = Literal["granted", "denied", "unknown"]
@@ -68,6 +74,21 @@ async def check_access(session: AsyncSession, user: CurrentUser, repo_url: str) 
         return "unknown"
     _remember(user.id, repo_url, access)
     return access
+
+
+DISPATCH_DENIED = (
+    "Você não tem acesso a este repositório no GitHub. Peça acesso ao repositório para disparar agentes neste projeto"
+)
+
+
+async def require_dispatch_access(session: AsyncSession, user: CurrentUser, project_id: uuid.UUID) -> None:
+    """Refuses a dispatch by a user GitHub says cannot see the project's repository (D2). Only `denied`
+    blocks: `unknown` (no GitHub authorization, GitHub down) lets the job go."""
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise NotFoundError("Project not found")
+    if await check_access(session, user, project.repo_url) == "denied":
+        raise RepoAccessDeniedError(DISPATCH_DENIED)
 
 
 def clear_cache() -> None:

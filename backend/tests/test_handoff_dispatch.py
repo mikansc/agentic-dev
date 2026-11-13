@@ -12,6 +12,7 @@ from app.schemas.handoff import HandoffContent
 from app.services import handoffs as handoff_service
 from tests.conftest import (
     default_board,
+    get_user,
     make_agent,
     make_project,
     run_db,
@@ -264,7 +265,7 @@ def test_retry_after_creating_a_handoff_dispatches_it(client: TestClient) -> Non
 
 def test_queued_card_is_checked_when_the_runner_comes_online(client: TestClient) -> None:
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
-    set_card(card["id"], column="review", status="queued")
+    set_card(card["id"], column="review", status="queued", requested_by_id=get_user().id)
     with runner_online(client, project) as runner:
         sent = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
     assert sent == []

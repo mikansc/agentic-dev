@@ -35,6 +35,8 @@ TOKEN_REVOKED_REASON = "Token revogado"
 
 # Kinds that take one of the runner's slots; discover turns run outside the limit (FR-011).
 SLOT_KINDS = frozenset({JobKind.CARD, JobKind.EPIC})
+# `runners.max_parallel` of a machine whose session did not bring one (D6).
+DEFAULT_MAX_PARALLEL = 2
 
 
 @dataclass(eq=False)
@@ -48,6 +50,8 @@ class RunnerConnection:
     name: str
     # Projects whose repository the runner reported under its root folder (`repos`, RUNNER_REPOS).
     projects: frozenset[uuid.UUID] = frozenset()
+    # The machine's limit of card and epic jobs at once (`runners.max_parallel`, D6).
+    max_parallel: int = DEFAULT_MAX_PARALLEL
     last_seen: float = field(default_factory=time.monotonic)
     # Jobs dispatched to this runner and not yet finished.
     active_jobs: dict[uuid.UUID, ActiveJob] = field(default_factory=dict)
@@ -57,7 +61,12 @@ class RunnerConnection:
         """Card and epic jobs in flight: what the runner's `max_parallel` limits."""
         return sum(1 for job in self.active_jobs.values() if job.kind in SLOT_KINDS and job.takes_slot)
 
+    @property
+    def has_free_slot(self) -> bool:
+        return self.slot_jobs < self.max_parallel
+
     def serves(self, project_id: uuid.UUID) -> bool:
+        """Whether the machine has the project's clone under its root folder (D17)."""
         return project_id in self.projects
 
     def touch(self) -> None:
@@ -112,29 +121,45 @@ class ConnectionManager:
         return [self._runners[rid] for rid in self._owners.get(owner_id, ()) if rid in self._runners]
 
     def runners_for(self, project_id: uuid.UUID) -> list[RunnerConnection]:
-        """Machines online that serve the project. Until AD-137 any owner's machine may take its jobs."""
+        """Machines online, of any owner, with the project's clone: what the project's browsers see."""
         return [conn for conn in self._runners.values() if conn.serves(project_id)]
 
     def has_runner(self, project_id: uuid.UUID) -> bool:
-        """Whether any runner of the project is online (tells "no runner" from "no free slot")."""
+        """Whether any machine with the project's clone is online."""
         return any(conn.serves(project_id) for conn in self._runners.values())
 
-    def pick_runner(self, project_id: uuid.UUID, max_parallel: int | None = None) -> RunnerConnection | None:
-        """Runner of the project to dispatch to.
+    def candidates(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> list[RunnerConnection]:
+        """The owner's machines online that may take the project's jobs (D1, D17): those with the clone or,
+        when none has it, every machine of the owner (the job then fails there with the runner's message
+        on how to clone it). Empty without an owner: a job nobody asked for runs nowhere."""
+        if owner_id is None:
+            return []
+        machines = sorted(self.runners_of(owner_id), key=lambda c: (c.name, c.runner_id))
+        return [c for c in machines if c.serves(project_id)] or machines
 
-        Without a limit (discover turns): the least-busy runner online, counting every job.
-        With `max_parallel`: among the runners with `slot_jobs < max_parallel`, the one with the fewest
-        slot jobs; None when every runner is full (or none is online). Until AD-137 the orchestrator
-        passes the global `DEFAULT_MAX_PARALLEL` instead of each machine's limit."""
-        conns = self.runners_for(project_id)
-        if not conns:
-            return None
-        if max_parallel is None:
-            return min(conns, key=lambda c: len(c.active_jobs))
-        free = [c for c in conns if c.slot_jobs < max_parallel]
-        if not free:
-            return None
-        return min(free, key=lambda c: c.slot_jobs)
+    def has_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
+        """Whether the owner has a machine online for the project (tells `queued` from `waiting_slot`)."""
+        return bool(self.candidates(owner_id, project_id))
+
+    def has_serving_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
+        """Whether a machine of the owner with the project's clone is online: the condition for a
+        `queued` card to leave the queue (D6, D17). The clone-less fallback does not apply here."""
+        if owner_id is None:
+            return False
+        return any(conn.serves(project_id) for conn in self.runners_of(owner_id))
+
+    def pick_runner(
+        self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, slots: bool = True
+    ) -> RunnerConnection | None:
+        """The owner's machine to dispatch a job of the project to (D1, D6, D17).
+
+        Among the candidates (the machines with the clone first), with `slots` the one with the fewest slot
+        jobs below its own `max_parallel`, None when all are full; without `slots` (discover turns and PR
+        jobs, outside the limit) the least busy, counting every job."""
+        conns = self.candidates(owner_id, project_id)
+        if not slots:
+            return min(conns, key=lambda c: len(c.active_jobs), default=None)
+        return min((c for c in conns if c.has_free_slot), key=lambda c: c.slot_jobs, default=None)
 
     def find_job(self, job_id: uuid.UUID) -> RunnerConnection | None:
         """The machine running the job, even if a RUNNER_REPOS dropped its project meanwhile."""

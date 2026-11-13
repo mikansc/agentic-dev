@@ -24,6 +24,7 @@ from app.models import User, UserRole, UserSession, UserStatus
 from app.models.mixins import utcnow
 from app.schemas.personal_token import PersonalTokenCreate
 from app.services import personal_tokens, repo_access, sessions
+from app.services import runners as runner_service
 from app.services.connection_manager import manager
 from app.services.github_client import GitHubRepo
 from tests.settings_env import PUBLIC_URL
@@ -96,6 +97,33 @@ def github_repo_access(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
         )
 
     monkeypatch.setattr(repo_access, "require_access", granted)
+
+
+# `max_parallel` of the test machines (D6); None keeps the `runners` default.
+_machine_limit: list[int | None] = [None]
+
+
+@pytest.fixture(autouse=True)
+def machine_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Applies `set_machine_limit` to the machines that register after it was called."""
+    _machine_limit[0] = None
+    register = runner_service.register
+
+    async def limited(session: AsyncSession, *args: Any) -> Any:
+        runner = await register(session, *args)
+        if _machine_limit[0] is not None:
+            runner.max_parallel = _machine_limit[0]
+            await session.commit()
+        return runner
+
+    monkeypatch.setattr(runner_service, "register", limited)
+
+
+def set_machine_limit(max_parallel: int) -> None:
+    """The `max_parallel` of every test machine: the sessions online now and those that register later."""
+    _machine_limit[0] = max_parallel
+    for conn in manager._runners.values():
+        conn.max_parallel = max_parallel
 
 
 @pytest.fixture
@@ -439,7 +467,7 @@ def chain_card(client: TestClient, project_id: str, status: str = "failed", **va
 # ---------- discover (feature 019) ----------
 
 
-def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, Any]:
+def register_runner(ws: Any, token: str, name: str = "dev-laptop", *, sync: bool = True) -> dict[str, Any]:
     """Registers a fake Local Runner speaking the current protocol on an open /ws/runners session."""
     from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 
@@ -455,9 +483,11 @@ def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, 
     )
     reply: dict[str, Any] = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
-    # Feature 028: the worktree reconciliation always follows the registration (research R2).
-    sync: dict[str, Any] = ws.receive_json()
-    assert sync["type"] == "WORKTREE_SYNC", sync
+    # Feature 028: the worktree reconciliation always follows the registration (research R2); a machine
+    # that serves no project has nothing to reconcile and gets no message (AD-137).
+    if sync:
+        message: dict[str, Any] = ws.receive_json()
+        assert message["type"] == "WORKTREE_SYNC", message
     return reply
 
 
@@ -466,6 +496,15 @@ def runner_online(client: TestClient, project: dict[str, Any], name: str = "dev-
     """A fake runner connected to `project` for the duration of the block; yields its socket."""
     with client.websocket_connect("/ws/runners") as ws:
         register_runner(ws, project["runner_token"], name)
+        yield ws
+
+
+@contextlib.contextmanager
+def machine_online(client: TestClient, token: str, name: str = "dev-laptop", *, sync: bool = True) -> Iterator[Any]:
+    """A fake machine connected with `token`, for tests that need an owner's machine other than the
+    project's default one (AD-137); yields its socket."""
+    with client.websocket_connect("/ws/runners") as ws:
+        register_runner(ws, token, name, sync=sync)
         yield ws
 
 
@@ -527,6 +566,9 @@ def make_idea(
     from app.services import discover
     from app.services.orchestrator import orchestrator
 
+    # The signed-in user is the requester, as the route records it: the turn goes to their runners (D1).
+    requester = get_user().id
+
     async def work(session: AsyncSession) -> dict[str, Any]:
         idea = DiscoverIdea(project_id=uuid.UUID(project_id), title=discover.idea_title(text), initial_text=text)
         session.add(idea)
@@ -534,7 +576,11 @@ def make_idea(
         message = await discover.add_message(
             session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text
         )
-        turn = await discover.start_turn(session, idea, DiscoverTurnKind.CHAT, message) if dispatch else None
+        turn = (
+            await discover.start_turn(session, idea, DiscoverTurnKind.CHAT, message, requested_by=requester)
+            if dispatch
+            else None
+        )
         await session.commit()
         if turn is not None:
             await orchestrator.dispatch_discover_turn(session, idea, turn)

@@ -32,7 +32,7 @@ describe('CardContent', () => {
 
   it('shows the project-wide queue position of a card waiting for a slot, with an explanation (feature 028)', () => {
     renderWithProviders(<CardContent card={makeCard({ status: 'waiting_slot', epic_id: null })} queuePosition={1} />, client());
-    const badge = screen.getByText('Aguardando vaga (1º)');
+    const badge = screen.getByText('Aguardando vaga (posição 1)');
     expect(badge).toHaveAttribute('data-status', 'waiting_slot');
     expect(badge).toHaveAttribute(
       'title',
