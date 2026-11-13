@@ -44,6 +44,13 @@ describe('applyServerEvent', () => {
     ]);
   });
 
+  it('refetches the user\'s runners on RUNNER_STATUS', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.myRunners, []);
+    applyServerEvent(client, 'p1', { type: 'RUNNER_STATUS', project_id: 'p1', online: true, runners: ['pc'] });
+    expect(client.getQueryState(queryKeys.myRunners)?.isInvalidated).toBe(true);
+  });
+
   it('respects the epic filter of a board', () => {
     const client = new QueryClient();
     client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1', 'other'), []);
