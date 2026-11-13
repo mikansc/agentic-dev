@@ -11,7 +11,7 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import Project
+from app.models import GitHubAuthorization, Project
 from app.schemas.project import GITHUB_URL_RE
 from app.services import github_auth
 from app.services.errors import (
@@ -62,32 +62,57 @@ def _remember(user_id: uuid.UUID, repo_url: str, access: Access) -> None:
     _cache[_key(user_id, repo_url)] = (access, time.monotonic() + CACHE_SECONDS)
 
 
-async def check_access(session: AsyncSession, user: CurrentUser, repo_url: str) -> Access:
-    """`unknown` whenever GitHub cannot answer for this user: the warning is only shown on `denied`."""
+async def _resolve_access(session: AsyncSession, user: CurrentUser, repo_url: str) -> Access:
+    """`granted`/`denied` (remembered a few minutes) or `unknown` when GitHub cannot answer (down, rate limit).
+
+    A user without a stored GitHub authorization raises GitHubAuthorizationRequiredError: it is the user's
+    own, lasting state, not a GitHub outage, and it is never cached, so signing in again counts at once.
+    """
     cached = _cache.get(_key(user.id, repo_url))
     if cached is not None and cached[1] > time.monotonic():
         return cached[0]
     try:
         access: Access = "granted" if await _lookup(session, user, repo_url) is not None else "denied"
-    except (GitHubAuthorizationRequiredError, GitHubUnavailableError):
+    except GitHubUnavailableError:
         # Not cached: the next look should try again.
         return "unknown"
     _remember(user.id, repo_url, access)
     return access
 
 
+async def check_access(session: AsyncSession, user: CurrentUser, repo_url: str) -> Access:
+    """`unknown` whenever GitHub cannot answer for this user: the warning is only shown on `denied`."""
+    try:
+        return await _resolve_access(session, user, repo_url)
+    except GitHubAuthorizationRequiredError:
+        return "unknown"
+
+
 DISPATCH_DENIED = (
     "Você não tem acesso a este repositório no GitHub. Peça acesso ao repositório para disparar agentes neste projeto"
 )
+DISPATCH_SIGN_IN = "Sua autorização do GitHub não está mais válida. Entre com o GitHub de novo para disparar agentes"
+
+
+async def _dispatch_access(session: AsyncSession, user: CurrentUser, repo_url: str) -> Access:
+    """What GitHub says of the user and the repository at a dispatch; refuses a user without a GitHub
+    authorization, even when an earlier `granted` is still cached (a 401 elsewhere may have dropped it)."""
+    if await session.get(GitHubAuthorization, user.id) is None:
+        raise GitHubAuthorizationRequiredError(DISPATCH_SIGN_IN)
+    try:
+        return await _resolve_access(session, user, repo_url)
+    except GitHubAuthorizationRequiredError:
+        raise GitHubAuthorizationRequiredError(DISPATCH_SIGN_IN) from None
 
 
 async def require_dispatch_access(session: AsyncSession, user: CurrentUser, project_id: uuid.UUID) -> None:
-    """Refuses a dispatch by a user GitHub says cannot see the project's repository (D2). Only `denied`
-    blocks: `unknown` (no GitHub authorization, GitHub down) lets the job go."""
+    """Refuses a dispatch by a user who cannot see the project's repository on GitHub (D2): `denied`, or no
+    GitHub authorization stored (revoked App, or a 401 that dropped it). Only a GitHub outage (`unknown`)
+    lets the job go."""
     project = await session.get(Project, project_id)
     if project is None:
         raise NotFoundError("Project not found")
-    if await check_access(session, user, project.repo_url) == "denied":
+    if await _dispatch_access(session, user, project.repo_url) == "denied":
         raise RepoAccessDeniedError(DISPATCH_DENIED)
 
 

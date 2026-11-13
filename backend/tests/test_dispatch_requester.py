@@ -142,7 +142,7 @@ def _access(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[str]:
         asked.append(repo_url)
         return answer
 
-    monkeypatch.setattr(repo_access, "check_access", check)
+    monkeypatch.setattr(repo_access, "_dispatch_access", check)
     return asked
 
 
