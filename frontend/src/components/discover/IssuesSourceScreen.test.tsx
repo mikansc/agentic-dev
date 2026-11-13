@@ -43,7 +43,13 @@ const more = () => screen.getByRole('button', { name: 'Carregar mais' });
 const searchBox = () => screen.getByRole('searchbox', { name: 'Buscar por palavras do título' });
 const orderSelect = () => screen.getByRole('combobox', { name: 'Ordenar' });
 
-const labelBox = (name: string) => screen.findByRole('checkbox', { name });
+const labelsTrigger = () => screen.findByRole('button', { name: /^Labels:/ });
+// The options live in a dropdown: opens it when it is closed.
+async function labelBox(name: string) {
+  const trigger = await labelsTrigger();
+  if (trigger.getAttribute('aria-expanded') !== 'true') await userEvent.click(trigger);
+  return screen.findByRole('checkbox', { name });
+}
 const retry = () => screen.findByRole('button', { name: 'Tentar de novo' });
 
 beforeEach(() => {
@@ -276,6 +282,10 @@ describe('IssuesSourceScreen', () => {
     const labels = vi.mocked(api.listGitHubLabels);
     vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    const trigger = await labelsTrigger();
+    expect(trigger).toHaveTextContent('Nenhuma label selecionada');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    await userEvent.click(trigger);
     const group = within(await screen.findByRole('group', { name: 'Labels' }));
     expect(group.getAllByRole('checkbox').map((box) => box.parentElement?.textContent)).toEqual(['bug', 'melhoria', 'ui']);
     expect(labels).toHaveBeenCalledWith('p1', expect.any(AbortSignal));
@@ -294,6 +304,7 @@ describe('IssuesSourceScreen', () => {
       { ...NO_FILTERS, labels: ['bug', 'melhoria'] },
       expect.any(AbortSignal),
     );
+    expect(await labelsTrigger()).toHaveTextContent('2 labels selecionadas');
   });
 
   it('makes a single call for a term followed by a label', async () => {
@@ -362,6 +373,7 @@ describe('IssuesSourceScreen', () => {
     await screen.findByText('Exportar PDF');
     await waitFor(() => expect(api.listGitHubLabels).toHaveBeenCalled());
     expect(screen.queryByRole('group', { name: 'Labels' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Labels:/ })).not.toBeInTheDocument();
   });
 
   it('waits for the labels before searching', async () => {
