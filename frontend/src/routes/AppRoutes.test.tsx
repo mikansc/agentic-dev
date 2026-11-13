@@ -379,6 +379,15 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(document.title).toBe('Runner · Agentic Dev'));
   });
 
+  it('keeps the sections of the most recent project on the runner page, with Runner marked', async () => {
+    touchRecent('alice', 'p2');
+    renderApp('/runner');
+    const sections = await screen.findByRole('navigation', { name: 'Seções do projeto' });
+    expect(within(sections).getByRole('link', { name: 'Runner' })).toHaveAttribute('aria-current', 'page');
+    expect(within(sections).getByRole('link', { name: 'Kanban' })).toHaveAttribute('href', '/projects/p2/board');
+    expect(screen.getByTestId('runner-status')).toHaveAttribute('href', '/runner');
+  });
+
   it('no longer has a project runner page: the old address opens the board without a notice', async () => {
     renderApp('/projects/p1/runner');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));

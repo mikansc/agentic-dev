@@ -9,6 +9,7 @@ import {
   Lightbulb,
   PanelLeftClose,
   PanelLeftOpen,
+  Server,
   Settings,
   Settings2,
   Users,
@@ -27,6 +28,8 @@ import {
   projectPath,
   projectSettingsPath,
   PROPERTIES_LABELS,
+  RUNNER_LABEL,
+  RUNNER_PATH,
   SECTION_LABELS,
   TOKENS_LABEL,
   TOKENS_PATH,
@@ -150,13 +153,17 @@ interface CollapseProps {
   onToggle: () => void;
 }
 
-/** Project sections; usage is a tab of the properties. The runner page is reached from the navbar instead. */
+/**
+ * Project sections; usage is a tab of the properties. Before the properties, the user's runner page
+ * (D12): app level, the same for every project, also reached from the navbar status.
+ */
 export function ProjectSidebar({ projectId, ...collapse }: CollapseProps & { projectId: string }) {
-  const items: SidebarItem[] = PROJECT_ITEMS.map(({ section, icon }) => ({
+  const sections: SidebarItem[] = PROJECT_ITEMS.map(({ section, icon }) => ({
     to: projectPath(projectId, section),
     label: SECTION_LABELS[section],
     icon,
   }));
+  const items = [...sections.slice(0, -1), { to: RUNNER_PATH, label: RUNNER_LABEL, icon: Server }, ...sections.slice(-1)];
   return <Sidebar items={items} ariaLabel="Seções do projeto" listId="project-sections" {...collapse} />;
 }
 
