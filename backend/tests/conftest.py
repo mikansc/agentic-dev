@@ -81,7 +81,8 @@ def client(database_url: str) -> Iterator[TestClient]:
 @pytest.fixture(autouse=True)
 def github_repo_access(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Grants every user access to every repository, so tests that are not about GitHub can create
-    projects offline. Tests marked `real_github` go through the real check with GitHub mocked (respx)."""
+    projects and dispatch offline. Tests marked `real_github` go through the real check with GitHub mocked
+    (respx)."""
     repo_access.clear_cache()
     if request.node.get_closest_marker("real_github"):
         return
@@ -96,7 +97,11 @@ def github_repo_access(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
             owner=owner,
         )
 
+    async def dispatch_granted(session: AsyncSession, user: Any, repo_url: str) -> str:
+        return "granted"
+
     monkeypatch.setattr(repo_access, "require_access", granted)
+    monkeypatch.setattr(repo_access, "_dispatch_access", dispatch_granted)
 
 
 # `max_parallel` of the test machines (D6); None keeps the `runners` default.

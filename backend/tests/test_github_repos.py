@@ -17,10 +17,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
+from app.core.current_user import CurrentUser
 from app.core.database import db
 from app.models import GitHubAuthorization, Project
 from app.models.mixins import utcnow
 from app.services import github_auth, repo_access
+from app.services.errors import GitHubAuthorizationRequiredError, RepoAccessDeniedError
 from app.services.github_client import GitHubTokens
 from tests.conftest import bearer, get_user, issue, run_db
 
@@ -405,3 +407,89 @@ def test_projects_from_before_the_feature_get_the_same_check(client: TestClient,
         return len(list(await session.scalars(select(Project))))
 
     assert run_db(still_there) == 1
+
+
+# ---------- access at dispatch (D2) ----------
+
+
+def dispatch(pid: str) -> None:
+    """`require_dispatch_access` as the fixture's admin, on the project `pid`."""
+    user = get_user()
+    current = CurrentUser(id=user.id, github_login=user.github_login or "", email=user.email, role=user.role)
+
+    async def work(session: AsyncSession) -> None:
+        await repo_access.require_dispatch_access(session, current, uuid.UUID(pid))
+
+    run_db(work)
+
+
+def test_dispatch_granted_goes_and_denied_is_refused(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    granted, denied = _project(), _project("https://github.com/acme/secret")
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    github.get(f"{API}/repos/acme/secret").mock(return_value=httpx.Response(404))
+    dispatch(granted)
+    with pytest.raises(RepoAccessDeniedError, match=repo_access.DISPATCH_DENIED):
+        dispatch(denied)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [httpx.Response(503), httpx.Response(403, headers={"retry-after": "30"})],
+    ids=["github-down", "rate-limited"],
+)
+def test_dispatch_goes_when_github_cannot_answer(
+    client: TestClient, github: respx.MockRouter, failure: httpx.Response
+) -> None:
+    authorize()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=failure)
+    dispatch(_project())
+
+
+def test_dispatch_without_authorization_asks_to_sign_in_again(client: TestClient, github: respx.MockRouter) -> None:
+    route = github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    with pytest.raises(GitHubAuthorizationRequiredError, match=repo_access.DISPATCH_SIGN_IN) as refused:
+        dispatch(_project())
+    assert refused.value.code == "github_authorization_required"
+    assert not route.called
+
+
+def test_dispatch_after_a_401_is_refused_from_then_on(client: TestClient, github: respx.MockRouter) -> None:
+    uid = authorize()
+    pid = _project()
+    route = github.get(f"{API}/repos/acme/demo").mock(
+        side_effect=[httpx.Response(401), httpx.Response(200, json=DEMO)]
+    )
+    with pytest.raises(GitHubAuthorizationRequiredError, match=repo_access.DISPATCH_SIGN_IN):
+        dispatch(pid)
+    assert stored(uid) is None
+    with pytest.raises(GitHubAuthorizationRequiredError):
+        dispatch(pid)
+    assert route.call_count == 1
+
+
+def test_dispatch_ignores_a_cached_grant_once_the_authorization_is_gone(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    uid = authorize()
+    pid = _project()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    dispatch(pid)
+
+    async def drop(session: AsyncSession) -> None:
+        await github_auth.delete(session, uid)
+
+    run_db(drop)
+    with pytest.raises(GitHubAuthorizationRequiredError):
+        dispatch(pid)
+    # The warning on the project page keeps its contract: no authorization is never `denied`.
+    assert access(client, pid) == "granted"
+
+
+def test_signing_in_again_lets_the_dispatch_go_at_once(client: TestClient, github: respx.MockRouter) -> None:
+    pid = _project()
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    with pytest.raises(GitHubAuthorizationRequiredError):
+        dispatch(pid)
+    authorize()
+    dispatch(pid)
