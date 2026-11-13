@@ -47,6 +47,7 @@ cd runner && uv sync
 uv run agentic-runner setup    # URL do servidor, token (oculto), pasta raiz e nome da máquina
 uv run agentic-runner start    # "Runner iniciado (PID N). Logs em ~/.agentic-runner/runner.log"
 uv run agentic-runner status   # rodando/parado, conexão, último heartbeat, pasta raiz e jobs ativos
+uv run agentic-runner stop     # com jobs em andamento, pergunta: esperar terminarem ou cancelar agora
 ```
 
 O `setup` valida o token no backend (`GET /api/v1/runner/whoami`) antes de gravar
@@ -54,7 +55,10 @@ O `setup` valida o token no backend (`GET /api/v1/runner/whoami`) antes de grava
 escopo runner ou backend inacessível), sem gravar nada. Rodá-lo de novo mostra os valores atuais, com o token só
 pelo prefixo (Enter o mantém), e oferece iniciar ou reiniciar o runner. O token nunca vai para a linha de comando,
 o ambiente, o log ou a saída dos comandos. `start` não abre uma segunda instância (informa o PID da que roda), e
-`status` sai com código 3 quando o runner está parado, mostrando as últimas linhas de erro do log. Todos os
+`status` sai com código 3 quando o runner está parado, mostrando as últimas linhas de erro do log. `stop` não
+deixa agentes órfãos: com jobs em andamento, lista os jobs e pergunta se espera terminarem (`--wait`) ou cancela
+agora (`--cancel`, o padrão sem terminal interativo); enquanto espera, o backend não envia jobs novos à máquina,
+e os cards novos vão para outra máquina sua ou ficam em `queued`. Todos os
 comandos aceitam `--home` (ou `AGENTIC_RUNNER_HOME`) para usar outra pasta no lugar de `~/.agentic-runner`.
 As opções `--token`, `--server-url` e `--root` do `start` antigo foram removidas. Detalhes em
 [`runner/README.md`](runner/README.md).
@@ -579,7 +583,9 @@ desatualizado: atualize o agentic-runner e execute `agentic-runner setup`…" �
 A versão 8 torna o runner **da máquina**: ele se autentica com um token pessoal de escopo `runner` (tokens `read`/`write`
 não conectam), informa em `repos` os repositórios (`owner/repo`) da pasta raiz e atualiza a lista com `RUNNER_REPOS`;
 `RUNNER_REGISTERED`/`RUNNER_CONFIG` perdem o `project_id` e trazem o `max_parallel` da máquina, e os dispatches passam a
-levar `project_id` e `repo_url`. Revogar ou expirar o token fecha a conexão com `1008` ("Token revogado"). Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
+levar `project_id` e `repo_url`. Revogar ou expirar o token fecha a conexão com `1008` ("Token revogado").
+`RUNNER_DRAINING` (runner → nuvem, sem campos e sem mudar a versão) avisa que o `agentic-runner stop` espera os jobs da
+máquina: até a sessão acabar, ela não recebe jobs novos. Na versão 3, um `JOB_DISPATCH` de reinício traz só os passos a partir do agente
 reiniciado (com o `step_index` original) e `previous_output`, a resposta do agente anterior que inicia a cadeia. A versão 4
 acrescenta os turnos de Discover: `DISCOVER_DISPATCH` (nuvem → runner) e `DISCOVER_FINISHED` (runner → nuvem), `LOG_STREAM`
 com `idea_id` e `JOB_CANCEL` com `task_id` opcional (ADR-0012). `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED` levam o campo
