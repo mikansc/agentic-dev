@@ -195,7 +195,7 @@ class StateWriter:
         home: Path,
         config: RunnerConfig,
         jobs: Callable[[], tuple[int, int]],
-        running: Callable[[], list[dict[str, str]]] = lambda: [],
+        running: Callable[[], list[dict[str, str]]] = list,
     ) -> None:
         self.path = state_path(home)
         # (active, limit) of the job slots, read on every update.
@@ -381,7 +381,7 @@ def remove_pid_file(home: Path) -> bool:
 
 def _children(pid: int) -> list[int]:
     try:
-        listing = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, timeout=5).stdout
+        listing = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, timeout=5, check=False).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return [int(line) for line in listing.split() if line.isdigit()]
