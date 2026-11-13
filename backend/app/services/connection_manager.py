@@ -4,12 +4,14 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from pydantic import BaseModel
 
 from app.models.enums import JobKind
+from app.schemas.ws_messages import RunnerStatusEvent
 
 logger = logging.getLogger(__name__)
 
@@ -83,12 +85,15 @@ class ConnectionManager:
         self._runners: dict[uuid.UUID, RunnerConnection] = {}
         self._owners: dict[uuid.UUID, set[uuid.UUID]] = {}
         self._clients: dict[uuid.UUID, set[JsonSocket]] = {}
+        # Browser sockets of each signed-in user, with the project each one follows (None: no project).
+        self._user_clients: dict[uuid.UUID, dict[JsonSocket, uuid.UUID | None]] = {}
         self._lock = asyncio.Lock()
 
     def clear(self) -> None:
         self._runners.clear()
         self._owners.clear()
         self._clients.clear()
+        self._user_clients.clear()
 
     # ---------- runners ----------
 
@@ -199,17 +204,48 @@ class ConnectionManager:
 
     # ---------- browser clients ----------
 
-    async def add_client(self, project_id: uuid.UUID, socket: JsonSocket) -> None:
+    async def add_client(self, user_id: uuid.UUID, project_id: uuid.UUID | None, socket: JsonSocket) -> None:
+        """A signed-in user's browser socket: one project's events, or only their own (no project)."""
         async with self._lock:
-            self._clients.setdefault(project_id, set()).add(socket)
+            if project_id is not None:
+                self._clients.setdefault(project_id, set()).add(socket)
+            self._user_clients.setdefault(user_id, {})[socket] = project_id
 
-    async def remove_client(self, project_id: uuid.UUID, socket: JsonSocket) -> None:
+    async def remove_client(self, socket: JsonSocket) -> None:
         async with self._lock:
-            sockets = self._clients.get(project_id)
-            if sockets is not None:
-                sockets.discard(socket)
+            for user_id, sockets in list(self._user_clients.items()):
+                project_id = sockets.pop(socket, None)
                 if not sockets:
-                    self._clients.pop(project_id, None)
+                    del self._user_clients[user_id]
+                if project_id is not None:
+                    project_sockets = self._clients.get(project_id)
+                    if project_sockets is not None:
+                        project_sockets.discard(socket)
+                        if not project_sockets:
+                            self._clients.pop(project_id, None)
+
+    def runner_status(self, owner_id: uuid.UUID, project_id: uuid.UUID | None) -> RunnerStatusEvent:
+        """RUNNER_STATUS as `owner_id` sees it: only their machines online, those serving the project when
+        there is one (D8, D12)."""
+        machines = self.runners_of(owner_id)
+        if project_id is not None:
+            machines = [conn for conn in machines if conn.serves(project_id)]
+        return RunnerStatusEvent(project_id=project_id, online=bool(machines), runners=sorted(c.name for c in machines))
+
+    async def send_runner_status(self, owner_id: uuid.UUID, projects: Iterable[uuid.UUID] = ()) -> None:
+        """A machine of `owner_id` came online, went away or changed: RUNNER_STATUS to their sockets only.
+        Their sockets without a project always get it; a project's socket only when `projects` has it."""
+        affected = set(projects)
+        dead: list[JsonSocket] = []
+        for socket, project_id in list(self._user_clients.get(owner_id, {}).items()):
+            if project_id is not None and project_id not in affected:
+                continue
+            try:
+                await socket.send_json(_payload(self.runner_status(owner_id, project_id)))
+            except Exception:  # noqa: BLE001
+                dead.append(socket)
+        for socket in dead:
+            await self.remove_client(socket)
 
     async def broadcast(self, project_id: uuid.UUID, message: BaseModel | dict[str, Any]) -> None:
         payload = _payload(message)
@@ -220,7 +256,7 @@ class ConnectionManager:
             except Exception:  # noqa: BLE001
                 dead.append(socket)
         for socket in dead:
-            await self.remove_client(project_id, socket)
+            await self.remove_client(socket)
 
 
 manager = ConnectionManager()

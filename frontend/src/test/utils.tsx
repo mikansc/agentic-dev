@@ -26,6 +26,7 @@ import {
   type Me,
   type Pipeline,
   type Project,
+  type RunnerMachine,
   type TaskCard,
 } from '../types/api';
 
@@ -297,6 +298,21 @@ export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): P
 
 export function makeModelUsage(overrides: Partial<CatalogModelUsage> = {}): CatalogModelUsage {
   return { project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', ...overrides };
+}
+
+/** A machine of the current user, online and heard from just now unless overridden. */
+export function makeRunner(overrides: Partial<RunnerMachine> = {}): RunnerMachine {
+  return {
+    id: 'r1',
+    name: 'laptop',
+    online: true,
+    version: '0.1.0',
+    last_seen_at: new Date().toISOString(),
+    projects: [{ id: 'p1', name: 'Alpha' }],
+    max_parallel: 2,
+    active_jobs: 0,
+    ...overrides,
+  };
 }
 
 export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettings {

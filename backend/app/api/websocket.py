@@ -3,7 +3,7 @@
 /ws/runners — Local Runners connect OUTBOUND here, one session per machine (protocol v8, D5); the first
               message must be RUNNER_REGISTER with the owner's runner-scoped personal access token (D3).
               Any later message (HEARTBEAT included) refreshes liveness.
-/ws/clients — browsers subscribe to one project's real-time events.
+/ws/clients — signed-in browsers subscribe to one project's real-time events, or to their own runner status.
 """
 
 import asyncio
@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnected
 
 from app.core.config import get_settings
+from app.core.current_user import CurrentUser
 from app.core.database import db
 from app.schemas.ws_messages import (
     RUNNER_PROTOCOL_VERSION,
@@ -107,8 +108,8 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
     added, removed = projects - conn.projects, conn.projects - projects
     conn.projects = projects
     await orchestrator.send_worktree_sync(conn, added)
-    for project_id in sorted(added | removed):
-        await orchestrator.broadcast_runner_status(project_id)
+    if added or removed:
+        await orchestrator.notify_runner_status(conn.owner_id, added | removed)
     if added:
         # The machine can now take the owner's queued work in the projects it just started serving (AD-137).
         await orchestrator.drain_queue(conn.owner_id)
@@ -211,20 +212,25 @@ async def _close_quietly(conn: RunnerConnection, code: int, reason: str | None =
 
 
 @router.websocket("/ws/clients")
-async def clients_endpoint(websocket: WebSocket, project_id: uuid.UUID) -> None:
+async def clients_endpoint(websocket: WebSocket, project_id: uuid.UUID | None = None) -> None:
+    """A signed-in browser: one project's events, or, without `project_id`, only the user's own (the
+    /runner page, D12). RUNNER_STATUS only ever reports the user's own machines (D8)."""
+    # AuthMiddleware already refuses a socket without a session; this guards against a route left open.
+    user = getattr(websocket.state, "user", None)
+    if not isinstance(user, CurrentUser):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
     await websocket.accept()
-    async with db.session() as session:
-        try:
-            await project_service.get_project(session, project_id)
-        except Exception:  # noqa: BLE001
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-            return
-    await manager.add_client(project_id, websocket)
-    runners = manager.runners_for(project_id)
-    await websocket.send_json(
-        {"type": "RUNNER_STATUS", "project_id": str(project_id), "online": bool(runners), "runners": [r.name for r in runners]}
-    )
+    if project_id is not None:
+        async with db.session() as session:
+            try:
+                await project_service.get_project(session, project_id)
+            except Exception:  # noqa: BLE001
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
+    await manager.add_client(user.id, project_id, websocket)
     try:
+        await websocket.send_json(manager.runner_status(user.id, project_id).model_dump(mode="json"))
         while True:
             # Clients only listen; incoming text is treated as keepalive pings.
             text = await websocket.receive_text()
@@ -233,4 +239,4 @@ async def clients_endpoint(websocket: WebSocket, project_id: uuid.UUID) -> None:
     except (WebSocketDisconnect, json.JSONDecodeError, AttributeError):
         pass
     finally:
-        await manager.remove_client(project_id, websocket)
+        await manager.remove_client(websocket)

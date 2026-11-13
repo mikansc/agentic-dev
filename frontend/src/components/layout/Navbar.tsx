@@ -5,6 +5,7 @@ import { useAppSettings } from '../../hooks/useAppSettings';
 import { Button } from '../../styles/ui';
 import { UserMenu } from '../auth/UserMenu';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
+import { RunnerStatusButton } from '../projects/RunnerStatusButton';
 import { NAVBAR_COMPACT_MAX, NAVBAR_NARROW_MAX } from './navbarLayout';
 import type { ProjectStatus } from './ShellContext';
 
@@ -108,6 +109,7 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
         <Button type="button" aria-label="Novo projeto" title="Novo projeto" onClick={onCreateProject}>
           <Plus size={14} /> <NewLabel>Novo projeto</NewLabel>
         </Button>
+        <RunnerStatusButton />
       </Center>
       <End data-testid="navbar-end">
         {status && (

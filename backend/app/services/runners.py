@@ -5,18 +5,24 @@ token, reused on every reconnect so its `max_parallel` survives (D4). The projec
 whose repository the runner found under its root folder (`repos`, D17).
 """
 
+import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.models import Project, Runner, TokenScope
 from app.models.mixins import utcnow
+from app.schemas.runner import RunnerProject, RunnerRead
 from app.schemas.ws_messages import RunnerRegister
 from app.services import personal_tokens
+from app.services.connection_manager import RunnerConnection
+from app.services.errors import NotFoundError
 from app.services.repo_access import parse_repo_url
 
 
@@ -104,3 +110,74 @@ async def mark_offline(session: AsyncSession, runner_id: uuid.UUID) -> None:
         runner.online = False
         runner.last_seen_at = utcnow()
         await session.commit()
+
+
+# ---------- the owner's view (/runner, D12) ----------
+
+
+async def owned(session: AsyncSession, owner_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
+    """The owner's machine; another user's is reported as missing, so its existence does not leak (D8)."""
+    runner = await session.get(Runner, runner_id)
+    if runner is None or runner.owner_id != owner_id:
+        raise NotFoundError("Runner not found")
+    return runner
+
+
+def _stored_projects(runner: Runner) -> set[uuid.UUID]:
+    found: set[uuid.UUID] = set()
+    for value in runner.system_info.get("projects", []):
+        try:
+            found.add(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    return found
+
+
+async def read_runners(
+    session: AsyncSession, owner_id: uuid.UUID, live: dict[uuid.UUID, RunnerConnection]
+) -> list[RunnerRead]:
+    """The owner's machines by name, with `live` (their sessions online, by runner id) for what only the
+    session knows: the last heartbeat, the projects served now and the jobs running there.
+
+    Online means a live session heard from within the heartbeat timeout (30 s by default, D14): the
+    heartbeat monitor drops a silent one on its next tick, this keeps the answer right in between."""
+    runners = list(
+        (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
+    )
+    served = {r.id: live[r.id].projects if r.id in live else _stored_projects(r) for r in runners}
+    wanted = set().union(*served.values()) if served else set()
+    names: dict[uuid.UUID, str] = {}
+    if wanted:
+        rows = await session.execute(select(Project.id, Project.name).where(Project.id.in_(wanted)))
+        names = {project_id: name for project_id, name in rows}
+    timeout = get_settings().heartbeat_timeout_seconds
+    now = time.monotonic()
+    result = []
+    for runner in runners:
+        conn = live.get(runner.id)
+        silent = now - conn.last_seen if conn is not None else None
+        projects = sorted(
+            (RunnerProject(id=pid, name=names[pid]) for pid in served[runner.id] if pid in names),
+            key=lambda p: (p.name.lower(), p.id),
+        )
+        result.append(
+            RunnerRead(
+                id=runner.id,
+                name=runner.name,
+                online=silent is not None and silent <= timeout,
+                version=runner.version,
+                last_seen_at=utcnow() - timedelta(seconds=silent) if silent is not None else runner.last_seen_at,
+                projects=projects,
+                max_parallel=conn.max_parallel if conn is not None else runner.max_parallel,
+                active_jobs=conn.slot_jobs if conn is not None else 0,
+            )
+        )
+    return result
+
+
+async def set_max_parallel(session: AsyncSession, owner_id: uuid.UUID, runner_id: uuid.UUID, value: int) -> Runner:
+    """Keeps the owner's new limit for the machine (1..8, D6); the caller applies it to the live session."""
+    runner = await owned(session, owner_id, runner_id)
+    runner.max_parallel = value
+    await session.commit()
+    return runner

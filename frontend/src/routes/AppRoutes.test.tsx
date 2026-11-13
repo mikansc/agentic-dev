@@ -22,7 +22,7 @@ import { AppRoutes } from './AppRoutes';
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../hooks/useWebSocket')>();
-  return { ...actual, useWebSocket: () => ({ connected: true }) };
+  return { ...actual, useWebSocket: () => ({ connected: true }), useRunnerSocket: () => ({ connected: true }) };
 });
 vi.mock('../components/usage/UsageChart', () => ({ default: () => <div data-testid="usage-chart" /> }));
 
@@ -81,6 +81,7 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([]);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -370,13 +371,28 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
   });
 
-  it('shows the transitional runner notice on the runner page', async () => {
+  it('opens the runner page at the app level', async () => {
+    renderApp('/runner');
+    expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
+    expect(await screen.findByText('Conectar um runner')).toBeInTheDocument();
+    expect(location()).toBe('/runner');
+    await waitFor(() => expect(document.title).toBe('Runner · Agentic Dev'));
+  });
+
+  it('keeps the sections of the most recent project on the runner page, with Runner marked', async () => {
+    touchRecent('alice', 'p2');
+    renderApp('/runner');
+    const sections = await screen.findByRole('navigation', { name: 'Seções do projeto' });
+    expect(within(sections).getByRole('link', { name: 'Runner' })).toHaveAttribute('aria-current', 'page');
+    expect(within(sections).getByRole('link', { name: 'Kanban' })).toHaveAttribute('href', '/projects/p2/board');
+    expect(screen.getByTestId('runner-status')).toHaveAttribute('href', '/runner');
+  });
+
+  it('no longer has a project runner page: the old address opens the board without a notice', async () => {
     renderApp('/projects/p1/runner');
-    expect(await screen.findByText('Local Runner')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /token de runner/i })).toHaveAttribute('href', '/settings/tokens');
-    expect(location()).toBe('/projects/p1/runner');
-    const sections = screen.getByRole('navigation', { name: 'Seções do projeto' });
-    for (const link of within(sections).getAllByRole('link')) expect(link).not.toHaveAttribute('aria-current');
+    await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+    expect(screen.queryByText('Conectar um runner')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   describe('project creation', () => {
@@ -405,22 +421,22 @@ describe('AppRoutes', () => {
       projects.splice(2);
     });
 
-    it('from the navbar opens the new project runner page', async () => {
+    it('from the navbar opens the runner page', async () => {
       renderApp('/projects/p1/board');
       await userEvent.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
-      expect(await screen.findByText('Local Runner')).toBeInTheDocument();
-      expect(location()).toBe('/projects/p9/runner');
+      expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
+      expect(location()).toBe('/runner');
       await waitFor(() => expect(readRecent('alice')[0]).toBe('p9'));
     });
 
-    it('from the settings area also opens the new project runner page', async () => {
+    it('from the settings area also opens the runner page', async () => {
       vi.spyOn(api, 'listTokens').mockResolvedValue([]);
       renderApp('/settings/tokens');
       await userEvent.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
-      expect(await screen.findByText('Local Runner')).toBeInTheDocument();
-      expect(location()).toBe('/projects/p9/runner');
+      expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
+      expect(location()).toBe('/runner');
     });
 
     it('from the all-projects modal does the same', async () => {
@@ -431,8 +447,8 @@ describe('AppRoutes', () => {
       await userEvent.click(within(modal).getByRole('button', { name: /novo projeto/i }));
       expect(screen.queryByRole('dialog', { name: 'Todos os projetos' })).not.toBeInTheDocument();
       await fillAndSubmit();
-      expect(await screen.findByText('Local Runner')).toBeInTheDocument();
-      expect(location()).toBe('/projects/p9/runner');
+      expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
+      expect(location()).toBe('/runner');
     });
   });
 

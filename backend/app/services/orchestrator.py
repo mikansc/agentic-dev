@@ -69,7 +69,6 @@ from app.schemas.ws_messages import (
     JobDispatch,
     JobFinished,
     LogStreamMsg,
-    RunnerStatusEvent,
     SlotQueueEvent,
     WorktreeRelease,
     WorktreeSync,
@@ -167,12 +166,10 @@ class Orchestrator:
             card.project_id, CardEvent(card=TaskCardRead.model_validate(card).model_dump(mode="json"))
         )
 
-    async def broadcast_runner_status(self, project_id: uuid.UUID) -> None:
-        runners = self.connections.runners_for(project_id)
-        await self.connections.broadcast(
-            project_id,
-            RunnerStatusEvent(project_id=project_id, online=bool(runners), runners=[r.name for r in runners]),
-        )
+    async def notify_runner_status(self, owner_id: uuid.UUID, projects: Iterable[uuid.UUID] = ()) -> None:
+        """RUNNER_STATUS to the owner's browser sockets only, no user hears of another's machines (D8): the
+        /runner page always, the owner's sockets of `projects` (those whose machines changed)."""
+        await self.connections.send_runner_status(owner_id, projects)
 
     # ---------- slot queue (feature 028) ----------
 
@@ -850,8 +847,7 @@ class Orchestrator:
     async def on_runner_online(self, conn: RunnerConnection) -> None:
         """A machine of `conn.owner_id` came online: their whole queue leaves in one FIFO pass by
         `queued_at`, across every project of the owner (research R19, AD-137)."""
-        for project_id in sorted(conn.projects):
-            await self.broadcast_runner_status(project_id)
+        await self.notify_runner_status(conn.owner_id, conn.projects)
         await self.drain_queue(conn.owner_id)
         for project_id in sorted(conn.projects):
             await self.check_feature_prs(project_id)
@@ -882,8 +878,7 @@ class Orchestrator:
                 else:
                     await self._fail_discover_job(session, job_id, discover_service.RUNNER_LOST)
             conn.active_jobs.clear()
-        for project_id in sorted(conn.projects):
-            await self.broadcast_runner_status(project_id)
+        await self.notify_runner_status(conn.owner_id, conn.projects)
 
     # ---------- agent runs ----------
 

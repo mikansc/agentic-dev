@@ -410,8 +410,11 @@ class ErrorMsg(_Msg):
 
 
 class RunnerStatusEvent(_Msg):
+    """The recipient's own machines online (D8): those serving `project_id` on a project's socket, all of
+    them on a socket without a project (the /runner page, D12). Never sent to another user's sockets."""
+
     type: Literal["RUNNER_STATUS"] = "RUNNER_STATUS"
-    project_id: uuid.UUID
+    project_id: uuid.UUID | None
     online: bool
     runners: list[str]
 

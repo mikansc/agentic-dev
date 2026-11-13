@@ -12,6 +12,8 @@ export const queryKeys = {
   providerProfiles: ['providerProfiles'] as const,
   modelUsage: (id: string) => ['modelUsage', id] as const,
   tokens: ['tokens'] as const,
+  /** The current user's runner machines (/runner, D12). */
+  myRunners: ['myRunners'] as const,
   users: ['users'] as const,
   auditEvents: (offset: number) => ['auditEvents', offset] as const,
   projects: ['projects'] as const,
@@ -171,9 +173,60 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'DISCOVER_LOG':
       discoverLogStore.append(event.idea_id, { turn_id: event.turn_id, chunk: event.chunk });
       break;
+    case 'RUNNER_STATUS':
+      // One of the user's own machines changed (D8): the runner page and the navbar status refetch.
+      void client.invalidateQueries({ queryKey: queryKeys.myRunners });
+      break;
     case 'PONG':
       break;
   }
+}
+
+interface ClientSocketHandlers {
+  onOpen: () => void;
+  onEvent: (event: ServerEvent) => void;
+  onConnected: (connected: boolean) => void;
+}
+
+/** Opens a /ws/clients socket at `path`, reconnecting with backoff; returns the function that closes it. */
+function openClientSocket(path: string, { onOpen, onEvent, onConnected }: ClientSocketHandlers): () => void {
+  let socket: WebSocket | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let ping: ReturnType<typeof setInterval> | undefined;
+  let attempts = 0;
+  let disposed = false;
+
+  const open = () => {
+    socket = new WebSocket(wsUrl(path));
+    socket.onopen = () => {
+      attempts = 0;
+      onConnected(true);
+      onOpen();
+      ping = setInterval(() => socket?.readyState === WebSocket.OPEN && socket.send('ping'), 20_000);
+    };
+    socket.onmessage = (msg: MessageEvent<string>) => {
+      try {
+        onEvent(JSON.parse(msg.data) as ServerEvent);
+      } catch {
+        /* ignore malformed frames */
+      }
+    };
+    socket.onclose = () => {
+      onConnected(false);
+      clearInterval(ping);
+      if (disposed) return;
+      attempts += 1;
+      retry = setTimeout(open, Math.min(15_000, 500 * 2 ** attempts));
+    };
+  };
+  open();
+
+  return () => {
+    disposed = true;
+    clearTimeout(retry);
+    clearInterval(ping);
+    socket?.close();
+  };
 }
 
 /** Keeps a WebSocket open to /ws/clients for the project, reconnecting with backoff. */
@@ -183,46 +236,39 @@ export function useWebSocket(projectId: string | undefined): { connected: boolea
 
   useEffect(() => {
     if (!projectId) return undefined;
-    let socket: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let ping: ReturnType<typeof setInterval> | undefined;
-    let attempts = 0;
-    let disposed = false;
-
-    const open = () => {
-      socket = new WebSocket(wsUrl(`/ws/clients?project_id=${projectId}`));
-      socket.onopen = () => {
-        attempts = 0;
-        setConnected(true);
+    return openClientSocket(`/ws/clients?project_id=${projectId}`, {
+      onConnected: setConnected,
+      onOpen: () => {
         // Resync anything missed while disconnected.
         void queryClient.invalidateQueries({ queryKey: ['board', projectId] });
         void queryClient.invalidateQueries({ queryKey: queryKeys.slotQueue(projectId) });
-        ping = setInterval(() => socket?.readyState === WebSocket.OPEN && socket.send('ping'), 20_000);
-      };
-      socket.onmessage = (msg: MessageEvent<string>) => {
-        try {
-          applyServerEvent(queryClient, projectId, JSON.parse(msg.data) as ServerEvent);
-        } catch {
-          /* ignore malformed frames */
-        }
-      };
-      socket.onclose = () => {
-        setConnected(false);
-        clearInterval(ping);
-        if (disposed) return;
-        attempts += 1;
-        retry = setTimeout(open, Math.min(15_000, 500 * 2 ** attempts));
-      };
-    };
-    open();
-
-    return () => {
-      disposed = true;
-      clearTimeout(retry);
-      clearInterval(ping);
-      socket?.close();
-    };
+        void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
+      },
+      onEvent: (event) => applyServerEvent(queryClient, projectId, event),
+    });
   }, [projectId, queryClient]);
+
+  return { connected };
+}
+
+/**
+ * Keeps a WebSocket open to /ws/clients without a project, outside the project pages (the runner page,
+ * D12): it only carries RUNNER_STATUS of the user's own machines.
+ */
+export function useRunnerSocket(enabled = true): { connected: boolean } {
+  const queryClient = useQueryClient();
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    return openClientSocket('/ws/clients', {
+      onConnected: setConnected,
+      onOpen: () => void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners }),
+      onEvent: (event) => {
+        if (event.type === 'RUNNER_STATUS') void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
+      },
+    });
+  }, [enabled, queryClient]);
 
   return { connected };
 }

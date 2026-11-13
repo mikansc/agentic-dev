@@ -52,6 +52,9 @@ import type {
   Pipeline,
   PipelineKey,
   Project,
+  RunnerMachine,
+  RunnersMe,
+  RunnerUpdate,
   PipelineStep,
   ProjectUpdate,
   RepositoryAccess,
@@ -215,6 +218,9 @@ export const api = {
   listTokens: () => data<PersonalToken[]>(http.get('/tokens')),
   createToken: (body: PersonalTokenCreate) => data<PersonalTokenIssued>(http.post('/tokens', body)),
   revokeToken: (id: string) => http.delete(`/tokens/${id}`).then(() => undefined),
+  /** The current user's runner machines (D12); never another user's. */
+  getMyRunners: () => data<RunnersMe>(http.get('/runners/me')).then((r) => r.runners),
+  updateRunner: (id: string, body: RunnerUpdate) => data<RunnerMachine>(http.patch(`/runners/${id}`, body)),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>

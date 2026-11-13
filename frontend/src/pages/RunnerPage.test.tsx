@@ -1,0 +1,119 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { isRunnerOnline, RUNNER_OFFLINE_AFTER_MS } from '../hooks/useMyRunners';
+import { applyServerEvent } from '../hooks/useWebSocket';
+import { api } from '../services/api';
+import { makeRunner, renderWithProviders } from '../test/utils';
+import { RunnerPage } from './RunnerPage';
+
+vi.mock('../hooks/useWebSocket', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../hooks/useWebSocket')>();
+  return { ...actual, useRunnerSocket: () => ({ connected: true }) };
+});
+
+const renderPage = () => renderWithProviders(<RunnerPage />, { route: '/runner' });
+
+describe('RunnerPage', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('offline: shows the status and the three steps, each with a copy button, and the tokens link', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    renderPage();
+
+    expect(await screen.findByRole('status', { name: 'Runner offline' })).toBeInTheDocument();
+    const setup = screen.getByRole('region', { name: 'Instalar o runner' });
+    const steps = within(setup).getAllByRole('listitem');
+    expect(steps.map((s) => s.querySelector('code')?.textContent)).toEqual([
+      'uv tool install ./runner',
+      'agentic-runner setup',
+      'agentic-runner start',
+    ]);
+    for (const step of steps) expect(within(step).getByRole('button', { name: /^Copiar / })).toBeInTheDocument();
+    expect(within(setup).getByRole('link', { name: 'Criar um token de runner' })).toHaveAttribute('href', '/settings/tokens');
+
+    await userEvent.click(within(setup).getByRole('button', { name: 'Copiar agentic-runner setup' }));
+    expect(writeText).toHaveBeenCalledWith('agentic-runner setup');
+    expect(await within(setup).findByText('Copiado!')).toBeInTheDocument();
+  });
+
+  it('online: shows the machine, its version and the projects it serves, without the steps', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ name: 'laptop da Ana', version: '1.4.0', projects: [{ id: 'p1', name: 'Alpha' }, { id: 'p2', name: 'Beta' }], active_jobs: 1 }),
+    ]);
+    renderPage();
+
+    expect(await screen.findByRole('status', { name: 'Runner online' })).toBeInTheDocument();
+    const machine = screen.getByRole('region', { name: 'laptop da Ana' });
+    expect(within(machine).getByText('Online')).toBeInTheDocument();
+    expect(within(machine).getByText('1.4.0')).toBeInTheDocument();
+    expect(within(machine).getByText('1 de 2')).toBeInTheDocument();
+    const projects = within(machine).getByRole('list', { name: 'Projetos atendidos por laptop da Ana' });
+    expect(within(projects).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Alpha', 'Beta']);
+    expect(screen.queryByRole('region', { name: 'Instalar o runner' })).not.toBeInTheDocument();
+  });
+
+  it('changes the limit of the machine from 1 to 8', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner({ id: 'r1', max_parallel: 2 })]);
+    const update = vi.spyOn(api, 'updateRunner').mockResolvedValue(makeRunner({ id: 'r1', max_parallel: 8 }));
+    renderPage();
+
+    const select = await screen.findByLabelText('Limite de jobs em paralelo nesta máquina');
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
+    expect(select).toHaveValue('2');
+    await userEvent.selectOptions(select, '8');
+    await waitFor(() => expect(update).toHaveBeenCalledWith('r1', { max_parallel: 8 }));
+  });
+
+  it('shows the error when the limit is refused', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    vi.spyOn(api, 'updateRunner').mockRejectedValue(new Error('Falhou'));
+    renderPage();
+    await userEvent.selectOptions(await screen.findByLabelText('Limite de jobs em paralelo nesta máquina'), '3');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falhou');
+  });
+
+  it('goes offline without reloading when the RUNNER_STATUS of the machine arrives', async () => {
+    const list = vi.spyOn(api, 'getMyRunners').mockResolvedValue([]);
+    const { client } = renderPage();
+    expect(await screen.findByRole('status', { name: 'Runner offline' })).toBeInTheDocument();
+
+    list.mockResolvedValue([makeRunner({ name: 'pc' })]);
+    act(() => applyServerEvent(client, '', { type: 'RUNNER_STATUS', project_id: null, online: true, runners: ['pc'] }));
+    expect(await screen.findByRole('status', { name: 'Runner online' })).toBeInTheDocument();
+
+    list.mockResolvedValue([makeRunner({ name: 'pc', online: false })]);
+    act(() => applyServerEvent(client, '', { type: 'RUNNER_STATUS', project_id: null, online: false, runners: [] }));
+    expect(await screen.findByRole('status', { name: 'Runner offline' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Instalar o runner' })).toBeInTheDocument();
+  });
+
+  it('turns offline after more than 30 s without a heartbeat, even with no event', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The machine never refreshes its last contact: its heartbeats stopped.
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner({ last_seen_at: new Date().toISOString() })]);
+    renderPage();
+    expect(await screen.findByRole('status', { name: 'Runner online' })).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(RUNNER_OFFLINE_AFTER_MS + 5_000));
+    expect(screen.getByRole('status', { name: 'Runner offline' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Instalar o runner' })).toBeInTheDocument();
+  });
+});
+
+describe('isRunnerOnline', () => {
+  const now = Date.parse('2026-11-12T12:00:00Z');
+  const seen = (secondsAgo: number) => new Date(now - secondsAgo * 1000).toISOString();
+
+  it('needs the server to see it online and a contact within 30 s', () => {
+    expect(isRunnerOnline(makeRunner({ last_seen_at: seen(30) }), now)).toBe(true);
+    expect(isRunnerOnline(makeRunner({ last_seen_at: seen(31) }), now)).toBe(false);
+    expect(isRunnerOnline(makeRunner({ online: false, last_seen_at: seen(1) }), now)).toBe(false);
+    expect(isRunnerOnline(makeRunner({ last_seen_at: null }), now)).toBe(true);
+  });
+});
