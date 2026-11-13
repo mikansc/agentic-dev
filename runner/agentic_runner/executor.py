@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agentic_runner.config import default_home
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
@@ -101,7 +102,10 @@ DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
 DISCOVER_TOOL_FLAGS = read_only_tool_flags(DEFAULT_POLICY, DISCOVER_MCP_DENIED)
 # Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
 SESSION_NOT_FOUND = "No conversation found"
-DEFAULT_DATA_DIR = Path.home() / ".agentic-runner"
+# The runner home holds the job worktrees too: `--home` / AGENTIC_RUNNER_HOME move both (D7).
+DEFAULT_DATA_DIR = default_home()
+# The runner's own settings (token included) never reach an agent's environment (D16).
+RUNNER_CONFIG_ENV = ("AGENTIC_RUNNER_TOKEN", "AGENTIC_RUNNER_HOME", "AGENTIC_SERVER_URL")
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 
@@ -579,7 +583,7 @@ class Executor:
             command = command or render_command(self.agent_command, step, prompt, self.policy)
         except ValueError as exc:
             raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact(str(exc), token)}", parser) from exc
-        code = await run_streaming(command, cwd, on_output, env=env)
+        code = await run_streaming(command, cwd, on_output, env=env, unset_env=RUNNER_CONFIG_ENV)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:

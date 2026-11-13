@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import os
 import signal
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
 
 OutputCallback = Callable[[str, str], Awaitable[None]]  # (stream, chunk)
@@ -30,8 +30,11 @@ async def run_streaming(
     *,
     env: Mapping[str, str] | None = None,
     capture_stdout: list[str] | None = None,
+    unset_env: Collection[str] = (),
 ) -> int:
     """Runs a shell command, streaming stdout/stderr line by line. Returns the exit code.
+
+    The process inherits this one's environment, without `unset_env` and with `env` on top.
 
     On cancellation the whole process group is terminated (then killed after 5s).
     """
@@ -41,7 +44,7 @@ async def run_streaming(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         stdin=asyncio.subprocess.DEVNULL,
-        env={**os.environ, **(env or {})},
+        env={**{k: v for k, v in os.environ.items() if k not in unset_env}, **(env or {})},
         start_new_session=True,
         limit=LINE_LIMIT,
     )

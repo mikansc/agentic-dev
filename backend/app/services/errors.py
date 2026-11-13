@@ -355,3 +355,12 @@ class ProviderProfileUnavailableError(DomainError):
     purpose: it ends up in card errors and turn errors, which must never carry the token or its ciphertext."""
 
     code = "provider_profile_unavailable"
+
+
+class RunnerTokenRefusedError(UnauthenticatedError):
+    """GET /runner/whoami refused the token; `code` tells the runner's `setup` why (AD-138, D8)."""
+
+    def __init__(self, detail: str, code: str, status_code: int = 401) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.status_code = status_code

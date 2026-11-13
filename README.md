@@ -39,14 +39,27 @@ cd frontend && npm install && npm run dev              # http://localhost:5173 (
 O `alembic upgrade head` aplica também as migrações dos épicos (`0016_epics` converte as entregas existentes em
 épicos e remove as fases; `0017_epic_jobs`). Rode-o sempre que atualizar o backend.
 
-Crie um projeto na UI, copie o token exibido (aba **Runner**) e, no clone local do repositório:
+Gere um token pessoal de escopo **runner** na tela de tokens (um por máquina), configure o runner uma vez e
+inicie-o em segundo plano (macOS e Linux):
 
 ```bash
 cd runner && uv sync
-uv run agentic-runner start --token <TOKEN> --server-url ws://localhost:8000 --root /caminho/da/raiz
+uv run agentic-runner setup    # URL do servidor, token (oculto), pasta raiz e nome da máquina
+uv run agentic-runner start    # "Runner iniciado (PID N). Logs em ~/.agentic-runner/runner.log"
+uv run agentic-runner status   # rodando/parado, conexão, último heartbeat, pasta raiz e jobs ativos
 ```
 
-`--root` é a pasta raiz dos clones: cada projeto é atendido a partir de `<raiz>/<repo>` (o nome do repositório,
+O `setup` valida o token no backend (`GET /api/v1/runner/whoami`) antes de gravar
+`~/.agentic-runner/config.toml` (permissão 600) e explica a recusa (token inválido, revogado, expirado, sem o
+escopo runner ou backend inacessível), sem gravar nada. Rodá-lo de novo mostra os valores atuais, com o token só
+pelo prefixo (Enter o mantém), e oferece iniciar ou reiniciar o runner. O token nunca vai para a linha de comando,
+o ambiente, o log ou a saída dos comandos. `start` não abre uma segunda instância (informa o PID da que roda), e
+`status` sai com código 3 quando o runner está parado, mostrando as últimas linhas de erro do log. Todos os
+comandos aceitam `--home` (ou `AGENTIC_RUNNER_HOME`) para usar outra pasta no lugar de `~/.agentic-runner`.
+As opções `--token`, `--server-url` e `--root` do `start` antigo foram removidas. Detalhes em
+[`runner/README.md`](runner/README.md).
+
+A pasta raiz é a dos clones: cada projeto é atendido a partir de `<raiz>/<repo>` (o nome do repositório,
 como o `git clone` cria), cujo `origin` precisa ser o repositório do projeto (HTTPS ou SSH). Sem o clone, ou com
 um `origin` de outro repositório, o job falha antes de qualquer agente com o comando `git clone` a rodar.
 
@@ -109,8 +122,8 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**.
 - O agente é o vinculado em **Pipelines → Discover**. Cada projeto recebe um agente "Discover" padrão, que
   pode ser editado. Ele precisa ser somente leitura e não pode ter comando próprio.
-- O agente lê o código numa git worktree dedicada (`<data-dir>/worktrees/<projeto>/discover`, com
-  `--data-dir` padrão `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
+- O agente lê o código numa git worktree dedicada (`<data-dir>/worktrees/<projeto>/discover`, com o
+  data dir padrão na pasta do runner, `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
   atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução. A conversa
   técnica dos épicos usa o mesmo mecanismo.
 - Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, use `create_idea`,
@@ -174,7 +187,8 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 [Execução em paralelo e worktrees](#execução-em-paralelo-e-worktrees)), nunca para o seu clone.
 
 Por padrão cada agente é executado com
-`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- <prompt>`; troque com `--agent-command`
+`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- <prompt>`; troque com a variável
+`AGENTIC_AGENT_COMMAND` (definida antes do `start`)
 (placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}` e `{tool_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
 nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
@@ -193,8 +207,8 @@ Quando um agente sem escrita é negado num comando que só agentes com escrita e
 ou deixe o passo para uma coluna com escrita.
 
 **Arquivo de permissões:** para liberar ou negar outros comandos sem editar o runner, crie
-`<data-dir>/permissions.toml` (padrão `~/.agentic-runner/permissions.toml`) ou passe outro arquivo com
-`--permissions-file` / `AGENTIC_RUNNER_PERMISSIONS`. O arquivo só **soma** prefixos às listas padrão (cada um
+`<data-dir>/permissions.toml` (padrão `~/.agentic-runner/permissions.toml`) ou aponte outro arquivo com
+`AGENTIC_RUNNER_PERMISSIONS` antes do `start`. O arquivo só **soma** prefixos às listas padrão (cada um
 vale também com `rtk`):
 
 ```toml
@@ -205,14 +219,14 @@ deny = ["gh pr checkout"]              # negados para agentes sem escrita
 deny = ["git push --force"]            # negados para agentes com escrita
 ```
 
-O runner mostra o arquivo carregado ao iniciar. Um arquivo inválido (TOML com erro, chave desconhecida, valor
+O runner registra no log o arquivo carregado ao iniciar. Um arquivo inválido (TOML com erro, chave desconhecida, valor
 que não é lista de textos, ou um `allow` que a lista de negação bloquearia) impede o runner de iniciar.
 
 Agentes com escrita rodam com `--setting-sources project,local`, ou seja, ignoram hooks, permissões e
 plugins das suas configurações de usuário do Claude Code (`~/.claude`). As do projeto continuam valendo.
 Toda ação negada aparece na execução como aviso; num agente **com** escrita ela também faz o passo
 falhar, para que o card não avance sem o trabalho feito. Se você depende das suas configurações
-pessoais, use um `--agent-command` sem `{tool_flags}` e cuide das permissões nele. A coluna
+pessoais, use um `AGENTIC_AGENT_COMMAND` sem `{tool_flags}` e cuide das permissões nele. A coluna
 **Review** garante um Pull Request via `gh` antes dos agentes (para cards de épico, apontando para a feature
 branch), e a coluna final mergeia o PR dos cards de épico na feature branch.
 
@@ -554,7 +568,7 @@ avisa disso, então siga esta ordem:
    segue rodando sem `--model`, sem nenhum aviso, e o modelo dos agentes continua sem efeito.
 
 Com o runner novo, agentes com modelo passam a usá-lo de fato, o que pode mudar custo e qualidade. Agentes sem modelo,
-agentes com `command` próprio e templates de `--agent-command` sem `{model_flags}` não mudam. Detalhes na
+agentes com `command` próprio e templates de `AGENTIC_AGENT_COMMAND` sem `{model_flags}` não mudam. Detalhes na
 [nota de release](docs/releases/cadastro-de-modelos.md).
 
 ## Protocolo do Runner

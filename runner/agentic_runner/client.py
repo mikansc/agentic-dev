@@ -27,6 +27,8 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028; v7: epics, feature 029;
 # v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17).
 PROTOCOL_VERSION = 8
+# on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
+HEARTBEAT_STATUS = "heartbeat"
 
 
 class AuthenticationError(RuntimeError):
@@ -192,6 +194,8 @@ class RunnerClient:
             while True:
                 await asyncio.sleep(interval)
                 await ws.send(json.dumps({"type": "HEARTBEAT"}))
+                # The daemon records it in state.json, read by `status` (D11).
+                self.on_status(HEARTBEAT_STATUS)
 
     async def _watch_repos(self, ws: ClientConnection) -> None:
         """Scans the root every `repos_interval` seconds and sends RUNNER_REPOS when the clones changed (D17).
