@@ -1,8 +1,21 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RUNNER_OFFLINE_LINK, RUNNER_OFFLINE_TEXT } from '../components/kanban/RunnerOfflineBanner';
+import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns, makeCard, makeEpic, renderWithProviders, withProject } from '../test/utils';
+import {
+  makeBoard,
+  makeBoardColumns,
+  makeCard,
+  makeEpic,
+  makeMe,
+  makeRunner,
+  renderWithProviders,
+  withProject,
+} from '../test/utils';
+import type { TaskCard } from '../types/api';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 const main = makeBoard();
@@ -19,6 +32,8 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ id: 'u1' }));
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
     vi.spyOn(api, 'getBoard').mockImplementation(async (_p, boardId) =>
       boardId === 'b2'
         ? [makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null })]
@@ -84,5 +99,85 @@ describe('BoardPage', () => {
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b2', 'e1'));
     await userEvent.click(screen.getByRole('button', { name: 'Remover filtro do épico' }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
+  });
+});
+
+// D13: the user's own queued cards will not start while their runner is offline.
+describe('BoardPage runner offline banner', () => {
+  const mine = makeCard({ id: 'q1', title: 'Card meu', status: 'queued', requested_by: { id: 'u1', name: 'Alice' } });
+  const theirs = makeCard({ id: 'q2', title: 'Card do Bruno', status: 'queued', requested_by: { id: 'u2', name: 'Bruno' } });
+  const offline = makeRunner({ online: false });
+
+  beforeEach(() => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([main]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ id: 'u1' }));
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([offline]);
+  });
+
+  const renderBoard = (cards: TaskCard[], client?: QueryClient) => {
+    vi.spyOn(api, 'getBoard').mockResolvedValue(cards);
+    return renderWithProviders(withProject(<BoardPage />), {
+      client,
+      route: '/projects/p1/board',
+      path: '/projects/:projectId/board',
+    });
+  };
+
+  it('shows the banner with a link to /runner for an own queued card while the runner is offline', async () => {
+    renderBoard([mine, theirs]);
+    const banner = await screen.findByTestId('runner-offline-banner');
+    expect(banner).toHaveTextContent(RUNNER_OFFLINE_TEXT);
+    expect(within(banner).getByRole('link', { name: RUNNER_OFFLINE_LINK })).toHaveAttribute('href', '/runner');
+    expect(screen.getByText('Aguardando seu runner')).toBeInTheDocument();
+    const colleague = screen.getByText('Aguardando runner de Bruno');
+    expect(colleague.closest('a')).toBeNull();
+    // The banner shares the Board's query: one fetch, and the same card events update both.
+    expect(api.getBoard).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not show it for a card waiting for a slot', async () => {
+    renderBoard([{ ...mine, status: 'waiting_slot' }]);
+    expect(await screen.findByText('Card meu')).toBeInTheDocument();
+    await waitFor(() => expect(api.getMyRunners).toHaveBeenCalled());
+    expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument();
+  });
+
+  it('does not show it without own queued cards, even with the runner offline', async () => {
+    renderBoard([theirs]);
+    expect(await screen.findByText('Aguardando runner de Bruno')).toBeInTheDocument();
+    expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument();
+  });
+
+  it('does not show it while a runner of the user is online', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    renderBoard([mine]);
+    expect(await screen.findByText('Aguardando seu runner')).toBeInTheDocument();
+    await waitFor(() => expect(api.getMyRunners).toHaveBeenCalled());
+    expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument();
+  });
+
+  it('goes away without a reload when the runner comes back and the card leaves queued', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderBoard([mine], client);
+    expect(await screen.findByTestId('runner-offline-banner')).toBeInTheDocument();
+
+    act(() => {
+      client.setQueryData(queryKeys.myRunners, [makeRunner()]);
+      applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: { ...mine, status: 'running' } });
+    });
+    await waitFor(() => expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument());
+    expect(screen.getByText('Executando')).toBeInTheDocument();
+  });
+
+  it('goes away when the own card leaves queued even before the runner list refreshes', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderBoard([mine], client);
+    expect(await screen.findByTestId('runner-offline-banner')).toBeInTheDocument();
+
+    act(() => applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: { ...mine, status: 'running' } }));
+    await waitFor(() => expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument());
   });
 });
