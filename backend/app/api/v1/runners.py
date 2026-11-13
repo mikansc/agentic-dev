@@ -39,4 +39,6 @@ async def update_runner(
         conn.max_parallel = runner.max_parallel
         await manager.send_to_runner(conn, RunnerConfig(max_parallel=runner.max_parallel))
     await orchestrator.drain_queue(user.id)
+    # The owner's other tabs on /runner refetch the machine on it.
+    await orchestrator.notify_runner_status(user.id)
     return next(r for r in await _read(session, user.id) if r.id == runner.id)
