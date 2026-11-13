@@ -1,6 +1,7 @@
 """Daemon: instance lock on runner.pid, state.json and the error lines `status` shows (D7, D11)."""
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import pytest
 from typer.testing import CliRunner
 from websockets.asyncio.server import ServerConnection, serve
 
-from agentic_runner import daemon
+from agentic_runner import cli, daemon
 from agentic_runner.cli import app
 from agentic_runner.client import HEARTBEAT_STATUS
 from agentic_runner.config import RunnerConfig, save_config
@@ -320,3 +321,201 @@ def test_serve_drains_on_sigusr1_and_exits(tmp_path: Path, accepting_server: Thr
     state = daemon.read_state(tmp_path) or {}
     assert (state["connection"], state["stopping"], state["jobs"]) == ("stopped", "draining", [])
     assert daemon.running_pid(tmp_path) is None
+
+
+# ---------- `agentic-runner stop` (D9, CA-04) ----------
+
+
+class DispatchingServer(ThreadedServer):
+    """Accepts the runner, sends it `jobs` once registered and records what it sends back."""
+
+    def __init__(self, jobs: list[dict[str, Any]]) -> None:
+        self.received: list[dict[str, Any]] = []
+
+        async def handler(ws: ServerConnection) -> None:
+            await ws.recv()
+            await ws.send(json.dumps({"type": "RUNNER_REGISTERED", "runner_id": "r", "heartbeat_interval_seconds": 0.2}))
+            for job in jobs:
+                await ws.send(json.dumps(job))
+            async for raw in ws:
+                self.received.append(json.loads(raw))
+
+        super().__init__(handler)
+
+    def of(self, kind: str) -> list[dict[str, Any]]:
+        return [m for m in list(self.received) if m["type"] == kind]
+
+
+def start_daemon(home: Path, root: Path, server: ThreadedServer) -> int:
+    save_config(home, RunnerConfig(f"ws://127.0.0.1:{server.port}", TOKEN, root, "laptop"))
+    result = CliRunner().invoke(app, ["start", "--home", str(home)])
+    assert result.exit_code == 0, result.output
+    pid = daemon.running_pid(home.resolve())
+    assert pid is not None
+    return pid
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_stop_without_jobs_stops_the_daemon_and_removes_the_pid_file(
+    tmp_path: Path, accepting_server: ThreadedServer
+) -> None:
+    home = tmp_path / "home"
+    pid = start_daemon(home, tmp_path, accepting_server)
+    try:
+        wait_for(lambda: (daemon.read_state(home.resolve()) or {}).get("connection") == "online")
+        result = CliRunner().invoke(app, ["stop", "--home", str(home)])
+        assert result.exit_code == 0, result.output
+        assert "Runner parado." in result.output
+        assert not alive(pid) or daemon.running_pid(home.resolve()) is None
+        assert not (home / "runner.pid").exists()
+        assert (daemon.read_state(home.resolve()) or {})["connection"] == "stopped"
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+    again = CliRunner().invoke(app, ["stop", "--home", str(home)])
+    assert again.exit_code == 0 and "não está rodando" in again.output
+
+
+def test_stop_without_a_terminal_cancels_the_jobs_and_kills_the_agents(tmp_path: Path, repo: Path) -> None:
+    home, child_file = tmp_path / "home", tmp_path / "agent-child.pid"
+    command = f"sleep 120 & echo $! > {child_file}; echo go; wait"
+    server = DispatchingServer([card_job([{"name": "Slow", "command": command}])])
+    pid = start_daemon(home, repo.parent, server)
+    try:
+        wait_for(lambda: (daemon.read_state(home.resolve()) or {}).get("jobs") and child_file.exists())
+        child = int(child_file.read_text())
+        result = CliRunner().invoke(app, ["stop", "--home", str(home)])
+        assert result.exit_code == 0, result.output
+        for expected in ("1 job(s) em andamento", "card Setup (coluna doing)", "Sem terminal interativo", "jobs cancelados"):
+            assert expected in result.output
+        assert [m["status"] for m in server.of("JOB_FINISHED")] == ["cancelled"]
+        assert server.of("RUNNER_DRAINING") == []
+        assert not (home / "runner.pid").exists()
+        # No agent process is left behind (CA-04).
+        wait_for(lambda: not alive(child), timeout=5)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+        server.close()
+
+
+def test_stop_wait_drains_and_lets_the_job_finish(tmp_path: Path, repo: Path) -> None:
+    home = tmp_path / "home"
+    server = DispatchingServer([card_job([{"name": "Short", "command": "echo go; sleep 2; echo done"}])])
+    pid = start_daemon(home, repo.parent, server)
+    try:
+        wait_for(lambda: (daemon.read_state(home.resolve()) or {}).get("jobs"))
+        result = CliRunner().invoke(app, ["stop", "--wait", "--home", str(home)])
+        assert result.exit_code == 0, result.output
+        assert "Aguardando os jobs em andamento terminarem" in result.output and "Runner parado." in result.output
+        kinds = [m["type"] for m in server.received if m["type"] in ("RUNNER_DRAINING", "JOB_FINISHED")]
+        assert kinds == ["RUNNER_DRAINING", "JOB_FINISHED"]
+        assert server.of("JOB_FINISHED")[0]["status"] == "success"
+        assert not (home / "runner.pid").exists()
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+        server.close()
+
+
+# The CLI logic alone, against a stand-in daemon.
+
+
+class FakeDaemon:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, jobs: list[dict[str, Any]], *, stops: bool = True) -> None:
+        self.signals: list[bool] = []
+        self.removed = 0
+        self.killed: list[int] = []
+        self.state: dict[str, Any] = {"pid": 4242, "jobs": jobs}
+        monkeypatch.setattr(daemon, "daemon_status", lambda home: daemon.DaemonStatus(True, 4242, self.state))
+        monkeypatch.setattr(daemon, "signal_stop", lambda pid, cancel: self.signals.append(cancel) or True)
+        monkeypatch.setattr(daemon, "wait_stopped", lambda home, timeout=None: stops)
+        monkeypatch.setattr(daemon, "running_pid", lambda home: None)
+        monkeypatch.setattr(daemon, "remove_pid_file", lambda home: self._remove())
+        monkeypatch.setattr(daemon, "force_kill", self.killed.append)
+
+    def _remove(self) -> bool:
+        self.removed += 1
+        return True
+
+
+JOB = {"job_id": "job-1", "kind": "card", "label": "card Login (coluna Doing)", "started_at": "2026-11-12T10:00:00+00:00"}
+
+
+@pytest.mark.parametrize(("answers", "cancel"), [("e\n", False), ("x\nc\n", True)])
+def test_stop_asks_whether_to_wait_or_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str, cancel: bool
+) -> None:
+    fake = FakeDaemon(monkeypatch, [JOB])
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    result = CliRunner().invoke(app, ["stop", "--home", str(tmp_path)], input=answers)
+    assert result.exit_code == 0, result.output
+    assert "card Login (coluna Doing) · desde 2026-11-12T10:00:00+00:00" in result.output
+    assert "Esperar os jobs terminarem (e) ou cancelar agora (c)?" in result.output
+    assert fake.signals == [cancel] and fake.removed == 1
+
+
+@pytest.mark.parametrize(("flag", "cancel"), [("--wait", False), ("--cancel", True)])
+def test_stop_flags_skip_the_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str, cancel: bool
+) -> None:
+    fake = FakeDaemon(monkeypatch, [JOB])
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    result = CliRunner().invoke(app, ["stop", flag, "--home", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "(e) ou cancelar" not in result.output
+    assert fake.signals == [cancel]
+
+
+def test_stop_refuses_wait_and_cancel_together(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDaemon(monkeypatch, [JOB])
+    result = CliRunner().invoke(app, ["stop", "--wait", "--cancel", "--home", str(tmp_path)])
+    assert result.exit_code == 2 and fake.signals == []
+
+
+def test_stop_that_times_out_reports_it_and_sends_no_sigkill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDaemon(monkeypatch, [JOB], stops=False)
+    result = CliRunner().invoke(app, ["stop", "--cancel", "--home", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "não parou em 30 s" in result.output and "agentic-runner stop --force" in result.output
+    # The PID file stays: the process may still be alive (CA-04).
+    assert fake.killed == [] and fake.removed == 0
+
+
+def test_stop_force_kills_the_daemon_and_its_agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDaemon(monkeypatch, [JOB])
+    result = CliRunner().invoke(app, ["stop", "--force", "--home", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert fake.killed == [4242] and fake.signals == [] and fake.removed == 1
+
+
+def test_force_kill_kills_the_agents_process_groups(tmp_path: Path) -> None:
+    # A stand-in daemon whose child runs in its own session, like an agent (tools/process.py).
+    script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen(['sleep', '120'], start_new_session=True)\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+    assert parent.stdout is not None
+    child = int(parent.stdout.readline())
+    daemon.force_kill(parent.pid)
+    assert parent.wait(5) == -signal.SIGKILL
+    wait_for(lambda: not alive(child), timeout=5)
+
+
+def test_remove_pid_file_keeps_the_file_of_a_running_daemon(tmp_path: Path) -> None:
+    lock = daemon.acquire_pid_lock(tmp_path)
+    assert lock is not None
+    assert daemon.remove_pid_file(tmp_path) is False and daemon.pid_path(tmp_path).exists()
+    lock.release()
+    assert daemon.remove_pid_file(tmp_path) is True and not daemon.pid_path(tmp_path).exists()

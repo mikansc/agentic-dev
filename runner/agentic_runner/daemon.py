@@ -333,18 +333,75 @@ def serve(
     return 0
 
 
-def terminate(home: Path, pid: int, timeout: float = STOP_TIMEOUT_SECONDS) -> bool:
+def terminate(home: Path, pid: int, timeout: float | None = None) -> bool:
     """Asks the daemon to stop, cancelling its jobs (SIGTERM), and waits for its lock; True once it is free.
 
     Used by `setup` to restart with a new configuration."""
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGTERM)
-    deadline = time.monotonic() + timeout
+    signal_stop(pid, cancel=True)
+    return wait_stopped(home, timeout)
+
+
+def signal_stop(pid: int, *, cancel: bool) -> bool:
+    """Sends `stop`'s signal (D9): cancel (SIGTERM) or drain (SIGUSR1). False when the process is gone."""
+    try:
+        os.kill(pid, CANCEL_SIGNAL if cancel else DRAIN_SIGNAL)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def wait_stopped(home: Path, timeout: float | None = None) -> bool:
+    """Waits up to `timeout` seconds (STOP_TIMEOUT_SECONDS) for the daemon's lock to be free."""
+    deadline = time.monotonic() + (STOP_TIMEOUT_SECONDS if timeout is None else timeout)
     while time.monotonic() < deadline:
         if running_pid(home) is None:
             return True
         time.sleep(POLL_SECONDS)
     return running_pid(home) is None
+
+
+def remove_pid_file(home: Path) -> bool:
+    """Removes `runner.pid` of a stopped daemon; False (and nothing removed) while a daemon holds its lock.
+
+    The lock is taken first, so a daemon starting right now is never left without its file."""
+    try:
+        fd = os.open(pid_path(home), os.O_RDONLY)
+    except FileNotFoundError:
+        return True
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        pid_path(home).unlink(missing_ok=True)
+        return True
+    finally:
+        os.close(fd)
+
+
+def _children(pid: int) -> list[int]:
+    try:
+        listing = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(line) for line in listing.split() if line.isdigit()]
+
+
+def force_kill(pid: int) -> None:
+    """`stop --force`: SIGKILL to the daemon and to its children's process groups, the agents included.
+
+    Each agent runs in a session of its own (tools/process.py), so killing only the daemon would orphan it.
+    Its running jobs end on the cloud as "runner disconnected"."""
+    for child in _children(pid):
+        try:
+            os.killpg(child, signal.SIGKILL)
+        except ProcessLookupError:  # not a group leader (e.g. a git command): only the process
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child, signal.SIGKILL)
+        except PermissionError:
+            logger.warning("Could not kill process group %d", child)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
 
 
 def spawn(home: Path, *, verbose: bool = False, timeout: float = START_TIMEOUT_SECONDS) -> int:
