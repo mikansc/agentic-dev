@@ -56,6 +56,7 @@ import type {
   ProjectCreated,
   ProjectUpdate,
   RepositoryAccess,
+  RestartPreview,
   SlotQueue,
   ReviewItem,
   TaskCard,
@@ -353,6 +354,10 @@ export const api = {
   retryIdeaMessage: (ideaId: string, messageId: string) =>
     data<Idea>(http.post(`/ideas/${ideaId}/messages/${messageId}/retry`)),
   retryIdeaTurn: (ideaId: string, turnId: string) => data<Idea>(http.post(`/ideas/${ideaId}/turns/${turnId}/retry`)),
+  restartPreview: (ideaId: string, messageId: string) =>
+    data<RestartPreview>(http.get(`/ideas/${ideaId}/messages/${messageId}/restart-preview`)),
+  restartIdea: (ideaId: string, messageId: string) =>
+    data<Idea>(http.post(`/ideas/${ideaId}/messages/${messageId}/restart`)),
   cancelIdeaTurn: (ideaId: string, turnId: string) => data<Idea>(http.post(`/ideas/${ideaId}/turns/${turnId}/cancel`)),
   closeIdea: (ideaId: string) => data<Idea>(http.post(`/ideas/${ideaId}/close`)),
   confirmIdea: (ideaId: string, body: IdeaConfirm) => data<IdeaConfirmed>(http.post(`/ideas/${ideaId}/confirm`, body)),
