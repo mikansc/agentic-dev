@@ -89,26 +89,33 @@ async def approve_epic(
 ) -> None:
     """The second gate: approves the technical epic at `revision` and starts preparing it (FR-019).
 
-    Every decision must be approved and no round open; `board_id` (any board of the project) receives
-    the cards.
+    There must be active decisions, every one approved, and no round open; `board_id` (any board of the
+    project) receives the cards. `technical_revision` never goes back, even when a reconfirmed PRD archives
+    the technical epic, so the active decisions (not the revision) tell whether it was refined.
     """
     ensure_active(epic)
     if epic.status != EpicStatus.PLANNING:
         raise EpicStateError("Só um épico em planejamento pode ser aprovado")
-    if await session.scalar(select(TechRound.id).where(TechRound.epic_id == epic.id, TechRound.closed_at.is_(None))):
+    if await session.scalar(
+        select(TechRound.id).where(
+            TechRound.epic_id == epic.id, TechRound.closed_at.is_(None), TechRound.archived_at.is_(None)
+        )
+    ):
         raise RoundOpenError("Feche a rodada do refinamento técnico antes de aprovar")
-    if epic.technical_revision == 0:
+    states = list(
+        await session.scalars(
+            select(TechDecision.review_state).where(
+                TechDecision.epic_id == epic.id,
+                TechDecision.removed_at.is_(None),
+                TechDecision.archived_at.is_(None),
+            )
+        )
+    )
+    if not states:
         raise EpicStateError("Refine o épico técnico antes de aprovar")
     if revision != epic.technical_revision:
         raise TechnicalChangedError("O épico técnico mudou; recarregue")
-    in_review = await session.scalar(
-        select(func.count()).where(
-            TechDecision.epic_id == epic.id,
-            TechDecision.removed_at.is_(None),
-            TechDecision.review_state == DecisionReviewState.REVIEW,
-        )
-    )
-    if in_review:
+    if DecisionReviewState.REVIEW in states:
         raise EpicStateError("Há decisões marcadas para revisão")
     board = await session.get(KanbanBoard, board_id)
     if board is None or board.project_id != epic.project_id:
@@ -159,12 +166,14 @@ async def _login(session: AsyncSession, user_id: uuid.UUID | None) -> str | None
 
 
 async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecisionRead]:
-    """The epic's decisions that were not removed, in order, with their current and previous versions."""
+    """The epic's active decisions that were not removed, in order, with their current and previous versions."""
     decisions = (
         await session.scalars(
             select(TechDecision)
             .options(selectinload(TechDecision.versions))
-            .where(TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None))
+            .where(
+                TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None), TechDecision.archived_at.is_(None)
+            )
             .order_by(TechDecision.position)
         )
     ).all()
@@ -205,16 +214,25 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
     """The epic with its cards (loaded by get_epic(with_cards=True)), technical epic, counts and approvers."""
     total, done = (await card_counts(session, [epic.id])).get(epic.id, (0, 0))
     open_round = await session.scalar(
-        select(TechRound).where(TechRound.epic_id == epic.id, TechRound.closed_at.is_(None))
+        select(TechRound).where(
+            TechRound.epic_id == epic.id, TechRound.closed_at.is_(None), TechRound.archived_at.is_(None)
+        )
     )
     last_round = await session.scalar(
         select(TechRound)
-        .where(TechRound.epic_id == epic.id, TechRound.closed_at.is_not(None))
+        .where(TechRound.epic_id == epic.id, TechRound.closed_at.is_not(None), TechRound.archived_at.is_(None))
         .order_by(TechRound.seq.desc())
         .limit(1)
     )
+    # Archived technical conversations keep their epic (for the usage): only the active one is linked.
     ideas = dict(
-        (await session.execute(select(DiscoverIdea.kind, DiscoverIdea.id).where(DiscoverIdea.epic_id == epic.id))).all()
+        (
+            await session.execute(
+                select(DiscoverIdea.kind, DiscoverIdea.id).where(
+                    DiscoverIdea.epic_id == epic.id, DiscoverIdea.archived_at.is_(None)
+                )
+            )
+        ).all()
     )
     fields = {name: getattr(epic, name) for name in EpicRead.model_fields if name not in _COMPUTED and hasattr(epic, name)}
     return EpicRead.model_validate(

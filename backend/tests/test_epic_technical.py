@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Epic, EpicStatus
@@ -463,3 +464,59 @@ def test_review_after_approval_invalidates_it_and_keeps_cards(client: TestClient
     assert (body["approved_at"], body["approved_by"], body["approved_revision"]) == (None, None, None)
     assert [c["id"] for c in body["cards"]] == [cards[0]["id"]]
     assert body["cards"][0]["column"] == cards[0]["column"] and body["target_board_id"] is not None
+
+
+# ---------- archived technical epic (recomeçar conversas, D8) ----------
+
+
+def archive_rows(epic: dict[str, Any]) -> None:
+    """Archives the epic's technical conversation, rounds, decisions and versions, as a reconfirmed PRD does."""
+    from sqlalchemy import update
+
+    from app.models import DiscoverIdea, IdeaKind, TechDecision, TechDecisionVersion, TechRound
+    from app.models.mixins import utcnow
+
+    epic_id = uuid.UUID(epic["id"])
+
+    async def work(session: AsyncSession) -> None:
+        now = utcnow()
+        decisions = select(TechDecision.id).where(TechDecision.epic_id == epic_id)
+        await session.execute(
+            update(TechDecisionVersion).where(TechDecisionVersion.decision_id.in_(decisions)).values(archived_at=now)
+        )
+        await session.execute(update(TechDecision).where(TechDecision.epic_id == epic_id).values(archived_at=now))
+        await session.execute(update(TechRound).where(TechRound.epic_id == epic_id).values(archived_at=now))
+        await session.execute(
+            update(DiscoverIdea)
+            .where(DiscoverIdea.epic_id == epic_id, DiscoverIdea.kind == IdeaKind.TECHNICAL)
+            .values(archived_at=now)
+        )
+
+    run_db(work)
+
+
+def test_archived_technical_epic_is_out_of_every_read(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        archive_rows(epic)
+        body = client.get(epic_url(epic)).json()
+        # Not started anymore: the epic can start a new technical conversation, from a new initial round.
+        restarted = start(client, epic)
+
+    assert body["technical_conversation_id"] is None
+    assert body["open_round"] is None and body["last_round"] is None and body["decisions"] == []
+    assert body["technical_revision"] == 1  # never goes back
+    assert client.get(epic_url(epic, "/decisions/D1/versions")).status_code == 404
+    assert restarted["technical_conversation_id"] not in (None, body["technical_conversation_id"])
+    assert restarted["open_round"]["kind"] == "initial" and restarted["decisions"] == []
+
+
+def test_approve_needs_active_decisions(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        archive_rows(epic)
+    # The revision still matches, but nothing active was refined.
+    response = approve(client, epic, revision=1)
+    assert response.status_code == 409 and response.json()["code"] == "epic_state"
