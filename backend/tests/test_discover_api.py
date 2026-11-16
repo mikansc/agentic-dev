@@ -826,6 +826,8 @@ def test_restart_archives_the_branch_records_the_actor_and_broadcasts(client: Te
         update_event = receive_until(
             browser, lambda m: m["type"] == "DISCOVER_UPDATED" and m["idea_id"] == idea["id"]
         )
+        # Read while the runner is online: losing it would fail the new turn with an error message.
+        reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
 
     assert response.status_code == 202, response.text
     body = response.json()
@@ -840,8 +842,7 @@ def test_restart_archives_the_branch_records_the_actor_and_broadcasts(client: Te
         return row.actor_id, row.impact, row.created_at is not None
 
     assert run_db(audit) == (admin_id(), {"messages_count": 3, "draft_discarded": False}, True)
-    # The archived messages are gone from every read, the pending-questions check included.
-    assert [m["seq"] for m in client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]] == [1, 2, 3]
+    assert [m["seq"] for m in reread["messages"]] == [1, 2, 3]
 
 
 @pytest.mark.parametrize("action", ["restart", "restart-preview"])

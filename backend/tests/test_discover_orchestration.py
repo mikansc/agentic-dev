@@ -566,6 +566,8 @@ def test_restart_from_the_second_reply_archives_it_and_everything_after(client: 
         idea = six_message_idea(client, project, runner)
         restarted = restart(client, idea, 4, actor.id)
         dispatch = runner.receive_json()
+        # Read while the runner is online: losing it would fail the new turn with an error message.
+        stored = stored_messages(idea["id"])
 
     # CA-01: only what came before the reply is left, and a new turn answers the message before it.
     assert [m["seq"] for m in restarted["messages"]] == [1, 2, 3]
@@ -581,7 +583,6 @@ def test_restart_from_the_second_reply_archives_it_and_everything_after(client: 
     (row,) = restarts_of(idea["id"])
     assert (row.message_id, row.actor_id, row.created_at is not None) == (uuid.UUID(idea["messages"][3]["id"]), actor.id, True)
     assert row.impact == {"messages_count": 3, "draft_discarded": False}
-    stored = stored_messages(idea["id"])
     assert [(m.seq, m.archived_at is not None, m.restart_id) for m in stored] == [
         (1, False, None), (2, False, None), (3, False, None), (4, True, row.id), (5, True, row.id), (6, True, row.id)
     ]
