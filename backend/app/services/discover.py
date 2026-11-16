@@ -50,6 +50,7 @@ from app.schemas.discover import (
     IdeaRead,
     IdeaSummary,
     IdeaTurnRead,
+    RestartPreview,
 )
 from app.services import projects as project_service
 from app.services.connection_manager import manager
@@ -66,6 +67,7 @@ from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
     IdeaNotRefiningError,
+    MessageNotRestartableError,
     NoDraftError,
     NoRunnerError,
     NotFoundError,
@@ -513,6 +515,67 @@ async def list_ideas(
         items=[idea_summary(idea) for idea in rows[:limit]],
         next_offset=offset + limit if len(rows) > limit else None,
     )
+
+
+# ---------- restart (recomeçar conversas, D2/D5) ----------
+
+RESTARTABLE_KINDS = (DiscoverMessageKind.TEXT, DiscoverMessageKind.QUESTIONS)
+
+
+async def restartable_message(session: AsyncSession, idea: DiscoverIdea, message_id: uuid.UUID) -> DiscoverMessage:
+    """The agent reply a product idea in refinement can restart from; shared by the preview and the restart.
+
+    A discarded or closed idea is a conflict; anything else that cannot be restarted is a validation error.
+    """
+    check_refining(idea)
+    if idea.kind != IdeaKind.PRODUCT or idea.epic_id is not None:
+        raise MessageNotRestartableError("Só ideias de produto em refinamento podem ser recomeçadas por aqui")
+    message = await session.get(DiscoverMessage, message_id)
+    if message is None:
+        raise NotFoundError("Mensagem não encontrada")
+    if message.idea_id != idea.id:
+        raise MessageNotRestartableError("A mensagem não pertence a esta ideia")
+    if message.author != DiscoverAuthor.AGENT or message.kind not in RESTARTABLE_KINDS:
+        raise MessageNotRestartableError("Só é possível recomeçar a partir de uma resposta do agente")
+    if message.archived_at is not None:
+        raise MessageNotRestartableError("A mensagem já foi descartada por outro recomeço")
+    return message
+
+
+async def _draft_source_seq(session: AsyncSession, idea: DiscoverIdea) -> int | None:
+    """The seq of the prd_status message of the close turn that produced the current draft."""
+    return await session.scalar(
+        select(DiscoverMessage.seq)
+        .join(DiscoverTurn, DiscoverTurn.trigger_message_id == DiscoverMessage.id)
+        .where(
+            DiscoverTurn.idea_id == idea.id,
+            DiscoverTurn.kind == DiscoverTurnKind.CLOSE,
+            DiscoverTurn.status == DiscoverTurnStatus.SUCCEEDED,
+        )
+        .order_by(DiscoverTurn.finished_at.desc())
+        .limit(1)
+    )
+
+
+async def restart_impact(session: AsyncSession, idea: DiscoverIdea, message: DiscoverMessage) -> RestartPreview:
+    """What restarting from `message` discards: it and every active message after it, and the draft when
+    it was generated after the cut (a draft whose close turn cannot be found is discarded too)."""
+    messages_count = await session.scalar(
+        active(select(func.count()).select_from(DiscoverMessage)).where(
+            DiscoverMessage.idea_id == idea.id, DiscoverMessage.seq >= message.seq
+        )
+    )
+    draft_discarded = False
+    if idea.draft_prd is not None:
+        source = await _draft_source_seq(session, idea)
+        draft_discarded = source is None or source > message.seq
+    return RestartPreview(message_id=message.id, messages_count=messages_count or 0, draft_discarded=draft_discarded)
+
+
+async def restart_preview(session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID) -> RestartPreview:
+    idea = await get_idea(session, idea_id)
+    message = await restartable_message(session, idea, message_id)
+    return await restart_impact(session, idea, message)
 
 
 # ---------- operations (contracts/discover-api.md) ----------

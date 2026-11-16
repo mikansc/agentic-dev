@@ -114,6 +114,16 @@ class IdeaRead(IdeaSummary):
     discarded_at: datetime | None
 
 
+class RestartPreview(BaseModel):
+    """What restarting from `message_id` would discard (recomeçar conversas, D5); the restart checks it again."""
+
+    message_id: uuid.UUID
+    # The chosen reply and every active message after it.
+    messages_count: int
+    # The PRD draft came from the discarded part of the conversation and is cleared.
+    draft_discarded: bool
+
+
 class IdeaPage(BaseModel):
     items: list[IdeaSummary]
     next_offset: int | None

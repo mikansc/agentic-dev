@@ -2,12 +2,24 @@
 
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, DiscoverAuthor, ModelCatalogEntry, DiscoverIdea, DiscoverMessageKind, DiscoverTurn, DiscoverTurnKind
+from app.models import (
+    Agent,
+    DiscoverAuthor,
+    DiscoverIdea,
+    DiscoverMessage,
+    DiscoverMessageKind,
+    DiscoverTurn,
+    DiscoverTurnKind,
+    ModelCatalogEntry,
+)
+from app.models.mixins import utcnow
+from app.schemas.discover import RestartPreview
 from app.services import discover
 from app.services.connection_manager import manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
@@ -425,3 +437,89 @@ def test_technical_turn_carries_the_epic_context(client: TestClient) -> None:
             "adr": None,
         }
     ]
+
+
+# ---------- restart (recomeçar conversas, D2/D5) ----------
+
+PRD = {"type": "prd", "title": "Exportar PDF", "objective": "Relatórios em PDF.", "prd": "# PRD"}
+
+
+def six_message_idea(client: TestClient, project: dict, runner: Any) -> dict:
+    """An idea with three exchanges (user 1, agent 2, user 3, agent 4, user 5, agent 6), the session `sess-3`."""
+    idea = make_idea(client, project["id"], "Exportar PDF")
+    sync_runner(runner)
+    for i, text in enumerate(("Só admins", "Em lote"), start=1):
+        finish_discover_turn(client, idea, {"type": "text", "text": f"Resposta {i}"}, runner=runner, session_id=f"sess-{i}")
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": text})
+        assert response.status_code == 202, response.text
+        sync_runner(runner)
+    finished = finish_discover_turn(client, idea, {"type": "text", "text": "Resposta 3"}, runner=runner, session_id="sess-3")
+    assert [(m["seq"], m["author"]) for m in finished["messages"]] == [
+        (1, "user"), (2, "agent"), (3, "user"), (4, "agent"), (5, "user"), (6, "agent")
+    ]
+    return finished
+
+
+def preview(idea: dict, seq: int) -> RestartPreview:
+    message = next(m for m in idea["messages"] if m["seq"] == seq)
+
+    async def work(session: AsyncSession) -> RestartPreview:
+        return await discover.restart_preview(session, uuid.UUID(idea["id"]), uuid.UUID(message["id"]))
+
+    return run_db(work)
+
+
+def test_restart_impact_counts_the_reply_and_everything_after_it(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+
+    second, last = preview(idea, 4), preview(idea, 6)
+    assert (second.messages_count, second.draft_discarded) == (3, False)
+    assert (last.messages_count, last.draft_discarded) == (1, False)
+    assert preview(idea, 2).messages_count == 5
+
+
+def test_restart_impact_discards_only_a_draft_generated_after_the_cut(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        drafted = finish_discover_turn(client, idea, PRD, runner=runner)
+
+    assert drafted["draft"] is not None
+    # Every agent reply came before the close turn, so restarting from any of them discards the draft.
+    assert preview(drafted, 6) == RestartPreview(
+        message_id=uuid.UUID(drafted["messages"][5]["id"]), messages_count=2, draft_discarded=True
+    )
+
+
+def test_restart_impact_keeps_a_draft_generated_before_the_cut(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        finish_discover_turn(client, idea, PRD, runner=runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais um detalhe"})
+        later = finish_discover_turn(client, idea, {"type": "text", "text": "Anotado"}, runner=runner)
+
+    assert later["draft"] is not None and later["messages"][-1]["seq"] == 9
+    assert preview(later, 9) == RestartPreview(
+        message_id=uuid.UUID(later["messages"][-1]["id"]), messages_count=1, draft_discarded=False
+    )
+
+
+def test_restart_impact_ignores_archived_messages(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+
+    async def archive_last(session: AsyncSession) -> None:
+        await session.execute(
+            update(DiscoverMessage)
+            .where(DiscoverMessage.idea_id == uuid.UUID(idea["id"]), DiscoverMessage.seq >= 5)
+            .values(archived_at=utcnow())
+        )
+
+    run_db(archive_last)
+    assert preview(idea, 4).messages_count == 1
