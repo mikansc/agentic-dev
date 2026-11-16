@@ -360,4 +360,53 @@ describe('IdeaChatPage', () => {
     await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
     expect(await within(card()).findByText(formatDate('2026-10-29T08:45:00Z'))).toBeInTheDocument();
   });
+
+  describe('Recomeçar daqui', () => {
+    const conversation = () => [
+      makeIdeaMessage({ id: 'u1', seq: 1, body: 'Quero exportar PDF' }),
+      makeIdeaMessage({ id: 'a1', seq: 2, author: 'agent', body: 'Quem vai usar?' }),
+      makeIdeaMessage({ id: 'u2', seq: 3, body: 'Admins' }),
+      makeIdeaMessage({ id: 'a2', seq: 4, author: 'agent', body: 'Entendido.' }),
+    ];
+    const restartButtons = () => screen.queryAllByRole('button', { name: /recomeçar daqui/i });
+
+    it('offers it on every agent reply, including the last one, and not on user messages', async () => {
+      renderPage(makeIdea({ messages: conversation() }));
+      await screen.findByText('Entendido.');
+      expect(restartButtons()).toHaveLength(2);
+    });
+
+    it('hides it on every reply while a turn runs', async () => {
+      renderPage(makeIdea({ messages: conversation(), active_turn: makeIdeaTurn(), has_active_turn: true }));
+      await screen.findByText('Entendido.');
+      expect(restartButtons()).toHaveLength(0);
+    });
+
+    it('hides it on a discarded idea', async () => {
+      renderPage(makeIdea({ messages: conversation(), status: 'discarded', discarded_at: '2026-10-29T10:00:00Z' }));
+      await screen.findByText('Entendido.');
+      expect(restartButtons()).toHaveLength(0);
+    });
+
+    it('confirms in the dialog and then shows only the active messages', async () => {
+      const messages = conversation();
+      renderPage(makeIdea({ messages }));
+      await screen.findByText('Entendido.');
+      vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a2', messages_count: 1, draft_discarded: false });
+      const restarted = makeIdea({ messages: messages.slice(0, 3), active_turn: makeIdeaTurn(), has_active_turn: true });
+      const restart = vi.spyOn(api, 'restartIdea').mockResolvedValue(restarted);
+      vi.mocked(api.getIdea).mockResolvedValue(restarted);
+
+      await userEvent.click(restartButtons()[1]!);
+      const dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByText('1 mensagem será arquivada.')).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: /^recomeçar$/i }));
+
+      expect(restart).toHaveBeenCalledWith('i1', 'a2');
+      await waitFor(() => expect(screen.queryByText('Entendido.')).not.toBeInTheDocument());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByText('Admins')).toBeInTheDocument();
+      expect(restartButtons()).toHaveLength(0);
+    });
+  });
 });

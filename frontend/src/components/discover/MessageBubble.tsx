@@ -1,4 +1,4 @@
-import { AlertTriangle, FileText, RotateCcw } from 'lucide-react';
+import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import styled, { css } from 'styled-components';
 import { Button, Muted } from '../../styles/ui';
@@ -76,6 +76,11 @@ const ScopeCard = styled.div`
   ul { margin: 0; padding-left: 18px; color: ${({ theme }) => theme.colors.textMuted}; }
 `;
 
+const RestartButton = styled(Button)`
+  align-self: flex-start;
+  font-size: 12px;
+`;
+
 const Wide = styled.div`
   align-self: stretch;
   display: flex;
@@ -96,12 +101,19 @@ interface Props {
   canRetryTurn?: boolean;
   onRetryTurn?: () => void;
   retryingTurn?: boolean;
+  /** Restarts the conversation from this agent reply; the page passes it only while a restart is possible. */
+  onRestart?: () => void;
   onAnswer?: (answers: DiscoverAnswer[]) => void;
   answerDisabled?: boolean;
   /** Link of the PRD review, for a ready prd_status line. */
   reviewHref?: string;
   /** Texts of the prd_status line; the technical conversation generates decisions, not a PRD (feature 029). */
   statusText?: Record<PrdStatus, string>;
+}
+
+/** Agent replies the conversation can restart from (recomeçar conversas, D11). */
+export function isRestartable(message: IdeaMessage): boolean {
+  return message.author === 'agent' && (message.kind === 'text' || message.kind === 'questions');
 }
 
 const PRD_TEXT: Record<PrdStatus, string> = { generating: 'Gerando PRD…', ready: 'PRD gerado', failed: 'Falha ao gerar PRD' };
@@ -115,12 +127,18 @@ export function MessageBubble({
   canRetryTurn,
   onRetryTurn,
   retryingTurn,
+  onRestart,
   onAnswer,
   answerDisabled,
   reviewHref,
   statusText = PRD_TEXT,
 }: Props) {
   const { author, kind, body, state } = message;
+  const restart = onRestart && isRestartable(message) && (
+    <RestartButton type="button" $variant="ghost" onClick={onRestart} data-testid="restart-from">
+      <History size={12} aria-hidden /> Recomeçar daqui
+    </RestartButton>
+  );
 
   if (kind === 'error') {
     return (
@@ -192,6 +210,7 @@ export function MessageBubble({
             disabled={answerDisabled}
           />
         )}
+        {restart}
       </Wide>
     );
   }
@@ -203,6 +222,7 @@ export function MessageBubble({
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
         {mine || author === 'system' ? <Plain>{body}</Plain> : <Markdown>{body ?? ''}</Markdown>}
       </Bubble>
+      {restart}
       {mine && state === 'interrupted' && <Seal $tone="warning">interrompida</Seal>}
       {mine && state === 'failed' && (
         <Seal $tone="danger">

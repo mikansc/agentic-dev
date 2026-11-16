@@ -930,6 +930,15 @@ export interface Idea extends IdeaSummary {
   retry_turn_id: string | null;
 }
 
+/** GET /ideas/{id}/messages/{message_id}/restart-preview: what restarting from an agent reply discards. */
+export interface RestartPreview {
+  message_id: string;
+  /** The chosen reply and every active message after it. */
+  messages_count: number;
+  /** The PRD draft came from the discarded part of the conversation and is cleared. */
+  draft_discarded: boolean;
+}
+
 export interface IdeaConfirm {
   title: string;
   objective: string;
