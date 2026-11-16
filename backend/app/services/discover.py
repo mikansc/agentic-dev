@@ -28,6 +28,7 @@ from app.models import (
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
+    DiscoverRestart,
     DiscoverTurn,
     DiscoverTurnKind,
     DiscoverTurnStatus,
@@ -705,6 +706,72 @@ async def retry_message(session: AsyncSession, idea_id: uuid.UUID, message_id: u
     step = await check_can_start_turn(session, idea)
     message.state = DiscoverMessageState.NORMAL
     turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    return await _dispatch(session, idea, turn)
+
+
+async def _restart_trigger(session: AsyncSession, idea: DiscoverIdea, cut: DiscoverMessage) -> DiscoverMessage:
+    """The user message the discarded reply answered: its turn's trigger, or else the last active user message
+    before the cut. An agent reply always follows one, since every chat turn starts from a user message."""
+    turn = await session.get(DiscoverTurn, cut.turn_id) if cut.turn_id else None
+    trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn and turn.trigger_message_id else None
+    if trigger is None or trigger.author != DiscoverAuthor.USER or trigger.archived_at is not None:
+        trigger = await session.scalar(
+            active(select(DiscoverMessage))
+            .where(
+                DiscoverMessage.idea_id == idea.id,
+                DiscoverMessage.author == DiscoverAuthor.USER,
+                DiscoverMessage.seq < cut.seq,
+            )
+            .order_by(DiscoverMessage.seq.desc())
+            .limit(1)
+        )
+    if trigger is None:
+        raise MessageNotRestartableError("Nenhuma mensagem anterior para gerar uma nova resposta")
+    return trigger
+
+
+async def restart_from(
+    session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID, actor_id: uuid.UUID | None
+) -> IdeaRead:
+    """Discards an agent reply and everything after it, then asks the agent again (recomeçar conversas, D2).
+
+    One transaction under the idea's lock: every check runs before anything changes, so a refused restart
+    archives nothing. The messages are archived (never deleted), the session is dropped (the next turn sends
+    the active transcript instead), a draft generated after the cut is cleared, and a new chat turn answers
+    the message the discarded reply answered. Turns and their usage are kept.
+    """
+    idea = await lock_idea(session, idea_id)
+    cut = await restartable_message(session, idea, message_id)
+    if idea.active_turn_id is not None:
+        raise TurnInProgressError("O agente ainda está respondendo")
+    step = await check_discover_ready(session, idea.project_id, idea.kind)
+    impact = await restart_impact(session, idea, cut)
+    trigger = await _restart_trigger(session, idea, cut)
+
+    now = utcnow()
+    restart = DiscoverRestart(
+        id=uuid.uuid4(),
+        idea_id=idea.id,
+        message_id=cut.id,
+        actor_id=actor_id,
+        impact=impact.model_dump(mode="json", exclude={"message_id"}),
+        created_at=now,
+    )
+    session.add(restart)
+    await session.flush()
+    await session.execute(
+        update(DiscoverMessage)
+        .where(
+            DiscoverMessage.idea_id == idea.id, DiscoverMessage.seq >= cut.seq, DiscoverMessage.archived_at.is_(None)
+        )
+        .values(archived_at=now, restart_id=restart.id)
+    )
+    idea.agent_session_id = None
+    if impact.draft_discarded:
+        idea.draft_title = idea.draft_objective = idea.draft_prd = None
+        idea.drafted_at = None
+    trigger.state = DiscoverMessageState.NORMAL
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step)
     return await _dispatch(session, idea, turn)
 
 
