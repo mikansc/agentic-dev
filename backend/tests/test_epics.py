@@ -99,3 +99,23 @@ def test_epic_routes_of_the_removed_delivery_flow_are_gone(client: TestClient) -
     assert client.get(f"/api/v1/projects/{pid}/phases").status_code == 404
     pipeline = client.get(f"/api/v1/projects/{pid}/pipeline").json()
     assert set(pipeline) == {"discover", "technical", "card_generation"}
+
+
+def test_reconfirmed_prd_keeps_one_epic_with_its_cards(client: TestClient) -> None:
+    from tests.conftest import runner_online
+    from tests.test_epic_technical import NEW_PRD, approve, confirm, refined_epic, reopen_product
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+    assert approve(client, epic).status_code == 200
+    cards = make_epic_cards(client, project["id"], epic["id"], ["Login"])
+    idea_id = reopen_product(epic)
+    with runner_online(client, project):
+        assert confirm(client, idea_id).status_code == 201
+
+    listed = client.get(f"/api/v1/projects/{project['id']}/epics").json()
+    assert [(e["id"], e["title"]) for e in listed] == [(epic["id"], NEW_PRD["title"])]
+    body = client.get(_base(project["id"], epic)).json()
+    # The cards already generated stay with the epic; only the technical epic is archived.
+    assert [c["id"] for c in body["cards"]] == [cards[0]["id"]] and body["decisions"] == []

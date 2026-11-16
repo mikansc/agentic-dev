@@ -288,3 +288,37 @@ def test_delivery_snapshots_read_as_epic_reports() -> None:
     assert report.technical_summary == "## Estudos Técnicos\n\nSpike"
     assert report.archive is not None and report.archive.status == "Execução"
     assert report.run_summary[0].scope == PipelineScope.LEGACY_PHASE
+
+
+def test_report_after_a_reconfirmed_prd(client: TestClient) -> None:
+    from tests.conftest import finish_discover_turn, runner_online
+    from tests.test_epic_technical import NEW_PRD, THREE, close_with, confirm, conversation, reopen_product, start
+
+    turn_usage = {"state": "complete", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 0,
+                  "cache_write_tokens": 0, "cost_usd": 0.25, "models": []}
+    project = make_project(client)
+    project_id = project["id"]
+    epic = client.post(
+        f"/api/v1/projects/{project_id}/epics", json={"title": "Auth", "objective": "Login", "prd": "# PRD"}
+    ).json()
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, {"type": "text", "text": "ok"}, runner=runner, usage=turn_usage)
+        assert client.post(f"/api/v1/projects/{project_id}/epics/{epic['id']}/technical/close").status_code == 202
+        finish_discover_turn(client, idea, THREE, runner=runner, usage=turn_usage)
+        assert len(_report(client, project_id, epic["id"])["decisions"]) == 3
+        before = client.get(f"/api/v1/projects/{project_id}/epics/{epic['id']}/usage").json()
+        assert confirm(client, reopen_product(epic)).status_code == 201
+        report = _report(client, project_id, epic["id"])
+        # The new technical refinement is the only one the report shows.
+        new = conversation(client, start(client, epic))
+        close_with(client, epic, new, runner, {**THREE, "decisions": THREE["decisions"][:1]})
+        refined = _report(client, project_id, epic["id"])
+    usage = client.get(f"/api/v1/projects/{project_id}/epics/{epic['id']}/usage").json()
+
+    assert (report["epic"]["title"], report["prd"]) == (NEW_PRD["title"], NEW_PRD["prd"])
+    assert report["technical_summary"] is None and report["decisions"] == []
+    assert [d["key"] for d in refined["decisions"]] == ["D1"]
+    # Usage and cost keep the archived technical turns and add the new ones (RF-16, CA-14).
+    assert (before["runs"], before["cost_usd"]) == (2, 0.5)
+    assert (usage["runs"], usage["cost_usd"]) == (2 + 2, 0.5)
