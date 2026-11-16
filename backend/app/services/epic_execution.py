@@ -84,13 +84,17 @@ def feature_branch_name(epic: Epic) -> str:
 
 
 async def _decisions(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecision]:
-    """The epic's decisions that were not removed, in order, with their versions."""
+    """The epic's active decisions that were not removed, in order, with their versions."""
     return list(
         (
             await session.scalars(
                 select(TechDecision)
                 .options(selectinload(TechDecision.versions))
-                .where(TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None))
+                .where(
+                    TechDecision.epic_id == epic_id,
+                    TechDecision.removed_at.is_(None),
+                    TechDecision.archived_at.is_(None),
+                )
                 .order_by(TechDecision.position)
             )
         ).all()
@@ -142,7 +146,7 @@ async def _changed_since(session: AsyncSession, epic: Epic, revision: int) -> se
         select(TechDecision.id)
         .join(TechDecisionVersion, TechDecisionVersion.decision_id == TechDecision.id)
         .join(TechRound, TechRound.id == TechDecisionVersion.round_id)
-        .where(TechDecision.epic_id == epic.id, TechRound.seq > revision)
+        .where(TechDecision.epic_id == epic.id, TechDecision.archived_at.is_(None), TechRound.seq > revision)
     )
     return {row[0] for row in rows.all()}
 

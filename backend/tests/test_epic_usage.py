@@ -68,3 +68,22 @@ def test_epic_of_another_project_is_not_found(client: TestClient) -> None:
     other = make_project(client, name="Other", repo_url="https://github.com/acme/other")
     epic = make_epic(client, other["id"])
     assert usage(client, project["id"], epic["id"]).status_code == 404
+
+
+def test_reconfirmed_prd_keeps_the_usage_of_the_archived_technical_epic(client: TestClient) -> None:
+    from tests.conftest import finish_discover_turn, runner_online
+    from tests.test_epic_technical import TEXT_REPLY, confirm, conversation, reopen_product, start
+
+    turn_usage = {"state": "complete", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 0,
+                  "cache_write_tokens": 0, "cost_usd": 0.5, "models": []}
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, usage=turn_usage)
+        before = usage(client, project["id"], epic["id"]).json()
+        assert confirm(client, reopen_product(epic)).status_code == 201
+
+    # RF-16 / CA-14: the archived technical turn still counts for the epic.
+    assert before["runs"] == 1 and before["cost_usd"] == 0.5
+    assert usage(client, project["id"], epic["id"]).json() == before

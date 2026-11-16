@@ -8,7 +8,7 @@ Discover's. This module adds what is specific: starting it with its first round,
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -58,13 +58,26 @@ NO_DECISIONS = "Resposta de fechamento sem decisões"
 # ---------- loading ----------
 
 
+# Archived rows (a reconfirmed PRD or a restart, recomeçar conversas D8) are history: every read of the
+# technical epic below only sees the active ones.
+
+
 async def open_round(session: AsyncSession, epic_id: uuid.UUID) -> TechRound | None:
-    return await session.scalar(select(TechRound).where(TechRound.epic_id == epic_id, TechRound.closed_at.is_(None)))
+    return await session.scalar(
+        select(TechRound).where(
+            TechRound.epic_id == epic_id, TechRound.closed_at.is_(None), TechRound.archived_at.is_(None)
+        )
+    )
 
 
 async def conversation(session: AsyncSession, epic_id: uuid.UUID) -> DiscoverIdea | None:
+    """The active technical conversation; none means the technical epic has not started."""
     return await session.scalar(
-        select(DiscoverIdea).where(DiscoverIdea.epic_id == epic_id, DiscoverIdea.kind == IdeaKind.TECHNICAL)
+        select(DiscoverIdea).where(
+            DiscoverIdea.epic_id == epic_id,
+            DiscoverIdea.kind == IdeaKind.TECHNICAL,
+            DiscoverIdea.archived_at.is_(None),
+        )
     )
 
 
@@ -126,7 +139,11 @@ async def _current_decisions(session: AsyncSession, epic_id: uuid.UUID) -> list[
             await session.scalars(
                 select(TechDecision)
                 .options(selectinload(TechDecision.versions))
-                .where(TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None))
+                .where(
+                    TechDecision.epic_id == epic_id,
+                    TechDecision.removed_at.is_(None),
+                    TechDecision.archived_at.is_(None),
+                )
                 .order_by(TechDecision.position)
             )
         ).all()
@@ -142,7 +159,7 @@ async def versions(session: AsyncSession, epic: Epic, key: str) -> list[TechDeci
     decision = await session.scalar(
         select(TechDecision)
         .options(selectinload(TechDecision.versions))
-        .where(TechDecision.epic_id == epic.id, TechDecision.key == key.upper())
+        .where(TechDecision.epic_id == epic.id, TechDecision.key == key.upper(), TechDecision.archived_at.is_(None))
     )
     if decision is None:
         raise NotFoundError("Decisão não encontrada")
@@ -176,8 +193,16 @@ async def start_technical(session: AsyncSession, epic: Epic, user_id: uuid.UUID 
         created_by_id=user_id,
     )
     session.add(idea)
+    # Round seq n closes as revision n (epic_execution._changed_since); after an archived technical epic
+    # the revision keeps growing, so the new initial round follows it instead of starting at 1.
     session.add(
-        TechRound(epic_id=epic.id, kind=TechRoundKind.INITIAL, seq=1, scope=[], started_by_id=user_id)
+        TechRound(
+            epic_id=epic.id,
+            kind=TechRoundKind.INITIAL,
+            seq=epic.technical_revision + 1,
+            scope=[],
+            started_by_id=user_id,
+        )
     )
     await session.flush()
     message = await discover_service.add_message(
@@ -207,6 +232,59 @@ async def close_round(session: AsyncSession, epic: Epic) -> None:
     turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.TECH_CLOSE, status, step)
     await session.commit()
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
+
+
+async def archive_technical(session: AsyncSession, epic: Epic) -> None:
+    """Archives the technical epic (a reconfirmed PRD, recomeçar conversas D7/D8): the conversation, its
+    rounds, decisions and versions get `archived_at` and the epic is back to 'técnico não iniciado'.
+
+    Nothing is deleted: the rows stay for the history, and the conversation keeps its epic, so its turns'
+    usage still counts for it (D10). An open round is closed too, since at most one round per epic is open
+    (archived or not). The summary moves to the last closed round. Refused while the agent is answering;
+    `technical_revision` is kept. Does not commit: the caller's transaction archives it all or nothing.
+    """
+    idea = await conversation(session, epic.id)
+    if idea is not None and idea.active_turn_id is not None:
+        raise TurnInProgressError("O agente do refinamento técnico ainda está respondendo")
+    now = utcnow()
+    last_round = await session.scalar(
+        select(TechRound)
+        .where(TechRound.epic_id == epic.id, TechRound.closed_at.is_not(None), TechRound.archived_at.is_(None))
+        .order_by(TechRound.seq.desc())
+        .limit(1)
+    )
+    if last_round is not None and last_round.summary_snapshot is None:
+        last_round.summary_snapshot = epic.technical_summary
+    epic.technical_summary = None
+    if idea is not None:
+        idea.archived_at = now
+        idea.touch()
+    active_decisions = select(TechDecision.id).where(TechDecision.epic_id == epic.id, TechDecision.archived_at.is_(None))
+    await session.execute(
+        update(TechDecisionVersion)
+        .where(TechDecisionVersion.decision_id.in_(active_decisions), TechDecisionVersion.archived_at.is_(None))
+        .values(archived_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(TechDecision)
+        .where(TechDecision.epic_id == epic.id, TechDecision.archived_at.is_(None))
+        .values(archived_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(TechRound)
+        .where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None), TechRound.closed_at.is_(None))
+        .values(closed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(TechRound)
+        .where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
+        .values(archived_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    await session.flush()
 
 
 # Statuses an epic can be sent back to review from: a technical change after approval undoes it (FR-020).
@@ -259,7 +337,12 @@ async def submit_review(
 
     comments = [(item.comment or "").strip() or None for item in items]
     scope: list[dict[str, Any]] = [{"key": key, "comment": c} for key, c in zip(keys, comments, strict=True)]
-    seq = (await session.scalar(select(func.max(TechRound.seq)).where(TechRound.epic_id == epic.id)) or 0) + 1
+    seq = (
+        await session.scalar(
+            select(func.max(TechRound.seq)).where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
+        )
+        or 0
+    ) + 1
     session.add(TechRound(epic_id=epic.id, kind=TechRoundKind.REVIEW, seq=seq, scope=scope, started_by_id=user_id))
     for key, comment in zip(keys, comments, strict=True):
         current[key].review_state = DecisionReviewState.REVIEW
@@ -343,7 +426,9 @@ async def _apply_initial(
         return MISSING_SUMMARY
     if not envelope.decisions:
         return NO_DECISIONS
-    existing = await session.scalar(select(func.count()).where(TechDecision.epic_id == epic.id))
+    existing = await session.scalar(
+        select(func.count()).where(TechDecision.epic_id == epic.id, TechDecision.archived_at.is_(None))
+    )
     if existing:
         return "O épico já tem decisões técnicas"
     keys = _assign_keys([d.key for d in envelope.decisions], set())
@@ -368,7 +453,9 @@ async def _apply_review(
     every = list(
         (
             await session.scalars(
-                select(TechDecision).where(TechDecision.epic_id == epic.id).order_by(TechDecision.position)
+                select(TechDecision)
+                .where(TechDecision.epic_id == epic.id, TechDecision.archived_at.is_(None))
+                .order_by(TechDecision.position)
             )
         ).all()
     )

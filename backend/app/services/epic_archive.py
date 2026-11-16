@@ -21,6 +21,9 @@ from app.models import (
     EpicDeletion,
     IdeaKind,
     TaskCard,
+    TechDecision,
+    TechDecisionVersion,
+    TechRound,
 )
 from app.models.mixins import utcnow
 from app.schemas.epic_report import EpicReport
@@ -173,7 +176,16 @@ async def delete_epic(session: AsyncSession, epic: Epic, confirm_title: str, use
         .where(or_(AgentRun.epic_id == epic_id, AgentRun.card_id.in_(card_ids)))
         .execution_options(synchronize_session=False)
     )
-    # The technical conversation belongs to the epic; the product idea it came from stays (unlinked).
+    # The technical epic too, archived rows included (a reconfirmed PRD keeps them, D8).
+    decisions = select(TechDecision.id).where(TechDecision.epic_id == epic_id)
+    for statement in (
+        delete(TechDecisionVersion).where(TechDecisionVersion.decision_id.in_(decisions)),
+        delete(TechDecision).where(TechDecision.epic_id == epic_id),
+        delete(TechRound).where(TechRound.epic_id == epic_id),
+    ):
+        await session.execute(statement.execution_options(synchronize_session=False))
+    # The technical conversations belong to the epic, archived ones included; the product idea it came
+    # from stays (unlinked).
     await session.execute(
         delete(DiscoverIdea)
         .where(DiscoverIdea.epic_id == epic_id, DiscoverIdea.kind == IdeaKind.TECHNICAL)

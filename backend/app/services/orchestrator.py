@@ -505,7 +505,11 @@ class Orchestrator:
             await session.scalars(
                 select(TechDecision)
                 .options(selectinload(TechDecision.versions))
-                .where(TechDecision.epic_id == epic.id, TechDecision.key.in_(card.decision_keys or []))
+                .where(
+                    TechDecision.epic_id == epic.id,
+                    TechDecision.key.in_(card.decision_keys or []),
+                    TechDecision.archived_at.is_(None),
+                )
                 .order_by(TechDecision.position)
             )
         ).all()
