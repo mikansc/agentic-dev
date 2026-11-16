@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -128,11 +128,19 @@ async def lock_idea(session: AsyncSession, idea_id: uuid.UUID) -> DiscoverIdea:
     return idea
 
 
+def active[*Ts](query: Select[*Ts]) -> Select[*Ts]:
+    """Only the messages still in the conversation: a restart archives the branch it discards (D1).
+
+    Every read of the conversation goes through it; `next_seq` does not, so seqs never repeat.
+    """
+    return query.where(DiscoverMessage.archived_at.is_(None))
+
+
 async def list_messages(session: AsyncSession, idea_id: uuid.UUID) -> list[DiscoverMessage]:
     return list(
         (
             await session.scalars(
-                select(DiscoverMessage).where(DiscoverMessage.idea_id == idea_id).order_by(DiscoverMessage.seq)
+                active(select(DiscoverMessage).where(DiscoverMessage.idea_id == idea_id)).order_by(DiscoverMessage.seq)
             )
         ).all()
     )
@@ -142,9 +150,11 @@ async def pending_questions(session: AsyncSession, idea_id: uuid.UUID) -> Discov
     """The most recent questions card still waiting for answers."""
     cards = (
         await session.scalars(
-            select(DiscoverMessage)
-            .where(DiscoverMessage.idea_id == idea_id, DiscoverMessage.kind == DiscoverMessageKind.QUESTIONS)
-            .order_by(DiscoverMessage.seq.desc())
+            active(
+                select(DiscoverMessage).where(
+                    DiscoverMessage.idea_id == idea_id, DiscoverMessage.kind == DiscoverMessageKind.QUESTIONS
+                )
+            ).order_by(DiscoverMessage.seq.desc())
         )
     ).all()
     return next((card for card in cards if not (card.payload or {}).get("answered")), None)
@@ -221,6 +231,7 @@ async def check_can_start_turn(
 
 
 async def next_seq(session: AsyncSession, idea_id: uuid.UUID) -> int:
+    # Archived messages count: (idea_id, seq) is unique over all of them.
     current = await session.scalar(select(func.max(DiscoverMessage.seq)).where(DiscoverMessage.idea_id == idea_id))
     return 1 if current is None else current + 1
 
@@ -619,8 +630,9 @@ async def retry_message(session: AsyncSession, idea_id: uuid.UUID, message_id: u
     if message is None or message.idea_id != idea.id:
         raise NotFoundError("Mensagem não encontrada")
     check_refining(idea)
+    # An archived message is never the last active one, so it cannot be retried.
     last_user = await session.scalar(
-        select(DiscoverMessage)
+        active(select(DiscoverMessage))
         .where(DiscoverMessage.idea_id == idea.id, DiscoverMessage.author == DiscoverAuthor.USER)
         .order_by(DiscoverMessage.seq.desc())
         .limit(1)

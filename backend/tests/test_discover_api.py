@@ -5,11 +5,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import DiscoverIdea, DiscoverTurn, Epic, IdeaKind, UsageRecord
+from app.models import DiscoverIdea, DiscoverMessage, DiscoverTurn, Epic, IdeaKind, UsageRecord
+from app.models.mixins import utcnow
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
 from tests.conftest import (
@@ -732,3 +733,49 @@ def test_make_idea_helper_goes_through_the_route(client: TestClient) -> None:
     with runner_online(client, project):
         idea = make_idea(client, project["id"])
     assert idea["active_turn"] is not None and idea["messages"][0]["kind"] == "text"
+
+
+# ---------- archived messages (recomeçar conversas, D1) ----------
+
+
+def archive_from(idea_id: str, seq: int) -> None:
+    """Archives the idea's messages from `seq` on, as a restart does."""
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(
+            update(DiscoverMessage)
+            .where(DiscoverMessage.idea_id == uuid.UUID(idea_id), DiscoverMessage.seq >= seq)
+            .values(archived_at=utcnow())
+        )
+
+    run_db(work)
+
+
+def test_archived_messages_leave_the_conversation(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, _ = questions_idea(client, project, runner)
+        archive_from(idea["id"], 2)
+        read = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        # The archived questions card no longer blocks the chat, and seqs keep growing past it.
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Outra direção"})
+        dispatch = dispatches(runner)[-1]
+
+    assert [m["seq"] for m in read["messages"]] == [1]
+    assert response.status_code == 202, response.text
+    assert [(m["seq"], m["body"]) for m in response.json()["messages"]] == [
+        (1, "Quero exportar relatórios em PDF"),
+        (3, "Outra direção"),
+    ]
+    assert dispatch["transcript"] == "### Usuário\nQuero exportar relatórios em PDF"
+
+
+def test_archived_failed_message_cannot_be_retried(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        archive_from(idea["id"], 1)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages/{idea['messages'][0]['id']}/retry")
+    assert response.status_code == 409 and error_code(response) == "not_retryable"

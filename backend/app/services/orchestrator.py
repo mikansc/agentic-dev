@@ -1181,6 +1181,7 @@ class Orchestrator:
         project = await session.get(Project, idea.project_id)
         assert project is not None
         trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
+        # Active messages only: what a restart archived never reaches the agent again (D1).
         earlier = [
             m
             for m in await discover_service.list_messages(session, idea.id)
