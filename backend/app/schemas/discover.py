@@ -112,6 +112,8 @@ class IdeaRead(IdeaSummary):
     draft: IdeaDraft | None
     closed_at: datetime | None
     discarded_at: datetime | None
+    # The latest turn when it is a failed chat turn of an idea in refinement: what "Tentar novamente" retries (D4).
+    retry_turn_id: uuid.UUID | None = None
 
 
 class RestartPreview(BaseModel):

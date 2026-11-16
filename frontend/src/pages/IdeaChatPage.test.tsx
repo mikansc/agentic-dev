@@ -121,6 +121,40 @@ describe('IdeaChatPage', () => {
     expect(retry).toHaveBeenCalledWith('i1', 'm2');
   });
 
+  it('offers only "Tentar novamente" when the failed turn can be retried', async () => {
+    const retryTurn = vi.spyOn(api, 'retryIdeaTurn').mockResolvedValue(makeIdea({ active_turn: makeIdeaTurn() }));
+    renderPage(
+      makeIdea({
+        retry_turn_id: 't2',
+        messages: [
+          makeIdeaMessage({ id: 'm1', seq: 1, state: 'failed', turn_id: 't1', body: 'primeira' }),
+          makeIdeaMessage({ id: 'e1', seq: 2, author: 'system', kind: 'error', turn_id: 't1', body: 'boom' }),
+          makeIdeaMessage({ id: 'e2', seq: 3, author: 'system', kind: 'error', turn_id: 't2', body: 'Runner desconectado' }),
+        ],
+      }),
+    );
+    const buttons = await screen.findAllByRole('button', { name: /tentar novamente/i });
+    expect(buttons).toHaveLength(1);
+    expect(screen.getAllByRole('alert')[1]).toContainElement(buttons[0]!);
+    expect(screen.queryByRole('button', { name: /reenviar/i })).not.toBeInTheDocument();
+    await userEvent.click(buttons[0]!);
+    expect(retryTurn).toHaveBeenCalledWith('i1', 't2');
+    expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
+  });
+
+  it('hides "Tentar novamente" on a closed idea', async () => {
+    renderPage(
+      makeIdea({
+        status: 'closed',
+        retry_turn_id: 't2',
+        messages: [makeIdeaMessage({ id: 'e2', seq: 2, author: 'system', kind: 'error', turn_id: 't2', body: 'boom' })],
+      }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
+  });
+
   it('blocks the input while questions are pending and sends the answers', async () => {
     const answer = vi.spyOn(api, 'answerIdeaQuestions').mockResolvedValue(makeIdea({ active_turn: makeIdeaTurn() }));
     renderPage(

@@ -86,6 +86,14 @@ async def cancel_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDe
     return await service.cancel_turn(session, idea_id, turn_id)
 
 
+@router.post(
+    "/ideas/{idea_id}/turns/{turn_id}/retry", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def retry_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    """Runs the idea's latest failed chat turn again on the same message (D4)."""
+    return await service.retry_turn(session, idea_id, turn_id)
+
+
 @router.post("/ideas/{idea_id}/close", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
 async def close_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
     """Starts the close turn; the PRD draft lands on the idea when it finishes."""

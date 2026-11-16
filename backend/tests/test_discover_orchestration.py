@@ -27,7 +27,13 @@ from app.schemas.discover import RestartPreview
 from app.services import discover
 from app.services.connection_manager import manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
-from app.services.errors import MessageNotRestartableError, NoRunnerError, TurnInProgressError
+from app.services.errors import (
+    MessageNotRestartableError,
+    NoRunnerError,
+    NotFoundError,
+    NotRetryableError,
+    TurnInProgressError,
+)
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
     finish_discover_turn,
@@ -700,3 +706,107 @@ def test_restart_rejects_what_is_not_an_active_agent_reply(client: TestClient) -
     foreign = {**other, "messages": [{**idea["messages"][1], "seq": 99}]}
     with pytest.raises(MessageNotRestartableError):
         restart(client, foreign, 99)
+
+
+# ---------- retry a failed turn (tentar novamente, D4) ----------
+
+
+def retry_turn(client: TestClient, idea_id: str, turn_id: str) -> dict:
+    """discover.retry_turn on the app's loop (it dispatches)."""
+
+    async def work(session: AsyncSession) -> dict:
+        read = await discover.retry_turn(session, uuid.UUID(idea_id), uuid.UUID(turn_id))
+        return read.model_dump(mode="json")
+
+    return run_in_app(client, work)
+
+
+def failed_turn_id(idea: dict) -> str:
+    """The turn of the idea's last (error) message."""
+    error = idea["messages"][-1]
+    assert error["kind"] == "error"
+    return str(error["turn_id"])
+
+
+def test_retry_after_a_restart_runs_the_same_trigger_and_keeps_the_archive(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        restart(client, idea, 4)
+        runner.receive_json()
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom", session_id=None)
+        turn_id = failed_turn_id(failed)
+        retried = retry_turn(client, idea["id"], turn_id)
+        dispatch = runner.receive_json()
+        stored = stored_messages(idea["id"])
+
+    # CA-07: the same trigger runs again in a new turn, without a new restart.
+    trigger = next(m for m in failed["messages"] if m["seq"] == 3)
+    assert stored_turn(retried["active_turn"]["id"]).trigger_message_id == uuid.UUID(trigger["id"])
+    assert retried["active_turn"]["id"] != turn_id and retried["active_turn"]["kind"] == "chat"
+    assert (dispatch["turn_id"], dispatch["message"]) == (retried["active_turn"]["id"], "Só admins")
+    assert len(restarts_of(idea["id"])) == 1
+    # The error is archived with no restart; the restart's archive is untouched.
+    assert [m["seq"] for m in retried["messages"]] == [1, 2, 3]
+    assert retried["messages"][-1]["state"] == "normal"
+    (row,) = restarts_of(idea["id"])
+    assert [(m.seq, m.archived_at is not None, m.restart_id) for m in stored] == [
+        (1, False, None), (2, False, None), (3, False, None),
+        (4, True, row.id), (5, True, row.id), (6, True, row.id), (7, True, None),
+    ]
+
+
+def test_retry_runs_a_system_trigger_again(client: TestClient) -> None:
+    from tests.conftest import make_epic
+
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/start")
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        idea = get_idea(client, first["idea_id"])
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        retried = retry_turn(client, idea["id"], failed_turn_id(failed))
+        dispatch = runner.receive_json()
+
+    assert failed["messages"][0]["author"] == "system"
+    assert [(m["author"], m["kind"]) for m in retried["messages"]] == [("system", "text")]
+    assert retried["messages"][0]["turn_id"] == retried["active_turn"]["id"]
+    assert dispatch["message"] == first["message"] and dispatch["kind"] == "chat"
+
+
+def test_retry_refuses_close_turns_and_older_turns(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        older = failed_turn_id(failed)
+        retry_turn(client, idea["id"], older)
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        closed = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        for turn_id in (failed_turn_id(closed), older):
+            with pytest.raises(NotRetryableError):
+                retry_turn(client, idea["id"], turn_id)
+        with pytest.raises(NotFoundError):
+            retry_turn(client, idea["id"], str(uuid.uuid4()))
+
+    assert stored_turn(failed_turn_id(closed)).kind == "close"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == closed["messages"]
+
+
+def test_retry_without_runner_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+    turn_id = failed_turn_id(failed)
+
+    with pytest.raises(NoRunnerError):
+        retry_turn(client, idea["id"], turn_id)
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == failed["messages"]
+    assert stored_idea(idea["id"]).active_turn_id is None

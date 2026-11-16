@@ -6,7 +6,13 @@ import { ErrorText, Muted } from '../../styles/ui';
 import type { DiscoverAnswer, Idea, PrdStatus } from '../../types/api';
 import { ChatInput } from '../discover/ChatInput';
 import { ChatThread } from '../discover/ChatThread';
-import { answersByQuestion, chatBlockReason, pendingQuestions, retryableMessage } from '../discover/ideaState';
+import {
+  answersByQuestion,
+  chatBlockReason,
+  pendingQuestions,
+  retryableError,
+  retryableMessage,
+} from '../discover/ideaState';
 import { MessageBubble } from '../discover/MessageBubble';
 import { ThinkingIndicator } from '../discover/ThinkingIndicator';
 
@@ -23,7 +29,7 @@ const CONFLICT_TEXT: Record<string, string> = {
   round_not_open: 'Nenhuma rodada do refinamento técnico está aberta.',
   round_open: 'Feche a rodada do refinamento técnico antes de continuar.',
   technical_changed: 'O épico técnico mudou; recarregue.',
-  not_retryable: 'Só a última mensagem que falhou pode ser reenviada.',
+  not_retryable: 'Só a última mensagem ou o último turno que falhou pode ser tentado novamente.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
 };
@@ -60,6 +66,10 @@ export function TechnicalChat({ projectId, conversationId, open }: Props) {
     mutationFn: (messageId: string) => api.retryIdeaMessage(conversationId, messageId),
     onSuccess: apply,
   });
+  const retryTurn = useMutation({
+    mutationFn: (turnId: string) => api.retryIdeaTurn(conversationId, turnId),
+    onSuccess: apply,
+  });
   const cancel = useMutation({
     mutationFn: (turnId: string) => api.cancelIdeaTurn(conversationId, turnId),
     onSuccess: apply,
@@ -72,8 +82,9 @@ export function TechnicalChat({ projectId, conversationId, open }: Props) {
   const turn = current.active_turn;
   const pending = pendingQuestions(current);
   const retryable = retryableMessage(current);
+  const retryableErr = retryableError(current);
   const answers = answersByQuestion(current);
-  const lastError = [send, answer, retry, cancel].find((m) => m.error)?.error;
+  const lastError = [send, answer, retry, retryTurn, cancel].find((m) => m.error)?.error;
 
   return (
     <>
@@ -86,6 +97,9 @@ export function TechnicalChat({ projectId, conversationId, open }: Props) {
             canRetry={open && !turn && retryable?.id === m.id}
             onRetry={() => retry.mutate(m.id)}
             retrying={retry.isPending}
+            canRetryTurn={open && !turn && retryableErr?.id === m.id}
+            onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
+            retryingTurn={retryTurn.isPending}
             onAnswer={open && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined}
             answerDisabled={!online || Boolean(turn) || answer.isPending}
             statusText={TECH_STATUS_TEXT}

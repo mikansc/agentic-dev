@@ -185,7 +185,7 @@ class DiscoverAgentMissingError(ConflictError):
 
 
 class NotRetryableError(ConflictError):
-    """Only the last failed user message can be sent again."""
+    """Only the last failed user message, or the latest failed chat turn, can run again."""
 
     code = "not_retryable"
 
