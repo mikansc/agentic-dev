@@ -647,6 +647,55 @@ async def test_missing_session_retries_once_with_transcript(repo: Path, tmp_path
     assert any(m["stream"] == "system" and "sess" in m["chunk"].lower() for m in rec.of("LOG_STREAM"))
 
 
+def sent_prompt(call: dict[str, Any]) -> str:
+    args = call["args"]
+    return str(args[args.index("--") + 1])
+
+
+async def test_new_session_with_history_sends_the_transcript(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A restarted conversation has no session but keeps its history: the new session gets it (D3, CA-05)."""
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job())
+    [call] = fake.calls()
+    assert "--resume" not in call["args"]
+    prompt = sent_prompt(call)
+    assert prompt.count("## Histórico da conversa") == 1
+    assert "## Histórico da conversa\n### Usuário\nOi\n\n### Agente\nOlá" in prompt
+    assert prompt.index("## Histórico da conversa") < prompt.index("## Mensagem do usuário\nQuero um carrinho")
+
+
+async def test_known_session_does_not_resend_the_history(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="sess-9"))
+    [call] = fake.calls()
+    assert "## Histórico da conversa" not in sent_prompt(call) and "### Agente" not in sent_prompt(call)
+
+
+async def test_first_turn_of_an_idea_has_no_history(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(transcript=""))
+    [call] = fake.calls()
+    prompt = sent_prompt(call)
+    assert "## Histórico da conversa" not in prompt
+    assert "You refine ideas." in prompt and prompt.rstrip().endswith("## Mensagem do usuário\nQuero um carrinho")
+
+
+async def test_missing_session_fallback_sends_the_history_once(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="gone"))
+    first, second = fake.calls()
+    assert "## Histórico da conversa" not in sent_prompt(first)
+    assert sent_prompt(second).count("## Histórico da conversa") == 1
+    assert rec.of("DISCOVER_FINISHED")[0]["session_reset"] is True
+
+
+def test_history_cut_by_the_backend_is_sent_as_is() -> None:
+    """The backend cuts the transcript at TRANSCRIPT_LIMIT and marks the cut; the runner neither cuts nor drops it."""
+    transcript = "[… histórico anterior omitido …]\n\n" + "### Agente\n" + "x" * 199_000
+    prompt = build_discover_prompt(discover_job(transcript=transcript), with_context=True)
+    assert f"## Histórico da conversa\n{transcript}\n\n## Mensagem do usuário" in prompt
+
+
 async def test_other_failures_are_not_retried(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rec = Recorder()
     executor = Executor(repo, rec, data_dir=tmp_path / "data", discover_command=": {tool_flags} {session_flags} {prompt}; echo boom >&2; exit 2")
