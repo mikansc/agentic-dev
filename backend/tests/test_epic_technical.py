@@ -390,6 +390,38 @@ def test_review_round_versions_only_what_changed(client: TestClient) -> None:
     assert [v["title"] for v in client.get(epic_url(epic, "/decisions/D2/versions")).json()] == ["Decisão 2"]
 
 
+def round_snapshots(epic: dict[str, Any]) -> dict[int, str | None]:
+    """The summary each active round of the epic closed with, by seq."""
+    from app.models import TechRound
+
+    async def work(session: AsyncSession) -> dict[int, str | None]:
+        rows = await session.execute(
+            select(TechRound.seq, TechRound.summary_snapshot).where(
+                TechRound.epic_id == uuid.UUID(epic["id"]), TechRound.archived_at.is_(None)
+            )
+        )
+        return {seq: snapshot for seq, snapshot in rows.all()}
+
+    return run_db(work)
+
+
+def test_closing_a_round_keeps_its_summary(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert round_snapshots(epic) == {1: "## Arquitetura"}
+        assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        sync_runner(runner)
+        assert round_snapshots(epic) == {1: "## Arquitetura", 2: None}  # open: nothing yet
+        close_with(client, epic, idea, runner, {"type": "decisions", "summary": "## Nova", "decisions": []})
+        assert review(client, epic, [{"key": "D1"}], revision=2).status_code == 202
+        sync_runner(runner)
+        # A review round without a summary keeps the current one.
+        close_with(client, epic, idea, runner, {"type": "decisions", "decisions": []})
+
+    assert round_snapshots(epic) == {1: "## Arquitetura", 2: "## Nova", 3: "## Nova"}
+
+
 def test_review_close_removing_an_unknown_decision_fails(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:

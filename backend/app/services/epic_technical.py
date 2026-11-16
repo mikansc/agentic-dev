@@ -398,7 +398,8 @@ async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: D
     """Applies a valid `decisions` envelope to the conversation's epic and closes the open round.
 
     Returns an error when the envelope does not fit the round (the close turn then fails and the round
-    stays open); the caller commits.
+    stays open); the caller commits. The round keeps the summary it closed with: a restart that reopens the
+    next round restores it (recomeçar conversas, D9).
     """
     epic = await _epic_of(session, idea)
     round_ = await open_round(session, epic.id)
@@ -412,6 +413,7 @@ async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: D
         return error
     now = utcnow()
     round_.closed_at = now
+    round_.summary_snapshot = epic.technical_summary
     epic.technical_revision += 1
     epic.updated_at = now
     # Every list comes back for approval with Aprovado preselected (FR-013).
