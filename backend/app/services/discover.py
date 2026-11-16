@@ -709,6 +709,58 @@ async def retry_message(session: AsyncSession, idea_id: uuid.UUID, message_id: u
     return await _dispatch(session, idea, turn)
 
 
+async def latest_turn(session: AsyncSession, idea_id: uuid.UUID) -> DiscoverTurn | None:
+    return await session.scalar(
+        select(DiscoverTurn)
+        .where(DiscoverTurn.idea_id == idea_id)
+        .order_by(DiscoverTurn.started_at.desc())
+        .limit(1)
+    )
+
+
+def is_retryable_turn(turn: DiscoverTurn | None) -> bool:
+    """Only a failed chat turn can run again: close and tech_close have their own trigger (D4)."""
+    return turn is not None and turn.status == DiscoverTurnStatus.FAILED and turn.kind == DiscoverTurnKind.CHAT
+
+
+async def retry_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID) -> IdeaRead:
+    """Runs the idea's latest failed chat turn again on the same trigger, user or system message (D4).
+
+    Not a restart: no discover_restarts row and the session is kept. Every check runs before anything
+    changes; the failed turn's error message is archived (D1), so failures do not pile up in the chat.
+    """
+    idea = await lock_idea(session, idea_id)
+    turn = await session.get(DiscoverTurn, turn_id)
+    if turn is None or turn.idea_id != idea.id:
+        raise NotFoundError("Turno não encontrado")
+    await session.refresh(turn)
+    check_refining(idea)
+    latest = await latest_turn(session, idea.id)
+    trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
+    if (
+        latest is None
+        or latest.id != turn.id
+        or not is_retryable_turn(turn)
+        or trigger is None
+        or trigger.archived_at is not None
+    ):
+        raise NotRetryableError("Só o último turno de conversa que falhou pode ser tentado novamente")
+    step = await check_can_start_turn(session, idea)
+
+    await session.execute(
+        update(DiscoverMessage)
+        .where(
+            DiscoverMessage.turn_id == turn.id,
+            DiscoverMessage.kind == DiscoverMessageKind.ERROR,
+            DiscoverMessage.archived_at.is_(None),
+        )
+        .values(archived_at=utcnow())
+    )
+    trigger.state = DiscoverMessageState.NORMAL
+    retried = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step)
+    return await _dispatch(session, idea, retried)
+
+
 async def _restart_trigger(session: AsyncSession, idea: DiscoverIdea, cut: DiscoverMessage) -> DiscoverMessage:
     """The user message the discarded reply answered: its turn's trigger, or else the last active user message
     before the cut. An agent reply always follows one, since every chat turn starts from a user message."""
