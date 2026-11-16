@@ -12,6 +12,7 @@ import { BLOCK_RUNNER } from '../discover/ideaState';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
 import { ApprovalBar, canDecide } from './ApprovalBar';
 import { DecisionList } from './DecisionList';
+import { PRODUCT_REVIEW_TEXT, ProductReviewNotice } from './ProductReviewNotice';
 import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
 
 const Section = styled.section`
@@ -20,6 +21,11 @@ const Section = styled.section`
   gap: ${({ theme }) => theme.space(3)};
   h3 { margin: 0; font-size: 15px; }
 `;
+
+/** The technical chat can restart from an agent reply (RF-13): the epic in planning, its product not in review. */
+function canRestart(epic: Epic): boolean {
+  return epic.status === 'planning' && !epic.archived_at && !epic.product_in_review;
+}
 
 function useApplyEpic(epic: Epic) {
   const queryClient = useQueryClient();
@@ -31,6 +37,7 @@ function StartRefinement({ epic }: { epic: Epic }) {
   const online = useRunnerOnline(epic.project_id);
   const start = useMutation({ mutationFn: () => api.startTechnical(epic.project_id, epic.id), onSuccess: useApplyEpic(epic) });
   const planning = epic.status === 'planning' && !epic.archived_at;
+  const blocked = epic.product_in_review;
   return (
     <>
       {epic.technical_summary && (
@@ -46,7 +53,7 @@ function StartRefinement({ epic }: { epic: Epic }) {
         </Muted>
         {planning ? (
           <Row>
-            <Button type="button" onClick={() => start.mutate()} disabled={!online || start.isPending}>
+            <Button type="button" onClick={() => start.mutate()} disabled={blocked || !online || start.isPending}>
               Iniciar refinamento técnico
             </Button>
           </Row>
@@ -65,16 +72,23 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
   const online = useRunnerOnline(epic.project_id);
   const busy = useConversationBusy(conversationId);
   const close = useMutation({ mutationFn: () => api.closeTechnical(epic.project_id, epic.id), onSuccess: useApplyEpic(epic) });
+  const blocked = epic.product_in_review;
   return (
     <>
       <Section aria-label="Conversa técnica">
         <Row $justify="space-between">
           <h3>{epic.open_round?.kind === 'review' ? 'Rodada de revisão' : 'Refinamento técnico'}</h3>
-          <Button type="button" onClick={() => close.mutate()} disabled={!online || busy || close.isPending}>
+          <Button type="button" onClick={() => close.mutate()} disabled={blocked || !online || busy || close.isPending}>
             Fechar refinamento
           </Button>
         </Row>
-        <TechnicalChat projectId={epic.project_id} conversationId={conversationId} open />
+        <TechnicalChat
+          projectId={epic.project_id}
+          conversationId={conversationId}
+          open
+          blockedReason={blocked ? PRODUCT_REVIEW_TEXT : undefined}
+          restartable={canRestart(epic)}
+        />
         {close.error && <ErrorText role="alert">{technicalError(close.error)}</ErrorText>}
       </Section>
       {epic.decisions.length > 0 && (
@@ -124,17 +138,26 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
             {showChat ? 'Ocultar conversa' : 'Ver conversa'}
           </Button>
         </Row>
-        {showChat && <TechnicalChat projectId={epic.project_id} conversationId={conversationId} open={false} />}
+        {showChat && (
+          <TechnicalChat
+            projectId={epic.project_id}
+            conversationId={conversationId}
+            open={false}
+            restartable={canRestart(epic)}
+          />
+        )}
       </Section>
     </>
   );
 }
 
-/** The technical epic (feature 029): a refinement chat producing a summary and decisions tied to the PRD. */
+/** The technical epic (feature 029): a refinement chat producing a summary and decisions tied to the PRD.
+ * While the product is in review (D6), its actions are disabled and the notice says why. */
 export function TechnicalTab({ epic }: { epic: Epic }) {
   const conversationId = epic.technical_conversation_id;
   return (
     <Panel style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {epic.product_in_review && !epic.archived_at && <ProductReviewNotice epic={epic} />}
       {!conversationId ? (
         <StartRefinement epic={epic} />
       ) : epic.open_round ? (

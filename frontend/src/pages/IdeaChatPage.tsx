@@ -13,9 +13,11 @@ import {
   chatBlockReason,
   latestPrdStatus,
   pendingQuestions,
+  retryableError,
   retryableMessage,
 } from '../components/discover/ideaState';
 import { MessageBubble } from '../components/discover/MessageBubble';
+import { RestartDialog } from '../components/discover/RestartDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -24,7 +26,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
 import { ErrorText, Muted, Panel } from '../styles/ui';
-import type { DiscoverAnswer, Idea } from '../types/api';
+import type { DiscoverAnswer, Epic, Idea } from '../types/api';
 
 const Page = styled.div`
   display: flex;
@@ -69,7 +71,7 @@ const CONFLICT_TEXT: Record<string, string> = {
   questions_pending: 'Responda às perguntas acima antes de escrever.',
   runner_offline: 'Runner offline: conecte um runner ao projeto para continuar.',
   idea_not_refining: 'Esta ideia não está mais em refinamento.',
-  not_retryable: 'Só a última mensagem que falhou pode ser reenviada.',
+  not_retryable: 'Só a última mensagem ou o último turno que falhou pode ser tentado novamente.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
 };
@@ -77,6 +79,12 @@ const CONFLICT_TEXT: Record<string, string> = {
 function actionError(error: unknown): string {
   const code = errorCode(error);
   return (code && CONFLICT_TEXT[code]) || errorMessage(error);
+}
+
+/** A closed idea's product can be reopened from an agent reply only while its epic is active, in planning and
+ * not already in review (recomeçar conversas, D7/D11); the server checks it again. */
+function canReopen(epic: Epic | undefined): boolean {
+  return Boolean(epic && epic.status === 'planning' && !epic.archived_at && !epic.product_in_review);
 }
 
 /** The conversation with the discover agent; "thinking" comes only from `idea.active_turn`. */
@@ -88,6 +96,13 @@ export function IdeaChatPage() {
   const agentMissing = useDiscoverAgentMissing(project.id);
   const idea = useQuery({ queryKey: queryKeys.idea(ideaId), queryFn: () => api.getIdea(ideaId) });
   useDocumentTitle(idea.data?.title, SECTION_LABELS.discover, project.name);
+  // The epic a closed idea was confirmed into: restarting it reopens the product (D7).
+  const epicId = idea.data?.status === 'closed' ? idea.data.epic_id : null;
+  const epic = useQuery({
+    queryKey: queryKeys.epic(project.id, epicId ?? ''),
+    queryFn: () => api.getEpic(project.id, epicId!),
+    enabled: Boolean(epicId),
+  });
 
   const apply = (next: Idea) => {
     queryClient.setQueryData(queryKeys.idea(next.id), next);
@@ -100,9 +115,12 @@ export function IdeaChatPage() {
     onSuccess: apply,
   });
   const retry = useMutation({ mutationFn: (messageId: string) => api.retryIdeaMessage(ideaId, messageId), onSuccess: apply });
+  const retryTurn = useMutation({ mutationFn: (turnId: string) => api.retryIdeaTurn(ideaId, turnId), onSuccess: apply });
   const cancel = useMutation({ mutationFn: (turnId: string) => api.cancelIdeaTurn(ideaId, turnId), onSuccess: apply });
   const close = useMutation({ mutationFn: () => api.closeIdea(ideaId), onSuccess: apply });
   const discard = useMutation({ mutationFn: () => api.discardIdea(ideaId), onSuccess: apply });
+  // The agent reply the restart dialog is open for.
+  const [restartFrom, setRestartFrom] = useState<string | null>(null);
 
   // "PRD gerado" banner: only when the generation finishes while this page is open (no auto navigation).
   const prdStatus = idea.data ? latestPrdStatus(idea.data) : null;
@@ -131,10 +149,12 @@ export function IdeaChatPage() {
   const turn = current.active_turn;
   const pending = pendingQuestions(current);
   const retryable = retryableMessage(current);
+  const retryableErr = retryableError(current);
   const answers = answersByQuestion(current);
+  const restartable = !turn && (refining || (current.status === 'closed' && canReopen(epic.data)));
   const reviewHref = ideaReviewPath(project.id, current.id);
-  const lastError = [send, answer, retry, cancel, close].find((m) => m.error)?.error;
-  const missing = agentMissing || [send, answer, retry, close].some((m) => isAgentMissing(m.error));
+  const lastError = [send, answer, retry, retryTurn, cancel, close].find((m) => m.error)?.error;
+  const missing = agentMissing || [send, answer, retry, retryTurn, close].some((m) => isAgentMissing(m.error));
   const blockedReason =
     chatBlockReason(current, online) ?? (missing ? <AgentMissingNotice projectId={project.id} /> : null);
 
@@ -167,6 +187,10 @@ export function IdeaChatPage() {
                 canRetry={refining && !turn && retryable?.id === m.id}
                 onRetry={() => retry.mutate(m.id)}
                 retrying={retry.isPending}
+                canRetryTurn={refining && !turn && retryableErr?.id === m.id}
+                onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
+                retryingTurn={retryTurn.isPending}
+                onRestart={restartable ? () => setRestartFrom(m.id) : undefined}
                 onAnswer={
                   refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
                 }
@@ -202,6 +226,7 @@ export function IdeaChatPage() {
           )}
         </ChatColumn>
       </Layout>
+      {restartFrom && <RestartDialog ideaId={current.id} messageId={restartFrom} onClose={() => setRestartFrom(null)} />}
     </Page>
   );
 }

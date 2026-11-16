@@ -68,6 +68,12 @@ class EpicStateError(ConflictError):
     code = "epic_state"
 
 
+class ProductInReviewError(ConflictError):
+    """A technical action or the approval while the epic's product conversation is reopened (recomeçar, D6)."""
+
+    code = "product_in_review"
+
+
 class TechnicalChangedError(ConflictError):
     """A review or approval sent a stale `revision`: the technical epic changed meanwhile."""
 
@@ -185,7 +191,7 @@ class DiscoverAgentMissingError(ConflictError):
 
 
 class NotRetryableError(ConflictError):
-    """Only the last failed user message can be sent again."""
+    """Only the last failed user message, or the latest failed chat turn, can run again."""
 
     code = "not_retryable"
 
@@ -204,6 +210,12 @@ class AnswersInvalidError(ValidationFailed):
     """The answers do not match the pending questions card (422)."""
 
     code = "answers_invalid"
+
+
+class MessageNotRestartableError(ValidationFailed):
+    """A restart must start from an active agent reply of a product idea still being refined (recomeçar, D5)."""
+
+    code = "message_not_restartable"
 
 
 class DiscoverAgentCanWriteError(ValidationFailed):

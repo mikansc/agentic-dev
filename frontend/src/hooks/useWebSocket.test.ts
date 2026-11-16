@@ -131,7 +131,13 @@ describe('applyServerEvent', () => {
     for (const key of [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')]) {
       client.setQueryData(key, {});
     }
-    applyServerEvent(client, 'p1', { type: 'EPIC_UPDATED', epic_id: 'e1', status: 'executing', archived: true });
+    applyServerEvent(client, 'p1', {
+      type: 'EPIC_UPDATED',
+      epic_id: 'e1',
+      status: 'executing',
+      archived: true,
+      product_in_review: false,
+    });
     const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
     expect(
       [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')].map(stale),

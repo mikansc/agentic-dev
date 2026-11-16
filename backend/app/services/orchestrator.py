@@ -505,7 +505,11 @@ class Orchestrator:
             await session.scalars(
                 select(TechDecision)
                 .options(selectinload(TechDecision.versions))
-                .where(TechDecision.epic_id == epic.id, TechDecision.key.in_(card.decision_keys or []))
+                .where(
+                    TechDecision.epic_id == epic.id,
+                    TechDecision.key.in_(card.decision_keys or []),
+                    TechDecision.archived_at.is_(None),
+                )
                 .order_by(TechDecision.position)
             )
         ).all()
@@ -1037,7 +1041,13 @@ class Orchestrator:
 
     async def broadcast_epic(self, epic: Epic) -> None:
         await self.connections.broadcast(
-            epic.project_id, EpicEvent(epic_id=epic.id, status=epic.status, archived=epic.archived_at is not None)
+            epic.project_id,
+            EpicEvent(
+                epic_id=epic.id,
+                status=epic.status,
+                archived=epic.archived_at is not None,
+                product_in_review=epic.product_review_at is not None,
+            ),
         )
 
     async def dispatch_epic_job(self, session: AsyncSession, epic: Epic, *, inherit_slot: bool = False) -> None:
@@ -1181,6 +1191,7 @@ class Orchestrator:
         project = await session.get(Project, idea.project_id)
         assert project is not None
         trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
+        # Active messages only: what a restart archived never reaches the agent again (D1).
         earlier = [
             m
             for m in await discover_service.list_messages(session, idea.id)
@@ -1241,7 +1252,12 @@ class Orchestrator:
             await session.refresh(epic)
             await self.connections.broadcast(
                 idea.project_id,
-                EpicEvent(epic_id=epic.id, status=epic.status, archived=epic.archived_at is not None),
+                EpicEvent(
+                    epic_id=epic.id,
+                    status=epic.status,
+                    archived=epic.archived_at is not None,
+                    product_in_review=epic.product_review_at is not None,
+                ),
             )
 
     async def cancel_discover_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> None:

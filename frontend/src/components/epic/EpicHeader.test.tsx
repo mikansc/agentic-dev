@@ -49,3 +49,16 @@ describe('EpicHeader feature PR (feature 029, US5)', () => {
     expect(screen.queryByRole('link', { name: /PR/ })).not.toBeInTheDocument();
   });
 });
+
+describe('EpicHeader with the product in review (recomeçar conversas, D6)', () => {
+  it('flags the epic and explains the block', () => {
+    render(makeEpic({ product_in_review: true }));
+    expect(screen.getByTestId('product-review-badge')).toHaveTextContent('Produto em revisão');
+    expect(screen.getByTestId('product-review-badge')).toHaveAttribute('title', expect.stringMatching(/bloqueados/));
+  });
+
+  it('shows no flag otherwise', () => {
+    render(makeEpic());
+    expect(screen.queryByTestId('product-review-badge')).not.toBeInTheDocument();
+  });
+});

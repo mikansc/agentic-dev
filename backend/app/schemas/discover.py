@@ -112,6 +112,25 @@ class IdeaRead(IdeaSummary):
     draft: IdeaDraft | None
     closed_at: datetime | None
     discarded_at: datetime | None
+    # The latest turn when it is a failed chat turn of an idea in refinement: what "Tentar novamente" retries (D4).
+    retry_turn_id: uuid.UUID | None = None
+
+
+class RestartPreview(BaseModel):
+    """What restarting from `message_id` would discard (recomeçar conversas, D5); the restart checks it again."""
+
+    message_id: uuid.UUID
+    # The chosen reply and every active message after it.
+    messages_count: int
+    # The PRD draft came from the discarded part of the conversation and is cleared.
+    draft_discarded: bool
+    # The idea was confirmed into an epic in planning: restarting reopens it and puts the epic's product
+    # in review, blocking the technical actions and the approval until the PRD is confirmed again (D6/D7).
+    reopens_product: bool = False
+    # A technical restart (D9): the seqs of the rounds it reverts (the reply's round reopens, later ones are
+    # archived) and the keys of the decisions they changed, which go back to how they were before.
+    rounds_reverted: list[int] = Field(default_factory=list)
+    decisions_reverted: list[str] = Field(default_factory=list)
 
 
 class IdeaPage(BaseModel):

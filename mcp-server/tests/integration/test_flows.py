@@ -145,6 +145,25 @@ async def test_us2_create_epic_with_its_prd_approved(env: Env) -> None:
     epic = await env.write.call("create_epic", project_id=project["id"], title="Auth", objective="Login", prd="# PRD")
     assert (epic["status"], epic["objective"], epic["prd"]) == ("planning", "Login", "# PRD")
     assert epic["prd_approved_at"] is not None
+    assert epic["product_in_review"] is False
+
+
+async def test_us2_product_in_review_is_read_and_blocks_the_technical_refinement(env: Env) -> None:
+    from app.models import Epic
+    from app.models.mixins import utcnow
+
+    project = await env.project()
+    epic = await env.write.call("create_epic", project_id=project["id"], title="Auth", prd="# PRD")
+    async with db.session() as session:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        row.product_review_at = utcnow()
+        await session.commit()
+
+    read = await env.read.call("get_epic", project_id=project["id"], epic_id=epic["id"])
+    assert read["product_in_review"] is True and read["prd"] == "# PRD"
+    failure = await env.write.fail("start_technical_refinement", project_id=project["id"], epic_id=epic["id"])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "product_in_review")
 
 
 async def test_us2_epic_cards_live_on_any_board(env: Env) -> None:

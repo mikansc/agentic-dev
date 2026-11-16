@@ -41,6 +41,8 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
     prd_approved_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), default=None
     )
+    # Set while the product conversation is reopened: technical actions and approval wait for a new PRD.
+    product_review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Architectural summary of the technical epic; on migrated epics, the text of the old phases.
     technical_summary: Mapped[str | None] = mapped_column(Text, default=None)
     # Bumped every time a technical round closes; approval and review requests must send it.
