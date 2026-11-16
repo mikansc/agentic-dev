@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Row, TextArea } from '../../styles/ui';
-import type { GitHubRepository, ProjectCreated } from '../../types/api';
+import type { GitHubRepository, Project } from '../../types/api';
 import { Modal } from '../layout/Modal';
 import { RepoPicker } from './RepoPicker';
 
@@ -13,7 +13,7 @@ const CREATE_ERRORS: Record<string, string> = {
   github_authorization_required: 'Reautorize o GitHub para criar o projeto.',
 };
 
-export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCreated: (p: ProjectCreated) => void }) {
+export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCreated: (p: Project) => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [repo, setRepo] = useState<GitHubRepository | null>(null);

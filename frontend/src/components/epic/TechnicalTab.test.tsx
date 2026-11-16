@@ -21,9 +21,9 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-const online = makeProject({ runner_online: true });
+const project = makeProject();
 
-const render = (epic: Epic, project = online) => renderWithProviders(withProject(<TechnicalTab epic={epic} />, project));
+const render = (epic: Epic) => renderWithProviders(withProject(<TechnicalTab epic={epic} />, project));
 
 const round: TechRound = {
   id: 'r1',
@@ -77,10 +77,9 @@ describe('TechnicalTab (feature 029)', () => {
     );
   });
 
-  it('cannot start without a runner and shows the legacy technical text', () => {
-    render(makeEpic({ technical_summary: 'Spike feito' }), makeProject({ runner_online: false }));
-    expect(screen.getByRole('button', { name: 'Iniciar refinamento técnico' })).toBeDisabled();
-    expect(screen.getByText(/Runner offline/)).toBeInTheDocument();
+  it('shows the legacy technical text in the empty state', () => {
+    render(makeEpic({ technical_summary: 'Spike feito' }));
+    expect(screen.getByRole('button', { name: 'Iniciar refinamento técnico' })).toBeEnabled();
     expect(screen.getByText('Texto técnico anterior')).toBeInTheDocument();
     expect(screen.getByText('Spike feito')).toBeInTheDocument();
   });
@@ -232,7 +231,7 @@ describe('TechnicalTab approval (feature 029, US3)', () => {
 
 describe('TechnicalTab with the product in review (recomeçar conversas, D6)', () => {
   const renderInReview = (epic: Epic) =>
-    renderWithProviders(withProject(<TechnicalTab epic={{ ...epic, product_in_review: true, source_idea_id: 'i1' }} />, online), {
+    renderWithProviders(withProject(<TechnicalTab epic={{ ...epic, product_in_review: true, source_idea_id: 'i1' }} />, makeProject()), {
       route: '/',
     });
 
@@ -319,7 +318,7 @@ describe('TechnicalTab restart (recomeçar conversas, D9)', () => {
   it('does not offer the restart with the product in review (RF-13)', async () => {
     vi.spyOn(api, 'getIdea').mockResolvedValue(replied);
     const epic = makeEpic({ technical_conversation_id: 'tc1', open_round: round, product_in_review: true, source_idea_id: 'i1' });
-    renderWithProviders(withProject(<TechnicalTab epic={epic} />, online), { route: '/' });
+    renderWithProviders(withProject(<TechnicalTab epic={epic} />, makeProject()), { route: '/' });
     expect(await screen.findByText('Use OAuth.')).toBeInTheDocument();
     expect(screen.queryByTestId('restart-from')).not.toBeInTheDocument();
   });

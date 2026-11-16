@@ -2,6 +2,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +19,16 @@ def default_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+# The project of the test jobs: its clone is `repo`, at `<root>/repo` with the root being `tmp_path` (D10).
+PROJECT_ID = "proj-1"
+REPO_URL = "https://github.com/acme/repo"
+REMOTE = "remote.git"
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
+    """The project's clone: `origin` is REPO_URL, which git fetches from and pushes to `tmp_path/remote.git`
+    (missing until a test creates it), so nothing reaches GitHub."""
     path = tmp_path / "repo"
     path.mkdir()
     for cmd in (
@@ -25,6 +36,8 @@ def repo(tmp_path: Path) -> Path:
         ["git", "config", "user.email", "t@example.com"],
         ["git", "config", "user.name", "Test"],
         ["git", "commit", "-q", "--allow-empty", "-m", "init"],
+        ["git", "remote", "add", "origin", f"{REPO_URL}.git"],
+        ["git", "config", f"url.{tmp_path / REMOTE}.insteadOf", f"{REPO_URL}.git"],
     ):
         subprocess.run(cmd, cwd=path, check=True)
     return path
@@ -66,6 +79,8 @@ def card_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
         "description": "Do it",
         "steps": steps(*step_specs),
         "actions": [],
+        "project_id": PROJECT_ID,
+        "repo_url": REPO_URL,
         **extra,
     }
 
@@ -78,6 +93,8 @@ def epic_job(action: str = "prepare", **extra: Any) -> dict[str, Any]:
         "action": action,
         "base_branch": "main",
         "feature_branch": "epic/e-1-auth",
+        "project_id": PROJECT_ID,
+        "repo_url": REPO_URL,
         **extra,
     }
 
@@ -124,3 +141,44 @@ def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGh:
     monkeypatch.setenv("FAKE_GH_STATE", str(fake.state_path))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     return fake
+
+
+class FakeBackend:
+    """A local HTTP server answering GET /api/v1/runner/whoami with a configurable status and body."""
+
+    def __init__(self) -> None:
+        self.status = 200
+        self.body: object = {"github_login": "alice", "token_name": "laptop", "token_prefix": "agd_pat_abc123"}
+        self.requests: list[tuple[str, str | None]] = []
+        backend = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                backend.requests.append((self.path, self.headers.get("Authorization")))
+                payload = json.dumps(backend.body).encode()
+                self.send_response(backend.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def refuse(self, status: int, code: str) -> None:
+        self.status, self.body = status, {"detail": "refused", "code": code}
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def backend() -> Iterator[FakeBackend]:
+    fake = FakeBackend()
+    yield fake
+    fake.close()

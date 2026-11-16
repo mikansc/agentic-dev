@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { useRunnerOnline } from '../../hooks/useRunnerOnline';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { ErrorText, Muted } from '../../styles/ui';
@@ -44,7 +43,6 @@ export function technicalError(error: unknown): string {
 }
 
 interface Props {
-  projectId: string;
   conversationId: string;
   /** A round is open: the user can write. Otherwise the conversation is shown read-only. */
   open: boolean;
@@ -58,9 +56,8 @@ interface Props {
  * The technical conversation (feature 029): the Discover chat, driven by the same routes, on the epic's
  * `technical` idea. Messages are accepted only while a round is open.
  */
-export function TechnicalChat({ projectId, conversationId, open, blockedReason, restartable = false }: Props) {
+export function TechnicalChat({ conversationId, open, blockedReason, restartable = false }: Props) {
   const queryClient = useQueryClient();
-  const online = useRunnerOnline(projectId);
   const idea = useQuery({ queryKey: queryKeys.idea(conversationId), queryFn: () => api.getIdea(conversationId) });
 
   const apply = (next: Idea) => queryClient.setQueryData(queryKeys.idea(next.id), next);
@@ -112,7 +109,7 @@ export function TechnicalChat({ projectId, conversationId, open, blockedReason, 
             onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
             retryingTurn={retryTurn.isPending}
             onAnswer={open && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined}
-            answerDisabled={!online || Boolean(turn) || answer.isPending || Boolean(blockedReason)}
+            answerDisabled={Boolean(turn) || answer.isPending || Boolean(blockedReason)}
             statusText={TECH_STATUS_TEXT}
             onRestart={restartable && !turn ? () => setRestartFrom(m.id) : undefined}
           />
@@ -131,7 +128,7 @@ export function TechnicalChat({ projectId, conversationId, open, blockedReason, 
       {open && (
         <ChatInput
           onSend={(text) => send.mutateAsync(text)}
-          blockedReason={blockedReason || chatBlockReason(current, online)}
+          blockedReason={blockedReason || chatBlockReason(current)}
           pending={send.isPending}
         />
       )}

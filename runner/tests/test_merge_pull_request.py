@@ -39,7 +39,7 @@ def merge_job(*step_specs: dict[str, Any], actions: list[str] | None = None) -> 
 
 async def run(repo: Path, tmp_path: Path, job: dict[str, Any]) -> tuple[Recorder, dict[str, Any]]:
     rec = Recorder()
-    await Executor(repo, rec, data_dir=tmp_path / "data").run_card_job(job)
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_card_job(job)
     [finished] = rec.of("JOB_FINISHED")
     return rec, finished
 

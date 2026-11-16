@@ -1,5 +1,5 @@
 import styled, { keyframes, type DefaultTheme } from 'styled-components';
-import type { CardStatus } from '../../types/api';
+import type { CardStatus, RequestedBy } from '../../types/api';
 
 const LABELS: Record<CardStatus, string> = {
   idle: 'Idle',
@@ -59,22 +59,38 @@ export function stageWaitingText(queuePosition: number | null | undefined): stri
   return queuePosition ? `${LABELS.waiting_slot} — posição ${queuePosition} na fila` : LABELS.waiting_slot;
 }
 
-/** Label of a status; a card waiting for a slot shows its project-wide queue position, e.g. "Aguardando vaga (1º)". */
+export const OWN_RUNNER_LABEL = 'Aguardando seu runner';
+
+/** Whose runner a queued card waits for (D13): "Aguardando seu runner" for the current user's cards,
+ * "Aguardando runner de <nome>" for a colleague's; the generic label while either side is unknown. */
+export function queuedLabel(requestedBy?: RequestedBy | null, currentUserId?: string | null): string {
+  if (!requestedBy || !currentUserId) return LABELS.queued;
+  if (requestedBy.id === currentUserId) return OWN_RUNNER_LABEL;
+  return `Aguardando runner de ${requestedBy.name ?? 'outro usuário'}`;
+}
+
+/** Label of a status; a card waiting for a slot shows its position in the owner's queue, e.g.
+ * "Aguardando vaga (posição 1)" — the owner's machines serve all their projects (AD-137). */
 export function statusLabel(status: CardStatus, queuePosition?: number | null): string {
-  if (status === 'waiting_slot' && queuePosition) return `${LABELS.waiting_slot} (${queuePosition}º)`;
+  if (status === 'waiting_slot' && queuePosition) {
+    return `${LABELS.waiting_slot} (posição ${queuePosition})`;
+  }
   return LABELS[status];
 }
 
 interface Props {
   status: CardStatus;
-  /** Position in the project's slot queue (feature 028); only used with `waiting_slot`. */
+  /** Position in the owner's slot queue (features 028 and AD-137); only used with `waiting_slot`. */
   queuePosition?: number | null;
+  /** Who requested the card and who is signed in; only used with `queued`, to name whose runner it waits for (D13). */
+  requestedBy?: RequestedBy | null;
+  currentUserId?: string | null;
 }
 
-export function StatusBadge({ status, queuePosition }: Props) {
+export function StatusBadge({ status, queuePosition, requestedBy, currentUserId }: Props) {
   return (
     <Badge $status={status} data-status={status} title={status === 'waiting_slot' ? WAITING_SLOT_HINT : undefined}>
-      {statusLabel(status, queuePosition)}
+      {status === 'queued' ? queuedLabel(requestedBy, currentUserId) : statusLabel(status, queuePosition)}
     </Badge>
   );
 }

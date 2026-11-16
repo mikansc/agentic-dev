@@ -28,7 +28,7 @@ def parse(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-@pytest.mark.parametrize("scope", ["read", "write"])
+@pytest.mark.parametrize("scope", ["read", "write", "runner"])
 @pytest.mark.parametrize(("days", "expected"), [(30, timedelta(days=30)), (90, timedelta(days=90)), (None, None)])
 def test_create_sets_scope_and_expiry(
     client: TestClient, scope: str, days: int | None, expected: timedelta | None

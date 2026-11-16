@@ -4,9 +4,10 @@
 - an epic job runs in `<data_dir>/worktrees/<project_id>/epics/<epic_id>`, on the epic's feature branch
   (feature 029).
 
-The `--repo` clone is only the origin of these worktrees: git calls on it (`fetch`, `worktree
-add/remove/prune`, `checkout --detach`) run under one `origin_lock`, and each worktree has its own
-lock, held by its job for the whole run and by release/sync, so a removal waits for the job.
+There is one instance per project (protocol v8): its origin is the project's clone at `<root>/<repo>`
+(D10), only the origin of these worktrees. Git calls on it (`fetch`, `worktree add/remove/prune`,
+`checkout --detach`) run under one `origin_lock`, and each worktree has its own lock, held by its job
+for the whole run and by release/sync, so a removal waits for the job.
 
 Each worktree has a setup marker `<id>.state.json` next to it (outside the worktree, R16): the project's
 setup command runs again when the worktree is not prepared or the command changed (R1).
@@ -53,6 +54,7 @@ class JobWorktreeError(RuntimeError):
 
 class JobWorktrees:
     def __init__(self, data_dir: Path, origin_repo: Path, project_id: str) -> None:
+        # The project's clone; the executor points it at `<root>/<repo>` each time it resolves a job.
         self.origin = origin_repo
         self.project_id = project_id
         self.root = data_dir / "worktrees" / project_id

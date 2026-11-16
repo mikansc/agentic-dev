@@ -128,13 +128,14 @@ async def approve_epic(
     epic.status = EpicStatus.PREPARING
     epic.prepare_error = None
     await session.commit()
-    await on_approved(session, epic)
+    await on_approved(session, epic, user.id)
     await broadcast_epic(epic)
 
 
-async def on_approved(session: AsyncSession, epic: Epic) -> None:
-    """What follows an approval: preparing the feature branch, ADRs and cards (US4)."""
-    await epic_execution.start_preparation(session, epic)
+async def on_approved(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
+    """What follows an approval: preparing the feature branch, ADRs and cards (US4), on the runners of
+    the approver (D1)."""
+    await epic_execution.start_preparation(session, epic, requested_by)
 
 
 async def card_counts(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int]]:

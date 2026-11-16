@@ -11,8 +11,8 @@ from agentic_mcp.tools.boards import resolve_board
 
 CONFIRM_DELETE = "confirme com confirm=true após verificar com o usuário"
 RUNNER_SETUP = (
-    "O token do runner não é exibido pelo MCP: gere-o na aba Runner do projeto na interface web e inicie o "
-    "agentic-runner na máquina com o repositório."
+    "O MCP não cria tokens de runner: gere um token com escopo Runner em Tokens de acesso na interface web e "
+    "inicie o agentic-runner na máquina com o repositório."
 )
 # The preset agent that rewrites the PR body from the handoff (backend agent_presets.PR_WRITER) and the
 # column whose action opens the PR; the UI offers the same agent (ColumnHandoffSettings.PR_WRITER_NAME).
@@ -53,8 +53,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria um projeto ligado a um repositório GitHub, com o quadro e as colunas padrão. O token do runner não é "
-            "devolvido: o campo runner_setup explica como gerá-lo na interface."
+            "Cria um projeto ligado a um repositório GitHub, com o quadro e as colunas padrão. O MCP não cria token de "
+            "runner: o campo runner_setup explica como gerar um na interface."
         ),
     )
     async def create_project(
@@ -73,8 +73,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Altera nome, descrição, repositório, branch padrão, jobs paralelos por runner ou comando de preparo das "
-            "worktrees de um projeto; só os campos enviados mudam."
+            "Altera nome, descrição, repositório, branch padrão ou comando de preparo das worktrees de um projeto; só "
+            "os campos enviados mudam."
         ),
     )
     async def update_project(
@@ -83,10 +83,6 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description: Annotated[str | None, Field(description="Nova descrição (texto vazio remove).")] = None,
         repo_url: Annotated[str | None, Field(description="Nova URL do repositório GitHub.")] = None,
         default_branch: Annotated[str | None, Field(description="Nova branch padrão.")] = None,
-        max_parallel: Annotated[
-            int | None,
-            Field(description="Quantos jobs de card e de épico cada runner executa ao mesmo tempo (1 a 8)."),
-        ] = None,
         worktree_setup_command: Annotated[
             str | None,
             Field(description="Comando executado dentro de cada worktree nova, antes dos agentes (texto vazio remove)."),
@@ -101,7 +97,6 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "description": description,
             "repo_url": repo_url,
             "default_branch": default_branch,
-            "max_parallel": max_parallel,
             "worktree_setup_command": worktree_setup_command,
             "adr_dir": adr_dir,
         }

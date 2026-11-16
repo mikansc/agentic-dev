@@ -1,10 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
 import { Bot } from 'lucide-react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
-import { queryKeys } from '../../hooks/useWebSocket';
-import { projectPath } from '../../routes/paths';
-import { api } from '../../services/api';
+import { useMyRunners } from '../../hooks/useMyRunners';
+import { RUNNER_PATH } from '../../routes/paths';
 import { NAVBAR_COMPACT_MAX } from '../layout/navbarLayout';
 
 const StatusLink = styled(Link)<{ $on: boolean }>`
@@ -30,18 +28,24 @@ const Dot = styled.span<{ $on: boolean }>`
   background: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.warning)};
 `;
 
+/** "Runner online", "2 runners online" or "Runner offline": the user's own machines (D8). */
+export function runnerStatusText(online: number): string {
+  if (online === 0) return 'Runner offline';
+  return online === 1 ? 'Runner online' : `${online} runners online`;
+}
+
 /**
- * Runner status of the project, linking to its runner setup. Reads the project query that
- * RUNNER_STATUS events update, so it changes live.
+ * Status of the user's own runner machines, linking to /runner (D12). Follows the runner list that
+ * RUNNER_STATUS events refresh, and its 30 s rule, so it changes live.
  */
-export function RunnerStatusButton({ projectId }: { projectId: string }) {
-  const project = useQuery({ queryKey: queryKeys.project(projectId), queryFn: () => api.getProject(projectId) });
-  const online = project.data?.runner_online ?? false;
-  const text = online ? 'Runner online' : 'Runner offline';
+export function RunnerStatusButton() {
+  const { runners } = useMyRunners();
+  const online = runners?.filter((r) => r.online).length ?? 0;
+  const text = runnerStatusText(online);
   return (
-    <StatusLink to={projectPath(projectId, 'runner')} $on={online} data-testid="runner-status" title="Configurar runner" aria-label={text}>
+    <StatusLink to={RUNNER_PATH} $on={online > 0} data-testid="runner-status" title="Ver os seus runners" aria-label={text}>
       <Bot size={14} aria-hidden />
-      <Dot $on={online} aria-hidden />
+      <Dot $on={online > 0} aria-hidden />
       <span className="label">{text}</span>
     </StatusLink>
   );

@@ -24,6 +24,7 @@ from app.models import User, UserRole, UserSession, UserStatus
 from app.models.mixins import utcnow
 from app.schemas.personal_token import PersonalTokenCreate
 from app.services import personal_tokens, repo_access, sessions
+from app.services import runners as runner_service
 from app.services.connection_manager import manager
 from app.services.github_client import GitHubRepo
 from tests.settings_env import PUBLIC_URL
@@ -51,8 +52,7 @@ def reset_database(database_url: str) -> None:
             await conn.run_sync(Base.metadata.create_all)
 
     asyncio.run(create_schema())
-    manager._runners.clear()
-    manager._clients.clear()
+    manager.clear()
     # Slot locks are bound to the event loop that first waits on them; each test has its own loop.
     from app.services.orchestrator import orchestrator
 
@@ -81,7 +81,8 @@ def client(database_url: str) -> Iterator[TestClient]:
 @pytest.fixture(autouse=True)
 def github_repo_access(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Grants every user access to every repository, so tests that are not about GitHub can create
-    projects offline. Tests marked `real_github` go through the real check with GitHub mocked (respx)."""
+    projects and dispatch offline. Tests marked `real_github` go through the real check with GitHub mocked
+    (respx)."""
     repo_access.clear_cache()
     if request.node.get_closest_marker("real_github"):
         return
@@ -96,7 +97,38 @@ def github_repo_access(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
             owner=owner,
         )
 
+    async def dispatch_granted(session: AsyncSession, user: Any, repo_url: str) -> str:
+        return "granted"
+
     monkeypatch.setattr(repo_access, "require_access", granted)
+    monkeypatch.setattr(repo_access, "_dispatch_access", dispatch_granted)
+
+
+# `max_parallel` of the test machines (D6); None keeps the `runners` default.
+_machine_limit: list[int | None] = [None]
+
+
+@pytest.fixture(autouse=True)
+def machine_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Applies `set_machine_limit` to the machines that register after it was called."""
+    _machine_limit[0] = None
+    register = runner_service.register
+
+    async def limited(session: AsyncSession, *args: Any) -> Any:
+        runner = await register(session, *args)
+        if _machine_limit[0] is not None:
+            runner.max_parallel = _machine_limit[0]
+            await session.commit()
+        return runner
+
+    monkeypatch.setattr(runner_service, "register", limited)
+
+
+def set_machine_limit(max_parallel: int) -> None:
+    """The `max_parallel` of every test machine: the sessions online now and those that register later."""
+    _machine_limit[0] = max_parallel
+    for conn in manager._runners.values():
+        conn.max_parallel = max_parallel
 
 
 @pytest.fixture
@@ -232,7 +264,39 @@ def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:
     payload = {"name": "Demo", "repo_url": "https://github.com/acme/demo", **overrides}
     response = client.post("/api/v1/projects", json=payload)
     assert response.status_code == 201, response.text
-    return response.json()
+    body: dict[str, Any] = response.json()
+    # The machine that serves this project in most tests: a runner token of the signed-in user whose
+    # `register_runner` reports the project's repository (D3, D17).
+    body["runner_token"] = machine_token(client, body, "dev-laptop")
+    return body
+
+
+# Repositories each test runner token reports in RUNNER_REGISTER (`repos`, D17).
+RUNNER_REPOS: dict[str, list[str]] = {}
+
+
+def issue_token(client: TestClient, scope: str = "runner", name: str | None = None, **extra: Any) -> dict[str, Any]:
+    """A personal access token of the signed-in user, as POST /tokens returns it (with its value)."""
+    payload = {"name": name or f"{scope}-{uuid.uuid4().hex[:8]}", "scope": scope, **extra}
+    response = client.post("/api/v1/tokens", json=payload)
+    assert response.status_code == 201, response.text
+    issued: dict[str, Any] = response.json()
+    return issued
+
+
+def machine_token(client: TestClient, project: dict[str, Any], machine: str) -> str:
+    """A runner token of a machine of the signed-in user that serves `project` (one token per machine, D4)."""
+    token: str = issue_token(client, name=f"{machine}-{uuid.uuid4().hex[:8]}")["token"]
+    RUNNER_REPOS[token] = [repo_slug(project["repo_url"])]
+    return token
+
+
+def repo_slug(url: str) -> str:
+    from app.services.runners import repo_slug as slug
+
+    value = slug(url)
+    assert value is not None, url
+    return value
 
 
 AGENT = {"name": "Backend Senior Developer", "prompt": "Implement it", "skills": ["git"]}
@@ -408,7 +472,7 @@ def chain_card(client: TestClient, project_id: str, status: str = "failed", **va
 # ---------- discover (feature 019) ----------
 
 
-def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, Any]:
+def register_runner(ws: Any, token: str, name: str = "dev-laptop", *, sync: bool = True) -> dict[str, Any]:
     """Registers a fake Local Runner speaking the current protocol on an open /ws/runners session."""
     from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 
@@ -417,15 +481,18 @@ def register_runner(ws: Any, token: str, name: str = "dev-laptop") -> dict[str, 
             "type": "RUNNER_REGISTER",
             "token": token,
             "runner_name": name,
-            "system_info": {"os": "darwin"},
+            "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
+            "repos": RUNNER_REPOS.get(token, []),
             "protocol_version": RUNNER_PROTOCOL_VERSION,
         }
     )
     reply: dict[str, Any] = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
-    # Feature 028: the worktree reconciliation always follows the registration (research R2).
-    sync: dict[str, Any] = ws.receive_json()
-    assert sync["type"] == "WORKTREE_SYNC", sync
+    # Feature 028: the worktree reconciliation always follows the registration (research R2); a machine
+    # that serves no project has nothing to reconcile and gets no message (AD-137).
+    if sync:
+        message: dict[str, Any] = ws.receive_json()
+        assert message["type"] == "WORKTREE_SYNC", message
     return reply
 
 
@@ -434,6 +501,15 @@ def runner_online(client: TestClient, project: dict[str, Any], name: str = "dev-
     """A fake runner connected to `project` for the duration of the block; yields its socket."""
     with client.websocket_connect("/ws/runners") as ws:
         register_runner(ws, project["runner_token"], name)
+        yield ws
+
+
+@contextlib.contextmanager
+def machine_online(client: TestClient, token: str, name: str = "dev-laptop", *, sync: bool = True) -> Iterator[Any]:
+    """A fake machine connected with `token`, for tests that need an owner's machine other than the
+    project's default one (AD-137); yields its socket."""
+    with client.websocket_connect("/ws/runners") as ws:
+        register_runner(ws, token, name, sync=sync)
         yield ws
 
 
@@ -495,6 +571,9 @@ def make_idea(
     from app.services import discover
     from app.services.orchestrator import orchestrator
 
+    # The signed-in user is the requester, as the route records it: the turn goes to their runners (D1).
+    requester = get_user().id
+
     async def work(session: AsyncSession) -> dict[str, Any]:
         idea = DiscoverIdea(project_id=uuid.UUID(project_id), title=discover.idea_title(text), initial_text=text)
         session.add(idea)
@@ -502,7 +581,11 @@ def make_idea(
         message = await discover.add_message(
             session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text
         )
-        turn = await discover.start_turn(session, idea, DiscoverTurnKind.CHAT, message) if dispatch else None
+        turn = (
+            await discover.start_turn(session, idea, DiscoverTurnKind.CHAT, message, requested_by=requester)
+            if dispatch
+            else None
+        )
         await session.commit()
         if turn is not None:
             await orchestrator.dispatch_discover_turn(session, idea, turn)
@@ -557,7 +640,12 @@ def finish_discover_turn(
         sync_runner(runner)
     else:
         conn = RunnerConnection(
-            socket=_NullSocket(), runner_id=uuid.uuid4(), project_id=uuid.UUID(idea["project_id"]), name="fake"
+            socket=_NullSocket(),
+            runner_id=uuid.uuid4(),
+            owner_id=uuid.uuid4(),
+            token_id=uuid.uuid4(),
+            name="fake",
+            projects=frozenset({uuid.UUID(idea["project_id"])}),
         )
         assert client.portal is not None
         client.portal.call(orchestrator.handle_discover_finished, conn, msg)

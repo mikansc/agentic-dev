@@ -1,7 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { makeCard, renderWithProviders } from '../../test/utils';
+import { queryKeys } from '../../hooks/useWebSocket';
+import { makeCard, makeMe, renderWithProviders } from '../../test/utils';
 import { CardContent } from './Card';
 
 function client(): QueryClient {
@@ -32,7 +33,7 @@ describe('CardContent', () => {
 
   it('shows the project-wide queue position of a card waiting for a slot, with an explanation (feature 028)', () => {
     renderWithProviders(<CardContent card={makeCard({ status: 'waiting_slot', epic_id: null })} queuePosition={1} />, client());
-    const badge = screen.getByText('Aguardando vaga (1º)');
+    const badge = screen.getByText('Aguardando vaga (posição 1)');
     expect(badge).toHaveAttribute('data-status', 'waiting_slot');
     expect(badge).toHaveAttribute(
       'title',
@@ -49,6 +50,20 @@ describe('CardContent', () => {
     renderWithProviders(<CardContent card={makeCard({ status: 'queued', epic_id: null })} queuePosition={2} />, client());
     const badge = screen.getByText('Aguardando runner');
     expect(badge).not.toHaveAttribute('title');
+  });
+
+  it('tells the signed-in user\'s queued card from a colleague\'s (D13)', () => {
+    const queryClient = client();
+    queryClient.setQueryData(queryKeys.me, makeMe({ id: 'me' }));
+    renderWithProviders(
+      <>
+        <CardContent card={makeCard({ id: 'a', status: 'queued', requested_by: { id: 'me', name: 'Eu' } })} />
+        <CardContent card={makeCard({ id: 'b', status: 'queued', requested_by: { id: 'u2', name: 'Bruno' } })} />
+      </>,
+      queryClient,
+    );
+    expect(screen.getByText('Aguardando seu runner')).toBeInTheDocument();
+    expect(screen.getByText('Aguardando runner de Bruno')).toBeInTheDocument();
   });
 
   it('shows the card pull request and whether it was merged', () => {

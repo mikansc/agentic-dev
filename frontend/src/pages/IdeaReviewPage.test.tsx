@@ -15,7 +15,7 @@ const draft = {
 
 function renderPage(idea: Idea) {
   vi.spyOn(api, 'getIdea').mockResolvedValue(idea);
-  return renderWithProviders(withProject(<IdeaReviewPage />, makeProject({ runner_online: true })), {
+  return renderWithProviders(withProject(<IdeaReviewPage />, makeProject()), {
     route: `/projects/p1/discover/${idea.id}/review`,
     path: '/projects/:projectId/discover/:ideaId/review',
   });

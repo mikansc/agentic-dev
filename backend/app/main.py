@@ -28,6 +28,8 @@ from app.api.v1 import (
     models,
     projects,
     provider_profiles,
+    runner,
+    runners,
     settings as app_settings,
     tokens,
     usage,
@@ -158,6 +160,8 @@ def create_app() -> FastAPI:
         usage.router,
         agent_call_groups.router,
         agent_calls.router,
+        runner.router,
+        runners.router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)

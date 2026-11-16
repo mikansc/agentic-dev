@@ -17,7 +17,6 @@ export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
 
 export const BLOCK_TURN = 'Aguardando o agente…';
 export const BLOCK_QUESTIONS = 'Responda às perguntas acima';
-export const BLOCK_RUNNER = 'Runner offline: conecte um runner ao projeto para conversar com o agente.';
 export const AGENT_MISSING = 'Nenhum agente de Discover configurado';
 
 export const questionsOf = (m: IdeaMessage): QuestionsPayload | null =>
@@ -81,10 +80,9 @@ export function answersByQuestion(idea: Idea): Map<string, AnswersPayload> {
 }
 
 /** Why the free-text input is blocked, or null when the user can write. Closed ideas show a banner instead. */
-export function chatBlockReason(idea: Idea, runnerOnline: boolean): string | null {
+export function chatBlockReason(idea: Idea): string | null {
   if (idea.active_turn) return BLOCK_TURN;
   if (pendingQuestions(idea)) return BLOCK_QUESTIONS;
-  if (!runnerOnline) return BLOCK_RUNNER;
   return null;
 }
 

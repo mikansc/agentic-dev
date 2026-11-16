@@ -10,8 +10,6 @@ import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '..
 import type { Project, ProjectUpdate } from '../../types/api';
 
 const NAME_MAX = 200;
-const PARALLEL_MIN = 1;
-const PARALLEL_MAX = 8;
 const SETUP_MAX = 2000;
 const SETUP_PLACEHOLDER = 'npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .';
 
@@ -35,10 +33,6 @@ const Section = styled.section`
   padding-top: ${({ theme }) => theme.space(3)};
   border-top: 1px solid ${({ theme }) => theme.colors.border};
   h3 { margin: 0; font-size: 14px; }
-`;
-
-const NumberInput = styled(Input)`
-  width: 96px;
 `;
 
 const RepoRow = styled.div`
@@ -70,19 +64,11 @@ function nameError(name: string): string | null {
   return null;
 }
 
-function parallelError(value: string): string | null {
-  const n = Number(value);
-  if (!value.trim() || !Number.isInteger(n) || n < PARALLEL_MIN || n > PARALLEL_MAX) {
-    return `Use um número inteiro de ${PARALLEL_MIN} a ${PARALLEL_MAX}.`;
-  }
-  return null;
-}
-
 function normalizeSetup(value: string): string | null {
   return value.trim() ? value : null;
 }
 
-type ServerField = 'max_parallel' | 'worktree_setup_command' | 'adr_dir';
+type ServerField = 'worktree_setup_command' | 'adr_dir';
 
 /** Messages of a 422 keyed by the runner fields in their `loc`; null when the error is not one of those. */
 function fieldErrorsOf(error: unknown): Partial<Record<ServerField, string>> | null {
@@ -92,7 +78,7 @@ function fieldErrorsOf(error: unknown): Partial<Record<ServerField, string>> | n
   const errors: Partial<Record<ServerField, string>> = {};
   for (const item of detail as { loc?: unknown[]; msg: string }[]) {
     const field = item.loc?.[1];
-    if (field === 'max_parallel' || field === 'worktree_setup_command' || field === 'adr_dir') errors[field] ??= item.msg;
+    if (field === 'worktree_setup_command' || field === 'adr_dir') errors[field] ??= item.msg;
   }
   return Object.keys(errors).length ? errors : null;
 }
@@ -100,7 +86,6 @@ function fieldErrorsOf(error: unknown): Partial<Record<ServerField, string>> | n
 interface Saved {
   name: string;
   description: string;
-  maxParallel: number;
   setupCommand: string;
   adrDir: string;
 }
@@ -109,7 +94,6 @@ function savedOf(project: Project): Saved {
   return {
     name: project.name,
     description: project.description ?? '',
-    maxParallel: project.max_parallel ?? 2,
     setupCommand: project.worktree_setup_command ?? '',
     adrDir: project.adr_dir ?? 'docs/adr',
   };
@@ -128,8 +112,6 @@ export function ProjectSettingsForm({ project }: Props) {
   const errorId = useId();
   const repoId = useId();
   const runnerHeadingId = useId();
-  const parallelHelpId = useId();
-  const parallelErrorId = useId();
   const setupHelpId = useId();
   const setupErrorId = useId();
   const adrHelpId = useId();
@@ -137,7 +119,6 @@ export function ProjectSettingsForm({ project }: Props) {
   const [saved, setSavedValues] = useState<Saved>(() => savedOf(project));
   const [name, setName] = useState(saved.name);
   const [description, setDescription] = useState(saved.description);
-  const [maxParallel, setMaxParallel] = useState(String(saved.maxParallel));
   const [setupCommand, setSetupCommand] = useState(saved.setupCommand);
   const [adrDir, setAdrDir] = useState(saved.adrDir);
   const [touched, setTouched] = useState(false);
@@ -147,23 +128,19 @@ export function ProjectSettingsForm({ project }: Props) {
   const normalizedDescription = normalizeDescription(description);
   const normalizedSetup = normalizeSetup(setupCommand);
   const error = nameError(normalizedName);
-  const localParallelError = parallelError(maxParallel);
-  const parallelChanged = !localParallelError && Number(maxParallel) !== saved.maxParallel;
   const setupChanged = normalizedSetup !== normalizeSetup(saved.setupCommand);
   const adrChanged = adrDir.trim() !== saved.adrDir;
   const dirty =
     normalizedName !== saved.name ||
     normalizedDescription !== normalizeDescription(saved.description) ||
-    maxParallel.trim() !== String(saved.maxParallel) ||
     setupChanged ||
     adrChanged;
-  const invalid = Boolean(error || localParallelError || setupCommand.length > SETUP_MAX || !adrDir.trim());
+  const invalid = Boolean(error || setupCommand.length > SETUP_MAX || !adrDir.trim());
 
   const save = useMutation({
     mutationFn: () => {
       // Name and description always; the runner settings only when they change (feature 028).
       const body: ProjectUpdate = { name: normalizedName, description: normalizedDescription };
-      if (parallelChanged) body.max_parallel = Number(maxParallel);
       if (setupChanged) body.worktree_setup_command = normalizedSetup;
       if (adrChanged) body.adr_dir = adrDir.trim();
       return api.updateProject(project.id, body);
@@ -178,7 +155,6 @@ export function ProjectSettingsForm({ project }: Props) {
       setSavedValues(values);
       setName(values.name);
       setDescription(values.description);
-      setMaxParallel(String(values.maxParallel));
       setSetupCommand(values.setupCommand);
       setAdrDir(values.adrDir);
       setTouched(false);
@@ -200,7 +176,6 @@ export function ProjectSettingsForm({ project }: Props) {
   const discard = () => {
     setName(saved.name);
     setDescription(saved.description);
-    setMaxParallel(String(saved.maxParallel));
     setSetupCommand(saved.setupCommand);
     setAdrDir(saved.adrDir);
     setTouched(false);
@@ -209,7 +184,6 @@ export function ProjectSettingsForm({ project }: Props) {
 
   const showError = touched && error;
   const serverErrors = fieldErrorsOf(save.error) ?? {};
-  const parallelMessage = localParallelError ?? serverErrors.max_parallel;
   const setupMessage =
     (setupCommand.length > SETUP_MAX ? `Use no máximo ${SETUP_MAX} caracteres.` : null) ?? serverErrors.worktree_setup_command;
   const adrMessage = (adrDir.trim() ? null : 'Informe o diretório.') ?? serverErrors.adr_dir;
@@ -266,29 +240,6 @@ export function ProjectSettingsForm({ project }: Props) {
         </Field>
         <Section aria-labelledby={runnerHeadingId}>
           <h3 id={runnerHeadingId}>Execução no runner</h3>
-          <Field>
-            <Label>
-              Jobs em paralelo por runner
-              <NumberInput
-                type="number"
-                inputMode="numeric"
-                min={PARALLEL_MIN}
-                max={PARALLEL_MAX}
-                step={1}
-                value={maxParallel}
-                aria-invalid={parallelMessage ? true : undefined}
-                aria-describedby={parallelMessage ? `${parallelErrorId} ${parallelHelpId}` : parallelHelpId}
-                onChange={(e) => {
-                  setMaxParallel(e.target.value);
-                  edited();
-                }}
-              />
-            </Label>
-            {parallelMessage && <ErrorText id={parallelErrorId}>{parallelMessage}</ErrorText>}
-            <Muted id={parallelHelpId}>
-              Jobs de cards e de épicos que cada runner executa ao mesmo tempo, cada um na sua cópia de trabalho. 1 = um por vez.
-            </Muted>
-          </Field>
           <Field>
             <Label>
               Comando de setup da cópia de trabalho

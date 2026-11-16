@@ -28,12 +28,26 @@ describe('ProjectSidebar', () => {
     vi.unstubAllGlobals();
   });
 
-  it('lists the project sections without the runner and marks the current page', () => {
+  it('lists the project sections and the runner page, and marks the current page', () => {
     renderAt('/projects/p1/epics/archive');
     const links = screen.getAllByRole('link');
     // Pipelines moved into the project properties (feature 026).
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Propriedades']);
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Runner', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Épicos' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('links the runner item to the app-level runner page, not to a project page', async () => {
+    renderAt('/projects/p1/board');
+    const runner = screen.getByRole('link', { name: 'Runner' });
+    expect(runner).toHaveAttribute('href', '/runner');
+    await userEvent.click(runner);
+    expect(screen.getByTestId('location')).toHaveTextContent('/runner');
+  });
+
+  it('marks the runner item on the runner page', () => {
+    renderWithProviders(<Harness />, { route: '/runner', path: '/runner' });
+    expect(screen.getByRole('link', { name: 'Runner' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Kanban' })).not.toHaveAttribute('aria-current');
   });
 
   it('ends with the project properties page, marked when open and named by its tooltip when collapsed', async () => {
@@ -53,7 +67,7 @@ describe('ProjectSidebar', () => {
     for (const link of screen.getAllByRole('link')) expect(link.getAttribute('href')).not.toMatch(/^\/usage/);
   });
 
-  it('marks nothing on the runner page', () => {
+  it('marks nothing on the old project runner address', () => {
     renderAt('/projects/p1/runner');
     for (const link of screen.getAllByRole('link')) expect(link).not.toHaveAttribute('aria-current');
   });

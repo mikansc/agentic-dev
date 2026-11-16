@@ -150,10 +150,14 @@ class UsageTriageDecision(StrEnum):
 
 
 class TokenScope(StrEnum):
-    """What a personal access token may do: `read` is limited to GET/HEAD/OPTIONS (ADR-0007)."""
+    """What a personal access token may do: `read` is limited to GET/HEAD/OPTIONS (ADR-0007).
+
+    `runner` only connects a Local Runner over /ws/runners; REST and MCP refuse it (AD-134, epic D3).
+    """
 
     READ = "read"
     WRITE = "write"
+    RUNNER = "runner"
 
 
 class UserRole(StrEnum):

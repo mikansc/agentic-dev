@@ -62,6 +62,12 @@ class PermissionDeniedError(DomainError):
     code = "forbidden"
 
 
+class RunnerScopeNotAllowedError(PermissionDeniedError):
+    """A runner-scoped token only connects a Local Runner; REST and MCP refuse it (AD-134)."""
+
+    code = "runner_scope_not_allowed"
+
+
 class EpicStateError(ConflictError):
     """The action does not apply to the epic's current status (e.g. editing the PRD after approval)."""
 
@@ -361,3 +367,12 @@ class ProviderProfileUnavailableError(DomainError):
     purpose: it ends up in card errors and turn errors, which must never carry the token or its ciphertext."""
 
     code = "provider_profile_unavailable"
+
+
+class RunnerTokenRefusedError(UnauthenticatedError):
+    """GET /runner/whoami refused the token; `code` tells the runner's `setup` why (AD-138, D8)."""
+
+    def __init__(self, detail: str, code: str, status_code: int = 401) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.status_code = status_code

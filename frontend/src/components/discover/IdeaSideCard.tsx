@@ -63,7 +63,6 @@ const LinkButton = styled(Link)`
 
 interface Props {
   idea: Idea;
-  runnerOnline: boolean;
   onClose: () => void;
   closing?: boolean;
   onDiscard: () => Promise<unknown>;
@@ -72,11 +71,11 @@ interface Props {
 }
 
 /** Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the epic). */
-export function IdeaSideCard({ idea, runnerOnline, onClose, closing, onDiscard, discarding, discardError }: Props) {
+export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, discardError }: Props) {
   const [confirming, setConfirming] = useState(false);
   const refining = idea.status === 'refining';
   const idle = !idea.active_turn;
-  const canClose = refining && idle && runnerOnline && !closing;
+  const canClose = refining && idle && !closing;
   const hasActions = refining || (idea.status === 'closed' && Boolean(idea.epic_id));
 
   // The dialog stays outside the sticky card: sticky creates a stacking context that would trap the overlay.
@@ -113,7 +112,7 @@ export function IdeaSideCard({ idea, runnerOnline, onClose, closing, onDiscard, 
                   $variant="primary"
                   onClick={onClose}
                   disabled={!canClose}
-                  title={!runnerOnline ? 'Runner offline' : !idle ? 'Aguarde o agente terminar' : undefined}
+                  title={!idle ? 'Aguarde o agente terminar' : undefined}
                 >
                   <FileCheck2 size={14} aria-hidden /> Fechar ideia
                 </Button>

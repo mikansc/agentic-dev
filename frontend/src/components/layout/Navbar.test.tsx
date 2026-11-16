@@ -14,6 +14,7 @@ describe('Navbar', () => {
     vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Minha Instância' }));
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([]);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -27,23 +28,22 @@ describe('Navbar', () => {
     expect(screen.queryByRole('link', { name: 'Configurações globais' })).not.toBeInTheDocument();
   });
 
-  it('groups the selector, "Novo projeto" and the runner status in the center, in order', async () => {
+  it('groups the selector and "Novo projeto" in the center, in order', async () => {
     renderNavbar('/projects/p1/board', true);
     const center = screen.getByTestId('navbar-center');
     const selector = within(center).getByRole('button', { name: /Projeto atual/ });
     const create = within(center).getByRole('button', { name: 'Novo projeto' });
-    const runner = within(center).getByTestId('runner-status');
     expect(selector).toHaveAttribute('aria-haspopup', 'menu');
     expect(selector.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(create.compareDocumentPosition(runner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps only the selector and "Novo projeto" in the center without a project', () => {
+  it('keeps the selector, "Novo projeto" and the runner status in the center without a project', () => {
     renderNavbar('/', false);
     const center = screen.getByTestId('navbar-center');
     expect(within(center).getByRole('button', { name: /Projeto atual/ })).toBeInTheDocument();
     expect(within(center).getByRole('button', { name: 'Novo projeto' })).toBeInTheDocument();
-    expect(screen.queryByTestId('runner-status')).not.toBeInTheDocument();
+    // The runner status is the user's, not the project's (D12): it shows on every page.
+    expect(within(center).getByTestId('runner-status')).toHaveAttribute('href', '/runner');
   });
 
   it('puts the connection pill and the user menu on the right, outside the center', async () => {

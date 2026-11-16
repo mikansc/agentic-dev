@@ -33,7 +33,7 @@ describe('TasksTab preparation (feature 029, US4)', () => {
     render(makeEpic({ status: 'preparing', job_action: 'generate_cards', job_state: 'queued' }));
     expect(screen.getByText('Gerando cards').closest('li')).toHaveAttribute('aria-current', 'step');
     expect(screen.getByText('Criando branch e ADRs').closest('li')).toHaveAttribute('data-state', 'done');
-    expect(screen.getByText(/Aguardando vaga ou runner/)).toBeInTheDocument();
+    expect(screen.getByText('Aguardando vaga ou o runner de quem aprovou o épico…')).toBeInTheDocument();
   });
 
   it('shows the ADR update of a re-approval', () => {

@@ -2,6 +2,7 @@ import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { GitBranch, GitPullRequest, Package } from 'lucide-react';
 import styled from 'styled-components';
+import { useCurrentUserId } from '../../hooks/useCurrentUsername';
 import type { TaskCard } from '../../types/api';
 import { StatusBadge } from './StatusBadge';
 
@@ -89,11 +90,12 @@ export const MERGE_CONFLICT_TEXT = 'Conflito com a feature branch: o agente est√
 
 interface ContentProps {
   card: TaskCard;
-  /** Project-wide position in the runner slot queue (feature 028); null/omitted when unknown. */
+  /** Position in the owner's runner slot queue (features 028 and AD-137); null/omitted when unknown. */
   queuePosition?: number | null;
 }
 
 export function CardContent({ card, queuePosition }: ContentProps) {
+  const currentUserId = useCurrentUserId();
   return (
     <>
       <CardKey>{card.key}</CardKey>
@@ -101,7 +103,12 @@ export function CardContent({ card, queuePosition }: ContentProps) {
         <Title>{card.title}</Title>
         <EpicBadge card={card} />
       </Heading>
-      <StatusBadge status={card.status} queuePosition={queuePosition} />
+      <StatusBadge
+        status={card.status}
+        queuePosition={queuePosition}
+        requestedBy={card.requested_by}
+        currentUserId={currentUserId}
+      />
       {card.branch_name && (
         <Meta title={card.branch_name}>
           <GitBranch size={11} /> {card.branch_name}

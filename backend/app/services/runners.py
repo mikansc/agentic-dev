@@ -1,0 +1,183 @@
+"""Local Runner machines (epic 07dacfbb): token authentication, registration and the projects they serve.
+
+A machine authenticates with its owner's runner-scoped personal access token (D3); one `runners` row per
+token, reused on every reconnect so its `max_parallel` survives (D4). The projects it serves are the ones
+whose repository the runner found under its root folder (`repos`, D17).
+"""
+
+import time
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.models import Project, Runner, TokenScope
+from app.models.mixins import utcnow
+from app.schemas.runner import RunnerProject, RunnerRead
+from app.schemas.ws_messages import RunnerRegister
+from app.services import personal_tokens
+from app.services.connection_manager import RunnerConnection
+from app.services.errors import NotFoundError
+from app.services.repo_access import parse_repo_url
+
+
+@dataclass(frozen=True)
+class RunnerAuth:
+    """Who a runner token belongs to."""
+
+    owner_id: uuid.UUID
+    token_id: uuid.UUID
+
+
+async def authenticate(session: AsyncSession, raw: str) -> RunnerAuth | None:
+    """The owner of an active runner-scoped token; None for any other token (read/write included)."""
+    found = await personal_tokens.authenticate(session, raw)
+    if found is None:
+        return None
+    token, owner = found
+    if token.scope != TokenScope.RUNNER:
+        return None
+    await personal_tokens.touch_last_used(session, token)
+    return RunnerAuth(owner_id=owner.id, token_id=token.id)
+
+
+def repo_slug(value: str) -> str | None:
+    """`owner/repo` in lower case, from a project URL or a slug the runner sent; None when unusable."""
+    text = value.strip()
+    if "://" in text or text.startswith("git@"):
+        try:
+            owner, repo = parse_repo_url(text)
+        except ValueError:
+            return None
+    else:
+        owner, _, repo = text.strip("/").partition("/")
+        repo = repo.removesuffix(".git")
+    if not owner or not repo or "/" in repo:
+        return None
+    return f"{owner}/{repo}".lower()
+
+
+async def served_projects(session: AsyncSession, repos: Iterable[str]) -> frozenset[uuid.UUID]:
+    """Projects whose repository is among `repos`. Whether the owner may run them is checked at dispatch."""
+    wanted = {slug for slug in map(repo_slug, repos) if slug is not None}
+    if not wanted:
+        return frozenset()
+    rows = await session.execute(select(Project.id, Project.repo_url))
+    return frozenset(project_id for project_id, url in rows if repo_slug(url) in wanted)
+
+
+def _system_info(info: dict[str, Any], repos: Iterable[str], projects: Iterable[uuid.UUID]) -> dict[str, Any]:
+    return {**info, "repos": sorted(set(repos)), "projects": sorted(str(p) for p in projects)}
+
+
+async def register(
+    session: AsyncSession, auth: RunnerAuth, msg: RunnerRegister, projects: frozenset[uuid.UUID]
+) -> Runner:
+    """Creates the machine's row on its first connection, or reuses it (keeping `max_parallel`); marks it online."""
+    runner = await session.scalar(select(Runner).where(Runner.token_id == auth.token_id))
+    if runner is None:
+        runner = Runner(owner_id=auth.owner_id, token_id=auth.token_id, name=msg.runner_name)
+        session.add(runner)
+    runner.name = msg.runner_name
+    runner.version = msg.version
+    runner.system_info = _system_info(msg.system_info, msg.repos, projects)
+    runner.online = True
+    runner.last_seen_at = utcnow()
+    await session.commit()
+    return runner
+
+
+async def set_repos(
+    session: AsyncSession, runner_id: uuid.UUID, repos: list[str], projects: frozenset[uuid.UUID]
+) -> None:
+    """RUNNER_REPOS: keeps the reported repositories and served projects in `system_info`."""
+    runner = await session.get(Runner, runner_id)
+    if runner is None:
+        return
+    runner.system_info = _system_info(runner.system_info, repos, projects)
+    runner.last_seen_at = utcnow()
+    await session.commit()
+
+
+async def mark_offline(session: AsyncSession, runner_id: uuid.UUID) -> None:
+    runner = await session.get(Runner, runner_id)
+    if runner is not None:
+        runner.online = False
+        runner.last_seen_at = utcnow()
+        await session.commit()
+
+
+# ---------- the owner's view (/runner, D12) ----------
+
+
+async def owned(session: AsyncSession, owner_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
+    """The owner's machine; another user's is reported as missing, so its existence does not leak (D8)."""
+    runner = await session.get(Runner, runner_id)
+    if runner is None or runner.owner_id != owner_id:
+        raise NotFoundError("Runner not found")
+    return runner
+
+
+def _stored_projects(runner: Runner) -> set[uuid.UUID]:
+    found: set[uuid.UUID] = set()
+    for value in runner.system_info.get("projects", []):
+        try:
+            found.add(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    return found
+
+
+async def read_runners(
+    session: AsyncSession, owner_id: uuid.UUID, live: dict[uuid.UUID, RunnerConnection]
+) -> list[RunnerRead]:
+    """The owner's machines by name, with `live` (their sessions online, by runner id) for what only the
+    session knows: the last heartbeat, the projects served now and the jobs running there.
+
+    Online means a live session heard from within the heartbeat timeout (30 s by default, D14): the
+    heartbeat monitor drops a silent one on its next tick, this keeps the answer right in between."""
+    runners = list(
+        (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
+    )
+    served = {r.id: live[r.id].projects if r.id in live else _stored_projects(r) for r in runners}
+    wanted = set().union(*served.values()) if served else set()
+    names: dict[uuid.UUID, str] = {}
+    if wanted:
+        rows = await session.execute(select(Project.id, Project.name).where(Project.id.in_(wanted)))
+        names = {project_id: name for project_id, name in rows}
+    timeout = get_settings().heartbeat_timeout_seconds
+    now = time.monotonic()
+    result = []
+    for runner in runners:
+        conn = live.get(runner.id)
+        silent = now - conn.last_seen if conn is not None else None
+        projects = sorted(
+            (RunnerProject(id=pid, name=names[pid]) for pid in served[runner.id] if pid in names),
+            key=lambda p: (p.name.lower(), p.id),
+        )
+        result.append(
+            RunnerRead(
+                id=runner.id,
+                name=runner.name,
+                online=silent is not None and silent <= timeout,
+                version=runner.version,
+                last_seen_at=utcnow() - timedelta(seconds=silent) if silent is not None else runner.last_seen_at,
+                projects=projects,
+                max_parallel=conn.max_parallel if conn is not None else runner.max_parallel,
+                active_jobs=conn.slot_jobs if conn is not None else 0,
+            )
+        )
+    return result
+
+
+async def set_max_parallel(session: AsyncSession, owner_id: uuid.UUID, runner_id: uuid.UUID, value: int) -> Runner:
+    """Keeps the owner's new limit for the machine (1..8, D6); the caller applies it to the live session."""
+    runner = await owned(session, owner_id, runner_id)
+    runner.max_parallel = value
+    await session.commit()
+    return runner

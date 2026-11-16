@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
+import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { queryKeys } from '../../hooks/useWebSocket';
-import type { RunnerPageState } from '../../pages/RunnerPage';
-import { isSettingsPath, parseProjectPath, projectPath } from '../../routes/paths';
+import { isRunnerPath, isSettingsPath, parseProjectPath, RUNNER_PATH } from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { Navbar } from './Navbar';
@@ -48,6 +48,9 @@ export function AppShell() {
   const { pathname } = useLocation();
   const current = parseProjectPath(pathname);
   const currentId = current?.projectId;
+  // The runner page is outside any project: it keeps the sections of the most recent one, to go back.
+  const { projectId: selectedId } = useSelectedProject();
+  const runnerProjectId = isRunnerPath(pathname) ? selectedId : undefined;
 
   return (
     <ShellContext.Provider value={shell}>
@@ -58,6 +61,8 @@ export function AppShell() {
             <ProjectSettingsSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
           ) : currentId ? (
             <ProjectSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
+          ) : runnerProjectId ? (
+            <ProjectSidebar projectId={runnerProjectId} collapsed={collapsed} onToggle={toggleSidebar} />
           ) : isSettingsPath(pathname) ? (
             <SettingsSidebar collapsed={collapsed} onToggle={toggleSidebar} />
           ) : (
@@ -83,8 +88,8 @@ export function AppShell() {
               setCreating(false);
               void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
               touch(p.id);
-              const state: RunnerPageState = { runnerToken: p.runner_token };
-              void navigate(projectPath(p.id, 'runner'), { state });
+              // The runner page shows whether one of the user's machines already serves the new project.
+              void navigate(RUNNER_PATH);
             }}
           />
         )}

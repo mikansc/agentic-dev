@@ -4,12 +4,14 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from pydantic import BaseModel
 
 from app.models.enums import JobKind
+from app.schemas.ws_messages import RunnerStatusEvent
 
 logger = logging.getLogger(__name__)
 
@@ -29,24 +31,47 @@ class ActiveJob:
     takes_slot: bool = True
 
 
+# A runner session whose token was revoked or expired is closed with this code and reason (D3).
+TOKEN_REVOKED_CLOSE_CODE = 1008
+TOKEN_REVOKED_REASON = "Token revogado"
+
 # Kinds that take one of the runner's slots; discover turns run outside the limit (FR-011).
 SLOT_KINDS = frozenset({JobKind.CARD, JobKind.EPIC})
+# `runners.max_parallel` of a machine whose session did not bring one (D6).
+DEFAULT_MAX_PARALLEL = 2
 
 
 @dataclass(eq=False)
 class RunnerConnection:
+    """The live session of one machine (v8, D5): its owner's token, and the projects it serves (D17)."""
+
     socket: JsonSocket
     runner_id: uuid.UUID
-    project_id: uuid.UUID
+    owner_id: uuid.UUID
+    token_id: uuid.UUID
     name: str
+    # Projects whose repository the runner reported under its root folder (`repos`, RUNNER_REPOS).
+    projects: frozenset[uuid.UUID] = frozenset()
+    # The machine's limit of card and epic jobs at once (`runners.max_parallel`, D6).
+    max_parallel: int = DEFAULT_MAX_PARALLEL
     last_seen: float = field(default_factory=time.monotonic)
     # Jobs dispatched to this runner and not yet finished.
     active_jobs: dict[uuid.UUID, ActiveJob] = field(default_factory=dict)
+    # RUNNER_DRAINING (D9): `stop` waits for the jobs above, so no new job goes here. Gone with the session.
+    draining: bool = False
 
     @property
     def slot_jobs(self) -> int:
-        """Card and epic jobs in flight: what the project's `max_parallel` limits."""
+        """Card and epic jobs in flight: what the runner's `max_parallel` limits."""
         return sum(1 for job in self.active_jobs.values() if job.kind in SLOT_KINDS and job.takes_slot)
+
+    @property
+    def has_free_slot(self) -> bool:
+        return self.slot_jobs < self.max_parallel
+
+    def serves(self, project_id: uuid.UUID) -> bool:
+        """Whether the machine has the project's clone under its root folder (D17)."""
+        return project_id in self.projects
 
     def touch(self) -> None:
         self.last_seen = time.monotonic()
@@ -58,59 +83,123 @@ def _payload(message: BaseModel | dict[str, Any]) -> dict[str, Any]:
 
 class ConnectionManager:
     def __init__(self) -> None:
-        self._runners: dict[uuid.UUID, list[RunnerConnection]] = {}
+        # One live session per machine (`runners` row), and the machines of each owner (D5, D6).
+        self._runners: dict[uuid.UUID, RunnerConnection] = {}
+        self._owners: dict[uuid.UUID, set[uuid.UUID]] = {}
         self._clients: dict[uuid.UUID, set[JsonSocket]] = {}
+        # Browser sockets of each signed-in user, with the project each one follows (None: no project).
+        self._user_clients: dict[uuid.UUID, dict[JsonSocket, uuid.UUID | None]] = {}
         self._lock = asyncio.Lock()
+
+    def clear(self) -> None:
+        self._runners.clear()
+        self._owners.clear()
+        self._clients.clear()
+        self._user_clients.clear()
 
     # ---------- runners ----------
 
-    async def add_runner(self, conn: RunnerConnection) -> None:
+    async def add_runner(self, conn: RunnerConnection) -> RunnerConnection | None:
+        """Indexes the session; returns the previous session of the same machine, which it replaces (a
+        reconnect seen before the old socket died). The caller releases that one's jobs."""
         async with self._lock:
-            self._runners.setdefault(conn.project_id, []).append(conn)
+            previous = self._runners.get(conn.runner_id)
+            self._runners[conn.runner_id] = conn
+            self._owners.setdefault(conn.owner_id, set()).add(conn.runner_id)
+            return previous
 
     async def remove_runner(self, conn: RunnerConnection) -> bool:
-        """Returns False when the connection was already removed (e.g. by the heartbeat monitor)."""
+        """Returns False when the connection was already removed (e.g. by the heartbeat monitor) or replaced."""
         async with self._lock:
-            conns = self._runners.get(conn.project_id, [])
-            if conn not in conns:
+            if self._runners.get(conn.runner_id) is not conn:
                 return False
-            conns.remove(conn)
-            if not conns:
-                self._runners.pop(conn.project_id, None)
+            del self._runners[conn.runner_id]
+            machines = self._owners.get(conn.owner_id, set())
+            machines.discard(conn.runner_id)
+            if not machines:
+                self._owners.pop(conn.owner_id, None)
             return True
 
+    def get_runner(self, runner_id: uuid.UUID) -> RunnerConnection | None:
+        return self._runners.get(runner_id)
+
+    def runners_of(self, owner_id: uuid.UUID) -> list[RunnerConnection]:
+        """The owner's machines online."""
+        return [self._runners[rid] for rid in self._owners.get(owner_id, ()) if rid in self._runners]
+
+    def _dispatchable(self, owner_id: uuid.UUID) -> list[RunnerConnection]:
+        """The owner's machines online that take new jobs: not draining for a `stop` (D9)."""
+        return [conn for conn in self.runners_of(owner_id) if not conn.draining]
+
     def runners_for(self, project_id: uuid.UUID) -> list[RunnerConnection]:
-        return list(self._runners.get(project_id, []))
+        """Machines online, of any owner, with the project's clone: what the project's browsers see."""
+        return [conn for conn in self._runners.values() if conn.serves(project_id)]
 
     def has_runner(self, project_id: uuid.UUID) -> bool:
-        """Whether any runner of the project is online (tells "no runner" from "no free slot")."""
-        return bool(self._runners.get(project_id))
+        """Whether any machine with the project's clone is online."""
+        return any(conn.serves(project_id) for conn in self._runners.values())
 
-    def pick_runner(self, project_id: uuid.UUID, max_parallel: int | None = None) -> RunnerConnection | None:
-        """Runner of the project to dispatch to.
+    def candidates(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> list[RunnerConnection]:
+        """The owner's machines online that may take the project's jobs (D1, D17): those with the clone or,
+        when none has it, every machine of the owner (the job then fails there with the runner's message
+        on how to clone it). Empty without an owner: a job nobody asked for runs nowhere. A machine draining
+        for a `stop` is never a candidate, so its jobs go to another machine or stay `queued` (D9)."""
+        if owner_id is None:
+            return []
+        machines = sorted(self._dispatchable(owner_id), key=lambda c: (c.name, c.runner_id))
+        return [c for c in machines if c.serves(project_id)] or machines
 
-        Without a limit (discover turns): the least-busy runner online, counting every job.
-        With `max_parallel`: among the runners with `slot_jobs < max_parallel`, the one with the fewest
-        slot jobs; None when every runner is full (or none is online)."""
-        conns = self._runners.get(project_id)
-        if not conns:
-            return None
-        if max_parallel is None:
-            return min(conns, key=lambda c: len(c.active_jobs))
-        free = [c for c in conns if c.slot_jobs < max_parallel]
-        if not free:
-            return None
-        return min(free, key=lambda c: c.slot_jobs)
+    def has_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
+        """Whether the owner has a machine online for the project (tells `queued` from `waiting_slot`)."""
+        return bool(self.candidates(owner_id, project_id))
 
-    def find_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> RunnerConnection | None:
-        for conn in self._runners.get(project_id, []):
+    def has_serving_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
+        """Whether a machine of the owner with the project's clone is online: the condition for a
+        `queued` card to leave the queue (D6, D17). The clone-less fallback does not apply here."""
+        if owner_id is None:
+            return False
+        return any(conn.serves(project_id) for conn in self._dispatchable(owner_id))
+
+    def pick_runner(
+        self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, slots: bool = True
+    ) -> RunnerConnection | None:
+        """The owner's machine to dispatch a job of the project to (D1, D6, D17).
+
+        Among the candidates (the machines with the clone first), with `slots` the one with the fewest slot
+        jobs below its own `max_parallel`, None when all are full; without `slots` (discover turns and PR
+        jobs, outside the limit) the least busy, counting every job."""
+        conns = self.candidates(owner_id, project_id)
+        if not slots:
+            return min(conns, key=lambda c: len(c.active_jobs), default=None)
+        return min((c for c in conns if c.has_free_slot), key=lambda c: c.slot_jobs, default=None)
+
+    def find_job(self, job_id: uuid.UUID) -> RunnerConnection | None:
+        """The machine running the job, even if a RUNNER_REPOS dropped its project meanwhile."""
+        for conn in self._runners.values():
             if job_id in conn.active_jobs:
                 return conn
         return None
 
+    def token_ids(self) -> set[uuid.UUID]:
+        """Tokens of the sessions online, checked by the heartbeat monitor for expiry (D3)."""
+        return {conn.token_id for conn in self._runners.values()}
+
+    async def disconnect_token(self, token_id: uuid.UUID) -> int:
+        """Closes the sessions of a revoked or expired runner token with 1008 "Token revogado" (D3, CA-06).
+
+        Only closes: each session's handler then releases its jobs and marks the machine offline, as for any
+        disconnect. The runner stops reconnecting because the token now fails authentication."""
+        conns = [conn for conn in self._runners.values() if conn.token_id == token_id]
+        for conn in conns:
+            try:
+                await conn.socket.close(code=TOKEN_REVOKED_CLOSE_CODE, reason=TOKEN_REVOKED_REASON)
+            except Exception:  # noqa: BLE001 - already gone: its handler cleans up
+                logger.info("Runner %s socket already closed", conn.name)
+        return len(conns)
+
     def stale_runners(self, timeout_seconds: float) -> list[RunnerConnection]:
         deadline = time.monotonic() - timeout_seconds
-        return [c for conns in self._runners.values() for c in conns if c.last_seen < deadline]
+        return [c for c in self._runners.values() if c.last_seen < deadline]
 
     async def send_to_runner(self, conn: RunnerConnection, message: BaseModel | dict[str, Any]) -> bool:
         try:
@@ -122,17 +211,48 @@ class ConnectionManager:
 
     # ---------- browser clients ----------
 
-    async def add_client(self, project_id: uuid.UUID, socket: JsonSocket) -> None:
+    async def add_client(self, user_id: uuid.UUID, project_id: uuid.UUID | None, socket: JsonSocket) -> None:
+        """A signed-in user's browser socket: one project's events, or only their own (no project)."""
         async with self._lock:
-            self._clients.setdefault(project_id, set()).add(socket)
+            if project_id is not None:
+                self._clients.setdefault(project_id, set()).add(socket)
+            self._user_clients.setdefault(user_id, {})[socket] = project_id
 
-    async def remove_client(self, project_id: uuid.UUID, socket: JsonSocket) -> None:
+    async def remove_client(self, socket: JsonSocket) -> None:
         async with self._lock:
-            sockets = self._clients.get(project_id)
-            if sockets is not None:
-                sockets.discard(socket)
+            for user_id, sockets in list(self._user_clients.items()):
+                project_id = sockets.pop(socket, None)
                 if not sockets:
-                    self._clients.pop(project_id, None)
+                    del self._user_clients[user_id]
+                if project_id is not None:
+                    project_sockets = self._clients.get(project_id)
+                    if project_sockets is not None:
+                        project_sockets.discard(socket)
+                        if not project_sockets:
+                            self._clients.pop(project_id, None)
+
+    def runner_status(self, owner_id: uuid.UUID, project_id: uuid.UUID | None) -> RunnerStatusEvent:
+        """RUNNER_STATUS as `owner_id` sees it: only their machines online, those serving the project when
+        there is one (D8, D12)."""
+        machines = self.runners_of(owner_id)
+        if project_id is not None:
+            machines = [conn for conn in machines if conn.serves(project_id)]
+        return RunnerStatusEvent(project_id=project_id, online=bool(machines), runners=sorted(c.name for c in machines))
+
+    async def send_runner_status(self, owner_id: uuid.UUID, projects: Iterable[uuid.UUID] = ()) -> None:
+        """A machine of `owner_id` came online, went away or changed: RUNNER_STATUS to their sockets only.
+        Their sockets without a project always get it; a project's socket only when `projects` has it."""
+        affected = set(projects)
+        dead: list[JsonSocket] = []
+        for socket, project_id in list(self._user_clients.get(owner_id, {}).items()):
+            if project_id is not None and project_id not in affected:
+                continue
+            try:
+                await socket.send_json(_payload(self.runner_status(owner_id, project_id)))
+            except Exception:  # noqa: BLE001
+                dead.append(socket)
+        for socket in dead:
+            await self.remove_client(socket)
 
     async def broadcast(self, project_id: uuid.UUID, message: BaseModel | dict[str, Any]) -> None:
         payload = _payload(message)
@@ -143,7 +263,7 @@ class ConnectionManager:
             except Exception:  # noqa: BLE001
                 dead.append(socket)
         for socket in dead:
-            await self.remove_client(project_id, socket)
+            await self.remove_client(socket)
 
 
 manager = ConnectionManager()

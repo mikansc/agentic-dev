@@ -391,10 +391,10 @@ CONFIG_CALLS = [
     ),
     Call(
         "update_project",
-        {"project_id": P, "max_parallel": 3, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
+        {"project_id": P, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
         "PATCH",
         f"/projects/{P}",
-        body={"max_parallel": 3, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
+        body={"worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
     ),
     Call(
         "update_project",
@@ -591,11 +591,7 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
         "description": None,
         "repo_url": "https://github.com/acme/demo",
         "default_branch": "main",
-        "runner_online": True,
-        "max_parallel": 2,
         "worktree_setup_command": "uv sync && npm ci",
-        "runner_token_prefix": "proj_tok_abc",
-        "runners": ["r1"],
         "created_at": "2026-10-25T00:00:00Z",
         "updated_at": "2026-10-25T00:00:00Z",
     }
@@ -609,8 +605,6 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
         "description",
         "repo_url",
         "default_branch",
-        "runner_online",
-        "max_parallel",
         "worktree_setup_command",
     )
     assert page["items"][0] == {k: project[k] for k in fields}
@@ -801,7 +795,7 @@ async def test_create_project_hides_the_runner_token(mcp: Client, mock_api: Mock
     is_error, text = await call(mcp, "create_project", {"name": "Demo", "repo_url": "https://github.com/acme/demo"})
     assert not is_error
     assert "proj_tok_SECRET" not in text and "runner_token" not in text
-    assert "aba Runner" in json.loads(text)["runner_setup"]
+    assert "Tokens de acesso" in json.loads(text)["runner_setup"]
 
 
 @pytest.mark.parametrize("confirm", [None, False])

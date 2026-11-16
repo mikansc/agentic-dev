@@ -109,7 +109,7 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
         <Button type="button" aria-label="Novo projeto" title="Novo projeto" onClick={onCreateProject}>
           <Plus size={14} /> <NewLabel>Novo projeto</NewLabel>
         </Button>
-        {status && <RunnerStatusButton projectId={status.project.id} />}
+        <RunnerStatusButton />
       </Center>
       <End data-testid="navbar-end">
         {status && (

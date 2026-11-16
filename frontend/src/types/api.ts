@@ -217,11 +217,6 @@ export interface Project {
   default_branch: string;
   created_at: string;
   updated_at: string;
-  runner_token_prefix: string | null;
-  runner_online: boolean;
-  runners: string[];
-  /** Card and epic jobs each runner executes at once, each in its own worktree (feature 028, 1..8). */
-  max_parallel: number;
   /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
   worktree_setup_command: string | null;
   /** Where the approved epics' ADRs go in the repository (feature 029). */
@@ -232,7 +227,6 @@ export interface Project {
 export interface ProjectUpdate {
   name?: string;
   description?: string | null;
-  max_parallel?: number;
   /** Empty text or null removes the command. */
   worktree_setup_command?: string | null;
   adr_dir?: string;
@@ -254,10 +248,6 @@ export interface SlotQueueEvent extends SlotQueue {
   project_id: string;
 }
 
-export interface ProjectCreated extends Project {
-  runner_token: string;
-}
-
 /** Project-level pipelines (column agents live on each board); each has at most one step, empty = none. */
 export interface Pipeline {
   /** Refines product ideas into a PRD (feature 019). */
@@ -269,6 +259,12 @@ export interface Pipeline {
 }
 
 export type PipelineKey = keyof Pipeline;
+
+/** Who asked for a card's work: `name` is the user's name or GitHub login, null when unknown (D13). */
+export interface RequestedBy {
+  id: string;
+  name: string | null;
+}
 
 export interface TaskCard {
   id: string;
@@ -292,6 +288,8 @@ export interface TaskCard {
   current_job_id: string | null;
   /** Chain step a queued restart resumes from (feature 016); null = the whole chain. */
   resume_step_index: number | null;
+  /** Who triggered the card's last dispatch, whose runner runs it (D13); null when never dispatched. */
+  requested_by?: RequestedBy | null;
   /** Traceability to the epic: PRD requirements and technical decisions the card serves (feature 029). */
   requirement_refs?: string[];
   decision_keys?: string[];
@@ -442,7 +440,8 @@ export interface RunWarning {
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
 export type Permission = 'epic.delete' | 'settings.manage' | 'users.manage';
 
-export type TokenScope = 'read' | 'write';
+/** A runner token only connects a Local Runner; REST and MCP refuse it (AD-134). */
+export type TokenScope = 'read' | 'write' | 'runner';
 export type TokenState = 'active' | 'expired' | 'revoked';
 
 export type UserRole = 'admin' | 'member';
@@ -786,8 +785,47 @@ export function modelLabel(model: ModelRef | null): string {
   return model?.title ?? 'modelo padrão';
 }
 
+/** A project a runner machine serves: its repository is cloned under the runner's root folder. */
+export interface RunnerProject {
+  id: string;
+  name: string;
+}
+
+/** One of the current user's runner machines (GET /runners/me, D12). */
+export interface RunnerMachine {
+  id: string;
+  name: string;
+  /** Connected and heard from within the heartbeat timeout (30 s). */
+  online: boolean;
+  version: string | null;
+  /** Last message from the machine; the moment it went offline when it is offline. */
+  last_seen_at: string | null;
+  projects: RunnerProject[];
+  /** Card and epic jobs the machine runs at once, 1 to 8. */
+  max_parallel: number;
+  active_jobs: number;
+}
+
+export interface RunnersMe {
+  runners: RunnerMachine[];
+}
+
+export interface RunnerUpdate {
+  max_parallel: number;
+}
+
+/**
+ * The recipient's own machines online: those serving `project_id` on a project's socket, all of them on
+ * the socket without a project. Never about another user's machines (D8).
+ */
+export interface RunnerStatusEvent {
+  type: 'RUNNER_STATUS';
+  project_id: string | null;
+  online: boolean;
+  runners: string[];
+}
+
 export type ServerEvent =
-  | { type: 'RUNNER_STATUS'; project_id: string; online: boolean; runners: string[] }
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
   | { type: 'EPIC_LOG'; epic_id: string; stream: LogStream; chunk: string }
@@ -799,6 +837,7 @@ export type ServerEvent =
   | { type: 'BOARDS_UPDATED'; project_id: string }
   | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
   | SlotQueueEvent
+  | RunnerStatusEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };

@@ -38,6 +38,7 @@ from app.services.orchestrator import orchestrator
 from tests.conftest import (
     finish_discover_turn,
     get_idea,
+    get_user,
     make_idea,
     make_project,
     make_user,
@@ -74,6 +75,7 @@ def stored_turn(turn_id: str) -> DiscoverTurn:
 
 def start_close_turn(client: TestClient, idea_id: str) -> None:
     """What POST /ideas/{id}/close does: a prd_status message and a close turn sent to the runner."""
+    requester = get_user().id
 
     async def work(session: AsyncSession) -> None:
         idea = await discover.lock_idea(session, uuid.UUID(idea_id))
@@ -86,7 +88,9 @@ def start_close_turn(client: TestClient, idea_id: str) -> None:
             body=discover.PRD_STATUS_TEXT["generating"],
             payload={"status": "generating"},
         )
-        turn = await discover.start_turn(session, idea, DiscoverTurnKind.CLOSE, status, step)
+        turn = await discover.start_turn(
+            session, idea, DiscoverTurnKind.CLOSE, status, step, requested_by=requester
+        )
         await session.commit()
         await orchestrator.dispatch_discover_turn(session, idea, turn)
 
@@ -141,6 +145,7 @@ def test_second_turn_resumes_the_session_with_the_transcript(client: TestClient)
         idea = make_idea(client, project["id"], "Exportar PDF")
         runner.receive_json()
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-1")
+        requester = get_user().id
 
         async def second(session: AsyncSession) -> None:
             locked = await discover.lock_idea(session, uuid.UUID(idea["id"]))
@@ -148,7 +153,9 @@ def test_second_turn_resumes_the_session_with_the_transcript(client: TestClient)
             message = await discover.add_message(
                 session, locked, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body="Só admins"
             )
-            turn = await discover.start_turn(session, locked, DiscoverTurnKind.CHAT, message, step)
+            turn = await discover.start_turn(
+                session, locked, DiscoverTurnKind.CHAT, message, step, requested_by=requester
+            )
             await session.commit()
             await orchestrator.dispatch_discover_turn(session, locked, turn)
 
@@ -181,6 +188,7 @@ def second_turn_dispatch(
         use(second_model)
         if before_second is not None:
             before_second()
+        requester = get_user().id
 
         async def second(session: AsyncSession) -> None:
             locked = await discover.lock_idea(session, uuid.UUID(idea["id"]))
@@ -188,7 +196,9 @@ def second_turn_dispatch(
             message = await discover.add_message(
                 session, locked, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body="Só admins"
             )
-            turn = await discover.start_turn(session, locked, DiscoverTurnKind.CHAT, message, step)
+            turn = await discover.start_turn(
+                session, locked, DiscoverTurnKind.CHAT, message, step, requested_by=requester
+            )
             await session.commit()
             await orchestrator.dispatch_discover_turn(session, locked, turn)
 

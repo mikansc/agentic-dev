@@ -43,9 +43,8 @@ async def test_us1_reads_projects_and_epics_like_the_ui(env: Env) -> None:
     assert "runner_token" not in projects["items"][0]
     detail = await env.read.call("get_project", project_id=project["id"])
     assert detail["name"] == "Demo"
-    # The runner token (and its prefix) never leave the MCP server (FR-013).
+    # The project no longer has a runner token, and none is exposed by the MCP (AD-134, FR-013).
     assert "runner_token" not in detail and "runner_token_prefix" not in detail
-    assert project["runner_token"] not in str(detail)
 
     page = await env.read.call("list_epics", project_id=project["id"])
     assert [e["id"] for e in page["items"]] == [active["id"]]

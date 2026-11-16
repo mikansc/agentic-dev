@@ -106,6 +106,21 @@ def test_read_token_cannot_write(client: TestClient) -> None:
     assert client.get(base).json()["prd"] == "Scope"
 
 
+def test_runner_token_is_refused_on_rest(client: TestClient) -> None:
+    make_project(client)
+    _, token = issue(scope="runner")
+
+    for response in (
+        client.get("/api/v1/projects", headers=bearer(token)),
+        client.post("/api/v1/projects", json={"name": "Nope", "repo_url": "https://github.com/acme/nope"}, headers=bearer(token)),
+    ):
+        assert response.status_code == 403
+        assert response.json() == {
+            "detail": "A runner token only connects a Local Runner",
+            "code": "runner_scope_not_allowed",
+        }
+
+
 def test_write_token_can_write(client: TestClient) -> None:
     _, token = issue(scope="write")
     response = client.post(

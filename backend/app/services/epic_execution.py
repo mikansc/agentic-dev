@@ -190,6 +190,8 @@ async def build_dispatch(
     """The EPIC_DISPATCH of the epic's pending job (contracts/runner-protocol.md)."""
     action = epic.job_action or PREPARE
     message = EpicDispatch(
+        project_id=project.id,
+        repo_url=project.repo_url,
         epic_id=epic.id,
         job_id=job_id,
         action=action,
@@ -214,10 +216,20 @@ async def build_dispatch(
 # ---------- transitions ----------
 
 
-async def queue(session: AsyncSession, epic: Epic, action: str, scope: str | None = None) -> None:
-    """Queues `action` for the epic (status preparing) and lets the orchestrator dispatch it."""
+async def queue(
+    session: AsyncSession,
+    epic: Epic,
+    action: str,
+    scope: str | None = None,
+    *,
+    requested_by: uuid.UUID | None = None,
+) -> None:
+    """Queues `action` for the epic (status preparing) and lets the orchestrator dispatch it to the runners
+    of `requested_by` (D1); without one, the epic keeps the requester of its previous step."""
     from app.services.orchestrator import orchestrator  # deferred: the orchestrator imports this module
 
+    if requested_by is not None:
+        epic.requested_by_id = requested_by
     epic.status = EpicStatus.PREPARING
     epic.prepare_error = None
     epic.job_action = action
@@ -228,13 +240,13 @@ async def queue(session: AsyncSession, epic: Epic, action: str, scope: str | Non
     await orchestrator.dispatch_epic_job(session, epic)
 
 
-async def start_preparation(session: AsyncSession, epic: Epic) -> None:
+async def start_preparation(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
     """After an approval: the first one creates the feature branch (then the cards); a re-approval
     only updates the ADRs on the existing branch, leaving the cards as they are (FR-022)."""
-    await queue(session, epic, UPDATE_ADRS if epic.feature_branch else PREPARE)
+    await queue(session, epic, UPDATE_ADRS if epic.feature_branch else PREPARE, requested_by=requested_by)
 
 
-async def retry_preparation(session: AsyncSession, epic: Epic) -> None:
+async def retry_preparation(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
     """"Tentar de novo": the action that failed, or the next one the epic needs."""
     ensure_active(epic)
     if epic.status != EpicStatus.PREPARE_FAILED:
@@ -242,10 +254,16 @@ async def retry_preparation(session: AsyncSession, epic: Epic) -> None:
     action = epic.job_action
     if action is None:
         action = PREPARE if not epic.feature_branch else GENERATE_CARDS if epic.cards_generated_revision is None else UPDATE_ADRS
-    await queue(session, epic, action, epic.job_scope or ("all" if action == GENERATE_CARDS else None))
+    await queue(
+        session,
+        epic,
+        action,
+        epic.job_scope or ("all" if action == GENERATE_CARDS else None),
+        requested_by=requested_by,
+    )
 
 
-async def generate_for_changes(session: AsyncSession, epic: Epic) -> None:
+async def generate_for_changes(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
     """"Gerar cards para as mudanças": cards for the decisions changed since the last generation (FR-024)."""
     ensure_active(epic)
     if (
@@ -255,7 +273,7 @@ async def generate_for_changes(session: AsyncSession, epic: Epic) -> None:
         or epic.cards_generated_revision >= epic.approved_revision
     ):
         raise EpicStateError("Não há decisões alteradas desde a última geração de cards")
-    await queue(session, epic, GENERATE_CARDS, "changed")
+    await queue(session, epic, GENERATE_CARDS, "changed", requested_by=requested_by)
 
 
 async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished) -> list[TaskCard]:
@@ -339,6 +357,8 @@ async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any])
             position=position + i,
             requirement_refs=list(data.requirement_refs),
             decision_keys=[k for k in data.decision_keys if k in known],
+            # The cards inherit who asked for the epic's work, like an automatic step (D1).
+            requested_by_id=epic.requested_by_id,
         )
         session.add(card)
         cards.append(card)

@@ -5,6 +5,8 @@ research R5, R10, R18, R19, R22, R23, R24; contracts/api-and-events.md.
 
 import asyncio
 import uuid
+
+import pytest
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -19,6 +21,7 @@ from app.services.connection_manager import manager
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
     default_board,
+    get_user,
     make_chain,
     make_project,
     put_inline_pipeline,
@@ -26,6 +29,7 @@ from tests.conftest import (
     run_in_app,
     runner_online,
     set_card,
+    set_machine_limit,
     set_column_pipelines,
     make_agent,
     sync_runner,
@@ -36,8 +40,8 @@ from tests.test_handoff_dispatch import CONTENT, _human_version, _setup
 
 
 def _limit(client: TestClient, project_id: str, max_parallel: int) -> None:
-    response = client.patch(f"/api/v1/projects/{project_id}", json={"max_parallel": max_parallel})
-    assert response.status_code == 200, response.text
+    """The limit is each machine's `max_parallel` (D6): every test machine gets it."""
+    set_machine_limit(max_parallel)
 
 
 def _project(client: TestClient, max_parallel: int = 1, *, auto_advance: bool = False) -> dict[str, Any]:
@@ -154,7 +158,9 @@ def test_manual_move_joins_the_end_of_a_non_empty_queue_even_with_a_free_slot(cl
     earlier = _card(client, project["id"], "Earlier")
     with runner_online(client, project) as runner:
         # Waiting with a slot free: a transient state a drain would fix, written straight in the database.
-        set_card(earlier["id"], column="doing", status="waiting_slot", queued_at=datetime.now() - timedelta(minutes=1))
+        set_card(
+            earlier["id"], column="doing", status="waiting_slot", queued_at=datetime.now() - timedelta(minutes=1), requested_by_id=get_user().id
+        )
         late = _card(client, project["id"], "Late")
         _move(client, late)
         assert _dispatches(sync_runner(runner)) == []
@@ -250,25 +256,14 @@ def test_retry_refuses_a_waiting_card(client: TestClient) -> None:
     assert response.status_code == 409, response.text
 
 
-def test_raising_max_parallel_drains_the_queue(client: TestClient) -> None:
-    project = _project(client, 1)
-    with runner_online(client, project) as runner:
-        _running(client, runner, project["id"])
-        waiting = _waiting(client, runner, project["id"], "Second")
-        _limit(client, project["id"], 2)
-        messages = sync_runner(runner)
-        assert _status(client, waiting) == "running"
-    assert [m["type"] for m in messages if m["type"] != "JOB_DISPATCH"] == ["RUNNER_CONFIG"]
-    assert [d["task_id"] for d in _dispatches(messages)] == [waiting["id"]]
-
-
 def test_runner_connecting_dispatches_queued_and_waiting_in_one_pass_by_queued_at(client: TestClient) -> None:
     project = _project(client, 2)
     now = datetime.now()
+    me = get_user().id
     cards = [_card(client, project["id"], name) for name in ("Q-late", "W-oldest", "Q-middle")]
-    set_card(cards[0]["id"], column="doing", status="queued", queued_at=now - timedelta(minutes=1))
-    set_card(cards[1]["id"], column="doing", status="waiting_slot", queued_at=now - timedelta(minutes=3))
-    set_card(cards[2]["id"], column="doing", status="queued", queued_at=now - timedelta(minutes=2))
+    set_card(cards[0]["id"], column="doing", status="queued", queued_at=now - timedelta(minutes=1), requested_by_id=me)
+    set_card(cards[1]["id"], column="doing", status="waiting_slot", queued_at=now - timedelta(minutes=3), requested_by_id=me)
+    set_card(cards[2]["id"], column="doing", status="queued", queued_at=now - timedelta(minutes=2), requested_by_id=me)
     with runner_online(client, project) as runner:
         sent = _dispatches(sync_runner(runner))
     assert [d["task_id"] for d in sent] == [cards[1]["id"], cards[2]["id"]]

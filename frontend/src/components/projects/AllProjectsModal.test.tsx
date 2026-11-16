@@ -9,7 +9,7 @@ import { AllProjectsModal } from './AllProjectsModal';
 
 const projects = [
   makeProject({ id: 'p1', name: 'Demo' }),
-  makeProject({ id: 'p2', name: 'Ágil Board', runner_online: true, repo_url: 'https://github.com/acme/agil' }),
+  makeProject({ id: 'p2', name: 'Ágil Board', repo_url: 'https://github.com/acme/agil' }),
   ...Array.from({ length: 10 }, (_, i) => makeProject({ id: `x${i}`, name: `Serviço ${i}` })),
 ];
 
@@ -39,10 +39,9 @@ describe('AllProjectsModal', () => {
     expect(screen.getByRole('dialog', { name: 'Todos os projetos' })).toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Buscar projeto por nome' })).toHaveFocus();
     await screen.findByText('Ágil Board');
-    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nome', 'Repositório', 'Runner']);
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nome', 'Repositório']);
     expect(rows()).toHaveLength(12);
     expect(within(rows()[0]!).getByText('Atual')).toBeInTheDocument();
-    expect(within(rows()[1]!).getByText('online')).toBeInTheDocument();
   });
 
   it('keeps the focus on the search once the list arrives', async () => {

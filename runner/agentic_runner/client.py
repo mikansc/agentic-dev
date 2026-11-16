@@ -8,12 +8,14 @@ import logging
 import platform
 import random
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
+from agentic_runner import __version__, repos
 from agentic_runner.executor import Executor
 
 logger = logging.getLogger(__name__)
@@ -22,8 +24,11 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # Version of the runner <-> cloud protocol this runner speaks (v2: catalog steps, AGENT_RUN_* events;
 # v3: `previous_output` of restarted chains; v4: DISCOVER_DISPATCH / DISCOVER_FINISHED;
 # v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027;
-# v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028).
-PROTOCOL_VERSION = 7
+# v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028; v7: epics, feature 029;
+# v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17).
+PROTOCOL_VERSION = 8
+# on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
+HEARTBEAT_STATUS = "heartbeat"
 
 
 class AuthenticationError(RuntimeError):
@@ -44,15 +49,15 @@ def runner_endpoint(server_url: str) -> str:
     return urlunparse((scheme, parsed.netloc, path, "", parsed.query, ""))
 
 
-async def system_info(executor: Executor) -> dict[str, Any]:
+async def system_info(root_dir: Path) -> dict[str, Any]:
     from agentic_runner.tools import git
 
     return {
         "os": platform.system().lower(),
         "arch": platform.machine(),
         "python": platform.python_version(),
-        "git_version": await git.version(executor.repo_path),
-        "repo_path": str(executor.repo_path),
+        "git_version": await git.version(Path.cwd()),
+        "root_dir": str(root_dir),
     }
 
 
@@ -64,6 +69,8 @@ class RunnerClient:
         runner_name: str,
         executor_factory: Callable[["RunnerClient"], Executor],
         *,
+        root_dir: Path,
+        repos_interval: float = repos.SCAN_INTERVAL_SECONDS,
         max_backoff: float = 30.0,
         buffer_size: int = 5000,
         on_status: Callable[[str], None] | None = None,
@@ -71,6 +78,11 @@ class RunnerClient:
         self.url = runner_endpoint(server_url)
         self.token = token
         self.runner_name = runner_name
+        # Folder holding the projects' clones (D10); the executor factory reads it from here.
+        self.root_dir = root_dir
+        self.repos_interval = repos_interval
+        # `owner/repo` of the clones last reported to the cloud (RUNNER_REGISTER / RUNNER_REPOS, D17).
+        self.repos: list[str] = []
         self.max_backoff = max_backoff
         self.on_status = on_status or (lambda _: None)
         self.executor = executor_factory(self)
@@ -79,6 +91,8 @@ class RunnerClient:
         self._pending: collections.deque[dict[str, Any]] = collections.deque(maxlen=buffer_size)
         self._send_lock = asyncio.Lock()
         self.registered = asyncio.Event()
+        # `agentic-runner stop` waits for the running jobs (SIGUSR1, D9): the cloud sends no new ones.
+        self.draining = False
 
     async def send(self, message: dict[str, Any]) -> None:
         async with self._send_lock:
@@ -122,13 +136,17 @@ class RunnerClient:
     async def _session(self, stop: asyncio.Event) -> None:
         self.on_status(f"connecting to {self.url}")
         async with connect(self.url, open_timeout=10, ping_interval=20) as ws:
+            # One session for the whole machine (v8): it serves every project cloned under the root.
+            self.repos = await repos.scan(self.root_dir)
             await ws.send(
                 json.dumps(
                     {
                         "type": "RUNNER_REGISTER",
                         "token": self.token,
                         "runner_name": self.runner_name,
-                        "system_info": await system_info(self.executor),
+                        "version": __version__,
+                        "system_info": await system_info(self.root_dir),
+                        "repos": self.repos,
                         "protocol_version": PROTOCOL_VERSION,
                     }
                 )
@@ -145,14 +163,16 @@ class RunnerClient:
                     raise RunnerOutdatedError(detail)
                 raise AuthenticationError(detail)
 
-            if reply.get("project_id"):
-                self.executor.project_id = str(reply["project_id"])
             await self._apply_max_parallel(reply)
             self._ws = ws
+            if self.draining:
+                # A new session is a new connection in the cloud: it does not know about the drain yet.
+                await ws.send(json.dumps({"type": "RUNNER_DRAINING"}))
             self.registered.set()
             self.on_status("online")
             await self._flush_pending(ws)
             heartbeat = asyncio.create_task(self._heartbeat(ws, float(reply.get("heartbeat_interval_seconds", 10))))
+            watcher = asyncio.create_task(self._watch_repos(ws))
             stopper = asyncio.create_task(stop.wait())
             # Close promptly on shutdown instead of waiting for the next incoming frame.
             stopper.add_done_callback(lambda t: t.cancelled() or asyncio.ensure_future(ws.close()))
@@ -163,31 +183,57 @@ class RunnerClient:
                 self._ws = None
                 self.registered.clear()
                 heartbeat.cancel()
+                watcher.cancel()
                 stopper.cancel()
 
+    async def drain(self) -> None:
+        """Drain mode (D9): tells the cloud to send no more jobs here, now or right after the next registration.
+
+        Jobs dispatched before the cloud reads RUNNER_DRAINING still run: the protocol has no way to give one
+        back, and refusing it would fail or cancel the user's card."""
+        if self.draining:
+            return
+        self.draining = True
+        logger.info("Draining: no new jobs, waiting for %d running job(s)", len(self.executor.active_jobs))
+        if self._ws is not None:
+            await self.send({"type": "RUNNER_DRAINING"})
+
     async def _apply_max_parallel(self, message: dict[str, Any]) -> None:
-        """Follows the project's `max_parallel`; a missing or invalid value keeps the current limit."""
+        """Follows the machine's `max_parallel` (D6); a missing or invalid value keeps the current limit."""
         value = message.get("max_parallel")
         if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
             await self.executor.slots.set_limit(value)
         elif value is not None:
             logger.warning("Ignoring invalid max_parallel %r", value)
 
-    def _same_project(self, message: dict[str, Any]) -> bool:
-        """A message for another project must not touch this one's worktrees (a missing id is accepted)."""
-        project_id = message.get("project_id")
-        return project_id is None or self.executor.project_id is None or str(project_id) == self.executor.project_id
-
     async def _heartbeat(self, ws: ClientConnection, interval: float) -> None:
         with contextlib.suppress(ConnectionClosed):
             while True:
                 await asyncio.sleep(interval)
                 await ws.send(json.dumps({"type": "HEARTBEAT"}))
+                # The daemon records it in state.json, read by `status` (D11).
+                self.on_status(HEARTBEAT_STATUS)
+
+    async def _watch_repos(self, ws: ClientConnection) -> None:
+        """Scans the root every `repos_interval` seconds and sends RUNNER_REPOS when the clones changed (D17).
+
+        Sent on this socket only: after a reconnection RUNNER_REGISTER already carries a fresh list.
+        """
+        with contextlib.suppress(ConnectionClosed):
+            while True:
+                await asyncio.sleep(self.repos_interval)
+                current = await repos.scan(self.root_dir)
+                if current != self.repos:
+                    await ws.send(json.dumps({"type": "RUNNER_REPOS", "repos": current}))
+                    self.repos = current
+                    logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
     async def _handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
         if kind in ("JOB_DISPATCH", "EPIC_DISPATCH"):
             target = message.get("task_id") or f"{message.get('action')} of epic {message.get('epic_id')}"
+            if self.draining:
+                logger.warning("Job %s dispatched before the cloud saw the drain: running it", target)
             self.on_status(f"job received: {target}")
             self.executor.submit(message)
         elif kind == "DISCOVER_DISPATCH":
@@ -196,19 +242,21 @@ class RunnerClient:
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")
-        elif kind in ("RUNNER_CONFIG", "WORKTREE_RELEASE", "WORKTREE_SYNC") and not self._same_project(message):
-            logger.warning("Ignoring %s for project %s", kind, message.get("project_id"))
+        elif kind in ("WORKTREE_RELEASE", "WORKTREE_SYNC") and not message.get("project_id"):
+            logger.warning("Ignoring %s without project_id", kind)
         elif kind == "RUNNER_CONFIG":
             await self._apply_max_parallel(message)
             logger.info("max_parallel is now %d", self.executor.slots.limit)
             self.on_status(f"max_parallel: {self.executor.slots.limit}")
         elif kind == "WORKTREE_RELEASE":
             # Background task: waiting for the worktree's job must not block the message loop (FR-038).
-            self.executor.release_worktree(str(message.get("kind")), str(message.get("id") or ""))
+            self.executor.release_worktree(
+                str(message["project_id"]), str(message.get("kind")), str(message.get("id") or "")
+            )
         elif kind == "WORKTREE_SYNC":
             cards, epics = message.get("cards"), message.get("epics")
             if isinstance(cards, list) and isinstance(epics, list):
-                self.executor.sync_worktrees([str(c) for c in cards], [str(e) for e in epics])
+                self.executor.sync_worktrees(str(message["project_id"]), [str(c) for c in cards], [str(e) for e in epics])
             else:  # a malformed list would remove every worktree
                 logger.warning("Ignoring WORKTREE_SYNC without card and epic lists")
         elif kind == "ERROR":
