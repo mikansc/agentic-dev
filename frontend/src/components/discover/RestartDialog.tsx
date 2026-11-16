@@ -10,6 +10,18 @@ export function archivedText(count: number): string {
   return count === 1 ? '1 mensagem será arquivada' : `${count} mensagens serão arquivadas`;
 }
 
+/** What a technical restart reverts (D9): the rounds closed since the reply's round began and their decisions. */
+export function revertedText(rounds: number[], decisions: string[]): string {
+  const roundsText = rounds.length === 1 ? `A rodada ${rounds[0]} é revertida` : `As rodadas ${rounds.join(', ')} são revertidas`;
+  const decisionsText =
+    decisions.length === 0
+      ? 'nenhuma decisão muda'
+      : decisions.length === 1
+        ? `a decisão ${decisions[0]} volta ao estado anterior`
+        : `${decisions.length} decisões voltam ao estado anterior (${decisions.join(', ')})`;
+  return `${roundsText} e ${decisionsText}.`;
+}
+
 /** Confirms a restart from an agent reply with the exact impact from the server (recomeçar conversas, D5/D11).
  * Errors, including "no runner online", are shown as the server sends them. */
 export function RestartDialog({
@@ -55,6 +67,12 @@ export function RestartDialog({
             {impact.draft_discarded && (
               <p style={{ margin: '6px 0 0' }} data-testid="restart-draft-warning">
                 O rascunho do PRD gerado nesta parte da conversa será descartado.
+              </p>
+            )}
+            {impact.rounds_reverted.length > 0 && (
+              <p style={{ margin: '6px 0 0' }} data-testid="restart-reverts-warning">
+                {revertedText(impact.rounds_reverted, impact.decisions_reverted)} A rodada da resposta volta a ficar
+                aberta, as decisões criadas depois deixam de valer e a aprovação técnica é retirada.
               </p>
             )}
             {impact.reopens_product && (

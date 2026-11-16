@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useRunnerOnline } from '../../hooks/useRunnerOnline';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
@@ -15,6 +15,7 @@ import {
   retryableMessage,
 } from '../discover/ideaState';
 import { MessageBubble } from '../discover/MessageBubble';
+import { RestartDialog } from '../discover/RestartDialog';
 import { ThinkingIndicator } from '../discover/ThinkingIndicator';
 
 export const TECH_STATUS_TEXT: Record<PrdStatus, string> = {
@@ -34,6 +35,7 @@ const CONFLICT_TEXT: Record<string, string> = {
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
   product_in_review: 'O produto do épico está em revisão: confirme o PRD novo antes de continuar.',
+  epic_state: 'Só é possível recomeçar o refinamento técnico de um épico em planejamento.',
 };
 
 export function technicalError(error: unknown): string {
@@ -48,13 +50,15 @@ interface Props {
   open: boolean;
   /** Why the open round cannot go on now (the product in review, D6): the input says so and answers wait. */
   blockedReason?: ReactNode;
+  /** The epic is in planning with its product not in review: agent replies offer "Recomeçar daqui" (RF-13, D9). */
+  restartable?: boolean;
 }
 
 /**
  * The technical conversation (feature 029): the Discover chat, driven by the same routes, on the epic's
  * `technical` idea. Messages are accepted only while a round is open.
  */
-export function TechnicalChat({ projectId, conversationId, open, blockedReason }: Props) {
+export function TechnicalChat({ projectId, conversationId, open, blockedReason, restartable = false }: Props) {
   const queryClient = useQueryClient();
   const online = useRunnerOnline(projectId);
   const idea = useQuery({ queryKey: queryKeys.idea(conversationId), queryFn: () => api.getIdea(conversationId) });
@@ -78,6 +82,8 @@ export function TechnicalChat({ projectId, conversationId, open, blockedReason }
     mutationFn: (turnId: string) => api.cancelIdeaTurn(conversationId, turnId),
     onSuccess: apply,
   });
+  // The agent reply the restart dialog is open for.
+  const [restartFrom, setRestartFrom] = useState<string | null>(null);
 
   if (idea.error) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
   if (!idea.data) return <Muted>Carregando conversa…</Muted>;
@@ -108,6 +114,7 @@ export function TechnicalChat({ projectId, conversationId, open, blockedReason }
             onAnswer={open && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined}
             answerDisabled={!online || Boolean(turn) || answer.isPending || Boolean(blockedReason)}
             statusText={TECH_STATUS_TEXT}
+            onRestart={restartable && !turn ? () => setRestartFrom(m.id) : undefined}
           />
         )}
       >
@@ -128,6 +135,7 @@ export function TechnicalChat({ projectId, conversationId, open, blockedReason }
           pending={send.isPending}
         />
       )}
+      {restartFrom && <RestartDialog ideaId={current.id} messageId={restartFrom} onClose={() => setRestartFrom(null)} />}
     </>
   );
 }

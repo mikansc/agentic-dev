@@ -941,6 +941,10 @@ export interface RestartPreview {
   draft_discarded: boolean;
   /** The idea was confirmed into an epic in planning: restarting puts the epic's product in review (D7). */
   reopens_product: boolean;
+  /** Technical chat (D9): seqs of the rounds reverted (the reply's round reopens, later ones are archived). */
+  rounds_reverted: number[];
+  /** Technical chat (D9): keys of the decisions those rounds changed, back to how they were before. */
+  decisions_reverted: string[];
 }
 
 export interface IdeaConfirm {

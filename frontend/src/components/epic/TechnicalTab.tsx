@@ -22,6 +22,11 @@ const Section = styled.section`
   h3 { margin: 0; font-size: 15px; }
 `;
 
+/** The technical chat can restart from an agent reply (RF-13): the epic in planning, its product not in review. */
+function canRestart(epic: Epic): boolean {
+  return epic.status === 'planning' && !epic.archived_at && !epic.product_in_review;
+}
+
 function useApplyEpic(epic: Epic) {
   const queryClient = useQueryClient();
   return (next: Epic) => queryClient.setQueryData(queryKeys.epic(epic.project_id, epic.id), next);
@@ -82,6 +87,7 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
           conversationId={conversationId}
           open
           blockedReason={blocked ? PRODUCT_REVIEW_TEXT : undefined}
+          restartable={canRestart(epic)}
         />
         {close.error && <ErrorText role="alert">{technicalError(close.error)}</ErrorText>}
       </Section>
@@ -132,7 +138,14 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
             {showChat ? 'Ocultar conversa' : 'Ver conversa'}
           </Button>
         </Row>
-        {showChat && <TechnicalChat projectId={epic.project_id} conversationId={conversationId} open={false} />}
+        {showChat && (
+          <TechnicalChat
+            projectId={epic.project_id}
+            conversationId={conversationId}
+            open={false}
+            restartable={canRestart(epic)}
+          />
+        )}
       </Section>
     </>
   );
