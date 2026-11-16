@@ -81,8 +81,14 @@ class TechDecision(UUIDPrimaryKey, Timestamps, Archivable, Base):
     changed_in_round_seq: Mapped[int | None] = mapped_column(Integer, default=None)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
+    # Active versions only: a restart that reverts a round archives its versions but keeps the decision, and
+    # the next version reuses their numbers (recomeçar conversas, D9). Versions are added to the session,
+    # never through this list; the database cascades their deletion.
     versions: Mapped[list["TechDecisionVersion"]] = relationship(
-        cascade="all, delete-orphan", passive_deletes=True, order_by="TechDecisionVersion.version", lazy="raise"
+        primaryjoin="and_(TechDecision.id == TechDecisionVersion.decision_id, TechDecisionVersion.archived_at.is_(None))",
+        viewonly=True,
+        order_by="TechDecisionVersion.version",
+        lazy="raise",
     )
 
 
