@@ -428,6 +428,8 @@ class EpicEvent(_Msg):
     epic_id: uuid.UUID
     status: str
     archived: bool = False
+    # The product conversation is reopened (recomeçar conversas, D6).
+    product_in_review: bool = False
 
 
 class EpicDeletedEvent(_Msg):

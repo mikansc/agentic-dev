@@ -5,6 +5,10 @@ refusals are passed on unchanged.
 The technical refinement is a conversation like the Discover's: the operations that start a turn return
 at once, and the assistant polls `get_epic` (open_round, technical_conversation_id) or `get_idea` on the
 conversation until its `active_turn` is null.
+
+While the epic's product conversation is reopened (`product_in_review` in `get_epic`, recomeçar conversas D6),
+the technical actions and the approval are refused with conflito/product_in_review until the new PRD is
+confirmed with `confirm_idea`.
 """
 
 from typing import Annotated, Any
@@ -21,6 +25,10 @@ CONFIRM_ARCHIVE = "arquivar é permanente; confirme com confirm=true após verif
 TECH_POLL_HINT = (
     "A resposta do agente é assíncrona: consulte get_idea com o technical_conversation_id do épico até "
     "active_turn ficar nulo."
+)
+PRODUCT_REVIEW_HINT = (
+    "Com o produto em revisão (product_in_review em get_epic), a resposta é conflito/product_in_review até o PRD "
+    "novo ser confirmado com confirm_idea."
 )
 
 
@@ -97,7 +105,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Inicia o refinamento técnico do épico (em planejamento): cria a conversa técnica com o agente do "
             "pipeline técnico (o preset \"Arquiteto técnico\" quando o projeto não tem um), abre a rodada inicial "
             "e dispara o primeiro turno com o PRD como contexto. Exige runner online (senão, "
-            f"conflito/runner_offline); se já começou, conflito/technical_started. {TECH_POLL_HINT}"
+            f"conflito/runner_offline); se já começou, conflito/technical_started. {PRODUCT_REVIEW_HINT} "
+            f"{TECH_POLL_HINT}"
         ),
     )
     async def start_technical_refinement(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
@@ -110,7 +119,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Envia uma mensagem do usuário na conversa técnica do épico e dispara um turno do agente. Só vale com "
             "uma rodada aberta (senão, conflito/round_not_open); com perguntas pendentes, use "
-            f"answer_technical_questions. {TECH_POLL_HINT}"
+            f"answer_technical_questions. {PRODUCT_REVIEW_HINT} {TECH_POLL_HINT}"
         ),
     )
     async def send_technical_message(
@@ -158,7 +167,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Fecha a rodada aberta do refinamento técnico: o agente consolida a conversa no resumo arquitetural e "
             "nas decisões ligadas aos requisitos do PRD. Consulte get_epic até open_round ficar nulo para ver as "
-            "decisões; se a resposta do agente for inválida, a rodada continua aberta e a conversa mostra o erro."
+            "decisões; se a resposta do agente for inválida, a rodada continua aberta e a conversa mostra o erro. "
+            f"{PRODUCT_REVIEW_HINT}"
         ),
     )
     async def close_technical_refinement(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
@@ -174,7 +184,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "aprovação é invalidada e o épico volta ao planejamento; os cards existentes não mudam. Recusado com "
             "rodada aberta (conflito/round_open) ou turno em andamento. Depois, converse com "
             "send_technical_message e feche com close_technical_refinement; consulte get_epic e get_idea "
-            "para acompanhar."
+            f"para acompanhar. {PRODUCT_REVIEW_HINT}"
         ),
     )
     async def submit_technical_review(
@@ -195,7 +205,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Aprova o épico técnico (o segundo gate): registra quem aprovou e o quadro onde os cards serão criados, "
             "e o épico passa a preparing. Exige todas as decisões aprovadas e nenhuma rodada aberta "
-            "(conflito/round_open ou conflito/epic_state). Confirme com o usuário antes de aprovar."
+            "(conflito/round_open ou conflito/epic_state). Confirme com o usuário antes de aprovar. "
+            f"{PRODUCT_REVIEW_HINT}"
         ),
     )
     async def approve_epic(

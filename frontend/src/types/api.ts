@@ -386,6 +386,8 @@ export interface Epic extends EpicSummary {
   prd_approved_at: string | null;
   prd_approved_by_id: string | null;
   prd_approved_by: string | null;
+  /** The product conversation is reopened: technical actions and approval wait for a new PRD (D6). */
+  product_in_review: boolean;
   technical_summary: string | null;
   technical_revision: number;
   approved_by_id: string | null;
@@ -789,7 +791,7 @@ export type ServerEvent =
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
   | { type: 'EPIC_LOG'; epic_id: string; stream: LogStream; chunk: string }
-  | { type: 'EPIC_UPDATED'; epic_id: string; status: EpicStatus; archived: boolean }
+  | { type: 'EPIC_UPDATED'; epic_id: string; status: EpicStatus; archived: boolean; product_in_review: boolean }
   | { type: 'EPIC_DELETED'; epic_id: string }
   | { type: 'CARD_DELETED'; card_id: string; epic_id: string | null }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
@@ -937,6 +939,8 @@ export interface RestartPreview {
   messages_count: number;
   /** The PRD draft came from the discarded part of the conversation and is cleared. */
   draft_discarded: boolean;
+  /** The idea was confirmed into an epic in planning: restarting puts the epic's product in review (D7). */
+  reopens_product: boolean;
 }
 
 export interface IdeaConfirm {

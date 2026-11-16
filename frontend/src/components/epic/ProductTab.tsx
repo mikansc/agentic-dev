@@ -8,12 +8,14 @@ import { Button, ErrorText, Muted, Panel, Row, TextArea } from '../../styles/ui'
 import type { Epic } from '../../types/api';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { Markdown } from '../common/Markdown';
+import { ProductReviewNotice } from './ProductReviewNotice';
 
 function formatDate(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 }
 
-/** The epic's PRD and its approval (the first gate); editable only while the epic is being planned. */
+/** The epic's PRD and its approval (the first gate); editable only while the epic is being planned. While the
+ * product is in review, the approved PRD stays here and the notice leads back to the product conversation. */
 export function ProductTab({ epic }: { epic: Epic }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<string | null>(null);
@@ -28,6 +30,7 @@ export function ProductTab({ epic }: { epic: Epic }) {
 
   return (
     <Panel style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {epic.product_in_review && !epic.archived_at && <ProductReviewNotice epic={epic} />}
       <Row $justify="space-between">
         <Muted>
           {epic.prd_approved_at

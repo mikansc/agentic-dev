@@ -19,6 +19,7 @@ def test_new_epic_has_its_prd_approved_by_the_creator(client: TestClient) -> Non
     assert epic["prd"] == "# PRD"
     assert epic["prd_approved_at"] is not None
     assert epic["prd_approved_by"] == ADMIN_LOGIN
+    assert epic["product_in_review"] is False
     assert epic["technical_revision"] == 0
     assert epic["decisions"] == [] and epic["open_round"] is None
     assert epic["cards"] == [] and epic["cards_total"] == 0

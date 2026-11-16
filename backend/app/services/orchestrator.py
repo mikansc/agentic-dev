@@ -1041,7 +1041,13 @@ class Orchestrator:
 
     async def broadcast_epic(self, epic: Epic) -> None:
         await self.connections.broadcast(
-            epic.project_id, EpicEvent(epic_id=epic.id, status=epic.status, archived=epic.archived_at is not None)
+            epic.project_id,
+            EpicEvent(
+                epic_id=epic.id,
+                status=epic.status,
+                archived=epic.archived_at is not None,
+                product_in_review=epic.product_review_at is not None,
+            ),
         )
 
     async def dispatch_epic_job(self, session: AsyncSession, epic: Epic, *, inherit_slot: bool = False) -> None:
@@ -1246,7 +1252,12 @@ class Orchestrator:
             await session.refresh(epic)
             await self.connections.broadcast(
                 idea.project_id,
-                EpicEvent(epic_id=epic.id, status=epic.status, archived=epic.archived_at is not None),
+                EpicEvent(
+                    epic_id=epic.id,
+                    status=epic.status,
+                    archived=epic.archived_at is not None,
+                    product_in_review=epic.product_review_at is not None,
+                ),
             )
 
     async def cancel_discover_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> None:

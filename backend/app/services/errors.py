@@ -68,6 +68,12 @@ class EpicStateError(ConflictError):
     code = "epic_state"
 
 
+class ProductInReviewError(ConflictError):
+    """A technical action or the approval while the epic's product conversation is reopened (recomeçar, D6)."""
+
+    code = "product_in_review"
+
+
 class TechnicalChangedError(ConflictError):
     """A review or approval sent a stale `revision`: the technical epic changed meanwhile."""
 

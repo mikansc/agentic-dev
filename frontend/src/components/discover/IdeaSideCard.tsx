@@ -101,7 +101,7 @@ export function IdeaSideCard({ idea, runnerOnline, onClose, closing, onDiscard, 
                 <FileText size={14} aria-hidden /> Revisar PRD
               </LinkButton>
             )}
-            {idea.status === 'closed' && idea.epic_id && (
+            {idea.epic_id && (
               <LinkButton to={epicPath(idea.project_id, idea.epic_id)}>
                 <ExternalLink size={14} aria-hidden /> Ver épico
               </LinkButton>
@@ -117,9 +117,12 @@ export function IdeaSideCard({ idea, runnerOnline, onClose, closing, onDiscard, 
                 >
                   <FileCheck2 size={14} aria-hidden /> Fechar ideia
                 </Button>
-                <Button type="button" $variant="danger" onClick={() => setConfirming(true)} disabled={!idle}>
-                  <Trash2 size={14} aria-hidden /> Descartar
-                </Button>
+                {/* A reopened product goes back to its epic by confirming the new PRD, never by discarding. */}
+                {!idea.epic_id && (
+                  <Button type="button" $variant="danger" onClick={() => setConfirming(true)} disabled={!idle}>
+                    <Trash2 size={14} aria-hidden /> Descartar
+                  </Button>
+                )}
               </>
             )}
           </Actions>

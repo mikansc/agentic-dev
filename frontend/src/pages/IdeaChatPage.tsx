@@ -26,7 +26,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
 import { ErrorText, Muted, Panel } from '../styles/ui';
-import type { DiscoverAnswer, Idea } from '../types/api';
+import type { DiscoverAnswer, Epic, Idea } from '../types/api';
 
 const Page = styled.div`
   display: flex;
@@ -81,6 +81,12 @@ function actionError(error: unknown): string {
   return (code && CONFLICT_TEXT[code]) || errorMessage(error);
 }
 
+/** A closed idea's product can be reopened from an agent reply only while its epic is active, in planning and
+ * not already in review (recomeçar conversas, D7/D11); the server checks it again. */
+function canReopen(epic: Epic | undefined): boolean {
+  return Boolean(epic && epic.status === 'planning' && !epic.archived_at && !epic.product_in_review);
+}
+
 /** The conversation with the discover agent; "thinking" comes only from `idea.active_turn`. */
 export function IdeaChatPage() {
   const { project } = useProjectContext();
@@ -90,6 +96,13 @@ export function IdeaChatPage() {
   const agentMissing = useDiscoverAgentMissing(project.id);
   const idea = useQuery({ queryKey: queryKeys.idea(ideaId), queryFn: () => api.getIdea(ideaId) });
   useDocumentTitle(idea.data?.title, SECTION_LABELS.discover, project.name);
+  // The epic a closed idea was confirmed into: restarting it reopens the product (D7).
+  const epicId = idea.data?.status === 'closed' ? idea.data.epic_id : null;
+  const epic = useQuery({
+    queryKey: queryKeys.epic(project.id, epicId ?? ''),
+    queryFn: () => api.getEpic(project.id, epicId!),
+    enabled: Boolean(epicId),
+  });
 
   const apply = (next: Idea) => {
     queryClient.setQueryData(queryKeys.idea(next.id), next);
@@ -138,6 +151,7 @@ export function IdeaChatPage() {
   const retryable = retryableMessage(current);
   const retryableErr = retryableError(current);
   const answers = answersByQuestion(current);
+  const restartable = !turn && (refining || (current.status === 'closed' && canReopen(epic.data)));
   const reviewHref = ideaReviewPath(project.id, current.id);
   const lastError = [send, answer, retry, retryTurn, cancel, close].find((m) => m.error)?.error;
   const missing = agentMissing || [send, answer, retry, retryTurn, close].some((m) => isAgentMissing(m.error));
@@ -176,7 +190,7 @@ export function IdeaChatPage() {
                 canRetryTurn={refining && !turn && retryableErr?.id === m.id}
                 onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
                 retryingTurn={retryTurn.isPending}
-                onRestart={refining && !turn ? () => setRestartFrom(m.id) : undefined}
+                onRestart={restartable ? () => setRestartFrom(m.id) : undefined}
                 onAnswer={
                   refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
                 }

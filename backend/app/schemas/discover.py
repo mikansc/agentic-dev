@@ -124,6 +124,9 @@ class RestartPreview(BaseModel):
     messages_count: int
     # The PRD draft came from the discarded part of the conversation and is cleared.
     draft_discarded: bool
+    # The idea was confirmed into an epic in planning: restarting reopens it and puts the epic's product
+    # in review, blocking the technical actions and the approval until the PRD is confirmed again (D6/D7).
+    reopens_product: bool = False
 
 
 class IdeaPage(BaseModel):

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { useRunnerOnline } from '../../hooks/useRunnerOnline';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
@@ -32,6 +33,7 @@ const CONFLICT_TEXT: Record<string, string> = {
   not_retryable: 'Só a última mensagem ou o último turno que falhou pode ser tentado novamente.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
+  product_in_review: 'O produto do épico está em revisão: confirme o PRD novo antes de continuar.',
 };
 
 export function technicalError(error: unknown): string {
@@ -44,13 +46,15 @@ interface Props {
   conversationId: string;
   /** A round is open: the user can write. Otherwise the conversation is shown read-only. */
   open: boolean;
+  /** Why the open round cannot go on now (the product in review, D6): the input says so and answers wait. */
+  blockedReason?: ReactNode;
 }
 
 /**
  * The technical conversation (feature 029): the Discover chat, driven by the same routes, on the epic's
  * `technical` idea. Messages are accepted only while a round is open.
  */
-export function TechnicalChat({ projectId, conversationId, open }: Props) {
+export function TechnicalChat({ projectId, conversationId, open, blockedReason }: Props) {
   const queryClient = useQueryClient();
   const online = useRunnerOnline(projectId);
   const idea = useQuery({ queryKey: queryKeys.idea(conversationId), queryFn: () => api.getIdea(conversationId) });
@@ -85,6 +89,7 @@ export function TechnicalChat({ projectId, conversationId, open }: Props) {
   const retryableErr = retryableError(current);
   const answers = answersByQuestion(current);
   const lastError = [send, answer, retry, retryTurn, cancel].find((m) => m.error)?.error;
+  const writable = open && !blockedReason;
 
   return (
     <>
@@ -94,14 +99,14 @@ export function TechnicalChat({ projectId, conversationId, open }: Props) {
           <MessageBubble
             message={m}
             answers={answers.get(m.id)}
-            canRetry={open && !turn && retryable?.id === m.id}
+            canRetry={writable && !turn && retryable?.id === m.id}
             onRetry={() => retry.mutate(m.id)}
             retrying={retry.isPending}
-            canRetryTurn={open && !turn && retryableErr?.id === m.id}
+            canRetryTurn={writable && !turn && retryableErr?.id === m.id}
             onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
             retryingTurn={retryTurn.isPending}
             onAnswer={open && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined}
-            answerDisabled={!online || Boolean(turn) || answer.isPending}
+            answerDisabled={!online || Boolean(turn) || answer.isPending || Boolean(blockedReason)}
             statusText={TECH_STATUS_TEXT}
           />
         )}
@@ -119,7 +124,7 @@ export function TechnicalChat({ projectId, conversationId, open }: Props) {
       {open && (
         <ChatInput
           onSend={(text) => send.mutateAsync(text)}
-          blockedReason={chatBlockReason(current, online)}
+          blockedReason={blockedReason || chatBlockReason(current, online)}
           pending={send.isPending}
         />
       )}

@@ -26,7 +26,7 @@ from app.schemas.epic import ColumnCount, EpicCreate, EpicProgress, EpicRead, Ep
 from app.schemas.task_card import TaskCardRead
 from app.schemas.tech_decision import TechDecisionRead, TechDecisionVersionRead, TechRoundRead
 from app.services import epic_execution
-from app.services.epic_archive import broadcast_epic, ensure_active
+from app.services.epic_archive import broadcast_epic, ensure_active, ensure_product_not_in_review
 from app.services.errors import (
     BoardNotFoundError,
     EpicStateError,
@@ -96,6 +96,7 @@ async def approve_epic(
     ensure_active(epic)
     if epic.status != EpicStatus.PLANNING:
         raise EpicStateError("Só um épico em planejamento pode ser aprovado")
+    ensure_product_not_in_review(epic)
     if await session.scalar(
         select(TechRound.id).where(
             TechRound.epic_id == epic.id, TechRound.closed_at.is_(None), TechRound.archived_at.is_(None)
@@ -207,6 +208,7 @@ _COMPUTED = {
     "approved_by",
     "cards",
     "job_state",
+    "product_in_review",
 }
 
 
@@ -241,6 +243,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "cards_total": total,
             "cards_done": done,
             "prd_approved_by": await _login(session, epic.prd_approved_by_id),
+            "product_in_review": epic.product_review_at is not None,
             "approved_by": await _login(session, epic.approved_by_id),
             "source_idea_id": ideas.get(IdeaKind.PRODUCT),
             "technical_conversation_id": ideas.get(IdeaKind.TECHNICAL),
