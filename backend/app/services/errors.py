@@ -206,6 +206,12 @@ class AnswersInvalidError(ValidationFailed):
     code = "answers_invalid"
 
 
+class MessageNotRestartableError(ValidationFailed):
+    """A restart must start from an active agent reply of a product idea still being refined (recomeçar, D5)."""
+
+    code = "message_not_restartable"
+
+
 class DiscoverAgentCanWriteError(ValidationFailed):
     """The discover agent only talks: it must not write to the repository (R10)."""
 

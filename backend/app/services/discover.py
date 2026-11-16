@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -28,6 +28,7 @@ from app.models import (
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
+    DiscoverRestart,
     DiscoverTurn,
     DiscoverTurnKind,
     DiscoverTurnStatus,
@@ -50,6 +51,7 @@ from app.schemas.discover import (
     IdeaRead,
     IdeaSummary,
     IdeaTurnRead,
+    RestartPreview,
 )
 from app.services import projects as project_service
 from app.services.connection_manager import manager
@@ -66,6 +68,7 @@ from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
     IdeaNotRefiningError,
+    MessageNotRestartableError,
     NoDraftError,
     NoRunnerError,
     NotFoundError,
@@ -128,11 +131,19 @@ async def lock_idea(session: AsyncSession, idea_id: uuid.UUID) -> DiscoverIdea:
     return idea
 
 
+def active[*Ts](query: Select[*Ts]) -> Select[*Ts]:
+    """Only the messages still in the conversation: a restart archives the branch it discards (D1).
+
+    Every read of the conversation goes through it; `next_seq` does not, so seqs never repeat.
+    """
+    return query.where(DiscoverMessage.archived_at.is_(None))
+
+
 async def list_messages(session: AsyncSession, idea_id: uuid.UUID) -> list[DiscoverMessage]:
     return list(
         (
             await session.scalars(
-                select(DiscoverMessage).where(DiscoverMessage.idea_id == idea_id).order_by(DiscoverMessage.seq)
+                active(select(DiscoverMessage).where(DiscoverMessage.idea_id == idea_id)).order_by(DiscoverMessage.seq)
             )
         ).all()
     )
@@ -142,9 +153,11 @@ async def pending_questions(session: AsyncSession, idea_id: uuid.UUID) -> Discov
     """The most recent questions card still waiting for answers."""
     cards = (
         await session.scalars(
-            select(DiscoverMessage)
-            .where(DiscoverMessage.idea_id == idea_id, DiscoverMessage.kind == DiscoverMessageKind.QUESTIONS)
-            .order_by(DiscoverMessage.seq.desc())
+            active(
+                select(DiscoverMessage).where(
+                    DiscoverMessage.idea_id == idea_id, DiscoverMessage.kind == DiscoverMessageKind.QUESTIONS
+                )
+            ).order_by(DiscoverMessage.seq.desc())
         )
     ).all()
     return next((card for card in cards if not (card.payload or {}).get("answered")), None)
@@ -221,6 +234,7 @@ async def check_can_start_turn(
 
 
 async def next_seq(session: AsyncSession, idea_id: uuid.UUID) -> int:
+    # Archived messages count: (idea_id, seq) is unique over all of them.
     current = await session.scalar(select(func.max(DiscoverMessage.seq)).where(DiscoverMessage.idea_id == idea_id))
     return 1 if current is None else current + 1
 
@@ -504,6 +518,67 @@ async def list_ideas(
     )
 
 
+# ---------- restart (recomeçar conversas, D2/D5) ----------
+
+RESTARTABLE_KINDS = (DiscoverMessageKind.TEXT, DiscoverMessageKind.QUESTIONS)
+
+
+async def restartable_message(session: AsyncSession, idea: DiscoverIdea, message_id: uuid.UUID) -> DiscoverMessage:
+    """The agent reply a product idea in refinement can restart from; shared by the preview and the restart.
+
+    A discarded or closed idea is a conflict; anything else that cannot be restarted is a validation error.
+    """
+    check_refining(idea)
+    if idea.kind != IdeaKind.PRODUCT or idea.epic_id is not None:
+        raise MessageNotRestartableError("Só ideias de produto em refinamento podem ser recomeçadas por aqui")
+    message = await session.get(DiscoverMessage, message_id)
+    if message is None:
+        raise NotFoundError("Mensagem não encontrada")
+    if message.idea_id != idea.id:
+        raise MessageNotRestartableError("A mensagem não pertence a esta ideia")
+    if message.author != DiscoverAuthor.AGENT or message.kind not in RESTARTABLE_KINDS:
+        raise MessageNotRestartableError("Só é possível recomeçar a partir de uma resposta do agente")
+    if message.archived_at is not None:
+        raise MessageNotRestartableError("A mensagem já foi descartada por outro recomeço")
+    return message
+
+
+async def _draft_source_seq(session: AsyncSession, idea: DiscoverIdea) -> int | None:
+    """The seq of the prd_status message of the close turn that produced the current draft."""
+    return await session.scalar(
+        select(DiscoverMessage.seq)
+        .join(DiscoverTurn, DiscoverTurn.trigger_message_id == DiscoverMessage.id)
+        .where(
+            DiscoverTurn.idea_id == idea.id,
+            DiscoverTurn.kind == DiscoverTurnKind.CLOSE,
+            DiscoverTurn.status == DiscoverTurnStatus.SUCCEEDED,
+        )
+        .order_by(DiscoverTurn.finished_at.desc())
+        .limit(1)
+    )
+
+
+async def restart_impact(session: AsyncSession, idea: DiscoverIdea, message: DiscoverMessage) -> RestartPreview:
+    """What restarting from `message` discards: it and every active message after it, and the draft when
+    it was generated after the cut (a draft whose close turn cannot be found is discarded too)."""
+    messages_count = await session.scalar(
+        active(select(func.count()).select_from(DiscoverMessage)).where(
+            DiscoverMessage.idea_id == idea.id, DiscoverMessage.seq >= message.seq
+        )
+    )
+    draft_discarded = False
+    if idea.draft_prd is not None:
+        source = await _draft_source_seq(session, idea)
+        draft_discarded = source is None or source > message.seq
+    return RestartPreview(message_id=message.id, messages_count=messages_count or 0, draft_discarded=draft_discarded)
+
+
+async def restart_preview(session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID) -> RestartPreview:
+    idea = await get_idea(session, idea_id)
+    message = await restartable_message(session, idea, message_id)
+    return await restart_impact(session, idea, message)
+
+
 # ---------- operations (contracts/discover-api.md) ----------
 #
 # Each one commits, then dispatches the new turn (which also broadcasts DISCOVER_UPDATED) or broadcasts,
@@ -619,8 +694,9 @@ async def retry_message(session: AsyncSession, idea_id: uuid.UUID, message_id: u
     if message is None or message.idea_id != idea.id:
         raise NotFoundError("Mensagem não encontrada")
     check_refining(idea)
+    # An archived message is never the last active one, so it cannot be retried.
     last_user = await session.scalar(
-        select(DiscoverMessage)
+        active(select(DiscoverMessage))
         .where(DiscoverMessage.idea_id == idea.id, DiscoverMessage.author == DiscoverAuthor.USER)
         .order_by(DiscoverMessage.seq.desc())
         .limit(1)
@@ -630,6 +706,72 @@ async def retry_message(session: AsyncSession, idea_id: uuid.UUID, message_id: u
     step = await check_can_start_turn(session, idea)
     message.state = DiscoverMessageState.NORMAL
     turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step)
+    return await _dispatch(session, idea, turn)
+
+
+async def _restart_trigger(session: AsyncSession, idea: DiscoverIdea, cut: DiscoverMessage) -> DiscoverMessage:
+    """The user message the discarded reply answered: its turn's trigger, or else the last active user message
+    before the cut. An agent reply always follows one, since every chat turn starts from a user message."""
+    turn = await session.get(DiscoverTurn, cut.turn_id) if cut.turn_id else None
+    trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn and turn.trigger_message_id else None
+    if trigger is None or trigger.author != DiscoverAuthor.USER or trigger.archived_at is not None:
+        trigger = await session.scalar(
+            active(select(DiscoverMessage))
+            .where(
+                DiscoverMessage.idea_id == idea.id,
+                DiscoverMessage.author == DiscoverAuthor.USER,
+                DiscoverMessage.seq < cut.seq,
+            )
+            .order_by(DiscoverMessage.seq.desc())
+            .limit(1)
+        )
+    if trigger is None:
+        raise MessageNotRestartableError("Nenhuma mensagem anterior para gerar uma nova resposta")
+    return trigger
+
+
+async def restart_from(
+    session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID, actor_id: uuid.UUID | None
+) -> IdeaRead:
+    """Discards an agent reply and everything after it, then asks the agent again (recomeçar conversas, D2).
+
+    One transaction under the idea's lock: every check runs before anything changes, so a refused restart
+    archives nothing. The messages are archived (never deleted), the session is dropped (the next turn sends
+    the active transcript instead), a draft generated after the cut is cleared, and a new chat turn answers
+    the message the discarded reply answered. Turns and their usage are kept.
+    """
+    idea = await lock_idea(session, idea_id)
+    cut = await restartable_message(session, idea, message_id)
+    if idea.active_turn_id is not None:
+        raise TurnInProgressError("O agente ainda está respondendo")
+    step = await check_discover_ready(session, idea.project_id, idea.kind)
+    impact = await restart_impact(session, idea, cut)
+    trigger = await _restart_trigger(session, idea, cut)
+
+    now = utcnow()
+    restart = DiscoverRestart(
+        id=uuid.uuid4(),
+        idea_id=idea.id,
+        message_id=cut.id,
+        actor_id=actor_id,
+        impact=impact.model_dump(mode="json", exclude={"message_id"}),
+        created_at=now,
+    )
+    session.add(restart)
+    await session.flush()
+    await session.execute(
+        update(DiscoverMessage)
+        .where(
+            DiscoverMessage.idea_id == idea.id, DiscoverMessage.seq >= cut.seq, DiscoverMessage.archived_at.is_(None)
+        )
+        .values(archived_at=now, restart_id=restart.id)
+    )
+    idea.agent_session_id = None
+    if impact.draft_discarded:
+        idea.draft_title = idea.draft_objective = idea.draft_prd = None
+        idea.drafted_at = None
+    trigger.state = DiscoverMessageState.NORMAL
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step)
     return await _dispatch(session, idea, turn)
 
 
