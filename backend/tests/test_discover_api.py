@@ -9,7 +9,7 @@ from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import DiscoverIdea, DiscoverMessage, DiscoverTurn, Epic, IdeaKind, UsageRecord
+from app.models import DiscoverIdea, DiscoverMessage, DiscoverRestart, DiscoverTurn, Epic, IdeaKind, UsageRecord, User
 from app.models.mixins import utcnow
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
@@ -17,12 +17,14 @@ from tests.conftest import (
     ADMIN_LOGIN,
     finish_discover_turn,
     make_agent,
+    make_epic,
     make_idea,
     make_project,
     run_db,
     runner_online,
     sync_runner,
 )
+from tests.test_discover_orchestration import six_message_idea
 from tests.test_websocket_protocol import receive_until
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. Quem vai exportar?"}
@@ -779,3 +781,126 @@ def test_archived_failed_message_cannot_be_retried(client: TestClient) -> None:
         archive_from(idea["id"], 1)
         response = client.post(f"/api/v1/ideas/{idea['id']}/messages/{idea['messages'][0]['id']}/retry")
     assert response.status_code == 409 and error_code(response) == "not_retryable"
+
+
+# ---------- restart from an agent reply (recomeçar conversas, D2/D5) ----------
+
+
+def restart_url(idea: dict[str, Any], seq: int, action: str = "restart") -> str:
+    message = next(m for m in idea["messages"] if m["seq"] == seq)
+    return f"/api/v1/ideas/{idea['id']}/messages/{message['id']}/{action}"
+
+
+def admin_id() -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        found = await session.scalar(select(User.id).where(User.github_login == ADMIN_LOGIN))
+        assert found is not None
+        return found
+
+    return run_db(work)
+
+
+def test_restart_preview_reports_the_impact_and_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        drafted = finish_discover_turn(client, idea, PRD, runner=runner)
+        response = client.get(restart_url(drafted, 4, "restart-preview"))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"message_id": drafted["messages"][3]["id"], "messages_count": 4, "draft_discarded": True}
+    after = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert len(after["messages"]) == 7 and after["draft"] is not None
+
+
+def test_restart_archives_the_branch_records_the_actor_and_broadcasts(client: TestClient) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        idea = six_message_idea(client, project, runner)
+        response = client.post(restart_url(idea, 4))
+        sent = dispatches(runner)
+        update_event = receive_until(
+            browser, lambda m: m["type"] == "DISCOVER_UPDATED" and m["idea_id"] == idea["id"]
+        )
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert [m["seq"] for m in body["messages"]] == [1, 2, 3]
+    assert body["active_turn"]["status"] == "running" and body["has_active_turn"] is True
+    assert sent[-1]["session_id"] is None and sent[-1]["message"] == "Só admins"
+    assert update_event == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"]}
+
+    async def audit(session: AsyncSession) -> tuple[uuid.UUID | None, dict[str, Any], bool]:
+        row = await session.scalar(select(DiscoverRestart).where(DiscoverRestart.idea_id == uuid.UUID(idea["id"])))
+        assert row is not None
+        return row.actor_id, row.impact, row.created_at is not None
+
+    assert run_db(audit) == (admin_id(), {"messages_count": 3, "draft_discarded": False}, True)
+    # The archived messages are gone from every read, the pending-questions check included.
+    assert [m["seq"] for m in client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("action", ["restart", "restart-preview"])
+def test_restart_refuses_messages_that_are_not_agent_replies(client: TestClient, action: str) -> None:
+    project = make_project(client)
+    method = client.post if action == "restart" else client.get
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        other = replied_idea(client, project, runner)
+        user = method(restart_url(failed, 1, action))
+        system = method(restart_url(failed, 2, action))
+        foreign = method(f"/api/v1/ideas/{failed['id']}/messages/{other['messages'][1]['id']}/{action}")
+        unknown = method(f"/api/v1/ideas/{failed['id']}/messages/{uuid.uuid4()}/{action}")
+
+    assert failed["messages"][1]["author"] == "system"
+    for refused in (user, system, foreign):
+        assert refused.status_code == 422 and error_code(refused) == "message_not_restartable", refused.text
+    assert unknown.status_code == 404
+
+
+def test_restart_of_a_discarded_idea_is_a_conflict(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/discard")
+        preview = client.get(restart_url(idea, 2, "restart-preview"))
+        response = client.post(restart_url(idea, 2))
+    for refused in (preview, response):
+        assert refused.status_code == 409 and error_code(refused) == "idea_not_refining"
+
+
+def test_restart_of_an_idea_with_epic_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+
+        async def link(session: AsyncSession) -> None:
+            found = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+            assert found is not None
+            found.epic_id = uuid.UUID(epic["id"])
+
+        run_db(link)
+        response = client.post(restart_url(idea, 2))
+    assert response.status_code == 422 and error_code(response) == "message_not_restartable"
+
+
+def test_restart_during_a_turn_or_without_runner_archives_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais"})
+        busy = client.post(restart_url(idea, 4))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+    offline = client.post(restart_url(idea, 4))
+
+    assert busy.status_code == 409 and error_code(busy) == "turn_in_progress"
+    assert offline.status_code == 409 and error_code(offline) == "runner_offline"
+    assert offline.json()["detail"] == "Nenhum Local Runner online para este projeto"
+    assert len(client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]) == 8

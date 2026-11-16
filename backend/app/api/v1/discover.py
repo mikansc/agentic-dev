@@ -16,6 +16,7 @@ from app.schemas.discover import (
     IdeaMessageCreate,
     IdeaPage,
     IdeaRead,
+    RestartPreview,
 )
 from app.services import discover as service
 from app.services import projects as project_service
@@ -62,6 +63,22 @@ async def answer_questions(idea_id: uuid.UUID, data: IdeaAnswersCreate, session:
 )
 async def retry_message(idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep) -> IdeaRead:
     return await service.retry_message(session, idea_id, message_id)
+
+
+@router.get("/ideas/{idea_id}/messages/{message_id}/restart-preview", response_model=RestartPreview)
+async def restart_preview(idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep) -> RestartPreview:
+    """What restarting from this agent reply would discard; the restart checks everything again."""
+    return await service.restart_preview(session, idea_id, message_id)
+
+
+@router.post(
+    "/ideas/{idea_id}/messages/{message_id}/restart", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def restart_from(
+    idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """Archives the reply and everything after it, and asks the agent again for the message before it."""
+    return await service.restart_from(session, idea_id, message_id, user.id)
 
 
 @router.post("/ideas/{idea_id}/turns/{turn_id}/cancel", response_model=IdeaRead)
