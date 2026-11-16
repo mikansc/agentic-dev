@@ -50,6 +50,8 @@ from tests.test_agent_env_dispatch import make_model
 from tests.test_websocket_protocol import receive_until, wait_for
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. **Quem** vai exportar?"}
+# The technical part of a restart impact, empty for a product idea (recomeçar conversas, D9).
+NOTHING_REVERTED = {"rounds_reverted": [], "decisions_reverted": []}
 
 
 def stored_idea(idea_id: str) -> DiscoverIdea:
@@ -588,7 +590,7 @@ def test_restart_from_the_second_reply_archives_it_and_everything_after(client: 
     # Archived, not deleted, and linked to the audited restart.
     (row,) = restarts_of(idea["id"])
     assert (row.message_id, row.actor_id, row.created_at is not None) == (uuid.UUID(idea["messages"][3]["id"]), actor.id, True)
-    assert row.impact == {"messages_count": 3, "draft_discarded": False, "reopens_product": False}
+    assert row.impact == {"messages_count": 3, "draft_discarded": False, "reopens_product": False, **NOTHING_REVERTED}
     assert [(m.seq, m.archived_at is not None, m.restart_id) for m in stored] == [
         (1, False, None), (2, False, None), (3, False, None), (4, True, row.id), (5, True, row.id), (6, True, row.id)
     ]
@@ -606,7 +608,7 @@ def test_restart_from_the_last_reply_archives_only_it(client: TestClient) -> Non
     assert [m["seq"] for m in restarted["messages"]] == [1, 2, 3, 4, 5]
     assert dispatch["message"] == "Em lote" and dispatch["session_id"] is None
     assert [(m["seq"], m["body"]) for m in finished["messages"][-2:]] == [(5, "Em lote"), (7, "Outra resposta")]
-    assert restarts_of(idea["id"])[0].impact == {"messages_count": 1, "draft_discarded": False, "reopens_product": False}
+    assert restarts_of(idea["id"])[0].impact == {"messages_count": 1, "draft_discarded": False, "reopens_product": False, **NOTHING_REVERTED}
 
 
 def test_restart_answers_the_question_card_again(client: TestClient) -> None:
@@ -665,7 +667,7 @@ def test_restart_before_the_draft_clears_it(client: TestClient) -> None:
     assert restarted["draft"] is None
     stored = stored_idea(idea["id"])
     assert (stored.draft_title, stored.draft_objective, stored.draft_prd, stored.drafted_at) == (None, None, None, None)
-    assert restarts_of(idea["id"])[0].impact == {"messages_count": 2, "draft_discarded": True, "reopens_product": False}
+    assert restarts_of(idea["id"])[0].impact == {"messages_count": 2, "draft_discarded": True, "reopens_product": False, **NOTHING_REVERTED}
     refused = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "prd": "P"})
     assert refused.status_code == 409 and refused.json()["code"] == "no_draft"
 

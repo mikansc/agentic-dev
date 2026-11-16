@@ -127,6 +127,10 @@ class RestartPreview(BaseModel):
     # The idea was confirmed into an epic in planning: restarting reopens it and puts the epic's product
     # in review, blocking the technical actions and the approval until the PRD is confirmed again (D6/D7).
     reopens_product: bool = False
+    # A technical restart (D9): the seqs of the rounds it reverts (the reply's round reopens, later ones are
+    # archived) and the keys of the decisions they changed, which go back to how they were before.
+    rounds_reverted: list[int] = Field(default_factory=list)
+    decisions_reverted: list[str] = Field(default_factory=list)
 
 
 class IdeaPage(BaseModel):

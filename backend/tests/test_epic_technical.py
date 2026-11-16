@@ -933,3 +933,117 @@ def test_revert_to_the_open_round_changes_nothing(client: TestClient) -> None:
     revert(epic, 2)
     after = client.get(epic_url(epic)).json()
     assert after == before
+
+
+def restart_url(idea: dict[str, Any], message: dict[str, Any], suffix: str = "restart") -> str:
+    return f"/api/v1/ideas/{idea['id']}/messages/{message['id']}/{suffix}"
+
+
+def agent_replies(client: TestClient, epic: dict[str, Any]) -> list[dict[str, Any]]:
+    return [m for m in conversation(client, epic)["messages"] if m["author"] == "agent"]
+
+
+def test_restart_from_a_closed_review_round_reverts_and_reopens_it(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = reviewed_epic(client, project, runner)
+        first, in_review = agent_replies(client, epic)
+        preview = client.get(restart_url(idea, in_review, "restart-preview"))
+        response = client.post(restart_url(idea, in_review))
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        restarted = conversation(client, epic)
+        body = client.get(epic_url(epic)).json()
+
+    assert preview.status_code == 200, preview.text
+    impact = preview.json()
+    assert (impact["rounds_reverted"], impact["decisions_reverted"]) == ([2], ["D1", "D2", "D3", "D4"])
+    assert impact["reopens_product"] is False and impact["draft_discarded"] is False
+    assert response.status_code == 202, response.text
+    # The review scope the reply answered triggers the new turn, with the reopened round's scope (CA-11).
+    assert dispatch["kind"] == "chat" and dispatch["message"].startswith("Rodada de revisão: D1, D2")
+    assert dispatch["context"]["review_scope"] == [{"key": "D1", "comment": "Rever"}, {"key": "D2", "comment": None}]
+    assert dispatch["session_id"] is None
+    assert [d["key"] for d in dispatch["context"]["decisions"]] == ["D1", "D2", "D3"]
+    assert dispatch["context"]["technical_summary"] == "## Arquitetura"
+    assert restarted["messages"][-1]["kind"] == "review_scope" and restarted["active_turn"] is not None
+    assert first["id"] in {m["id"] for m in restarted["messages"]}
+    assert body["open_round"]["kind"] == "review" and body["technical_revision"] == 3
+    assert [d["key"] for d in body["decisions"]] == ["D1", "D2", "D3"]
+    assert technical_rows(epic)["versions"] == [False, False, False, True, True, True]
+
+
+def test_restart_from_the_initial_round_reverts_every_decision(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = reviewed_epic(client, project, runner)
+        first = agent_replies(client, epic)[0]
+        impact = client.get(restart_url(idea, first, "restart-preview")).json()
+        assert client.post(restart_url(idea, first)).status_code == 202
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        restarted = conversation(client, epic)
+        body = client.get(epic_url(epic)).json()
+
+    assert (impact["rounds_reverted"], impact["decisions_reverted"]) == ([1, 2], ["D1", "D2", "D3", "D4"])
+    # The conversation's opening triggers the new turn again.
+    assert [(m["author"], m["kind"]) for m in restarted["messages"]] == [("system", "text")]
+    assert dispatch["message"] == restarted["messages"][0]["body"] and "review_scope" not in dispatch["context"]
+    assert body["decisions"] == [] and body["technical_summary"] is None
+    assert body["open_round"]["kind"] == "initial" and body["technical_revision"] == 3
+    assert technical_rows(epic) == {
+        "ideas": [False],
+        "rounds": [False, True],
+        "decisions": [True] * 4,
+        "versions": [True] * 6,
+    }
+
+
+def test_restart_in_the_open_round_reverts_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "E o cache?"}).status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        before = client.get(epic_url(epic)).json()
+        last = agent_replies(client, epic)[-1]
+        impact = client.get(restart_url(idea, last, "restart-preview")).json()
+        assert client.post(restart_url(idea, last)).status_code == 202
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        after = client.get(epic_url(epic)).json()
+
+    assert (impact["rounds_reverted"], impact["decisions_reverted"]) == ([], [])
+    assert dispatch["message"] == "E o cache?"
+    assert after["technical_revision"] == before["technical_revision"] == 1
+    assert after["open_round"] == before["open_round"] and after["decisions"] == before["decisions"]
+
+
+@pytest.mark.parametrize("blocker", ["executing", "product_in_review"])
+def test_technical_restart_needs_planning_without_product_in_review(client: TestClient, blocker: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = reviewed_epic(client, project, runner)
+        reply = agent_replies(client, epic)[-1]
+        if blocker == "product_in_review":
+            set_product_review(epic)
+        else:
+
+            async def executing(session: AsyncSession) -> None:
+                row = await session.get(Epic, uuid.UUID(epic["id"]))
+                assert row is not None
+                row.status = EpicStatus.EXECUTING
+
+            run_db(executing)
+        preview = client.get(restart_url(idea, reply, "restart-preview"))
+        response = client.post(restart_url(idea, reply))
+        body = client.get(epic_url(epic)).json()
+
+    code = "epic_state" if blocker == "executing" else "product_in_review"
+    for refused in (preview, response):
+        assert refused.status_code == 409 and refused.json()["code"] == code, refused.text
+    # Nothing was reverted (RF-13).
+    assert body["technical_revision"] == 2 and body["open_round"] is None
+    assert [d["key"] for d in body["decisions"]] == ["D1", "D3", "D4"]
+    assert len(agent_replies(client, epic)) == 2

@@ -28,6 +28,8 @@ from tests.test_discover_orchestration import six_message_idea
 from tests.test_websocket_protocol import receive_until
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. Quem vai exportar?"}
+# The technical part of a restart impact, empty for a product idea (recomeçar conversas, D9).
+NOTHING_REVERTED = {"rounds_reverted": [], "decisions_reverted": []}
 QUESTIONS = {
     "type": "questions",
     "text": "Duas decisões:",
@@ -814,6 +816,8 @@ def test_restart_preview_reports_the_impact_and_changes_nothing(client: TestClie
         "messages_count": 4,
         "draft_discarded": True,
         "reopens_product": False,
+        "rounds_reverted": [],
+        "decisions_reverted": [],
     }
     after = client.get(f"/api/v1/ideas/{idea['id']}").json()
     assert len(after["messages"]) == 7 and after["draft"] is not None
@@ -848,7 +852,7 @@ def test_restart_archives_the_branch_records_the_actor_and_broadcasts(client: Te
 
     assert run_db(audit) == (
         admin_id(),
-        {"messages_count": 3, "draft_discarded": False, "reopens_product": False},
+        {"messages_count": 3, "draft_discarded": False, "reopens_product": False, **NOTHING_REVERTED},
         True,
     )
     assert [m["seq"] for m in reread["messages"]] == [1, 2, 3]
@@ -1084,7 +1088,7 @@ def test_restart_reopens_the_product_of_an_epic_in_planning(client: TestClient) 
         assert row is not None
         return row.impact
 
-    assert run_db(audit) == {"messages_count": 2, "draft_discarded": True, "reopens_product": True}
+    assert run_db(audit) == {"messages_count": 2, "draft_discarded": True, "reopens_product": True, **NOTHING_REVERTED}
 
 
 def test_reconfirming_the_reopened_product_ends_the_review(client: TestClient) -> None:
