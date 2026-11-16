@@ -17,6 +17,7 @@ import {
   retryableMessage,
 } from '../components/discover/ideaState';
 import { MessageBubble } from '../components/discover/MessageBubble';
+import { RestartDialog } from '../components/discover/RestartDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -105,6 +106,8 @@ export function IdeaChatPage() {
   const cancel = useMutation({ mutationFn: (turnId: string) => api.cancelIdeaTurn(ideaId, turnId), onSuccess: apply });
   const close = useMutation({ mutationFn: () => api.closeIdea(ideaId), onSuccess: apply });
   const discard = useMutation({ mutationFn: () => api.discardIdea(ideaId), onSuccess: apply });
+  // The agent reply the restart dialog is open for.
+  const [restartFrom, setRestartFrom] = useState<string | null>(null);
 
   // "PRD gerado" banner: only when the generation finishes while this page is open (no auto navigation).
   const prdStatus = idea.data ? latestPrdStatus(idea.data) : null;
@@ -173,6 +176,7 @@ export function IdeaChatPage() {
                 canRetryTurn={refining && !turn && retryableErr?.id === m.id}
                 onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
                 retryingTurn={retryTurn.isPending}
+                onRestart={refining && !turn ? () => setRestartFrom(m.id) : undefined}
                 onAnswer={
                   refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
                 }
@@ -208,6 +212,7 @@ export function IdeaChatPage() {
           )}
         </ChatColumn>
       </Layout>
+      {restartFrom && <RestartDialog ideaId={current.id} messageId={restartFrom} onClose={() => setRestartFrom(null)} />}
     </Page>
   );
 }
