@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeIdea, makeIdeaMessage, renderWithProviders } from '../../test/utils';
-import { RestartDialog } from './RestartDialog';
+import { RestartDialog, revertedText } from './RestartDialog';
+
+const NOTHING_REVERTED = { rounds_reverted: [], decisions_reverted: [] };
 
 function apiError(status: number, body: object): AxiosError {
   const headers = new AxiosHeaders();
@@ -24,17 +26,18 @@ describe('RestartDialog', () => {
   it('shows the exact number of messages from the preview', async () => {
     const preview = vi
       .spyOn(api, 'restartPreview')
-      .mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false });
+      .mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false, ...NOTHING_REVERTED });
     renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={() => {}} />);
     expect(await screen.findByText('1 mensagem será arquivada.')).toBeInTheDocument();
     expect(preview).toHaveBeenCalledWith('i1', 'a1');
     expect(screen.queryByTestId('restart-draft-warning')).not.toBeInTheDocument();
     expect(screen.queryByTestId('restart-reopens-warning')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('restart-reverts-warning')).not.toBeInTheDocument();
     expect(confirmButton()).toBeEnabled();
   });
 
   it('warns that the PRD draft is discarded when the preview says so', async () => {
-    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 4, draft_discarded: true, reopens_product: false });
+    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 4, draft_discarded: true, reopens_product: false, ...NOTHING_REVERTED });
     renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={() => {}} />);
     expect(await screen.findByText('4 mensagens serão arquivadas.')).toBeInTheDocument();
     expect(screen.getByTestId('restart-draft-warning')).toHaveTextContent(/rascunho do PRD/i);
@@ -46,9 +49,30 @@ describe('RestartDialog', () => {
       messages_count: 2,
       draft_discarded: true,
       reopens_product: true,
+      ...NOTHING_REVERTED,
     });
     renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={() => {}} />);
     expect(await screen.findByTestId('restart-reopens-warning')).toHaveTextContent(/produto em revisão/i);
+  });
+
+  it('lists the rounds and decisions a technical restart reverts', async () => {
+    vi.spyOn(api, 'restartPreview').mockResolvedValue({
+      message_id: 'a1',
+      messages_count: 3,
+      draft_discarded: false,
+      reopens_product: false,
+      rounds_reverted: [1, 2],
+      decisions_reverted: ['D1', 'D2', 'D4'],
+    });
+    renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={() => {}} />);
+    const warning = await screen.findByTestId('restart-reverts-warning');
+    expect(warning).toHaveTextContent('As rodadas 1, 2 são revertidas e 3 decisões voltam ao estado anterior (D1, D2, D4).');
+    expect(warning).toHaveTextContent(/aprovação técnica é retirada/i);
+  });
+
+  it('names a single reverted round and decision', () => {
+    expect(revertedText([2], ['D3'])).toBe('A rodada 2 é revertida e a decisão D3 volta ao estado anterior.');
+    expect(revertedText([3], [])).toBe('A rodada 3 é revertida e nenhuma decisão muda.');
   });
 
   it('shows a preview error as the server sends it and cannot confirm', async () => {
@@ -61,7 +85,7 @@ describe('RestartDialog', () => {
   });
 
   it('restarts, refreshes the idea and closes', async () => {
-    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false });
+    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false, ...NOTHING_REVERTED });
     const restarted = makeIdea({ messages: [makeIdeaMessage({ id: 'u1' })] });
     const restart = vi.spyOn(api, 'restartIdea').mockResolvedValue(restarted);
     const onClose = vi.fn();
@@ -76,7 +100,7 @@ describe('RestartDialog', () => {
   });
 
   it('shows "no runner online" from the server and stays open', async () => {
-    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false });
+    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false, ...NOTHING_REVERTED });
     vi.spyOn(api, 'restartIdea').mockRejectedValue(
       apiError(409, { detail: 'Nenhum Local Runner online para este projeto', code: 'runner_offline' }),
     );
@@ -89,7 +113,7 @@ describe('RestartDialog', () => {
   });
 
   it('cancels without restarting', async () => {
-    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false });
+    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false, ...NOTHING_REVERTED });
     const restart = vi.spyOn(api, 'restartIdea');
     const onClose = vi.fn();
     renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={onClose} />);

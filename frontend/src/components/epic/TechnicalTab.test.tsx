@@ -263,3 +263,64 @@ describe('TechnicalTab with the product in review (recomeçar conversas, D6)', (
     expect(screen.getByRole('button', { name: 'Aprovar épico' })).toBeDisabled();
   });
 });
+
+describe('TechnicalTab restart (recomeçar conversas, D9)', () => {
+  const replied = {
+    ...conversation,
+    messages: [...conversation.messages, makeIdeaMessage({ id: 'a1', seq: 2, author: 'agent', body: 'Use OAuth.' })],
+  };
+  const refined = makeEpic({ technical_conversation_id: 'tc1', technical_revision: 1, technical_summary: '## Arq', decisions: [decision] });
+
+  it('restarts a closed round from an agent reply, showing what it reverts', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(replied);
+    const preview = vi.spyOn(api, 'restartPreview').mockResolvedValue({
+      message_id: 'a1',
+      messages_count: 2,
+      draft_discarded: false,
+      reopens_product: false,
+      rounds_reverted: [1],
+      decisions_reverted: ['D1'],
+    });
+    const restart = vi
+      .spyOn(api, 'restartIdea')
+      .mockResolvedValue({ ...conversation, epic_id: 'e1', project_id: 'p1', active_turn: makeIdeaTurn({ id: 't2' }) });
+    const { client } = render(refined);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await userEvent.click(screen.getByRole('button', { name: 'Ver conversa' }));
+    await userEvent.click(await screen.findByTestId('restart-from'));
+    expect(preview).toHaveBeenCalledWith('tc1', 'a1');
+    expect(await screen.findByTestId('restart-reverts-warning')).toHaveTextContent(
+      'A rodada 1 é revertida e a decisão D1 volta ao estado anterior.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^recomeçar$/i }));
+    expect(restart).toHaveBeenCalledWith('tc1', 'a1');
+    // The reverted epic is fetched again.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.epic('p1', 'e1') });
+  });
+
+  it('offers the restart in the open round, but not while the agent answers', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(replied);
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    expect(await screen.findByTestId('restart-from')).toBeInTheDocument();
+    vi.spyOn(api, 'getIdea').mockResolvedValue({ ...replied, active_turn: makeIdeaTurn({ id: 't2' }) });
+    render(makeEpic({ id: 'e2', technical_conversation_id: 'tc2', open_round: round }));
+    await waitFor(() => expect(screen.getAllByText('Use OAuth.')).toHaveLength(2));
+    expect(screen.getAllByTestId('restart-from')).toHaveLength(1);
+  });
+
+  it('does not offer the restart outside planning (RF-13)', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(replied);
+    render({ ...refined, status: 'executing' });
+    await userEvent.click(screen.getByRole('button', { name: 'Ver conversa' }));
+    expect(await screen.findByText('Use OAuth.')).toBeInTheDocument();
+    expect(screen.queryByTestId('restart-from')).not.toBeInTheDocument();
+  });
+
+  it('does not offer the restart with the product in review (RF-13)', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(replied);
+    const epic = makeEpic({ technical_conversation_id: 'tc1', open_round: round, product_in_review: true, source_idea_id: 'i1' });
+    renderWithProviders(withProject(<TechnicalTab epic={epic} />, online), { route: '/' });
+    expect(await screen.findByText('Use OAuth.')).toBeInTheDocument();
+    expect(screen.queryByTestId('restart-from')).not.toBeInTheDocument();
+  });
+});

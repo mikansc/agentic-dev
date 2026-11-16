@@ -17,6 +17,8 @@ import {
 import type { Idea, Pipeline } from '../types/api';
 import { IdeaChatPage } from './IdeaChatPage';
 
+const NOTHING_REVERTED = { rounds_reverted: [], decisions_reverted: [] };
+
 function pipelineWithDiscover(linked = true): Pipeline {
   return { ...emptyPipeline(), discover: linked ? [{ agent_id: 'disc', chain_previous: false }] : [] };
 }
@@ -436,7 +438,7 @@ describe('IdeaChatPage', () => {
       const messages = conversation();
       renderPage(makeIdea({ messages }));
       await screen.findByText('Entendido.');
-      vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a2', messages_count: 1, draft_discarded: false, reopens_product: false });
+      vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a2', messages_count: 1, draft_discarded: false, reopens_product: false, ...NOTHING_REVERTED });
       const restarted = makeIdea({ messages: messages.slice(0, 3), active_turn: makeIdeaTurn(), has_active_turn: true });
       const restart = vi.spyOn(api, 'restartIdea').mockResolvedValue(restarted);
       vi.mocked(api.getIdea).mockResolvedValue(restarted);
