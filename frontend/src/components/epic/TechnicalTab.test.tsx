@@ -116,6 +116,23 @@ describe('TechnicalTab (feature 029)', () => {
     expect(close).toHaveBeenCalledWith('p1', 'e1');
   });
 
+  it('retries the failed turn of the system message that opened the round', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      retry_turn_id: 't1',
+      messages: [
+        ...conversation.messages,
+        makeIdeaMessage({ id: 'e1', seq: 2, author: 'system', kind: 'error', turn_id: 't1', body: 'boom' }),
+      ],
+    });
+    const retryTurn = vi
+      .spyOn(api, 'retryIdeaTurn')
+      .mockResolvedValue({ ...conversation, active_turn: makeIdeaTurn({ id: 't2' }) });
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await userEvent.click(await screen.findByRole('button', { name: /tentar novamente/i }));
+    expect(retryTurn).toHaveBeenCalledWith('tc1', 't1');
+  });
+
   it('shows the technical close status in the conversation', async () => {
     vi.spyOn(api, 'getIdea').mockResolvedValue({
       ...conversation,

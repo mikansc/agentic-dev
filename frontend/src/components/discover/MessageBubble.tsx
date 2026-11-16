@@ -92,6 +92,10 @@ interface Props {
   canRetry?: boolean;
   onRetry?: () => void;
   retrying?: boolean;
+  /** An error message of the latest failed chat turn, which can run again on the same message. */
+  canRetryTurn?: boolean;
+  onRetryTurn?: () => void;
+  retryingTurn?: boolean;
   onAnswer?: (answers: DiscoverAnswer[]) => void;
   answerDisabled?: boolean;
   /** Link of the PRD review, for a ready prd_status line. */
@@ -108,6 +112,9 @@ export function MessageBubble({
   canRetry,
   onRetry,
   retrying,
+  canRetryTurn,
+  onRetryTurn,
+  retryingTurn,
   onAnswer,
   answerDisabled,
   reviewHref,
@@ -119,7 +126,12 @@ export function MessageBubble({
     return (
       <Alert role="alert" data-testid="message-error">
         <AlertTriangle size={14} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
-        <span>{body}</span>
+        <span style={{ flex: 1 }}>{body}</span>
+        {canRetryTurn && onRetryTurn && (
+          <Button type="button" $variant="ghost" onClick={onRetryTurn} disabled={retryingTurn}>
+            <RotateCcw size={12} aria-hidden /> Tentar novamente
+          </Button>
+        )}
       </Alert>
     );
   }

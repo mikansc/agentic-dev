@@ -926,6 +926,8 @@ export interface Idea extends IdeaSummary {
   draft: IdeaDraft | null;
   closed_at: string | null;
   discarded_at: string | null;
+  /** The latest turn when it is a failed chat turn: what "Tentar novamente" runs again. */
+  retry_turn_id: string | null;
 }
 
 export interface IdeaConfirm {

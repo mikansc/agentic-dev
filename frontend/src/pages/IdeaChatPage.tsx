@@ -13,6 +13,7 @@ import {
   chatBlockReason,
   latestPrdStatus,
   pendingQuestions,
+  retryableError,
   retryableMessage,
 } from '../components/discover/ideaState';
 import { MessageBubble } from '../components/discover/MessageBubble';
@@ -69,7 +70,7 @@ const CONFLICT_TEXT: Record<string, string> = {
   questions_pending: 'Responda às perguntas acima antes de escrever.',
   runner_offline: 'Runner offline: conecte um runner ao projeto para continuar.',
   idea_not_refining: 'Esta ideia não está mais em refinamento.',
-  not_retryable: 'Só a última mensagem que falhou pode ser reenviada.',
+  not_retryable: 'Só a última mensagem ou o último turno que falhou pode ser tentado novamente.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
 };
@@ -100,6 +101,7 @@ export function IdeaChatPage() {
     onSuccess: apply,
   });
   const retry = useMutation({ mutationFn: (messageId: string) => api.retryIdeaMessage(ideaId, messageId), onSuccess: apply });
+  const retryTurn = useMutation({ mutationFn: (turnId: string) => api.retryIdeaTurn(ideaId, turnId), onSuccess: apply });
   const cancel = useMutation({ mutationFn: (turnId: string) => api.cancelIdeaTurn(ideaId, turnId), onSuccess: apply });
   const close = useMutation({ mutationFn: () => api.closeIdea(ideaId), onSuccess: apply });
   const discard = useMutation({ mutationFn: () => api.discardIdea(ideaId), onSuccess: apply });
@@ -131,10 +133,11 @@ export function IdeaChatPage() {
   const turn = current.active_turn;
   const pending = pendingQuestions(current);
   const retryable = retryableMessage(current);
+  const retryableErr = retryableError(current);
   const answers = answersByQuestion(current);
   const reviewHref = ideaReviewPath(project.id, current.id);
-  const lastError = [send, answer, retry, cancel, close].find((m) => m.error)?.error;
-  const missing = agentMissing || [send, answer, retry, close].some((m) => isAgentMissing(m.error));
+  const lastError = [send, answer, retry, retryTurn, cancel, close].find((m) => m.error)?.error;
+  const missing = agentMissing || [send, answer, retry, retryTurn, close].some((m) => isAgentMissing(m.error));
   const blockedReason =
     chatBlockReason(current, online) ?? (missing ? <AgentMissingNotice projectId={project.id} /> : null);
 
@@ -167,6 +170,9 @@ export function IdeaChatPage() {
                 canRetry={refining && !turn && retryable?.id === m.id}
                 onRetry={() => retry.mutate(m.id)}
                 retrying={retry.isPending}
+                canRetryTurn={refining && !turn && retryableErr?.id === m.id}
+                onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
+                retryingTurn={retryTurn.isPending}
                 onAnswer={
                   refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
                 }
