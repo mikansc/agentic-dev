@@ -484,6 +484,7 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     idea = await get_idea(session, idea_id)
     messages: Sequence[DiscoverMessage] = await list_messages(session, idea.id)
     active = await session.get(DiscoverTurn, idea.active_turn_id) if idea.active_turn_id else None
+    latest = await latest_turn(session, idea.id) if active is None and idea.status == IdeaStatus.REFINING else None
     return IdeaRead(
         **idea_summary(idea).model_dump(),
         initial_text=idea.initial_text,
@@ -492,6 +493,7 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
         draft=idea_draft(idea),
         closed_at=idea.closed_at,
         discarded_at=idea.discarded_at,
+        retry_turn_id=latest.id if latest is not None and is_retryable_turn(latest) else None,
     )
 
 

@@ -905,3 +905,105 @@ def test_restart_during_a_turn_or_without_runner_archives_nothing(client: TestCl
     assert offline.status_code == 409 and error_code(offline) == "runner_offline"
     assert offline.json()["detail"] == "Nenhum Local Runner online para este projeto"
     assert len(client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]) == 8
+
+
+# ---------- retry a failed turn (tentar novamente, D4) ----------
+
+
+def retry_turn_url(idea: dict[str, Any], turn_id: str) -> str:
+    return f"/api/v1/ideas/{idea['id']}/turns/{turn_id}/retry"
+
+
+def test_retry_turn_runs_the_failed_turn_again_and_archives_its_error(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        turn_id = failed["retry_turn_id"]
+        response = client.post(retry_turn_url(idea, turn_id))
+        sent = dispatches(runner)
+        # Read while the runner is online: losing it would fail the new turn with an error message.
+        reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
+
+    assert turn_id == failed["messages"][-1]["turn_id"] == idea["active_turn"]["id"]
+    assert response.status_code == 202, response.text
+    body = response.json()
+    # The error is gone from the chat, the trigger is sent again in a new turn and nothing is retryable now.
+    assert [(m["kind"], m["state"]) for m in body["messages"]] == [("text", "normal")]
+    assert body["messages"][0]["turn_id"] == body["active_turn"]["id"] != turn_id
+    assert body["retry_turn_id"] is None and reread["retry_turn_id"] is None
+    assert sent[-1]["message"] == "Primeira" and sent[-1]["turn_id"] == body["active_turn"]["id"]
+
+    async def archived(session: AsyncSession) -> list[tuple[str, bool, uuid.UUID | None]]:
+        rows = await session.scalars(
+            select(DiscoverMessage).where(DiscoverMessage.idea_id == uuid.UUID(idea["id"])).order_by(DiscoverMessage.seq)
+        )
+        return [(m.kind, m.archived_at is not None, m.restart_id) for m in rows]
+
+    assert run_db(archived) == [("text", False, None), ("error", True, None)]
+    assert run_db(lambda s: s.scalar(select(func.count()).select_from(DiscoverRestart))) == 0
+
+
+def test_retry_turn_again_after_a_second_failure_keeps_a_single_error(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+        sync_runner(runner)
+        again = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom 2")
+
+    assert [(m["kind"], m["body"]) for m in again["messages"]] == [("text", "Primeira"), ("error", "boom 2")]
+    assert again["retry_turn_id"] == again["messages"][-1]["turn_id"] != failed["retry_turn_id"]
+
+
+def test_retry_turn_is_not_offered_for_a_failed_close(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        sync_runner(runner)
+        closed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        response = client.post(retry_turn_url(idea, closed["messages"][-1]["turn_id"]))
+
+    assert closed["retry_turn_id"] is None
+    assert response.status_code == 409 and error_code(response) == "not_retryable"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == closed["messages"]
+
+
+def test_retry_turn_refuses_older_running_and_unknown_turns(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Segunda"})
+        running = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        older = client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+        current = client.post(retry_turn_url(idea, running["active_turn"]["id"]))
+        unknown = client.post(retry_turn_url(idea, str(uuid.uuid4())))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+    assert running["retry_turn_id"] is None
+    for refused in (older, current):
+        assert refused.status_code == 409 and error_code(refused) == "not_retryable", refused.text
+    assert unknown.status_code == 404
+
+
+def test_retry_turn_without_runner_or_on_a_discarded_idea_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+    offline = client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+    unchanged = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    client.post(f"/api/v1/ideas/{idea['id']}/discard")
+    discarded = client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+
+    assert offline.status_code == 409 and error_code(offline) == "runner_offline"
+    assert unchanged["messages"] == failed["messages"] and unchanged["retry_turn_id"] == failed["retry_turn_id"]
+    assert discarded.status_code == 409 and error_code(discarded) == "idea_not_refining"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["retry_turn_id"] is None
