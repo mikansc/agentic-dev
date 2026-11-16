@@ -34,6 +34,8 @@ export function RestartDialog({
       queryClient.setQueryData(queryKeys.idea(idea.id), idea);
       void queryClient.invalidateQueries({ queryKey: queryKeys.idea(idea.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.ideas(idea.project_id) });
+      // A reopened product changes its epic (EPIC_UPDATED also refreshes it).
+      if (idea.epic_id) void queryClient.invalidateQueries({ queryKey: queryKeys.epic(idea.project_id, idea.epic_id) });
       onClose();
     },
   });
@@ -53,6 +55,12 @@ export function RestartDialog({
             {impact.draft_discarded && (
               <p style={{ margin: '6px 0 0' }} data-testid="restart-draft-warning">
                 O rascunho do PRD gerado nesta parte da conversa será descartado.
+              </p>
+            )}
+            {impact.reopens_product && (
+              <p style={{ margin: '6px 0 0' }} data-testid="restart-reopens-warning">
+                A ideia volta para refinamento e o épico fica com o produto em revisão: o refinamento técnico e a
+                aprovação ficam bloqueados até você confirmar o PRD novo. O PRD aprovado continua no épico até lá.
               </p>
             )}
           </div>

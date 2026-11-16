@@ -229,3 +229,37 @@ describe('TechnicalTab approval (feature 029, US3)', () => {
     expect(screen.queryByRole('button', { name: 'Aprovar épico' })).not.toBeInTheDocument();
   });
 });
+
+describe('TechnicalTab with the product in review (recomeçar conversas, D6)', () => {
+  const renderInReview = (epic: Epic) =>
+    renderWithProviders(withProject(<TechnicalTab epic={{ ...epic, product_in_review: true, source_idea_id: 'i1' }} />, online), {
+      route: '/',
+    });
+
+  it('cannot start the refinement and says why, with the way back to the product', () => {
+    renderInReview(makeEpic());
+    expect(screen.getByRole('button', { name: 'Iniciar refinamento técnico' })).toBeDisabled();
+    const notice = screen.getByTestId('product-review-notice');
+    expect(within(notice).getByRole('link', { name: /voltar à conversa de produto/i })).toHaveAttribute(
+      'href',
+      '/projects/p1/discover/i1',
+    );
+  });
+
+  it('blocks the open round: no closing and no messages', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    renderInReview(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await screen.findByText('Refinamento técnico do épico «Auth».');
+    expect(screen.getByRole('button', { name: 'Fechar refinamento' })).toBeDisabled();
+    expect(screen.getByRole('textbox')).toBeDisabled();
+    expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent(/produto em revisão/i);
+  });
+
+  it('disables the approval of a refined epic', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    renderInReview(
+      makeEpic({ technical_conversation_id: 'tc1', technical_revision: 1, technical_summary: '## Arq', decisions: [decision] }),
+    );
+    expect(screen.getByRole('button', { name: 'Aprovar épico' })).toBeDisabled();
+  });
+});

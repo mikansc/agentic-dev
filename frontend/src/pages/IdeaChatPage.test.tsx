@@ -6,6 +6,7 @@ import { formatDate } from '../components/tokens/TokenList';
 import { api } from '../services/api';
 import {
   emptyPipeline,
+  makeEpic,
   makeIdea,
   makeIdeaMessage,
   makeIdeaTurn,
@@ -20,8 +21,10 @@ function pipelineWithDiscover(linked = true): Pipeline {
   return { ...emptyPipeline(), discover: linked ? [{ agent_id: 'disc', chain_previous: false }] : [] };
 }
 
-function renderPage(idea: Idea, { online = true, pipeline = pipelineWithDiscover() } = {}) {
+function renderPage(idea: Idea, { online = true, pipeline = pipelineWithDiscover(), epic = makeEpic({ id: 'd7' }) } = {}) {
   vi.spyOn(api, 'getIdea').mockResolvedValue(idea);
+  // The epic a closed idea was confirmed into, read to know whether its product can be reopened.
+  vi.spyOn(api, 'getEpic').mockResolvedValue(epic);
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
   return renderWithProviders(withProject(<IdeaChatPage />, makeProject({ runner_online: online })), {
     route: `/projects/p1/discover/${idea.id}`,
@@ -382,6 +385,47 @@ describe('IdeaChatPage', () => {
       expect(restartButtons()).toHaveLength(0);
     });
 
+    it('offers it on a closed idea whose epic is in planning', async () => {
+      renderPage(makeIdea({ messages: conversation(), status: 'closed', epic_id: 'd7' }));
+      await screen.findByText('Entendido.');
+      await waitFor(() => expect(restartButtons()).toHaveLength(2));
+      expect(api.getEpic).toHaveBeenCalledWith('p1', 'd7');
+    });
+
+    it.each(['preparing', 'prepare_failed', 'executing', 'ready_for_merge', 'completed'] as const)(
+      'hides it on a closed idea whose epic is %s',
+      async (status) => {
+        renderPage(makeIdea({ messages: conversation(), status: 'closed', epic_id: 'd7' }), {
+          epic: makeEpic({ id: 'd7', status }),
+        });
+        await screen.findByText('Entendido.');
+        await waitFor(() => expect(api.getEpic).toHaveBeenCalled());
+        expect(restartButtons()).toHaveLength(0);
+      },
+    );
+
+    it('hides it on a closed idea whose epic is archived or already in review', async () => {
+      const closed = makeIdea({ messages: conversation(), status: 'closed', epic_id: 'd7' });
+      const { unmount } = renderPage(closed, { epic: makeEpic({ id: 'd7', archived_at: '2026-10-29T10:00:00Z' }) });
+      await screen.findByText('Entendido.');
+      await waitFor(() => expect(api.getEpic).toHaveBeenCalled());
+      expect(restartButtons()).toHaveLength(0);
+      unmount();
+
+      renderPage(closed, { epic: makeEpic({ id: 'd7', product_in_review: true }) });
+      await screen.findByText('Entendido.');
+      await waitFor(() => expect(api.getEpic).toHaveBeenCalled());
+      expect(restartButtons()).toHaveLength(0);
+    });
+
+    it('offers no discard on the reopened idea of an epic, only the way to it', async () => {
+      renderPage(makeIdea({ messages: conversation(), epic_id: 'd7' }));
+      await screen.findByText('Entendido.');
+      const side = within(card());
+      expect(side.getByRole('link', { name: /ver épico/i })).toHaveAttribute('href', '/projects/p1/epics/d7');
+      expect(side.queryByRole('button', { name: /descartar/i })).not.toBeInTheDocument();
+    });
+
     it('hides it on a discarded idea', async () => {
       renderPage(makeIdea({ messages: conversation(), status: 'discarded', discarded_at: '2026-10-29T10:00:00Z' }));
       await screen.findByText('Entendido.');
@@ -392,7 +436,7 @@ describe('IdeaChatPage', () => {
       const messages = conversation();
       renderPage(makeIdea({ messages }));
       await screen.findByText('Entendido.');
-      vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a2', messages_count: 1, draft_discarded: false });
+      vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a2', messages_count: 1, draft_discarded: false, reopens_product: false });
       const restarted = makeIdea({ messages: messages.slice(0, 3), active_turn: makeIdeaTurn(), has_active_turn: true });
       const restart = vi.spyOn(api, 'restartIdea').mockResolvedValue(restarted);
       vi.mocked(api.getIdea).mockResolvedValue(restarted);
