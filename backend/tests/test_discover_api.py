@@ -5,26 +5,31 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import DiscoverIdea, DiscoverTurn, Epic, IdeaKind, UsageRecord
+from app.models import DiscoverIdea, DiscoverMessage, DiscoverRestart, DiscoverTurn, Epic, IdeaKind, UsageRecord, User
+from app.models.mixins import utcnow
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
 from tests.conftest import (
     ADMIN_LOGIN,
     finish_discover_turn,
     make_agent,
+    make_epic,
     make_idea,
     make_project,
     run_db,
     runner_online,
     sync_runner,
 )
+from tests.test_discover_orchestration import six_message_idea
 from tests.test_websocket_protocol import receive_until
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. Quem vai exportar?"}
+# The technical part of a restart impact, empty for a product idea (recomeçar conversas, D9).
+NOTHING_REVERTED = {"rounds_reverted": [], "decisions_reverted": []}
 QUESTIONS = {
     "type": "questions",
     "text": "Duas decisões:",
@@ -732,3 +737,422 @@ def test_make_idea_helper_goes_through_the_route(client: TestClient) -> None:
     with runner_online(client, project):
         idea = make_idea(client, project["id"])
     assert idea["active_turn"] is not None and idea["messages"][0]["kind"] == "text"
+
+
+# ---------- archived messages (recomeçar conversas, D1) ----------
+
+
+def archive_from(idea_id: str, seq: int) -> None:
+    """Archives the idea's messages from `seq` on, as a restart does."""
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(
+            update(DiscoverMessage)
+            .where(DiscoverMessage.idea_id == uuid.UUID(idea_id), DiscoverMessage.seq >= seq)
+            .values(archived_at=utcnow())
+        )
+
+    run_db(work)
+
+
+def test_archived_messages_leave_the_conversation(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, _ = questions_idea(client, project, runner)
+        archive_from(idea["id"], 2)
+        read = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        # The archived questions card no longer blocks the chat, and seqs keep growing past it.
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Outra direção"})
+        dispatch = dispatches(runner)[-1]
+
+    assert [m["seq"] for m in read["messages"]] == [1]
+    assert response.status_code == 202, response.text
+    assert [(m["seq"], m["body"]) for m in response.json()["messages"]] == [
+        (1, "Quero exportar relatórios em PDF"),
+        (3, "Outra direção"),
+    ]
+    assert dispatch["transcript"] == "### Usuário\nQuero exportar relatórios em PDF"
+
+
+def test_archived_failed_message_cannot_be_retried(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        archive_from(idea["id"], 1)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages/{idea['messages'][0]['id']}/retry")
+    assert response.status_code == 409 and error_code(response) == "not_retryable"
+
+
+# ---------- restart from an agent reply (recomeçar conversas, D2/D5) ----------
+
+
+def restart_url(idea: dict[str, Any], seq: int, action: str = "restart") -> str:
+    message = next(m for m in idea["messages"] if m["seq"] == seq)
+    return f"/api/v1/ideas/{idea['id']}/messages/{message['id']}/{action}"
+
+
+def admin_id() -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        found = await session.scalar(select(User.id).where(User.github_login == ADMIN_LOGIN))
+        assert found is not None
+        return found
+
+    return run_db(work)
+
+
+def test_restart_preview_reports_the_impact_and_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        drafted = finish_discover_turn(client, idea, PRD, runner=runner)
+        response = client.get(restart_url(drafted, 4, "restart-preview"))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "message_id": drafted["messages"][3]["id"],
+        "messages_count": 4,
+        "draft_discarded": True,
+        "reopens_product": False,
+        "rounds_reverted": [],
+        "decisions_reverted": [],
+    }
+    after = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert len(after["messages"]) == 7 and after["draft"] is not None
+
+
+def test_restart_archives_the_branch_records_the_actor_and_broadcasts(client: TestClient) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        idea = six_message_idea(client, project, runner)
+        response = client.post(restart_url(idea, 4))
+        sent = dispatches(runner)
+        update_event = receive_until(
+            browser, lambda m: m["type"] == "DISCOVER_UPDATED" and m["idea_id"] == idea["id"]
+        )
+        # Read while the runner is online: losing it would fail the new turn with an error message.
+        reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert [m["seq"] for m in body["messages"]] == [1, 2, 3]
+    assert body["active_turn"]["status"] == "running" and body["has_active_turn"] is True
+    assert sent[-1]["session_id"] is None and sent[-1]["message"] == "Só admins"
+    assert update_event == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"]}
+
+    async def audit(session: AsyncSession) -> tuple[uuid.UUID | None, dict[str, Any], bool]:
+        row = await session.scalar(select(DiscoverRestart).where(DiscoverRestart.idea_id == uuid.UUID(idea["id"])))
+        assert row is not None
+        return row.actor_id, row.impact, row.created_at is not None
+
+    assert run_db(audit) == (
+        admin_id(),
+        {"messages_count": 3, "draft_discarded": False, "reopens_product": False, **NOTHING_REVERTED},
+        True,
+    )
+    assert [m["seq"] for m in reread["messages"]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("action", ["restart", "restart-preview"])
+def test_restart_refuses_messages_that_are_not_agent_replies(client: TestClient, action: str) -> None:
+    project = make_project(client)
+    method = client.post if action == "restart" else client.get
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        other = replied_idea(client, project, runner)
+        user = method(restart_url(failed, 1, action))
+        system = method(restart_url(failed, 2, action))
+        foreign = method(f"/api/v1/ideas/{failed['id']}/messages/{other['messages'][1]['id']}/{action}")
+        unknown = method(f"/api/v1/ideas/{failed['id']}/messages/{uuid.uuid4()}/{action}")
+
+    assert failed["messages"][1]["author"] == "system"
+    for refused in (user, system, foreign):
+        assert refused.status_code == 422 and error_code(refused) == "message_not_restartable", refused.text
+    assert unknown.status_code == 404
+
+
+def test_restart_of_a_discarded_idea_is_a_conflict(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/discard")
+        preview = client.get(restart_url(idea, 2, "restart-preview"))
+        response = client.post(restart_url(idea, 2))
+    for refused in (preview, response):
+        assert refused.status_code == 409 and error_code(refused) == "idea_not_refining"
+
+
+def test_restart_of_an_idea_with_epic_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+
+        async def link(session: AsyncSession) -> None:
+            found = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+            assert found is not None
+            found.epic_id = uuid.UUID(epic["id"])
+
+        run_db(link)
+        response = client.post(restart_url(idea, 2))
+    assert response.status_code == 422 and error_code(response) == "message_not_restartable"
+
+
+def test_restart_during_a_turn_or_without_runner_archives_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais"})
+        busy = client.post(restart_url(idea, 4))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+    offline = client.post(restart_url(idea, 4))
+
+    assert busy.status_code == 409 and error_code(busy) == "turn_in_progress"
+    assert offline.status_code == 409 and error_code(offline) == "runner_offline"
+    assert offline.json()["detail"] == "Nenhum Local Runner online para este projeto"
+    assert len(client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]) == 8
+
+
+# ---------- retry a failed turn (tentar novamente, D4) ----------
+
+
+def retry_turn_url(idea: dict[str, Any], turn_id: str) -> str:
+    return f"/api/v1/ideas/{idea['id']}/turns/{turn_id}/retry"
+
+
+def test_retry_turn_runs_the_failed_turn_again_and_archives_its_error(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        turn_id = failed["retry_turn_id"]
+        response = client.post(retry_turn_url(idea, turn_id))
+        sent = dispatches(runner)
+        # Read while the runner is online: losing it would fail the new turn with an error message.
+        reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
+
+    assert turn_id == failed["messages"][-1]["turn_id"] == idea["active_turn"]["id"]
+    assert response.status_code == 202, response.text
+    body = response.json()
+    # The error is gone from the chat, the trigger is sent again in a new turn and nothing is retryable now.
+    assert [(m["kind"], m["state"]) for m in body["messages"]] == [("text", "normal")]
+    assert body["messages"][0]["turn_id"] == body["active_turn"]["id"] != turn_id
+    assert body["retry_turn_id"] is None and reread["retry_turn_id"] is None
+    assert sent[-1]["message"] == "Primeira" and sent[-1]["turn_id"] == body["active_turn"]["id"]
+
+    async def archived(session: AsyncSession) -> list[tuple[str, bool, uuid.UUID | None]]:
+        rows = await session.scalars(
+            select(DiscoverMessage).where(DiscoverMessage.idea_id == uuid.UUID(idea["id"])).order_by(DiscoverMessage.seq)
+        )
+        return [(m.kind, m.archived_at is not None, m.restart_id) for m in rows]
+
+    assert run_db(archived) == [("text", False, None), ("error", True, None)]
+    assert run_db(lambda s: s.scalar(select(func.count()).select_from(DiscoverRestart))) == 0
+
+
+def test_retry_turn_again_after_a_second_failure_keeps_a_single_error(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+        sync_runner(runner)
+        again = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom 2")
+
+    assert [(m["kind"], m["body"]) for m in again["messages"]] == [("text", "Primeira"), ("error", "boom 2")]
+    assert again["retry_turn_id"] == again["messages"][-1]["turn_id"] != failed["retry_turn_id"]
+
+
+def test_retry_turn_is_not_offered_for_a_failed_close(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = replied_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        sync_runner(runner)
+        closed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        response = client.post(retry_turn_url(idea, closed["messages"][-1]["turn_id"]))
+
+    assert closed["retry_turn_id"] is None
+    assert response.status_code == 409 and error_code(response) == "not_retryable"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == closed["messages"]
+
+
+def test_retry_turn_refuses_older_running_and_unknown_turns(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Segunda"})
+        running = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        older = client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+        current = client.post(retry_turn_url(idea, running["active_turn"]["id"]))
+        unknown = client.post(retry_turn_url(idea, str(uuid.uuid4())))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+    assert running["retry_turn_id"] is None
+    for refused in (older, current):
+        assert refused.status_code == 409 and error_code(refused) == "not_retryable", refused.text
+    assert unknown.status_code == 404
+
+
+def test_retry_turn_without_runner_or_on_a_discarded_idea_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+    offline = client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+    unchanged = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    client.post(f"/api/v1/ideas/{idea['id']}/discard")
+    discarded = client.post(retry_turn_url(idea, failed["retry_turn_id"]))
+
+    assert offline.status_code == 409 and error_code(offline) == "runner_offline"
+    assert unchanged["messages"] == failed["messages"] and unchanged["retry_turn_id"] == failed["retry_turn_id"]
+    assert discarded.status_code == 409 and error_code(discarded) == "idea_not_refining"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["retry_turn_id"] is None
+
+
+# ---------- reopen the product of an epic in planning (recomeçar conversas, D6/D7) ----------
+
+
+def confirmed_idea(client: TestClient, project: dict[str, Any], runner: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An idea confirmed into an epic (user 1, agent 2, prd_status 3), and the epic."""
+    idea = drafted_idea(client, project, runner)
+    response = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={k: PRD[k] for k in ("title", "objective", "prd")})
+    assert response.status_code == 201, response.text
+    epic = client.get(f"/api/v1/projects/{project['id']}/epics/{response.json()['epic_id']}").json()
+    return response.json()["idea"], epic
+
+
+def epic_of(epic: dict[str, Any], suffix: str = "") -> str:
+    return f"/api/v1/projects/{epic['project_id']}/epics/{epic['id']}{suffix}"
+
+
+def set_epic(epic: dict[str, Any], **values: Any) -> None:
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        for name, value in values.items():
+            setattr(row, name, value)
+
+    run_db(work)
+
+
+def test_restart_reopens_the_product_of_an_epic_in_planning(client: TestClient) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        idea, epic = confirmed_idea(client, project, runner)
+        preview = client.get(restart_url(idea, 2, "restart-preview"))
+        response = client.post(restart_url(idea, 2))
+        epic_event = receive_until(browser, lambda m: m["type"] == "EPIC_UPDATED" and m["product_in_review"])
+        in_review = client.get(epic_of(epic)).json()
+        technical = client.post(epic_of(epic, "/technical/start"))
+        # The reopened conversation goes on, and can be restarted again without reopening anything.
+        reopened = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        again = client.get(restart_url(reopened, 4, "restart-preview"))
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["reopens_product"] is True and preview.json()["draft_discarded"] is True
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["status"] == "refining" and body["closed_at"] is None and body["epic_id"] == epic["id"]
+    assert body["active_turn"]["status"] == "running" and [m["seq"] for m in body["messages"]] == [1]
+    assert epic_event == {
+        "type": "EPIC_UPDATED",
+        "epic_id": epic["id"],
+        "status": "planning",
+        "archived": False,
+        "product_in_review": True,
+    }
+    # The approved PRD stays in the epic until the new one is confirmed (RF-11).
+    assert in_review["product_in_review"] is True and in_review["status"] == "planning"
+    assert (in_review["prd"], in_review["prd_approved_at"]) == (epic["prd"], epic["prd_approved_at"])
+    assert technical.status_code == 409 and error_code(technical) == "product_in_review"
+    assert again.status_code == 200 and again.json()["reopens_product"] is False
+
+    async def audit(session: AsyncSession) -> dict[str, Any]:
+        row = await session.scalar(select(DiscoverRestart).where(DiscoverRestart.idea_id == uuid.UUID(idea["id"])))
+        assert row is not None
+        return row.impact
+
+    assert run_db(audit) == {"messages_count": 2, "draft_discarded": True, "reopens_product": True, **NOTHING_REVERTED}
+
+
+def test_reconfirming_the_reopened_product_ends_the_review(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, epic = confirmed_idea(client, project, runner)
+        assert client.post(restart_url(idea, 2)).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        new_prd = {**PRD, "prd": "# PRD v2"}
+        finish_discover_turn(client, idea, new_prd, runner=runner)
+        confirmed = client.post(
+            f"/api/v1/ideas/{idea['id']}/confirm", json={k: new_prd[k] for k in ("title", "objective", "prd")}
+        )
+        body = client.get(epic_of(epic)).json()
+
+    assert confirmed.status_code == 201, confirmed.text
+    assert confirmed.json()["epic_id"] == epic["id"] and confirmed.json()["idea"]["status"] == "closed"
+    assert body["product_in_review"] is False and body["prd"] == "# PRD v2"
+
+
+@pytest.mark.parametrize("status", ["preparing", "prepare_failed", "executing", "ready_for_merge", "completed"])
+def test_restart_of_an_epic_out_of_planning_is_a_conflict(client: TestClient, status: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, epic = confirmed_idea(client, project, runner)
+        set_epic(epic, status=status)
+        preview = client.get(restart_url(idea, 2, "restart-preview"))
+        response = client.post(restart_url(idea, 2))
+
+    for refused in (preview, response):
+        assert refused.status_code == 409 and error_code(refused) == "epic_state", refused.text
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["status"] == "closed"
+    assert client.get(epic_of(epic)).json()["product_in_review"] is False
+
+
+def test_restart_of_a_confirmed_idea_refusals(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, epic = confirmed_idea(client, project, runner)
+        set_epic(epic, product_review_at=utcnow())
+        in_review = client.post(restart_url(idea, 2))
+        set_epic(epic, product_review_at=None)
+        # The technical agent is answering its first turn.
+        assert client.post(epic_of(epic, "/technical/start")).status_code == 202
+        busy = client.post(restart_url(idea, 2))
+        archived_idea, archived_epic = confirmed_idea(client, project, runner)
+        assert client.post(epic_of(archived_epic, "/archive"), json={"reason": "Fora"}).status_code == 200
+        archived = client.get(restart_url(archived_idea, 2, "restart-preview"))
+
+    assert in_review.status_code == 409 and error_code(in_review) == "product_in_review"
+    assert busy.status_code == 409 and error_code(busy) == "turn_in_progress"
+    assert archived.status_code == 409 and error_code(archived) == "epic_archived"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["status"] == "closed"
+
+
+def test_the_reopened_idea_cannot_be_discarded(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, epic = confirmed_idea(client, project, runner)
+        assert client.post(restart_url(idea, 2)).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        response = client.post(f"/api/v1/ideas/{idea['id']}/discard")
+
+    assert response.status_code == 409 and error_code(response) == "epic_state"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["status"] == "refining"
+    assert client.get(epic_of(epic)).json()["product_in_review"] is True

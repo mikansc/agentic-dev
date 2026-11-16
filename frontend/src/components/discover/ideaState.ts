@@ -41,13 +41,23 @@ export function pendingQuestions(idea: Idea): IdeaMessage | null {
   return null;
 }
 
-/** The user's latest message, when it failed: the only one that can be resent. */
+/**
+ * The user's latest message, when it failed: the only one that can be resent. None while the failed turn
+ * itself can be retried ("Tentar novamente"), so one failure never shows two retry buttons.
+ */
 export function retryableMessage(idea: Idea): IdeaMessage | null {
+  if (idea.retry_turn_id) return null;
   for (let i = idea.messages.length - 1; i >= 0; i -= 1) {
     const m = idea.messages[i]!;
     if (m.author === 'user') return m.state === 'failed' ? m : null;
   }
   return null;
+}
+
+/** The error message of the failed turn that can be retried, if any. */
+export function retryableError(idea: Idea): IdeaMessage | null {
+  if (!idea.retry_turn_id) return null;
+  return idea.messages.find((m) => m.kind === 'error' && m.turn_id === idea.retry_turn_id) ?? null;
 }
 
 /** Status of the latest PRD generation, if the idea was ever closed. */

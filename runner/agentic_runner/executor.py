@@ -229,8 +229,11 @@ def build_card_prompt(
     return "\n\n".join(p for p in parts if p)
 
 
-def build_discover_prompt(job: dict[str, Any], with_context: bool, transcript: bool = False) -> str:
-    """A resumed session already has the instructions: it only gets the message (research R11)."""
+def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
+    """A resumed session already has the instructions: it only gets the message (research R11).
+
+    A new session gets the conversation history too, so a restart keeps the remaining context (D3).
+    """
     if not with_context:
         return str(job["message"])
     step = job["step"]
@@ -240,7 +243,7 @@ def build_discover_prompt(job: dict[str, Any], with_context: bool, transcript: b
     parts.append(f"## Projeto\n{job.get('project_name', '')} (branch padrão: `{job['base_branch']}`)")
     if job.get("conversation_kind") == "technical":
         parts.append(render_technical_context(job.get("context") or {}))
-    if transcript and job.get("transcript"):
+    if job.get("transcript"):
         parts.append(f"## Histórico da conversa\n{job['transcript']}")
     parts.append(f"## Mensagem do usuário\n{job['message']}")
     return "\n\n".join(parts)
@@ -936,15 +939,13 @@ class Executor:
         session_id: str | None,
         log: Log,
         parsers: list[AgentOutputParser],
-        *,
-        transcript: bool = False,
     ) -> AgentOutputParser:
         """One run of the discover agent, read-only: whatever it changes in the worktree is reverted.
 
         Its parser is appended to `parsers` before it runs, so the turn reports the usage of every attempt.
         """
         step = job["step"]
-        prompt = build_discover_prompt(job, with_context=session_id is None, transcript=transcript)
+        prompt = build_discover_prompt(job, with_context=session_id is None)
         try:
             command = render_discover_command(self.discover_command, step, prompt, session_id, self.policy)
         except ValueError as exc:
@@ -1001,7 +1002,7 @@ class Executor:
                     # Resuming failed: redo the turn once from the transcript in a new session (R3).
                     await log("system", f"Session {session_id} not found; restarting the conversation from its history\n")
                     result["session_reset"] = True
-                    parser = await self._discover_attempt(job, worktree.path, None, log, parsers, transcript=True)
+                    parser = await self._discover_attempt(job, worktree.path, None, log, parsers)
             result.update(status="success", output=parser.output, session_id=parser.session_id)
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Turn cancelled")

@@ -491,3 +491,34 @@ def test_delete_removes_everything_and_keeps_a_trace(client: TestClient, archive
         return [(str(r.epic_id), str(r.project_id), r.title, r.deleted_by) for r in rows]
 
     assert run_db(deletions) == [(epic["id"], project_id, "Auth", "admin")]
+
+
+def test_delete_removes_the_archived_technical_epic_too(client: TestClient) -> None:
+    from app.models import DiscoverIdea, IdeaKind, TechDecision, TechDecisionVersion, TechRound
+    from tests.conftest import runner_online
+    from tests.test_epic_technical import NEW_PRD, confirm, refined_epic, reopen_product, start
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert confirm(client, reopen_product(epic)).status_code == 201
+        start(client, epic)  # a new conversation and round next to the archived ones
+    epic_id = uuid.UUID(epic["id"])
+
+    async def technical(session: AsyncSession) -> dict[str, int]:
+        async def count(model: Any, *where: Any) -> int:
+            return int(await session.scalar(select(func.count()).select_from(model).where(*where)) or 0)
+
+        return {
+            "conversations": await count(
+                DiscoverIdea, DiscoverIdea.epic_id == epic_id, DiscoverIdea.kind == IdeaKind.TECHNICAL
+            ),
+            "rounds": await count(TechRound, TechRound.epic_id == epic_id),
+            "decisions": await count(TechDecision, TechDecision.epic_id == epic_id),
+            "versions": await count(TechDecisionVersion),
+        }
+
+    assert run_db(technical) == {"conversations": 2, "rounds": 2, "decisions": 3, "versions": 3}
+    response = _delete(client, project["id"], epic["id"], NEW_PRD["title"])
+    assert response.status_code == 204, response.text
+    assert run_db(technical) == dict.fromkeys(("conversations", "rounds", "decisions", "versions"), 0)

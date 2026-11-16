@@ -22,6 +22,8 @@ const Bar = styled.div`
 export const REVIEWABLE: EpicStatus[] = ['planning', 'executing', 'ready_for_merge', 'prepare_failed'];
 export const STALE_TEXT = 'O épico técnico mudou; recarregue.';
 export const INVALIDATES_TEXT = 'Enviar invalida a aprovação; os cards existentes não mudam.';
+export const BLOCKED_IN_REVIEW_TEXT =
+  'Aprovação e revisão bloqueadas: o produto do épico está em revisão até o PRD novo ser confirmado.';
 
 /** Whether the user can approve or send decisions to review now. */
 export function canDecide(epic: Epic): boolean {
@@ -74,6 +76,8 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
     void queryClient.invalidateQueries({ queryKey: epicKey });
   };
   const count = inReview.length;
+  // The product conversation is reopened (D6): the server refuses both until the new PRD is confirmed.
+  const blocked = epic.product_in_review;
 
   return (
     <Bar aria-label="Aprovação do épico técnico">
@@ -82,10 +86,11 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
           Aprovado por {epic.approved_by} em {new Date(epic.approved_at).toLocaleString('pt-BR')}
         </Muted>
       )}
-      {epic.approved_at && count > 0 && <Notice role="status">{INVALIDATES_TEXT}</Notice>}
+      {epic.approved_at && count > 0 && !blocked && <Notice role="status">{INVALIDATES_TEXT}</Notice>}
+      {blocked && <Notice role="status">{BLOCKED_IN_REVIEW_TEXT}</Notice>}
       <Row>
         {count > 0 ? (
-          <Button type="button" $variant="primary" onClick={() => review.mutate()} disabled={review.isPending}>
+          <Button type="button" $variant="primary" onClick={() => review.mutate()} disabled={blocked || review.isPending}>
             Enviar {count} para revisão
           </Button>
         ) : (
@@ -93,7 +98,7 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
             type="button"
             $variant="primary"
             onClick={() => setApproving(true)}
-            disabled={approved || epic.status !== 'planning' || approve.isPending}
+            disabled={blocked || approved || epic.status !== 'planning' || approve.isPending}
           >
             Aprovar épico
           </Button>

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeEpic, renderWithProviders } from '../../test/utils';
@@ -63,5 +63,26 @@ describe('ProductTab', () => {
     renderWithProviders(<ProductTab epic={makeEpic({ status, prd: PRD, archived_at: null })} />);
     expect(screen.queryByRole('button', { name: /editar prd/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: COPY })).toBeInTheDocument();
+  });
+});
+
+describe('ProductTab with the product in review (recomeçar conversas, D6)', () => {
+  it('keeps the approved PRD and leads back to the product conversation', () => {
+    renderWithProviders(
+      <ProductTab epic={makeEpic({ prd: PRD, product_in_review: true, source_idea_id: 'i1', archived_at: null })} />,
+      { route: '/' },
+    );
+    const notice = screen.getByTestId('product-review-notice');
+    expect(notice).toHaveTextContent(/produto em revisão/i);
+    expect(within(notice).getByRole('link', { name: /voltar à conversa de produto/i })).toHaveAttribute(
+      'href',
+      '/projects/p1/discover/i1',
+    );
+    expect(screen.getByRole('heading', { name: 'Login' })).toBeInTheDocument();
+  });
+
+  it('shows no notice when the product is not in review', () => {
+    renderWithProviders(<ProductTab epic={makeEpic({ prd: PRD, source_idea_id: 'i1' })} />, { route: '/' });
+    expect(screen.queryByTestId('product-review-notice')).not.toBeInTheDocument();
   });
 });

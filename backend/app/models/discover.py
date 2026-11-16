@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -35,8 +35,16 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
     __tablename__ = "discover_ideas"
     __table_args__ = (
         Index("ix_discover_ideas_project_updated", "project_id", "updated_at"),
-        # One product idea per epic (the one it was confirmed from) and one technical conversation.
-        UniqueConstraint("epic_id", "kind", name="uq_discover_ideas_epic_kind"),
+        # One active product idea per epic (the one it was confirmed from) and one active technical
+        # conversation; archived ones keep their epic (D8).
+        Index(
+            "uq_discover_ideas_epic_kind",
+            "epic_id",
+            "kind",
+            unique=True,
+            sqlite_where=text("archived_at IS NULL"),
+            postgresql_where=text("archived_at IS NULL"),
+        ),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -62,6 +70,12 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
     epic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("epics.id", ondelete="SET NULL"), default=None)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Archived by a restart (technical conversations only): kept for the history and the usage (D1).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # use_alter: restarts reference ideas too.
+    restart_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("discover_restarts.id", ondelete="SET NULL", use_alter=True), default=None
+    )
 
     messages: Mapped[list["DiscoverMessage"]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True, order_by="DiscoverMessage.seq", lazy="raise"
@@ -98,6 +112,12 @@ class DiscoverMessage(UUIDPrimaryKey, Base):
         ForeignKey("discover_turns.id", ondelete="SET NULL"), default=None
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Set when a restart discarded it: out of the active history, still auditable (D1).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # use_alter: restarts reference messages too.
+    restart_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("discover_restarts.id", ondelete="SET NULL", use_alter=True), default=None
+    )
 
 
 class DiscoverTurn(UUIDPrimaryKey, Base):

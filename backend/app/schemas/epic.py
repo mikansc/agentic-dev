@@ -82,6 +82,9 @@ class EpicRead(EpicSummary):
     prd_approved_by_id: uuid.UUID | None
     # Login of `prd_approved_by_id`; filled by the routes.
     prd_approved_by: str | None = None
+    # The product conversation is reopened: the technical actions and the approval wait for a new PRD
+    # (recomeçar conversas, D6).
+    product_in_review: bool = False
     technical_summary: str | None
     technical_revision: int
     approved_by_id: uuid.UUID | None

@@ -245,6 +245,7 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     prd_approved_at: '2026-10-20T10:00:00Z',
     prd_approved_by_id: 'u1',
     prd_approved_by: 'admin',
+    product_in_review: false,
     technical_summary: null,
     technical_revision: 0,
     approved_by_id: null,
@@ -398,6 +399,7 @@ export function makeIdea(overrides: Partial<Idea> = {}): Idea {
     draft: null,
     closed_at: null,
     discarded_at: null,
+    retry_turn_id: null,
     ...overrides,
   };
 }

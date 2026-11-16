@@ -1,12 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { ErrorText, Muted } from '../../styles/ui';
 import type { DiscoverAnswer, Idea, PrdStatus } from '../../types/api';
 import { ChatInput } from '../discover/ChatInput';
 import { ChatThread } from '../discover/ChatThread';
-import { answersByQuestion, chatBlockReason, pendingQuestions, retryableMessage } from '../discover/ideaState';
+import {
+  answersByQuestion,
+  chatBlockReason,
+  pendingQuestions,
+  retryableError,
+  retryableMessage,
+} from '../discover/ideaState';
 import { MessageBubble } from '../discover/MessageBubble';
+import { RestartDialog } from '../discover/RestartDialog';
 import { ThinkingIndicator } from '../discover/ThinkingIndicator';
 
 export const TECH_STATUS_TEXT: Record<PrdStatus, string> = {
@@ -22,9 +30,11 @@ const CONFLICT_TEXT: Record<string, string> = {
   round_not_open: 'Nenhuma rodada do refinamento técnico está aberta.',
   round_open: 'Feche a rodada do refinamento técnico antes de continuar.',
   technical_changed: 'O épico técnico mudou; recarregue.',
-  not_retryable: 'Só a última mensagem que falhou pode ser reenviada.',
+  not_retryable: 'Só a última mensagem ou o último turno que falhou pode ser tentado novamente.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
+  product_in_review: 'O produto do épico está em revisão: confirme o PRD novo antes de continuar.',
+  epic_state: 'Só é possível recomeçar o refinamento técnico de um épico em planejamento.',
 };
 
 export function technicalError(error: unknown): string {
@@ -36,13 +46,17 @@ interface Props {
   conversationId: string;
   /** A round is open: the user can write. Otherwise the conversation is shown read-only. */
   open: boolean;
+  /** Why the open round cannot go on now (the product in review, D6): the input says so and answers wait. */
+  blockedReason?: ReactNode;
+  /** The epic is in planning with its product not in review: agent replies offer "Recomeçar daqui" (RF-13, D9). */
+  restartable?: boolean;
 }
 
 /**
  * The technical conversation (feature 029): the Discover chat, driven by the same routes, on the epic's
  * `technical` idea. Messages are accepted only while a round is open.
  */
-export function TechnicalChat({ conversationId, open }: Props) {
+export function TechnicalChat({ conversationId, open, blockedReason, restartable = false }: Props) {
   const queryClient = useQueryClient();
   const idea = useQuery({ queryKey: queryKeys.idea(conversationId), queryFn: () => api.getIdea(conversationId) });
 
@@ -57,10 +71,16 @@ export function TechnicalChat({ conversationId, open }: Props) {
     mutationFn: (messageId: string) => api.retryIdeaMessage(conversationId, messageId),
     onSuccess: apply,
   });
+  const retryTurn = useMutation({
+    mutationFn: (turnId: string) => api.retryIdeaTurn(conversationId, turnId),
+    onSuccess: apply,
+  });
   const cancel = useMutation({
     mutationFn: (turnId: string) => api.cancelIdeaTurn(conversationId, turnId),
     onSuccess: apply,
   });
+  // The agent reply the restart dialog is open for.
+  const [restartFrom, setRestartFrom] = useState<string | null>(null);
 
   if (idea.error) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
   if (!idea.data) return <Muted>Carregando conversa…</Muted>;
@@ -69,8 +89,10 @@ export function TechnicalChat({ conversationId, open }: Props) {
   const turn = current.active_turn;
   const pending = pendingQuestions(current);
   const retryable = retryableMessage(current);
+  const retryableErr = retryableError(current);
   const answers = answersByQuestion(current);
-  const lastError = [send, answer, retry, cancel].find((m) => m.error)?.error;
+  const lastError = [send, answer, retry, retryTurn, cancel].find((m) => m.error)?.error;
+  const writable = open && !blockedReason;
 
   return (
     <>
@@ -80,12 +102,16 @@ export function TechnicalChat({ conversationId, open }: Props) {
           <MessageBubble
             message={m}
             answers={answers.get(m.id)}
-            canRetry={open && !turn && retryable?.id === m.id}
+            canRetry={writable && !turn && retryable?.id === m.id}
             onRetry={() => retry.mutate(m.id)}
             retrying={retry.isPending}
+            canRetryTurn={writable && !turn && retryableErr?.id === m.id}
+            onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
+            retryingTurn={retryTurn.isPending}
             onAnswer={open && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined}
-            answerDisabled={Boolean(turn) || answer.isPending}
+            answerDisabled={Boolean(turn) || answer.isPending || Boolean(blockedReason)}
             statusText={TECH_STATUS_TEXT}
+            onRestart={restartable && !turn ? () => setRestartFrom(m.id) : undefined}
           />
         )}
       >
@@ -102,10 +128,11 @@ export function TechnicalChat({ conversationId, open }: Props) {
       {open && (
         <ChatInput
           onSend={(text) => send.mutateAsync(text)}
-          blockedReason={chatBlockReason(current)}
+          blockedReason={blockedReason || chatBlockReason(current)}
           pending={send.isPending}
         />
       )}
+      {restartFrom && <RestartDialog ideaId={current.id} messageId={restartFrom} onClose={() => setRestartFrom(null)} />}
     </>
   );
 }

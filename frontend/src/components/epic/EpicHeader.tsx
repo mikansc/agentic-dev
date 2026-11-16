@@ -11,6 +11,7 @@ import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { ProjectContext } from '../layout/ProjectLayout';
 import { EpicActions } from './EpicActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
+import { PRODUCT_REVIEW_TEXT } from './ProductReviewNotice';
 
 const Links = styled(Row)`
   font-size: 12px;
@@ -40,7 +41,8 @@ function EpicUsageLine({ usage }: { usage: EpicUsage }) {
   );
 }
 
-/** Title, objective, state, links (source idea, feature branch, feature PR) and the archive/delete actions. */
+/** Title, objective, state (and "Produto em revisão"), links (source idea, feature branch, feature PR) and the
+ * archive/delete actions. */
 export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => void }) {
   // The repository is known inside a project page; elsewhere the branch is shown without a link.
   const repoUrl = useContext(ProjectContext)?.project.repo_url;
@@ -52,6 +54,11 @@ export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => 
         <Row>
           <h2 style={{ margin: 0 }}>{epic.title}</h2>
           <EpicStatusBadge status={epic.status} archived={epic.archived_at !== null} />
+          {epic.product_in_review && !epic.archived_at && (
+            <Warning role="status" title={PRODUCT_REVIEW_TEXT} data-testid="product-review-badge">
+              Produto em revisão
+            </Warning>
+          )}
         </Row>
         {epic.objective && <Muted>{epic.objective}</Muted>}
         {usage && <EpicUsageLine usage={usage} />}

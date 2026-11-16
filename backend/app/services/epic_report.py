@@ -162,7 +162,9 @@ async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
         await session.scalars(
             select(TechDecision)
             .options(selectinload(TechDecision.versions))
-            .where(TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None))
+            .where(
+                TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None), TechDecision.archived_at.is_(None)
+            )
             .order_by(TechDecision.position)
         )
     ).all()

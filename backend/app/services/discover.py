@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -28,9 +28,12 @@ from app.models import (
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
+    DiscoverRestart,
     DiscoverTurn,
     DiscoverTurnKind,
     DiscoverTurnStatus,
+    Epic,
+    EpicStatus,
     IdeaKind,
     IdeaStatus,
     PipelineScope,
@@ -50,6 +53,7 @@ from app.schemas.discover import (
     IdeaRead,
     IdeaSummary,
     IdeaTurnRead,
+    RestartPreview,
 )
 from app.services import projects as project_service
 from app.services.connection_manager import manager
@@ -65,7 +69,9 @@ from app.services.discover_envelope import (
 from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
+    EpicStateError,
     IdeaNotRefiningError,
+    MessageNotRestartableError,
     NoDraftError,
     NoRunnerError,
     NotFoundError,
@@ -128,11 +134,19 @@ async def lock_idea(session: AsyncSession, idea_id: uuid.UUID) -> DiscoverIdea:
     return idea
 
 
+def active[*Ts](query: Select[*Ts]) -> Select[*Ts]:
+    """Only the messages still in the conversation: a restart archives the branch it discards (D1).
+
+    Every read of the conversation goes through it; `next_seq` does not, so seqs never repeat.
+    """
+    return query.where(DiscoverMessage.archived_at.is_(None))
+
+
 async def list_messages(session: AsyncSession, idea_id: uuid.UUID) -> list[DiscoverMessage]:
     return list(
         (
             await session.scalars(
-                select(DiscoverMessage).where(DiscoverMessage.idea_id == idea_id).order_by(DiscoverMessage.seq)
+                active(select(DiscoverMessage).where(DiscoverMessage.idea_id == idea_id)).order_by(DiscoverMessage.seq)
             )
         ).all()
     )
@@ -142,9 +156,11 @@ async def pending_questions(session: AsyncSession, idea_id: uuid.UUID) -> Discov
     """The most recent questions card still waiting for answers."""
     cards = (
         await session.scalars(
-            select(DiscoverMessage)
-            .where(DiscoverMessage.idea_id == idea_id, DiscoverMessage.kind == DiscoverMessageKind.QUESTIONS)
-            .order_by(DiscoverMessage.seq.desc())
+            active(
+                select(DiscoverMessage).where(
+                    DiscoverMessage.idea_id == idea_id, DiscoverMessage.kind == DiscoverMessageKind.QUESTIONS
+                )
+            ).order_by(DiscoverMessage.seq.desc())
         )
     ).all()
     return next((card for card in cards if not (card.payload or {}).get("answered")), None)
@@ -221,6 +237,7 @@ async def check_can_start_turn(
 
 
 async def next_seq(session: AsyncSession, idea_id: uuid.UUID) -> int:
+    # Archived messages count: (idea_id, seq) is unique over all of them.
     current = await session.scalar(select(func.max(DiscoverMessage.seq)).where(DiscoverMessage.idea_id == idea_id))
     return 1 if current is None else current + 1
 
@@ -474,6 +491,7 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     idea = await get_idea(session, idea_id)
     messages: Sequence[DiscoverMessage] = await list_messages(session, idea.id)
     active = await session.get(DiscoverTurn, idea.active_turn_id) if idea.active_turn_id else None
+    latest = await latest_turn(session, idea.id) if active is None and idea.status == IdeaStatus.REFINING else None
     return IdeaRead(
         **idea_summary(idea).model_dump(),
         initial_text=idea.initial_text,
@@ -482,6 +500,7 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
         draft=idea_draft(idea),
         closed_at=idea.closed_at,
         discarded_at=idea.discarded_at,
+        retry_turn_id=latest.id if latest is not None and is_retryable_turn(latest) else None,
     )
 
 
@@ -506,6 +525,134 @@ async def list_ideas(
         items=[idea_summary(idea) for idea in rows[:limit]],
         next_offset=offset + limit if len(rows) > limit else None,
     )
+
+
+# ---------- restart (recomeçar conversas, D2/D5) ----------
+
+RESTARTABLE_KINDS = (DiscoverMessageKind.TEXT, DiscoverMessageKind.QUESTIONS)
+
+
+async def _reopenable_epic(session: AsyncSession, idea: DiscoverIdea) -> Epic:
+    """The epic a closed product idea was confirmed into, locked, when its product conversation can be
+    reopened (recomeçar conversas, D7): an active epic in planning, its product not in review yet and no
+    technical turn running. Anything else is a conflict."""
+    # Deferred: epic_archive and epic_technical import the orchestrator, which imports this module.
+    from app.services import epic_technical
+    from app.services.epic_archive import ensure_active, ensure_product_not_in_review
+
+    epic = await session.scalar(
+        select(Epic).where(Epic.id == idea.epic_id).with_for_update().execution_options(populate_existing=True)
+    )
+    if epic is None:
+        raise NotFoundError("Epic not found")
+    ensure_active(epic)
+    if epic.status != EpicStatus.PLANNING:
+        raise EpicStateError("Só é possível reabrir o produto de um épico em planejamento")
+    ensure_product_not_in_review(epic)
+    technical = await epic_technical.conversation(session, epic.id)
+    if technical is not None and technical.active_turn_id is not None:
+        raise TurnInProgressError("O agente do refinamento técnico ainda está respondendo")
+    return epic
+
+
+async def _check_restartable_idea(session: AsyncSession, idea: DiscoverIdea) -> Epic | None:
+    """A product idea in refinement can restart; one confirmed into an epic reopens it (returned). A reopened
+    idea (refining, with its epic's product in review) restarts like any other. A technical conversation
+    restarts while its epic is in planning, with the product not in review (RF-13); its epic is returned."""
+    # Deferred: epic_archive and epic_technical import the orchestrator, which imports this module.
+    from app.services import epic_technical
+    from app.services.epic_archive import ensure_active
+
+    if idea.kind == IdeaKind.TECHNICAL:
+        check_refining(idea)
+        return await epic_technical.restartable_epic(session, idea)
+    if idea.kind == IdeaKind.PRODUCT and idea.status == IdeaStatus.CLOSED and idea.epic_id is not None:
+        return await _reopenable_epic(session, idea)
+    check_refining(idea)
+    if idea.kind != IdeaKind.PRODUCT:
+        raise MessageNotRestartableError("Só ideias de produto em refinamento podem ser recomeçadas por aqui")
+    if idea.epic_id is not None:
+        epic = await session.get(Epic, idea.epic_id)
+        if epic is None or epic.product_review_at is None:
+            raise MessageNotRestartableError("Só ideias de produto em refinamento podem ser recomeçadas por aqui")
+        ensure_active(epic)
+    return None
+
+
+async def restartable_message(
+    session: AsyncSession, idea: DiscoverIdea, message_id: uuid.UUID
+) -> tuple[DiscoverMessage, Epic | None]:
+    """The agent reply an idea can restart from, and the epic the restart reopens (product) or reverts
+    (technical), if any; shared by the preview and the restart.
+
+    A discarded idea, or the epic of a closed one that cannot be reopened, is a conflict; anything else that
+    cannot be restarted is a validation error.
+    """
+    epic = await _check_restartable_idea(session, idea)
+    message = await session.get(DiscoverMessage, message_id)
+    if message is None:
+        raise NotFoundError("Mensagem não encontrada")
+    if message.idea_id != idea.id:
+        raise MessageNotRestartableError("A mensagem não pertence a esta ideia")
+    if message.author != DiscoverAuthor.AGENT or message.kind not in RESTARTABLE_KINDS:
+        raise MessageNotRestartableError("Só é possível recomeçar a partir de uma resposta do agente")
+    if message.archived_at is not None:
+        raise MessageNotRestartableError("A mensagem já foi descartada por outro recomeço")
+    return message, epic
+
+
+async def _draft_source_seq(session: AsyncSession, idea: DiscoverIdea) -> int | None:
+    """The seq of the prd_status message of the close turn that produced the current draft."""
+    return await session.scalar(
+        select(DiscoverMessage.seq)
+        .join(DiscoverTurn, DiscoverTurn.trigger_message_id == DiscoverMessage.id)
+        .where(
+            DiscoverTurn.idea_id == idea.id,
+            DiscoverTurn.kind == DiscoverTurnKind.CLOSE,
+            DiscoverTurn.status == DiscoverTurnStatus.SUCCEEDED,
+        )
+        .order_by(DiscoverTurn.finished_at.desc())
+        .limit(1)
+    )
+
+
+async def restart_impact(
+    session: AsyncSession, idea: DiscoverIdea, message: DiscoverMessage, epic: Epic | None = None
+) -> RestartPreview:
+    """What restarting from `message` discards: it and every active message after it, and the draft when
+    it was generated after the cut (a draft whose close turn cannot be found is discarded too). With `epic`,
+    a product restart also reopens the product, and a technical one reverts the rounds closed since the
+    message's round began and the decisions they changed (D9)."""
+    messages_count = await session.scalar(
+        active(select(func.count()).select_from(DiscoverMessage)).where(
+            DiscoverMessage.idea_id == idea.id, DiscoverMessage.seq >= message.seq
+        )
+    )
+    draft_discarded = False
+    if idea.draft_prd is not None:
+        source = await _draft_source_seq(session, idea)
+        draft_discarded = source is None or source > message.seq
+    rounds_reverted: list[int] = []
+    decisions_reverted: list[str] = []
+    if idea.kind == IdeaKind.TECHNICAL and epic is not None:
+        from app.services import epic_technical  # deferred: it imports this module
+
+        round_ = await epic_technical.round_of(session, epic, message.created_at)
+        rounds_reverted, decisions_reverted = await epic_technical.revert_impact(session, epic, round_)
+    return RestartPreview(
+        message_id=message.id,
+        messages_count=messages_count or 0,
+        draft_discarded=draft_discarded,
+        reopens_product=idea.kind == IdeaKind.PRODUCT and epic is not None,
+        rounds_reverted=rounds_reverted,
+        decisions_reverted=decisions_reverted,
+    )
+
+
+async def restart_preview(session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID) -> RestartPreview:
+    idea = await get_idea(session, idea_id)
+    message, epic = await restartable_message(session, idea, message_id)
+    return await restart_impact(session, idea, message, epic)
 
 
 # ---------- operations (contracts/discover-api.md) ----------
@@ -631,8 +778,9 @@ async def retry_message(
     if message is None or message.idea_id != idea.id:
         raise NotFoundError("Mensagem não encontrada")
     check_refining(idea)
+    # An archived message is never the last active one, so it cannot be retried.
     last_user = await session.scalar(
-        select(DiscoverMessage)
+        active(select(DiscoverMessage))
         .where(DiscoverMessage.idea_id == idea.id, DiscoverMessage.author == DiscoverAuthor.USER)
         .order_by(DiscoverMessage.seq.desc())
         .limit(1)
@@ -643,6 +791,165 @@ async def retry_message(
     message.state = DiscoverMessageState.NORMAL
     turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     return await _dispatch(session, idea, turn)
+
+
+async def latest_turn(session: AsyncSession, idea_id: uuid.UUID) -> DiscoverTurn | None:
+    return await session.scalar(
+        select(DiscoverTurn)
+        .where(DiscoverTurn.idea_id == idea_id)
+        .order_by(DiscoverTurn.started_at.desc())
+        .limit(1)
+    )
+
+
+def is_retryable_turn(turn: DiscoverTurn | None) -> bool:
+    """Only a failed chat turn can run again: close and tech_close have their own trigger (D4)."""
+    return turn is not None and turn.status == DiscoverTurnStatus.FAILED and turn.kind == DiscoverTurnKind.CHAT
+
+
+async def retry_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID) -> IdeaRead:
+    """Runs the idea's latest failed chat turn again on the same trigger, user or system message (D4).
+
+    Not a restart: no discover_restarts row and the session is kept. Every check runs before anything
+    changes; the failed turn's error message is archived (D1), so failures do not pile up in the chat.
+    """
+    idea = await lock_idea(session, idea_id)
+    turn = await session.get(DiscoverTurn, turn_id)
+    if turn is None or turn.idea_id != idea.id:
+        raise NotFoundError("Turno não encontrado")
+    await session.refresh(turn)
+    check_refining(idea)
+    latest = await latest_turn(session, idea.id)
+    trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
+    if (
+        latest is None
+        or latest.id != turn.id
+        or not is_retryable_turn(turn)
+        or trigger is None
+        or trigger.archived_at is not None
+    ):
+        raise NotRetryableError("Só o último turno de conversa que falhou pode ser tentado novamente")
+    step = await check_can_start_turn(session, idea)
+
+    await session.execute(
+        update(DiscoverMessage)
+        .where(
+            DiscoverMessage.turn_id == turn.id,
+            DiscoverMessage.kind == DiscoverMessageKind.ERROR,
+            DiscoverMessage.archived_at.is_(None),
+        )
+        .values(archived_at=utcnow())
+    )
+    trigger.state = DiscoverMessageState.NORMAL
+    retried = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step)
+    return await _dispatch(session, idea, retried)
+
+
+# A technical turn can also answer the system message that starts the conversation or a review round.
+TECHNICAL_TRIGGER_KINDS = (DiscoverMessageKind.TEXT, DiscoverMessageKind.REVIEW_SCOPE)
+
+
+def _can_trigger(idea: DiscoverIdea) -> ColumnElement[bool]:
+    """The messages a restart can ask the agent to answer again."""
+    user = DiscoverMessage.author == DiscoverAuthor.USER
+    if idea.kind != IdeaKind.TECHNICAL:
+        return user
+    system = and_(DiscoverMessage.author == DiscoverAuthor.SYSTEM, DiscoverMessage.kind.in_(TECHNICAL_TRIGGER_KINDS))
+    return or_(user, system)
+
+
+async def _restart_trigger(session: AsyncSession, idea: DiscoverIdea, cut: DiscoverMessage) -> DiscoverMessage:
+    """The message the discarded reply answered: its turn's trigger, or else the last active message before
+    the cut that can trigger a turn. An agent reply always follows one, since every chat turn starts from a
+    user message or, in the technical chat, from the conversation's opening or a review round's scope (D9)."""
+    turn = await session.get(DiscoverTurn, cut.turn_id) if cut.turn_id else None
+    trigger = None
+    if turn is not None and turn.trigger_message_id is not None:
+        trigger = await session.scalar(
+            active(select(DiscoverMessage)).where(
+                DiscoverMessage.id == turn.trigger_message_id, DiscoverMessage.seq < cut.seq, _can_trigger(idea)
+            )
+        )
+    if trigger is None:
+        trigger = await session.scalar(
+            active(select(DiscoverMessage))
+            .where(DiscoverMessage.idea_id == idea.id, _can_trigger(idea), DiscoverMessage.seq < cut.seq)
+            .order_by(DiscoverMessage.seq.desc())
+            .limit(1)
+        )
+    if trigger is None:
+        raise MessageNotRestartableError("Nenhuma mensagem anterior para gerar uma nova resposta")
+    return trigger
+
+
+async def restart_from(
+    session: AsyncSession, idea_id: uuid.UUID, message_id: uuid.UUID, actor_id: uuid.UUID | None
+) -> IdeaRead:
+    """Discards an agent reply and everything after it, then asks the agent again (recomeçar conversas, D2).
+
+    One transaction under the idea's lock: every check runs before anything changes, so a refused restart
+    archives nothing. The messages are archived (never deleted), the session is dropped (the next turn sends
+    the active transcript instead), a draft generated after the cut is cleared, and a new chat turn answers
+    the message the discarded reply answered. Turns and their usage are kept.
+
+    Restarting a product idea already confirmed into an epic in planning reopens it (D7): the idea is back
+    in refinement and the epic's product in review until the new PRD is confirmed; the approved PRD stays
+    in the epic meanwhile.
+
+    Restarting the technical conversation reverts its epic to the reply's round and reopens it (D9); the
+    new turn answers the same trigger, the round's review scope when the reply was its first answer.
+    """
+    from app.services import epic_technical  # deferred: it imports this module
+
+    idea = await lock_idea(session, idea_id)
+    cut, epic = await restartable_message(session, idea, message_id)
+    if idea.active_turn_id is not None:
+        raise TurnInProgressError("O agente ainda está respondendo")
+    step = await check_discover_ready(session, idea.project_id, idea.kind)
+    impact = await restart_impact(session, idea, cut, epic)
+    trigger = await _restart_trigger(session, idea, cut)
+    round_ = None
+    if idea.kind == IdeaKind.TECHNICAL and epic is not None:
+        round_ = await epic_technical.round_of(session, epic, cut.created_at)
+
+    now = utcnow()
+    restart = DiscoverRestart(
+        id=uuid.uuid4(),
+        idea_id=idea.id,
+        message_id=cut.id,
+        actor_id=actor_id,
+        impact=impact.model_dump(mode="json", exclude={"message_id"}),
+        created_at=now,
+    )
+    session.add(restart)
+    await session.flush()
+    await session.execute(
+        update(DiscoverMessage)
+        .where(
+            DiscoverMessage.idea_id == idea.id, DiscoverMessage.seq >= cut.seq, DiscoverMessage.archived_at.is_(None)
+        )
+        .values(archived_at=now, restart_id=restart.id)
+    )
+    idea.agent_session_id = None
+    if impact.draft_discarded:
+        idea.draft_title = idea.draft_objective = idea.draft_prd = None
+        idea.drafted_at = None
+    if epic is not None and round_ is not None:
+        await epic_technical.revert_to_round(session, epic, round_, restart.id)
+    elif epic is not None:
+        idea.status = IdeaStatus.REFINING
+        idea.closed_at = None
+        idea.touch()
+        epic.product_review_at = now
+        epic.updated_at = now
+    trigger.state = DiscoverMessageState.NORMAL
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step)
+    read = await _dispatch(session, idea, turn)
+    if epic is not None:
+        from app.services.epic_archive import broadcast_epic  # deferred: it imports the orchestrator
+
+        await broadcast_epic(epic)
+    return read
 
 
 async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID) -> IdeaRead:
@@ -677,12 +984,47 @@ async def close_idea(session: AsyncSession, idea_id: uuid.UUID, user_id: uuid.UU
     return await _dispatch(session, idea, turn)
 
 
+async def _reconfirm(
+    session: AsyncSession, epic_id: uuid.UUID, data: IdeaConfirm, approved_by: uuid.UUID | None
+) -> Epic:
+    """The new PRD of a reopened product replaces the old one in the same epic (recomeçar conversas, D7).
+
+    The technical epic is archived (D8) and the epic goes back to planning, without its technical approval
+    nor target board, so it starts the technical refinement again. Does not commit.
+    """
+    # Deferred: epics imports the orchestrator, and epic_technical this module.
+    from app.services import epic_technical
+    from app.services import epics as epic_service
+    from app.services.epic_archive import ensure_active
+
+    epic = await epic_service.get_epic(session, epic_id)
+    ensure_active(epic)
+    if epic.product_review_at is None:
+        raise EpicStateError("O produto do épico não está em revisão")
+    await epic_technical.archive_technical(session, epic)
+    now = utcnow()
+    epic.title = data.title
+    epic.objective = data.objective
+    epic.prd = data.prd
+    epic.prd_approved_at = now
+    epic.prd_approved_by_id = approved_by
+    epic.product_review_at = None
+    epic.approved_at = None
+    epic.approved_by_id = None
+    epic.approved_revision = None
+    epic.target_board_id = None
+    epic.status = EpicStatus.PLANNING
+    epic.updated_at = now
+    return epic
+
+
 async def confirm_idea(
     session: AsyncSession, idea_id: uuid.UUID, data: IdeaConfirm, approved_by: uuid.UUID | None
 ) -> IdeaConfirmed:
     """Creates the epic from the reviewed PRD and closes the idea, in one transaction (FR-034).
 
-    Confirming is the PRD's approval: the epic records who confirmed it (feature 029)."""
+    Confirming is the PRD's approval: the epic records who confirmed it (feature 029). An idea already
+    linked to an epic is a reopened product: its PRD replaces the epic's (`_reconfirm`)."""
     # Deferred: epics imports the orchestrator, which imports this module.
     from app.schemas.epic import EpicCreate
     from app.services import epics as epic_service
@@ -695,11 +1037,14 @@ async def confirm_idea(
         raise TurnInProgressError("O agente ainda está respondendo")
     if idea.draft_prd is None:
         raise NoDraftError("Feche a ideia para gerar o PRD antes de confirmar")
-    epic = epic_service.build_epic(
-        session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
-    )
-    # No relationship links the idea to the epic, so the unit of work would not insert the epic first.
-    await session.flush()
+    if idea.epic_id is not None:
+        epic = await _reconfirm(session, idea.epic_id, data, approved_by)
+    else:
+        epic = epic_service.build_epic(
+            session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
+        )
+        # No relationship links the idea to the epic, so the unit of work would not insert the epic first.
+        await session.flush()
     idea.status = IdeaStatus.CLOSED
     idea.epic_id = epic.id
     idea.closed_at = utcnow()
@@ -720,6 +1065,9 @@ async def discard_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     idea = await lock_idea(session, idea_id)
     check_product(idea)
     check_refining(idea)
+    if idea.epic_id is not None:
+        # A reopened product: discarding it would leave the epic's product in review for good (D6).
+        raise EpicStateError("A ideia reaberta de um épico não pode ser descartada: confirme o PRD novo")
     if idea.active_turn_id is not None:
         raise TurnInProgressError("O agente ainda está respondendo")
     idea.status = IdeaStatus.DISCARDED

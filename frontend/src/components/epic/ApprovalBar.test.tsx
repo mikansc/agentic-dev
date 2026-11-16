@@ -97,3 +97,20 @@ describe('ApprovalBar (feature 029, US3)', () => {
     ).toBe(false);
   });
 });
+
+describe('ApprovalBar with the product in review (recomeçar conversas, D6)', () => {
+  it('disables the approval and explains why', () => {
+    const approve = vi.spyOn(api, 'approveEpic');
+    renderWithProviders(<ApprovalBar epic={{ ...refined, product_in_review: true }} inReview={[]} onSent={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Aprovar épico' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent(/produto do épico está em revisão/i);
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('disables sending decisions to review', () => {
+    renderWithProviders(
+      <ApprovalBar epic={{ ...refined, product_in_review: true }} inReview={[{ key: 'D1', comment: null }]} onSent={() => {}} />,
+    );
+    expect(screen.getByRole('button', { name: 'Enviar 1 para revisão' })).toBeDisabled();
+  });
+});

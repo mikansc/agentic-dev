@@ -2,15 +2,38 @@
 
 import uuid
 from collections.abc import Callable
+from typing import Any
+
+import pytest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, DiscoverAuthor, ModelCatalogEntry, DiscoverIdea, DiscoverMessageKind, DiscoverTurn, DiscoverTurnKind
+from app.models import (
+    Agent,
+    DiscoverAuthor,
+    DiscoverIdea,
+    DiscoverMessage,
+    DiscoverMessageKind,
+    DiscoverRestart,
+    DiscoverTurn,
+    DiscoverTurnKind,
+    ModelCatalogEntry,
+    UsageRecord,
+)
+from app.models.mixins import utcnow
+from app.schemas.discover import RestartPreview
 from app.services import discover
 from app.services.connection_manager import manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
+from app.services.errors import (
+    MessageNotRestartableError,
+    NoRunnerError,
+    NotFoundError,
+    NotRetryableError,
+    TurnInProgressError,
+)
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
     finish_discover_turn,
@@ -18,6 +41,7 @@ from tests.conftest import (
     get_user,
     make_idea,
     make_project,
+    make_user,
     run_db,
     run_in_app,
     runner_online,
@@ -27,6 +51,8 @@ from tests.test_agent_env_dispatch import make_model
 from tests.test_websocket_protocol import receive_until, wait_for
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. **Quem** vai exportar?"}
+# The technical part of a restart impact, empty for a product idea (recomeçar conversas, D9).
+NOTHING_REVERTED = {"rounds_reverted": [], "decisions_reverted": []}
 
 
 def stored_idea(idea_id: str) -> DiscoverIdea:
@@ -435,3 +461,364 @@ def test_technical_turn_carries_the_epic_context(client: TestClient) -> None:
             "adr": None,
         }
     ]
+
+
+# ---------- restart (recomeçar conversas, D2/D5) ----------
+
+PRD = {"type": "prd", "title": "Exportar PDF", "objective": "Relatórios em PDF.", "prd": "# PRD"}
+
+
+def six_message_idea(client: TestClient, project: dict, runner: Any) -> dict:
+    """An idea with three exchanges (user 1, agent 2, user 3, agent 4, user 5, agent 6), the session `sess-3`."""
+    idea = make_idea(client, project["id"], "Exportar PDF")
+    sync_runner(runner)
+    for i, text in enumerate(("Só admins", "Em lote"), start=1):
+        finish_discover_turn(client, idea, {"type": "text", "text": f"Resposta {i}"}, runner=runner, session_id=f"sess-{i}")
+        response = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": text})
+        assert response.status_code == 202, response.text
+        sync_runner(runner)
+    finished = finish_discover_turn(client, idea, {"type": "text", "text": "Resposta 3"}, runner=runner, session_id="sess-3")
+    assert [(m["seq"], m["author"]) for m in finished["messages"]] == [
+        (1, "user"), (2, "agent"), (3, "user"), (4, "agent"), (5, "user"), (6, "agent")
+    ]
+    return finished
+
+
+def preview(idea: dict, seq: int) -> RestartPreview:
+    message = next(m for m in idea["messages"] if m["seq"] == seq)
+
+    async def work(session: AsyncSession) -> RestartPreview:
+        return await discover.restart_preview(session, uuid.UUID(idea["id"]), uuid.UUID(message["id"]))
+
+    return run_db(work)
+
+
+def test_restart_impact_counts_the_reply_and_everything_after_it(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+
+    second, last = preview(idea, 4), preview(idea, 6)
+    assert (second.messages_count, second.draft_discarded) == (3, False)
+    assert (last.messages_count, last.draft_discarded) == (1, False)
+    assert preview(idea, 2).messages_count == 5
+
+
+def test_restart_impact_discards_only_a_draft_generated_after_the_cut(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        drafted = finish_discover_turn(client, idea, PRD, runner=runner)
+
+    assert drafted["draft"] is not None
+    # Every agent reply came before the close turn, so restarting from any of them discards the draft.
+    assert preview(drafted, 6) == RestartPreview(
+        message_id=uuid.UUID(drafted["messages"][5]["id"]), messages_count=2, draft_discarded=True
+    )
+
+
+def test_restart_impact_keeps_a_draft_generated_before_the_cut(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        finish_discover_turn(client, idea, PRD, runner=runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais um detalhe"})
+        later = finish_discover_turn(client, idea, {"type": "text", "text": "Anotado"}, runner=runner)
+
+    assert later["draft"] is not None and later["messages"][-1]["seq"] == 9
+    assert preview(later, 9) == RestartPreview(
+        message_id=uuid.UUID(later["messages"][-1]["id"]), messages_count=1, draft_discarded=False
+    )
+
+
+def test_restart_impact_ignores_archived_messages(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+
+    async def archive_last(session: AsyncSession) -> None:
+        await session.execute(
+            update(DiscoverMessage)
+            .where(DiscoverMessage.idea_id == uuid.UUID(idea["id"]), DiscoverMessage.seq >= 5)
+            .values(archived_at=utcnow())
+        )
+
+    run_db(archive_last)
+    assert preview(idea, 4).messages_count == 1
+
+
+def restart(client: TestClient, idea: dict, seq: int, actor_id: uuid.UUID | None = None) -> dict:
+    """discover.restart_from on the app's loop (it dispatches), from the idea's message at `seq`."""
+    message = next(m for m in idea["messages"] if m["seq"] == seq)
+
+    async def work(session: AsyncSession) -> dict:
+        read = await discover.restart_from(session, uuid.UUID(idea["id"]), uuid.UUID(message["id"]), actor_id)
+        return read.model_dump(mode="json")
+
+    return run_in_app(client, work)
+
+
+def stored_messages(idea_id: str) -> list[DiscoverMessage]:
+    async def work(session: AsyncSession) -> list[DiscoverMessage]:
+        rows = await session.scalars(
+            select(DiscoverMessage).where(DiscoverMessage.idea_id == uuid.UUID(idea_id)).order_by(DiscoverMessage.seq)
+        )
+        return list(rows.all())
+
+    return run_db(work)
+
+
+def restarts_of(idea_id: str) -> list[DiscoverRestart]:
+    async def work(session: AsyncSession) -> list[DiscoverRestart]:
+        return list((await session.scalars(select(DiscoverRestart).where(DiscoverRestart.idea_id == uuid.UUID(idea_id)))).all())
+
+    return run_db(work)
+
+
+def test_restart_from_the_second_reply_archives_it_and_everything_after(client: TestClient) -> None:
+    project = make_project(client)
+    actor = make_user(email="ana@example.com")
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        restarted = restart(client, idea, 4, actor.id)
+        dispatch = runner.receive_json()
+        # Read while the runner is online: losing it would fail the new turn with an error message.
+        stored = stored_messages(idea["id"])
+
+    # CA-01: only what came before the reply is left, and a new turn answers the message before it.
+    assert [m["seq"] for m in restarted["messages"]] == [1, 2, 3]
+    assert restarted["active_turn"]["kind"] == "chat" and restarted["messages"][-1]["turn_id"] == restarted["active_turn"]["id"]
+    # CA-05: a new session that carries only the active history.
+    assert dispatch["type"] == "DISCOVER_DISPATCH" and dispatch["turn_id"] == restarted["active_turn"]["id"]
+    assert (dispatch["session_id"], dispatch["message"]) == (None, "Só admins")
+    assert dispatch["transcript"] == "### Usuário\nExportar PDF\n\n### Agente\nResposta 1"
+    assert stored_turn(restarted["active_turn"]["id"]).resumed_session_id is None
+    assert stored_idea(idea["id"]).agent_session_id is None
+
+    # Archived, not deleted, and linked to the audited restart.
+    (row,) = restarts_of(idea["id"])
+    assert (row.message_id, row.actor_id, row.created_at is not None) == (uuid.UUID(idea["messages"][3]["id"]), actor.id, True)
+    assert row.impact == {"messages_count": 3, "draft_discarded": False, "reopens_product": False, **NOTHING_REVERTED}
+    assert [(m.seq, m.archived_at is not None, m.restart_id) for m in stored] == [
+        (1, False, None), (2, False, None), (3, False, None), (4, True, row.id), (5, True, row.id), (6, True, row.id)
+    ]
+
+
+def test_restart_from_the_last_reply_archives_only_it(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        restarted = restart(client, idea, 6)
+        dispatch = runner.receive_json()
+        # The new reply lands after the archived one.
+        finished = finish_discover_turn(client, idea, {"type": "text", "text": "Outra resposta"}, runner=runner)
+
+    assert [m["seq"] for m in restarted["messages"]] == [1, 2, 3, 4, 5]
+    assert dispatch["message"] == "Em lote" and dispatch["session_id"] is None
+    assert [(m["seq"], m["body"]) for m in finished["messages"][-2:]] == [(5, "Em lote"), (7, "Outra resposta")]
+    assert restarts_of(idea["id"])[0].impact == {"messages_count": 1, "draft_discarded": False, "reopens_product": False, **NOTHING_REVERTED}
+
+
+def test_restart_answers_the_question_card_again(client: TestClient) -> None:
+    project = make_project(client)
+    questions = {
+        "type": "questions",
+        "questions": [{"question": "Formato?", "header": "Formato", "options": [{"label": "PDF"}, {"label": "CSV"}]}],
+    }
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        asked = finish_discover_turn(client, idea, questions, runner=runner)
+        restarted = restart(client, asked, 2)
+        dispatch = runner.receive_json()
+
+    # The pending card is archived with the cut: nothing is pending any more.
+    assert [m["seq"] for m in restarted["messages"]] == [1]
+    assert dispatch["message"] == "Exportar"
+
+
+def test_restart_during_a_turn_is_refused_and_archives_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais"})
+        with pytest.raises(TurnInProgressError):
+            restart(client, idea, 4)
+
+    assert all(m.archived_at is None for m in stored_messages(idea["id"]))
+    assert restarts_of(idea["id"]) == []
+
+
+def test_restart_without_runner_is_refused_and_archives_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+
+    with pytest.raises(NoRunnerError) as refused:
+        restart(client, idea, 4)
+    assert refused.value.detail == "Nenhum Local Runner online para este projeto"
+    assert all(m.archived_at is None for m in stored_messages(idea["id"]))
+    assert stored_idea(idea["id"]).agent_session_id == "sess-3"
+    assert restarts_of(idea["id"]) == []
+
+
+def test_restart_before_the_draft_clears_it(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        drafted = finish_discover_turn(client, idea, PRD, runner=runner)
+        restarted = restart(client, drafted, 6)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+    # CA-06: the draft is gone and the idea cannot be confirmed until a new PRD is generated.
+    assert restarted["draft"] is None
+    stored = stored_idea(idea["id"])
+    assert (stored.draft_title, stored.draft_objective, stored.draft_prd, stored.drafted_at) == (None, None, None, None)
+    assert restarts_of(idea["id"])[0].impact == {"messages_count": 2, "draft_discarded": True, "reopens_product": False, **NOTHING_REVERTED}
+    refused = client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "prd": "P"})
+    assert refused.status_code == 409 and refused.json()["code"] == "no_draft"
+
+
+def test_restart_keeps_the_turns_and_their_usage(client: TestClient) -> None:
+    project = make_project(client)
+    usage = {"state": "complete", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 0,
+             "cache_write_tokens": 0, "cost_usd": 0.5, "models": []}
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        replied = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, usage=usage)
+        restart(client, replied, 2)
+        runner.receive_json()
+
+    async def totals(session: AsyncSession) -> tuple[int, float]:
+        turns = select(DiscoverTurn.id).where(DiscoverTurn.idea_id == uuid.UUID(idea["id"]))
+        count = await session.scalar(select(func.count()).select_from(DiscoverTurn).where(DiscoverTurn.id.in_(turns)))
+        cost = await session.scalar(select(func.sum(UsageRecord.cost_usd)).where(UsageRecord.discover_turn_id.in_(turns)))
+        return int(count or 0), float(cost or 0)
+
+    # CA-14: the archived reply's turn and its cost still count for the idea.
+    assert run_db(totals) == (2, 0.5)
+
+
+def test_restart_rejects_what_is_not_an_active_agent_reply(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        other = make_idea(client, project["id"], "Outra")
+        sync_runner(runner)
+        restart(client, idea, 6)
+        runner.receive_json()
+
+    for seq in (1, 3, 6):  # user messages, and the already archived reply
+        with pytest.raises(MessageNotRestartableError):
+            restart(client, idea, seq)
+    foreign = {**other, "messages": [{**idea["messages"][1], "seq": 99}]}
+    with pytest.raises(MessageNotRestartableError):
+        restart(client, foreign, 99)
+
+
+# ---------- retry a failed turn (tentar novamente, D4) ----------
+
+
+def retry_turn(client: TestClient, idea_id: str, turn_id: str) -> dict:
+    """discover.retry_turn on the app's loop (it dispatches)."""
+
+    async def work(session: AsyncSession) -> dict:
+        read = await discover.retry_turn(session, uuid.UUID(idea_id), uuid.UUID(turn_id))
+        return read.model_dump(mode="json")
+
+    return run_in_app(client, work)
+
+
+def failed_turn_id(idea: dict) -> str:
+    """The turn of the idea's last (error) message."""
+    error = idea["messages"][-1]
+    assert error["kind"] == "error"
+    return str(error["turn_id"])
+
+
+def test_retry_after_a_restart_runs_the_same_trigger_and_keeps_the_archive(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = six_message_idea(client, project, runner)
+        restart(client, idea, 4)
+        runner.receive_json()
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom", session_id=None)
+        turn_id = failed_turn_id(failed)
+        retried = retry_turn(client, idea["id"], turn_id)
+        dispatch = runner.receive_json()
+        stored = stored_messages(idea["id"])
+
+    # CA-07: the same trigger runs again in a new turn, without a new restart.
+    trigger = next(m for m in failed["messages"] if m["seq"] == 3)
+    assert stored_turn(retried["active_turn"]["id"]).trigger_message_id == uuid.UUID(trigger["id"])
+    assert retried["active_turn"]["id"] != turn_id and retried["active_turn"]["kind"] == "chat"
+    assert (dispatch["turn_id"], dispatch["message"]) == (retried["active_turn"]["id"], "Só admins")
+    assert len(restarts_of(idea["id"])) == 1
+    # The error is archived with no restart; the restart's archive is untouched.
+    assert [m["seq"] for m in retried["messages"]] == [1, 2, 3]
+    assert retried["messages"][-1]["state"] == "normal"
+    (row,) = restarts_of(idea["id"])
+    assert [(m.seq, m.archived_at is not None, m.restart_id) for m in stored] == [
+        (1, False, None), (2, False, None), (3, False, None),
+        (4, True, row.id), (5, True, row.id), (6, True, row.id), (7, True, None),
+    ]
+
+
+def test_retry_runs_a_system_trigger_again(client: TestClient) -> None:
+    from tests.conftest import make_epic
+
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/start")
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        idea = get_idea(client, first["idea_id"])
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        retried = retry_turn(client, idea["id"], failed_turn_id(failed))
+        dispatch = runner.receive_json()
+
+    assert failed["messages"][0]["author"] == "system"
+    assert [(m["author"], m["kind"]) for m in retried["messages"]] == [("system", "text")]
+    assert retried["messages"][0]["turn_id"] == retried["active_turn"]["id"]
+    assert dispatch["message"] == first["message"] and dispatch["kind"] == "chat"
+
+
+def test_retry_refuses_close_turns_and_older_turns(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        older = failed_turn_id(failed)
+        retry_turn(client, idea["id"], older)
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        closed = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        for turn_id in (failed_turn_id(closed), older):
+            with pytest.raises(NotRetryableError):
+                retry_turn(client, idea["id"], turn_id)
+        with pytest.raises(NotFoundError):
+            retry_turn(client, idea["id"], str(uuid.uuid4()))
+
+    assert stored_turn(failed_turn_id(closed)).kind == "close"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == closed["messages"]
+
+
+def test_retry_without_runner_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+    turn_id = failed_turn_id(failed)
+
+    with pytest.raises(NoRunnerError):
+        retry_turn(client, idea["id"], turn_id)
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == failed["messages"]
+    assert stored_idea(idea["id"]).active_turn_id is None

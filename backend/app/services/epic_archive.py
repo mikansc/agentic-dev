@@ -21,12 +21,15 @@ from app.models import (
     EpicDeletion,
     IdeaKind,
     TaskCard,
+    TechDecision,
+    TechDecisionVersion,
+    TechRound,
 )
 from app.models.mixins import utcnow
 from app.schemas.epic_report import EpicReport
 from app.schemas.ws_messages import EpicDeletedEvent, EpicEvent
 from app.services import epic_report
-from app.services.errors import EpicArchivedError, EpicBusyError, ValidationFailed
+from app.services.errors import EpicArchivedError, EpicBusyError, ProductInReviewError, ValidationFailed
 from app.services.orchestrator import orchestrator
 
 ACTIVE_CARD_STATUSES = (CardStatus.RUNNING, CardStatus.QUEUED, CardStatus.WAITING_SLOT)
@@ -39,7 +42,13 @@ logger = logging.getLogger(__name__)
 
 async def broadcast_epic(epic: Epic) -> None:
     await orchestrator.connections.broadcast(
-        epic.project_id, EpicEvent(epic_id=epic.id, status=epic.status, archived=epic.archived_at is not None)
+        epic.project_id,
+        EpicEvent(
+            epic_id=epic.id,
+            status=epic.status,
+            archived=epic.archived_at is not None,
+            product_in_review=epic.product_review_at is not None,
+        ),
     )
 
 
@@ -47,6 +56,13 @@ def ensure_active(epic: Epic) -> None:
     """Archived epics are read-only; every mutation of them or their cards calls this first."""
     if epic.archived_at is not None:
         raise EpicArchivedError("Epic is archived and read-only")
+
+
+def ensure_product_not_in_review(epic: Epic) -> None:
+    """While the product conversation is reopened, the technical actions and the approval wait for the
+    new PRD (recomeçar conversas, D6)."""
+    if epic.product_review_at is not None:
+        raise ProductInReviewError("O produto do épico está em revisão: confirme o PRD novo antes de continuar")
 
 
 async def active_work(session: AsyncSession, epic: Epic) -> dict[str, list[str]]:
@@ -173,7 +189,16 @@ async def delete_epic(session: AsyncSession, epic: Epic, confirm_title: str, use
         .where(or_(AgentRun.epic_id == epic_id, AgentRun.card_id.in_(card_ids)))
         .execution_options(synchronize_session=False)
     )
-    # The technical conversation belongs to the epic; the product idea it came from stays (unlinked).
+    # The technical epic too, archived rows included (a reconfirmed PRD keeps them, D8).
+    decisions = select(TechDecision.id).where(TechDecision.epic_id == epic_id)
+    for statement in (
+        delete(TechDecisionVersion).where(TechDecisionVersion.decision_id.in_(decisions)),
+        delete(TechDecision).where(TechDecision.epic_id == epic_id),
+        delete(TechRound).where(TechRound.epic_id == epic_id),
+    ):
+        await session.execute(statement.execution_options(synchronize_session=False))
+    # The technical conversations belong to the epic, archived ones included; the product idea it came
+    # from stays (unlinked).
     await session.execute(
         delete(DiscoverIdea)
         .where(DiscoverIdea.epic_id == epic_id, DiscoverIdea.kind == IdeaKind.TECHNICAL)

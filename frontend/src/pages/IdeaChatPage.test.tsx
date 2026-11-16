@@ -6,6 +6,7 @@ import { formatDate } from '../components/tokens/TokenList';
 import { api } from '../services/api';
 import {
   emptyPipeline,
+  makeEpic,
   makeIdea,
   makeIdeaMessage,
   makeIdeaTurn,
@@ -16,12 +17,16 @@ import {
 import type { Idea, Pipeline } from '../types/api';
 import { IdeaChatPage } from './IdeaChatPage';
 
+const NOTHING_REVERTED = { rounds_reverted: [], decisions_reverted: [] };
+
 function pipelineWithDiscover(linked = true): Pipeline {
   return { ...emptyPipeline(), discover: linked ? [{ agent_id: 'disc', chain_previous: false }] : [] };
 }
 
-function renderPage(idea: Idea, { pipeline = pipelineWithDiscover() } = {}) {
+function renderPage(idea: Idea, { pipeline = pipelineWithDiscover(), epic = makeEpic({ id: 'd7' }) } = {}) {
   vi.spyOn(api, 'getIdea').mockResolvedValue(idea);
+  // The epic a closed idea was confirmed into, read to know whether its product can be reopened.
+  vi.spyOn(api, 'getEpic').mockResolvedValue(epic);
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
   return renderWithProviders(withProject(<IdeaChatPage />, makeProject()), {
     route: `/projects/p1/discover/${idea.id}`,
@@ -112,6 +117,40 @@ describe('IdeaChatPage', () => {
     expect(buttons).toHaveLength(1);
     await userEvent.click(buttons[0]!);
     expect(retry).toHaveBeenCalledWith('i1', 'm2');
+  });
+
+  it('offers only "Tentar novamente" when the failed turn can be retried', async () => {
+    const retryTurn = vi.spyOn(api, 'retryIdeaTurn').mockResolvedValue(makeIdea({ active_turn: makeIdeaTurn() }));
+    renderPage(
+      makeIdea({
+        retry_turn_id: 't2',
+        messages: [
+          makeIdeaMessage({ id: 'm1', seq: 1, state: 'failed', turn_id: 't1', body: 'primeira' }),
+          makeIdeaMessage({ id: 'e1', seq: 2, author: 'system', kind: 'error', turn_id: 't1', body: 'boom' }),
+          makeIdeaMessage({ id: 'e2', seq: 3, author: 'system', kind: 'error', turn_id: 't2', body: 'Runner desconectado' }),
+        ],
+      }),
+    );
+    const buttons = await screen.findAllByRole('button', { name: /tentar novamente/i });
+    expect(buttons).toHaveLength(1);
+    expect(screen.getAllByRole('alert')[1]).toContainElement(buttons[0]!);
+    expect(screen.queryByRole('button', { name: /reenviar/i })).not.toBeInTheDocument();
+    await userEvent.click(buttons[0]!);
+    expect(retryTurn).toHaveBeenCalledWith('i1', 't2');
+    expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
+  });
+
+  it('hides "Tentar novamente" on a closed idea', async () => {
+    renderPage(
+      makeIdea({
+        status: 'closed',
+        retry_turn_id: 't2',
+        messages: [makeIdeaMessage({ id: 'e2', seq: 2, author: 'system', kind: 'error', turn_id: 't2', body: 'boom' })],
+      }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
   });
 
   it('blocks the input while questions are pending and sends the answers', async () => {
@@ -318,5 +357,95 @@ describe('IdeaChatPage', () => {
     renderPage(idea);
     await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
     expect(await within(card()).findByText(formatDate('2026-10-29T08:45:00Z'))).toBeInTheDocument();
+  });
+
+  describe('Recomeçar daqui', () => {
+    const conversation = () => [
+      makeIdeaMessage({ id: 'u1', seq: 1, body: 'Quero exportar PDF' }),
+      makeIdeaMessage({ id: 'a1', seq: 2, author: 'agent', body: 'Quem vai usar?' }),
+      makeIdeaMessage({ id: 'u2', seq: 3, body: 'Admins' }),
+      makeIdeaMessage({ id: 'a2', seq: 4, author: 'agent', body: 'Entendido.' }),
+    ];
+    const restartButtons = () => screen.queryAllByRole('button', { name: /recomeçar daqui/i });
+
+    it('offers it on every agent reply, including the last one, and not on user messages', async () => {
+      renderPage(makeIdea({ messages: conversation() }));
+      await screen.findByText('Entendido.');
+      expect(restartButtons()).toHaveLength(2);
+    });
+
+    it('hides it on every reply while a turn runs', async () => {
+      renderPage(makeIdea({ messages: conversation(), active_turn: makeIdeaTurn(), has_active_turn: true }));
+      await screen.findByText('Entendido.');
+      expect(restartButtons()).toHaveLength(0);
+    });
+
+    it('offers it on a closed idea whose epic is in planning', async () => {
+      renderPage(makeIdea({ messages: conversation(), status: 'closed', epic_id: 'd7' }));
+      await screen.findByText('Entendido.');
+      await waitFor(() => expect(restartButtons()).toHaveLength(2));
+      expect(api.getEpic).toHaveBeenCalledWith('p1', 'd7');
+    });
+
+    it.each(['preparing', 'prepare_failed', 'executing', 'ready_for_merge', 'completed'] as const)(
+      'hides it on a closed idea whose epic is %s',
+      async (status) => {
+        renderPage(makeIdea({ messages: conversation(), status: 'closed', epic_id: 'd7' }), {
+          epic: makeEpic({ id: 'd7', status }),
+        });
+        await screen.findByText('Entendido.');
+        await waitFor(() => expect(api.getEpic).toHaveBeenCalled());
+        expect(restartButtons()).toHaveLength(0);
+      },
+    );
+
+    it('hides it on a closed idea whose epic is archived or already in review', async () => {
+      const closed = makeIdea({ messages: conversation(), status: 'closed', epic_id: 'd7' });
+      const { unmount } = renderPage(closed, { epic: makeEpic({ id: 'd7', archived_at: '2026-10-29T10:00:00Z' }) });
+      await screen.findByText('Entendido.');
+      await waitFor(() => expect(api.getEpic).toHaveBeenCalled());
+      expect(restartButtons()).toHaveLength(0);
+      unmount();
+
+      renderPage(closed, { epic: makeEpic({ id: 'd7', product_in_review: true }) });
+      await screen.findByText('Entendido.');
+      await waitFor(() => expect(api.getEpic).toHaveBeenCalled());
+      expect(restartButtons()).toHaveLength(0);
+    });
+
+    it('offers no discard on the reopened idea of an epic, only the way to it', async () => {
+      renderPage(makeIdea({ messages: conversation(), epic_id: 'd7' }));
+      await screen.findByText('Entendido.');
+      const side = within(card());
+      expect(side.getByRole('link', { name: /ver épico/i })).toHaveAttribute('href', '/projects/p1/epics/d7');
+      expect(side.queryByRole('button', { name: /descartar/i })).not.toBeInTheDocument();
+    });
+
+    it('hides it on a discarded idea', async () => {
+      renderPage(makeIdea({ messages: conversation(), status: 'discarded', discarded_at: '2026-10-29T10:00:00Z' }));
+      await screen.findByText('Entendido.');
+      expect(restartButtons()).toHaveLength(0);
+    });
+
+    it('confirms in the dialog and then shows only the active messages', async () => {
+      const messages = conversation();
+      renderPage(makeIdea({ messages }));
+      await screen.findByText('Entendido.');
+      vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a2', messages_count: 1, draft_discarded: false, reopens_product: false, ...NOTHING_REVERTED });
+      const restarted = makeIdea({ messages: messages.slice(0, 3), active_turn: makeIdeaTurn(), has_active_turn: true });
+      const restart = vi.spyOn(api, 'restartIdea').mockResolvedValue(restarted);
+      vi.mocked(api.getIdea).mockResolvedValue(restarted);
+
+      await userEvent.click(restartButtons()[1]!);
+      const dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByText('1 mensagem será arquivada.')).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: /^recomeçar$/i }));
+
+      expect(restart).toHaveBeenCalledWith('i1', 'a2');
+      await waitFor(() => expect(screen.queryByText('Entendido.')).not.toBeInTheDocument());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByText('Admins')).toBeInTheDocument();
+      expect(restartButtons()).toHaveLength(0);
+    });
   });
 });

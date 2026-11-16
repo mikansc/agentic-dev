@@ -577,7 +577,13 @@ def test_archive_broadcasts_epic_updated_with_archived_flag(client: TestClient) 
 
         assert client.post(f"{base}/archive", json={"reason": "Done elsewhere"}).status_code == 200
         archived = receive_until(ws, lambda m: m["type"] == "EPIC_UPDATED")
-        assert archived == {"type": "EPIC_UPDATED", "epic_id": epic["id"], "status": "planning", "archived": True}
+        assert archived == {
+            "type": "EPIC_UPDATED",
+            "epic_id": epic["id"],
+            "status": "planning",
+            "archived": True,
+            "product_in_review": False,
+        }
 
 
 def test_delete_broadcasts_to_clients(client: TestClient) -> None:
