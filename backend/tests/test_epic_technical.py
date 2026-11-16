@@ -673,9 +673,10 @@ def test_reconfirm_refusals(client: TestClient) -> None:
             assert row is not None
             row.product_review_at = utcnow()
 
-        run_db(mark_review)
-        # The technical agent is still answering the review round's first turn.
+        # The technical agent is still answering the review round's first turn (opened before the product
+        # went into review, which blocks new rounds).
         assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        run_db(mark_review)
         busy = confirm(client, idea_id)
         body = client.get(epic_url(epic)).json()
 
@@ -685,3 +686,75 @@ def test_reconfirm_refusals(client: TestClient) -> None:
     assert body["prd"] != NEW_PRD["prd"] and body["technical_conversation_id"] is not None
     assert len(body["decisions"]) == 3 and body["open_round"] is not None
     assert get_idea(client, idea_id)["status"] == "refining"
+
+
+# ---------- product in review blocks the technical actions and the approval (recomeçar conversas, D6) ----------
+
+
+def set_product_review(epic: dict[str, Any], in_review: bool = True) -> None:
+    """Marks the epic's product as reopened, as restarting its product conversation does."""
+    from app.models.mixins import utcnow
+
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        row.product_review_at = utcnow() if in_review else None
+
+    run_db(work)
+
+
+def test_product_in_review_blocks_start(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    set_product_review(epic)
+    with runner_online(client, project):
+        response = client.post(epic_url(epic, "/technical/start"))
+        body = client.get(epic_url(epic)).json()
+
+    assert response.status_code == 409 and response.json()["code"] == "product_in_review"
+    assert body["product_in_review"] is True and body["technical_conversation_id"] is None
+
+
+def test_product_in_review_blocks_review_and_approval(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        set_product_review(epic)
+        reviewing = review(client, epic, [{"key": "D1"}])
+        approving = approve(client, epic)
+        body = client.get(epic_url(epic)).json()
+
+    for refused in (reviewing, approving):
+        assert refused.status_code == 409 and refused.json()["code"] == "product_in_review", refused.text
+    assert body["open_round"] is None and body["approved_at"] is None and body["status"] == "planning"
+
+
+def test_product_in_review_blocks_the_open_round(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        set_product_review(epic)
+        message = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais uma"})
+        closing = client.post(epic_url(epic, "/technical/close"))
+        set_product_review(epic, in_review=False)
+        allowed = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais uma"})
+
+    for refused in (message, closing):
+        assert refused.status_code == 409 and refused.json()["code"] == "product_in_review", refused.text
+    assert allowed.status_code == 202, allowed.text
+
+
+def test_reconfirm_ends_the_product_review(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        idea_id = reopen_product(epic)
+        before = client.get(epic_url(epic)).json()
+        assert confirm(client, idea_id).status_code == 201
+        after = client.get(epic_url(epic)).json()
+        restarted = client.post(epic_url(epic, "/technical/start"))
+
+    assert before["product_in_review"] is True and after["product_in_review"] is False
+    assert restarted.status_code == 202, restarted.text

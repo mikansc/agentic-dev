@@ -38,7 +38,7 @@ from app.services import discover as discover_service
 from app.services import projects as project_service
 from app.services.discover_defaults import tech_start_message
 from app.services.discover_envelope import DecisionsEnvelope, EnvelopeDecision
-from app.services.epic_archive import ensure_active
+from app.services.epic_archive import ensure_active, ensure_product_not_in_review
 from app.services.errors import (
     DiscoverAgentMissingError,
     EpicStateError,
@@ -92,6 +92,7 @@ async def check_round_open(session: AsyncSession, idea: DiscoverIdea) -> None:
     """A technical conversation takes messages only while its active epic has a round open."""
     epic = await _epic_of(session, idea)
     ensure_active(epic)
+    ensure_product_not_in_review(epic)
     if await open_round(session, epic.id) is None:
         raise RoundNotOpenError("Nenhuma rodada do refinamento técnico está aberta")
 
@@ -178,6 +179,7 @@ async def start_technical(session: AsyncSession, epic: Epic, user_id: uuid.UUID 
     ensure_active(epic)
     if epic.status != EpicStatus.PLANNING:
         raise EpicStateError("O refinamento técnico começa enquanto o épico está em planejamento")
+    ensure_product_not_in_review(epic)
     if await conversation(session, epic.id) is not None:
         raise TechnicalStartedError("O épico já tem um refinamento técnico")
     await ensure_technical_step(session, epic.project_id)
@@ -216,6 +218,7 @@ async def start_technical(session: AsyncSession, epic: Epic, user_id: uuid.UUID 
 async def close_round(session: AsyncSession, epic: Epic) -> None:
     """Asks the technical agent for the summary and decisions of the open round (a `tech_close` turn)."""
     ensure_active(epic)
+    ensure_product_not_in_review(epic)
     idea = await conversation(session, epic.id)
     if idea is None:
         raise RoundNotOpenError("O refinamento técnico ainda não começou")
@@ -315,6 +318,7 @@ async def submit_review(
     ensure_active(epic)
     if epic.status not in REVIEWABLE:
         raise EpicStateError("O épico não pode ser revisado neste estado")
+    ensure_product_not_in_review(epic)
     if revision != epic.technical_revision:
         raise TechnicalChangedError("O épico técnico mudou; recarregue")
     idea = await conversation(session, epic.id)
