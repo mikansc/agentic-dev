@@ -541,10 +541,9 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert full.startswith("You refine ideas.")
     assert "Allowed skills: grill" in full and "Shop" in full and "main" in full
     assert full.rstrip().endswith("## Mensagem do usuário\nQuero um carrinho")
-    assert "### Agente" not in full  # the transcript is only for the fallback
-    with_transcript = build_discover_prompt(job, with_context=True, transcript=True)
-    assert "### Agente\nOlá" in with_transcript
-    assert with_transcript.index("### Agente") < with_transcript.index("## Mensagem do usuário")
+    # A new session gets the history before the message (D3).
+    assert "## Histórico da conversa\n### Usuário\nOi\n\n### Agente\nOlá" in full
+    assert full.index("### Agente") < full.index("## Mensagem do usuário")
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
 
 
