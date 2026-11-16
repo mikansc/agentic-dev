@@ -32,6 +32,8 @@ from app.models import (
     DiscoverTurn,
     DiscoverTurnKind,
     DiscoverTurnStatus,
+    Epic,
+    EpicStatus,
     IdeaKind,
     IdeaStatus,
     PipelineScope,
@@ -67,6 +69,7 @@ from app.services.discover_envelope import (
 from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
+    EpicStateError,
     IdeaNotRefiningError,
     MessageNotRestartableError,
     NoDraftError,
@@ -807,12 +810,47 @@ async def close_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     return await _dispatch(session, idea, turn)
 
 
+async def _reconfirm(
+    session: AsyncSession, epic_id: uuid.UUID, data: IdeaConfirm, approved_by: uuid.UUID | None
+) -> Epic:
+    """The new PRD of a reopened product replaces the old one in the same epic (recomeçar conversas, D7).
+
+    The technical epic is archived (D8) and the epic goes back to planning, without its technical approval
+    nor target board, so it starts the technical refinement again. Does not commit.
+    """
+    # Deferred: epics imports the orchestrator, and epic_technical this module.
+    from app.services import epic_technical
+    from app.services import epics as epic_service
+    from app.services.epic_archive import ensure_active
+
+    epic = await epic_service.get_epic(session, epic_id)
+    ensure_active(epic)
+    if epic.product_review_at is None:
+        raise EpicStateError("O produto do épico não está em revisão")
+    await epic_technical.archive_technical(session, epic)
+    now = utcnow()
+    epic.title = data.title
+    epic.objective = data.objective
+    epic.prd = data.prd
+    epic.prd_approved_at = now
+    epic.prd_approved_by_id = approved_by
+    epic.product_review_at = None
+    epic.approved_at = None
+    epic.approved_by_id = None
+    epic.approved_revision = None
+    epic.target_board_id = None
+    epic.status = EpicStatus.PLANNING
+    epic.updated_at = now
+    return epic
+
+
 async def confirm_idea(
     session: AsyncSession, idea_id: uuid.UUID, data: IdeaConfirm, approved_by: uuid.UUID | None
 ) -> IdeaConfirmed:
     """Creates the epic from the reviewed PRD and closes the idea, in one transaction (FR-034).
 
-    Confirming is the PRD's approval: the epic records who confirmed it (feature 029)."""
+    Confirming is the PRD's approval: the epic records who confirmed it (feature 029). An idea already
+    linked to an epic is a reopened product: its PRD replaces the epic's (`_reconfirm`)."""
     # Deferred: epics imports the orchestrator, which imports this module.
     from app.schemas.epic import EpicCreate
     from app.services import epics as epic_service
@@ -825,11 +863,14 @@ async def confirm_idea(
         raise TurnInProgressError("O agente ainda está respondendo")
     if idea.draft_prd is None:
         raise NoDraftError("Feche a ideia para gerar o PRD antes de confirmar")
-    epic = epic_service.build_epic(
-        session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
-    )
-    # No relationship links the idea to the epic, so the unit of work would not insert the epic first.
-    await session.flush()
+    if idea.epic_id is not None:
+        epic = await _reconfirm(session, idea.epic_id, data, approved_by)
+    else:
+        epic = epic_service.build_epic(
+            session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
+        )
+        # No relationship links the idea to the epic, so the unit of work would not insert the epic first.
+        await session.flush()
     idea.status = IdeaStatus.CLOSED
     idea.epic_id = epic.id
     idea.closed_at = utcnow()

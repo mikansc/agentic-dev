@@ -520,3 +520,168 @@ def test_approve_needs_active_decisions(client: TestClient) -> None:
     # The revision still matches, but nothing active was refined.
     response = approve(client, epic, revision=1)
     assert response.status_code == 409 and response.json()["code"] == "epic_state"
+
+
+# ---------- reconfirming the PRD of a reopened product (recomeçar conversas, D7/D8) ----------
+
+NEW_PRD = {"title": "Login GitHub v2", "objective": "Entrar com GitHub e GitLab", "prd": "# PRD v2"}
+
+
+def reopen_product(epic: dict[str, Any], *, in_review: bool = True) -> str:
+    """The epic's product idea back in refinement with a new draft, as reopening the product leaves it
+    (the reopening card sets `product_review_at`). Returns the idea id."""
+    from app.models import DiscoverIdea, IdeaStatus
+    from app.models.mixins import utcnow
+
+    epic_id = uuid.UUID(epic["id"])
+
+    async def work(session: AsyncSession) -> str:
+        idea = DiscoverIdea(
+            project_id=uuid.UUID(epic["project_id"]),
+            title="Login",
+            initial_text="Login",
+            status=IdeaStatus.REFINING,
+            epic_id=epic_id,
+            draft_title=NEW_PRD["title"],
+            draft_objective=NEW_PRD["objective"],
+            draft_prd=NEW_PRD["prd"],
+            drafted_at=utcnow(),
+        )
+        session.add(idea)
+        row = await session.get(Epic, epic_id)
+        assert row is not None
+        row.product_review_at = utcnow() if in_review else None
+        await session.flush()
+        return str(idea.id)
+
+    return run_db(work)
+
+
+def confirm(client: TestClient, idea_id: str) -> Any:
+    return client.post(f"/api/v1/ideas/{idea_id}/confirm", json=NEW_PRD)
+
+
+def technical_rows(epic: dict[str, Any]) -> dict[str, list[bool]]:
+    """Whether each technical row of the epic is archived, per table."""
+    from app.models import DiscoverIdea, IdeaKind, TechDecision, TechDecisionVersion, TechRound
+
+    epic_id = uuid.UUID(epic["id"])
+
+    async def work(session: AsyncSession) -> dict[str, list[bool]]:
+        decisions = select(TechDecision.id).where(TechDecision.epic_id == epic_id)
+        queries = {
+            "ideas": select(DiscoverIdea.archived_at).where(
+                DiscoverIdea.epic_id == epic_id, DiscoverIdea.kind == IdeaKind.TECHNICAL
+            ),
+            "rounds": select(TechRound.archived_at).where(TechRound.epic_id == epic_id),
+            "decisions": select(TechDecision.archived_at).where(TechDecision.epic_id == epic_id),
+            "versions": select(TechDecisionVersion.archived_at).where(TechDecisionVersion.decision_id.in_(decisions)),
+        }
+        return {name: sorted(at is not None for at in await session.scalars(q)) for name, q in queries.items()}
+
+    return run_db(work)
+
+
+def test_reconfirm_replaces_the_prd_and_archives_the_technical_epic(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert approve(client, epic).status_code == 200
+        idea_id = reopen_product(epic)
+        response = confirm(client, idea_id)
+        body = client.get(epic_url(epic)).json()
+
+    assert response.status_code == 201, response.text
+    assert response.json()["epic_id"] == epic["id"]  # the same epic (RF-11)
+    assert response.json()["idea"]["status"] == "closed"
+    assert (body["title"], body["objective"], body["prd"]) == tuple(NEW_PRD.values())
+    assert body["prd_approved_at"] != epic["prd_approved_at"] and body["prd_approved_by"] == ADMIN_LOGIN
+    assert body["status"] == "planning"
+    assert (body["approved_at"], body["approved_by"], body["approved_revision"], body["target_board_id"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    assert body["source_idea_id"] == idea_id
+    # Técnico não iniciado (CA-09), with the revision kept.
+    assert body["technical_conversation_id"] is None and body["technical_summary"] is None
+    assert body["open_round"] is None and body["last_round"] is None and body["decisions"] == []
+    assert body["technical_revision"] == 1
+    # Archived, not deleted (RNF-01).
+    assert technical_rows(epic) == {
+        "ideas": [True],
+        "rounds": [True],
+        "decisions": [True, True, True],
+        "versions": [True, True, True],
+    }
+
+    async def product_review(session: AsyncSession) -> Any:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        return row.product_review_at
+
+    assert run_db(product_review) is None
+
+
+def test_after_reconfirming_the_technical_refinement_starts_over(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, old_idea = refined_epic(client, project, runner)
+        assert confirm(client, reopen_product(epic)).status_code == 201
+        # A new conversation for the same epic, next to the archived one (RNF-04).
+        started = start(client, epic)
+        idea = conversation(client, epic)
+        assert idea["id"] != old_idea["id"]
+        # The new initial round follows the revision: round seq n still closes as revision n.
+        assert started["open_round"]["seq"] == 2 and started["open_round"]["kind"] == "initial"
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        assert dispatch["context"]["prd"] == NEW_PRD["prd"] and dispatch["context"]["decisions"] == []
+        body = close_with(client, epic, idea, runner, THREE)
+
+    assert body["technical_revision"] == 2 and body["last_round"]["seq"] == 2
+    assert [d["key"] for d in body["decisions"]] == ["D1", "D2", "D3"]
+    assert all(d["versions_count"] == 1 for d in body["decisions"])
+    assert approve(client, epic, revision=1).json()["code"] == "technical_changed"
+    assert approve(client, epic, revision=2).status_code == 200
+
+
+def test_reconfirm_closes_an_open_round(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert confirm(client, reopen_product(epic)).status_code == 201
+        restarted = start(client, epic)
+
+    assert technical_rows(epic)["rounds"] == [False, True]
+    assert restarted["open_round"]["seq"] == 1 and restarted["open_round"]["closed_at"] is None
+
+
+def test_reconfirm_refusals(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        idea_id = reopen_product(epic, in_review=False)
+        not_in_review = confirm(client, idea_id)
+
+        async def mark_review(session: AsyncSession) -> None:
+            from app.models.mixins import utcnow
+
+            row = await session.get(Epic, uuid.UUID(epic["id"]))
+            assert row is not None
+            row.product_review_at = utcnow()
+
+        run_db(mark_review)
+        # The technical agent is still answering the review round's first turn.
+        assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        busy = confirm(client, idea_id)
+        body = client.get(epic_url(epic)).json()
+
+    assert not_in_review.status_code == 409 and not_in_review.json()["code"] == "epic_state"
+    assert busy.status_code == 409 and busy.json()["code"] == "turn_in_progress"
+    # Nothing was archived nor replaced.
+    assert body["prd"] != NEW_PRD["prd"] and body["technical_conversation_id"] is not None
+    assert len(body["decisions"]) == 3 and body["open_round"] is not None
+    assert get_idea(client, idea_id)["status"] == "refining"
