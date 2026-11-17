@@ -1,6 +1,6 @@
 """Reverse-connection hub.
 
-/ws/runners — Local Runners connect OUTBOUND here, one session per machine (protocol v8, D5); the first
+/ws/runners — Local Runners connect OUTBOUND here, one session per machine (protocol v9, D5); the first
               message must be RUNNER_REGISTER with the owner's runner-scoped personal access token (D3).
               Any later message (HEARTBEAT included) refreshes liveness.
 /ws/clients — signed-in browsers subscribe to one project's real-time events, or to their own runner status.
@@ -22,6 +22,8 @@ from app.schemas.ws_messages import (
     RUNNER_PROTOCOL_VERSION,
     AgentRunFinished,
     AgentRunStarted,
+    CloneProgress,
+    CloneResult,
     DiscoverFinished,
     EpicFinished,
     ErrorMsg,
@@ -33,8 +35,10 @@ from app.schemas.ws_messages import (
     RunnerRegister,
     RunnerRegistered,
     RunnerRepos,
+    RepoStats,
     runner_message_adapter,
 )
+from app.services import clones as clone_service
 from app.services import personal_tokens
 from app.services import projects as project_service
 from app.services import runners as runner_service
@@ -47,10 +51,10 @@ router = APIRouter()
 REGISTER_TIMEOUT_SECONDS = 10.0
 # Close code for runners whose protocol is too old (mirrors HTTP 426 Upgrade Required).
 WS_RUNNER_OUTDATED = 4426
-# v7 runners authenticate with a project token, which no longer exists (D3, D5).
+# v8 runners would ignore CLONE_REQUEST (epic 3a00a718, D5); v7 ones still hold a project token (D3).
 RUNNER_OUTDATED_DETAIL = (
-    "Runner desatualizado: atualize o agentic-runner e execute `agentic-runner setup` "
-    "para configurá-lo com um token de usuário"
+    f"Runner desatualizado: o servidor exige o protocolo {RUNNER_PROTOCOL_VERSION}. Atualize o agentic-runner "
+    "e execute `agentic-runner setup` para configurá-lo com um token de usuário"
 )
 async def _refuse(websocket: WebSocket, detail: str, code: int = status.WS_1008_POLICY_VIOLATION) -> None:
     await websocket.send_json(ErrorMsg(detail=detail).model_dump(mode="json"))
@@ -71,6 +75,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
         await _refuse(websocket, "First message must be RUNNER_REGISTER")
         return None
     if msg.protocol_version < RUNNER_PROTOCOL_VERSION:
+        logger.info("Refusing runner %s on protocol %d", msg.runner_name, msg.protocol_version)
         await _refuse(websocket, RUNNER_OUTDATED_DETAIL, WS_RUNNER_OUTDATED)
         return None
 
@@ -116,6 +121,45 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
         await orchestrator.drain_queue(conn.owner_id)
         for project_id in sorted(added):
             await orchestrator.check_feature_prs(project_id)
+
+
+async def clone_progress(conn: RunnerConnection, msg: CloneProgress) -> None:
+    """CLONE_PROGRESS (RF-14): written at most once per second per request, plus each phase change."""
+    async with db.session() as session:
+        request = await clone_service.record_progress(session, msg.request_id, conn.runner_id, msg.phase, msg.percent)
+    if request is not None:
+        logger.info(
+            "Clone %s of project %s on runner %s: %s %s%%",
+            msg.request_id, msg.project_id, conn.name, msg.phase, msg.percent,
+        )
+
+
+async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
+    """CLONE_RESULT: ends the request; the clone itself reaches the served projects by RUNNER_REPOS (RF-15)."""
+    async with db.session() as session:
+        request = await clone_service.finish(
+            session,
+            msg.request_id,
+            conn.runner_id,
+            succeeded=msg.status == "success",
+            category=msg.category,
+            message=msg.message,
+        )
+    logger.info(
+        "Clone %s of project %s on runner %s: %s%s%s",
+        msg.request_id,
+        msg.project_id,
+        conn.name,
+        msg.status,
+        "" if msg.cloned or msg.status != "success" else " (already cloned)",
+        "" if request is not None else " (unknown or already ended)",
+    )
+
+
+async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
+    """REPO_STATS (D13): the machine's last measured size of the project's clone."""
+    async with db.session() as session:
+        await clone_service.record_stats(session, conn.runner_id, msg.project_id, msg.size_bytes, msg.measured_at)
 
 
 @router.websocket("/ws/runners")
@@ -174,6 +218,12 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     pass
                 case RunnerRepos():
                     await update_repos(conn, msg)
+                case CloneProgress():
+                    await clone_progress(conn, msg)
+                case CloneResult():
+                    await clone_result(conn, msg)
+                case RepoStats():
+                    await repo_stats(conn, msg)
                 case RunnerDraining():
                     # `agentic-runner stop` waits for the running jobs: new ones go elsewhere or stay queued (D9).
                     conn.draining = True

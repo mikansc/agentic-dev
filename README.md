@@ -601,7 +601,10 @@ as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DIS
 `pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). Mensagens: `JOB_DISPATCH`,
 `JOB_CANCEL`, `EPIC_DISPATCH`, `DISCOVER_DISPATCH`, `WORKTREE_SYNC`, `WORKTREE_RELEASE` (nuvem → runner); `HEARTBEAT`,
 `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`, `EPIC_FINISHED`, `DISCOVER_FINISHED` (runner →
-nuvem). Detalhes em
+nuvem). A versão 9 (épico 3a00a718, D5) traz o clone pelas propriedades do projeto: `CLONE_REQUEST` (nuvem → runner, sem
+credenciais), `CLONE_PROGRESS`, `CLONE_RESULT` e `REPO_STATS` (runner → nuvem); runners v8 recebem a orientação de
+atualizar e são fechados com `4426`
+([`specs/033-clone-from-project-settings/contracts/runner-protocol.md`](specs/033-clone-from-project-settings/contracts/runner-protocol.md)). Detalhes em
 [`specs/029-epics-replace-deliveries/contracts/runner-protocol.md`](specs/029-epics-replace-deliveries/contracts/runner-protocol.md),
 [`specs/028-runner-worktree-jobs/contracts/runner-protocol.md`](specs/028-runner-worktree-jobs/contracts/runner-protocol.md) e em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e

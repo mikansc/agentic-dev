@@ -117,9 +117,9 @@ def test_other_machine_gets_its_own_request(client: TestClient) -> None:
     assert created and second.id != first.id
 
 
-def _progress(request_id: uuid.UUID, phase: str | None, percent: int | None) -> CloneRequest | None:
+def _progress(request_id: uuid.UUID, runner_id: uuid.UUID, phase: str | None, percent: int | None) -> CloneRequest | None:
     async def work(session: AsyncSession) -> CloneRequest | None:
-        return await clones.record_progress(session, request_id, phase, percent)
+        return await clones.record_progress(session, request_id, runner_id, phase, percent)
 
     return run_db(work)
 
@@ -127,16 +127,16 @@ def _progress(request_id: uuid.UUID, phase: str | None, percent: int | None) -> 
 def test_progress_is_rate_limited_but_phase_changes_go_through(client: TestClient) -> None:
     project, runner = make_project(client), make_runner()
     request, _ = _create(project, runner)
-    written = _progress(request.id, "Receiving objects", 10)
+    written = _progress(request.id, runner.id, "Receiving objects", 10)
     assert written is not None and (written.status, written.phase, written.percent) == (
         CloneStatus.CLONING,
         "Receiving objects",
         10,
     )
     # Same phase within a second: skipped.
-    assert _progress(request.id, "Receiving objects", 20) is None
+    assert _progress(request.id, runner.id, "Receiving objects", 20) is None
     # A new phase: written right away.
-    changed = _progress(request.id, "Resolving deltas", 150)
+    changed = _progress(request.id, runner.id, "Resolving deltas", 150)
     assert changed is not None and (changed.phase, changed.percent) == ("Resolving deltas", 100)
     clones.forget_progress(request.id)
 
@@ -145,5 +145,72 @@ def test_progress_of_a_finished_or_unknown_request_is_ignored(client: TestClient
     project, runner = make_project(client), make_runner()
     request, _ = _create(project, runner)
     _set_status(request.id, CloneStatus.SUCCEEDED)
-    assert _progress(request.id, "Receiving objects", 50) is None
-    assert _progress(uuid.uuid4(), "Receiving objects", 50) is None
+    assert _progress(request.id, runner.id, "Receiving objects", 50) is None
+    assert _progress(uuid.uuid4(), runner.id, "Receiving objects", 50) is None
+
+
+def test_progress_of_another_machine_is_ignored(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    request, _ = _create(project, runner)
+    assert _progress(request.id, make_runner(name="other").id, "Receiving objects", 50) is None
+
+
+def _finish(request_id: uuid.UUID, runner_id: uuid.UUID, **kwargs: Any) -> CloneRequest | None:
+    async def work(session: AsyncSession) -> CloneRequest | None:
+        return await clones.finish(session, request_id, runner_id, **kwargs)
+
+    return run_db(work)
+
+
+def test_finish_success_and_failure(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    request, _ = _create(project, runner)
+    done = _finish(request.id, runner.id, succeeded=True)
+    assert done is not None and (done.status, done.percent, done.category) == (CloneStatus.SUCCEEDED, 100, None)
+    assert done.finished_at is not None
+    # Already ended: a repeated result changes nothing.
+    assert _finish(request.id, runner.id, succeeded=False) is None
+
+    other, _ = _create(project, runner)
+    failed = _finish(other.id, runner.id, succeeded=False, category="destination_conflict", message="Pasta ocupada")
+    assert failed is not None and (failed.status, failed.category, failed.message) == (
+        CloneStatus.FAILED,
+        "destination_conflict",
+        "Pasta ocupada",
+    )
+
+
+def test_stats_keep_the_last_measurement(client: TestClient) -> None:
+    from datetime import UTC, datetime
+
+    from app.models import RunnerRepoStat
+
+    project, runner = make_project(client), make_runner()
+    project_id = uuid.UUID(project["id"])
+
+    async def record(size: int) -> RunnerRepoStat | None:
+        from app.core.database import db
+
+        async with db.session() as session:
+            return await clones.record_stats(session, runner.id, project_id, size, datetime(2026, 11, 17, tzinfo=UTC))
+
+    assert asyncio.run(record(10)) is not None
+    stat = asyncio.run(record(20))
+    assert stat is not None and stat.size_bytes == 20
+
+    async def unknown(session: AsyncSession) -> RunnerRepoStat | None:
+        return await clones.record_stats(session, runner.id, uuid.uuid4(), 1, datetime.now(UTC))
+
+    assert run_db(unknown) is None
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://github.com/acme/demo", "https://github.com/acme/demo"),
+        ("https://x-access-token:ghs_secret@github.com/acme/demo.git", "https://github.com/acme/demo.git"),
+        ("git@github.com:acme/demo.git", "git@github.com:acme/demo.git"),
+    ],
+)
+def test_public_repo_url_drops_credentials(url: str, expected: str) -> None:
+    assert clones.public_repo_url(url) == expected

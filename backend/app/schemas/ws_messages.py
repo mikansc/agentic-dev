@@ -23,8 +23,8 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # (feature 027, ADR-0017), v5 would run jobs in the user's clone and ignore the slot limit and
 # WORKTREE_* (feature 028, ADR-0018), v6 would expect STAGE_DISPATCH and ignore EPIC_DISPATCH
 # (feature 029, ADR-0019), v7 would bind the session to one project and ignore the `project_id` of each
-# message (epic 07dacfbb, D5).
-RUNNER_PROTOCOL_VERSION = 8
+# message (epic 07dacfbb, D5), v8 would ignore CLONE_REQUEST and never send REPO_STATS (epic 3a00a718, D5).
+RUNNER_PROTOCOL_VERSION = 9
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
 
@@ -249,6 +249,43 @@ class AgentRunFinished(_Msg):
     handoff: dict[str, Any] | None = None
 
 
+CloneOutcome = Literal["success", "failed"]
+
+
+class CloneProgress(_Msg):
+    """Progress of a clone (v9, RF-14): the phase as git reports it and its percentage, at most ~1 per second."""
+
+    type: Literal["CLONE_PROGRESS"]
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    phase: str | None = Field(default=None, max_length=200)
+    percent: int | None = Field(default=None, ge=0, le=100)
+
+
+class CloneResult(_Msg):
+    """End of a clone request (v9). `cloned` is False when `<root>/<repo>` already was a clone of the same
+    `origin` (RNF-08); a failure carries its `category` and the runner's message (RF-13)."""
+
+    type: Literal["CLONE_RESULT"]
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    status: CloneOutcome
+    cloned: bool = False
+    path: str | None = Field(default=None, max_length=1000)
+    category: str | None = Field(default=None, max_length=40)
+    message: str | None = Field(default=None, max_length=4000)
+
+
+class RepoStats(_Msg):
+    """Size of a project's clone, measured in the background (v9, D13, RF-31). A failed measurement sends
+    nothing: the last value stays (RF-33)."""
+
+    type: Literal["REPO_STATS"]
+    project_id: uuid.UUID
+    size_bytes: int = Field(ge=0)
+    measured_at: datetime
+
+
 RunnerMessage = Annotated[
     RunnerRegister
     | RunnerRepos
@@ -260,7 +297,10 @@ RunnerMessage = Annotated[
     | EpicFinished
     | DiscoverFinished
     | AgentRunStarted
-    | AgentRunFinished,
+    | AgentRunFinished
+    | CloneProgress
+    | CloneResult
+    | RepoStats,
     Field(discriminator="type"),
 ]
 runner_message_adapter: TypeAdapter[RunnerMessage] = TypeAdapter(RunnerMessage)
@@ -408,6 +448,17 @@ class DiscoverDispatch(_Msg):
     # The history without `message`, only used when the session cannot be resumed.
     transcript: str
     step: StepSpec
+
+
+class CloneRequestMsg(_Msg):
+    """Clones the project at `<root>/<repo>` (v9, D5, D6). No credential travels here (RNF-01): the runner
+    clones with the machine's own git and gh."""
+
+    type: Literal["CLONE_REQUEST"] = "CLONE_REQUEST"
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    repo_url: str
+    attempt: int = 1
 
 
 class ErrorMsg(_Msg):

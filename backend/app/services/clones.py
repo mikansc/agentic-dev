@@ -13,13 +13,15 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CloneRequest, CloneStatus
-from app.models.clone import CLONE_PHASE_MAX
+from app.models import CloneRequest, CloneStatus, Project, RunnerRepoStat
+from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
 from app.models.enums import ACTIVE_CLONE_STATUSES
 from app.models.mixins import utcnow
 
@@ -79,8 +81,24 @@ async def create_request(
         return request, True
 
 
+def public_repo_url(url: str) -> str:
+    """The URL without any `user:password@` part: CLONE_REQUEST never carries a credential (RNF-01)."""
+    parts = urlsplit(url.strip())
+    if not parts.scheme or "@" not in parts.netloc:
+        return url.strip()
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+async def _runner_request(
+    session: AsyncSession, request_id: uuid.UUID, runner_id: uuid.UUID
+) -> CloneRequest | None:
+    """The request, only when it was sent to this machine: a runner never touches another one's requests."""
+    request = await session.get(CloneRequest, request_id)
+    return request if request is not None and request.runner_id == runner_id else None
+
+
 async def record_progress(
-    session: AsyncSession, request_id: uuid.UUID, phase: str | None, percent: int | None
+    session: AsyncSession, request_id: uuid.UUID, runner_id: uuid.UUID, phase: str | None, percent: int | None
 ) -> CloneRequest | None:
     """Writes the progress of an active request; None when it was skipped (rate limit, unknown or finished
     request), so the caller broadcasts only what was written."""
@@ -89,7 +107,7 @@ async def record_progress(
     last = _last_progress.get(request_id)
     if last is not None and last[1] == phase and now - last[0] < PROGRESS_MIN_INTERVAL_SECONDS:
         return None
-    request = await session.get(CloneRequest, request_id)
+    request = await _runner_request(session, request_id, runner_id)
     if request is None or request.status not in ACTIVE_CLONE_STATUSES:
         return None
     request.status = CloneStatus.CLONING
@@ -104,3 +122,54 @@ async def record_progress(
 def forget_progress(request_id: uuid.UUID) -> None:
     """Drops the rate limit state of a request that ended."""
     _last_progress.pop(request_id, None)
+
+
+async def finish(
+    session: AsyncSession,
+    request_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    *,
+    succeeded: bool,
+    category: str | None = None,
+    message: str | None = None,
+) -> CloneRequest | None:
+    """CLONE_RESULT: ends an active request of the machine; None when unknown or already ended."""
+    forget_progress(request_id)
+    request = await _runner_request(session, request_id, runner_id)
+    if request is None or request.status not in ACTIVE_CLONE_STATUSES:
+        return None
+    request.status = CloneStatus.SUCCEEDED if succeeded else CloneStatus.FAILED
+    if succeeded:
+        request.percent = 100
+    request.category = None if succeeded else (category or "clone_failed")[:CLONE_CATEGORY_MAX]
+    request.message = message
+    request.finished_at = utcnow()
+    await session.commit()
+    return request
+
+
+async def fail(session: AsyncSession, request: CloneRequest, category: str, message: str) -> None:
+    """Ends a request the backend could not hand to the machine (e.g. the socket closed on the send)."""
+    forget_progress(request.id)
+    request.status = CloneStatus.FAILED
+    request.category = category
+    request.message = message
+    request.finished_at = utcnow()
+    await session.commit()
+
+
+async def record_stats(
+    session: AsyncSession, runner_id: uuid.UUID, project_id: uuid.UUID, size_bytes: int, measured_at: datetime
+) -> RunnerRepoStat | None:
+    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13); None for an unknown
+    project."""
+    if await session.get(Project, project_id) is None:
+        return None
+    stat = await session.get(RunnerRepoStat, (runner_id, project_id))
+    if stat is None:
+        stat = RunnerRepoStat(runner_id=runner_id, project_id=project_id)
+        session.add(stat)
+    stat.size_bytes = size_bytes
+    stat.measured_at = measured_at
+    await session.commit()
+    return stat

@@ -18,8 +18,8 @@ from app.schemas.ws_messages import (
 )
 
 
-def test_protocol_is_8() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 8
+def test_protocol_is_9() -> None:
+    assert RUNNER_PROTOCOL_VERSION == 9
 
 
 def test_register_carries_version_root_and_repos() -> None:

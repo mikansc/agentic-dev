@@ -67,7 +67,7 @@ def test_runner_websocket_uses_token_not_login(hosted: TestClient, signed_in: Te
     project = make_project(signed_in)
     with hosted.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 8}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 9}
         )
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
 
