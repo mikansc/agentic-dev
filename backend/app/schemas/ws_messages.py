@@ -279,12 +279,17 @@ class CloneResult(_Msg):
 
 class RepoStats(_Msg):
     """Size of a project's clone, measured in the background (v9, D13, RF-31). A failed measurement sends
-    nothing: the last value stays (RF-33)."""
+    nothing: the last value stays (RF-33).
+
+    `dirty` and `branch` describe the clone's checkout (RF-29); both are optional (an older runner, or git
+    could not read the clone): without `dirty`, nothing is known of it. `branch` is None on a detached HEAD."""
 
     type: Literal["REPO_STATS"]
     project_id: uuid.UUID
     size_bytes: int = Field(ge=0)
     measured_at: datetime
+    dirty: bool | None = None
+    branch: str | None = Field(default=None, max_length=255)
 
 
 RunnerMessage = Annotated[

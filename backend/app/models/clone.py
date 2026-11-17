@@ -61,6 +61,7 @@ class RunnerRepoStat(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
     measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-    # Filled by later cards (dirty folder warning, current branch); null for now.
+    # The clone's checkout at the last measurement (RF-29): local changes and branch (None when detached).
+    # `dirty` None: the runner did not report it (older runner, or git could not read the clone).
     dirty: Mapped[bool | None] = mapped_column(Boolean, default=None)
     branch: Mapped[str | None] = mapped_column(String(255), default=None)

@@ -60,6 +60,19 @@ def test_runner_messages_parse() -> None:
         {"type": "REPO_STATS", "project_id": project_id, "size_bytes": 1024, "measured_at": "2026-11-17T12:00:00Z"}
     )
     assert isinstance(stats, RepoStats) and stats.size_bytes == 1024
+    # The checkout is optional (D15): an older runner sends only the size.
+    assert (stats.dirty, stats.branch) == (None, None)
+    checkout = runner_message_adapter.validate_python(
+        {
+            "type": "REPO_STATS",
+            "project_id": project_id,
+            "size_bytes": 1,
+            "measured_at": "2026-11-17T12:00:00Z",
+            "dirty": True,
+            "branch": "feature/x",
+        }
+    )
+    assert isinstance(checkout, RepoStats) and (checkout.dirty, checkout.branch) == (True, "feature/x")
     with pytest.raises(ValueError):
         runner_message_adapter.validate_python(
             {"type": "CLONE_PROGRESS", "request_id": request_id, "project_id": project_id, "percent": 101}
@@ -103,13 +116,20 @@ def test_progress_result_and_stats_are_stored(client: TestClient) -> None:
 
         ws.send_json({"type": "CLONE_RESULT", **base, "status": "success", "cloned": True, "path": "/code/demo"})
         ws.send_json(
-            {"type": "REPO_STATS", "project_id": project["id"], "size_bytes": 2048, "measured_at": "2026-11-17T12:00:00Z"}
+            {
+                "type": "REPO_STATS",
+                "project_id": project["id"],
+                "size_bytes": 2048,
+                "measured_at": "2026-11-17T12:00:00Z",
+                "dirty": True,
+                "branch": "main",
+            }
         )
         sync_runner(ws)
     request = _get(CloneRequest, request_id)
     assert request is not None and (request.status, request.percent) == (CloneStatus.SUCCEEDED, 100)
     stat = _get(RunnerRepoStat, (uuid.UUID(runner_id), uuid.UUID(project["id"])))
-    assert stat is not None and stat.size_bytes == 2048
+    assert stat is not None and (stat.size_bytes, stat.dirty, stat.branch) == (2048, True, "main")
     assert stat.measured_at is not None and stat.measured_at.replace(tzinfo=UTC) == datetime(2026, 11, 17, 12, tzinfo=UTC)
 
 

@@ -166,10 +166,16 @@ async def fail(session: AsyncSession, request: CloneRequest, category: str, mess
 
 
 async def record_stats(
-    session: AsyncSession, runner_id: uuid.UUID, project_id: uuid.UUID, size_bytes: int, measured_at: datetime
+    session: AsyncSession,
+    runner_id: uuid.UUID,
+    project_id: uuid.UUID,
+    size_bytes: int,
+    measured_at: datetime,
+    dirty: bool | None = None,
+    branch: str | None = None,
 ) -> RunnerRepoStat | None:
-    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13); None for an unknown
-    project."""
+    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13) and its checkout
+    (local changes, branch; RF-29); None for an unknown project."""
     if await session.get(Project, project_id) is None:
         return None
     stat = await session.get(RunnerRepoStat, (runner_id, project_id))
@@ -178,6 +184,8 @@ async def record_stats(
         session.add(stat)
     stat.size_bytes = size_bytes
     stat.measured_at = measured_at
+    stat.dirty = dirty
+    stat.branch = branch
     await session.commit()
     return stat
 
@@ -195,6 +203,12 @@ def clone_path(runner: Runner, project: Project) -> str | None:
     except ValueError:
         return None
     return f"{root.rstrip('/')}/{repo}"
+
+
+def off_default_branch(stat: RunnerRepoStat | None, project: Project) -> bool:
+    """The clone is on another branch than the project's default, or on a detached HEAD (RF-29). Only known
+    once the runner reported the checkout (`dirty` set): an older runner never warns."""
+    return stat is not None and stat.dirty is not None and stat.branch != project.default_branch
 
 
 async def _latest_request(session: AsyncSession, project_id: uuid.UUID, runner_id: uuid.UUID) -> CloneRequest | None:
@@ -224,6 +238,9 @@ async def machine_state(
         clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
         size_bytes=stat.size_bytes if stat is not None else None,
         measured_at=stat.measured_at if stat is not None else None,
+        dirty=stat.dirty if stat is not None else None,
+        branch=stat.branch if stat is not None else None,
+        off_default_branch=off_default_branch(stat, project),
         can_clone=conn is not None and not cloned and not active,
     )
 
