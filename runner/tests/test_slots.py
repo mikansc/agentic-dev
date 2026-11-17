@@ -34,6 +34,32 @@ class Jobs:
                 self.inside.discard(n)
 
 
+async def test_cancelled_holder_frees_its_slot_for_a_waiter() -> None:
+    slots = SlotLimiter()
+    jobs = Jobs(slots)
+    first, second = jobs.start(0), jobs.start(1)
+    await settle()
+    assert jobs.inside == {0} and slots.active == 1
+    first.cancel()
+    await settle()
+    assert first.cancelled() and jobs.inside == {1} and slots.active == 1
+    jobs.done[1].set()
+    await second
+    assert slots.active == 0
+
+
+async def test_holder_cancelled_again_while_releasing_still_frees_its_slot() -> None:
+    slots = SlotLimiter()
+    jobs = Jobs(slots)
+    task = jobs.start(0)
+    await settle()
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()  # a second JOB_CANCEL (or shutdown) while the slot is being released
+    await settle()
+    assert task.cancelled() and slots.active == 0
+
+
 async def test_starts_with_limit_one() -> None:
     slots = SlotLimiter()
     assert (slots.limit, slots.active) == (1, 0)
