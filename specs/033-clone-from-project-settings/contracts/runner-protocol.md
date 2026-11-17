@@ -70,13 +70,15 @@ A varredura da raiz ignora pastas ocultas, incluindo as temporárias `.agentic-c
   "status": "success | failed",
   "cloned": true,
   "path": "/home/dev/code/demo",
-  "category": "destination_conflict | clone_failed | null",
+  "category": "auth_permission | repo_not_found | network | no_space | destination_conflict | other | null",
   "message": "texto para o usuário | null"
 }
 ```
 
-`cloned: false` com `success` indica que a pasta já era o clone (RNF-08). A classificação fina das falhas e a nova
-tentativa de rede são de outro card; esta versão usa `destination_conflict` e `clone_failed`.
+`cloned: false` com `success` indica que a pasta já era o clone (RNF-08). Em `failed`, a categoria vem de
+`classify_failure` no runner (RF-18), e a mensagem traz o rótulo da categoria, a orientação ao usuário e a saída
+relevante do git; causas não reconhecidas são `other`. O backend ainda grava `clone_failed` quando a
+categoria não vem, para compatibilidade.
 
 ## REPO_STATS (runner → nuvem)
 

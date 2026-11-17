@@ -8,11 +8,16 @@ from typing import Any
 import pytest
 
 from agentic_runner.cloner import (
-    CLONE_FAILED,
+    AUTH_PERMISSION,
     DESTINATION_CONFLICT,
+    NETWORK,
+    NO_SPACE,
+    OTHER,
+    REPO_NOT_FOUND,
     TEMP_PREFIX,
     Cloner,
     ProgressThrottle,
+    classify_failure,
     parse_progress,
 )
 from tests.conftest import Recorder, git
@@ -77,6 +82,44 @@ def test_progress_throttle_lets_one_update_per_interval() -> None:
     assert not throttle.ready()
     now[0] = 1.0
     assert throttle.ready()
+
+
+@pytest.mark.parametrize(
+    ("output", "category"),
+    [
+        ("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", AUTH_PERMISSION),
+        ("fatal: could not read Username for 'https://github.com': terminal prompts disabled", AUTH_PERMISSION),
+        ("remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/acme/demo/'",
+         AUTH_PERMISSION),
+        ("remote: Permission to acme/demo.git denied to someone.", AUTH_PERMISSION),
+        ("fatal: unable to access 'https://github.com/acme/demo/': The requested URL returned error: 403", AUTH_PERMISSION),
+        ("remote: Repository not found.\nfatal: repository 'https://github.com/acme/demo/' not found", REPO_NOT_FOUND),
+        ("fatal: '/tmp/missing.git' does not appear to be a git repository", REPO_NOT_FOUND),
+        ("fatal: unable to access 'https://github.com/acme/demo/': Could not resolve host: github.com", NETWORK),
+        ("fatal: unable to access 'https://github.com/acme/demo/': Failed to connect to github.com port 443", NETWORK),
+        ("ssh: connect to host github.com port 22: Connection timed out", NETWORK),
+        ("error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: early EOF", NETWORK),
+        ("fatal: write error: No space left on device\nfatal: the remote end hung up unexpectedly", NO_SPACE),
+        ("[Errno 28] No space left on device: '/code/demo'", NO_SPACE),
+        ("fatal: something nobody expected", OTHER),
+        ("", OTHER),
+    ],
+)
+def test_classify_failure(output: str, category: str) -> None:
+    failure = classify_failure(128, output)
+    assert failure.category == category
+    assert failure.retryable is (category == NETWORK)
+    # The relevant output of git goes with the classification (RF-18).
+    assert (output.strip() or "sem saída") in failure.message
+    assert "código 128" in failure.message
+
+
+def test_classify_failure_guides_the_user() -> None:
+    auth = classify_failure(128, "git@github.com: Permission denied (publickey).").message
+    assert auth.startswith("Autenticação ou permissão.") and "gh auth login" in auth and "chave SSH" in auth
+    assert "Libere espaço em disco" in classify_failure(128, "No space left on device").message
+    assert classify_failure(128, "fatal: weird").message.startswith("Outro.")
+    assert classify_failure(None, "[Errno 13] Permission denied").message.startswith("Outro.")
 
 
 async def test_clones_into_root_through_a_temporary_folder(source: Path, root: Path) -> None:
@@ -169,8 +212,9 @@ async def test_git_failure_reports_and_removes_the_temporary_folder(
     sent = Recorder()
     await run(Cloner(root, sent), request())
     [result] = sent.of("CLONE_RESULT")
-    assert (result["status"], result["category"]) == ("failed", CLONE_FAILED)
-    assert result["message"].startswith("git clone falhou")
+    assert (result["status"], result["category"]) == ("failed", REPO_NOT_FOUND)
+    assert result["message"].startswith("Repositório inexistente.")
+    assert "missing.git" in result["message"]
     assert not (root / "demo").exists()
     assert not [p for p in root.iterdir() if p.name.startswith(TEMP_PREFIX)]
 
@@ -179,7 +223,7 @@ async def test_invalid_url_fails(root: Path) -> None:
     sent = Recorder()
     await run(Cloner(root, sent), request(url="not a url"))
     [result] = sent.of("CLONE_RESULT")
-    assert (result["status"], result["category"]) == ("failed", CLONE_FAILED)
+    assert (result["status"], result["category"]) == ("failed", OTHER)
 
 
 async def test_shutdown_cancels_and_cleans_up(root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
