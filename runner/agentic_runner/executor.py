@@ -508,6 +508,17 @@ class Executor:
                     return self.worktrees_of(project_id, origin)
         return None
 
+    @staticmethod
+    async def _note_partial_clone(clone: Path, log: Log) -> None:
+        """A partial clone (`git clone --filter=blob:none`) fetches files and history on demand: one informative
+        line in the job's log, nothing blocked (D14)."""
+        if (spec := await git.partial_clone_filter(clone)) is not None:
+            await log(
+                "system",
+                f"ℹ Clone parcial ({spec}) em {clone}: arquivos e histórico ainda não baixados exigem rede"
+                " para serem buscados no origin.\n",
+            )
+
     def _clone_used(self, job: dict[str, Any], clone: Path | None) -> None:
         """After the job's *_FINISHED went out (RNF-04): asks for its clone's size, if it was resolved."""
         if clone is not None:
@@ -763,6 +774,7 @@ class Executor:
             async with self.slots:
                 worktrees = await self._project_worktrees(job)
                 clone = worktrees.origin
+                await self._note_partial_clone(clone, log)
                 path = worktrees.card_path(str(task_id))
                 async with worktrees.lock(path):
                     await worktrees.ensure_card_worktree(str(task_id), job["branch_name"], job["base_branch"], log)
@@ -849,6 +861,7 @@ class Executor:
             if str(action) in free:
                 # The feature PR is read and edited through the project's clone (D10).
                 clone = (await self._project_worktrees(job)).origin
+                await self._note_partial_clone(clone, log)
                 result.update(await free[str(action)](job, clone, log))
                 result["status"] = "success"
                 await self.emit(result)
@@ -860,6 +873,7 @@ class Executor:
             async with self.slots:
                 worktrees = await self._project_worktrees(job)
                 clone = worktrees.origin
+                await self._note_partial_clone(clone, log)
                 path = worktrees.epic_path(str(epic_id))
                 async with worktrees.lock(path):
                     await worktrees.ensure_epic_worktree(str(epic_id), job["feature_branch"], job["base_branch"], log)

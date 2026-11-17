@@ -1411,3 +1411,23 @@ async def test_failed_measurement_keeps_the_job_status(repo: Path) -> None:
     await meter.wait()
     assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success"]
     assert rec.of("REPO_STATS") == []
+
+
+# ---------- partial clone (epic 3a00a718, D14) ----------
+
+
+async def test_partial_clone_logs_that_it_needs_the_network(repo: Path) -> None:
+    git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    # Informative only: the job runs as usual.
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    [note] = [m for m in rec.of("LOG_STREAM") if "Clone parcial" in m["chunk"]]
+    assert note["stream"] == "system" and note["job_id"] == "job-1"
+    assert "blob:none" in note["chunk"] and "exigem rede" in note["chunk"]
+
+
+async def test_complete_clone_logs_nothing_about_the_network(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert "Clone parcial" not in rec.output()

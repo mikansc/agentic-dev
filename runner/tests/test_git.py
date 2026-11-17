@@ -23,6 +23,13 @@ async def test_current_branch_is_none_when_detached_or_not_a_repo(repo: Path, tm
     assert await git.current_branch(plain) is None
 
 
+async def test_partial_clone_filter(repo: Path, tmp_path: Path) -> None:
+    assert await git.partial_clone_filter(repo) is None
+    run_git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
+    assert await git.partial_clone_filter(repo) == "blob:none"
+    assert await git.partial_clone_filter(tmp_path) is None
+
+
 async def test_is_clean(repo: Path) -> None:
     assert await git.is_clean(repo)
     (repo / "new.txt").write_text("x")

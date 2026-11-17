@@ -311,3 +311,13 @@ async def test_epic_actions_ask_for_the_size_after_epic_finished(repo: Path, tmp
     runner.on_clone_used = lambda project_id, clone: calls.append((project_id, clone))
     await runner.run_epic_job(epic_job("check_pr"))
     assert finished(rec)["status"] == "success" and calls == [(PROJECT_ID, repo)]
+
+
+async def test_partial_clone_is_noted_in_the_epic_job_log(repo: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+    """D14: informative line, the action runs as usual."""
+    git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
+    feature_pr(fake_gh)
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(epic_job("check_pr"))
+    assert finished(rec)["status"] == "success"
+    assert "Clone parcial (blob:none)" in rec.output()

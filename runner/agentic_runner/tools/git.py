@@ -59,6 +59,13 @@ async def remote_url(repo: Path, name: str = "origin") -> str | None:
     return out if code == 0 and out else None
 
 
+async def partial_clone_filter(repo: Path, name: str = "origin") -> str | None:
+    """The clone's partial clone filter (`remote.<name>.partialclonefilter`, e.g. `blob:none`); None when the
+    clone is complete or git cannot read it."""
+    code, out = await run_capture(["git", "config", "--get", f"remote.{name}.partialclonefilter"], repo)
+    return out if code == 0 and out else None
+
+
 async def is_clean(repo: Path) -> bool:
     """No tracked changes and no untracked files (`git status --porcelain` is empty)."""
     return await _git(repo, "status", "--porcelain") == ""
