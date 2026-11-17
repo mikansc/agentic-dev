@@ -152,6 +152,25 @@ async def test_shutdown_without_cancel_also_waits_for_a_job_submitted_meanwhile(
     assert all(m["status"] == "success" for m in rec.of("JOB_FINISHED"))
 
 
+async def test_runner_log_shows_each_job_lifecycle(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="agentic_runner.executor")
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    assert executor.cancel("job-1")
+    await wait_for(lambda: executor.active_jobs == [])
+    assert not executor.cancel("job-1")
+    lines = [r.getMessage() for r in caplog.records if r.name == "agentic_runner.executor"]
+    assert lines == [
+        "Job job-1 received: task task-1",
+        "Cancelling job job-1: task task-1",
+        "Job job-1 finished as cancelled: task task-1",
+        "Job job-1 left the runner: task task-1 (slots 0/1)",
+        "Cancel of job job-1 ignored: not running here",
+    ]
+
+
 def test_running_jobs_are_described_for_stop() -> None:
     from agentic_runner.executor import describe_job
 

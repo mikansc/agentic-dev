@@ -180,6 +180,16 @@ def describe_job(job: dict[str, Any]) -> dict[str, str]:
     return {"job_id": str(job["job_id"]), **info, "started_at": _now()}
 
 
+def job_target(job: dict[str, Any]) -> str:
+    """What a job works on, for the runner log: `task <id>`, `epic <id> (<action>)` or `idea <id>`."""
+    kind = str(job.get("type"))
+    if kind == "JOB_DISPATCH":
+        return f"task {job.get('task_id')}"
+    if kind == "EPIC_DISPATCH":
+        return f"epic {job.get('epic_id')} ({job.get('action')})"
+    return f"idea {job.get('idea_id')}"
+
+
 def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
     """A chain always runs to its end (restarts too), so the job's last step is the column's last agent."""
     return bool(job["steps"]) and step["step_index"] == job["steps"][-1]["step_index"]
@@ -432,6 +442,8 @@ class Executor:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         # What `stop` shows of each running job (describe_job), by job id.
         self._described: dict[str, dict[str, str]] = {}
+        # What each running job works on (job_target), for the lifecycle lines of the runner log.
+        self._targets: dict[str, str] = {}
         # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
         self.on_jobs_change: Callable[[], None] = lambda: None
         # WORKTREE_RELEASE / WORKTREE_SYNC run in the background, apart from jobs: JOB_CANCEL never
@@ -521,23 +533,34 @@ class Executor:
         if runner is None:
             logger.error("Ignoring job %s of unknown type %r", job_id, message.get("type"))
             return
+        target = job_target(message)
+        logger.info("Job %s received: %s", job_id, target)
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
         self._described[job_id] = describe_job(message)
+        self._targets[job_id] = target
         task.add_done_callback(lambda _: self._job_done(job_id))
         self.on_jobs_change()
 
     def _job_done(self, job_id: str) -> None:
         self._tasks.pop(job_id, None)
         self._described.pop(job_id, None)
+        target = self._targets.pop(job_id, "?")
+        logger.info("Job %s left the runner: %s (slots %d/%d)", job_id, target, self.slots.active, self.slots.limit)
         self.on_jobs_change()
 
     def cancel(self, job_id: str | None) -> bool:
         task = self._tasks.get(str(job_id)) if job_id else None
         if task is None:
+            logger.info("Cancel of job %s ignored: not running here", job_id)
             return False
+        logger.info("Cancelling job %s: %s", job_id, self._targets.get(str(job_id), "?"))
         task.cancel()
         return True
+
+    @staticmethod
+    def _log_finished(result: dict[str, Any], target: str) -> None:
+        logger.info("Job %s finished as %s: %s", result.get("job_id"), result.get("status"), target)
 
     @property
     def maintenance_tasks(self) -> list[asyncio.Task[None]]:
@@ -780,6 +803,7 @@ class Executor:
             logger.exception("Job %s failed", job_id)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
+        self._log_finished(result, job_target(job))
         await self.emit(result)
 
     async def _card_actions(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
@@ -857,6 +881,7 @@ class Executor:
             logger.exception("Epic job %s (%s) failed", job_id, action)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
+        self._log_finished(result, job_target(job))
         await self.emit(result)
 
     async def _epic_finalize_pr(self, job: dict[str, Any], clone: Path, log: Log) -> dict[str, Any]:
@@ -1014,4 +1039,5 @@ class Executor:
             result.update(status="failed", error=str(exc))
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             result["usage"] = usage
+        self._log_finished(result, job_target(job))
         await self.emit(result)
