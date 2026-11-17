@@ -825,6 +825,51 @@ export interface RunnerStatusEvent {
   runners: string[];
 }
 
+// --- Clone pelas propriedades (epic 3a00a718, D11, D12) ---
+
+export type CloneStatus = 'pending' | 'cloning' | 'succeeded' | 'failed';
+
+/** The last clone request of a project on a machine. */
+export interface CloneRequestInfo {
+  id: string;
+  status: CloneStatus;
+  /** As git reports it, e.g. "Receiving objects". */
+  phase: string | null;
+  percent: number | null;
+  category: string | null;
+  message: string | null;
+  attempt: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** One of the current user's machines and the project's clone there (GET /projects/{id}/clones). */
+export interface MachineClone {
+  runner_id: string;
+  runner_name: string;
+  online: boolean;
+  /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
+  path: string | null;
+  cloned: boolean;
+  clone: CloneRequestInfo | null;
+  size_bytes: number | null;
+  measured_at: string | null;
+  /** Online, not cloned and no active request. */
+  can_clone: boolean;
+}
+
+export interface ProjectClones {
+  machines: MachineClone[];
+}
+
+/** The project's clone changed on one of the user's machines; sent to all of the user's sockets. */
+export interface CloneStateEvent {
+  type: 'CLONE_STATE';
+  project_id: string;
+  runner_id: string;
+  machine: MachineClone;
+}
+
 export type ServerEvent =
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
@@ -838,6 +883,7 @@ export type ServerEvent =
   | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
   | SlotQueueEvent
   | RunnerStatusEvent
+  | CloneStateEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };

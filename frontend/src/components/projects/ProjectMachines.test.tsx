@@ -1,0 +1,152 @@
+import { QueryClient } from '@tanstack/react-query';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AxiosError, type AxiosResponse } from 'axios';
+import { act } from 'react';
+import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import { makeProject, renderWithProviders } from '../../test/utils';
+import type { MachineClone } from '../../types/api';
+import { cloneStatusText, formatBytes, ProjectMachines } from './ProjectMachines';
+
+function machine(overrides: Partial<MachineClone> = {}): MachineClone {
+  return {
+    runner_id: 'r1',
+    runner_name: 'laptop',
+    online: true,
+    path: '/home/dev/code/demo',
+    cloned: false,
+    clone: null,
+    size_bytes: null,
+    measured_at: null,
+    can_clone: true,
+    ...overrides,
+  };
+}
+
+function cloning(percent: number | null, phase: string | null = 'Receiving objects'): MachineClone['clone'] {
+  return {
+    id: 'c1',
+    status: 'cloning',
+    phase,
+    percent,
+    category: null,
+    message: null,
+    attempt: 1,
+    created_at: '2026-11-17T12:00:00Z',
+    finished_at: null,
+  };
+}
+
+function setup(machines: MachineClone[]) {
+  vi.spyOn(api, 'getProjectClones').mockResolvedValue(machines);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderWithProviders(<ProjectMachines project={makeProject()} />, client);
+  return { client, user: userEvent.setup() };
+}
+
+describe('ProjectMachines', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the path, the status and "Clonar" for an online machine without the clone', async () => {
+    setup([machine()]);
+    const row = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(row).getByText('/home/dev/code/demo')).toBeInTheDocument();
+    expect(within(row).getByText('Não clonado')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Clonar' })).toBeEnabled();
+  });
+
+  it('clones on click and shows the request right away', async () => {
+    const clone = vi
+      .spyOn(api, 'cloneProject')
+      .mockResolvedValue(machine({ can_clone: false, clone: { ...cloning(null)!, status: 'pending' } }));
+    const { user } = setup([machine()]);
+    await user.click(await screen.findByRole('button', { name: 'Clonar' }));
+    expect(clone).toHaveBeenCalledWith('p1', 'r1');
+    expect(await screen.findByText('Clonando: aguardando a máquina')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clonar' })).not.toBeInTheDocument();
+  });
+
+  it('follows the progress and then the size from CLONE_STATE', async () => {
+    const { client } = setup([machine()]);
+    await screen.findByRole('listitem', { name: 'laptop' });
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({ can_clone: false, clone: cloning(42) }),
+      }),
+    );
+    expect(await screen.findByText('Clonando: Receiving objects 42%')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Progresso do clone em laptop' })).toHaveAttribute('value', '42');
+
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({
+          cloned: true,
+          can_clone: false,
+          size_bytes: 1288490189,
+          measured_at: '2026-11-17T12:00:00Z',
+        }),
+      }),
+    );
+    expect(await screen.findByText('Pronto')).toBeInTheDocument();
+    expect(screen.getByText(/1,2 GB em disco, medido em/)).toBeInTheDocument();
+  });
+
+  it('shows no disabled button: an offline machine says why, a cloned one is ready', async () => {
+    setup([
+      machine({ runner_id: 'r1', runner_name: 'desktop', online: false, can_clone: false }),
+      machine({ runner_id: 'r2', runner_name: 'laptop', cloned: true, can_clone: false }),
+    ]);
+    const offline = await screen.findByRole('listitem', { name: 'desktop' });
+    expect(within(offline).getByText('Ligue o runner dessa máquina para clonar o projeto.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clonar' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('listitem', { name: 'laptop' })).getByText('Pronto')).toBeInTheDocument();
+  });
+
+  it('tells the user without machines how to get one', async () => {
+    setup([]);
+    expect(await screen.findByText(/Nenhuma máquina sua conectou ainda/)).toBeInTheDocument();
+  });
+
+  it('shows the message of a refused request', async () => {
+    vi.spyOn(api, 'cloneProject').mockRejectedValue(
+      new AxiosError('Forbidden', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 403,
+        data: { detail: 'Só o dono da máquina pode clonar projetos nela', code: 'forbidden' },
+      } as AxiosResponse),
+    );
+    const { user } = setup([machine()]);
+    await user.click(await screen.findByRole('button', { name: 'Clonar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Só o dono da máquina pode clonar projetos nela');
+  });
+
+  it('refetches when the machine of the event is not listed yet', async () => {
+    const { client } = setup([]);
+    await screen.findByText(/Nenhuma máquina sua conectou ainda/);
+    act(() =>
+      applyServerEvent(client, 'p1', { type: 'CLONE_STATE', project_id: 'p1', runner_id: 'r9', machine: machine() }),
+    );
+    await waitFor(() => expect(api.getProjectClones).toHaveBeenCalledTimes(2));
+    expect(client.getQueryState(queryKeys.projectClones('p1'))).toBeDefined();
+  });
+});
+
+describe('clone helpers', () => {
+  it('formats sizes in base 1024', () => {
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(1536)).toBe('1,5 KB');
+    expect(formatBytes(50 * 1024 * 1024)).toBe('50 MB');
+  });
+
+  it('describes the status of each row', () => {
+    expect(cloneStatusText(machine({ cloned: true }))).toBe('Pronto');
+    expect(cloneStatusText(machine({ clone: cloning(null, null) }))).toBe('Clonando: iniciando');
+    expect(cloneStatusText(machine({ clone: { ...cloning(10)!, status: 'failed' } }))).toBe('Não clonado');
+  });
+});

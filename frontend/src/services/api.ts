@@ -51,7 +51,9 @@ import type {
   PersonalTokenIssued,
   Pipeline,
   PipelineKey,
+  MachineClone,
   Project,
+  ProjectClones,
   RunnerMachine,
   RunnersMe,
   RunnerUpdate,
@@ -229,6 +231,11 @@ export const api = {
   updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
 
   getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
+  /** The project's clone on each of the current user's machines (epic 3a00a718, D12). */
+  getProjectClones: (id: string) =>
+    data<ProjectClones>(http.get(`/projects/${id}/clones`)).then((r) => r.machines),
+  /** "Clonar": starts the clone on the machine right away; a second click returns the same request. */
+  cloneProject: (id: string, runnerId: string) => data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}`)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
 
