@@ -1,6 +1,7 @@
 from app.models.app_settings import AppSettings
 from app.models.audit_event import AuditEvent
 from app.models.board import BoardColumn, KanbanBoard
+from app.models.clone import CloneRequest, RunnerRepoStat
 from app.models.agent import Agent, AgentRun, PipelineStep
 from app.models.discover import DiscoverIdea, DiscoverMessage, DiscoverTurn
 from app.models.discover_restart import DiscoverRestart
@@ -10,6 +11,7 @@ from app.models.enums import (
     AgentRunStatus,
     AuditEventType,
     CardStatus,
+    CloneStatus,
     ColumnRole,
     DEFAULT_COLUMNS,
     CARD_GENERATION_TARGET,
@@ -71,6 +73,8 @@ __all__ = [
     "BoardColumn",
     "CardHandoff",
     "CardStatus",
+    "CloneRequest",
+    "CloneStatus",
     "ColumnRole",
     "DecisionReviewState",
     "DiscoverAuthor",
@@ -101,6 +105,7 @@ __all__ = [
     "Project",
     "ProviderProfile",
     "Runner",
+    "RunnerRepoStat",
     "TaskCard",
     "TechDecision",
     "TechDecisionVersion",

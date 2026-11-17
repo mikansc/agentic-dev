@@ -1,0 +1,149 @@
+"""Clone requests (epic 3a00a718, D3, D4): one active request per (project, machine), rate-limited progress."""
+
+import asyncio
+import uuid
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import CloneRequest, CloneStatus, Runner
+from app.services import clones
+from tests.conftest import get_user, issue, make_project, run_db
+
+
+def make_runner(owner_id: uuid.UUID | None = None, name: str = "laptop") -> Runner:
+    """A machine row of `owner_id` (the fixture's admin by default), as its first registration leaves it."""
+    owner = owner_id or get_user().id
+    token_id, _ = issue(owner, scope="runner")
+
+    async def work(session: AsyncSession) -> Runner:
+        runner = Runner(owner_id=owner, token_id=uuid.UUID(token_id), name=name, system_info={}, online=True)
+        session.add(runner)
+        await session.flush()
+        return runner
+
+    return run_db(work)
+
+
+def _create(project: dict[str, Any], runner: Runner) -> tuple[CloneRequest, bool]:
+    async def work(session: AsyncSession) -> tuple[CloneRequest, bool]:
+        return await clones.create_request(
+            session,
+            owner_id=runner.owner_id,
+            project_id=uuid.UUID(project["id"]),
+            runner_id=runner.id,
+            requested_by_id=runner.owner_id,
+        )
+
+    return run_db(work)
+
+
+def _requests() -> list[CloneRequest]:
+    async def work(session: AsyncSession) -> list[CloneRequest]:
+        return list(await session.scalars(select(CloneRequest)))
+
+    return run_db(work)
+
+
+def _set_status(request_id: uuid.UUID, status: CloneStatus) -> None:
+    async def work(session: AsyncSession) -> None:
+        request = await session.get(CloneRequest, request_id)
+        assert request is not None
+        request.status = status
+
+    run_db(work)
+
+
+def test_second_request_returns_the_active_one(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    first, created = _create(project, runner)
+    assert created and first.status == CloneStatus.PENDING and first.attempt == 1
+    again, created_again = _create(project, runner)
+    assert (again.id, created_again) == (first.id, False)
+    assert len(_requests()) == 1
+
+
+def test_concurrent_requests_create_one(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+
+    async def work(session: AsyncSession) -> list[bool]:
+        from app.core.database import db
+
+        async def one() -> bool:
+            async with db.session() as own:
+                _, created = await clones.create_request(
+                    own,
+                    owner_id=runner.owner_id,
+                    project_id=uuid.UUID(project["id"]),
+                    runner_id=runner.id,
+                    requested_by_id=None,
+                )
+                return created
+
+        return list(await asyncio.gather(one(), one()))
+
+    assert sorted(run_db(work)) == [False, True]
+    assert len(_requests()) == 1
+
+
+def test_a_finished_request_allows_a_new_one(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    first, _ = _create(project, runner)
+    _set_status(first.id, CloneStatus.FAILED)
+    second, created = _create(project, runner)
+    assert created and second.id != first.id
+
+
+def test_index_refuses_two_active_requests(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    _create(project, runner)
+
+    async def work(session: AsyncSession) -> None:
+        session.add(CloneRequest(project_id=uuid.UUID(project["id"]), runner_id=runner.id, status=CloneStatus.CLONING))
+        await session.flush()
+
+    with pytest.raises(IntegrityError):
+        run_db(work)
+
+
+def test_other_machine_gets_its_own_request(client: TestClient) -> None:
+    project = make_project(client)
+    first, _ = _create(project, make_runner(name="laptop"))
+    second, created = _create(project, make_runner(name="desktop"))
+    assert created and second.id != first.id
+
+
+def _progress(request_id: uuid.UUID, phase: str | None, percent: int | None) -> CloneRequest | None:
+    async def work(session: AsyncSession) -> CloneRequest | None:
+        return await clones.record_progress(session, request_id, phase, percent)
+
+    return run_db(work)
+
+
+def test_progress_is_rate_limited_but_phase_changes_go_through(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    request, _ = _create(project, runner)
+    written = _progress(request.id, "Receiving objects", 10)
+    assert written is not None and (written.status, written.phase, written.percent) == (
+        CloneStatus.CLONING,
+        "Receiving objects",
+        10,
+    )
+    # Same phase within a second: skipped.
+    assert _progress(request.id, "Receiving objects", 20) is None
+    # A new phase: written right away.
+    changed = _progress(request.id, "Resolving deltas", 150)
+    assert changed is not None and (changed.phase, changed.percent) == ("Resolving deltas", 100)
+    clones.forget_progress(request.id)
+
+
+def test_progress_of_a_finished_or_unknown_request_is_ignored(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    request, _ = _create(project, runner)
+    _set_status(request.id, CloneStatus.SUCCEEDED)
+    assert _progress(request.id, "Receiving objects", 50) is None
+    assert _progress(uuid.uuid4(), "Receiving objects", 50) is None

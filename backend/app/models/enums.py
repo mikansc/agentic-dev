@@ -238,3 +238,19 @@ class DiscoverTurnStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+# ---------- clone pelas propriedades (epic 3a00a718, D3, D4) ----------
+
+
+class CloneStatus(StrEnum):
+    """Lifecycle of a clone request of one project on one machine (D4)."""
+
+    PENDING = "pending"  # created, CLONE_REQUEST not acknowledged by progress yet
+    CLONING = "cloning"  # the runner reported progress
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+# At most one request per (project, machine) in these statuses (partial unique index, D4).
+ACTIVE_CLONE_STATUSES = (CloneStatus.PENDING, CloneStatus.CLONING)

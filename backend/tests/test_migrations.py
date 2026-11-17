@@ -136,3 +136,19 @@ def test_0010_creates_the_discover_tables(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert not tables & {"discover_ideas", "discover_messages", "discover_turns"}
+
+
+def test_0027_creates_clone_requests_with_one_active_request_per_machine(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0027")
+    with sqlite3.connect(db) as conn:
+        index = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'uq_clone_requests_active'").fetchone()[0]
+        assert "UNIQUE" in index and "status IN ('pending', 'cloning')" in index
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(runner_repo_stats)")}
+        assert columns == {"runner_id", "project_id", "size_bytes", "measured_at", "dirty", "branch"}
+
+    command.downgrade(cfg, "0026")
+    with sqlite3.connect(db) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert not {"clone_requests", "runner_repo_stats"} & tables
