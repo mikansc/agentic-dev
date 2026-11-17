@@ -47,7 +47,14 @@ const Machine = styled(Panel)`
   dt { color: ${({ theme }) => theme.colors.textMuted}; }
   dd { margin: 0; }
   ul { margin: 0; padding-left: 18px; }
-  select { width: auto; }
+`;
+
+const Select = styled.select`
+  padding: 8px 10px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  background: ${({ theme }) => theme.colors.bg};
+  color: ${({ theme }) => theme.colors.text};
 `;
 
 function lastContact(value: string | null): string {
@@ -91,7 +98,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
       </dl>
       <Label htmlFor={limitId}>
         Limite de jobs em paralelo nesta máquina
-        <select
+        <Select
           id={limitId}
           value={update.isPending && update.variables !== undefined ? update.variables : runner.max_parallel}
           disabled={update.isPending}
@@ -102,7 +109,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
               {n}
             </option>
           ))}
-        </select>
+        </Select>
       </Label>
       {update.error && <ErrorText role="alert">{errorMessage(update.error)}</ErrorText>}
     </Machine>
