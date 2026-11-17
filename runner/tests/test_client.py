@@ -390,6 +390,10 @@ async def test_clone_request_reports_repos_right_away_outside_the_slots(
         assert kinds == ["RUNNER_REPOS", "CLONE_RESULT"]
         assert fake.of("RUNNER_REPOS")[0]["repos"] == ["acme/demo", "acme/repo"]
         assert fake.of("CLONE_RESULT")[0]["status"] == "success"
+        # Then the clone's size, measured in the background (D13).
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        stats = fake.of("REPO_STATS")[0]
+        assert stats["project_id"] == PROJECT_ID and stats["size_bytes"] > 0
         assert client.executor.slots.active == 1
         await client.executor.slots.release()
         stop.set()

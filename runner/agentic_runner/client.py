@@ -18,6 +18,7 @@ from websockets.exceptions import ConnectionClosed
 from agentic_runner import __version__, repos
 from agentic_runner.cloner import Cloner
 from agentic_runner.executor import Executor
+from agentic_runner.repo_stats import SizeMeter
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,8 @@ class RunnerClient:
         self.executor = executor_factory(self)
         # CLONE_REQUEST (v9): clones under the root, outside the executor's job slots (RNF-05).
         self.cloner = Cloner(root_dir, self.send, self._cloned)
+        # Size of the clones on disk, measured in the background (REPO_STATS, D13).
+        self.sizes = SizeMeter(self.send)
         self._ws: ClientConnection | None = None
         # Messages produced while offline (logs, results) are delivered after reconnecting.
         self._pending: collections.deque[dict[str, Any]] = collections.deque(maxlen=buffer_size)
@@ -138,6 +141,7 @@ class RunnerClient:
                     await asyncio.wait_for(stop.wait(), delay)
         finally:
             await self.cloner.shutdown()
+            await self.sizes.shutdown()
             await self.executor.shutdown()
 
     async def _session(self, stop: asyncio.Event) -> None:
@@ -245,8 +249,9 @@ class RunnerClient:
             logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
     async def _cloned(self, project_id: str, path: Path) -> None:
-        """A clone is in place: the cloud learns of it right away (RF-15)."""
+        """A clone is in place: the cloud learns of it right away (RF-15), then of its size (D13)."""
         await self.report_repos()
+        self.sizes.request(project_id, path)
 
     async def _handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
