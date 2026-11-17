@@ -152,6 +152,33 @@ async def test_shutdown_without_cancel_also_waits_for_a_job_submitted_meanwhile(
     assert all(m["status"] == "success" for m in rec.of("JOB_FINISHED"))
 
 
+async def test_cancelled_job_frees_its_slot_even_if_sending_its_result_blocks(
+    repo: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rec = Recorder()
+
+    async def emit(message: dict[str, Any]) -> None:
+        await rec(message)
+        if message.get("status") == "cancelled":
+            await asyncio.Event().wait()  # a half-open WebSocket: the send never completes (AD-160)
+
+    executor = Executor(repo.parent, emit)
+    executor.cancel_emit_timeout = 0.2
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    assert executor.slots.active == 1
+    assert executor.cancel("job-1")
+    await wait_for(lambda: executor.active_jobs == [])
+    assert executor.slots.active == 0
+    assert [m["status"] for m in rec.of("AGENT_RUN_FINISHED")] == ["cancelled"]
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["cancelled"]
+    assert "Dropped AGENT_RUN_FINISHED of cancelled job job-1" in caplog.text
+    # The freed slot takes the next job right away.
+    executor.submit(card_job([{"name": "Next", "command": "echo next"}], task_id="task-2", job_id="job-2", branch_name="feature/next"))
+    await wait_for(lambda: executor.active_jobs == [])
+    assert [m["status"] for m in rec.of("JOB_FINISHED") if m["job_id"] == "job-2"] == ["success"]
+
+
 async def test_runner_log_shows_each_job_lifecycle(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level("INFO", logger="agentic_runner.executor")
     rec = Recorder()

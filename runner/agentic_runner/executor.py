@@ -118,6 +118,9 @@ Nobody approves permission prompts in this run: whatever falls outside these rul
 - Do not read or write files outside the worktree, such as `~/.claude`.
 - Do not use `Monitor` and do not wait on background commands: run long commands (e.g. the test suite) in the
   foreground and wait for them to finish."""
+# Longest wait for the report of a cancelled step or job: a send stuck on a half-open WebSocket must not keep
+# the cancelled job, and its slot, alive (AD-160). The report is dropped with a warning past it.
+CANCEL_EMIT_TIMEOUT = 10.0
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 
@@ -451,6 +454,7 @@ class Executor:
         self._maintenance: set[asyncio.Task[None]] = set()
         # Card and epic jobs running at once; follows the machine's max_parallel (feature 028, R11; D6).
         self.slots = SlotLimiter()
+        self.cancel_emit_timeout = CANCEL_EMIT_TIMEOUT
         self._worktrees: dict[str, DiscoverWorktree] = {}
 
     # ---------- projects (protocol v8) ----------
@@ -561,6 +565,19 @@ class Executor:
     @staticmethod
     def _log_finished(result: dict[str, Any], target: str) -> None:
         logger.info("Job %s finished as %s: %s", result.get("job_id"), result.get("status"), target)
+
+    async def _report(self, message: dict[str, Any]) -> None:
+        """Sends a step's or job's result; a cancelled one waits at most `cancel_emit_timeout` (AD-160)."""
+        if message.get("status") != "cancelled":
+            await self.emit(message)
+            return
+        try:
+            await asyncio.wait_for(self.emit(message), self.cancel_emit_timeout)
+        except TimeoutError:
+            logger.warning(
+                "Dropped %s of cancelled job %s: not sent within %.0f s",
+                message.get("type"), message.get("job_id"), self.cancel_emit_timeout,
+            )
 
     @property
     def maintenance_tasks(self) -> list[asyncio.Task[None]]:
@@ -736,7 +753,7 @@ class Executor:
             result["finished_at"] = _now()
             if (usage := parser.usage) is not None:
                 result["usage"] = usage
-            await self.emit(result)
+            await self._report(result)
 
     async def _run_steps(
         self,
@@ -804,7 +821,7 @@ class Executor:
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
         self._log_finished(result, job_target(job))
-        await self.emit(result)
+        await self._report(result)
 
     async def _card_actions(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
         """The column's built-in actions, before its agents: `ensure_pull_request`, then `merge_pull_request`
@@ -882,7 +899,7 @@ class Executor:
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
         self._log_finished(result, job_target(job))
-        await self.emit(result)
+        await self._report(result)
 
     async def _epic_finalize_pr(self, job: dict[str, Any], clone: Path, log: Log) -> dict[str, Any]:
         """The feature PR gets the epic's report as body and leaves draft: the epic waits for its merge."""
@@ -1040,4 +1057,4 @@ class Executor:
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             result["usage"] = usage
         self._log_finished(result, job_target(job))
-        await self.emit(result)
+        await self._report(result)
