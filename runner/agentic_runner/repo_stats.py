@@ -3,6 +3,9 @@
 Walking a large clone takes a while, so it runs in a thread, off the message loop (RF-31). Requests for a
 project measured right now are coalesced: however many arrive meanwhile, one more measurement follows
 (RF-32). A failed measurement sends nothing, so the cloud keeps the last value (RF-33).
+
+Each measurement also reports the clone's checkout (`dirty`, `branch`; RF-29), which the project settings show as
+an informative warning. When git cannot read it, the fields are left out and the size still goes.
 """
 
 import asyncio
@@ -14,9 +17,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agentic_runner.tools import git
+
 logger = logging.getLogger(__name__)
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
+Inspect = Callable[[Path], Awaitable[dict[str, Any]]]
 
 
 def directory_size(path: Path) -> int:
@@ -36,10 +42,24 @@ def directory_size(path: Path) -> int:
     return total
 
 
+async def clone_checkout(path: Path) -> dict[str, Any]:
+    """`dirty` (anything in `git status --porcelain`) and `branch` (None on a detached HEAD) of the clone;
+    empty when git cannot read it."""
+    try:
+        dirty = not await git.is_clean(path)
+    except (git.GitError, OSError) as exc:
+        logger.warning("Checkout of %s not read: %s", path, exc)
+        return {}
+    return {"dirty": dirty, "branch": await git.current_branch(path)}
+
+
 class SizeMeter:
-    def __init__(self, send: Send, measure: Callable[[Path], int] = directory_size) -> None:
+    def __init__(
+        self, send: Send, measure: Callable[[Path], int] = directory_size, inspect: Inspect = clone_checkout
+    ) -> None:
         self.send = send
         self.measure = measure
+        self.inspect = inspect
         self._running: dict[str, asyncio.Task[None]] = {}
         # The next measurement of a project requested while one runs (one slot: requests coalesce).
         self._pending: dict[str, Path] = {}
@@ -79,12 +99,15 @@ class SizeMeter:
         except OSError as exc:
             logger.warning("Size of %s (project %s) not measured, keeping the last one: %s", path, project_id, exc)
             return
-        logger.info("Size of %s (project %s): %d bytes", path, project_id, size)
+        measured_at = datetime.now(UTC).isoformat()
+        checkout = await self.inspect(path)
+        logger.info("Size of %s (project %s): %d bytes %s", path, project_id, size, checkout)
         await self.send(
             {
                 "type": "REPO_STATS",
                 "project_id": project_id,
                 "size_bytes": size,
-                "measured_at": datetime.now(UTC).isoformat(),
+                "measured_at": measured_at,
+                **checkout,
             }
         )
