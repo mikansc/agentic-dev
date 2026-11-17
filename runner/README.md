@@ -5,6 +5,11 @@ Runner local do Agentic Dev: roda em segundo plano na sua máquina, abre uma con
 Nenhuma porta é aberta localmente. O daemon funciona em macOS e Linux; no Windows os comandos informam que
 não há suporte.
 
+O botão **Clonar** das propriedades do projeto pede ao runner que clone o projeto em `<raiz>/<repo>`, com o
+`git` e o `gh` da própria máquina (nenhuma credencial vem do servidor). O clone é feito numa pasta oculta
+`<raiz>/.agentic-clone-<repo>-<pedido>`, renomeada ao concluir, e não ocupa vaga do limite de jobs. Se
+`<raiz>/<repo>` já é o clone, nada é feito; se é outra coisa, o pedido falha sem mexer na pasta.
+
 ## Instalação
 
 ```bash

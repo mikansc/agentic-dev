@@ -8,6 +8,7 @@ import { api, errorMessage, type ApiErrorBody } from '../../services/api';
 import { repoWebUrl } from '../../services/repoUrl';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
 import type { Project, ProjectUpdate } from '../../types/api';
+import { ProjectMachines } from './ProjectMachines';
 
 const NAME_MAX = 200;
 const SETUP_MAX = 2000;
@@ -296,6 +297,7 @@ export function ProjectSettingsForm({ project }: Props) {
         </Row>
         {generalError && <ErrorText role="alert">{generalError}</ErrorText>}
       </Form>
+      <ProjectMachines project={project} />
     </Panel>
   );
 }

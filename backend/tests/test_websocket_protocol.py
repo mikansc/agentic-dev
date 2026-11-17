@@ -84,7 +84,7 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 8})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 9})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
@@ -141,11 +141,11 @@ def test_protocol_3_runner_is_refused(client: TestClient) -> None:
         assert closed.value.code == 4426
 
 
-def test_protocol_8_runner_is_accepted(client: TestClient) -> None:
+def test_protocol_9_runner_is_accepted(client: TestClient) -> None:
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
         assert "project_id" not in register(ws, project["runner_token"])
-    assert RUNNER_PROTOCOL_VERSION == 8
+    assert RUNNER_PROTOCOL_VERSION == 9
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:

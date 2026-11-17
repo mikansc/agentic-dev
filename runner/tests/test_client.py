@@ -76,9 +76,9 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        # Protocol 8: one session per machine, with the clones under the root (D5, D17).
+        # Protocol 9: one session per machine, with the clones under the root (D5, D17).
         register = fake.registers[0]
-        assert register["protocol_version"] == 8
+        assert register["protocol_version"] == 9
         assert (register["version"], register["repos"]) == (__version__, ["acme/repo"])
         assert register["system_info"]["root_dir"] == str(repo.parent) and "repo_path" not in register["system_info"]
         assert client.executor.slots.limit == 2
@@ -149,8 +149,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_8() -> None:
-    assert PROTOCOL_VERSION == 8
+def test_protocol_version_is_9() -> None:
+    assert PROTOCOL_VERSION == 9
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -353,6 +353,49 @@ async def test_a_job_dispatched_during_the_drain_still_runs(repo: Path) -> None:
         await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo late"}])))
         await wait_until(lambda: fake.of("JOB_FINISHED"))
         assert fake.of("JOB_FINISHED")[0]["status"] == "success"
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_clone_request_reports_repos_right_away_outside_the_slots(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "init")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.file://{source}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://github.com/acme/demo")
+    fake = FakeServer(max_parallel=1)
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        # A long periodic scan: only the clone itself can send RUNNER_REPOS in this test (RF-15).
+        client = make_client(port, "good", repo, repos_interval=3600)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await wait_until(lambda: client.executor.slots.limit == 1)
+        # Every job slot is taken: the clone does not need one (RNF-05).
+        await client.executor.slots.acquire()
+        await fake.connections[0].send(
+            json.dumps(
+                {"type": "CLONE_REQUEST", "request_id": "req-1", "project_id": PROJECT_ID,
+                 "repo_url": "https://github.com/acme/demo", "attempt": 1}
+            )
+        )
+        await wait_until(lambda: fake.of("CLONE_RESULT"))
+        kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_REPOS", "CLONE_RESULT")]
+        assert kinds == ["RUNNER_REPOS", "CLONE_RESULT"]
+        assert fake.of("RUNNER_REPOS")[0]["repos"] == ["acme/demo", "acme/repo"]
+        assert fake.of("CLONE_RESULT")[0]["status"] == "success"
+        # Then the clone's size, measured in the background (D13).
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        stats = fake.of("REPO_STATS")[0]
+        assert stats["project_id"] == PROJECT_ID and stats["size_bytes"] > 0
+        assert client.executor.slots.active == 1
+        await client.executor.slots.release()
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)

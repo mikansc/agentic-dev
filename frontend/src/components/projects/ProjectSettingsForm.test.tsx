@@ -31,6 +31,8 @@ function validationError(field: string, msg: string): AxiosError {
 }
 
 describe('ProjectSettingsForm', () => {
+  // The machine rows (epic 3a00a718) have their own tests in ProjectMachines.test.tsx.
+  beforeEach(() => vi.spyOn(api, 'getProjectClones').mockResolvedValue([]));
   afterEach(() => vi.restoreAllMocks());
 
   it('starts with the project values and nothing to save', () => {
