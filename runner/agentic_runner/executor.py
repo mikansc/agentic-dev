@@ -22,6 +22,9 @@ their own worktree too and take no slot (FR-011).
 Protocol v8 (D5, D10): one runner serves every project whose clone is at `<root>/<repo>`. Each job brings
 its `project_id` and `repo_url`; the clone is resolved and its `origin` checked before anything else,
 and each project gets its own `JobWorktrees` and `DiscoverWorktree`, created on first use.
+
+Once a job reported its end (JOB_FINISHED, EPIC_FINISHED, DISCOVER_FINISHED), its clone is handed to
+`on_clone_used`, which measures its size in the background, outside the slots (epic 3a00a718, D13, RNF-04).
 """
 
 import asyncio
@@ -434,6 +437,9 @@ class Executor:
         self._described: dict[str, dict[str, str]] = {}
         # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
         self.on_jobs_change: Callable[[], None] = lambda: None
+        # (project id, clone) of a job that reported its end: the client measures the clone's size in the
+        # background (REPO_STATS, D13). Must not block: the next job waits for nothing.
+        self.on_clone_used: Callable[[str, Path], None] = lambda _project_id, _clone: None
         # WORKTREE_RELEASE / WORKTREE_SYNC run in the background, apart from jobs: JOB_CANCEL never
         # targets them and a cancelled job releases nothing (R4). Cancelled on shutdown.
         self._maintenance: set[asyncio.Task[None]] = set()
@@ -501,6 +507,11 @@ class Executor:
                 if (entry / ".git").exists() and (origin := await git.worktree_origin(entry)) is not None:
                     return self.worktrees_of(project_id, origin)
         return None
+
+    def _clone_used(self, job: dict[str, Any], clone: Path | None) -> None:
+        """After the job's *_FINISHED went out (RNF-04): asks for its clone's size, if it was resolved."""
+        if clone is not None:
+            self.on_clone_used(self._project_id(job), clone)
 
     @property
     def active_jobs(self) -> list[str]:
@@ -745,11 +756,13 @@ class Executor:
             await self.emit({"type": "LOG_STREAM", "task_id": task_id, "job_id": job_id, "stream": stream, "chunk": chunk})
 
         result: dict[str, Any] = {"type": "JOB_FINISHED", "task_id": task_id, "job_id": job_id}
+        clone: Path | None = None
         try:
             # Order of contracts/runner-protocol.md: slot -> clone -> worktree lock -> worktree -> JOB_STARTED -> steps.
             # The clone is resolved inside the slot so jobs keep their dispatch order (a first prune takes time).
             async with self.slots:
                 worktrees = await self._project_worktrees(job)
+                clone = worktrees.origin
                 path = worktrees.card_path(str(task_id))
                 async with worktrees.lock(path):
                     await worktrees.ensure_card_worktree(str(task_id), job["branch_name"], job["base_branch"], log)
@@ -781,6 +794,7 @@ class Executor:
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
         await self.emit(result)
+        self._clone_used(job, clone)
 
     async def _card_actions(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
         """The column's built-in actions, before its agents: `ensure_pull_request`, then `merge_pull_request`
@@ -830,6 +844,7 @@ class Executor:
             "check_pr": self._epic_check_pr,
         }
         result: dict[str, Any] = {"type": "EPIC_FINISHED", "epic_id": epic_id, "job_id": job_id, "action": action}
+        clone: Path | None = None
         try:
             if str(action) in free:
                 # The feature PR is read and edited through the project's clone (D10).
@@ -837,12 +852,14 @@ class Executor:
                 result.update(await free[str(action)](job, clone, log))
                 result["status"] = "success"
                 await self.emit(result)
+                self._clone_used(job, clone)
                 return
             handler = handlers.get(str(action))
             if handler is None:
                 raise EpicJobError(f"Ação de épico ainda não suportada por este runner: {action}")
             async with self.slots:
                 worktrees = await self._project_worktrees(job)
+                clone = worktrees.origin
                 path = worktrees.epic_path(str(epic_id))
                 async with worktrees.lock(path):
                     await worktrees.ensure_epic_worktree(str(epic_id), job["feature_branch"], job["base_branch"], log)
@@ -858,6 +875,7 @@ class Executor:
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
         await self.emit(result)
+        self._clone_used(job, clone)
 
     async def _epic_finalize_pr(self, job: dict[str, Any], clone: Path, log: Log) -> dict[str, Any]:
         """The feature PR gets the epic's report as body and leaves draft: the epic waits for its merge."""
@@ -990,9 +1008,11 @@ class Executor:
             "session_reset": False,
         }
         parsers: list[AgentOutputParser] = []
+        clone: Path | None = None
         try:
             # No slot: the turn reads its own worktree and never waits for a card or epic job (R4, FR-011).
             worktree = await self._discover_worktree(job)
+            clone = worktree.origin
             await worktree.prepare(job["base_branch"], log)
             async with worktree.turn():
                 session_id = job.get("session_id") or None
@@ -1015,3 +1035,4 @@ class Executor:
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             result["usage"] = usage
         await self.emit(result)
+        self._clone_used(job, clone)

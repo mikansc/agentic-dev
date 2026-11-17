@@ -93,8 +93,10 @@ class RunnerClient:
         self.executor = executor_factory(self)
         # CLONE_REQUEST (v9): clones under the root, outside the executor's job slots (RNF-05).
         self.cloner = Cloner(root_dir, self.send, self._cloned)
-        # Size of the clones on disk, measured in the background (REPO_STATS, D13).
+        # Size of the clones on disk, measured in the background (REPO_STATS, D13): after a clone and after
+        # each job, turn or epic action that used the clone, outside the job slots (RNF-04).
         self.sizes = SizeMeter(self.send)
+        self.executor.on_clone_used = self.sizes.request
         self._ws: ClientConnection | None = None
         # Messages produced while offline (logs, results) are delivered after reconnecting.
         self._pending: collections.deque[dict[str, Any]] = collections.deque(maxlen=buffer_size)
@@ -141,8 +143,9 @@ class RunnerClient:
                     await asyncio.wait_for(stop.wait(), delay)
         finally:
             await self.cloner.shutdown()
-            await self.sizes.shutdown()
+            # Jobs first: a cancelled job still asks for a measurement, which the meter's shutdown then drops.
             await self.executor.shutdown()
+            await self.sizes.shutdown()
 
     async def _session(self, stop: asyncio.Event) -> None:
         self.on_status(f"connecting to {self.url}")
