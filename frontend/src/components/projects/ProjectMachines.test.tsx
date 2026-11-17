@@ -7,7 +7,7 @@ import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeProject, renderWithProviders } from '../../test/utils';
 import type { MachineClone } from '../../types/api';
-import { cloneStatusText, formatBytes, ProjectMachines } from './ProjectMachines';
+import { cloneStatusText, failureLabel, formatBytes, ProjectMachines } from './ProjectMachines';
 
 function machine(overrides: Partial<MachineClone> = {}): MachineClone {
   return {
@@ -126,6 +126,24 @@ describe('ProjectMachines', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Só o dono da máquina pode clonar projetos nela');
   });
 
+  it('shows the classified failure and enables "Clonar" again', async () => {
+    const message = 'Autenticação ou permissão. Rode `gh auth login` ou configure sua chave SSH.';
+    const { client } = setup([machine({ can_clone: false, clone: cloning(30) })]);
+    const row = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(row).queryByRole('button', { name: 'Clonar' })).not.toBeInTheDocument();
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({ clone: { ...cloning(30)!, status: 'failed', category: 'auth_permission', message } }),
+      }),
+    );
+    expect(await within(row).findByText('Erro: autenticação ou permissão')).toBeInTheDocument();
+    expect(within(row).getByText(message)).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Clonar' })).toBeEnabled();
+  });
+
   it('refetches when the machine of the event is not listed yet', async () => {
     const { client } = setup([]);
     await screen.findByText(/Nenhuma máquina sua conectou ainda/);
@@ -147,6 +165,16 @@ describe('clone helpers', () => {
   it('describes the status of each row', () => {
     expect(cloneStatusText(machine({ cloned: true }))).toBe('Pronto');
     expect(cloneStatusText(machine({ clone: cloning(null, null) }))).toBe('Clonando: iniciando');
-    expect(cloneStatusText(machine({ clone: { ...cloning(10)!, status: 'failed' } }))).toBe('Não clonado');
+    expect(cloneStatusText(machine({ clone: { ...cloning(10)!, status: 'failed', category: 'network' } }))).toBe(
+      'Erro: rede',
+    );
+    expect(cloneStatusText(machine({ clone: { ...cloning(10)!, status: 'succeeded' } }))).toBe('Não clonado');
+  });
+
+  it('labels each failure category, unknown ones as "outro"', () => {
+    expect(failureLabel('auth_permission')).toBe('autenticação ou permissão');
+    expect(failureLabel('no_space')).toBe('falta de espaço');
+    expect(failureLabel('clone_failed')).toBe('outro');
+    expect(failureLabel(null)).toBe('outro');
   });
 });
