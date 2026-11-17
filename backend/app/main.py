@@ -21,6 +21,7 @@ from app.api.v1 import (
     auth,
     boards,
     cards,
+    clones,
     discover,
     epics,
     github,
@@ -162,6 +163,7 @@ def create_app() -> FastAPI:
         agent_calls.router,
         runner.router,
         runners.router,
+        clones.router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(websocket.router)

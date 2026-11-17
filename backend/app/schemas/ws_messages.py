@@ -12,6 +12,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+from app.schemas.clone import MachineCloneRead
 from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
 
@@ -575,3 +576,13 @@ class DiscoverLogEvent(_Msg):
     idea_id: uuid.UUID
     turn_id: uuid.UUID | None
     chunk: str
+
+
+class CloneStateEvent(_Msg):
+    """The project's clone on one of the user's machines changed (epic 3a00a718, D11): sent to every socket
+    of the machine's owner, with the same row GET /projects/{id}/clones returns."""
+
+    type: Literal["CLONE_STATE"] = "CLONE_STATE"
+    project_id: uuid.UUID
+    runner_id: uuid.UUID
+    machine: MachineCloneRead

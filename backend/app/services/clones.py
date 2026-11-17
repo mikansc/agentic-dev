@@ -20,10 +20,17 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CloneRequest, CloneStatus, Project, RunnerRepoStat
+from app.core.database import db
+from app.models import CloneRequest, CloneStatus, Project, Runner, RunnerRepoStat
 from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
 from app.models.enums import ACTIVE_CLONE_STATUSES
 from app.models.mixins import utcnow
+from app.schemas.clone import CloneRequestRead, MachineCloneRead
+from app.schemas.ws_messages import CloneRequestMsg, CloneStateEvent
+from app.services import runners as runner_service
+from app.services.connection_manager import ConnectionManager, manager
+from app.services.errors import AlreadyClonedError, NoRunnerError, NotFoundError, PermissionDeniedError
+from app.services.repo_access import parse_repo_url
 
 logger = logging.getLogger(__name__)
 
@@ -173,3 +180,106 @@ async def record_stats(
     stat.measured_at = measured_at
     await session.commit()
     return stat
+
+
+# ---------- the project settings (D11, D12) ----------
+
+
+def clone_path(runner: Runner, project: Project) -> str | None:
+    """`<root>/<repo>` on the machine, with the repository's case as `git clone` names the folder."""
+    root = runner.system_info.get("root_dir")
+    if not isinstance(root, str) or not root:
+        return None
+    try:
+        _, repo = parse_repo_url(project.repo_url)
+    except ValueError:
+        return None
+    return f"{root.rstrip('/')}/{repo}"
+
+
+async def _latest_request(session: AsyncSession, project_id: uuid.UUID, runner_id: uuid.UUID) -> CloneRequest | None:
+    return await session.scalar(
+        select(CloneRequest)
+        .where(CloneRequest.project_id == project_id, CloneRequest.runner_id == runner_id)
+        .order_by(CloneRequest.created_at.desc(), CloneRequest.id.desc())
+        .limit(1)
+    )
+
+
+async def machine_state(
+    session: AsyncSession, project: Project, runner: Runner, connections: ConnectionManager = manager
+) -> MachineCloneRead:
+    conn = connections.get_runner(runner.id)
+    served = conn.projects if conn is not None else runner_service.stored_projects(runner)
+    cloned = project.id in served
+    latest = await _latest_request(session, project.id, runner.id)
+    stat = await session.get(RunnerRepoStat, (runner.id, project.id))
+    active = latest is not None and latest.status in ACTIVE_CLONE_STATUSES
+    return MachineCloneRead(
+        runner_id=runner.id,
+        runner_name=runner.name,
+        online=conn is not None,
+        path=clone_path(runner, project),
+        cloned=cloned,
+        clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
+        size_bytes=stat.size_bytes if stat is not None else None,
+        measured_at=stat.measured_at if stat is not None else None,
+        can_clone=conn is not None and not cloned and not active,
+    )
+
+
+async def project_clones(
+    session: AsyncSession, owner_id: uuid.UUID, project: Project, connections: ConnectionManager = manager
+) -> list[MachineCloneRead]:
+    """The project's clone on each of the user's machines, never another user's (RNF-02)."""
+    runners = (
+        await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))
+    ).all()
+    return [await machine_state(session, project, runner, connections) for runner in runners]
+
+
+async def notify_state(owner_id: uuid.UUID, project_id: uuid.UUID, runner_id: uuid.UUID) -> None:
+    """CLONE_STATE to every browser socket of the machine's owner (D9, D11)."""
+    async with db.session() as session:
+        project = await session.get(Project, project_id)
+        runner = await session.get(Runner, runner_id)
+        if project is None or runner is None:
+            return
+        machine = await machine_state(session, project, runner)
+    await manager.send_to_user(owner_id, CloneStateEvent(project_id=project_id, runner_id=runner_id, machine=machine))
+
+
+async def owned_runner(session: AsyncSession, user_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
+    """The user's machine: 404 when missing, 403 when it is another user's (RNF-02)."""
+    runner = await session.get(Runner, runner_id)
+    if runner is None:
+        raise NotFoundError("Runner not found")
+    if runner.owner_id != user_id:
+        raise PermissionDeniedError("Só o dono da máquina pode clonar projetos nela")
+    return runner
+
+
+async def request_clone(session: AsyncSession, user_id: uuid.UUID, project: Project, runner_id: uuid.UUID) -> CloneRequest:
+    """"Clonar" in the project settings, already confirmed (D9): the user's machine online without the
+    clone gets CLONE_REQUEST, once per active request (RF-09, RF-10, RF-21, RNF-02)."""
+    runner = await owned_runner(session, user_id, runner_id)
+    conn = manager.get_runner(runner.id)
+    if conn is None:
+        raise NoRunnerError("A máquina está offline")
+    if conn.serves(project.id):
+        raise AlreadyClonedError("O projeto já está clonado nessa máquina")
+    request, created = await create_request(
+        session, owner_id=user_id, project_id=project.id, runner_id=runner.id, requested_by_id=user_id
+    )
+    if created:
+        message = CloneRequestMsg(
+            request_id=request.id, project_id=project.id, repo_url=public_repo_url(project.repo_url), attempt=request.attempt
+        )
+        if await manager.send_to_runner(conn, message):
+            logger.info("Clone %s of project %s sent to runner %s", request.id, project.id, conn.name)
+        else:
+            await fail(session, request, "runner_offline", "A máquina desconectou antes de receber o pedido")
+            logger.warning("Clone %s of project %s not delivered to runner %s", request.id, project.id, conn.name)
+    else:
+        logger.info("Clone %s of project %s on runner %s already active", request.id, project.id, conn.name)
+    return request

@@ -132,6 +132,8 @@ async def clone_progress(conn: RunnerConnection, msg: CloneProgress) -> None:
             "Clone %s of project %s on runner %s: %s %s%%",
             msg.request_id, msg.project_id, conn.name, msg.phase, msg.percent,
         )
+        # Only what was written goes to the browsers: the same rate limit (D11).
+        await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
 
 
 async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
@@ -154,12 +156,18 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
         "" if msg.cloned or msg.status != "success" else " (already cloned)",
         "" if request is not None else " (unknown or already ended)",
     )
+    if request is not None:
+        await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
 
 
 async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
     """REPO_STATS (D13): the machine's last measured size of the project's clone."""
     async with db.session() as session:
-        await clone_service.record_stats(session, conn.runner_id, msg.project_id, msg.size_bytes, msg.measured_at)
+        stat = await clone_service.record_stats(
+            session, conn.runner_id, msg.project_id, msg.size_bytes, msg.measured_at
+        )
+    if stat is not None:
+        await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)
 
 
 @router.websocket("/ws/runners")

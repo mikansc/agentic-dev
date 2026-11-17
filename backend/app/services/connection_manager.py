@@ -254,6 +254,18 @@ class ConnectionManager:
         for socket in dead:
             await self.remove_client(socket)
 
+    async def send_to_user(self, user_id: uuid.UUID, message: BaseModel | dict[str, Any]) -> None:
+        """Every browser socket of the user, whatever project it follows (clone state, D9, D11)."""
+        payload = _payload(message)
+        dead: list[JsonSocket] = []
+        for socket in list(self._user_clients.get(user_id, {})):
+            try:
+                await socket.send_json(payload)
+            except Exception:  # noqa: BLE001
+                dead.append(socket)
+        for socket in dead:
+            await self.remove_client(socket)
+
     async def broadcast(self, project_id: uuid.UUID, message: BaseModel | dict[str, Any]) -> None:
         payload = _payload(message)
         dead: list[JsonSocket] = []
