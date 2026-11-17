@@ -1,7 +1,10 @@
 """Clone by the project settings (protocol v9, epic 3a00a718, D6, D7, RF-13, RF-22, RNF-08)."""
 
 import asyncio
+import os
+import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -246,3 +249,141 @@ async def test_shutdown_cancels_and_cleans_up(root: Path, tmp_path: Path, monkey
     assert task.cancelled() and cloner.active == []
     assert not [p for p in root.iterdir() if p.name.startswith(TEMP_PREFIX)]
     assert not sent.of("CLONE_RESULT")
+
+
+@pytest.fixture
+def fake_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Path]:
+    """Puts a `git` first on PATH whose `git clone` runs `body` (the destination is `$5`); every other git command
+    and `real_clone` in `body` go to the real git. `calls` counts the clone attempts."""
+    real = shutil.which("git")
+    assert real is not None
+    bin_dir = tmp_path / "fake-bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "clone-calls"
+
+    def install(body: str) -> Path:
+        script = bin_dir / "git"
+        script.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" != clone ]; then exec "{real}" "$@"; fi\n'
+            f'echo x >> "{calls}"\n'
+            f'N=$(wc -l < "{calls}" | tr -d " ")\n'
+            f'real_clone() {{ exec "{real}" "$@"; }}\n'
+            f"{body}\n"
+        )
+        script.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+        return calls
+
+    return install
+
+
+def attempts(calls: Path) -> int:
+    return len(calls.read_text().splitlines()) if calls.exists() else 0
+
+
+def leftovers(root: Path) -> list[str]:
+    return [p.name for p in root.iterdir() if p.name.startswith(TEMP_PREFIX)] if root.is_dir() else []
+
+
+PARTIAL = 'mkdir -p "$5" && echo partial > "$5/partial"'
+
+
+async def test_auth_failure_fails_without_a_new_attempt(root: Path, fake_git: Callable[[str], Path]) -> None:
+    calls = fake_git(f'{PARTIAL}\necho "git@github.com: Permission denied (publickey)." >&2\nexit 128')
+    sent = Recorder()
+    await run(Cloner(root, sent, retry_delay=0), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", AUTH_PERMISSION)
+    assert "gh auth login" in result["message"] and "chave SSH" in result["message"]
+    assert "Permission denied (publickey)" in result["message"]
+    assert attempts(calls) == 1
+    assert leftovers(root) == [] and not (root / "demo").exists()
+
+
+async def test_network_failure_then_success_ends_ready(source: Path, root: Path, fake_git: Callable[[str], Path]) -> None:
+    calls = fake_git(
+        'if [ "$N" = 1 ]; then\n'
+        f"  {PARTIAL}\n"
+        "  echo \"fatal: unable to access 'https://github.com/acme/demo/': Could not resolve host: github.com\" >&2\n"
+        "  exit 128\n"
+        "fi\n"
+        'real_clone "$@"'
+    )
+    sent = Recorder()
+    await run(Cloner(root, sent, retry_delay=0), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["cloned"]) == ("success", True)
+    assert attempts(calls) == 2
+    assert (root / "demo" / "README.md").exists() and not (root / "demo" / "partial").exists()
+    assert leftovers(root) == []
+
+
+async def test_repeated_network_failure_is_a_network_error(root: Path, fake_git: Callable[[str], Path]) -> None:
+    calls = fake_git(f'{PARTIAL}\necho "ssh: connect to host github.com port 22: Connection timed out" >&2\nexit 128')
+    sent = Recorder()
+    await run(Cloner(root, sent, retry_delay=0), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", NETWORK)
+    assert attempts(calls) == 2
+    assert leftovers(root) == [] and not (root / "demo").exists()
+
+
+@pytest.mark.parametrize(
+    ("stderr", "category"),
+    [
+        ("fatal: write error: No space left on device", NO_SPACE),
+        ("remote: Repository not found.", REPO_NOT_FOUND),
+        ("fatal: something nobody expected", OTHER),
+    ],
+)
+async def test_other_failures_are_classified_once_and_cleaned(
+    root: Path, fake_git: Callable[[str], Path], stderr: str, category: str
+) -> None:
+    calls = fake_git(f'{PARTIAL}\necho "{stderr}" >&2\nexit 128')
+    sent = Recorder()
+    await run(Cloner(root, sent, retry_delay=0), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", category)
+    assert stderr in result["message"]
+    assert attempts(calls) == 1
+    assert leftovers(root) == []
+
+
+async def test_failure_keeps_the_empty_destination_the_user_had(root: Path, fake_git: Callable[[str], Path]) -> None:
+    (root / "demo").mkdir(parents=True)
+    fake_git(f'{PARTIAL}\necho "fatal: weird" >&2\nexit 128')
+    sent = Recorder()
+    await run(Cloner(root, sent, retry_delay=0), request())
+    assert sent.of("CLONE_RESULT")[0]["category"] == OTHER
+    assert (root / "demo").is_dir() and leftovers(root) == []
+
+
+async def test_failed_rename_gives_back_the_empty_destination(
+    source: Path, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "demo").mkdir(parents=True)
+
+    def full_disk(src: Any, dst: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("agentic_runner.cloner.os.rename", full_disk)
+    sent = Recorder()
+    await run(Cloner(root, sent, retry_delay=0), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", NO_SPACE)
+    assert (root / "demo").is_dir() and not any((root / "demo").iterdir())
+    assert leftovers(root) == []
+
+
+async def test_a_temporary_folder_it_did_not_create_is_never_removed(root: Path, fake_git: Callable[[str], Path]) -> None:
+    calls = fake_git("exit 0")
+    temp = root / f"{TEMP_PREFIX}demo-req-1"
+    temp.mkdir(parents=True)
+    (temp / "someone-else.txt").write_text("keep me")
+    sent = Recorder()
+    await run(Cloner(root, sent, retry_delay=0), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", DESTINATION_CONFLICT)
+    assert (temp / "someone-else.txt").read_text() == "keep me"
+    assert attempts(calls) == 0

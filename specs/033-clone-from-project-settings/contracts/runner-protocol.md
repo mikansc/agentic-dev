@@ -77,7 +77,9 @@ A varredura da raiz ignora pastas ocultas, incluindo as temporárias `.agentic-c
 
 `cloned: false` com `success` indica que a pasta já era o clone (RNF-08). Em `failed`, a categoria vem de
 `classify_failure` no runner (RF-18), e a mensagem traz o rótulo da categoria, a orientação ao usuário e a saída
-relevante do git; causas não reconhecidas são `other`. O backend ainda grava `clone_failed` quando a
+relevante do git; causas não reconhecidas são `other`. Só `network` ganha uma nova tentativa automática, depois de
+2 s (RF-19), e o `CLONE_RESULT` sai uma vez, com o resultado da última tentativa. Em falha, o runner apaga só a pasta
+temporária que o clone em curso criou, nunca o destino (RF-17, RNF-03). O backend ainda grava `clone_failed` quando a
 categoria não vem, para compatibilidade.
 
 ## REPO_STATS (runner → nuvem)
