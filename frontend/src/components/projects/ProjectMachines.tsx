@@ -56,7 +56,21 @@ function isActive(machine: MachineClone): boolean {
   return machine.clone?.status === 'pending' || machine.clone?.status === 'cloning';
 }
 
-/** The row's status: ready, cloning with phase and percentage, or not cloned. */
+/** Labels of the runner's failure categories (RF-18); any other category reads as "outro". */
+const FAILURE_LABELS: Record<string, string> = {
+  auth_permission: 'autenticação ou permissão',
+  repo_not_found: 'repositório inexistente',
+  network: 'rede',
+  no_space: 'falta de espaço',
+  destination_conflict: 'destino em conflito',
+  runner_offline: 'máquina desconectada',
+};
+
+export function failureLabel(category: string | null): string {
+  return (category && FAILURE_LABELS[category]) || 'outro';
+}
+
+/** The row's status: ready, cloning with phase and percentage, failed with its category, or not cloned. */
 export function cloneStatusText(machine: MachineClone): string {
   if (machine.cloned) return 'Pronto';
   const clone = machine.clone;
@@ -65,6 +79,7 @@ export function cloneStatusText(machine: MachineClone): string {
     const percent = clone.percent === null ? '' : ` ${clone.percent}%`;
     return `Clonando: ${clone.phase ?? 'iniciando'}${percent}`;
   }
+  if (clone?.status === 'failed') return `Erro: ${failureLabel(clone.category)}`;
   return 'Não clonado';
 }
 
@@ -117,7 +132,7 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
             {warnings.join(' ')} Os cards rodam normalmente, em worktrees próprias.
           </Notice>
         )}
-        {failed && <Muted>Última tentativa falhou: {failed}</Muted>}
+        {failed && <ErrorText>{failed}</ErrorText>}
         {!machine.online && !machine.cloned && <Muted>Ligue o runner dessa máquina para clonar o projeto.</Muted>}
         {clone.error && <ErrorText role="alert">{errorMessage(clone.error)}</ErrorText>}
       </div>

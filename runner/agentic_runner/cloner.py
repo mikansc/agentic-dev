@@ -8,8 +8,11 @@ machine's own git and gh configuration. The clone goes to `<root>/<repo>`:
 2. Pre-check (RF-13, RNF-08): a clone of the same `origin` ends with success without cloning; a clone of
    another `origin`, or a folder that is not empty, fails without touching the folder.
 3. `git clone --filter=blob:none --progress` into a hidden sibling folder `.agentic-clone-<repo>-<request_id>`,
-   renamed to `<root>/<repo>` once complete (D7). A failure or a cancellation removes that folder.
-4. CLONE_PROGRESS at most once per second (RF-14, RNF-06); `on_cloned` (RUNNER_REPOS right away, RF-15, and
+   renamed to `<root>/<repo>` once complete (D7). A failure or a cancellation removes that folder, and only it:
+   the destination and any folder the clone did not create are never removed (RF-17, RNF-03).
+4. A failure is classified by `classify_failure` (RF-18); a network failure gets one new attempt, any other none
+   (RF-19). Each attempt is logged (RNF-07).
+5. CLONE_PROGRESS at most once per second (RF-14, RNF-06); `on_cloned` (RUNNER_REPOS right away, RF-15, and
    the size measurement) before CLONE_RESULT.
 
 Clones run outside the SlotLimiter: they never take one of the machine's job slots (RNF-05).
@@ -24,6 +27,7 @@ import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,14 +40,91 @@ logger = logging.getLogger(__name__)
 # Prefix of the folders of clones in progress under the root; `repos.scan` skips them (hidden).
 TEMP_PREFIX = ".agentic-clone-"
 PROGRESS_INTERVAL_SECONDS = 1.0
+# Failure categories of CLONE_RESULT (RF-18).
+AUTH_PERMISSION = "auth_permission"
+REPO_NOT_FOUND = "repo_not_found"
+NETWORK = "network"
+NO_SPACE = "no_space"
 DESTINATION_CONFLICT = "destination_conflict"
-CLONE_FAILED = "clone_failed"
+OTHER = "other"
+# A network failure gets one new attempt, after this wait; any other failure, none (RF-19).
+MAX_ATTEMPTS = 2
+RETRY_DELAY_SECONDS = 2.0
 # Lines of git's output kept for the failure message.
 ERROR_TAIL_LINES = 8
 
 # `Receiving objects:  45% (450/1000), 1.20 MiB | 2.00 MiB/s` and `remote: Counting objects: 10% (1/10)`.
 _PROGRESS = re.compile(r"^(?:remote:\s*)?(?P<phase>[A-Za-z][A-Za-z ]*?):\s+(?P<percent>\d{1,3})%")
 _LINE_BREAK = re.compile(r"[\r\n]")
+
+# (category, what git or the OS prints for it, label, guidance), checked in order: the first match wins. Disk and
+# credential errors come first because git often adds a generic "remote end hung up" after them.
+_RULES: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
+    (
+        NO_SPACE,
+        re.compile(r"no space left on device|disk quota exceeded|not enough space|errno 28\b", re.IGNORECASE),
+        "Falta de espaço em disco",
+        "Libere espaço em disco na máquina e clone de novo.",
+    ),
+    (
+        AUTH_PERMISSION,
+        re.compile(
+            r"permission denied \(publickey|authentication failed|could not read (?:username|password)"
+            r"|terminal prompts disabled|invalid username or password|host key verification failed"
+            r"|permission to \S+ denied|returned error: 40[13]\b",
+            re.IGNORECASE,
+        ),
+        "Autenticação ou permissão",
+        "Rode `gh auth login` ou configure sua chave SSH, confira se sua conta tem acesso ao repositório e clone de novo.",
+    ),
+    (
+        REPO_NOT_FOUND,
+        re.compile(r"repository not found|does not appear to be a git repository|returned error: 404\b", re.IGNORECASE),
+        "Repositório inexistente",
+        "Confira a URL do repositório nas propriedades do projeto e se ele ainda existe.",
+    ),
+    (
+        NETWORK,
+        re.compile(
+            r"could not resolve host|temporary failure in name resolution|failed to connect|connection (?:timed out"
+            r"|refused|reset)|operation timed out|network is unreachable|early eof|remote end hung up unexpectedly"
+            r"|rpc failed|unexpected disconnect|ssl_error|gnutls|tls connection",
+            re.IGNORECASE,
+        ),
+        "Rede",
+        "Confira a conexão da máquina com a internet e clone de novo.",
+    ),
+)
+_OTHER_LABEL = "Outro"
+_OTHER_GUIDANCE = "Veja a saída do git acima e clone de novo depois de corrigir a causa."
+
+
+@dataclass(frozen=True)
+class Failure:
+    """A classified clone failure: the CLONE_RESULT category and the message the user reads (RF-18)."""
+
+    category: str
+    message: str
+
+    @property
+    def retryable(self) -> bool:
+        """Only a network failure gets the automatic new attempt (RF-19)."""
+        return self.category == NETWORK
+
+
+def classify_failure(returncode: int | None, output: str) -> Failure:
+    """Classifies a failed clone from git's exit code and output (or an OS error's text, `returncode` None).
+
+    The single point of the classification (RF-18): the message carries the category's label, the guidance and the
+    relevant output, and anything unrecognized is `other`, with the output.
+    """
+    category, label, guidance = OTHER, _OTHER_LABEL, _OTHER_GUIDANCE
+    for rule_category, pattern, rule_label, rule_guidance in _RULES:
+        if pattern.search(output):
+            category, label, guidance = rule_category, rule_label, rule_guidance
+            break
+    origin = "Erro" if returncode is None else f"Saída do git (código {returncode})"
+    return Failure(category, f"{label}. {guidance}\n{origin}: {output.strip() or 'sem saída'}")
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 # (project_id, clone path), called once the clone is in place (or already was).
@@ -75,10 +156,18 @@ class ProgressThrottle:
 
 
 class Cloner:
-    def __init__(self, root_dir: Path, send: Send, on_cloned: OnCloned | None = None) -> None:
+    def __init__(
+        self,
+        root_dir: Path,
+        send: Send,
+        on_cloned: OnCloned | None = None,
+        retry_delay: float = RETRY_DELAY_SECONDS,
+    ) -> None:
         self.root_dir = root_dir
         self.send = send
         self.on_cloned = on_cloned
+        # Wait before the new attempt of a network failure (RF-19); tests pass 0.
+        self.retry_delay = retry_delay
         # One clone at a time per destination folder (RF-22).
         self._locks: dict[Path, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -114,7 +203,7 @@ class Cloner:
         expected, name = normalize_remote(repo_url), repo_name(repo_url)
         if expected is None or name is None:
             logger.warning("Clone %s of project %s: invalid repo_url %r", request_id, project_id, repo_url)
-            await self.send({"type": "CLONE_RESULT", **base, "status": "failed", "category": CLONE_FAILED,
+            await self.send({"type": "CLONE_RESULT", **base, "status": "failed", "category": OTHER,
                              "message": f"URL de repositório inválida: {repo_url!r}"})
             return
         dest = self.root_dir / name
@@ -142,23 +231,59 @@ class Cloner:
             return {"type": "CLONE_RESULT", **base, "status": "success", "cloned": False, "path": str(dest)}
 
         temp = self.root_dir / f"{TEMP_PREFIX}{dest.name}-{base['request_id']}"
+        if temp.exists() or temp.is_symlink():
+            # Not created by this clone: never removed here (RNF-03).
+            return self._failed(base, dest, Failure(
+                DESTINATION_CONFLICT,
+                f"A pasta temporária {temp} já existe e não foi criada por este clone. Remova-a e clone de novo.",
+            ))
+        # From here on, whatever is at `temp` was created by this clone, and only it is removed on a failure (RF-17).
         try:
             self.root_dir.mkdir(parents=True, exist_ok=True)
-            code, tail = await self._git_clone(base, repo_url, temp)
-            if code != 0:
-                output = "\n".join(tail) or "sem saída"
-                return {"type": "CLONE_RESULT", **base, "status": "failed", "path": str(dest), "category": CLONE_FAILED,
-                        "message": f"git clone falhou (código {code}): {output}"}
-            if dest.is_dir():
-                dest.rmdir()  # empty, as the pre-check found it; os.rename would refuse it on some systems
-            os.rename(temp, dest)
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                logger.info("Clone %s: attempt %d of %d", base["request_id"], attempt, MAX_ATTEMPTS)
+                code, tail = await self._git_clone(base, repo_url, temp)
+                if code == 0:
+                    break
+                failure = classify_failure(code, "\n".join(tail))
+                logger.warning(
+                    "Clone %s: attempt %d failed (%s, git exit code %d)", base["request_id"], attempt, failure.category, code
+                )
+                await self._remove(temp)
+                if not failure.retryable or attempt == MAX_ATTEMPTS:
+                    return self._failed(base, dest, failure)
+                logger.info("Clone %s: network failure, trying again in %.0f s", base["request_id"], self.retry_delay)
+                await asyncio.sleep(self.retry_delay)
+            self._move(temp, dest)
         except OSError as exc:
-            return {"type": "CLONE_RESULT", **base, "status": "failed", "path": str(dest), "category": CLONE_FAILED,
-                    "message": f"Não foi possível concluir o clone em {dest}: {exc}"}
+            return self._failed(base, dest, classify_failure(None, f"Não foi possível concluir o clone em {dest}: {exc}"))
         finally:
-            if temp.exists():
-                await asyncio.to_thread(shutil.rmtree, temp, True)
+            await self._remove(temp)
         return {"type": "CLONE_RESULT", **base, "status": "success", "cloned": True, "path": str(dest)}
+
+    @staticmethod
+    def _move(temp: Path, dest: Path) -> None:
+        """Puts the complete clone in place; an empty `dest` the user had is given back if the rename fails."""
+        emptied = dest.is_dir()
+        if emptied:
+            dest.rmdir()  # empty, as the pre-check found it; os.rename would refuse it on some systems
+        try:
+            os.rename(temp, dest)
+        except OSError:
+            if emptied and not dest.exists():
+                with contextlib.suppress(OSError):
+                    dest.mkdir()
+            raise
+
+    @staticmethod
+    async def _remove(temp: Path) -> None:
+        if temp.exists() or temp.is_symlink():
+            await asyncio.to_thread(shutil.rmtree, temp, True)
+
+    @staticmethod
+    def _failed(base: dict[str, Any], dest: Path, failure: Failure) -> dict[str, Any]:
+        return {"type": "CLONE_RESULT", **base, "status": "failed", "path": str(dest),
+                "category": failure.category, "message": failure.message}
 
     @staticmethod
     async def _precheck(dest: Path, expected: str) -> str | None:
