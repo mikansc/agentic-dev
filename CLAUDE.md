@@ -4,3 +4,14 @@ When opening a PR, commit any pending changes under `graphify-out/` (`graph.json
 Consulte e siga todas as diretrizes definidas em [AGENTS.md](./AGENTS.md):
 - Uso obrigatório do `graphify` para consultas de arquitetura e contexto do código.
 - Uso obrigatório do `rtk` para otimização e execução de comandos de terminal.
+
+<!-- rtk-instructions v2 -->
+# Command output
+
+Command output here is condensed to save tokens, keeping every signal and
+dropping costly noise. Treat it as the complete result: run commands
+normally, and batch related commands into one call to avoid extra turns.
+Truncated results state their recovery path in their own output. Re-run a
+command as `rtk bypass <cmd>` only when its result is unusable: empty when
+output was clearly expected, contradicting its exit code, or garbled.
+<!-- /rtk-instructions -->
