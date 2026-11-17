@@ -76,6 +76,8 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
+        # The clone's size is measured after each job, by the client's meter (D13).
+        assert client.executor.on_clone_used == client.sizes.request
         # Protocol 9: one session per machine, with the clones under the root (D5, D17).
         register = fake.registers[0]
         assert register["protocol_version"] == 9

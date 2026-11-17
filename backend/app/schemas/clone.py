@@ -38,6 +38,12 @@ class MachineCloneRead(BaseModel):
     # Last size measured (REPO_STATS, D13).
     size_bytes: int | None
     measured_at: datetime | None
+    # The clone's checkout at the last measurement (RF-29): local changes and branch (None when detached or
+    # unknown). Informative only: jobs run in their own worktrees.
+    dirty: bool | None
+    branch: str | None
+    # On another branch than the project's default (or detached), as of the last measurement.
+    off_default_branch: bool
     # Online, not cloned and no active request: "Clonar" is enabled (RF-10, RF-11).
     can_clone: bool
 

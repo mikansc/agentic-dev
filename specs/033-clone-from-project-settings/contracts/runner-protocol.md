@@ -85,13 +85,18 @@ categoria não vem, para compatibilidade.
 ## REPO_STATS (runner → nuvem)
 
 ```json
-{"type": "REPO_STATS", "project_id": "uuid", "size_bytes": 123456789, "measured_at": "2026-11-17T12:00:00Z"}
+{"type": "REPO_STATS", "project_id": "uuid", "size_bytes": 123456789, "measured_at": "2026-11-17T12:00:00Z", "dirty": false, "branch": "main"}
 ```
 
 - Medido em segundo plano, fora do loop de mensagens (RF-31). Medições do mesmo projeto são coalescidas: pedidos que
   chegam durante uma medição geram uma única medição a seguir (RF-32).
 - Uma medição que falha não envia nada: o backend mantém o último valor (RF-33).
 - O backend guarda em `runner_repo_stats` por (máquina, projeto).
+- `dirty` e `branch` descrevem o checkout do clone (RF-29) e são opcionais (D15): `dirty` é `true` quando
+  `git status --porcelain` lista algo; `branch` é `null` com HEAD desanexado. Sem `dirty`, o checkout é desconhecido
+  (runner antigo ou git não leu o clone) e as propriedades não mostram aviso.
+- O runner pede uma medição ao fim de cada job de card, job de épico e turno de discover, depois de enviar
+  `JOB_FINISHED`, `EPIC_FINISHED` ou `DISCOVER_FINISHED`, fora das vagas de job (D13, RNF-04).
 
 ## Evento de navegador: CLONE_STATE
 

@@ -1,10 +1,12 @@
 """Size on disk measured in the background, coalesced, keeping the last value on failure (D13, RF-31..RF-33)."""
 
 import asyncio
+import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
-from agentic_runner.repo_stats import SizeMeter, directory_size
+from agentic_runner.repo_stats import SizeMeter, clone_checkout, directory_size
 from tests.conftest import Recorder
 
 
@@ -73,3 +75,30 @@ async def test_projects_are_measured_independently(tmp_path: Path) -> None:
     meter.request("proj-2", tmp_path)
     await meter.wait()
     assert sorted(m["project_id"] for m in sent.of("REPO_STATS")) == ["proj-1", "proj-2"]
+
+
+async def test_checkout_of_a_clean_clone_on_its_branch(repo: Path) -> None:
+    assert await clone_checkout(repo) == {"dirty": False, "branch": "main"}
+
+
+async def test_checkout_with_local_changes_or_detached(repo: Path) -> None:
+    (repo / "notes.txt").write_text("wip")
+    assert await clone_checkout(repo) == {"dirty": True, "branch": "main"}
+    subprocess.run(["git", "checkout", "-q", "--detach"], cwd=repo, check=True)
+    assert await clone_checkout(repo) == {"dirty": True, "branch": None}
+
+
+async def test_checkout_of_a_folder_git_cannot_read_is_left_out(tmp_path: Path) -> None:
+    assert await clone_checkout(tmp_path / "missing") == {}
+
+
+async def test_repo_stats_carry_the_checkout(tmp_path: Path) -> None:
+    async def inspect(_: Path) -> dict[str, Any]:
+        return {"dirty": True, "branch": "feature/x"}
+
+    sent = Recorder()
+    meter = SizeMeter(sent, measure=lambda _: 1, inspect=inspect)
+    meter.request("proj-1", tmp_path)
+    await meter.wait()
+    [stats] = sent.of("REPO_STATS")
+    assert (stats["size_bytes"], stats["dirty"], stats["branch"]) == (1, True, "feature/x")

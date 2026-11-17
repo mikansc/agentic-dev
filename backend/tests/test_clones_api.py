@@ -33,6 +33,7 @@ def test_machine_without_the_clone_can_clone(client: TestClient) -> None:
         assert machine["path"] == "/home/dev/code/demo"
         assert (machine["cloned"], machine["clone"], machine["can_clone"]) == (False, None, True)
         assert (machine["size_bytes"], machine["measured_at"]) == (None, None)
+        assert (machine["dirty"], machine["branch"], machine["off_default_branch"]) == (None, None, False)
 
 
 def test_clonar_sends_one_request_without_credentials_and_no_card(client: TestClient) -> None:
@@ -126,3 +127,44 @@ def test_unknown_offline_and_cloned_machines_are_refused(client: TestClient) -> 
         assert (desktop["cloned"], desktop["can_clone"]) == (True, False)
         cloned = _clone(client, project, desktop["runner_id"])
         assert cloned.status_code == 409 and cloned.json()["code"] == "already_cloned"
+
+
+def _stats(runner: Any, project: dict[str, Any], **checkout: Any) -> None:
+    runner.send_json(
+        {
+            "type": "REPO_STATS",
+            "project_id": project["id"],
+            "size_bytes": 5000,
+            "measured_at": "2026-11-17T12:00:00Z",
+            **checkout,
+        }
+    )
+    sync_runner(runner)
+
+
+def test_clone_with_local_changes_or_off_the_default_branch_is_flagged(client: TestClient) -> None:
+    """RF-29, CA-15: informative only, from the checkout reported with the size."""
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"], "desktop")
+        _stats(runner, project, dirty=False, branch="main")
+        [clean] = _clones(client, project)
+        assert (clean["dirty"], clean["branch"], clean["off_default_branch"]) == (False, "main", False)
+
+        _stats(runner, project, dirty=True, branch="main")
+        [dirty] = _clones(client, project)
+        assert (dirty["dirty"], dirty["off_default_branch"]) == (True, False)
+
+        _stats(runner, project, dirty=False, branch="feature/x")
+        [elsewhere] = _clones(client, project)
+        assert (elsewhere["branch"], elsewhere["off_default_branch"]) == ("feature/x", True)
+
+        # Detached HEAD: no branch, still off the default one.
+        _stats(runner, project, dirty=False, branch=None)
+        [detached] = _clones(client, project)
+        assert (detached["branch"], detached["off_default_branch"]) == (None, True)
+
+        # An older runner reports no checkout: nothing to warn about.
+        _stats(runner, project)
+        [unknown] = _clones(client, project)
+        assert (unknown["dirty"], unknown["off_default_branch"]) == (None, False)

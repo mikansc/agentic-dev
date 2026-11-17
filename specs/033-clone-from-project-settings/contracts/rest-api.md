@@ -21,6 +21,9 @@
       },
       "size_bytes": 123456789,
       "measured_at": "2026-11-17T12:00:00Z",
+      "dirty": false,
+      "branch": "main",
+      "off_default_branch": false,
       "can_clone": false
     }
   ]
@@ -30,6 +33,10 @@
 - `path`: `<raiz>/<repo>` com a raiz informada pela máquina no registro; `null` se ela nunca informou.
 - `cloned`: a máquina reportou o clone (`RUNNER_REGISTER`/`RUNNER_REPOS`).
 - `clone`: o último pedido da máquina para o projeto, ou `null`.
+- `dirty` / `branch`: o checkout do clone na última medição (`REPO_STATS`); `branch` é `null` com HEAD desanexado ou
+  checkout desconhecido, e `dirty` é `null` quando o runner não o informou.
+- `off_default_branch`: o checkout conhecido está fora do branch padrão do projeto (ou desanexado). Aviso
+  informativo (RF-29): os jobs rodam em worktrees próprias e nada é bloqueado.
 - `can_clone`: online, sem o clone e sem pedido ativo.
 
 ## POST /api/v1/projects/{project_id}/clones/{runner_id}

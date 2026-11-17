@@ -34,6 +34,10 @@ const Machine = styled.li`
   progress { width: 160px; }
 `;
 
+const Notice = styled.span`
+  color: ${({ theme }) => theme.colors.warning};
+`;
+
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 
 /** `1,2 GB` style size, in base 1024. */
@@ -79,6 +83,24 @@ export function cloneStatusText(machine: MachineClone): string {
   return 'Não clonado';
 }
 
+/**
+ * Informative warnings about the clone's checkout at the last measurement (RF-29): local changes, another branch
+ * than the project's default or a detached HEAD. Jobs run in their own worktrees, so nothing is blocked.
+ */
+export function checkoutWarnings(machine: MachineClone, defaultBranch: string): string[] {
+  if (!machine.cloned) return [];
+  const warnings: string[] = [];
+  if (machine.dirty) warnings.push('O clone tem mudanças locais.');
+  if (machine.off_default_branch) {
+    warnings.push(
+      machine.branch
+        ? `O clone está no branch ${machine.branch}, fora do branch padrão (${defaultBranch}).`
+        : `O clone está com HEAD desanexado, fora do branch padrão (${defaultBranch}).`,
+    );
+  }
+  return warnings;
+}
+
 function MachineRow({ project, machine }: { project: Project; machine: MachineClone }) {
   const queryClient = useQueryClient();
   const clone = useMutation({
@@ -87,6 +109,7 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
   });
   const cloning = isActive(machine);
   const failed = !machine.cloned && !cloning && machine.clone?.status === 'failed' ? machine.clone.message : null;
+  const warnings = checkoutWarnings(machine, project.default_branch);
   return (
     <Machine aria-label={machine.runner_name}>
       <div>
@@ -104,6 +127,11 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
             {machine.measured_at && ` em disco, medido em ${new Date(machine.measured_at).toLocaleString('pt-BR')}`}
           </Muted>
         )}
+        {warnings.length > 0 && (
+          <Notice role="note">
+            {warnings.join(' ')} Os cards rodam normalmente, em worktrees próprias.
+          </Notice>
+        )}
         {failed && <ErrorText>{failed}</ErrorText>}
         {!machine.online && !machine.cloned && <Muted>Ligue o runner dessa máquina para clonar o projeto.</Muted>}
         {clone.error && <ErrorText role="alert">{errorMessage(clone.error)}</ErrorText>}
@@ -118,7 +146,8 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
 }
 
 /**
- * One row per machine of the current user (epic 3a00a718, D12): `<root>/<repo>`, status, progress and size.
+ * One row per machine of the current user (epic 3a00a718, D12): `<root>/<repo>`, status, progress, size and the
+ * checkout warnings.
  * "Clonar" appears only on an online machine without the clone, never to reclone (RF-10, RF-11).
  */
 export function ProjectMachines({ project }: { project: Project }) {

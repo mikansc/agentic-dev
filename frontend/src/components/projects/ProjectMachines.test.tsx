@@ -7,7 +7,7 @@ import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeProject, renderWithProviders } from '../../test/utils';
 import type { MachineClone } from '../../types/api';
-import { cloneStatusText, failureLabel, formatBytes, ProjectMachines } from './ProjectMachines';
+import { checkoutWarnings, cloneStatusText, failureLabel, formatBytes, ProjectMachines } from './ProjectMachines';
 
 function machine(overrides: Partial<MachineClone> = {}): MachineClone {
   return {
@@ -19,6 +19,9 @@ function machine(overrides: Partial<MachineClone> = {}): MachineClone {
     clone: null,
     size_bytes: null,
     measured_at: null,
+    dirty: null,
+    branch: null,
+    off_default_branch: false,
     can_clone: true,
     ...overrides,
   };
@@ -109,6 +112,18 @@ describe('ProjectMachines', () => {
     expect(within(screen.getByRole('listitem', { name: 'laptop' })).getByText('Pronto')).toBeInTheDocument();
   });
 
+  it('warns, without blocking, about local changes and another branch (RF-29, CA-15)', async () => {
+    setup([
+      machine({ cloned: true, can_clone: false, dirty: true, branch: 'feature/x', off_default_branch: true }),
+      machine({ runner_id: 'r2', runner_name: 'desktop', cloned: true, can_clone: false, dirty: false, branch: 'main' }),
+    ]);
+    const warned = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(warned).getByRole('note')).toHaveTextContent(
+      'O clone tem mudanças locais. O clone está no branch feature/x, fora do branch padrão (main). Os cards rodam normalmente, em worktrees próprias.',
+    );
+    expect(within(screen.getByRole('listitem', { name: 'desktop' })).queryByRole('note')).not.toBeInTheDocument();
+  });
+
   it('tells the user without machines how to get one', async () => {
     setup([]);
     expect(await screen.findByText(/Nenhuma máquina sua conectou ainda/)).toBeInTheDocument();
@@ -160,6 +175,14 @@ describe('clone helpers', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1536)).toBe('1,5 KB');
     expect(formatBytes(50 * 1024 * 1024)).toBe('50 MB');
+  });
+
+  it('lists the checkout warnings of a cloned machine only', () => {
+    expect(checkoutWarnings(machine({ cloned: true, dirty: false, branch: 'main' }), 'main')).toEqual([]);
+    expect(checkoutWarnings(machine({ cloned: true, dirty: false, off_default_branch: true }), 'main')).toEqual([
+      'O clone está com HEAD desanexado, fora do branch padrão (main).',
+    ]);
+    expect(checkoutWarnings(machine({ cloned: false, dirty: true, off_default_branch: true }), 'main')).toEqual([]);
   });
 
   it('describes the status of each row', () => {

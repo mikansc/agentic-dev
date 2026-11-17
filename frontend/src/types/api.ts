@@ -854,6 +854,12 @@ export interface MachineClone {
   clone: CloneRequestInfo | null;
   size_bytes: number | null;
   measured_at: string | null;
+  /** The clone's checkout at the last measurement; `dirty` null when the runner did not report it. */
+  dirty: boolean | null;
+  /** Branch checked out in the clone; null when detached or unknown. */
+  branch: string | null;
+  /** The known checkout is off the project's default branch (or detached). Informative only. */
+  off_default_branch: boolean;
   /** Online, not cloned and no active request. */
   can_clone: boolean;
 }
