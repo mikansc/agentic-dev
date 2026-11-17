@@ -71,3 +71,11 @@ def test_a_folder_inside_a_repository_is_not_a_clone(repo: Path) -> None:
     (repo / "sub").mkdir()
     assert is_clone(repo)
     assert not is_clone(repo / "sub")
+
+
+async def test_scan_skips_hidden_folders_and_clones_in_progress(tmp_path: Path) -> None:
+    root = tmp_path / "code"
+    make_clone(root, "demo", "https://github.com/acme/demo")
+    make_clone(root, ".agentic-clone-api-req-1", "https://github.com/acme/api")
+    make_clone(root, ".hidden", "https://github.com/acme/hidden")
+    assert await scan(root) == ["acme/demo"]

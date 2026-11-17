@@ -16,6 +16,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
 from agentic_runner import __version__, repos
+from agentic_runner.cloner import Cloner
 from agentic_runner.executor import Executor
 
 logger = logging.getLogger(__name__)
@@ -25,8 +26,11 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v3: `previous_output` of restarted chains; v4: DISCOVER_DISPATCH / DISCOVER_FINISHED;
 # v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027;
 # v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028; v7: epics, feature 029;
-# v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17).
-PROTOCOL_VERSION = 8
+# v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17;
+# v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT and REPO_STATS, epic 3a00a718, D5).
+PROTOCOL_VERSION = 9
+# Prefixes of the cloud's refusal of an older protocol (closed with 4426).
+OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
 HEARTBEAT_STATUS = "heartbeat"
 
@@ -86,6 +90,8 @@ class RunnerClient:
         self.max_backoff = max_backoff
         self.on_status = on_status or (lambda _: None)
         self.executor = executor_factory(self)
+        # CLONE_REQUEST (v9): clones under the root, outside the executor's job slots (RNF-05).
+        self.cloner = Cloner(root_dir, self.send, self._cloned)
         self._ws: ClientConnection | None = None
         # Messages produced while offline (logs, results) are delivered after reconnecting.
         self._pending: collections.deque[dict[str, Any]] = collections.deque(maxlen=buffer_size)
@@ -131,6 +137,7 @@ class RunnerClient:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), delay)
         finally:
+            await self.cloner.shutdown()
             await self.executor.shutdown()
 
     async def _session(self, stop: asyncio.Event) -> None:
@@ -159,7 +166,7 @@ class RunnerClient:
                 raise
             if reply.get("type") != "RUNNER_REGISTERED":
                 detail = str(reply.get("detail", "Registration rejected"))
-                if detail.startswith("Runner outdated"):
+                if detail.startswith(OUTDATED_PREFIXES):
                     raise RunnerOutdatedError(detail)
                 raise AuthenticationError(detail)
 
@@ -228,6 +235,19 @@ class RunnerClient:
                     self.repos = current
                     logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
+    async def report_repos(self) -> None:
+        """Scans the root now and sends RUNNER_REPOS when the clones changed, without waiting for the
+        periodic scan (RF-15)."""
+        current = await repos.scan(self.root_dir)
+        if current != self.repos:
+            self.repos = current
+            await self.send({"type": "RUNNER_REPOS", "repos": current})
+            logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
+
+    async def _cloned(self, project_id: str, path: Path) -> None:
+        """A clone is in place: the cloud learns of it right away (RF-15)."""
+        await self.report_repos()
+
     async def _handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
         if kind in ("JOB_DISPATCH", "EPIC_DISPATCH"):
@@ -239,6 +259,9 @@ class RunnerClient:
         elif kind == "DISCOVER_DISPATCH":
             self.on_status(f"discover turn received: idea {message.get('idea_id')}")
             self.executor.submit(message)
+        elif kind == "CLONE_REQUEST":
+            self.on_status(f"clone requested: project {message.get('project_id')}")
+            self.cloner.submit(message)
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")

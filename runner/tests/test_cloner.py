@@ -1,0 +1,204 @@
+"""Clone by the project settings (protocol v9, epic 3a00a718, D6, D7, RF-13, RF-22, RNF-08)."""
+
+import asyncio
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentic_runner.cloner import (
+    CLONE_FAILED,
+    DESTINATION_CONFLICT,
+    TEMP_PREFIX,
+    Cloner,
+    ProgressThrottle,
+    parse_progress,
+)
+from tests.conftest import Recorder, git
+from tests.test_repos import make_clone
+
+DEMO_URL = "https://github.com/acme/demo"
+
+
+@pytest.fixture
+def source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repository git fetches from when asked for DEMO_URL, so nothing reaches GitHub."""
+    path = tmp_path / "source"
+    path.mkdir()
+    for cmd in (
+        ["git", "init", "-q", "-b", "main"],
+        ["git", "config", "user.email", "t@example.com"],
+        ["git", "config", "user.name", "Test"],
+    ):
+        subprocess.run(cmd, cwd=path, check=True)
+    (path / "README.md").write_text("demo\n")
+    git(path, "add", "README.md")
+    git(path, "commit", "-q", "-m", "init")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.file://{path}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", DEMO_URL)
+    return path
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    return tmp_path / "code"
+
+
+def request(request_id: str = "req-1", url: str = DEMO_URL) -> dict[str, Any]:
+    return {"type": "CLONE_REQUEST", "request_id": request_id, "project_id": "proj-1", "repo_url": url, "attempt": 1}
+
+
+async def run(cloner: Cloner, *messages: dict[str, Any]) -> None:
+    tasks = [task for message in messages if (task := cloner.submit(message)) is not None]
+    await asyncio.gather(*tasks)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Receiving objects:  45% (450/1000), 1.20 MiB | 2.00 MiB/s", ("Receiving objects", 45)),
+        ("remote: Counting objects: 100% (10/10), done.", ("Counting objects", 100)),
+        ("Resolving deltas:   7% (1/14)", ("Resolving deltas", 7)),
+        ("Cloning into '/code/demo'...", None),
+        ("fatal: repository not found", None),
+    ],
+)
+def test_parse_progress(line: str, expected: tuple[str, int] | None) -> None:
+    assert parse_progress(line) == expected
+
+
+def test_progress_throttle_lets_one_update_per_interval() -> None:
+    now = [0.0]
+    throttle = ProgressThrottle(1.0, clock=lambda: now[0])
+    assert throttle.ready()
+    now[0] = 0.5
+    assert not throttle.ready()
+    now[0] = 1.0
+    assert throttle.ready()
+
+
+async def test_clones_into_root_through_a_temporary_folder(source: Path, root: Path) -> None:
+    sent = Recorder()
+    cloned: list[tuple[str, Path]] = []
+
+    async def on_cloned(project_id: str, path: Path) -> None:
+        # RUNNER_REPOS goes out here, before the result (RF-15).
+        assert not sent.of("CLONE_RESULT")
+        cloned.append((project_id, path))
+
+    await run(Cloner(root, sent, on_cloned), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["cloned"], result["path"]) == ("success", True, str(root / "demo"))
+    assert (root / "demo" / "README.md").read_text() == "demo\n"
+    assert git(root / "demo", "config", "--get", "remote.origin.url").strip() == DEMO_URL
+    assert cloned == [("proj-1", root / "demo")]
+    assert not [p for p in root.iterdir() if p.name.startswith(TEMP_PREFIX)]
+    for progress in sent.of("CLONE_PROGRESS"):
+        assert progress["request_id"] == "req-1" and 0 <= progress["percent"] <= 100
+
+
+async def test_same_origin_ends_with_success_without_cloning(root: Path) -> None:
+    # No `source`: a real clone would fail, so success proves none ran.
+    make_clone(root, "demo", "git@github.com:acme/demo.git")
+    sent = Recorder()
+    await run(Cloner(root, sent), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["cloned"]) == ("success", False)
+    assert not sent.of("CLONE_PROGRESS")
+
+
+async def test_other_origin_fails_without_touching_the_folder(root: Path) -> None:
+    folder = make_clone(root, "demo", "https://github.com/someone/else.git")
+    (folder / "work.txt").write_text("keep me")
+    sent = Recorder()
+    await run(Cloner(root, sent), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", DESTINATION_CONFLICT)
+    assert str(folder) in result["message"] and "https://github.com/someone/else.git" in result["message"]
+    assert "Renomeie ou mova" in result["message"]
+    assert (folder / "work.txt").read_text() == "keep me"
+    assert git(folder, "config", "--get", "remote.origin.url").strip() == "https://github.com/someone/else.git"
+
+
+async def test_non_empty_folder_that_is_not_a_clone_fails_untouched(root: Path) -> None:
+    folder = root / "demo"
+    folder.mkdir(parents=True)
+    (folder / "notes.txt").write_text("mine")
+    sent = Recorder()
+    await run(Cloner(root, sent), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", DESTINATION_CONFLICT)
+    assert str(folder) in result["message"] and "Renomeie ou mova" in result["message"]
+    assert [p.name for p in folder.iterdir()] == ["notes.txt"]
+
+
+async def test_empty_folder_takes_the_clone(source: Path, root: Path) -> None:
+    (root / "demo").mkdir(parents=True)
+    sent = Recorder()
+    await run(Cloner(root, sent), request())
+    assert sent.of("CLONE_RESULT")[0]["status"] == "success"
+    assert (root / "demo" / "README.md").exists()
+
+
+async def test_two_requests_for_the_same_folder_clone_once(source: Path, root: Path) -> None:
+    sent = Recorder()
+    await run(Cloner(root, sent), request("req-1"), request("req-2"))
+    results = {r["request_id"]: r for r in sent.of("CLONE_RESULT")}
+    assert {r["status"] for r in results.values()} == {"success"}
+    assert sorted(r["cloned"] for r in results.values()) == [False, True]
+
+
+async def test_a_running_request_id_is_ignored(source: Path, root: Path) -> None:
+    sent = Recorder()
+    cloner = Cloner(root, sent)
+    first = cloner.submit(request())
+    assert first is not None and cloner.submit(request()) is None
+    await first
+    assert len(sent.of("CLONE_RESULT")) == 1
+
+
+async def test_git_failure_reports_and_removes_the_temporary_folder(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing answers for this URL: no credential prompt, the clone fails.
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.file://{tmp_path / 'missing.git'}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", DEMO_URL)
+    sent = Recorder()
+    await run(Cloner(root, sent), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", CLONE_FAILED)
+    assert result["message"].startswith("git clone falhou")
+    assert not (root / "demo").exists()
+    assert not [p for p in root.iterdir() if p.name.startswith(TEMP_PREFIX)]
+
+
+async def test_invalid_url_fails(root: Path) -> None:
+    sent = Recorder()
+    await run(Cloner(root, sent), request(url="not a url"))
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", CLONE_FAILED)
+
+
+async def test_shutdown_cancels_and_cleans_up(root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A `git` that never ends: the clone is still running when the runner stops.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "git"
+    fake.write_text('#!/bin/sh\nmkdir -p "$6"\nsleep 30\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ['PATH']}")
+    sent = Recorder()
+    cloner = Cloner(root, sent)
+    task = cloner.submit(request())
+    assert task is not None
+    for _ in range(100):
+        if root.is_dir() and any(p.name.startswith(TEMP_PREFIX) for p in root.iterdir()):
+            break
+        await asyncio.sleep(0.05)
+    await cloner.shutdown()
+    assert task.cancelled() and cloner.active == []
+    assert not [p for p in root.iterdir() if p.name.startswith(TEMP_PREFIX)]
+    assert not sent.of("CLONE_RESULT")
