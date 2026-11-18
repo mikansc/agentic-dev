@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import json
 import os
+import tempfile
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import timedelta
@@ -10,15 +11,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 import app.models  # noqa: F401
 from app.core.config import get_settings
 from app.core.database import Base, db
-from app.core.security import hash_token
+from app.core.security import generate_session_token, hash_token
 from app.main import create_app
 from app.models import User, UserRole, UserSession, UserStatus
 from app.models.mixins import utcnow
@@ -34,6 +39,70 @@ ADMIN_LOGIN = "admin"
 # Every browser request of the app carries its own origin; cookie writes without it are refused (FR-017).
 ORIGIN = {"Origin": PUBLIC_URL}
 
+_SCHEMA_TEMPLATE_BYTES: bytes | None = None
+_ALEMBIC_DB_CACHE: dict[str, bytes] = {}
+
+
+@event.listens_for(Engine, "connect")
+def _configure_sqlite_for_tests(dbapi_connection: Any, _connection_record: Any) -> None:
+    """Trade durability for speed in ephemeral per-test SQLite databases."""
+    if type(dbapi_connection).__module__.startswith(("sqlite3", "sqlalchemy.dialects.sqlite")):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA synchronous = OFF")
+            cursor.execute("PRAGMA temp_store = MEMORY")
+            cursor.execute("PRAGMA cache_size = -64000")
+            cursor.execute("PRAGMA busy_timeout = 5000")
+            cursor.execute("PRAGMA journal_mode = MEMORY")
+        finally:
+            cursor.close()
+
+
+def _get_schema_template_bytes() -> bytes:
+    """Builds the empty SQLite schema once per worker process and caches its raw bytes."""
+    global _SCHEMA_TEMPLATE_BYTES
+    if _SCHEMA_TEMPLATE_BYTES is None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            template_path = Path(tmpdir) / "template.db"
+            engine = create_engine(f"sqlite:///{template_path}")
+            Base.metadata.create_all(engine)
+            engine.dispose()
+            _SCHEMA_TEMPLATE_BYTES = template_path.read_bytes()
+    return _SCHEMA_TEMPLATE_BYTES
+
+
+def _sqlite_file_path(url: str | None) -> Path | None:
+    if not url:
+        return None
+    for prefix in ("sqlite+aiosqlite:///", "sqlite:///"):
+        if url.startswith(prefix):
+            raw = url.removeprefix(prefix)
+            if raw and raw != ":memory:" and not raw.startswith("file:"):
+                return Path(raw)
+    return None
+
+
+_orig_alembic_upgrade = alembic_command.upgrade
+
+
+def _cached_alembic_upgrade(config: AlembicConfig, revision: str, sql: bool = False, tag: str | None = None) -> None:
+    """Reuses a per-worker snapshot when upgrading an empty SQLite file from scratch."""
+    if not sql and tag is None:
+        db_path = _sqlite_file_path(config.get_main_option("sqlalchemy.url"))
+        if db_path is not None and not db_path.exists():
+            cached = _ALEMBIC_DB_CACHE.get(revision)
+            if cached is not None:
+                db_path.write_bytes(cached)
+                return
+            _orig_alembic_upgrade(config, revision, sql=sql, tag=tag)
+            if db_path.exists() and not Path(f"{db_path}-wal").exists():
+                _ALEMBIC_DB_CACHE[revision] = db_path.read_bytes()
+            return
+    _orig_alembic_upgrade(config, revision, sql=sql, tag=tag)
+
+
+alembic_command.upgrade = _cached_alembic_upgrade
+
 
 @pytest.fixture
 def database_url(tmp_path: Path) -> str:
@@ -43,15 +112,20 @@ def database_url(tmp_path: Path) -> str:
 
 def reset_database(database_url: str) -> None:
     # NullPool: the schema is created on a different event loop than the one TestClient runs the app on.
-    db.configure(database_url, poolclass=NullPool)
+    db_path = _sqlite_file_path(database_url)
+    if db_path is not None and database_url.startswith("sqlite+aiosqlite:///"):
+        db_path.write_bytes(_get_schema_template_bytes())
+        db.configure(database_url, poolclass=NullPool)
+    else:
+        db.configure(database_url, poolclass=NullPool)
 
-    async def create_schema() -> None:
-        assert db.engine is not None
-        async with db.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-            await conn.run_sync(Base.metadata.create_all)
+        async def create_schema() -> None:
+            assert db.engine is not None
+            async with db.engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.run_sync(Base.metadata.create_all)
 
-    asyncio.run(create_schema())
+        asyncio.run(create_schema())
     manager.clear()
     # Slot locks are bound to the event loop that first waits on them; each test has its own loop.
     from app.services.orchestrator import orchestrator
@@ -70,8 +144,51 @@ def client(database_url: str) -> Iterator[TestClient]:
     settings.heartbeat_timeout_seconds = 30.0
     settings.heartbeat_check_interval_seconds = 0.2
     reset_database(database_url)
-    admin = make_user(email=ADMIN_EMAIL, github_login=ADMIN_LOGIN, role="admin")
-    cookie = make_session(admin.id)
+
+    db_path = _sqlite_file_path(database_url)
+    if db_path is not None and database_url.startswith("sqlite+aiosqlite:///"):
+        sync_engine = create_engine(f"sqlite:///{db_path}")
+        try:
+            with Session(sync_engine) as sync_session:
+                admin = User(
+                    email=ADMIN_EMAIL,
+                    role=UserRole.ADMIN,
+                    status=UserStatus.ACTIVE,
+                    github_login=ADMIN_LOGIN,
+                    github_id=int(uuid.uuid4().int % 10**9),
+                )
+                sync_session.add(admin)
+                sync_session.flush()
+                cookie, digest = generate_session_token()
+                now = utcnow()
+                sync_session.add(
+                    UserSession(
+                        user_id=admin.id,
+                        token_hash=digest,
+                        created_at=now,
+                        last_seen_at=now,
+                        expires_at=now + sessions.SESSION_TTL,
+                        user_agent="pytest",
+                    )
+                )
+                sync_session.commit()
+        finally:
+            sync_engine.dispose()
+    else:
+
+        async def seed_admin_session(session: AsyncSession) -> str:
+            admin = User(
+                email=ADMIN_EMAIL,
+                role=UserRole.ADMIN,
+                status=UserStatus.ACTIVE,
+                github_login=ADMIN_LOGIN,
+                github_id=int(uuid.uuid4().int % 10**9),
+            )
+            session.add(admin)
+            await session.flush()
+            return await sessions.create(session, admin.id, "pytest")
+
+        cookie = run_db(seed_admin_session)
     with TestClient(create_app()) as test_client:
         sign_in(test_client, cookie)
         yield test_client
