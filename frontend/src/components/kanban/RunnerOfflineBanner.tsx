@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useContext } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
@@ -6,12 +7,15 @@ import { useMyRunners } from '../../hooks/useMyRunners';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectSettingsPath, RUNNER_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
+import { Button } from '../../styles/ui';
+import { ProjectContext } from '../layout/ProjectLayout';
 import type { TaskCard } from '../../types/api';
 
 export const RUNNER_OFFLINE_TEXT = 'Seu runner está offline: estes cards não vão iniciar.';
 export const RUNNER_OFFLINE_LINK = 'Ver como iniciar o runner';
 export const CLONE_MISSING_TEXT = 'O projeto não está clonado nas suas máquinas online: estes cards aguardam o clone.';
 export const CLONE_MISSING_LINK = 'Ver o clone nas propriedades';
+export const CLONE_REVIEW_LABEL = 'Revisar pedido de clone';
 
 const Banner = styled.p`
   margin: 0 0 12px;
@@ -54,6 +58,13 @@ export function RunnerOfflineBanner({ projectId, boardId, epicId }: Props) {
   });
   const currentUserId = useCurrentUserId();
   const { runners, anyOnline } = useMyRunners();
+  const reviewClone = useContext(ProjectContext)?.reviewClone;
+  // Same query as the confirmation modal: the banner reopens it while the request waits (D12).
+  const pendingClone = useQuery({
+    queryKey: queryKeys.pendingClone(projectId),
+    queryFn: () => api.getPendingClone(projectId),
+    enabled: Boolean(anyOnline && hasOwnQueuedCards(board.data, currentUserId, 'waiting_clone')),
+  });
   // Waits for the runner list: unknown is not offline.
   if (!runners) return null;
   if (anyOnline) {
@@ -61,6 +72,11 @@ export function RunnerOfflineBanner({ projectId, boardId, epicId }: Props) {
     return (
       <Banner role="status" data-testid="clone-missing-banner">
         {CLONE_MISSING_TEXT}
+        {pendingClone.data && reviewClone && (
+          <Button type="button" onClick={reviewClone}>
+            {CLONE_REVIEW_LABEL}
+          </Button>
+        )}
         <Link to={projectSettingsPath(projectId)}>{CLONE_MISSING_LINK}</Link>
       </Banner>
     );

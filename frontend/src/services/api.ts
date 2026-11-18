@@ -16,6 +16,8 @@ import type {
   HandoffContent,
   CardInput,
   CatalogModel,
+  CloneConfirmation,
+  CloneRequestInfo,
   AgentCallDetail,
   AgentCallGroupList,
   AgentCallTriage,
@@ -236,6 +238,17 @@ export const api = {
     data<ProjectClones>(http.get(`/projects/${id}/clones`)).then((r) => r.machines),
   /** "Clonar": starts the clone on the machine right away; a second click returns the same request. */
   cloneProject: (id: string, runnerId: string) => data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}`)),
+  /** The clone a card asked for, waiting for the current user's confirmation; null when there is none (D9). */
+  getPendingClone: (id: string) =>
+    data<{ request: CloneConfirmation | null }>(http.get(`/projects/${id}/clone-requests/pending`)).then((r) => r.request),
+  /** Confirms the clone on the chosen machine (the pre-selected one without `runnerId`): only then it starts (RF-09). */
+  confirmClone: (id: string, requestId: string, runnerId?: string | null) =>
+    data<CloneRequestInfo>(
+      http.post(`/projects/${id}/clone-requests/${requestId}/confirm`, runnerId ? { runner_id: runnerId } : undefined),
+    ),
+  /** Refuses the clone: the cards waiting for it fail with "Clone recusado pelo usuário" (RF-08). */
+  refuseClone: (id: string, requestId: string) =>
+    data<CloneRequestInfo>(http.post(`/projects/${id}/clone-requests/${requestId}/refuse`)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
 

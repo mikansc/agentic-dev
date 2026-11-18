@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CLONE_MISSING_LINK,
   CLONE_MISSING_TEXT,
+  CLONE_REVIEW_LABEL,
   RUNNER_OFFLINE_LINK,
   RUNNER_OFFLINE_TEXT,
 } from '../components/kanban/RunnerOfflineBanner';
@@ -16,11 +17,13 @@ import {
   makeCard,
   makeEpic,
   makeMe,
+  makeProject,
   makeRunner,
   renderWithProviders,
   withProject,
 } from '../test/utils';
 import type { TaskCard } from '../types/api';
+import { ProjectContext } from '../components/layout/ProjectLayout';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 const main = makeBoard();
@@ -189,6 +192,29 @@ describe('BoardPage runner offline banner', () => {
     );
     expect(screen.getByText('Aguardando clone')).toBeInTheDocument();
     expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument();
+  });
+
+  it('reopens the clone confirmation from the banner while the request waits', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    vi.spyOn(api, 'getBoard').mockResolvedValue([{ ...mine, status: 'waiting_clone' }]);
+    vi.spyOn(api, 'getPendingClone').mockResolvedValue({
+      request_id: 'req-1',
+      project_id: 'p1',
+      project_name: 'Demo',
+      repo: 'acme/demo',
+      machines: [],
+      runner_id: null,
+      created_at: '2026-11-17T12:00:00Z',
+    });
+    const reviewClone = vi.fn();
+    renderWithProviders(
+      <ProjectContext.Provider value={{ project: makeProject(), connected: true, openCard: () => {}, reviewClone }}>
+        <BoardPage />
+      </ProjectContext.Provider>,
+      { route: '/projects/p1/board', path: '/projects/:projectId/board' },
+    );
+    await userEvent.click(await screen.findByRole('button', { name: CLONE_REVIEW_LABEL }));
+    expect(reviewClone).toHaveBeenCalled();
   });
 
   it('does not show the clone banner for a colleague\'s card waiting for the clone', async () => {

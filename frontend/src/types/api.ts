@@ -879,6 +879,39 @@ export interface CloneStateEvent {
   machine: MachineClone;
 }
 
+/** One of the requester's machines online that may clone the project, with its occupation. */
+export interface CloneMachineOption {
+  runner_id: string;
+  runner_name: string;
+  /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
+  path: string | null;
+  slot_jobs: number;
+  max_parallel: number;
+}
+
+/** A clone a card asked for, waiting for the current user's confirmation (RF-06, RF-07, D12). */
+export interface CloneConfirmation {
+  request_id: string;
+  project_id: string;
+  project_name: string;
+  /** `owner/repo`. */
+  repo: string;
+  machines: CloneMachineOption[];
+  /** The least busy machine, pre-selected; null without machines online. */
+  runner_id: string | null;
+  created_at: string;
+}
+
+/** A clone request a card opened changed; sent to every socket of its requester (D9). Any status but
+ * `awaiting_confirmation` closes the modal. */
+export interface CloneRequestStateEvent {
+  type: 'CLONE_REQUEST_STATE';
+  project_id: string;
+  request_id: string;
+  status: CloneStatus;
+  confirmation: CloneConfirmation | null;
+}
+
 export type ServerEvent =
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
@@ -893,6 +926,7 @@ export type ServerEvent =
   | SlotQueueEvent
   | RunnerStatusEvent
   | CloneStateEvent
+  | CloneRequestStateEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };
