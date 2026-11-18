@@ -50,3 +50,45 @@ class MachineCloneRead(BaseModel):
 
 class ProjectClonesRead(BaseModel):
     machines: list[MachineCloneRead]
+
+
+# ---------- confirmation of a clone a dispatch asked for (RF-06, RF-07, D9, D11) ----------
+
+
+class CloneMachineOption(BaseModel):
+    """One of the requester's machines online that may clone the project, with its occupation."""
+
+    runner_id: uuid.UUID
+    runner_name: str
+    # `<root>/<repo>` on that machine; None when it never reported its root folder.
+    path: str | None
+    slot_jobs: int
+    max_parallel: int
+
+
+class CloneConfirmationRead(BaseModel):
+    """A clone request waiting for its requester's confirmation: what the modal shows (D12)."""
+
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    project_name: str
+    # `owner/repo` of the project's repository.
+    repo: str
+    # The machines that may clone it; with more than one the modal lists them (RF-06), with one it only
+    # confirms (RF-07).
+    machines: list[CloneMachineOption]
+    # The least busy of `machines`, pre-selected (by slot jobs over `max_parallel`); None without machines.
+    runner_id: uuid.UUID | None
+    created_at: datetime
+
+
+class PendingCloneRead(BaseModel):
+    """GET of the project's request waiting for the current user's confirmation; None when there is none."""
+
+    request: CloneConfirmationRead | None
+
+
+class CloneConfirmBody(BaseModel):
+    """The machine chosen in the modal; None confirms on the pre-selected one."""
+
+    runner_id: uuid.UUID | None = None
