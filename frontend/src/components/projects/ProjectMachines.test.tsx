@@ -196,11 +196,16 @@ describe('clone helpers', () => {
       'Aguardando sua confirmação para clonar',
     );
     expect(cloneStatusText(machine({ clone: { ...cloning(null)!, status: 'refused' } }))).toBe('Não clonado');
+    // The machine went offline before the confirmation: the request is cancelled with its own text (D8, D22).
+    expect(cloneStatusText(machine({ clone: { ...cloning(null)!, status: 'cancelled' } }))).toBe(
+      'Clone cancelado: a máquina desconectou antes da confirmação',
+    );
   });
 
   it('labels each failure category, unknown ones as "outro"', () => {
     expect(failureLabel('auth_permission')).toBe('autenticação ou permissão');
     expect(failureLabel('no_space')).toBe('falta de espaço');
+    expect(failureLabel('runner_disconnected')).toBe('máquina desconectada');
     expect(failureLabel('clone_failed')).toBe('outro');
     expect(failureLabel(null)).toBe('outro');
   });

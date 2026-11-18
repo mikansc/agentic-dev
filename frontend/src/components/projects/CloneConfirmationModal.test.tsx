@@ -134,6 +134,21 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
     expect(client.getQueryData(queryKeys.pendingClone('p1'))).toBeNull();
   });
 
+  it('closes when the pre-selected machine goes offline before the confirmation (D8, D22)', async () => {
+    const client = renderModal(confirmation());
+    await screen.findByRole('dialog');
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_REQUEST_STATE',
+        project_id: 'p1',
+        request_id: 'req-1',
+        status: 'cancelled',
+        confirmation: null,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('ignores the end of another request', async () => {
     const client = renderModal(confirmation());
     await screen.findByRole('dialog');
