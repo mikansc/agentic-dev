@@ -192,6 +192,10 @@ describe('clone helpers', () => {
       'Erro: rede',
     );
     expect(cloneStatusText(machine({ clone: { ...cloning(10)!, status: 'succeeded' } }))).toBe('Não clonado');
+    expect(cloneStatusText(machine({ clone: { ...cloning(null)!, status: 'awaiting_confirmation' } }))).toBe(
+      'Aguardando sua confirmação para clonar',
+    );
+    expect(cloneStatusText(machine({ clone: { ...cloning(null)!, status: 'refused' } }))).toBe('Não clonado');
   });
 
   it('labels each failure category, unknown ones as "outro"', () => {

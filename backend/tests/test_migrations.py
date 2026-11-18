@@ -152,3 +152,38 @@ def test_0027_creates_clone_requests_with_one_active_request_per_machine(tmp_pat
     with sqlite3.connect(db) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert not {"clone_requests", "runner_repo_stats"} & tables
+
+
+def _clone_request(conn: sqlite3.Connection, request_id: str, status: str) -> None:
+    conn.execute(
+        "INSERT INTO clone_requests (id, project_id, runner_id, status, attempt) VALUES (?, 'p1', 'r1', ?, 1)",
+        (request_id, status),
+    )
+
+
+def test_0028_a_request_awaiting_confirmation_is_active(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0028")
+    with sqlite3.connect(db) as conn:
+        index = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'uq_clone_requests_active'").fetchone()[0]
+        assert "status IN ('awaiting_confirmation', 'pending', 'cloning')" in index
+        _clone_request(conn, "a", "awaiting_confirmation")
+        # One active request per (project, machine): a second one, awaiting or confirmed, is refused (D4).
+        with pytest.raises(sqlite3.IntegrityError):
+            _clone_request(conn, "b", "pending")
+        _clone_request(conn, "c", "refused")
+        conn.execute(
+            "INSERT INTO task_cards (id, project_id, board_id, number, title, description, \"column\", position, "
+            "status, is_archived, requirement_refs, decision_keys) "
+            "VALUES ('c1', 'p1', 'b1', 1, 'T', '', 'doing', 0, 'waiting_clone', 0, '[]', '[]')"
+        )
+        conn.commit()
+
+    # The previous revision knows neither status: the request is refused and the card waits as queued.
+    command.downgrade(cfg, "0027")
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT status FROM clone_requests WHERE id = 'a'").fetchone() == ("refused",)
+        assert conn.execute("SELECT status FROM task_cards WHERE id = 'c1'").fetchone() == ("queued",)
+        index = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'uq_clone_requests_active'").fetchone()[0]
+        assert "status IN ('pending', 'cloning')" in index

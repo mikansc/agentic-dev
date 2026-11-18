@@ -79,6 +79,7 @@ export function cloneStatusText(machine: MachineClone): string {
     const percent = clone.percent === null ? '' : ` ${clone.percent}%`;
     return `Clonando: ${clone.phase ?? 'iniciando'}${percent}`;
   }
+  if (clone?.status === 'awaiting_confirmation') return 'Aguardando sua confirmação para clonar';
   if (clone?.status === 'failed') return `Erro: ${failureLabel(clone.category)}`;
   return 'Não clonado';
 }

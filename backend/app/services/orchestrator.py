@@ -29,6 +29,7 @@ from app.models import (
     BoardColumn,
     CardHandoff,
     CardStatus,
+    CloneStatus,
     DiscoverIdea,
     DiscoverMessage,
     DiscoverTurn,
@@ -76,6 +77,7 @@ from app.schemas.ws_messages import (
 )
 from app.services import boards as board_service
 from app.services import card_chain
+from app.services import clones as clone_service
 from app.services import discover as discover_service
 from app.services import epic_execution
 from app.services import handoffs as handoff_service
@@ -103,6 +105,8 @@ COLUMN_ACTIONS: dict[str, list[str]] = {
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
 # Card statuses of the project's queue: `queued` waits for a runner, `waiting_slot` for a free slot.
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
+# Statuses of a card waiting to be dispatched, which keep `queued_at` and the restart's step (RF-03).
+WAITING_CARD_STATUSES = (*QUEUE_CARD_STATUSES, CardStatus.WAITING_CLONE)
 
 WorktreeKind = Literal["card", "epic"]
 
@@ -310,7 +314,8 @@ class Orchestrator:
         queue = [
             item
             for item in queue
-            if not isinstance(item, Epic) or self.connections.has_runner_for(item.requested_by_id, item.project_id)
+            if not isinstance(item, Epic)
+            or self.connections.has_runner_for(item.requested_by_id, item.project_id, any_machine=True)
         ]
         positions: dict[uuid.UUID, int] = {}
         for owner_id in sorted({item.requested_by_id for item in queue if item.requested_by_id is not None}):
@@ -318,7 +323,7 @@ class Orchestrator:
                 item
                 for item in await self._owner_queue(session, owner_id, (CardStatus.WAITING_SLOT,))
                 if not isinstance(item, Epic)
-                or self.connections.has_runner_for(owner_id, item.project_id)
+                or self.connections.has_runner_for(owner_id, item.project_id, any_machine=True)
             ]
             positions.update({item.id: position for position, item in enumerate(owner_queue, start=1)})
         items: list[SlotQueueItem] = []
@@ -351,12 +356,15 @@ class Orchestrator:
                 queue = await self._owner_queue(session, owner_id)
                 for item in queue:
                     if isinstance(item, TaskCard) and item.status == CardStatus.QUEUED:
-                        # A queued card waits for a machine with the project's clone; a card dispatched
-                        # while a machine is online is never queued (the clone-less fallback applies
-                        # directly, D6, D17).
-                        if not self.connections.has_serving_runner_for(owner_id, item.project_id):
+                        # A queued card waits for a machine of the owner; one online without the project's
+                        # clone makes it wait for the clone instead, through the same dispatch (D1, RF-02).
+                        if self.connections.needs_clone(owner_id, item.project_id):
+                            await self.trigger_column(session, item, inherit_slot=True)
                             continue
-                    if self.connections.pick_runner(owner_id, item.project_id) is None:
+                        if not self.connections.has_runner_for(owner_id, item.project_id):
+                            continue
+                    epic_job = isinstance(item, Epic)
+                    if self.connections.pick_runner(owner_id, item.project_id, any_machine=epic_job) is None:
                         continue
                     # The head of the queue takes the free slot: no "queue not empty" check.
                     if isinstance(item, Epic):
@@ -369,7 +377,7 @@ class Orchestrator:
                 leftover = [
                     card
                     for card in await self._owner_cards(session, owner_id, (CardStatus.QUEUED,))
-                    if self.connections.has_serving_runner_for(owner_id, card.project_id)
+                    if self.connections.has_runner_for(owner_id, card.project_id)
                 ]
                 for card in leftover:
                     card.status = CardStatus.WAITING_SLOT
@@ -491,7 +499,7 @@ class Orchestrator:
         elif card.column == FINAL_KEY:
             await self.archive_card(session, card)
         else:
-            if card.status in QUEUE_CARD_STATUSES:
+            if card.status in WAITING_CARD_STATUSES:
                 # The column lost its agents while the card waited (feature 028).
                 card.status = CardStatus.IDLE
                 card.queued_at = None
@@ -530,8 +538,9 @@ class Orchestrator:
         inherit_slot: bool = False,
         retry: bool = False,
     ) -> None:
-        """Dispatches the chain from `start_index`; without a runner (`queued`) or a free slot
-        (`waiting_slot`) the card waits in the project's queue and remembers where to resume.
+        """Dispatches the chain from `start_index`; without a runner (`queued`), without the project's clone
+        on the requester's machines online (`waiting_clone`, epic 3a00a718, D1) or without a free slot
+        (`waiting_slot`) the card waits and remembers where to resume.
 
         Every card job goes through here (move, retry, restart, queue, recovery), so this is where a
         consuming column picks the handoff of the moment — or fails when there is none (feature 027, R6),
@@ -563,6 +572,9 @@ class Orchestrator:
             await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
             return
         async with self._slot_lock(owner_id):
+            if self.connections.needs_clone(owner_id, card.project_id):
+                await self._wait_for_clone(session, card, owner_id, start_index)
+                return
             if not self.connections.has_runner_for(owner_id, card.project_id):
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
@@ -613,14 +625,75 @@ class Orchestrator:
         )
 
     async def _enqueue_card(self, session: AsyncSession, card: TaskCard, status: CardStatus, start_index: int) -> None:
-        """The card waits for a runner (`queued`) or a slot (`waiting_slot`) at the end of the queue,
-        remembering where a restart resumes."""
+        """The card waits for a runner (`queued`), a clone (`waiting_clone`) or a slot (`waiting_slot`) at the
+        end of the queue, remembering where a restart resumes."""
         card.status = status
         card.current_job_id = None
         card.queued_at = utcnow()
         card.resume_step_index = start_index or None
         await session.commit()
         await self.broadcast_card(card)
+
+    async def _wait_for_clone(
+        self, session: AsyncSession, card: TaskCard, owner_id: uuid.UUID, start_index: int
+    ) -> None:
+        """The requester has a machine online but none with the project's clone (D1): the card waits in
+        `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project, opened
+        here awaiting the confirmation when there is none (D4, RF-21). The requester's tabs show the modal (D9)."""
+        await self._enqueue_card(session, card, CardStatus.WAITING_CLONE, start_index)
+        request, created = await clone_service.open_for_dispatch(session, owner_id, card.project_id, self.connections)
+        if request is None:
+            return
+        logger.info(
+            "Card %s waits for clone request %s (%s) of project %s",
+            card.id, request.id, "new" if created else request.status, card.project_id,
+        )
+        if request.status == CloneStatus.AWAITING_CONFIRMATION:
+            await clone_service.notify_request(owner_id, request.id)
+
+    async def resume_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """The clone the owner's items waited on is in place (RF-16): they go back to the queue, keeping their
+        arrival order and restart step, and leave it through the normal dispatch."""
+        await self.requeue_waiting_clone(owner_id, project_id)
+        await self.drain_queue(owner_id)
+
+    async def requeue_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """Puts the owner's cards waiting for the project's clone back in the queue (`queued`), for the next
+        `drain_queue`: the clone's result, or a RUNNER_REPOS that reports the clone in place."""
+        async with db.session() as session:
+            cards = await self._waiting_clone(session, owner_id, project_id)
+            if not cards:
+                return
+            for card in cards:
+                card.status = CardStatus.QUEUED
+            await session.commit()
+            for card in cards:
+                await self.broadcast_card(card)
+        logger.info("Clone of project %s in place: %d waiting card(s) of %s resume", project_id, len(cards), owner_id)
+
+    async def fail_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID, error: str) -> None:
+        """The clone the owner's items waited on was refused (RF-08) or failed for good (RF-20): they fail with
+        `error`, and the normal retry dispatches them again, which opens a new request."""
+        async with db.session() as session:
+            cards = await self._waiting_clone(session, owner_id, project_id)
+            for card in cards:
+                card.status = CardStatus.FAILED
+                card.last_error = error
+                card.current_job_id = None
+                card.resume_step_index = None
+                card.queued_at = None
+            await session.commit()
+            for card in cards:
+                await self.broadcast_card(card)
+        logger.info(
+            "Clone of project %s ended without a clone: %d waiting card(s) of %s failed",
+            project_id, len(cards), owner_id,
+        )
+
+    async def _waiting_clone(self, session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID) -> list[TaskCard]:
+        """The owner's cards of the project waiting for its clone, oldest first."""
+        cards = await self._queued_cards(session, project_id, (CardStatus.WAITING_CLONE,))
+        return [card for card in cards if card.requested_by_id == owner_id]
 
     async def _send_card_job(
         self,
@@ -730,6 +803,14 @@ class Orchestrator:
         await self._close_runs_of_job(card.current_job_id, "Job cancelled", AgentRunStatus.CANCELLED)
 
     async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
+        if card.status == CardStatus.WAITING_CLONE:
+            # Leaves the wait only: the clone it asked for goes on, and the project ends up ready (RF-23).
+            card.status = CardStatus.CANCELLED
+            card.resume_step_index = None
+            card.queued_at = None
+            await session.commit()
+            await self.broadcast_card(card)
+            return card
         if card.status != CardStatus.RUNNING:
             raise ConflictError("No job is running for this card")
         return await self._cancel_running(session, card)
@@ -1183,11 +1264,11 @@ class Orchestrator:
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
                 return
-            if not self.connections.has_runner_for(owner_id, epic.project_id):
+            if not self.connections.has_runner_for(owner_id, epic.project_id, any_machine=True):
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
                 await self.broadcast_epic(epic)
                 return
-            runner = self.connections.pick_runner(owner_id, epic.project_id)
+            runner = self.connections.pick_runner(owner_id, epic.project_id, any_machine=True)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
             ):
@@ -1234,7 +1315,7 @@ class Orchestrator:
     async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
         """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
         project = await session.get(Project, epic.project_id)
-        runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id, slots=False)
+        runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id, slots=False, any_machine=True)
         if project is None or runner is None or epic.job_id is not None:
             return False
         if epic.job_action is None:
@@ -1260,7 +1341,7 @@ class Orchestrator:
             if project_id is not None:
                 query = query.where(Epic.project_id == project_id)
             for epic in (await session.scalars(query)).all():
-                if self.connections.has_runner_for(epic.requested_by_id, epic.project_id):
+                if self.connections.has_runner_for(epic.requested_by_id, epic.project_id, any_machine=True):
                     await self.dispatch_pr_job(session, epic)
 
     async def run_pr_poller(self) -> None:
@@ -1314,7 +1395,7 @@ class Orchestrator:
         Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
         False is returned; the outcome is committed either way.
         """
-        runner = self.connections.pick_runner(turn.requested_by_id, idea.project_id, slots=False)
+        runner = self.connections.pick_runner(turn.requested_by_id, idea.project_id, slots=False, any_machine=True)
         project = await session.get(Project, idea.project_id)
         assert project is not None
         trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None

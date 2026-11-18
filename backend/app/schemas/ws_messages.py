@@ -10,9 +10,9 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
-from app.models.enums import COLUMN_KEY_MAX, CardStatus, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
-from app.schemas.clone import MachineCloneRead
+from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
 from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
 
@@ -591,3 +591,15 @@ class CloneStateEvent(_Msg):
     project_id: uuid.UUID
     runner_id: uuid.UUID
     machine: MachineCloneRead
+
+
+class CloneRequestStateEvent(_Msg):
+    """A clone request a dispatch opened changed (epic 3a00a718, D9, D11): sent to every socket of its requester,
+    whatever project each one follows, so the modal opens and closes in all their tabs. `confirmation` is set
+    while the request waits for the confirmation; any other status closes the modal."""
+
+    type: Literal["CLONE_REQUEST_STATE"] = "CLONE_REQUEST_STATE"
+    project_id: uuid.UUID
+    request_id: uuid.UUID
+    status: CloneStatus
+    confirmation: CloneConfirmationRead | None = None

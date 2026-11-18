@@ -1,8 +1,12 @@
-"""Clone requests of a project on a machine (epic 3a00a718, D3, D4, D11).
+"""Clone requests of a project on a machine (epic 3a00a718, D3, D4, D9, D11).
 
 One active request per (project, machine): creation runs under the owner's lock, and the partial unique
 index catches what the lock cannot (another backend process); a conflict on insert means the request
-already exists and is returned as is (RF-21). Progress writes are rate limited (RNF-06): the runner sends
+already exists and is returned as is (RF-21). A dispatch without the clone opens one request per project and
+owner, `awaiting_confirmation` on the least busy machine: nothing reaches a machine before the requester
+confirms it (RF-09), and the items that follow wait on the same request (D4).
+
+Progress writes are rate limited (RNF-06): the runner sends
 at most one per second, and the backend writes and broadcasts at most one per second per request, plus
 every phase change.
 """
@@ -23,19 +27,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import db
 from app.models import CloneRequest, CloneStatus, Project, Runner, RunnerRepoStat
 from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
-from app.models.enums import ACTIVE_CLONE_STATUSES
+from app.models.enums import ACTIVE_CLONE_STATUSES, IN_FLIGHT_CLONE_STATUSES
 from app.models.mixins import utcnow
-from app.schemas.clone import CloneRequestRead, MachineCloneRead
-from app.schemas.ws_messages import CloneRequestMsg, CloneStateEvent
+from app.schemas.clone import CloneConfirmationRead, CloneMachineOption, CloneRequestRead, MachineCloneRead
+from app.schemas.ws_messages import CloneRequestMsg, CloneRequestStateEvent, CloneStateEvent
 from app.services import runners as runner_service
-from app.services.connection_manager import ConnectionManager, manager
-from app.services.errors import AlreadyClonedError, NoRunnerError, NotFoundError, PermissionDeniedError
+from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
+from app.services.errors import (
+    AlreadyClonedError,
+    ConflictError,
+    NoRunnerError,
+    NotFoundError,
+    PermissionDeniedError,
+)
 from app.services.repo_access import parse_repo_url
 
 logger = logging.getLogger(__name__)
 
 # Minimum seconds between two progress writes of the same request, unless the phase changes.
 PROGRESS_MIN_INTERVAL_SECONDS = 1.0
+# The error of the items that waited on a refused request (RF-08), and the request's message.
+REFUSED_MESSAGE = "Clone recusado pelo usuário"
 
 _owner_locks: dict[uuid.UUID, asyncio.Lock] = {}
 # Last progress written of each active request: (monotonic time, phase).
@@ -115,7 +127,7 @@ async def record_progress(
     if last is not None and last[1] == phase and now - last[0] < PROGRESS_MIN_INTERVAL_SECONDS:
         return None
     request = await _runner_request(session, request_id, runner_id)
-    if request is None or request.status not in ACTIVE_CLONE_STATUSES:
+    if request is None or request.status not in IN_FLIGHT_CLONE_STATUSES:
         return None
     request.status = CloneStatus.CLONING
     request.phase = phase
@@ -143,7 +155,7 @@ async def finish(
     """CLONE_RESULT: ends an active request of the machine; None when unknown or already ended."""
     forget_progress(request_id)
     request = await _runner_request(session, request_id, runner_id)
-    if request is None or request.status not in ACTIVE_CLONE_STATUSES:
+    if request is None or request.status not in IN_FLIGHT_CLONE_STATUSES:
         return None
     request.status = CloneStatus.SUCCEEDED if succeeded else CloneStatus.FAILED
     if succeeded:
@@ -153,6 +165,13 @@ async def finish(
     request.finished_at = utcnow()
     await session.commit()
     return request
+
+
+def failure_error(request: CloneRequest) -> str:
+    """The error of the items that waited on a failed request (RF-20): the runner's message carries the
+    category's label, the guidance and git's output (RF-18)."""
+    detail = request.message or f"categoria {request.category or 'outro'}"
+    return f"Não foi possível clonar o repositório: {detail}"
 
 
 async def fail(session: AsyncSession, request: CloneRequest, category: str, message: str) -> None:
@@ -228,7 +247,8 @@ async def machine_state(
     cloned = project.id in served
     latest = await _latest_request(session, project.id, runner.id)
     stat = await session.get(RunnerRepoStat, (runner.id, project.id))
-    active = latest is not None and latest.status in ACTIVE_CLONE_STATUSES
+    # A request awaiting confirmation keeps "Clonar": clicking it confirms the request (RF-09).
+    in_flight = latest is not None and latest.status in IN_FLIGHT_CLONE_STATUSES
     return MachineCloneRead(
         runner_id=runner.id,
         runner_name=runner.name,
@@ -241,7 +261,7 @@ async def machine_state(
         dirty=stat.dirty if stat is not None else None,
         branch=stat.branch if stat is not None else None,
         off_default_branch=off_default_branch(stat, project),
-        can_clone=conn is not None and not cloned and not active,
+        can_clone=conn is not None and not cloned and not in_flight,
     )
 
 
@@ -276,27 +296,237 @@ async def owned_runner(session: AsyncSession, user_id: uuid.UUID, runner_id: uui
     return runner
 
 
+async def _send_request(session: AsyncSession, request: CloneRequest, project: Project, conn: RunnerConnection) -> None:
+    """CLONE_REQUEST to the machine; a socket that closed on the send fails the request."""
+    message = CloneRequestMsg(
+        request_id=request.id, project_id=project.id, repo_url=public_repo_url(project.repo_url), attempt=request.attempt
+    )
+    if await manager.send_to_runner(conn, message):
+        logger.info("Clone %s of project %s sent to runner %s", request.id, project.id, conn.name)
+    else:
+        await fail(session, request, "runner_offline", "A máquina desconectou antes de receber o pedido")
+        logger.warning("Clone %s of project %s not delivered to runner %s", request.id, project.id, conn.name)
+
+
 async def request_clone(session: AsyncSession, user_id: uuid.UUID, project: Project, runner_id: uuid.UUID) -> CloneRequest:
     """"Clonar" in the project settings, already confirmed (D9): the user's machine online without the
-    clone gets CLONE_REQUEST, once per active request (RF-09, RF-10, RF-21, RNF-02)."""
+    clone gets CLONE_REQUEST, once per active request (RF-09, RF-10, RF-21, RNF-02). A request a dispatch
+    opened and that waits for the confirmation is confirmed on this machine instead (RF-09)."""
     runner = await owned_runner(session, user_id, runner_id)
     conn = manager.get_runner(runner.id)
     if conn is None:
         raise NoRunnerError("A máquina está offline")
     if conn.serves(project.id):
         raise AlreadyClonedError("O projeto já está clonado nessa máquina")
+    awaiting = await owner_request(session, user_id, project.id)
+    if awaiting is not None and awaiting.status == CloneStatus.AWAITING_CONFIRMATION:
+        return await confirm(session, user_id, project, awaiting.id, runner.id)
     request, created = await create_request(
         session, owner_id=user_id, project_id=project.id, runner_id=runner.id, requested_by_id=user_id
     )
     if created:
-        message = CloneRequestMsg(
-            request_id=request.id, project_id=project.id, repo_url=public_repo_url(project.repo_url), attempt=request.attempt
-        )
-        if await manager.send_to_runner(conn, message):
-            logger.info("Clone %s of project %s sent to runner %s", request.id, project.id, conn.name)
-        else:
-            await fail(session, request, "runner_offline", "A máquina desconectou antes de receber o pedido")
-            logger.warning("Clone %s of project %s not delivered to runner %s", request.id, project.id, conn.name)
+        await _send_request(session, request, project, conn)
     else:
         logger.info("Clone %s of project %s on runner %s already active", request.id, project.id, conn.name)
+    return request
+
+
+# ---------- the clone a dispatch asks for (RF-01, RF-06 to RF-09, D4, D9) ----------
+
+
+async def owner_request(session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID) -> CloneRequest | None:
+    """The owner's active request of the project, on any of their machines: the one the items wait on (D4)."""
+    return await session.scalar(
+        select(CloneRequest)
+        .join(Runner, Runner.id == CloneRequest.runner_id)
+        .where(
+            Runner.owner_id == owner_id,
+            CloneRequest.project_id == project_id,
+            CloneRequest.status.in_(ACTIVE_CLONE_STATUSES),
+        )
+        .order_by(CloneRequest.created_at, CloneRequest.id)
+        .limit(1)
+    )
+
+
+def least_busy(conns: list[RunnerConnection]) -> RunnerConnection | None:
+    """The machine with the lowest occupation, slot jobs over its `max_parallel` (RF-06); by name on a tie."""
+    return min(
+        conns, key=lambda c: (c.slot_jobs / max(c.max_parallel, 1), c.slot_jobs, c.name, c.runner_id), default=None
+    )
+
+
+async def open_for_dispatch(
+    session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID, connections: ConnectionManager = manager
+) -> tuple[CloneRequest | None, bool]:
+    """The request an item without the clone waits on, opening it `awaiting_confirmation` on the owner's least
+    busy machine when the owner has none; returns whether it was created. None when the owner has no machine
+    online (the item is then `queued`). Never sends CLONE_REQUEST: that waits for the confirmation (RF-09)."""
+    async with _owner_lock(owner_id):
+        existing = await owner_request(session, owner_id, project_id)
+        if existing is not None:
+            return existing, False
+        machine = least_busy(connections.dispatchable_runners(owner_id))
+        if machine is None:
+            return None, False
+        request = CloneRequest(
+            project_id=project_id,
+            runner_id=machine.runner_id,
+            requested_by_id=owner_id,
+            status=CloneStatus.AWAITING_CONFIRMATION,
+        )
+        session.add(request)
+        try:
+            await session.commit()
+        except IntegrityError:
+            # Another process opened it between the check and the insert: the index kept one (D4).
+            await session.rollback()
+            existing = await owner_request(session, owner_id, project_id)
+            if existing is None:
+                raise
+            return existing, False
+        logger.info(
+            "Clone request %s awaiting confirmation: project %s, pre-selected runner %s",
+            request.id, project_id, machine.name,
+        )
+        return request, True
+
+
+async def confirmation(
+    session: AsyncSession, request: CloneRequest, project: Project, connections: ConnectionManager = manager
+) -> CloneConfirmationRead | None:
+    """What the modal shows for a request awaiting confirmation: the requester's machines online without the
+    clone, the least busy pre-selected (RF-06, RF-07); None once the request left that status."""
+    if request.status != CloneStatus.AWAITING_CONFIRMATION:
+        return None
+    runner = await session.get(Runner, request.runner_id)
+    if runner is None:
+        return None
+    conns = [c for c in connections.dispatchable_runners(runner.owner_id) if not c.serves(project.id)]
+    machines: list[CloneMachineOption] = []
+    for conn in conns:
+        row = await session.get(Runner, conn.runner_id)
+        machines.append(
+            CloneMachineOption(
+                runner_id=conn.runner_id,
+                runner_name=conn.name,
+                path=clone_path(row, project) if row is not None else None,
+                slot_jobs=conn.slot_jobs,
+                max_parallel=conn.max_parallel,
+            )
+        )
+    selected = least_busy(conns)
+    try:
+        owner, repo = parse_repo_url(project.repo_url)
+        slug = f"{owner}/{repo}"
+    except ValueError:
+        slug = project.repo_url
+    return CloneConfirmationRead(
+        request_id=request.id,
+        project_id=project.id,
+        project_name=project.name,
+        repo=slug,
+        machines=machines,
+        runner_id=selected.runner_id if selected is not None else None,
+        created_at=request.created_at,
+    )
+
+
+async def pending_confirmation(
+    session: AsyncSession, user_id: uuid.UUID, project: Project, connections: ConnectionManager = manager
+) -> CloneConfirmationRead | None:
+    """The project's request waiting for the user's confirmation, so a reload shows the modal again (D9)."""
+    request = await owner_request(session, user_id, project.id)
+    return await confirmation(session, request, project, connections) if request is not None else None
+
+
+async def notify_request(owner_id: uuid.UUID, request_id: uuid.UUID) -> None:
+    """CLONE_REQUEST_STATE to every browser socket of the requester (D9): the modal opens or closes in all
+    their tabs, and only theirs (RNF-02)."""
+    async with db.session() as session:
+        request = await session.get(CloneRequest, request_id)
+        project = await session.get(Project, request.project_id) if request is not None else None
+        if request is None or project is None:
+            return
+        event = CloneRequestStateEvent(
+            project_id=project.id,
+            request_id=request.id,
+            status=request.status,
+            confirmation=await confirmation(session, request, project),
+        )
+    await manager.send_to_user(owner_id, event)
+
+
+async def _decision_request(
+    session: AsyncSession, user_id: uuid.UUID, project: Project, request_id: uuid.UUID
+) -> CloneRequest:
+    """The project's request, only for the owner of its machine: 404 when missing, 403 for another user's (RNF-02)."""
+    request = await session.get(CloneRequest, request_id)
+    if request is None or request.project_id != project.id:
+        raise NotFoundError("Pedido de clone não encontrado")
+    runner = await session.get(Runner, request.runner_id)
+    if runner is None or runner.owner_id != user_id:
+        raise PermissionDeniedError("Só quem pediu o clone pode confirmá-lo ou recusá-lo")
+    return request
+
+
+async def confirm(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    project: Project,
+    request_id: uuid.UUID,
+    runner_id: uuid.UUID | None = None,
+    connections: ConnectionManager = manager,
+) -> CloneRequest:
+    """Confirms the request on the chosen machine (the pre-selected one by default) and sends CLONE_REQUEST
+    there only (RF-06, RF-09). The first confirmation wins: a request already confirmed is returned as is, in
+    any tab (D9). A machine that meanwhile got the clone ends the request as succeeded, without cloning."""
+    request = await _decision_request(session, user_id, project, request_id)
+    async with _owner_lock(user_id):
+        await session.refresh(request)
+        if request.status != CloneStatus.AWAITING_CONFIRMATION:
+            if request.status in (*IN_FLIGHT_CLONE_STATUSES, CloneStatus.SUCCEEDED):
+                return request
+            raise ConflictError("O pedido de clone já foi encerrado")
+        runner = await owned_runner(session, user_id, runner_id or request.runner_id)
+        conn = connections.get_runner(runner.id)
+        if conn is None or conn.draining:
+            raise NoRunnerError("A máquina está offline")
+        request.runner_id = runner.id
+        request.requested_by_id = user_id
+        if conn.serves(project.id):
+            request.status = CloneStatus.SUCCEEDED
+            request.percent = 100
+            request.finished_at = utcnow()
+            await session.commit()
+            logger.info(
+                "Clone request %s confirmed: project %s already on runner %s", request.id, project.id, conn.name
+            )
+            return request
+        request.status = CloneStatus.PENDING
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise ConflictError("Já existe um clone ativo do projeto nessa máquina") from None
+        logger.info("Clone request %s confirmed: project %s on runner %s", request.id, project.id, conn.name)
+        await _send_request(session, request, project, conn)
+    return request
+
+
+async def refuse(session: AsyncSession, user_id: uuid.UUID, project: Project, request_id: uuid.UUID) -> CloneRequest:
+    """Refuses a request awaiting confirmation (RF-08): it ends as `refused`, nothing reaches any machine, and
+    the caller fails the items that waited on it. Refusing twice is harmless; a confirmed request is a conflict."""
+    request = await _decision_request(session, user_id, project, request_id)
+    async with _owner_lock(user_id):
+        await session.refresh(request)
+        if request.status == CloneStatus.REFUSED:
+            return request
+        if request.status != CloneStatus.AWAITING_CONFIRMATION:
+            raise ConflictError("O clone já foi confirmado e não pode mais ser recusado")
+        request.status = CloneStatus.REFUSED
+        request.message = REFUSED_MESSAGE
+        request.finished_at = utcnow()
+        await session.commit()
+        logger.info("Clone request %s refused: project %s, runner %s", request.id, project.id, request.runner_id)
     return request
