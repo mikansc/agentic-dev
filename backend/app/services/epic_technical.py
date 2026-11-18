@@ -186,7 +186,9 @@ async def start_technical(session: AsyncSession, epic: Epic, user_id: uuid.UUID 
     if await conversation(session, epic.id) is not None:
         raise TechnicalStartedError("O épico já tem um refinamento técnico")
     await ensure_technical_step(session, epic.project_id)
-    step = await discover_service.check_discover_ready(session, epic.project_id, IdeaKind.TECHNICAL)
+    step = await discover_service.check_discover_ready(
+        session, epic.project_id, IdeaKind.TECHNICAL, requested_by=user_id
+    )
     text = tech_start_message(epic.title, epic.objective)
     idea = DiscoverIdea(
         project_id=epic.project_id,
@@ -226,7 +228,7 @@ async def close_round(session: AsyncSession, epic: Epic, user_id: uuid.UUID | No
     if idea is None:
         raise RoundNotOpenError("O refinamento técnico ainda não começou")
     idea = await discover_service.lock_idea(session, idea.id)
-    step = await discover_service.check_can_start_turn(session, idea)
+    step = await discover_service.check_can_start_turn(session, idea, requested_by=user_id)
     status = await discover_service.add_message(
         session,
         idea,
@@ -340,7 +342,9 @@ async def submit_review(
             "Decisões desconhecidas ou repetidas",
             errors=[{"loc": ["body", "items"], "msg": f"unknown or repeated keys: {unknown or keys}"}],
         )
-    step = await discover_service.check_discover_ready(session, epic.project_id, IdeaKind.TECHNICAL)
+    step = await discover_service.check_discover_ready(
+        session, epic.project_id, IdeaKind.TECHNICAL, requested_by=user_id
+    )
 
     comments = [(item.comment or "").strip() or None for item in items]
     scope: list[dict[str, Any]] = [{"key": key, "comment": c} for key, c in zip(keys, comments, strict=True)]
