@@ -260,6 +260,7 @@ class CloneStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     REFUSED = "refused"  # the user refused the confirmation (RF-08)
+    CANCELLED = "cancelled"  # the machine pre-selected went offline before the confirmation (D8, D22)
 
 
 # At most one request per (project, machine) in these statuses (partial unique index, D4).

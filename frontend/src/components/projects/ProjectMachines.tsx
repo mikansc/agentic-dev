@@ -64,6 +64,7 @@ const FAILURE_LABELS: Record<string, string> = {
   no_space: 'falta de espaço',
   destination_conflict: 'destino em conflito',
   runner_offline: 'máquina desconectada',
+  runner_disconnected: 'máquina desconectada',
 };
 
 export function failureLabel(category: string | null): string {
@@ -80,6 +81,7 @@ export function cloneStatusText(machine: MachineClone): string {
     return `Clonando: ${clone.phase ?? 'iniciando'}${percent}`;
   }
   if (clone?.status === 'awaiting_confirmation') return 'Aguardando sua confirmação para clonar';
+  if (clone?.status === 'cancelled') return 'Clone cancelado: a máquina desconectou antes da confirmação';
   if (clone?.status === 'failed') return `Erro: ${failureLabel(clone.category)}`;
   return 'Não clonado';
 }

@@ -829,8 +829,16 @@ export interface RunnerStatusEvent {
 
 // --- Clone pelas propriedades (epic 3a00a718, D11, D12) ---
 
-/** `awaiting_confirmation`: opened by a card without the clone, waiting for the user's confirmation (RF-09). */
-export type CloneStatus = 'awaiting_confirmation' | 'pending' | 'cloning' | 'succeeded' | 'failed' | 'refused';
+/** `awaiting_confirmation`: opened by a card without the clone, waiting for the user's confirmation (RF-09);
+ * `cancelled`: the machine pre-selected went offline before that confirmation (D8, D22). */
+export type CloneStatus =
+  | 'awaiting_confirmation'
+  | 'pending'
+  | 'cloning'
+  | 'succeeded'
+  | 'failed'
+  | 'refused'
+  | 'cancelled';
 
 /** The last clone request of a project on a machine. */
 export interface CloneRequestInfo {

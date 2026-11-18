@@ -196,7 +196,8 @@ async def runners_endpoint(websocket: WebSocket) -> None:
     try:
         if replaced is not None:
             # The same machine reconnected before its old socket was seen dead: that session's jobs are lost.
-            await orchestrator.on_runner_lost(replaced)
+            # The queue waits for RUNNER_REGISTERED and `on_runner_online` below before it is drained (D24).
+            await orchestrator.on_runner_lost(replaced, release_queue=False)
             await _close_quietly(replaced, status.WS_1001_GOING_AWAY)
         await websocket.send_json(
             RunnerRegistered(
