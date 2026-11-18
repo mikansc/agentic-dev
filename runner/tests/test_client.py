@@ -297,6 +297,29 @@ async def test_one_session_serves_jobs_of_two_projects(repo: Path, tmp_path: Pat
         await asyncio.wait_for(task, 5)
 
 
+async def test_a_crashed_clone_is_cleaned_before_the_first_registration(repo: Path, tmp_path: Path) -> None:
+    """D7: the marker left by a clone a crash interrupted removes exactly its temporary folder at startup."""
+    markers = tmp_path / "home" / "clones"
+    markers.mkdir(parents=True)
+    leftover = repo.parent / ".agentic-clone-demo-req-1"
+    leftover.mkdir()
+    (leftover / "partial").write_text("half")
+    (markers / "req-1.json").write_text(json.dumps({
+        "request_id": "req-1", "project_id": "p-1", "path": str(leftover), "created_at": "2026-01-01T00:00:00+00:00",
+    }))
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo, markers_dir=markers)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        assert not leftover.exists()
+        assert not (markers / "req-1.json").exists()
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
 async def test_a_new_clone_is_reported_with_runner_repos(repo: Path, tmp_path: Path) -> None:
     """D17: the root is scanned periodically; RUNNER_REPOS goes out only when the clones change."""
     fake = FakeServer()
