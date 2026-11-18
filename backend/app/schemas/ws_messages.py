@@ -10,8 +10,9 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
-from app.models.enums import COLUMN_KEY_MAX, CardStatus, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, DiscoverTurnStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
 from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
 
@@ -23,8 +24,8 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # (feature 027, ADR-0017), v5 would run jobs in the user's clone and ignore the slot limit and
 # WORKTREE_* (feature 028, ADR-0018), v6 would expect STAGE_DISPATCH and ignore EPIC_DISPATCH
 # (feature 029, ADR-0019), v7 would bind the session to one project and ignore the `project_id` of each
-# message (epic 07dacfbb, D5).
-RUNNER_PROTOCOL_VERSION = 8
+# message (epic 07dacfbb, D5), v8 would ignore CLONE_REQUEST and never send REPO_STATS (epic 3a00a718, D5).
+RUNNER_PROTOCOL_VERSION = 9
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
 
@@ -249,6 +250,48 @@ class AgentRunFinished(_Msg):
     handoff: dict[str, Any] | None = None
 
 
+CloneOutcome = Literal["success", "failed"]
+
+
+class CloneProgress(_Msg):
+    """Progress of a clone (v9, RF-14): the phase as git reports it and its percentage, at most ~1 per second."""
+
+    type: Literal["CLONE_PROGRESS"]
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    phase: str | None = Field(default=None, max_length=200)
+    percent: int | None = Field(default=None, ge=0, le=100)
+
+
+class CloneResult(_Msg):
+    """End of a clone request (v9). `cloned` is False when `<root>/<repo>` already was a clone of the same
+    `origin` (RNF-08); a failure carries its `category` and the runner's message (RF-13)."""
+
+    type: Literal["CLONE_RESULT"]
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    status: CloneOutcome
+    cloned: bool = False
+    path: str | None = Field(default=None, max_length=1000)
+    category: str | None = Field(default=None, max_length=40)
+    message: str | None = Field(default=None, max_length=4000)
+
+
+class RepoStats(_Msg):
+    """Size of a project's clone, measured in the background (v9, D13, RF-31). A failed measurement sends
+    nothing: the last value stays (RF-33).
+
+    `dirty` and `branch` describe the clone's checkout (RF-29); both are optional (an older runner, or git
+    could not read the clone): without `dirty`, nothing is known of it. `branch` is None on a detached HEAD."""
+
+    type: Literal["REPO_STATS"]
+    project_id: uuid.UUID
+    size_bytes: int = Field(ge=0)
+    measured_at: datetime
+    dirty: bool | None = None
+    branch: str | None = Field(default=None, max_length=255)
+
+
 RunnerMessage = Annotated[
     RunnerRegister
     | RunnerRepos
@@ -260,7 +303,10 @@ RunnerMessage = Annotated[
     | EpicFinished
     | DiscoverFinished
     | AgentRunStarted
-    | AgentRunFinished,
+    | AgentRunFinished
+    | CloneProgress
+    | CloneResult
+    | RepoStats,
     Field(discriminator="type"),
 ]
 runner_message_adapter: TypeAdapter[RunnerMessage] = TypeAdapter(RunnerMessage)
@@ -410,6 +456,24 @@ class DiscoverDispatch(_Msg):
     step: StepSpec
 
 
+class RunnerRescan(_Msg):
+    """"Verificar agora" (v9, D5, RF-26): the runner scans its root now and answers with RUNNER_REPOS, so a clone
+    made by hand is recognized without waiting for the periodic scan."""
+
+    type: Literal["RUNNER_RESCAN"] = "RUNNER_RESCAN"
+
+
+class CloneRequestMsg(_Msg):
+    """Clones the project at `<root>/<repo>` (v9, D5, D6). No credential travels here (RNF-01): the runner
+    clones with the machine's own git and gh."""
+
+    type: Literal["CLONE_REQUEST"] = "CLONE_REQUEST"
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    repo_url: str
+    attempt: int = 1
+
+
 class ErrorMsg(_Msg):
     type: Literal["ERROR"] = "ERROR"
     detail: str
@@ -465,6 +529,9 @@ class EpicEvent(_Msg):
     archived: bool = False
     # The product conversation is reopened (recomeçar conversas, D6).
     product_in_review: bool = False
+    # The epic's job state, same as GET /epics/{id} (epic 3a00a718, D15): `waiting_clone` tells the browser
+    # the job waits for the project's clone (RF-05).
+    job_state: Literal["queued", "waiting_clone", "running"] | None = None
 
 
 class EpicDeletedEvent(_Msg):
@@ -517,6 +584,9 @@ class DiscoverUpdatedEvent(_Msg):
 
     type: Literal["DISCOVER_UPDATED"] = "DISCOVER_UPDATED"
     idea_id: uuid.UUID
+    # The idea's active turn, or null when none is active: `waiting_clone` lets the browser show the wait
+    # without refetching (epic 3a00a718, RF-05).
+    turn_status: DiscoverTurnStatus | None = None
 
 
 class DiscoverLogEvent(_Msg):
@@ -524,3 +594,25 @@ class DiscoverLogEvent(_Msg):
     idea_id: uuid.UUID
     turn_id: uuid.UUID | None
     chunk: str
+
+
+class CloneStateEvent(_Msg):
+    """The project's clone on one of the user's machines changed (epic 3a00a718, D11): sent to every socket
+    of the machine's owner, with the same row GET /projects/{id}/clones returns."""
+
+    type: Literal["CLONE_STATE"] = "CLONE_STATE"
+    project_id: uuid.UUID
+    runner_id: uuid.UUID
+    machine: MachineCloneRead
+
+
+class CloneRequestStateEvent(_Msg):
+    """A clone request a dispatch opened changed (epic 3a00a718, D9, D11): sent to every socket of its requester,
+    whatever project each one follows, so the modal opens and closes in all their tabs. `confirmation` is set
+    while the request waits for the confirmation; any other status closes the modal."""
+
+    type: Literal["CLONE_REQUEST_STATE"] = "CLONE_REQUEST_STATE"
+    project_id: uuid.UUID
+    request_id: uuid.UUID
+    status: CloneStatus
+    confirmation: CloneConfirmationRead | None = None

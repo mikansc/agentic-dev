@@ -5,6 +5,7 @@ const LABELS: Record<CardStatus, string> = {
   idle: 'Idle',
   queued: 'Aguardando runner',
   waiting_slot: 'Aguardando vaga',
+  waiting_clone: 'Aguardando clone',
   running: 'Executando',
   ready_for_review: 'Pronto p/ revisão',
   success: 'Concluído',
@@ -25,6 +26,7 @@ function color(status: CardStatus, theme: DefaultTheme): string {
       return theme.colors.danger;
     case 'queued':
     case 'waiting_slot':
+    case 'waiting_clone':
     case 'cancelled':
       return theme.colors.warning;
     default:
@@ -53,6 +55,14 @@ const Badge = styled.span<{ $status: CardStatus }>`
 
 export const WAITING_SLOT_HINT =
   'Todas as vagas de execução do runner estão ocupadas. Começa sozinho quando uma vaga liberar.';
+
+export const WAITING_CLONE_HINT =
+  'O projeto não está clonado nas suas máquinas online. Começa sozinho quando o clone terminar.';
+
+const HINTS: Partial<Record<CardStatus, string>> = {
+  waiting_slot: WAITING_SLOT_HINT,
+  waiting_clone: WAITING_CLONE_HINT,
+};
 
 /** Notice of an epic job waiting for a runner slot (features 028 and 029), e.g. "Aguardando vaga — posição 2 na fila". */
 export function stageWaitingText(queuePosition: number | null | undefined): string {
@@ -89,7 +99,7 @@ interface Props {
 
 export function StatusBadge({ status, queuePosition, requestedBy, currentUserId }: Props) {
   return (
-    <Badge $status={status} data-status={status} title={status === 'waiting_slot' ? WAITING_SLOT_HINT : undefined}>
+    <Badge $status={status} data-status={status} title={HINTS[status]}>
       {status === 'queued' ? queuedLabel(requestedBy, currentUserId) : statusLabel(status, queuePosition)}
     </Badge>
   );

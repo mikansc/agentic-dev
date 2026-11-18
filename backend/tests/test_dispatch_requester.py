@@ -406,15 +406,16 @@ def test_the_least_busy_machine_of_the_requester_takes_each_job(client: TestClie
     assert [d["task_id"] for d in sent_second] == [second_card["id"]]
 
 
-def test_a_project_nobody_clones_goes_to_the_least_busy_machine_and_fails_there(client: TestClient) -> None:
+def test_a_project_nobody_clones_never_reaches_a_machine_without_the_clone(client: TestClient) -> None:
     project = _project(client)
     # A machine of the requester whose root folder has no clone for this project.
     token = issue_token(client, name="no-clone-laptop")["token"]
     with machine_online(client, token, sync=False) as runner:
         card = _card(client, project["id"])
         _move(client, card)
-        [dispatch] = _dispatches(sync_runner(runner))
-    assert dispatch["task_id"] == card["id"]
+        # The job would only fail there: it is not sent, and the card waits for the clone (epic 3a00a718, D1).
+        assert _dispatches(sync_runner(runner)) == []
+        assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "waiting_clone"
 
 
 def test_a_full_machine_leaves_the_next_card_waiting_for_a_slot(client: TestClient) -> None:

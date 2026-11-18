@@ -98,6 +98,7 @@ function Preparation({ epic }: { epic: Epic }) {
           ))}
         </Steps>
         {epic.job_state === 'queued' && <Muted>Aguardando vaga ou o runner de quem aprovou o épico…</Muted>}
+        {epic.job_state === 'waiting_clone' && <Muted>Aguardando o clone do projeto…</Muted>}
         <EpicJobLog epicId={epic.id} />
       </Section>
     );

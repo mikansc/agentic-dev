@@ -1,7 +1,16 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
-import type { AgentRun, Epic, ServerEvent, SlotQueue, TaskCard } from '../types/api';
+import type {
+  AgentRun,
+  CloneConfirmation,
+  CloneRequestStateEvent,
+  Epic,
+  MachineClone,
+  ServerEvent,
+  SlotQueue,
+  TaskCard,
+} from '../types/api';
 import { epicLogKey, logStore, taskLogKey } from './logStore';
 import { discoverLogStore } from './useDiscoverLog';
 
@@ -48,6 +57,10 @@ export const queryKeys = {
   agentCallGroups: (projectId: string, query: object) => ['usage', 'call-groups', projectId, query] as const,
   usageAgents: (projectId: string) => ['usage', 'agents', projectId] as const,
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
+  /** The project's clone on each of the user's machines (epic 3a00a718, D12). */
+  projectClones: (projectId: string) => ['projectClones', projectId] as const,
+  /** The clone a card asked for, waiting for the current user's confirmation (D9, D12). */
+  pendingClone: (projectId: string) => ['pendingClone', projectId] as const,
 };
 
 /** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching epic, not archived. */
@@ -83,6 +96,31 @@ function invalidateEpicDerived(client: QueryClient, projectId: string, epicId: s
   void client.invalidateQueries({ queryKey: queryKeys.epicReport(projectId, epicId) });
   void client.invalidateQueries({ queryKey: queryKeys.epicUsage(projectId, epicId) });
   void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
+}
+
+/** Replaces the machine's row of the project's clones (D11); refetches when the row is not cached. */
+export function applyCloneState(client: QueryClient, projectId: string, machine: MachineClone): void {
+  const key = queryKeys.projectClones(projectId);
+  const rows = client.getQueryData<MachineClone[]>(key);
+  if (!rows?.some((m) => m.runner_id === machine.runner_id)) {
+    void client.invalidateQueries({ queryKey: key });
+    return;
+  }
+  client.setQueryData<MachineClone[]>(key, rows.map((m) => (m.runner_id === machine.runner_id ? machine : m)));
+}
+
+/**
+ * Opens or closes the clone confirmation of the event's project (D9): a request awaiting confirmation replaces the
+ * cached one; any other status clears it, when it is the cached request. Every tab of the user gets the event.
+ */
+export function applyCloneRequestState(client: QueryClient, event: CloneRequestStateEvent): void {
+  const key = queryKeys.pendingClone(event.project_id);
+  if (event.confirmation) {
+    client.setQueryData<CloneConfirmation | null>(key, event.confirmation);
+    return;
+  }
+  const cached = client.getQueryData<CloneConfirmation | null>(key);
+  if (cached?.request_id === event.request_id) client.setQueryData<CloneConfirmation | null>(key, null);
 }
 
 /** Applies one server event to the React Query cache (and the live log store). */
@@ -176,6 +214,16 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'RUNNER_STATUS':
       // One of the user's own machines changed (D8): the runner page and the navbar status refetch.
       void client.invalidateQueries({ queryKey: queryKeys.myRunners });
+      // A machine came online, went away or found a clone: the machine rows of the settings too.
+      void client.invalidateQueries({ queryKey: ['projectClones'] });
+      // The machines a pending clone may go to changed too.
+      void client.invalidateQueries({ queryKey: ['pendingClone'] });
+      break;
+    case 'CLONE_STATE':
+      applyCloneState(client, event.project_id, event.machine);
+      break;
+    case 'CLONE_REQUEST_STATE':
+      applyCloneRequestState(client, event);
       break;
     case 'PONG':
       break;

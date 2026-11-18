@@ -39,6 +39,12 @@ class NoRunnerError(ConflictError):
     code = "runner_offline"
 
 
+class AlreadyClonedError(ConflictError):
+    """"Clonar" on a machine that already has the project's clone (RF-11: never reclone)."""
+
+    code = "already_cloned"
+
+
 class EpicArchivedError(ConflictError):
     """Any change to an archived (read-only) epic or its cards."""
 

@@ -127,7 +127,7 @@ def test_successful_turn_records_reply_and_session(client: TestClient) -> None:
         receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
         finished = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-42")
         update = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
-        assert update == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"]}
+        assert update == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"], "turn_status": None}
 
     assert finished["active_turn"] is None and finished["has_active_turn"] is False
     reply = finished["messages"][-1]

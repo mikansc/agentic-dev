@@ -73,6 +73,8 @@ export type CardStatus =
   | 'queued'
   /** Runner online but every slot busy (feature 028): starts on its own when a slot frees. */
   | 'waiting_slot'
+  /** Runner online but without the project's clone (epic 3a00a718, D2): starts on its own once cloned. */
+  | 'waiting_clone'
   | 'running'
   | 'ready_for_review'
   | 'success'
@@ -320,7 +322,7 @@ export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executin
 export type FeaturePrState = 'open' | 'closed' | 'merged';
 /** The epic job pending or in flight on a runner (feature 029, US4). */
 export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards' | 'finalize_pr' | 'check_pr';
-export type EpicJobState = 'queued' | 'running';
+export type EpicJobState = 'queued' | 'waiting_clone' | 'running';
 
 export interface EpicSummary {
   id: string;
@@ -825,6 +827,99 @@ export interface RunnerStatusEvent {
   runners: string[];
 }
 
+// --- Clone pelas propriedades (epic 3a00a718, D11, D12) ---
+
+/** `awaiting_confirmation`: opened by a card without the clone, waiting for the user's confirmation (RF-09);
+ * `cancelled`: the machine pre-selected went offline before that confirmation (D8, D22). */
+export type CloneStatus =
+  | 'awaiting_confirmation'
+  | 'pending'
+  | 'cloning'
+  | 'succeeded'
+  | 'failed'
+  | 'refused'
+  | 'cancelled';
+
+/** The last clone request of a project on a machine. */
+export interface CloneRequestInfo {
+  id: string;
+  status: CloneStatus;
+  /** As git reports it, e.g. "Receiving objects". */
+  phase: string | null;
+  percent: number | null;
+  category: string | null;
+  message: string | null;
+  attempt: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** One of the current user's machines and the project's clone there (GET /projects/{id}/clones). */
+export interface MachineClone {
+  runner_id: string;
+  runner_name: string;
+  online: boolean;
+  /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
+  path: string | null;
+  cloned: boolean;
+  clone: CloneRequestInfo | null;
+  size_bytes: number | null;
+  measured_at: string | null;
+  /** The clone's checkout at the last measurement; `dirty` null when the runner did not report it. */
+  dirty: boolean | null;
+  /** Branch checked out in the clone; null when detached or unknown. */
+  branch: string | null;
+  /** The known checkout is off the project's default branch (or detached). Informative only. */
+  off_default_branch: boolean;
+  /** Online, not cloned and no active request. */
+  can_clone: boolean;
+}
+
+export interface ProjectClones {
+  machines: MachineClone[];
+}
+
+/** The project's clone changed on one of the user's machines; sent to all of the user's sockets. */
+export interface CloneStateEvent {
+  type: 'CLONE_STATE';
+  project_id: string;
+  runner_id: string;
+  machine: MachineClone;
+}
+
+/** One of the requester's machines online that may clone the project, with its occupation. */
+export interface CloneMachineOption {
+  runner_id: string;
+  runner_name: string;
+  /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
+  path: string | null;
+  slot_jobs: number;
+  max_parallel: number;
+}
+
+/** A clone a card asked for, waiting for the current user's confirmation (RF-06, RF-07, D12). */
+export interface CloneConfirmation {
+  request_id: string;
+  project_id: string;
+  project_name: string;
+  /** `owner/repo`. */
+  repo: string;
+  machines: CloneMachineOption[];
+  /** The least busy machine, pre-selected; null without machines online. */
+  runner_id: string | null;
+  created_at: string;
+}
+
+/** A clone request a card opened changed; sent to every socket of its requester (D9). Any status but
+ * `awaiting_confirmation` closes the modal. */
+export interface CloneRequestStateEvent {
+  type: 'CLONE_REQUEST_STATE';
+  project_id: string;
+  request_id: string;
+  status: CloneStatus;
+  confirmation: CloneConfirmation | null;
+}
+
 export type ServerEvent =
   | { type: 'CARD_UPDATED'; card: TaskCard }
   | { type: 'LOG_STREAM'; task_id: string; job_id: string | null; stream: LogStream; chunk: string }
@@ -838,6 +933,8 @@ export type ServerEvent =
   | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
   | SlotQueueEvent
   | RunnerStatusEvent
+  | CloneStateEvent
+  | CloneRequestStateEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
   | { type: 'PONG' };
@@ -940,7 +1037,7 @@ export interface IdeaMessage {
 }
 
 export type IdeaTurnKind = 'chat' | 'close' | 'tech_close';
-export type IdeaTurnStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type IdeaTurnStatus = 'waiting_clone' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface IdeaTurn {
   id: string;

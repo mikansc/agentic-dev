@@ -88,7 +88,7 @@ async def test_jobs_never_go_to_a_colleagues_machine() -> None:
     assert not manager.has_runner_for(uuid.uuid4(), project)
 
 
-async def test_a_machine_without_the_clone_is_only_the_fallback() -> None:
+async def test_a_machine_without_the_clone_never_takes_the_projects_jobs() -> None:
     project = uuid.uuid4()
     owner = uuid.uuid4()
     manager = ConnectionManager()
@@ -100,9 +100,35 @@ async def test_a_machine_without_the_clone_is_only_the_fallback() -> None:
     assert manager.pick_runner(owner, project) is with_clone
     with_clone.max_parallel = 1
     with_clone.active_jobs[uuid.uuid4()] = ActiveJob(JobKind.CARD, uuid.uuid4())
-    # A project no machine clones still goes to one of the owner's machines, which then fails with the
-    # runner's message; it does not stay queued (D6).
-    assert manager.pick_runner(owner, uuid.uuid4()) is without_clone
+    # Full: the job waits for a slot there, it never goes to the machine without the clone (epic 3a00a718, D1).
+    assert manager.pick_runner(owner, project) is None
+    # A project no machine clones has no candidate: the item waits for a clone (D1).
+    other = uuid.uuid4()
+    assert manager.candidates(owner, other) == []
+    assert manager.pick_runner(owner, other) is None
+    # Epic jobs and discover turns keep the former fallback until the next card of the epic.
+    assert manager.pick_runner(owner, other, any_machine=True) is without_clone
+    assert manager.has_runner_for(owner, other, any_machine=True)
+
+
+async def test_needs_clone_tells_a_machine_without_the_clone_from_no_machine() -> None:
+    project, owner = uuid.uuid4(), uuid.uuid4()
+    manager = ConnectionManager()
+    # No machine online: `queued`, not a clone to ask for (RF-02).
+    assert not manager.needs_clone(owner, project)
+    without_clone = _conn(owner=owner)
+    await manager.add_runner(without_clone)
+    assert manager.needs_clone(owner, project)
+    # A colleague's machine never counts (RNF-02), nor a request without an owner.
+    assert not manager.needs_clone(uuid.uuid4(), project)
+    assert not manager.needs_clone(None, project)
+    # Draining for a `stop`, the machine takes no job: back to `queued` (D9).
+    without_clone.draining = True
+    assert not manager.needs_clone(owner, project)
+    without_clone.draining = False
+    with_clone = _conn(project, owner=owner)
+    await manager.add_runner(with_clone)
+    assert not manager.needs_clone(owner, project)
 
 
 async def test_the_least_busy_machine_with_the_clone_takes_the_job() -> None:
@@ -135,14 +161,13 @@ async def test_a_queued_card_waits_for_a_machine_with_the_clone() -> None:
     manager = ConnectionManager()
     without_clone = _conn(owner=owner)
     await manager.add_runner(without_clone)
-    # The clone-less machine still takes a direct dispatch (and fails there), but it does not make a
-    # `queued` card leave the queue: that needs a machine serving the project (D6, D17).
-    assert manager.pick_runner(owner, project) is without_clone
-    assert not manager.has_serving_runner_for(owner, project)
+    # The clone-less machine takes no job of the project and makes no `queued` card leave the queue (D1, D17).
+    assert manager.pick_runner(owner, project) is None
+    assert not manager.has_runner_for(owner, project)
     with_clone = _conn(project, owner=owner)
     await manager.add_runner(with_clone)
-    assert manager.has_serving_runner_for(owner, project)
-    assert not manager.has_serving_runner_for(uuid.uuid4(), project)
+    assert manager.has_runner_for(owner, project)
+    assert not manager.has_runner_for(uuid.uuid4(), project)
 
 
 async def test_discover_turns_ignore_the_slot_limit() -> None:
@@ -171,6 +196,5 @@ async def test_a_draining_machine_takes_no_new_job() -> None:
     assert manager.pick_runner(owner, project) is None
     assert manager.pick_runner(owner, project, slots=False) is None
     assert not manager.has_runner_for(owner, project)
-    assert not manager.has_serving_runner_for(owner, project)
     # Still online: the browsers of the project still see it while its jobs finish.
     assert manager.runners_for(project) == [draining]

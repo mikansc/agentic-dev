@@ -139,36 +139,44 @@ class ConnectionManager:
         """Whether any machine with the project's clone is online."""
         return any(conn.serves(project_id) for conn in self._runners.values())
 
-    def candidates(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> list[RunnerConnection]:
-        """The owner's machines online that may take the project's jobs (D1, D17): those with the clone or,
-        when none has it, every machine of the owner (the job then fails there with the runner's message
-        on how to clone it). Empty without an owner: a job nobody asked for runs nowhere. A machine draining
-        for a `stop` is never a candidate, so its jobs go to another machine or stay `queued` (D9)."""
+    def dispatchable_runners(self, owner_id: uuid.UUID | None) -> list[RunnerConnection]:
+        """The owner's machines online that take new jobs, by name; empty without an owner."""
         if owner_id is None:
             return []
-        machines = sorted(self._dispatchable(owner_id), key=lambda c: (c.name, c.runner_id))
-        return [c for c in machines if c.serves(project_id)] or machines
+        return sorted(self._dispatchable(owner_id), key=lambda c: (c.name, c.runner_id))
 
-    def has_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
-        """Whether the owner has a machine online for the project (tells `queued` from `waiting_slot`)."""
-        return bool(self.candidates(owner_id, project_id))
+    def candidates(
+        self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, any_machine: bool = False
+    ) -> list[RunnerConnection]:
+        """The owner's machines online with the project's clone (epic 3a00a718, D1, D17): a machine without it
+        never gets a job it cannot run. Empty without an owner: a job nobody asked for runs nowhere. A machine
+        draining for a `stop` is never a candidate, so its jobs go to another machine or stay `queued` (D9).
 
-    def has_serving_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
-        """Whether a machine of the owner with the project's clone is online: the condition for a
-        `queued` card to leave the queue (D6, D17). The clone-less fallback does not apply here."""
-        if owner_id is None:
-            return False
-        return any(conn.serves(project_id) for conn in self._dispatchable(owner_id))
+        `any_machine` keeps the former fallback (every machine of the owner when none has the clone) for the
+        epic jobs and discover turns, which only wait for a clone from the next card of the epic on."""
+        machines = self.dispatchable_runners(owner_id)
+        serving = [c for c in machines if c.serves(project_id)]
+        return serving or machines if any_machine else serving
+
+    def has_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, any_machine: bool = False) -> bool:
+        """Whether the owner has a machine online with the project's clone: tells `waiting_slot` from
+        `queued` and `waiting_clone`, and lets a `queued` card leave the queue (D6, D17)."""
+        return bool(self.candidates(owner_id, project_id, any_machine=any_machine))
+
+    def needs_clone(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
+        """Whether the owner has a machine online taking jobs but none of them has the project's clone: the
+        item waits in `waiting_clone` rather than `queued`, which keeps meaning no runner online (D1, RF-02)."""
+        return bool(self.dispatchable_runners(owner_id)) and not self.has_runner_for(owner_id, project_id)
 
     def pick_runner(
-        self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, slots: bool = True
+        self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, slots: bool = True, any_machine: bool = False
     ) -> RunnerConnection | None:
         """The owner's machine to dispatch a job of the project to (D1, D6, D17).
 
-        Among the candidates (the machines with the clone first), with `slots` the one with the fewest slot
-        jobs below its own `max_parallel`, None when all are full; without `slots` (discover turns and PR
-        jobs, outside the limit) the least busy, counting every job."""
-        conns = self.candidates(owner_id, project_id)
+        Among the candidates, with `slots` the one with the fewest slot jobs below its own `max_parallel`,
+        None when all are full; without `slots` (discover turns and PR jobs, outside the limit) the least
+        busy, counting every job. `any_machine` as in `candidates`."""
+        conns = self.candidates(owner_id, project_id, any_machine=any_machine)
         if not slots:
             return min(conns, key=lambda c: len(c.active_jobs), default=None)
         return min((c for c in conns if c.has_free_slot), key=lambda c: c.slot_jobs, default=None)
@@ -249,6 +257,18 @@ class ConnectionManager:
                 continue
             try:
                 await socket.send_json(_payload(self.runner_status(owner_id, project_id)))
+            except Exception:  # noqa: BLE001
+                dead.append(socket)
+        for socket in dead:
+            await self.remove_client(socket)
+
+    async def send_to_user(self, user_id: uuid.UUID, message: BaseModel | dict[str, Any]) -> None:
+        """Every browser socket of the user, whatever project it follows (clone state, D9, D11)."""
+        payload = _payload(message)
+        dead: list[JsonSocket] = []
+        for socket in list(self._user_clients.get(user_id, {})):
+            try:
+                await socket.send_json(payload)
             except Exception:  # noqa: BLE001
                 dead.append(socket)
         for socket in dead:

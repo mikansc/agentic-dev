@@ -766,6 +766,7 @@ async def test_instructions_explain_waiting_slot_and_queued() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "`waiting_slot`" in INSTRUCTIONS and "aguardando vaga" in INSTRUCTIONS
+    assert "`waiting_clone`" in INSTRUCTIONS and "aguardando clone" in INSTRUCTIONS
     assert "começa sozinho" in INSTRUCTIONS
     assert "`queued` continua" in INSTRUCTIONS and "sem runner online" in INSTRUCTIONS
 

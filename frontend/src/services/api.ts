@@ -16,6 +16,8 @@ import type {
   HandoffContent,
   CardInput,
   CatalogModel,
+  CloneConfirmation,
+  CloneRequestInfo,
   AgentCallDetail,
   AgentCallGroupList,
   AgentCallTriage,
@@ -51,7 +53,9 @@ import type {
   PersonalTokenIssued,
   Pipeline,
   PipelineKey,
+  MachineClone,
   Project,
+  ProjectClones,
   RunnerMachine,
   RunnersMe,
   RunnerUpdate,
@@ -229,6 +233,25 @@ export const api = {
   updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
 
   getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
+  /** The project's clone on each of the current user's machines (epic 3a00a718, D12). */
+  getProjectClones: (id: string) =>
+    data<ProjectClones>(http.get(`/projects/${id}/clones`)).then((r) => r.machines),
+  /** "Clonar": starts the clone on the machine right away; a second click returns the same request. */
+  cloneProject: (id: string, runnerId: string) => data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}`)),
+  /** "Verificar agora": the machine scans its root now, so a clone made by hand is recognized (RF-26). */
+  rescanMachine: (id: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}/rescan`)),
+  /** The clone a card asked for, waiting for the current user's confirmation; null when there is none (D9). */
+  getPendingClone: (id: string) =>
+    data<{ request: CloneConfirmation | null }>(http.get(`/projects/${id}/clone-requests/pending`)).then((r) => r.request),
+  /** Confirms the clone on the chosen machine (the pre-selected one without `runnerId`): only then it starts (RF-09). */
+  confirmClone: (id: string, requestId: string, runnerId?: string | null) =>
+    data<CloneRequestInfo>(
+      http.post(`/projects/${id}/clone-requests/${requestId}/confirm`, runnerId ? { runner_id: runnerId } : undefined),
+    ),
+  /** Refuses the clone: the cards waiting for it fail with "Clone recusado pelo usuário" (RF-08). */
+  refuseClone: (id: string, requestId: string) =>
+    data<CloneRequestInfo>(http.post(`/projects/${id}/clone-requests/${requestId}/refuse`)),
   getPipeline: (id: string) => data<Pipeline>(http.get(`/projects/${id}/pipeline`)),
   updatePipeline: (id: string, body: PipelineUpdate) => data<Pipeline>(http.put(`/projects/${id}/pipeline`, body)),
 
