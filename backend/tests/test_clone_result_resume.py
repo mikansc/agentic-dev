@@ -40,11 +40,10 @@ def test_the_cards_run_on_their_own_once_the_clone_is_in_place(client: TestClien
         request_id = _confirmed(client, project, runner)
         # Three cards, one request and one clone (CA-05); then all three go on, oldest first (CA-01).
         dispatches = _dispatches(_cloned(runner, project, request_id))
+        # The machine's default limit is two jobs: the third waits for a slot, not for the clone.
+        assert [card_of(client, card)["status"] for card in cards] == ["running", "running", "waiting_slot"]
     assert [d["task_id"] for d in dispatches] == [card["id"] for card in cards[:2]]
     assert [r.status for r in clone_requests(project)] == [CloneStatus.SUCCEEDED]
-    statuses = [card_of(client, card)["status"] for card in cards]
-    # The machine's default limit is two jobs: the third waits for a slot, not for the clone.
-    assert statuses == ["running", "running", "waiting_slot"]
 
 
 @pytest.mark.parametrize(
