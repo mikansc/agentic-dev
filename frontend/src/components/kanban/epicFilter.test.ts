@@ -1,5 +1,5 @@
 import { makeEpicSummary } from '../../test/utils';
-import { activeEpics } from './epicFilter';
+import { activeEpics, searchEpics } from './epicFilter';
 
 describe('activeEpics', () => {
   it('keeps only non-archived epics with at least one card', () => {
@@ -32,5 +32,33 @@ describe('activeEpics', () => {
   it('returns an empty list when no epic qualifies', () => {
     expect(activeEpics([])).toEqual([]);
     expect(activeEpics([makeEpicSummary({ cards_total: 0 })])).toEqual([]);
+  });
+});
+
+describe('searchEpics', () => {
+  const billing = makeEpicSummary({ id: 'e1', title: 'Ação de cobrança' });
+  const slack = makeEpicSummary({ id: 'e2', title: 'Melhorias no Slack' });
+  const epics = [billing, slack];
+
+  it('finds a fragment anywhere in the title, ignoring case and accents', () => {
+    expect(searchEpics(epics, 'acao').map((epic) => epic.id)).toEqual(['e1']);
+    expect(searchEpics(epics, 'AÇÃO').map((epic) => epic.id)).toEqual(['e1']);
+    expect(searchEpics(epics, 'cobranca').map((epic) => epic.id)).toEqual(['e1']);
+    expect(searchEpics(epics, 'melhorias').map((epic) => epic.id)).toEqual(['e2']);
+  });
+
+  it('finds a fragment at the beginning, middle or end of the title', () => {
+    expect(searchEpics([billing], 'Ação').map((epic) => epic.id)).toEqual(['e1']);
+    expect(searchEpics([billing], 'de cob').map((epic) => epic.id)).toEqual(['e1']);
+    expect(searchEpics([billing], 'brança').map((epic) => epic.id)).toEqual(['e1']);
+  });
+
+  it('returns the whole list for an empty or whitespace-only term', () => {
+    expect(searchEpics(epics, '')).toEqual(epics);
+    expect(searchEpics(epics, '   ')).toEqual(epics);
+  });
+
+  it('returns an empty list when no title contains the term', () => {
+    expect(searchEpics(epics, 'inexistente')).toEqual([]);
   });
 });
