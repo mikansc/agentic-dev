@@ -505,6 +505,27 @@ async def pending_confirmation(
     return await confirmation(session, request, project, connections) if request is not None else None
 
 
+async def settle_found(
+    session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID, runner_id: uuid.UUID
+) -> tuple[CloneRequest, uuid.UUID] | None:
+    """The machine reported the project's clone (RUNNER_REPOS) while the owner's request still waited for the
+    confirmation, e.g. a clone made by hand (RF-27, D10): the request ends as succeeded on that machine, with
+    nothing sent to any machine, so the modal closes. Returns the request and the machine it was pre-selected on;
+    None when no request was waiting for the confirmation."""
+    async with _owner_lock(owner_id):
+        request = await owner_request(session, owner_id, project_id)
+        if request is None or request.status != CloneStatus.AWAITING_CONFIRMATION:
+            return None
+        preselected = request.runner_id
+        request.runner_id = runner_id
+        request.status = CloneStatus.SUCCEEDED
+        request.percent = 100
+        request.finished_at = utcnow()
+        await session.commit()
+        logger.info("Clone request %s ended: project %s found on runner %s", request.id, project_id, runner_id)
+        return request, preselected
+
+
 async def notify_request(owner_id: uuid.UUID, request_id: uuid.UUID) -> None:
     """CLONE_REQUEST_STATE to every browser socket of the requester (D9): the modal opens or closes in all
     their tabs, and only theirs (RNF-02)."""
