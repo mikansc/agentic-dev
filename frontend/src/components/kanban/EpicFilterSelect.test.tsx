@@ -85,9 +85,12 @@ describe('EpicFilterSelect', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
-  it('focuses the first item and moves the focus with the arrow keys, wrapping around', async () => {
+  it('focuses the search field on open and moves the focus through the visible items, returning to the field', async () => {
     renderSelect();
     await userEvent.click(screen.getByRole('button', { name: 'Épico: Todos' }));
+    const search = screen.getByRole('searchbox', { name: 'Buscar épico' });
+    expect(search).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: 'Todos os épicos' })).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: 'Cobrança recorrente' })).toHaveFocus();
@@ -96,19 +99,80 @@ describe('EpicFilterSelect', () => {
     await userEvent.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: 'Todos os épicos' })).toHaveFocus();
     await userEvent.keyboard('{ArrowUp}');
+    expect(search).toHaveFocus();
+    await userEvent.keyboard('{ArrowUp}');
     expect(screen.getByRole('menuitem', { name: 'Autenticação via GitHub' })).toHaveFocus();
   });
 
   it('selects the focused item with Enter and Space', async () => {
     const onSelect = renderSelect();
     await userEvent.click(screen.getByRole('button', { name: 'Épico: Todos' }));
-    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
     expect(onSelect).toHaveBeenCalledWith('e2');
 
     await userEvent.click(screen.getByRole('button', { name: 'Épico: Todos' }));
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
     await userEvent.keyboard(' ');
     expect(onSelect).toHaveBeenLastCalledWith('e1');
+  });
+
+  it('filters the loaded list by title as the user types, without selecting anything', async () => {
+    const onSelect = renderSelect();
+    await userEvent.click(screen.getByRole('button', { name: 'Épico: Todos' }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'cobr');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      'Cobrança recorrente',
+    ]);
+    expect(screen.queryByRole('menuitem', { name: 'Autenticação via GitHub' })).not.toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('matches a fragment anywhere in the title, ignoring case and accents', async () => {
+    const accented = makeEpicSummary({ id: 'e3', title: 'Ação de cobrança' });
+    renderSelect({ epics: [billing, accented] });
+    await userEvent.click(screen.getByRole('button', { name: 'Épico: Todos' }));
+    const search = screen.getByRole('searchbox', { name: 'Buscar épico' });
+    await userEvent.type(search, 'acao');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      'Ação de cobrança',
+    ]);
+  });
+
+  it('shows "Nenhum épico encontrado" and keeps "Todos os épicos" visible when nothing matches', async () => {
+    renderSelect();
+    await userEvent.click(screen.getByRole('button', { name: 'Épico: Todos' }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'inexistente');
+    expect(screen.getByRole('status')).toHaveTextContent('Nenhum épico encontrado');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Todos os épicos']);
+  });
+
+  it('shows the whole list for a whitespace-only term', async () => {
+    renderSelect();
+    await userEvent.click(screen.getByRole('button', { name: 'Épico: Todos' }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), '   ');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      'Cobrança recorrente',
+      'Autenticação via GitHub',
+    ]);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('starts a fresh search each time it opens', async () => {
+    renderSelect();
+    const trigger = screen.getByRole('button', { name: 'Épico: Todos' });
+    await userEvent.click(trigger);
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'cobr');
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(trigger);
+    expect(screen.getByRole('searchbox', { name: 'Buscar épico' })).toHaveValue('');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      'Cobrança recorrente',
+      'Autenticação via GitHub',
+    ]);
   });
 
   it('lists only "Todos os épicos" in a project without active epics', async () => {
