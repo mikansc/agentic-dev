@@ -86,7 +86,8 @@ def test_refusing_fails_the_waiting_cards_and_a_retry_asks_again(client: TestCli
         assert retried.json()["status"] == "waiting_clone"
         reopened = pending(client, project)
         assert reopened is not None and reopened["request_id"] != request["request_id"]
-    assert [r.status for r in clone_requests(project)] == ["refused", "awaiting_confirmation"]
+    # The machine left before confirming the reopened request: it is cancelled, not left awaiting (D8, D22).
+    wait_for(lambda: [r.status for r in clone_requests(project)] == ["refused", "cancelled"])
 
 
 def test_clonar_in_the_settings_confirms_the_waiting_request(client: TestClient) -> None:
@@ -122,7 +123,7 @@ def test_another_user_can_neither_see_nor_decide_the_request(client: TestClient,
     assert confirm(client, project, "00000000-0000-0000-0000-000000000000").status_code == 404
 
 
-def test_confirming_on_an_offline_machine_is_refused(client: TestClient) -> None:
+def test_confirming_after_the_machine_left_is_refused(client: TestClient) -> None:
     project = _project(client)
     token = no_clone_machine(client)
     with client.websocket_connect("/ws/runners") as ws:
@@ -130,5 +131,7 @@ def test_confirming_on_an_offline_machine_is_refused(client: TestClient) -> None
         _move(client, _card(client, project["id"]))
         request = pending(client, project)
         assert request is not None
+    # The machine went away before the confirmation: the request is cancelled and cannot be confirmed (D8, D22).
+    wait_for(lambda: pending(client, project) is None)
     response = confirm(client, project, request["request_id"])
-    assert response.status_code == 409 and response.json()["code"] == "runner_offline"
+    assert response.status_code == 409 and response.json()["code"] == "conflict"

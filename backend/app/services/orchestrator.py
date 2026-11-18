@@ -973,8 +973,13 @@ class Orchestrator:
         for project_id in sorted(conn.projects):
             await self.check_feature_prs(project_id)
 
-    async def on_runner_lost(self, conn: RunnerConnection) -> None:
-        """Runner disconnected or missed heartbeats: its in-flight jobs and clones can no longer complete."""
+    async def on_runner_lost(self, conn: RunnerConnection, *, release_queue: bool = True) -> None:
+        """Runner disconnected or missed heartbeats: its in-flight jobs and clones can no longer complete.
+
+        The requests it had in flight fail and their waiting cards go to `runner_disconnected`; the requests it
+        was only pre-selected for and nobody confirmed are cancelled and their cards go back to the queue (D8,
+        D22, D23). `release_queue=False` leaves that queue drain to the caller, which a replaced session needs
+        until its new socket finished registering (D24)."""
         async with db.session() as session:
             for job_id in conn.active_jobs:
                 await self._close_runs(session, job_id, "runner_disconnected")
@@ -1001,11 +1006,18 @@ class Orchestrator:
             conn.active_jobs.clear()
             # A clone this machine had in flight ends now: nothing can deliver its result anymore (RF-24, D18).
             lost_clones = await clone_service.fail_in_flight(session, conn.runner_id)
-        for request in lost_clones:
+            # A request waiting for the confirmation of the user cannot be confirmed on it anymore (D8, D22).
+            cancelled = await clone_service.cancel_awaiting(session, conn.runner_id)
+        for request in [*lost_clones, *cancelled]:
             await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
             await clone_service.notify_request(conn.owner_id, request.id)
         for project_id in sorted({request.project_id for request in lost_clones}):
             await self._fail_cards_after_lost_clone(conn.owner_id, project_id)
+        cancelled_projects = sorted({request.project_id for request in cancelled})
+        for project_id in cancelled_projects:
+            await self.requeue_waiting_clone(conn.owner_id, project_id)
+        if cancelled_projects and release_queue:
+            await self.drain_queue(conn.owner_id)
         await self.notify_runner_status(conn.owner_id, conn.projects)
 
     # ---------- agent runs ----------

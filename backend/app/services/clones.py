@@ -51,6 +51,8 @@ REFUSED_MESSAGE = "Clone recusado pelo usuário"
 # A machine that went away with a clone in flight ends its request with this category and message (RF-24, D18).
 RUNNER_LOST_CATEGORY = "runner_disconnected"
 RUNNER_LOST_MESSAGE = "runner desconectado durante o clone"
+# The request the machine took with it before the user confirmed it: cancelled, with its own message (D8, D22).
+RUNNER_LOST_BEFORE_CONFIRMATION_MESSAGE = "máquina desconectada antes da confirmação do clone"
 
 _owner_locks: dict[uuid.UUID, asyncio.Lock] = {}
 # Last progress written of each active request: (monotonic time, phase).
@@ -208,6 +210,30 @@ async def fail_in_flight(session: AsyncSession, runner_id: uuid.UUID) -> list[Cl
         request.finished_at = utcnow()
     if requests:
         await session.commit()
+    return requests
+
+
+async def cancel_awaiting(session: AsyncSession, runner_id: uuid.UUID) -> list[CloneRequest]:
+    """Ends as `cancelled` the requests this machine was pre-selected for and nobody confirmed yet (D8, D22).
+
+    The modal has no machine to offer anymore: the request never becomes active, so the cards waiting on it
+    can go back to the queue and a new request opens on another machine, or they stay `queued` with none."""
+    requests = list(
+        await session.scalars(
+            select(CloneRequest).where(
+                CloneRequest.runner_id == runner_id,
+                CloneRequest.status == CloneStatus.AWAITING_CONFIRMATION,
+            )
+        )
+    )
+    for request in requests:
+        request.status = CloneStatus.CANCELLED
+        request.category = RUNNER_LOST_CATEGORY
+        request.message = RUNNER_LOST_BEFORE_CONFIRMATION_MESSAGE
+        request.finished_at = utcnow()
+    if requests:
+        await session.commit()
+        logger.info("Runner %s went away before the confirmation: %d clone request(s) cancelled", runner_id, len(requests))
     return requests
 
 

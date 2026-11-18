@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import CloneRequest, CloneStatus
 from tests.conftest import issue_token, machine_online, run_db, sync_runner
 from tests.test_dispatch_requester import _card, _dispatches, _move, _project
+from tests.test_websocket_protocol import wait_for
 
 
 def clone_requests(project: dict[str, Any]) -> list[CloneRequest]:
@@ -58,8 +59,11 @@ def test_a_machine_without_the_clone_makes_the_card_wait_for_it(client: TestClie
         assert [m["path"] for m in confirmation["machines"]] == ["/home/dev/code/demo"]
         # Neither a job nor a CLONE_REQUEST reaches the machine before the confirmation (D1, RF-09).
         assert sync_runner(runner) == []
-    # The REST read shows it too, and it never times out (RF-04, RF-05).
-    assert card_of(client, card)["status"] == "waiting_clone"
+    # The machine left before the confirmation: the request is cancelled and the card waits in the queue,
+    # with no request of the project left (D8, D22, D23).
+    wait_for(lambda: card_of(client, card)["status"] == "queued")
+    [request] = clone_requests(project)
+    assert request.status == CloneStatus.CANCELLED
 
 
 def test_without_a_runner_online_the_card_is_queued_and_no_request_opens(client: TestClient) -> None:
@@ -76,8 +80,10 @@ def test_a_queued_card_waits_for_the_clone_once_a_machine_without_it_connects(cl
     with machine_online(client, no_clone_machine(client), "laptop", sync=False) as runner:
         assert sync_runner(runner) == []
         assert card_of(client, card)["status"] == "waiting_clone"
-    [request] = clone_requests(project)
-    assert request.status == CloneStatus.AWAITING_CONFIRMATION
+        [request] = clone_requests(project)
+        assert request.status == CloneStatus.AWAITING_CONFIRMATION
+    # The machine left before the confirmation: the request is cancelled (D8, D22).
+    wait_for(lambda: clone_requests(project)[0].status == CloneStatus.CANCELLED)
 
 
 def test_cards_of_the_same_project_share_one_request(client: TestClient) -> None:
@@ -98,5 +104,8 @@ def test_cancelling_a_waiting_card_leaves_the_request(client: TestClient) -> Non
         assert response.status_code == 200, response.text
         cancelled = response.json()
         assert cancelled["status"] == "cancelled"
-    [request] = clone_requests(project)
-    assert request.status == CloneStatus.AWAITING_CONFIRMATION
+        # The request stays while the machine is online: another card of the project may still use it.
+        [request] = clone_requests(project)
+        assert request.status == CloneStatus.AWAITING_CONFIRMATION
+    # The machine left before the confirmation: the request is cancelled (D8, D22).
+    wait_for(lambda: clone_requests(project)[0].status == CloneStatus.CANCELLED)
