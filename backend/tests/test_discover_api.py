@@ -843,7 +843,7 @@ def test_restart_archives_the_branch_records_the_actor_and_broadcasts(client: Te
     assert [m["seq"] for m in body["messages"]] == [1, 2, 3]
     assert body["active_turn"]["status"] == "running" and body["has_active_turn"] is True
     assert sent[-1]["session_id"] is None and sent[-1]["message"] == "Só admins"
-    assert update_event == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"]}
+    assert update_event == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"], "turn_status": None}
 
     async def audit(session: AsyncSession) -> tuple[uuid.UUID | None, dict[str, Any], bool]:
         row = await session.scalar(select(DiscoverRestart).where(DiscoverRestart.idea_id == uuid.UUID(idea["id"])))

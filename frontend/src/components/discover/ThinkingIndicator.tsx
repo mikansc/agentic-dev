@@ -52,6 +52,9 @@ const Activity = styled.details`
 `;
 
 const THINKING: Record<IdeaTurnKind, string> = { chat: 'Pensando', close: 'Gerando PRD', tech_close: 'Gerando decisões' };
+// The turn waits for the project's clone on the user's machine (epic 3a00a718, RF-05): the agent starts on its own
+// once the clone is there, and the user can still stop waiting.
+const WAITING_CLONE = 'Aguardando o clone do projeto';
 
 interface Props {
   ideaId: string;
@@ -63,14 +66,21 @@ interface Props {
 /** The agent's "typing" bubble while a turn runs (from `idea.active_turn`), with stop and live activity. */
 export function ThinkingIndicator({ ideaId, turn, onCancel, cancelling = false }: Props) {
   const lines = useDiscoverLog(ideaId, turn.id);
+  const waiting = turn.status === 'waiting_clone';
   return (
     <Bubble data-testid="thinking-indicator">
       <Row $justify="space-between">
-        <Thinking role="status" aria-label={`${THINKING[turn.kind]}…`}>
-          {THINKING[turn.kind]}
-          <span aria-hidden>.</span>
-          <span aria-hidden>.</span>
-          <span aria-hidden>.</span>
+        <Thinking role="status" aria-label={waiting ? WAITING_CLONE : `${THINKING[turn.kind]}…`}>
+          {waiting ? (
+            WAITING_CLONE
+          ) : (
+            <>
+              {THINKING[turn.kind]}
+              <span aria-hidden>.</span>
+              <span aria-hidden>.</span>
+              <span aria-hidden>.</span>
+            </>
+          )}
         </Thinking>
         <Button type="button" $variant="ghost" onClick={onCancel} disabled={cancelling}>
           <Square size={12} aria-hidden /> Interromper

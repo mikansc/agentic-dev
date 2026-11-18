@@ -347,6 +347,15 @@ async def start_turn(
     return turn
 
 
+async def active_turn_status(session: AsyncSession, idea: DiscoverIdea) -> DiscoverTurnStatus | None:
+    """The status of the idea's active turn, for DISCOVER_UPDATED (epic 3a00a718, RF-05): `waiting_clone`
+    tells the browser the turn waits for the project's clone."""
+    if idea.active_turn_id is None:
+        return None
+    turn = await session.get(DiscoverTurn, idea.active_turn_id)
+    return turn.status if turn is not None else None
+
+
 def turn_content(turn: DiscoverTurn, trigger: DiscoverMessage | None) -> str:
     """The message a turn sends to the agent (DISCOVER_DISPATCH.message)."""
     if turn.kind == DiscoverTurnKind.CLOSE:
@@ -681,7 +690,7 @@ async def _dispatch(session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTur
 
 async def _broadcast(session: AsyncSession, idea: DiscoverIdea) -> IdeaRead:
     await session.commit()
-    await orchestrator().broadcast_idea(idea.project_id, idea.id)
+    await orchestrator().broadcast_idea(idea.project_id, idea.id, await active_turn_status(session, idea))
     return await get_idea_read(session, idea.id)
 
 

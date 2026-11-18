@@ -12,6 +12,7 @@ from tests.test_clone_confirmation_api import confirm, pending, refuse
 from tests.test_clone_result_resume import _cloned
 from tests.test_discover_api import create, stored_turn
 from tests.test_waiting_clone import clone_requests, no_clone_machine
+from tests.test_websocket_protocol import receive_until
 
 
 def idea_body(client: TestClient, idea: dict[str, Any]) -> dict[str, Any]:
@@ -34,7 +35,13 @@ def restart_backend(client: TestClient) -> None:
 def test_the_turn_waits_for_the_clone_and_runs_after_it(client: TestClient) -> None:
     project = make_project(client)
     with machine_online(client, no_clone_machine(client), "laptop", sync=False) as runner:
-        idea = create(client, project)
+        with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+            idea = create(client, project)
+            # The browser paints the wait from DISCOVER_UPDATED itself (RF-05).
+            waiting = receive_until(
+                browser, lambda m: m["type"] == "DISCOVER_UPDATED" and m.get("turn_status") == "waiting_clone"
+            )
+            assert waiting["idea_id"] == idea["id"]
         assert idea["active_turn"]["status"] == DiscoverTurnStatus.WAITING_CLONE
         assert idea["has_active_turn"] is True
         # Nothing reaches the machine, and the owner's request waits for the confirmation (D4, RF-09).

@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
-from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, DiscoverTurnStatus, LogStream
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
 from app.schemas.handoff import DispatchHandoff
@@ -522,6 +522,9 @@ class EpicEvent(_Msg):
     archived: bool = False
     # The product conversation is reopened (recomeçar conversas, D6).
     product_in_review: bool = False
+    # The epic's job state, same as GET /epics/{id} (epic 3a00a718, D15): `waiting_clone` tells the browser
+    # the job waits for the project's clone (RF-05).
+    job_state: Literal["queued", "waiting_clone", "running"] | None = None
 
 
 class EpicDeletedEvent(_Msg):
@@ -574,6 +577,9 @@ class DiscoverUpdatedEvent(_Msg):
 
     type: Literal["DISCOVER_UPDATED"] = "DISCOVER_UPDATED"
     idea_id: uuid.UUID
+    # The idea's active turn, or null when none is active: `waiting_clone` lets the browser show the wait
+    # without refetching (epic 3a00a718, RF-05).
+    turn_status: DiscoverTurnStatus | None = None
 
 
 class DiscoverLogEvent(_Msg):

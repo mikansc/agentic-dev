@@ -28,7 +28,7 @@ from app.models import (
 from app.models.mixins import utcnow
 from app.schemas.epic_report import EpicReport
 from app.schemas.ws_messages import EpicDeletedEvent, EpicEvent
-from app.services import epic_report
+from app.services import epic_execution, epic_report
 from app.services.errors import EpicArchivedError, EpicBusyError, ProductInReviewError, ValidationFailed
 from app.services.orchestrator import orchestrator
 
@@ -48,6 +48,7 @@ async def broadcast_epic(epic: Epic) -> None:
             status=epic.status,
             archived=epic.archived_at is not None,
             product_in_review=epic.product_review_at is not None,
+            job_state=epic_execution.job_state(epic),
         ),
     )
 

@@ -12,6 +12,7 @@ from tests.test_clone_confirmation_api import confirm, pending, refuse
 from tests.test_clone_result_resume import _cloned
 from tests.test_epic_technical import approve, epic_url, refined_epic
 from tests.test_waiting_clone import clone_requests, no_clone_machine
+from tests.test_websocket_protocol import receive_until
 
 
 def refined(client: TestClient, project: dict[str, Any]) -> dict[str, Any]:
@@ -38,7 +39,11 @@ def test_the_epic_waits_for_the_clone_and_prepares_itself_after_it(client: TestC
     project = make_project(client)
     epic = refined(client, project)
     with machine_online(client, no_clone_machine(client), "laptop", sync=False) as runner:
-        approved = approve(client, epic)
+        with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+            approved = approve(client, epic)
+            # The browser paints the wait from EPIC_UPDATED itself (RF-05).
+            waiting = receive_until(browser, lambda m: m["type"] == "EPIC_UPDATED" and m["job_state"] == "waiting_clone")
+            assert waiting["epic_id"] == epic["id"]
         assert approved.status_code == 200, approved.text
         body = approved.json()
         assert body["status"] == "preparing" and body["job_action"] == "prepare"

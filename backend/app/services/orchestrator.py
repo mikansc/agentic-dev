@@ -1357,6 +1357,7 @@ class Orchestrator:
                 status=epic.status,
                 archived=epic.archived_at is not None,
                 product_in_review=epic.product_review_at is not None,
+                job_state=epic_execution.job_state(epic),
             ),
         )
 
@@ -1524,8 +1525,20 @@ class Orchestrator:
 
     # ---------- discover turns (feature 019) ----------
 
-    async def broadcast_idea(self, project_id: uuid.UUID, idea_id: uuid.UUID) -> None:
-        await self.connections.broadcast(project_id, DiscoverUpdatedEvent(idea_id=idea_id))
+    async def broadcast_idea(
+        self, project_id: uuid.UUID, idea_id: uuid.UUID, turn_status: DiscoverTurnStatus | None = None
+    ) -> None:
+        """DISCOVER_UPDATED; `turn_status` is the idea's active turn, so the browser paints the wait for the
+        clone from the event itself (epic 3a00a718, RF-05)."""
+        await self.connections.broadcast(
+            project_id, DiscoverUpdatedEvent(idea_id=idea_id, turn_status=turn_status)
+        )
+
+    async def _broadcast_idea_state(self, session: AsyncSession, idea: DiscoverIdea) -> None:
+        """DISCOVER_UPDATED with the status of the idea's active turn, read after the commit."""
+        await self.broadcast_idea(
+            idea.project_id, idea.id, await discover_service.active_turn_status(session, idea)
+        )
 
     async def dispatch_discover_turn(self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn) -> bool:
         """Sends a committed running turn to the project's runner and broadcasts DISCOVER_UPDATED.
@@ -1561,7 +1574,7 @@ class Orchestrator:
             await provider_profile_service.attach_agent_env(session, [step])
         except ProviderProfileUnavailableError as exc:
             await self._fail_discover_job(session, turn.job_id, exc.detail, broadcast=False)
-            await self.broadcast_idea(idea.project_id, idea.id)
+            await self._broadcast_idea_state(session, idea)
             return False
         message = DiscoverDispatch(
             project_id=project.id,
@@ -1588,7 +1601,7 @@ class Orchestrator:
         if not sent:
             error = "Falha ao contatar o Local Runner" if runner is not None else discover_service.NO_RUNNER
             await self._fail_discover_job(session, turn.job_id, error, broadcast=False)
-        await self.broadcast_idea(idea.project_id, idea.id)
+        await self._broadcast_idea_state(session, idea)
         return sent
 
     async def _wait_discover_for_clone(
@@ -1600,7 +1613,7 @@ class Orchestrator:
         confirmation when there is none (D4, RF-21), and their tabs show the modal (D9)."""
         turn.status = DiscoverTurnStatus.WAITING_CLONE
         await session.commit()
-        await self.broadcast_idea(idea.project_id, idea.id)
+        await self._broadcast_idea_state(session, idea)
         request, created = await clone_service.open_for_dispatch(session, owner_id, idea.project_id, self.connections)
         if request is None:
             return
@@ -1621,7 +1634,7 @@ class Orchestrator:
 
     async def _broadcast_conversation(self, session: AsyncSession, idea: DiscoverIdea) -> None:
         """DISCOVER_UPDATED, and EPIC_UPDATED when a technical turn may have changed its epic."""
-        await self.broadcast_idea(idea.project_id, idea.id)
+        await self._broadcast_idea_state(session, idea)
         epic = await session.get(Epic, idea.epic_id) if idea.kind == IdeaKind.TECHNICAL and idea.epic_id else None
         if epic is not None:
             await session.refresh(epic)
@@ -1632,6 +1645,7 @@ class Orchestrator:
                     status=epic.status,
                     archived=epic.archived_at is not None,
                     product_in_review=epic.product_review_at is not None,
+                    job_state=epic_execution.job_state(epic),
                 ),
             )
 
