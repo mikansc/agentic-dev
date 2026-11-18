@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
+import { Download, RefreshCw } from 'lucide-react';
 import { useId } from 'react';
 import styled from 'styled-components';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
@@ -34,6 +34,13 @@ const Machine = styled.li`
   progress { width: 160px; }
 `;
 
+const Actions = styled.span`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: ${({ theme }) => theme.space(1)};
+`;
+
 const Notice = styled.span`
   color: ${({ theme }) => theme.colors.warning};
 `;
@@ -66,6 +73,9 @@ const FAILURE_LABELS: Record<string, string> = {
   runner_offline: 'máquina desconectada',
   runner_disconnected: 'máquina desconectada',
 };
+
+export const RESCAN_LABEL = 'Verificar agora';
+export const RESCAN_SENT_TEXT = 'A máquina está verificando a pasta raiz: um clone feito à mão aparece aqui em instantes.';
 
 export function failureLabel(category: string | null): string {
   return (category && FAILURE_LABELS[category]) || 'outro';
@@ -110,6 +120,8 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
     mutationFn: () => api.cloneProject(project.id, machine.runner_id),
     onSuccess: (row) => applyCloneState(queryClient, project.id, row),
   });
+  // The machine answers with RUNNER_REPOS: a clone made by hand reaches the row as CLONE_STATE (RF-26, RF-27).
+  const rescan = useMutation({ mutationFn: () => api.rescanMachine(project.id, machine.runner_id) });
   const cloning = isActive(machine);
   const failed = !machine.cloned && !cloning && machine.clone?.status === 'failed' ? machine.clone.message : null;
   const warnings = checkoutWarnings(machine, project.default_branch);
@@ -138,11 +150,20 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
         {failed && <ErrorText>{failed}</ErrorText>}
         {!machine.online && !machine.cloned && <Muted>Ligue o runner dessa máquina para clonar o projeto.</Muted>}
         {clone.error && <ErrorText role="alert">{errorMessage(clone.error)}</ErrorText>}
+        {rescan.isSuccess && !machine.cloned && <Muted role="status">{RESCAN_SENT_TEXT}</Muted>}
+        {rescan.error && <ErrorText role="alert">{errorMessage(rescan.error)}</ErrorText>}
       </div>
-      {machine.can_clone && (
-        <Button type="button" disabled={clone.isPending} onClick={() => clone.mutate()}>
-          <Download size={14} aria-hidden /> Clonar
-        </Button>
+      {machine.online && !machine.cloned && !cloning && (
+        <Actions>
+          {machine.can_clone && (
+            <Button type="button" disabled={clone.isPending} onClick={() => clone.mutate()}>
+              <Download size={14} aria-hidden /> Clonar
+            </Button>
+          )}
+          <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
+            <RefreshCw size={14} aria-hidden /> {RESCAN_LABEL}
+          </Button>
+        </Actions>
       )}
     </Machine>
   );
@@ -151,7 +172,8 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
 /**
  * One row per machine of the current user (epic 3a00a718, D12): `<root>/<repo>`, status, progress, size and the
  * checkout warnings.
- * "Clonar" appears only on an online machine without the clone, never to reclone (RF-10, RF-11).
+ * "Clonar" appears only on an online machine without the clone, never to reclone (RF-10, RF-11); "Verificar agora"
+ * next to it recognizes a clone made by hand without waiting for the runner's 60 s scan (RF-26).
  */
 export function ProjectMachines({ project }: { project: Project }) {
   const headingId = useId();

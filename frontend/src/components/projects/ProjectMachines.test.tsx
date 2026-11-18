@@ -7,7 +7,15 @@ import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeProject, renderWithProviders } from '../../test/utils';
 import type { MachineClone } from '../../types/api';
-import { checkoutWarnings, cloneStatusText, failureLabel, formatBytes, ProjectMachines } from './ProjectMachines';
+import {
+  checkoutWarnings,
+  cloneStatusText,
+  failureLabel,
+  formatBytes,
+  ProjectMachines,
+  RESCAN_LABEL,
+  RESCAN_SENT_TEXT,
+} from './ProjectMachines';
 
 function machine(overrides: Partial<MachineClone> = {}): MachineClone {
   return {
@@ -57,6 +65,44 @@ describe('ProjectMachines', () => {
     expect(within(row).getByText('/home/dev/code/demo')).toBeInTheDocument();
     expect(within(row).getByText('Não clonado')).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Clonar' })).toBeEnabled();
+  });
+
+  // RF-26, RF-27: a clone made by hand is recognized right away, and the row follows CLONE_STATE.
+  it('"Verificar agora" asks the machine to scan its root and the row follows the clone it finds', async () => {
+    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue(machine());
+    const failed = machine({
+      can_clone: true,
+      clone: { ...cloning(null)!, status: 'failed', category: 'network', message: 'Rede.' },
+    });
+    const { client, user } = setup([failed]);
+    await user.click(await screen.findByRole('button', { name: RESCAN_LABEL }));
+    expect(rescan).toHaveBeenCalledWith('p1', 'r1');
+    expect(await screen.findByText(RESCAN_SENT_TEXT)).toBeInTheDocument();
+    act(() => {
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({ cloned: true, can_clone: false }),
+      });
+    });
+    expect(await screen.findByText('Pronto')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: RESCAN_LABEL })).not.toBeInTheDocument();
+  });
+
+  it('offers "Verificar agora" only on an online machine without the clone and not cloning', async () => {
+    setup([
+      machine({ runner_id: 'r1', runner_name: 'ready', cloned: true, can_clone: false }),
+      machine({ runner_id: 'r2', runner_name: 'off', online: false, can_clone: false }),
+      machine({ runner_id: 'r3', runner_name: 'busy', can_clone: false, clone: cloning(10) }),
+      machine({ runner_id: 'r4', runner_name: 'waiting', can_clone: true }),
+    ]);
+    const waiting = await screen.findByRole('listitem', { name: 'waiting' });
+    expect(within(waiting).getByRole('button', { name: RESCAN_LABEL })).toBeEnabled();
+    for (const name of ['ready', 'off', 'busy']) {
+      const row = screen.getByRole('listitem', { name });
+      expect(within(row).queryByRole('button', { name: RESCAN_LABEL })).not.toBeInTheDocument();
+    }
   });
 
   it('clones on click and shows the request right away', async () => {
