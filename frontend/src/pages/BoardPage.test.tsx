@@ -2,7 +2,12 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RUNNER_OFFLINE_LINK, RUNNER_OFFLINE_TEXT } from '../components/kanban/RunnerOfflineBanner';
+import {
+  CLONE_MISSING_LINK,
+  CLONE_MISSING_TEXT,
+  RUNNER_OFFLINE_LINK,
+  RUNNER_OFFLINE_TEXT,
+} from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import {
@@ -170,6 +175,27 @@ describe('BoardPage runner offline banner', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument());
     expect(screen.getByText('Executando')).toBeInTheDocument();
+  });
+
+  // Epic 3a00a718, D12: with a runner online, the own cards wait for the project's clone, not for a runner.
+  it('tells a card waiting for the clone from one waiting for a runner', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    renderBoard([{ ...mine, status: 'waiting_clone' }]);
+    const banner = await screen.findByTestId('clone-missing-banner');
+    expect(banner).toHaveTextContent(CLONE_MISSING_TEXT);
+    expect(within(banner).getByRole('link', { name: CLONE_MISSING_LINK })).toHaveAttribute(
+      'href',
+      '/projects/p1/settings',
+    );
+    expect(screen.getByText('Aguardando clone')).toBeInTheDocument();
+    expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument();
+  });
+
+  it('does not show the clone banner for a colleague\'s card waiting for the clone', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    renderBoard([{ ...theirs, status: 'waiting_clone' }]);
+    expect(await screen.findByText('Aguardando clone')).toBeInTheDocument();
+    expect(screen.queryByTestId('clone-missing-banner')).not.toBeInTheDocument();
   });
 
   it('goes away when the own card leaves queued even before the runner list refreshes', async () => {

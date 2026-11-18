@@ -73,6 +73,8 @@ export type CardStatus =
   | 'queued'
   /** Runner online but every slot busy (feature 028): starts on its own when a slot frees. */
   | 'waiting_slot'
+  /** Runner online but without the project's clone (epic 3a00a718, D2): starts on its own once cloned. */
+  | 'waiting_clone'
   | 'running'
   | 'ready_for_review'
   | 'success'
@@ -827,7 +829,8 @@ export interface RunnerStatusEvent {
 
 // --- Clone pelas propriedades (epic 3a00a718, D11, D12) ---
 
-export type CloneStatus = 'pending' | 'cloning' | 'succeeded' | 'failed';
+/** `awaiting_confirmation`: opened by a card without the clone, waiting for the user's confirmation (RF-09). */
+export type CloneStatus = 'awaiting_confirmation' | 'pending' | 'cloning' | 'succeeded' | 'failed' | 'refused';
 
 /** The last clone request of a project on a machine. */
 export interface CloneRequestInfo {
