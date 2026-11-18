@@ -413,8 +413,9 @@ def test_a_project_nobody_clones_never_reaches_a_machine_without_the_clone(clien
     with machine_online(client, token, sync=False) as runner:
         card = _card(client, project["id"])
         _move(client, card)
-        # The job would only fail there: it is not sent (epic 3a00a718, D1).
+        # The job would only fail there: it is not sent, and the card waits for the clone (epic 3a00a718, D1).
         assert _dispatches(sync_runner(runner)) == []
+        assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "waiting_clone"
 
 
 def test_a_full_machine_leaves_the_next_card_waiting_for_a_slot(client: TestClient) -> None:

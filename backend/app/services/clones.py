@@ -4,7 +4,9 @@ One active request per (project, machine): creation runs under the owner's lock,
 index catches what the lock cannot (another backend process); a conflict on insert means the request
 already exists and is returned as is (RF-21). A dispatch without the clone opens one request per project and
 owner, `awaiting_confirmation` on the least busy machine: nothing reaches a machine before the requester
-confirms it (RF-09), and the items that follow wait on the same request (D4). Progress writes are rate limited (RNF-06): the runner sends
+confirms it (RF-09), and the items that follow wait on the same request (D4).
+
+Progress writes are rate limited (RNF-06): the runner sends
 at most one per second, and the backend writes and broadcasts at most one per second per request, plus
 every phase change.
 """
@@ -342,7 +344,9 @@ async def owner_request(session: AsyncSession, owner_id: uuid.UUID, project_id: 
 
 def least_busy(conns: list[RunnerConnection]) -> RunnerConnection | None:
     """The machine with the lowest occupation, slot jobs over its `max_parallel` (RF-06); by name on a tie."""
-    return min(conns, key=lambda c: (c.slot_jobs / max(c.max_parallel, 1), c.slot_jobs, c.name, c.runner_id), default=None)
+    return min(
+        conns, key=lambda c: (c.slot_jobs / max(c.max_parallel, 1), c.slot_jobs, c.name, c.runner_id), default=None
+    )
 
 
 async def open_for_dispatch(
@@ -488,7 +492,9 @@ async def confirm(
             request.percent = 100
             request.finished_at = utcnow()
             await session.commit()
-            logger.info("Clone request %s confirmed: project %s already on runner %s", request.id, project.id, conn.name)
+            logger.info(
+                "Clone request %s confirmed: project %s already on runner %s", request.id, project.id, conn.name
+            )
             return request
         request.status = CloneStatus.PENDING
         try:
