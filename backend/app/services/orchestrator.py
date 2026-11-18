@@ -654,15 +654,22 @@ class Orchestrator:
     async def resume_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
         """The clone the owner's items waited on is in place (RF-16): they go back to the queue, keeping their
         arrival order and restart step, and leave it through the normal dispatch."""
+        await self.requeue_waiting_clone(owner_id, project_id)
+        await self.drain_queue(owner_id)
+
+    async def requeue_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """Puts the owner's cards waiting for the project's clone back in the queue (`queued`), for the next
+        `drain_queue`: the clone's result, or a RUNNER_REPOS that reports the clone in place."""
         async with db.session() as session:
             cards = await self._waiting_clone(session, owner_id, project_id)
+            if not cards:
+                return
             for card in cards:
                 card.status = CardStatus.QUEUED
             await session.commit()
             for card in cards:
                 await self.broadcast_card(card)
         logger.info("Clone of project %s in place: %d waiting card(s) of %s resume", project_id, len(cards), owner_id)
-        await self.drain_queue(owner_id)
 
     async def fail_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID, error: str) -> None:
         """The clone the owner's items waited on was refused (RF-08) or failed for good (RF-20): they fail with

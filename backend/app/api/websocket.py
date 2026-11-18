@@ -118,7 +118,10 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
     if added or removed:
         await orchestrator.notify_runner_status(conn.owner_id, added | removed)
     if added:
-        # The machine can now take the owner's queued work in the projects it just started serving (AD-137).
+        # The machine can now take the owner's queued work in the projects it just started serving (AD-137),
+        # including the cards that waited for those clones (epic 3a00a718, RF-16).
+        for project_id in sorted(added):
+            await orchestrator.requeue_waiting_clone(conn.owner_id, project_id)
         await orchestrator.drain_queue(conn.owner_id)
         for project_id in sorted(added):
             await orchestrator.check_feature_prs(project_id)
