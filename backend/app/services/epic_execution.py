@@ -236,6 +236,8 @@ async def queue(
     epic.job_scope = scope
     epic.job_id = None
     epic.job_queued_at = utcnow()
+    # A new dispatch decides again whether the job waits for the clone.
+    epic.waiting_clone_at = None
     await session.commit()
     await orchestrator.dispatch_epic_job(session, epic)
 
@@ -317,10 +319,19 @@ def _fail(epic: Epic, error: str) -> None:
 
 
 def fail_queued_job(epic: Epic, error: str) -> None:
-    """A queued job that cannot be dispatched (no compatible card generator): it leaves the queue and
-    the preparation fails, so "Tentar de novo" queues it again once the pipeline is fixed."""
+    """A queued job that cannot be dispatched (no compatible card generator, a refused clone): it leaves
+    the queue and the preparation fails, so "Tentar de novo" queues it again once the pipeline is fixed."""
     epic.job_queued_at = None
+    epic.waiting_clone_at = None
     _fail(epic, error)
+
+
+def job_state(epic: Epic) -> str | None:
+    """What the API and the events report about the epic's job (US4): waiting for the clone (D2), running,
+    queued for a runner or a slot; None when no job is queued or running."""
+    if epic.waiting_clone_at is not None:
+        return "waiting_clone"
+    return "running" if epic.job_id else "queued" if epic.job_queued_at else None
 
 
 def _done(epic: Epic) -> None:
@@ -328,6 +339,7 @@ def _done(epic: Epic) -> None:
     epic.prepare_error = None
     epic.job_action = None
     epic.job_scope = None
+    epic.waiting_clone_at = None
 
 
 async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any]) -> list[TaskCard]:

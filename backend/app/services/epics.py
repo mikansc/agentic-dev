@@ -253,7 +253,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "decisions": await decisions_read(session, epic.id),
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
             # A failed job keeps its action (for "Tentar de novo") but is neither queued nor running.
-            "job_state": "running" if epic.job_id else "queued" if epic.job_queued_at else None,
+            "job_state": epic_execution.job_state(epic),
         }
     )
 
