@@ -583,6 +583,7 @@ def test_archive_broadcasts_epic_updated_with_archived_flag(client: TestClient) 
             "status": "planning",
             "archived": True,
             "product_in_review": False,
+            "job_state": None,
         }
 
 

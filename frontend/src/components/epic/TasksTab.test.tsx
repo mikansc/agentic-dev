@@ -36,6 +36,12 @@ describe('TasksTab preparation (feature 029, US4)', () => {
     expect(screen.getByText('Aguardando vaga ou o runner de quem aprovou o épico…')).toBeInTheDocument();
   });
 
+  it('explains a preparation waiting for the clone (epic 3a00a718, RF-05)', () => {
+    render(makeEpic({ status: 'preparing', job_action: 'prepare', job_state: 'waiting_clone' }));
+    expect(screen.getByText('Aguardando o clone do projeto…')).toBeInTheDocument();
+    expect(screen.queryByText('Aguardando vaga ou o runner de quem aprovou o épico…')).not.toBeInTheDocument();
+  });
+
   it('shows the ADR update of a re-approval', () => {
     render(makeEpic({ status: 'preparing', job_action: 'update_adrs', job_state: 'running' }));
     expect(screen.getByText('Atualizando ADRs')).toBeInTheDocument();

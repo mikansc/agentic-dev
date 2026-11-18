@@ -322,7 +322,7 @@ export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executin
 export type FeaturePrState = 'open' | 'closed' | 'merged';
 /** The epic job pending or in flight on a runner (feature 029, US4). */
 export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards' | 'finalize_pr' | 'check_pr';
-export type EpicJobState = 'queued' | 'running';
+export type EpicJobState = 'queued' | 'waiting_clone' | 'running';
 
 export interface EpicSummary {
   id: string;
@@ -1037,7 +1037,7 @@ export interface IdeaMessage {
 }
 
 export type IdeaTurnKind = 'chat' | 'close' | 'tech_close';
-export type IdeaTurnStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type IdeaTurnStatus = 'waiting_clone' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface IdeaTurn {
   id: string;

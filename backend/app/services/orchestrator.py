@@ -215,10 +215,13 @@ class Orchestrator:
     ) -> list[Epic]:
         """Active epics whose job (prepare, update_adrs, generate_cards) waits to be dispatched (US4).
 
-        `project_id` limits it to one project; `owner_id` to the epics the user triggered (AD-137)."""
+        `project_id` limits it to one project; `owner_id` to the epics the user triggered (AD-137).
+        A job waiting for the project's clone is not in the queue: its resume is explicit, after the
+        clone (epic 3a00a718, D2)."""
         query = select(Epic).where(
             Epic.job_queued_at.is_not(None),
             Epic.job_id.is_(None),
+            Epic.waiting_clone_at.is_(None),
             Epic.job_action.in_(epic_execution.SLOT_ACTIONS),
             Epic.archived_at.is_(None),
         )
@@ -653,47 +656,157 @@ class Orchestrator:
 
     async def resume_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
         """The clone the owner's items waited on is in place (RF-16): they go back to the queue, keeping their
-        arrival order and restart step, and leave it through the normal dispatch."""
+        arrival order and restart step, and leave it through the normal dispatch; discover turns waiting
+        for it are dispatched again (D2, D7)."""
         await self.requeue_waiting_clone(owner_id, project_id)
+        await self.resume_waiting_discover_turns(owner_id, project_id)
         await self.drain_queue(owner_id)
 
     async def requeue_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
-        """Puts the owner's cards waiting for the project's clone back in the queue (`queued`), for the next
-        `drain_queue`: the clone's result, or a RUNNER_REPOS that reports the clone in place."""
+        """Puts the owner's cards and epic jobs waiting for the project's clone back in the queue, for the next
+        `drain_queue`: the clone's result, or a RUNNER_REPOS that reports the clone in place. The epic keeps
+        its `job_queued_at`, so the resume keeps its place in the FIFO (D01, D17)."""
         async with db.session() as session:
             cards = await self._waiting_clone(session, owner_id, project_id)
-            if not cards:
+            epics = await self._waiting_clone_epics(session, owner_id, project_id)
+            if not cards and not epics:
                 return
             for card in cards:
                 card.status = CardStatus.QUEUED
+            for epic in epics:
+                epic.waiting_clone_at = None
             await session.commit()
             for card in cards:
                 await self.broadcast_card(card)
-        logger.info("Clone of project %s in place: %d waiting card(s) of %s resume", project_id, len(cards), owner_id)
+            for epic in epics:
+                await self.broadcast_epic(epic)
+        logger.info(
+            "Clone of project %s in place: %d waiting card(s) and %d epic job(s) of %s resume",
+            project_id, len(cards), len(epics), owner_id,
+        )
 
     async def fail_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID, error: str) -> None:
         """The clone the owner's items waited on was refused (RF-08) or failed for good (RF-20): they fail with
         `error`, and the normal retry dispatches them again, which opens a new request."""
         async with db.session() as session:
             cards = await self._waiting_clone(session, owner_id, project_id)
+            epics = await self._waiting_clone_epics(session, owner_id, project_id)
             for card in cards:
                 card.status = CardStatus.FAILED
                 card.last_error = error
                 card.current_job_id = None
                 card.resume_step_index = None
                 card.queued_at = None
+            for epic in epics:
+                epic_execution.fail_queued_job(epic, error)
             await session.commit()
             for card in cards:
                 await self.broadcast_card(card)
+            for epic in epics:
+                await self.broadcast_epic(epic)
+        await self.fail_waiting_discover_turns(owner_id, project_id, error)
         logger.info(
-            "Clone of project %s ended without a clone: %d waiting card(s) of %s failed",
-            project_id, len(cards), owner_id,
+            "Clone of project %s ended without a clone: %d waiting card(s) and %d epic job(s) of %s failed",
+            project_id, len(cards), len(epics), owner_id,
         )
 
     async def _waiting_clone(self, session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID) -> list[TaskCard]:
         """The owner's cards of the project waiting for its clone, oldest first."""
         cards = await self._queued_cards(session, project_id, (CardStatus.WAITING_CLONE,))
         return [card for card in cards if card.requested_by_id == owner_id]
+
+    async def _waiting_clone_epics(
+        self, session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID
+    ) -> list[Epic]:
+        """The owner's epic jobs of the project waiting for its clone, oldest first."""
+        return list(
+            (
+                await session.scalars(
+                    select(Epic)
+                    .where(
+                        Epic.project_id == project_id,
+                        Epic.requested_by_id == owner_id,
+                        Epic.waiting_clone_at.is_not(None),
+                        Epic.archived_at.is_(None),
+                    )
+                    .order_by(Epic.job_queued_at, Epic.id)
+                )
+            ).all()
+        )
+
+    @staticmethod
+    async def _waiting_clone_turns(
+        session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID
+    ) -> list[DiscoverTurn]:
+        """The owner's discover turns of the project waiting for its clone, oldest first."""
+        return list(
+            (
+                await session.scalars(
+                    select(DiscoverTurn)
+                    .join(DiscoverIdea, DiscoverIdea.id == DiscoverTurn.idea_id)
+                    .where(
+                        DiscoverIdea.project_id == project_id,
+                        DiscoverTurn.requested_by_id == owner_id,
+                        DiscoverTurn.status == DiscoverTurnStatus.WAITING_CLONE,
+                    )
+                    .order_by(DiscoverTurn.started_at, DiscoverTurn.id)
+                )
+            ).all()
+        )
+
+    async def resume_waiting_discover_turns(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """The clone is in place: the owner's turns waiting for it are dispatched again (RF-16, D2).
+
+        Each turn is claimed with a conditional UPDATE from `waiting_clone` to `running` before the send:
+        of two clone events at the same time, only one dispatches the turn (D7)."""
+        async with db.session() as session:
+            turn_ids = [turn.id for turn in await self._waiting_clone_turns(session, owner_id, project_id)]
+        for turn_id in turn_ids:
+            async with db.session() as session:
+                claimed = await session.execute(
+                    update(DiscoverTurn)
+                    .where(DiscoverTurn.id == turn_id, DiscoverTurn.status == DiscoverTurnStatus.WAITING_CLONE)
+                    .values(status=DiscoverTurnStatus.RUNNING)
+                    .execution_options(synchronize_session=False)
+                )
+                if claimed.rowcount == 0:  # type: ignore[attr-defined]
+                    await session.rollback()
+                    continue
+                turn = await session.get(DiscoverTurn, turn_id)
+                idea = await session.get(DiscoverIdea, turn.idea_id) if turn is not None else None
+                await session.commit()
+                if turn is None or idea is None:
+                    continue
+                await self.dispatch_discover_turn(session, idea, turn)
+        if turn_ids:
+            logger.info(
+                "Clone of project %s in place: %d waiting discover turn(s) of %s resume",
+                project_id, len(turn_ids), owner_id,
+            )
+
+    async def fail_waiting_discover_turns(self, owner_id: uuid.UUID, project_id: uuid.UUID, error: str) -> None:
+        """The clone ended without a clone (refused, RF-08; definitive failure, RF-20): the owner's turns
+        waiting for it fail with `error`, and "Tentar novamente" starts a new turn, which opens a new request."""
+        async with db.session() as session:
+            turn_ids = [turn.id for turn in await self._waiting_clone_turns(session, owner_id, project_id)]
+        for turn_id in turn_ids:
+            async with db.session() as session:
+                turn = await session.get(DiscoverTurn, turn_id)
+                if turn is None:
+                    continue
+                idea = await discover_service.lock_idea(session, turn.idea_id)
+                await session.refresh(turn)
+                if turn.status != DiscoverTurnStatus.WAITING_CLONE:
+                    await session.rollback()
+                    continue
+                await discover_service.finish_turn(session, idea, turn, DiscoverTurnStatus.FAILED, error=error)
+                await session.commit()
+                await self._broadcast_conversation(session, idea)
+        if turn_ids:
+            logger.info(
+                "Clone of project %s ended without a clone: %d waiting discover turn(s) of %s failed",
+                project_id, len(turn_ids), owner_id,
+            )
 
     async def _fail_cards_after_lost_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
         """The cards waiting for the clone the machine took with it become `runner_disconnected`
@@ -954,6 +1067,7 @@ class Orchestrator:
                 )
             )
             await session.execute(update(Epic).where(Epic.job_id.is_not(None)).values(job_id=None))
+            # Turns waiting for a clone keep waiting: no runner had them when the process died (D2, RF-04).
             running_turns = await session.scalars(
                 select(DiscoverTurn).where(DiscoverTurn.status == DiscoverTurnStatus.RUNNING)
             )
@@ -1290,6 +1404,7 @@ class Orchestrator:
                 status=epic.status,
                 archived=epic.archived_at is not None,
                 product_in_review=epic.product_review_at is not None,
+                job_state=epic_execution.job_state(epic),
             ),
         )
 
@@ -1310,6 +1425,11 @@ class Orchestrator:
         async with self._slot_lock(owner_id):
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
+                return
+            if self.connections.needs_clone(owner_id, epic.project_id):
+                # The approver has a machine online but none with the project's clone (D1): the job waits
+                # for the clone instead of running on a machine that cannot run it (D2, RF-02, RF-03).
+                await self._wait_epic_for_clone(session, epic, owner_id)
                 return
             if not self.connections.has_runner_for(owner_id, epic.project_id, any_machine=True):
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
@@ -1347,6 +1467,7 @@ class Orchestrator:
             )
             epic.job_id = job_id
             epic.job_queued_at = None
+            epic.waiting_clone_at = None
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
@@ -1358,6 +1479,24 @@ class Orchestrator:
                 epic.job_queued_at = utcnow()
                 await session.commit()
         await self.broadcast_epic(epic)
+
+    async def _wait_epic_for_clone(self, session: AsyncSession, epic: Epic, owner_id: uuid.UUID) -> None:
+        """The approver's machine online has no clone of the project (D1): the epic's job waits in
+        `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project,
+        opened here awaiting the confirmation when there is none (D4, RF-21). The owner's tabs show the
+        modal (D9)."""
+        epic.waiting_clone_at = utcnow()
+        await session.commit()
+        await self.broadcast_epic(epic)
+        request, created = await clone_service.open_for_dispatch(session, owner_id, epic.project_id, self.connections)
+        if request is None:
+            return
+        logger.info(
+            "Epic %s waits for clone request %s (%s) of project %s",
+            epic.id, request.id, "new" if created else request.status, epic.project_id,
+        )
+        if request.status == CloneStatus.AWAITING_CONFIRMATION:
+            await clone_service.notify_request(owner_id, request.id)
 
     async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
         """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
@@ -1433,15 +1572,34 @@ class Orchestrator:
 
     # ---------- discover turns (feature 019) ----------
 
-    async def broadcast_idea(self, project_id: uuid.UUID, idea_id: uuid.UUID) -> None:
-        await self.connections.broadcast(project_id, DiscoverUpdatedEvent(idea_id=idea_id))
+    async def broadcast_idea(
+        self, project_id: uuid.UUID, idea_id: uuid.UUID, turn_status: DiscoverTurnStatus | None = None
+    ) -> None:
+        """DISCOVER_UPDATED; `turn_status` is the idea's active turn, so the browser paints the wait for the
+        clone from the event itself (epic 3a00a718, RF-05)."""
+        await self.connections.broadcast(
+            project_id, DiscoverUpdatedEvent(idea_id=idea_id, turn_status=turn_status)
+        )
+
+    async def _broadcast_idea_state(self, session: AsyncSession, idea: DiscoverIdea) -> None:
+        """DISCOVER_UPDATED with the status of the idea's active turn, read after the commit."""
+        await self.broadcast_idea(
+            idea.project_id, idea.id, await discover_service.active_turn_status(session, idea)
+        )
 
     async def dispatch_discover_turn(self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn) -> bool:
         """Sends a committed running turn to the project's runner and broadcasts DISCOVER_UPDATED.
 
+        The requester has a machine online but none with the project's clone: the turn waits in
+        `waiting_clone` instead of failing (epic 3a00a718, D1, D2), and goes on after the clone (RF-16).
+
         Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
         False is returned; the outcome is committed either way.
         """
+        owner_id = turn.requested_by_id
+        if owner_id is not None and self.connections.needs_clone(owner_id, idea.project_id):
+            await self._wait_discover_for_clone(session, idea, turn, owner_id)
+            return False
         runner = self.connections.pick_runner(turn.requested_by_id, idea.project_id, slots=False, any_machine=True)
         project = await session.get(Project, idea.project_id)
         assert project is not None
@@ -1463,7 +1621,7 @@ class Orchestrator:
             await provider_profile_service.attach_agent_env(session, [step])
         except ProviderProfileUnavailableError as exc:
             await self._fail_discover_job(session, turn.job_id, exc.detail, broadcast=False)
-            await self.broadcast_idea(idea.project_id, idea.id)
+            await self._broadcast_idea_state(session, idea)
             return False
         message = DiscoverDispatch(
             project_id=project.id,
@@ -1490,8 +1648,28 @@ class Orchestrator:
         if not sent:
             error = "Falha ao contatar o Local Runner" if runner is not None else discover_service.NO_RUNNER
             await self._fail_discover_job(session, turn.job_id, error, broadcast=False)
-        await self.broadcast_idea(idea.project_id, idea.id)
+        await self._broadcast_idea_state(session, idea)
         return sent
+
+    async def _wait_discover_for_clone(
+        self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn, owner_id: uuid.UUID
+    ) -> None:
+        """The requester's machines online have no clone of the project (D1): the turn stays persisted in
+        `waiting_clone`, with no timeout (RF-03, RF-04), still the idea's active turn, and goes on once the
+        clone is in place (D2, D7). The owner's single request of the project is opened awaiting the
+        confirmation when there is none (D4, RF-21), and their tabs show the modal (D9)."""
+        turn.status = DiscoverTurnStatus.WAITING_CLONE
+        await session.commit()
+        await self._broadcast_idea_state(session, idea)
+        request, created = await clone_service.open_for_dispatch(session, owner_id, idea.project_id, self.connections)
+        if request is None:
+            return
+        logger.info(
+            "Discover turn %s waits for clone request %s (%s) of project %s",
+            turn.id, request.id, "new" if created else request.status, idea.project_id,
+        )
+        if request.status == CloneStatus.AWAITING_CONFIRMATION:
+            await clone_service.notify_request(owner_id, request.id)
 
     async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:
         """The PRD and decisions a technical turn works on (feature 029); empty for product ideas."""
@@ -1503,7 +1681,7 @@ class Orchestrator:
 
     async def _broadcast_conversation(self, session: AsyncSession, idea: DiscoverIdea) -> None:
         """DISCOVER_UPDATED, and EPIC_UPDATED when a technical turn may have changed its epic."""
-        await self.broadcast_idea(idea.project_id, idea.id)
+        await self._broadcast_idea_state(session, idea)
         epic = await session.get(Epic, idea.epic_id) if idea.kind == IdeaKind.TECHNICAL and idea.epic_id else None
         if epic is not None:
             await session.refresh(epic)
@@ -1514,6 +1692,7 @@ class Orchestrator:
                     status=epic.status,
                     archived=epic.archived_at is not None,
                     product_in_review=epic.product_review_at is not None,
+                    job_state=epic_execution.job_state(epic),
                 ),
             )
 

@@ -238,6 +238,9 @@ class DiscoverTurnKind(StrEnum):
 
 class DiscoverTurnStatus(StrEnum):
     RUNNING = "running"
+    # The requester's machines are online but none has the project's clone (epic 3a00a718, D2): the turn
+    # waits for the clone, with no timeout, and goes on once it is in place (RF-16).
+    WAITING_CLONE = "waiting_clone"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"

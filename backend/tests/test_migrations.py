@@ -187,3 +187,18 @@ def test_0028_a_request_awaiting_confirmation_is_active(tmp_path: Path) -> None:
         assert conn.execute("SELECT status FROM task_cards WHERE id = 'c1'").fetchone() == ("queued",)
         index = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'uq_clone_requests_active'").fetchone()[0]
         assert "status IN ('pending', 'cloning')" in index
+
+
+def test_0029_adds_the_epic_waiting_clone_timestamp(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0029")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(epics)")}
+        # Nullable timestamp, null by default: the waiting state is only filled while the job waits (D2).
+        assert columns["waiting_clone_at"][2] == "DATETIME" and columns["waiting_clone_at"][3] == 0
+
+    command.downgrade(cfg, "0028")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(epics)")}
+        assert "waiting_clone_at" not in columns

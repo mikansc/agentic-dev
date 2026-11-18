@@ -189,16 +189,23 @@ async def discover_step(
 
 
 async def check_discover_ready(
-    session: AsyncSession, project_id: uuid.UUID, kind: IdeaKind = IdeaKind.PRODUCT
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    kind: IdeaKind = IdeaKind.PRODUCT,
+    requested_by: uuid.UUID | None = None,
 ) -> PipelineStep:
     """The project can run a turn of a `kind` conversation now: an agent is linked and a runner is online (R7).
+
+    `requested_by` is the user who triggers the turn: a machine of theirs online without the project's
+    clone lets the turn start and wait for the clone (`waiting_clone`, epic 3a00a718, D2) instead of
+    refusing it; with no runner at all it still fails with NoRunnerError (D6).
 
     Checked before creating an idea too, so no idea is left without its first turn.
     """
     step = await discover_step(session, project_id, kind)
     if step is None:
         raise DiscoverAgentMissingError(_PIPELINES[kind][2])
-    if not manager.runners_for(project_id):
+    if not manager.runners_for(project_id) and not manager.needs_clone(requested_by, project_id):
         raise NoRunnerError(NO_RUNNER)
     return step
 
@@ -215,11 +222,16 @@ def check_refining(idea: DiscoverIdea) -> None:
 
 
 async def check_can_start_turn(
-    session: AsyncSession, idea: DiscoverIdea, *, answering: bool = False
+    session: AsyncSession,
+    idea: DiscoverIdea,
+    *,
+    answering: bool = False,
+    requested_by: uuid.UUID | None = None,
 ) -> PipelineStep:
     """The preconditions of data-model.md, in its order; returns the discover step to snapshot.
 
     `answering`: the turn sends answers, which must target the pending card (checked by the caller).
+    `requested_by`: whose machines run the turn, for the clone check of `check_discover_ready` (D6).
     """
     check_refining(idea)
     if idea.kind == IdeaKind.TECHNICAL:
@@ -230,7 +242,7 @@ async def check_can_start_turn(
         raise TurnInProgressError("O agente ainda está respondendo")
     if not answering and await pending_questions(session, idea.id) is not None:
         raise QuestionsPendingError("Responda às perguntas pendentes antes de continuar")
-    return await check_discover_ready(session, idea.project_id, idea.kind)
+    return await check_discover_ready(session, idea.project_id, idea.kind, requested_by=requested_by)
 
 
 # ---------- writes ----------
@@ -333,6 +345,15 @@ async def start_turn(
     idea.touch()
     await session.flush()
     return turn
+
+
+async def active_turn_status(session: AsyncSession, idea: DiscoverIdea) -> DiscoverTurnStatus | None:
+    """The status of the idea's active turn, for DISCOVER_UPDATED (epic 3a00a718, RF-05): `waiting_clone`
+    tells the browser the turn waits for the project's clone."""
+    if idea.active_turn_id is None:
+        return None
+    turn = await session.get(DiscoverTurn, idea.active_turn_id)
+    return turn.status if turn is not None else None
 
 
 def turn_content(turn: DiscoverTurn, trigger: DiscoverMessage | None) -> str:
@@ -669,7 +690,7 @@ async def _dispatch(session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTur
 
 async def _broadcast(session: AsyncSession, idea: DiscoverIdea) -> IdeaRead:
     await session.commit()
-    await orchestrator().broadcast_idea(idea.project_id, idea.id)
+    await orchestrator().broadcast_idea(idea.project_id, idea.id, await active_turn_status(session, idea))
     return await get_idea_read(session, idea.id)
 
 
@@ -679,7 +700,7 @@ async def create_idea(
     """A new idea with the user's first message and its first turn. The turn preconditions are checked
     first, so no idea is left without a turn."""
     await project_service.get_project(session, project_id)
-    step = await check_discover_ready(session, project_id)
+    step = await check_discover_ready(session, project_id, requested_by=user_id)
     idea = DiscoverIdea(
         project_id=project_id,
         title=idea_title(text),
@@ -698,7 +719,7 @@ async def send_message(
     session: AsyncSession, idea_id: uuid.UUID, text: str, user_id: uuid.UUID | None = None
 ) -> IdeaRead:
     idea = await lock_idea(session, idea_id)
-    step = await check_can_start_turn(session, idea)
+    step = await check_can_start_turn(session, idea, requested_by=user_id)
     message = await add_message(session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text)
     turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     return await _dispatch(session, idea, turn)
@@ -744,7 +765,7 @@ async def answer_questions(
 ) -> IdeaRead:
     """Answers the pending questions card: the card becomes answered and the rendered answers start a turn (R8)."""
     idea = await lock_idea(session, idea_id)
-    step = await check_can_start_turn(session, idea, answering=True)
+    step = await check_can_start_turn(session, idea, answering=True, requested_by=user_id)
     card = await pending_questions(session, idea.id)
     if card is None or card.id != question_message_id:
         raise AnswersInvalidError(
@@ -787,7 +808,7 @@ async def retry_message(
     )
     if message.state != DiscoverMessageState.FAILED or last_user is None or last_user.id != message.id:
         raise NotRetryableError("Só a última mensagem que falhou pode ser reenviada")
-    step = await check_can_start_turn(session, idea)
+    step = await check_can_start_turn(session, idea, requested_by=user_id)
     message.state = DiscoverMessageState.NORMAL
     turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     return await _dispatch(session, idea, turn)
@@ -829,7 +850,10 @@ async def retry_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UU
         or trigger.archived_at is not None
     ):
         raise NotRetryableError("Só o último turno de conversa que falhou pode ser tentado novamente")
-    step = await check_can_start_turn(session, idea)
+    # The retried turn runs on the machines of whoever triggered it, or of the idea's author on legacy rows
+    # (D09): without that, a turn created with no requester would fail with NO_RUNNER.
+    requester = turn.requested_by_id or idea.created_by_id
+    step = await check_can_start_turn(session, idea, requested_by=requester)
 
     await session.execute(
         update(DiscoverMessage)
@@ -841,7 +865,7 @@ async def retry_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UU
         .values(archived_at=utcnow())
     )
     trigger.state = DiscoverMessageState.NORMAL
-    retried = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step)
+    retried = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step, requester)
     return await _dispatch(session, idea, retried)
 
 
@@ -953,17 +977,21 @@ async def restart_from(
 
 
 async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID) -> IdeaRead:
-    """Interrupts the running turn at once and asks the runner to stop it; a late finish is ignored (R14)."""
+    """Interrupts the running turn at once and asks the runner to stop it; a late finish is ignored (R14).
+
+    A turn waiting for the clone is interrupted too, without a JOB_CANCEL: no runner has it yet (D10)."""
     idea = await lock_idea(session, idea_id)
     turn = await session.get(DiscoverTurn, turn_id)
     if turn is None or turn.idea_id != idea.id:
         raise NotFoundError("Turno não encontrado")
     await session.refresh(turn)
-    if turn.status != DiscoverTurnStatus.RUNNING:
+    if turn.status not in (DiscoverTurnStatus.RUNNING, DiscoverTurnStatus.WAITING_CLONE):
         raise TurnNotRunningError("O turno não está em andamento")
+    running = turn.status == DiscoverTurnStatus.RUNNING
     await finish_turn(session, idea, turn, DiscoverTurnStatus.CANCELLED)
     await session.commit()
-    await orchestrator().cancel_discover_job(idea.project_id, turn.job_id)
+    if running:
+        await orchestrator().cancel_discover_job(idea.project_id, turn.job_id)
     return await _broadcast(session, idea)
 
 
@@ -971,7 +999,7 @@ async def close_idea(session: AsyncSession, idea_id: uuid.UUID, user_id: uuid.UU
     """Asks the agent for the PRD (a close turn); the draft lands on the idea when it finishes (R9)."""
     idea = await lock_idea(session, idea_id)
     check_product(idea)
-    step = await check_can_start_turn(session, idea)
+    step = await check_can_start_turn(session, idea, requested_by=user_id)
     status = await add_message(
         session,
         idea,
