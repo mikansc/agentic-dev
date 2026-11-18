@@ -143,6 +143,26 @@ describe('BoardPage', () => {
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', 'e1'));
   });
 
+  it('finds an epic by title in the selector, writes it to the URL and does not refetch the list (D2)', async () => {
+    const listEpics = vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
+    render();
+    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    expect(listEpics).toHaveBeenCalledTimes(1);
+
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'github');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      auth.title,
+    ]);
+    expect(listEpics).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole('menuitem', { name: auth.title }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+    expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
+    expect(listEpics).toHaveBeenCalledTimes(1);
+  });
+
   it('lists "Todos os épicos" first and only non-archived epics with cards, newest first (D2)', async () => {
     const archived = makeEpicSummary({ id: 'old', title: 'Arquivado', cards_total: 4, archived_at: '2026-10-25T10:00:00Z' });
     const planning = makeEpicSummary({ id: 'planning', title: 'Em planejamento', cards_total: 0 });
