@@ -21,7 +21,7 @@ DEPLOYER = {"name": "Deployer", "command": "make deploy"}
 def alembic_config(db: Path) -> Config:
     cfg = Config(str(BACKEND / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", f"sqlite+aiosqlite:///{db}")
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db}")
     return cfg
 
 
