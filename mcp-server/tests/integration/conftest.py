@@ -15,6 +15,7 @@ for _key, _value in {
     os.environ.setdefault(_key, _value)
 
 import json
+import tempfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,8 @@ from typing import Any
 import httpx
 import pytest
 from mcp import Client
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 
 import app.models  # noqa: F401
 from app.core.database import Base, db
@@ -93,41 +96,59 @@ class Env:
         return body
 
 
-async def _user(login: str, role: UserRole) -> User:
-    async with db.session() as session:
-        user = User(
-            email=f"{login}@example.com",
-            github_id=2,
-            github_login=login,
-            role=role,
-            status=UserStatus.ACTIVE,
-        )
-        session.add(user)
-        await session.commit()
-        return user
+_SCHEMA_TEMPLATE_BYTES: bytes | None = None
 
 
-async def _admin() -> tuple[User, str]:
-    """An active admin linked to GitHub, and the cookie of a session of theirs."""
+@event.listens_for(Engine, "connect")
+def _configure_sqlite_for_tests(dbapi_connection: Any, _connection_record: Any) -> None:
+    if type(dbapi_connection).__module__.startswith(("sqlite3", "sqlalchemy.dialects.sqlite")):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA synchronous = OFF")
+            cursor.execute("PRAGMA temp_store = MEMORY")
+            cursor.execute("PRAGMA cache_size = -64000")
+            cursor.execute("PRAGMA busy_timeout = 5000")
+            cursor.execute("PRAGMA journal_mode = MEMORY")
+        finally:
+            cursor.close()
+
+
+def _get_schema_template_bytes() -> bytes:
+    global _SCHEMA_TEMPLATE_BYTES
+    if _SCHEMA_TEMPLATE_BYTES is None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            template_path = Path(tmpdir) / "template.db"
+            engine = create_engine(f"sqlite:///{template_path}")
+            Base.metadata.create_all(engine)
+            engine.dispose()
+            _SCHEMA_TEMPLATE_BYTES = template_path.read_bytes()
+    return _SCHEMA_TEMPLATE_BYTES
+
+
+async def _seed_users_and_tokens() -> tuple[str, str, str, str]:
     async with db.session() as session:
-        user = User(
+        admin = User(
             email="admin@example.com",
             github_id=1,
             github_login="admin",
             role=UserRole.ADMIN,
             status=UserStatus.ACTIVE,
         )
-        session.add(user)
+        member = User(
+            email="member@example.com",
+            github_id=2,
+            github_login="member",
+            role=UserRole.MEMBER,
+            status=UserStatus.ACTIVE,
+        )
+        session.add_all([admin, member])
         await session.flush()
-        cookie = await sessions.create(session, user.id, "pytest")
+        cookie = await sessions.create(session, admin.id, "pytest")
+        write_token = (await personal_tokens.issue(session, admin.id, PersonalTokenCreate(name="mcp-write", scope="write"))).token
+        read_token = (await personal_tokens.issue(session, admin.id, PersonalTokenCreate(name="mcp-read", scope="read"))).token
+        member_token = (await personal_tokens.issue(session, member.id, PersonalTokenCreate(name="mcp-write", scope="write"))).token
         await session.commit()
-        return user, cookie
-
-
-async def _issue(owner: User, scope: str) -> str:
-    async with db.session() as session:
-        data = PersonalTokenCreate(name=f"mcp-{scope}", scope=scope)
-        return (await personal_tokens.issue(session, owner.id, data)).token
+        return cookie, write_token, read_token, member_token
 
 
 async def _granted(session: Any, user: Any, repo_url: str) -> GitHubRepo:
@@ -142,18 +163,17 @@ def _api(transport: httpx.ASGITransport, token: str) -> ApiClient:
 
 @pytest.fixture
 async def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Env]:
-    db.configure(f"sqlite+aiosqlite:///{tmp_path / 'mcp.db'}")
-    assert db.engine is not None
-    async with db.engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    db_path = tmp_path / "mcp.db"
+    db_path.write_bytes(_get_schema_template_bytes())
+    db.configure(f"sqlite+aiosqlite:///{db_path}")
     manager._runners.clear()
     manager._clients.clear()
     monkeypatch.setattr(repo_access, "require_access", _granted)
     transport = httpx.ASGITransport(app=create_app())
-    admin, cookie = await _admin()
-    write_api = _api(transport, await _issue(admin, "write"))
-    read_api = _api(transport, await _issue(admin, "read"))
-    member_api = _api(transport, await _issue(await _user("member", UserRole.MEMBER), "write"))
+    cookie, write_token, read_token, member_token = await _seed_users_and_tokens()
+    write_api = _api(transport, write_token)
+    read_api = _api(transport, read_token)
+    member_api = _api(transport, member_token)
     async with (
         httpx.AsyncClient(
             transport=transport,

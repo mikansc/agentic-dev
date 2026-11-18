@@ -153,6 +153,107 @@ async def test_shutdown_without_cancel_also_waits_for_a_job_submitted_meanwhile(
     assert all(m["status"] == "success" for m in rec.of("JOB_FINISHED"))
 
 
+async def test_cancelled_job_frees_its_slot_even_if_sending_its_result_blocks(
+    repo: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rec = Recorder()
+
+    async def emit(message: dict[str, Any]) -> None:
+        await rec(message)
+        if message.get("status") == "cancelled":
+            await asyncio.Event().wait()  # a half-open WebSocket: the send never completes (AD-160)
+
+    executor = Executor(repo.parent, emit)
+    executor.cancel_emit_timeout = 0.2
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    assert executor.slots.active == 1
+    assert executor.cancel("job-1")
+    await wait_for(lambda: executor.active_jobs == [])
+    assert executor.slots.active == 0
+    assert [m["status"] for m in rec.of("AGENT_RUN_FINISHED")] == ["cancelled"]
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["cancelled"]
+    assert "Dropped AGENT_RUN_FINISHED of cancelled job job-1" in caplog.text
+    # The freed slot takes the next job right away.
+    executor.submit(card_job([{"name": "Next", "command": "echo next"}], task_id="task-2", job_id="job-2", branch_name="feature/next"))
+    await wait_for(lambda: executor.active_jobs == [])
+    assert [m["status"] for m in rec.of("JOB_FINISHED") if m["job_id"] == "job-2"] == ["success"]
+
+
+@pytest.mark.parametrize("cancelled_by_backend", [True, False])
+async def test_new_job_of_a_card_supersedes_the_running_one(repo: Path, cancelled_by_backend: bool) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    await executor.slots.set_limit(2)  # a free slot: only the superseding keeps the two jobs apart
+    executor.submit(card_job([{"name": "Old", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    if cancelled_by_backend:  # the backend sends JOB_CANCEL of the old job before the new JOB_DISPATCH
+        executor.cancel("job-1")
+    executor.submit(card_job([{"name": "New", "command": "echo new"}], job_id="job-2"))
+    await wait_for(lambda: executor.active_jobs == [])
+    finished = {m["job_id"]: m["status"] for m in rec.of("JOB_FINISHED")}
+    assert finished == {"job-1": "cancelled", "job-2": "success"}
+    assert [m["status"] for m in rec.of("AGENT_RUN_FINISHED") if m["job_id"] == "job-1"] == ["cancelled"]
+    # The new job only started once the old one had ended.
+    order = [(m["type"], m["job_id"]) for m in rec.messages if m["type"] in ("JOB_STARTED", "JOB_FINISHED")]
+    assert order.index(("JOB_FINISHED", "job-1")) < order.index(("JOB_STARTED", "job-2"))
+    assert executor.slots.active == 0
+
+
+async def test_jobs_of_other_cards_are_not_superseded(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    await executor.slots.set_limit(2)
+    executor.submit(card_job([{"name": "One", "command": "sleep 0.5"}]))
+    executor.submit(card_job([{"name": "Two", "command": "sleep 0.5"}], task_id="task-2", job_id="job-2", branch_name="feature/two"))
+    await wait_for(lambda: executor.active_jobs == [])
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success", "success"]
+
+
+async def test_new_job_goes_on_when_the_old_one_does_not_end_in_time(
+    repo: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO", logger="agentic_runner.executor")
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    executor.supersede_timeout = 0.1
+    stuck = asyncio.create_task(asyncio.Event().wait(), name="job-stuck")
+    executor._tasks["job-stuck"], executor._cards["job-stuck"] = stuck, (PROJECT_ID, "task-1")
+    executor.submit(card_job([{"name": "New", "command": "echo new"}], job_id="job-2"))
+    await wait_for(lambda: rec.of("JOB_FINISHED"))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    assert stuck.cancelled()
+    assert "Job job-2 supersedes job-stuck of the same card" in caplog.text
+
+
+async def test_leaked_slot_is_reported(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
+    executor = Executor(repo.parent, Recorder())
+    await executor.slots.set_limit(2)
+    await executor.slots.acquire()  # a slot no job holds
+    executor.submit(card_job([{"name": "Quick", "command": "true"}]))
+    await wait_for(lambda: executor.active_jobs == [])
+    assert "Slot count diverges: 1 slot(s) taken but 0 card/epic job(s) running" in caplog.text
+
+
+async def test_runner_log_shows_each_job_lifecycle(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="agentic_runner.executor")
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    assert executor.cancel("job-1")
+    await wait_for(lambda: executor.active_jobs == [])
+    assert not executor.cancel("job-1")
+    lines = [r.getMessage() for r in caplog.records if r.name == "agentic_runner.executor"]
+    assert lines == [
+        "Job job-1 received: task task-1",
+        "Cancelling job job-1: task task-1",
+        "Job job-1 finished as cancelled: task task-1",
+        "Job job-1 left the runner: task task-1 (slots 0/1)",
+        "Cancel of job job-1 ignored: not running here",
+    ]
+
+
 def test_running_jobs_are_described_for_stop() -> None:
     from agentic_runner.executor import describe_job
 

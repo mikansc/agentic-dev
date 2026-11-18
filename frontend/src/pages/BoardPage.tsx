@@ -6,6 +6,8 @@ import styled from 'styled-components';
 import { Board } from '../components/kanban/Board';
 import { BoardSelector } from '../components/kanban/BoardSelector';
 import { CardFormDialog } from '../components/kanban/CardFormDialog';
+import { activeEpics } from '../components/kanban/epicFilter';
+import { EpicFilterSelect } from '../components/kanban/EpicFilterSelect';
 import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectLayout';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
@@ -58,6 +60,10 @@ export function BoardPage() {
     queryFn: () => api.getEpic(project.id, epicId!),
     enabled: !!epicId,
   });
+  const epics = useQuery({ queryKey: queryKeys.epics(project.id), queryFn: () => api.listEpics(project.id) });
+  const listed = activeEpics(epics.data ?? []);
+  // The filtered epic may have left the active list; getEpic still gives its title (D5).
+  const epicTitle = epicId ? listed.find((item) => item.id === epicId)?.title ?? epic.data?.title ?? '…' : 'Todos';
   const fromQuery = boardByPrefix(boards.data, requested);
   const board = fromQuery ?? defaultBoard(boards.data);
   const unknown = !!requested && !!boards.data && !fromQuery;
@@ -92,6 +98,18 @@ export function BoardPage() {
               // A new history entry per switch; the default board keeps the canonical URL, without the query.
               const prefix = next.is_default ? null : next.prefix;
               void navigate(epicId ? epicBoardPath(project.id, epicId, prefix) : boardPath(project.id, prefix));
+            }}
+          />
+          <EpicFilterSelect
+            epics={listed}
+            epicId={epicId}
+            title={epicTitle}
+            onSelect={(nextEpicId) => {
+              // The URL stays the source of truth (D3); setParams without replace records a history entry.
+              const next = new URLSearchParams(params);
+              if (nextEpicId) next.set('epic', nextEpicId);
+              else next.delete('epic');
+              setParams(next);
             }}
           />
           {epicId ? (

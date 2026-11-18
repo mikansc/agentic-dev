@@ -121,6 +121,13 @@ Nobody approves permission prompts in this run: whatever falls outside these rul
 - Do not read or write files outside the worktree, such as `~/.claude`.
 - Do not use `Monitor` and do not wait on background commands: run long commands (e.g. the test suite) in the
   foreground and wait for them to finish."""
+# Longest wait for the report of a cancelled step or job: a send stuck on a half-open WebSocket must not keep
+# the cancelled job, and its slot, alive (AD-160). The report is dropped with a warning past it.
+CANCEL_EMIT_TIMEOUT = 10.0
+# Longest wait for a card's older jobs to end before its new job goes on: the cancelled report, the agent's
+# kill grace and the read-only revert fit in it. Past it the new job proceeds; the worktree lock still keeps
+# the two apart.
+SUPERSEDE_TIMEOUT = 30.0
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
 
@@ -181,6 +188,16 @@ def describe_job(job: dict[str, Any]) -> dict[str, str]:
     else:
         info = {"kind": "discover", "label": f"turno de discover da ideia {job.get('idea_id')}"}
     return {"job_id": str(job["job_id"]), **info, "started_at": _now()}
+
+
+def job_target(job: dict[str, Any]) -> str:
+    """What a job works on, for the runner log: `task <id>`, `epic <id> (<action>)` or `idea <id>`."""
+    kind = str(job.get("type"))
+    if kind == "JOB_DISPATCH":
+        return f"task {job.get('task_id')}"
+    if kind == "EPIC_DISPATCH":
+        return f"epic {job.get('epic_id')} ({job.get('action')})"
+    return f"idea {job.get('idea_id')}"
 
 
 def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
@@ -435,6 +452,11 @@ class Executor:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         # What `stop` shows of each running job (describe_job), by job id.
         self._described: dict[str, dict[str, str]] = {}
+        # What each running job works on (job_target), for the lifecycle lines of the runner log.
+        self._targets: dict[str, str] = {}
+        # Card (project id, task id) of each running card job: a new job of the same card supersedes the older ones.
+        self._cards: dict[str, tuple[str, str]] = {}
+        self.supersede_timeout = SUPERSEDE_TIMEOUT
         # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
         self.on_jobs_change: Callable[[], None] = lambda: None
         # (project id, clone) of a job that reported its end: the client measures the clone's size in the
@@ -445,6 +467,7 @@ class Executor:
         self._maintenance: set[asyncio.Task[None]] = set()
         # Card and epic jobs running at once; follows the machine's max_parallel (feature 028, R11; D6).
         self.slots = SlotLimiter()
+        self.cancel_emit_timeout = CANCEL_EMIT_TIMEOUT
         self._worktrees: dict[str, DiscoverWorktree] = {}
 
     # ---------- projects (protocol v8) ----------
@@ -543,23 +566,60 @@ class Executor:
         if runner is None:
             logger.error("Ignoring job %s of unknown type %r", job_id, message.get("type"))
             return
+        target = job_target(message)
+        logger.info("Job %s received: %s", job_id, target)
+        if message.get("type") == "JOB_DISPATCH":
+            # The card's older jobs, taken now: the new job cancels and waits for them before its slot (AD-160).
+            card = (str(message.get("project_id")), str(message.get("task_id")))
+            older = [task for other, task in self._tasks.items() if self._cards.get(other) == card]
+            runner = functools.partial(self.run_card_job, supersedes=older)
+            self._cards[job_id] = card
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
         self._described[job_id] = describe_job(message)
+        self._targets[job_id] = target
         task.add_done_callback(lambda _: self._job_done(job_id))
         self.on_jobs_change()
 
     def _job_done(self, job_id: str) -> None:
         self._tasks.pop(job_id, None)
         self._described.pop(job_id, None)
+        self._cards.pop(job_id, None)
+        target = self._targets.pop(job_id, "?")
+        logger.info("Job %s left the runner: %s (slots %d/%d)", job_id, target, self.slots.active, self.slots.limit)
+        # Only running card and epic jobs hold slots: more taken slots than them means one leaked.
+        holders = sum(1 for info in self._described.values() if info["kind"] in ("card", "epic"))
+        if self.slots.active > holders:
+            logger.warning(
+                "Slot count diverges: %d slot(s) taken but %d card/epic job(s) running", self.slots.active, holders
+            )
         self.on_jobs_change()
 
     def cancel(self, job_id: str | None) -> bool:
         task = self._tasks.get(str(job_id)) if job_id else None
         if task is None:
+            logger.info("Cancel of job %s ignored: not running here", job_id)
             return False
+        logger.info("Cancelling job %s: %s", job_id, self._targets.get(str(job_id), "?"))
         task.cancel()
         return True
+
+    @staticmethod
+    def _log_finished(result: dict[str, Any], target: str) -> None:
+        logger.info("Job %s finished as %s: %s", result.get("job_id"), result.get("status"), target)
+
+    async def _report(self, message: dict[str, Any]) -> None:
+        """Sends a step's or job's result; a cancelled one waits at most `cancel_emit_timeout` (AD-160)."""
+        if message.get("status") != "cancelled":
+            await self.emit(message)
+            return
+        try:
+            await asyncio.wait_for(self.emit(message), self.cancel_emit_timeout)
+        except TimeoutError:
+            logger.warning(
+                "Dropped %s of cancelled job %s: not sent within %.0f s",
+                message.get("type"), message.get("job_id"), self.cancel_emit_timeout,
+            )
 
     @property
     def maintenance_tasks(self) -> list[asyncio.Task[None]]:
@@ -735,7 +795,7 @@ class Executor:
             result["finished_at"] = _now()
             if (usage := parser.usage) is not None:
                 result["usage"] = usage
-            await self.emit(result)
+            await self._report(result)
 
     async def _run_steps(
         self,
@@ -760,7 +820,24 @@ class Executor:
         lock, outside the `origin_lock`, before JOB_STARTED. A failure ends the job before any agent."""
         await worktrees.prepare(path, job.get("setup_command"), log)
 
-    async def run_card_job(self, job: dict[str, Any]) -> None:
+    async def _supersede(self, job_id: str, older: Sequence[asyncio.Task[None]]) -> None:
+        """Cancels the card's older jobs and waits for them to leave, so two jobs of a card never run at once
+        nor hold two slots (AD-160). A job already being cancelled (JOB_CANCEL) is only waited for."""
+        pending = [task for task in older if not task.done()]
+        if not pending:
+            return
+        for task in pending:
+            if not task.cancelling():
+                logger.info("Job %s supersedes %s of the same card: cancelling it", job_id, task.get_name())
+                task.cancel()
+        _, left = await asyncio.wait(pending, timeout=self.supersede_timeout)
+        if left:
+            logger.warning(
+                "Job %s goes on while %s of the same card did not end within %.0f s",
+                job_id, ", ".join(task.get_name() for task in left), self.supersede_timeout,
+            )
+
+    async def run_card_job(self, job: dict[str, Any], supersedes: Sequence[asyncio.Task[None]] = ()) -> None:
         task_id, job_id = job["task_id"], job["job_id"]
 
         async def log(stream: str, chunk: str) -> None:
@@ -769,6 +846,7 @@ class Executor:
         result: dict[str, Any] = {"type": "JOB_FINISHED", "task_id": task_id, "job_id": job_id}
         clone: Path | None = None
         try:
+            await self._supersede(str(job_id), supersedes)
             # Order of contracts/runner-protocol.md: slot -> clone -> worktree lock -> worktree -> JOB_STARTED -> steps.
             # The clone is resolved inside the slot so jobs keep their dispatch order (a first prune takes time).
             async with self.slots:
@@ -805,7 +883,8 @@ class Executor:
             logger.exception("Job %s failed", job_id)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
-        await self.emit(result)
+        self._log_finished(result, job_target(job))
+        await self._report(result)
         self._clone_used(job, clone)
 
     async def _card_actions(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
@@ -888,7 +967,8 @@ class Executor:
             logger.exception("Epic job %s (%s) failed", job_id, action)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
-        await self.emit(result)
+        self._log_finished(result, job_target(job))
+        await self._report(result)
         self._clone_used(job, clone)
 
     async def _epic_finalize_pr(self, job: dict[str, Any], clone: Path, log: Log) -> dict[str, Any]:
@@ -1048,5 +1128,6 @@ class Executor:
             result.update(status="failed", error=str(exc))
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             result["usage"] = usage
-        await self.emit(result)
+        self._log_finished(result, job_target(job))
+        await self._report(result)
         self._clone_used(job, clone)
