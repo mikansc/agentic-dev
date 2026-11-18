@@ -67,6 +67,9 @@ class CardStatus(StrEnum):
     IDLE = "idle"
     QUEUED = "queued"  # column has agents but no runner online yet
     WAITING_SLOT = "waiting_slot"  # runner online but no free slot
+    # Runner online but none of the requester's machines has the project's clone (epic 3a00a718, D2):
+    # waits for the clone request, with no timeout (RF-03, RF-04).
+    WAITING_CLONE = "waiting_clone"
     RUNNING = "running"
     READY_FOR_REVIEW = "ready_for_review"  # success without auto_advance
     SUCCESS = "success"
@@ -246,11 +249,17 @@ class DiscoverTurnStatus(StrEnum):
 class CloneStatus(StrEnum):
     """Lifecycle of a clone request of one project on one machine (D4)."""
 
-    PENDING = "pending"  # created, CLONE_REQUEST not acknowledged by progress yet
+    # Opened by a dispatch without the clone (RF-01): nothing reaches the machine before the user confirms
+    # (RF-09); the machine is the one pre-selected, and the confirmation may pick another (RF-06).
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    PENDING = "pending"  # confirmed, CLONE_REQUEST not acknowledged by progress yet
     CLONING = "cloning"  # the runner reported progress
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    REFUSED = "refused"  # the user refused the confirmation (RF-08)
 
 
 # At most one request per (project, machine) in these statuses (partial unique index, D4).
-ACTIVE_CLONE_STATUSES = (CloneStatus.PENDING, CloneStatus.CLONING)
+ACTIVE_CLONE_STATUSES = (CloneStatus.AWAITING_CONFIRMATION, CloneStatus.PENDING, CloneStatus.CLONING)
+# Confirmed and handed to the machine: the only ones the runner reports on.
+IN_FLIGHT_CLONE_STATUSES = (CloneStatus.PENDING, CloneStatus.CLONING)

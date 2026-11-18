@@ -1,7 +1,7 @@
 """Clone requests of a project on a machine and the last size measured of each clone (epic 3a00a718, D3, D4).
 
-A request is active while `pending` or `cloning`; the partial unique index keeps one active request per
-(project, machine), so two clicks on "Clonar" share the same request (RF-21).
+A request is active while `awaiting_confirmation`, `pending` or `cloning`; the partial unique index keeps one
+active request per (project, machine), so two clicks on "Clonar" share the same request (RF-21).
 """
 
 import uuid
@@ -18,7 +18,7 @@ from app.models.types import str_enum
 CLONE_PHASE_MAX = 60
 CLONE_CATEGORY_MAX = 40
 # The literal of ACTIVE_CLONE_STATUSES, as the index predicate needs it.
-ACTIVE_CLONE = text("status IN ('pending', 'cloning')")
+ACTIVE_CLONE = text("status IN ('awaiting_confirmation', 'pending', 'cloning')")
 
 
 class CloneRequest(UUIDPrimaryKey, Timestamps, Base):
