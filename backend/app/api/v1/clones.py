@@ -38,6 +38,20 @@ async def clone_project(
     return await clone_service.machine_state(session, project, runner)
 
 
+@router.post(
+    "/{project_id}/clones/{runner_id}/rescan", response_model=MachineCloneRead, status_code=status.HTTP_202_ACCEPTED
+)
+async def rescan_machine(
+    project_id: uuid.UUID, runner_id: uuid.UUID, user: CurrentUserDep, session: SessionDep
+) -> MachineCloneRead:
+    """"Verificar agora" (RF-26, D11): the machine scans its root now and answers with RUNNER_REPOS, which
+    resumes the items waiting for a clone made by hand (RF-27). Returns the row as it is: the change arrives
+    as CLONE_STATE. Another user's machine is refused with 403 (RNF-02), an offline one with 409."""
+    project = await project_service.get_project(session, project_id)
+    runner = await clone_service.rescan(session, user.id, runner_id)
+    return await clone_service.machine_state(session, project, runner)
+
+
 @router.get("/{project_id}/clone-requests/pending", response_model=PendingCloneRead)
 async def pending_clone(project_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> PendingCloneRead:
     """The project's clone request waiting for the user's confirmation, so a reload shows the modal again (D9)."""

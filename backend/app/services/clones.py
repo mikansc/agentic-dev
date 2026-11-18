@@ -30,7 +30,7 @@ from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
 from app.models.enums import ACTIVE_CLONE_STATUSES, IN_FLIGHT_CLONE_STATUSES
 from app.models.mixins import utcnow
 from app.schemas.clone import CloneConfirmationRead, CloneMachineOption, CloneRequestRead, MachineCloneRead
-from app.schemas.ws_messages import CloneRequestMsg, CloneRequestStateEvent, CloneStateEvent
+from app.schemas.ws_messages import CloneRequestMsg, CloneRequestStateEvent, CloneStateEvent, RunnerRescan
 from app.services import runners as runner_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
 from app.services.errors import (
@@ -382,6 +382,18 @@ async def request_clone(session: AsyncSession, user_id: uuid.UUID, project: Proj
     else:
         logger.info("Clone %s of project %s on runner %s already active", request.id, project.id, conn.name)
     return request
+
+
+async def rescan(session: AsyncSession, user_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
+    """"Verificar agora" (RF-26, D11): RUNNER_RESCAN to the user's machine, which answers with RUNNER_REPOS; a
+    clone made by hand then lets the items waiting on it go on (RF-27). Another user's machine is refused with
+    403 (RNF-02), an offline one with 409."""
+    runner = await owned_runner(session, user_id, runner_id)
+    conn = manager.get_runner(runner.id)
+    if conn is None or not await manager.send_to_runner(conn, RunnerRescan()):
+        raise NoRunnerError("A máquina está offline")
+    logger.info("Rescan of the root folder requested on runner %s", conn.name)
+    return runner
 
 
 # ---------- the clone a dispatch asks for (RF-01, RF-06 to RF-09, D4, D9) ----------
