@@ -63,6 +63,9 @@ async def confirm_clone(
     if request.status == CloneStatus.SUCCEEDED:
         # The machine already had the clone: the items go on right away (RF-16).
         await orchestrator.resume_waiting_clone(user.id, project.id)
+    elif request.status == CloneStatus.FAILED:
+        # The machine disconnected on the send: nothing will report on this request (RF-20).
+        await orchestrator.fail_waiting_clone(user.id, project.id, clone_service.failure_error(request))
     return request
 
 

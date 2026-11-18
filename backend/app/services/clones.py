@@ -167,6 +167,13 @@ async def finish(
     return request
 
 
+def failure_error(request: CloneRequest) -> str:
+    """The error of the items that waited on a failed request (RF-20): the runner's message carries the
+    category's label, the guidance and git's output (RF-18)."""
+    detail = request.message or f"categoria {request.category or 'outro'}"
+    return f"Não foi possível clonar o repositório: {detail}"
+
+
 async def fail(session: AsyncSession, request: CloneRequest, category: str, message: str) -> None:
     """Ends a request the backend could not hand to the machine (e.g. the socket closed on the send)."""
     forget_progress(request.id)

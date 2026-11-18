@@ -18,6 +18,7 @@ from starlette.websockets import WebSocketDisconnected
 from app.core.config import get_settings
 from app.core.current_user import CurrentUser
 from app.core.database import db
+from app.models import CloneStatus
 from app.schemas.ws_messages import (
     RUNNER_PROTOCOL_VERSION,
     AgentRunFinished,
@@ -137,7 +138,9 @@ async def clone_progress(conn: RunnerConnection, msg: CloneProgress) -> None:
 
 
 async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
-    """CLONE_RESULT: ends the request; the clone itself reaches the served projects by RUNNER_REPOS (RF-15)."""
+    """CLONE_RESULT: ends the request; the clone itself reaches the served projects by RUNNER_REPOS (RF-15), which
+    the runner sends first. The owner's cards waiting for the clone then go on (RF-16), or fail with the classified
+    message after a definitive failure (RF-20). Cards cancelled meanwhile are not waiting anymore (RF-23)."""
     async with db.session() as session:
         request = await clone_service.finish(
             session,
@@ -156,8 +159,14 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
         "" if msg.cloned or msg.status != "success" else " (already cloned)",
         "" if request is not None else " (unknown or already ended)",
     )
-    if request is not None:
-        await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
+    if request is None:
+        return
+    await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
+    await clone_service.notify_request(conn.owner_id, request.id)
+    if request.status == CloneStatus.SUCCEEDED:
+        await orchestrator.resume_waiting_clone(conn.owner_id, request.project_id)
+    else:
+        await orchestrator.fail_waiting_clone(conn.owner_id, request.project_id, clone_service.failure_error(request))
 
 
 async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
