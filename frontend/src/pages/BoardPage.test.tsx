@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RUNNER_OFFLINE_LINK, RUNNER_OFFLINE_TEXT } from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
@@ -10,6 +11,7 @@ import {
   makeBoardColumns,
   makeCard,
   makeEpic,
+  makeEpicSummary,
   makeMe,
   makeRunner,
   renderWithProviders,
@@ -20,10 +22,37 @@ import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 const main = makeBoard();
 const spec = makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false, description: 'Fluxo speckit' });
+const auth = makeEpicSummary({
+  id: 'e1',
+  title: 'Autenticação via GitHub',
+  cards_total: 2,
+  updated_at: '2026-10-20T10:00:00Z',
+});
+const billing = makeEpicSummary({
+  id: 'e2',
+  title: 'Cobrança recorrente',
+  cards_total: 1,
+  updated_at: '2026-10-10T10:00:00Z',
+});
 
 const render = (route = '/projects/p1/board') =>
   renderWithProviders(withProject(<BoardPage />), { route, path: '/projects/:projectId/board' });
 const location = () => screen.getByTestId('location');
+
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(-1)}>
+      Voltar
+    </button>
+  );
+}
+
+const renderWithBack = (route = '/projects/p1/board') =>
+  renderWithProviders(withProject(<><BoardPage /><BackButton /></>), {
+    route,
+    path: '/projects/:projectId/board',
+  });
 
 // The board shown comes from ?board=PREFIX (feature 026, R13).
 describe('BoardPage', () => {
@@ -86,7 +115,7 @@ describe('BoardPage', () => {
     const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ board_id: 'b2' }));
     render('/projects/p1/board?board=SPEC');
     await userEvent.click(await screen.findByRole('button', { name: /novo card/i }));
-    expect(screen.getByLabelText(/épico/i)).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Épico' })).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/título/i), 'Nova spec');
     await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
     expect(create).toHaveBeenCalledWith('p1', { title: 'Nova spec', description: '', epic_id: null, board_id: 'b2' });
@@ -96,9 +125,116 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: 'Auth' }));
     render('/projects/p1/board?board=SPEC&epic=e1');
     expect(await screen.findByText('Épico: Auth')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Épico: Auth' })).toBeInTheDocument();
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b2', 'e1'));
     await userEvent.click(screen.getByRole('button', { name: 'Remover filtro do épico' }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
+    expect(await screen.findByRole('button', { name: 'Épico: Todos' })).toBeInTheDocument();
+  });
+
+  it('chooses an epic from the selector, writing it to the URL and filtering the board (D3)', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
+    render();
+    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: auth.title }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+    expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
+    await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', 'e1'));
+  });
+
+  it('finds an epic by title in the selector, writes it to the URL and does not refetch the list (D2)', async () => {
+    const listEpics = vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
+    render();
+    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    expect(listEpics).toHaveBeenCalledTimes(1);
+
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'github');
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      auth.title,
+    ]);
+    expect(listEpics).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole('menuitem', { name: auth.title }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+    expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
+    expect(listEpics).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists "Todos os épicos" first and only non-archived epics with cards, newest first (D2)', async () => {
+    const archived = makeEpicSummary({ id: 'old', title: 'Arquivado', cards_total: 4, archived_at: '2026-10-25T10:00:00Z' });
+    const planning = makeEpicSummary({ id: 'planning', title: 'Em planejamento', cards_total: 0 });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([billing, archived, planning, auth]);
+    render();
+    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      auth.title,
+      billing.title,
+    ]);
+  });
+
+  it('returns to "Todos os épicos" when all epics are chosen', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
+    render('/projects/p1/board?epic=e1');
+    await userEvent.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Todos os épicos' }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
+    expect(await screen.findByRole('button', { name: 'Épico: Todos' })).toBeInTheDocument();
+    await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', undefined));
+  });
+
+  it('restores the previous epic when the browser goes back (D3)', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
+    vi.spyOn(api, 'getEpic').mockImplementation(async (_projectId, id) =>
+      makeEpic(id === billing.id ? { id: billing.id, title: billing.title } : { id: auth.id, title: auth.title }),
+    );
+    renderWithBack();
+    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: auth.title }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+
+    await userEvent.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
+    await userEvent.click(screen.getByRole('menuitem', { name: billing.title }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e2'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+    expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
+  });
+
+  it('keeps the epic filter when switching boards (D3)', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([auth]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
+    render('/projects/p1/board?epic=e1');
+    await screen.findByRole('button', { name: `Épico: ${auth.title}` });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Quadro' }), 'b2');
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC&epic=e1'));
+    expect(screen.getByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
+  });
+
+  it('shows the title from getEpic for a filtered epic that left the active list (D5)', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([auth]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'gone', title: 'Épico antigo' }));
+    render('/projects/p1/board?epic=gone');
+    const trigger = await screen.findByRole('button', { name: 'Épico: Épico antigo' });
+    await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', 'gone'));
+    await userEvent.click(trigger);
+    expect(screen.queryByRole('menuitem', { name: 'Épico antigo' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Todos os épicos' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('keeps the selector visible with only "Todos os épicos" without active epics', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([
+      makeEpicSummary({ id: 'planning', title: 'Em planejamento', cards_total: 0 }),
+      makeEpicSummary({ id: 'old', title: 'Arquivado', cards_total: 2, archived_at: '2026-10-25T10:00:00Z' }),
+    ]);
+    render();
+    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Todos os épicos']);
   });
 });
 

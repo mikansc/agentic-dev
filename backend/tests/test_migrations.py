@@ -3,17 +3,12 @@ from pathlib import Path
 
 import pytest
 from alembic import command
-from alembic.config import Config
 
 from tests.test_migration_0002_data import alembic_config
 
-BACKEND = Path(__file__).resolve().parents[1]
-
 
 def test_migration_matches_models(tmp_path: Path) -> None:
-    cfg = Config(str(BACKEND / "alembic.ini"))
-    cfg.set_main_option("script_location", str(BACKEND / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", f"sqlite+aiosqlite:///{tmp_path / 'm.db'}")
+    cfg = alembic_config(tmp_path / "m.db")
     command.upgrade(cfg, "head")
     command.check(cfg)  # raises if models drifted from the migrations
     command.downgrade(cfg, "base")

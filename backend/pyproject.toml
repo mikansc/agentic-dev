@@ -29,6 +29,7 @@ dev = [
     "mypy>=1.10",
     "pytest-timeout>=2.4.0",
     "respx>=0.21",
+    "pytest-xdist>=3.8.0",
 ]
 
 [tool.uv.sources]
@@ -47,6 +48,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 timeout = 30
+addopts = ["-n", "auto", "--dist", "worksteal"]
 markers = ["real_github: check repository access against a mocked GitHub instead of granting it"]
 
 [tool.mypy]
