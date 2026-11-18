@@ -23,6 +23,11 @@ def test_default_home_follows_the_environment(monkeypatch: pytest.MonkeyPatch, t
     assert config.default_home() == Path.home() / ".agentic-runner"
 
 
+def test_clones_dir_is_under_the_home(tmp_path: Path) -> None:
+    # Markers of the clones in progress (D7) live in `<home>/clones`.
+    assert config.clones_dir(tmp_path) == tmp_path / "clones"
+
+
 def test_save_writes_0600_inside_a_0700_home_and_loads_back(tmp_path: Path) -> None:
     home = tmp_path / "home"
     path = config.save_config(home, sample(tmp_path))

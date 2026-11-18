@@ -9,7 +9,9 @@ machine's own git and gh configuration. The clone goes to `<root>/<repo>`:
    another `origin`, or a folder that is not empty, fails without touching the folder.
 3. `git clone --filter=blob:none --progress` into a hidden sibling folder `.agentic-clone-<repo>-<request_id>`,
    renamed to `<root>/<repo>` once complete (D7). A failure or a cancellation removes that folder, and only it:
-   the destination and any folder the clone did not create are never removed (RF-17, RNF-03).
+   the destination and any folder the clone did not create are never removed (RF-17, RNF-03). Before the folder
+   is created, a marker `<runner home>/clones/<request_id>.json` records it, so a runner starting after a crash
+   removes exactly the folder it had created (`cleanup_markers`, D7).
 4. A failure is classified by `classify_failure` (RF-18); a network failure gets one new attempt, any other none
    (RF-19). Each attempt is logged (RNF-07).
 5. CLONE_PROGRESS at most once per second (RF-14, RNF-06); `on_cloned` (RUNNER_REPOS right away, RF-15, and
@@ -21,13 +23,16 @@ Clones run outside the SlotLimiter: they never take one of the machine's job slo
 import asyncio
 import collections
 import contextlib
+import json
 import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 # Prefix of the folders of clones in progress under the root; `repos.scan` skips them (hidden).
 TEMP_PREFIX = ".agentic-clone-"
+# A request id names the temporary folder and the marker file, so it must be a single safe path segment.
+_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# Suffix of the marker files under `<home>/clones` (D7).
+MARKER_SUFFIX = ".json"
 PROGRESS_INTERVAL_SECONDS = 1.0
 # Failure categories of CLONE_RESULT (RF-18).
 AUTH_PERMISSION = "auth_permission"
@@ -162,15 +171,20 @@ class Cloner:
         send: Send,
         on_cloned: OnCloned | None = None,
         retry_delay: float = RETRY_DELAY_SECONDS,
+        markers_dir: Path | None = None,
     ) -> None:
         self.root_dir = root_dir
         self.send = send
         self.on_cloned = on_cloned
         # Wait before the new attempt of a network failure (RF-19); tests pass 0.
         self.retry_delay = retry_delay
+        # Markers of the clones in progress (D7); None keeps no marker (standalone tests).
+        self.markers_dir = markers_dir
         # One clone at a time per destination folder (RF-22).
         self._locks: dict[Path, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        # Startup and reconnections may clean at the same time: one cleanup at a time (D14).
+        self._cleanup_lock = asyncio.Lock()
 
     @property
     def active(self) -> list[str]:
@@ -198,8 +212,114 @@ class Cloner:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
+    async def cleanup_markers(self) -> None:
+        """Removes the temporary folders and markers a previous run left behind (D7).
+
+        Only a well-formed marker naming an absolute folder directly under the current root, with the prefix
+        and the request id of the clone's folder, is acted on: a symlink there is unlinked and a directory is
+        removed, never a regular file or anything else (RF-17, RNF-03). A request still running here is left
+        alone, and the marker is removed only after its folder is gone, so a failed removal is retried on the
+        next start. Markers that are not ours are kept untouched."""
+        directory = self.markers_dir
+        if directory is None:
+            return
+        async with self._cleanup_lock:
+            await self._cleanup_once(directory)
+
+    async def _cleanup_once(self, directory: Path) -> None:
+        try:
+            markers = sorted(directory.iterdir())
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            logger.warning("Clone cleanup: could not read %s: %s", directory, exc)
+            return
+        for marker in markers:
+            try:
+                await self._cleanup_marker(marker)
+            except OSError as exc:
+                logger.warning("Clone cleanup: could not handle %s: %s", marker, exc)
+
+    async def _cleanup_marker(self, marker: Path) -> None:
+        if marker.suffix != MARKER_SUFFIX or marker.is_symlink() or not marker.is_file():
+            return
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.warning("Clone cleanup: invalid marker %s kept for inspection", marker)
+            return
+        if not isinstance(data, dict):
+            logger.warning("Clone cleanup: invalid marker %s kept for inspection", marker)
+            return
+        request_id, path = data.get("request_id"), data.get("path")
+        if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id) or marker.stem != request_id:
+            logger.warning("Clone cleanup: marker %s does not match its request; kept for inspection", marker)
+            return
+        if request_id in self._tasks or not isinstance(path, str):
+            return
+        temp = Path(path)
+        root = self.root_dir.resolve()
+        # The parent is resolved, not the entry: a symlink directly under the root is ours to unlink.
+        if not temp.is_absolute() or temp.parent.resolve() != root:
+            logger.warning("Clone cleanup: %s points outside the current root; marker %s kept", temp, marker)
+            return
+        if not temp.name.startswith(TEMP_PREFIX) or not temp.name.endswith(f"-{request_id}"):
+            logger.warning("Clone cleanup: %s is not a temporary folder of %s; marker kept", temp, request_id)
+            return
+        if temp.is_symlink():
+            temp.unlink()
+        elif temp.is_dir():
+            await asyncio.to_thread(shutil.rmtree, temp, True)
+        else:
+            # A regular file (or anything else) is not a folder this clone created: never removed.
+            return
+        if temp.exists() or temp.is_symlink():
+            return  # the removal failed: the marker stays for the next start
+        marker.unlink(missing_ok=True)
+        logger.info("Clone cleanup: removed the temporary folder %s left by %s", temp, request_id)
+
+    def _marker_path(self, request_id: str) -> Path | None:
+        return None if self.markers_dir is None else self.markers_dir / f"{request_id}{MARKER_SUFFIX}"
+
+    @staticmethod
+    def _write_marker(marker: Path, request_id: str, project_id: str, temp: Path) -> None:
+        """Records the temporary folder atomically, before it exists, so a crash leaves a trail (D7)."""
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "request_id": request_id,
+            "project_id": project_id,
+            "path": str(temp),
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        fd, tmp = tempfile.mkstemp(dir=marker.parent, prefix=f".{marker.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
+                json.dump(data, file, ensure_ascii=False)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(tmp, marker)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    @staticmethod
+    def _remove_marker(marker: Path | None, temp: Path) -> None:
+        """Removes the marker once its folder is gone; while the folder is there the marker stays."""
+        if marker is None or temp.exists() or temp.is_symlink():
+            return
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Clone: could not remove %s: %s", marker, exc)
+
     async def _run(self, request_id: str, project_id: str, repo_url: str) -> None:
         base = {"request_id": request_id, "project_id": project_id}
+        if not _REQUEST_ID.fullmatch(request_id):
+            # It would name the temporary folder and the marker: never let it change the path.
+            logger.warning("Clone of project %s: invalid request_id %r", project_id, request_id)
+            await self.send({"type": "CLONE_RESULT", **base, "status": "failed", "category": OTHER,
+                             "message": f"Identificador de clone inválido: {request_id!r}"})
+            return
         expected, name = normalize_remote(repo_url), repo_name(repo_url)
         if expected is None or name is None:
             logger.warning("Clone %s of project %s: invalid repo_url %r", request_id, project_id, repo_url)
@@ -238,6 +358,15 @@ class Cloner:
                 f"A pasta temporária {temp} já existe e não foi criada por este clone. Remova-a e clone de novo.",
             ))
         # From here on, whatever is at `temp` was created by this clone, and only it is removed on a failure (RF-17).
+        # The marker goes first, so even a crash right after the mkdir leaves the trail for the next start (D7).
+        marker = self._marker_path(base["request_id"])
+        if marker is not None:
+            try:
+                self._write_marker(marker, base["request_id"], base["project_id"], temp)
+            except OSError as exc:
+                return self._failed(base, dest, Failure(
+                    OTHER, f"Não foi possível registrar o clone em andamento em {marker}: {exc}. Nenhuma pasta foi criada."
+                ))
         try:
             self.root_dir.mkdir(parents=True, exist_ok=True)
             for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -259,6 +388,7 @@ class Cloner:
             return self._failed(base, dest, classify_failure(None, f"Não foi possível concluir o clone em {dest}: {exc}"))
         finally:
             await self._remove(temp)
+            self._remove_marker(marker, temp)
         return {"type": "CLONE_RESULT", **base, "status": "success", "cloned": True, "path": str(dest)}
 
     @staticmethod

@@ -75,6 +75,7 @@ class RunnerClient:
         executor_factory: Callable[["RunnerClient"], Executor],
         *,
         root_dir: Path,
+        markers_dir: Path | None = None,
         repos_interval: float = repos.SCAN_INTERVAL_SECONDS,
         max_backoff: float = 30.0,
         buffer_size: int = 5000,
@@ -91,8 +92,9 @@ class RunnerClient:
         self.max_backoff = max_backoff
         self.on_status = on_status or (lambda _: None)
         self.executor = executor_factory(self)
-        # CLONE_REQUEST (v9): clones under the root, outside the executor's job slots (RNF-05).
-        self.cloner = Cloner(root_dir, self.send, self._cloned)
+        # CLONE_REQUEST (v9): clones under the root, outside the executor's job slots (RNF-05). The markers
+        # under the runner home let a restart remove a temporary folder a crashed clone left (D7).
+        self.cloner = Cloner(root_dir, self.send, self._cloned, markers_dir=markers_dir)
         # Size of the clones on disk, measured in the background (REPO_STATS, D13): after a clone and after
         # each job, turn or epic action that used the clone, outside the job slots (RNF-04).
         self.sizes = SizeMeter(self.send)
@@ -124,6 +126,8 @@ class RunnerClient:
 
     async def run_forever(self, stop: asyncio.Event | None = None) -> None:
         stop = stop or asyncio.Event()
+        # A clone interrupted by a crash or a stop left a temporary folder: remove it before cloning again (D7).
+        await self.cloner.cleanup_markers()
         attempt = 0
         try:
             while not stop.is_set():
@@ -151,6 +155,8 @@ class RunnerClient:
         self.on_status(f"connecting to {self.url}")
         async with connect(self.url, open_timeout=10, ping_interval=20) as ws:
             # One session for the whole machine (v8): it serves every project cloned under the root.
+            # A clone of a previous session that ended abruptly is cleaned before the scan reports the root.
+            await self.cloner.cleanup_markers()
             self.repos = await repos.scan(self.root_dir)
             await ws.send(
                 json.dumps(

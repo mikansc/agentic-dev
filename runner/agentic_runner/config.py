@@ -19,6 +19,8 @@ from urllib.parse import urlparse, urlunparse
 
 HOME_ENV = "AGENTIC_RUNNER_HOME"
 CONFIG_FILE = "config.toml"
+# Markers of the clones in progress, under the runner home: a restarted runner cleans what a crash left (D7).
+CLONES_DIR = "clones"
 WHOAMI_PATH = "/api/v1/runner/whoami"
 RUNNER_WS_PATH = "/ws/runners"
 DEFAULT_SERVER_URL = "http://localhost:8000"
@@ -64,6 +66,11 @@ def default_home() -> Path:
 
 def config_path(home: Path) -> Path:
     return home / CONFIG_FILE
+
+
+def clones_dir(home: Path) -> Path:
+    """Folder of the markers of the clones in progress (D7): `<home>/clones`."""
+    return home / CLONES_DIR
 
 
 def ensure_home(home: Path) -> None:

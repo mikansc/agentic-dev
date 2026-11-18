@@ -1,6 +1,7 @@
 """Clone by the project settings (protocol v9, epic 3a00a718, D6, D7, RF-13, RF-22, RNF-08)."""
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -387,3 +388,153 @@ async def test_a_temporary_folder_it_did_not_create_is_never_removed(root: Path,
     assert (result["status"], result["category"]) == ("failed", DESTINATION_CONFLICT)
     assert (temp / "someone-else.txt").read_text() == "keep me"
     assert attempts(calls) == 0
+
+
+# Markers under the runner home (D7): they let a restart remove a clone a crash interrupted.
+
+
+@pytest.fixture
+def markers(tmp_path: Path) -> Path:
+    return tmp_path / "home" / "clones"
+
+
+def marker_file(markers: Path, request_id: str = "req-1") -> Path:
+    return markers / f"{request_id}.json"
+
+
+def leave_marker(markers: Path, request_id: str, path: Path) -> Path:
+    markers.mkdir(parents=True, exist_ok=True)
+    marker = marker_file(markers, request_id)
+    marker.write_text(json.dumps({
+        "request_id": request_id, "project_id": "proj-1", "path": str(path),
+        "created_at": "2026-01-01T00:00:00+00:00",
+    }))
+    return marker
+
+
+async def test_marker_is_written_before_the_folder_and_removed_with_the_clone(
+    root: Path, markers: Path, tmp_path: Path, fake_git: Callable[[str], Path]
+) -> None:
+    capture = tmp_path / "marker-seen-by-git.json"
+    # The marker must already be there when git starts writing the temporary folder.
+    fake_git(f'mkdir -p "$5"\ncp "{marker_file(markers)}" "{capture}"')
+    sent = Recorder()
+    await run(Cloner(root, sent, markers_dir=markers, retry_delay=0), request())
+    assert sent.of("CLONE_RESULT")[0]["status"] == "success"
+    data = json.loads(capture.read_text())
+    assert (data["request_id"], data["project_id"]) == ("req-1", "proj-1")
+    assert data["path"] == str(root / f"{TEMP_PREFIX}demo-req-1")
+    # The folder reached the destination: the marker is gone.
+    assert list(markers.iterdir()) == []
+
+
+async def test_marker_is_removed_after_a_failed_clone(
+    root: Path, markers: Path, fake_git: Callable[[str], Path]
+) -> None:
+    fake_git(f'{PARTIAL}\necho "fatal: something nobody expected" >&2\nexit 128')
+    sent = Recorder()
+    await run(Cloner(root, sent, markers_dir=markers, retry_delay=0), request())
+    assert sent.of("CLONE_RESULT")[0]["status"] == "failed"
+    assert list(markers.iterdir()) == []
+
+
+async def test_a_marker_that_cannot_be_saved_fails_before_touching_the_root(
+    root: Path, markers: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(marker: Path, request_id: str, project_id: str, temp: Path) -> None:
+        raise OSError(13, "Permission denied")
+
+    monkeypatch.setattr(Cloner, "_write_marker", staticmethod(refuse))
+    sent = Recorder()
+    await run(Cloner(root, sent, markers_dir=markers), request())
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", OTHER)
+    assert "Permission denied" in result["message"]
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("request_id", ["../escape", "a/b", ".."])
+async def test_an_unsafe_request_id_never_names_a_path(
+    root: Path, markers: Path, request_id: str
+) -> None:
+    sent = Recorder()
+    await run(Cloner(root, sent, markers_dir=markers), request(request_id))
+    [result] = sent.of("CLONE_RESULT")
+    assert (result["status"], result["category"]) == ("failed", OTHER)
+    assert not root.exists()
+
+
+async def test_cleanup_removes_a_folder_left_by_a_crashed_clone(root: Path, markers: Path) -> None:
+    temp = root / f"{TEMP_PREFIX}demo-req-1"
+    temp.mkdir(parents=True)
+    (temp / "partial").write_text("half")
+    marker = leave_marker(markers, "req-1", temp)
+    await Cloner(root, Recorder(), markers_dir=markers).cleanup_markers()
+    assert not temp.exists()
+    assert not marker.exists()
+
+
+async def test_cleanup_unlinks_a_symlink_and_keeps_what_it_points_to(
+    root: Path, markers: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "keep"
+    target.mkdir()
+    (target / "file").write_text("keep me")
+    root.mkdir()
+    temp = root / f"{TEMP_PREFIX}demo-req-1"
+    temp.symlink_to(target)
+    marker = leave_marker(markers, "req-1", temp)
+    await Cloner(root, Recorder(), markers_dir=markers).cleanup_markers()
+    assert not temp.is_symlink()
+    assert (target / "file").read_text() == "keep me"
+    assert not marker.exists()
+
+
+async def test_cleanup_never_removes_what_the_marker_does_not_describe(
+    root: Path, markers: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    foreign = root / f"{TEMP_PREFIX}demo-other"
+    foreign.mkdir(parents=True)
+    regular = root / f"{TEMP_PREFIX}demo-req-3"
+    regular.write_text("not a folder")
+    kept = [
+        leave_marker(markers, "req-1", outside),  # not under the root
+        leave_marker(markers, "req-2", foreign),  # not the folder of request 2
+        leave_marker(markers, "req-3", regular),  # a regular file, not a folder
+    ]
+    await Cloner(root, Recorder(), markers_dir=markers).cleanup_markers()
+    assert outside.is_dir() and foreign.is_dir() and regular.is_file()
+    assert all(marker.exists() for marker in kept)
+
+
+async def test_cleanup_keeps_markers_that_are_not_valid(root: Path, markers: Path) -> None:
+    markers.mkdir(parents=True)
+    marker = marker_file(markers)
+    marker.write_text("not json")
+    renamed = markers / "other.json"
+    renamed.write_text(json.dumps({"request_id": "req-1", "path": str(root), "project_id": "p"}))
+    await Cloner(root, Recorder(), markers_dir=markers).cleanup_markers()
+    assert marker.read_text() == "not json"
+    assert renamed.exists()
+
+
+async def test_cleanup_leaves_a_clone_that_is_running_here(
+    root: Path, markers: Path, fake_git: Callable[[str], Path]
+) -> None:
+    # A git that holds the temporary folder open: the folder and the marker are still in use.
+    fake_git('mkdir -p "$5"\nsleep 30')
+    cloner = Cloner(root, Recorder(), markers_dir=markers)
+    task = cloner.submit(request())
+    assert task is not None
+    for _ in range(100):
+        if root.is_dir() and any(p.name.startswith(TEMP_PREFIX) for p in root.iterdir()):
+            break
+        await asyncio.sleep(0.05)
+    temp = root / f"{TEMP_PREFIX}demo-req-1"
+    assert temp.is_dir() and marker_file(markers).exists()
+    await cloner.cleanup_markers()
+    assert temp.is_dir() and marker_file(markers).exists()
+    await cloner.shutdown()
+    assert not temp.exists() and not marker_file(markers).exists()
