@@ -310,7 +310,8 @@ class Orchestrator:
         queue = [
             item
             for item in queue
-            if not isinstance(item, Epic) or self.connections.has_runner_for(item.requested_by_id, item.project_id)
+            if not isinstance(item, Epic)
+            or self.connections.has_runner_for(item.requested_by_id, item.project_id, any_machine=True)
         ]
         positions: dict[uuid.UUID, int] = {}
         for owner_id in sorted({item.requested_by_id for item in queue if item.requested_by_id is not None}):
@@ -318,7 +319,7 @@ class Orchestrator:
                 item
                 for item in await self._owner_queue(session, owner_id, (CardStatus.WAITING_SLOT,))
                 if not isinstance(item, Epic)
-                or self.connections.has_runner_for(owner_id, item.project_id)
+                or self.connections.has_runner_for(owner_id, item.project_id, any_machine=True)
             ]
             positions.update({item.id: position for position, item in enumerate(owner_queue, start=1)})
         items: list[SlotQueueItem] = []
@@ -354,9 +355,9 @@ class Orchestrator:
                         # A queued card waits for a machine with the project's clone; a card dispatched
                         # while a machine is online is never queued (the clone-less fallback applies
                         # directly, D6, D17).
-                        if not self.connections.has_serving_runner_for(owner_id, item.project_id):
+                        if not self.connections.has_runner_for(owner_id, item.project_id):
                             continue
-                    if self.connections.pick_runner(owner_id, item.project_id) is None:
+                    if self.connections.pick_runner(owner_id, item.project_id, any_machine=isinstance(item, Epic)) is None:
                         continue
                     # The head of the queue takes the free slot: no "queue not empty" check.
                     if isinstance(item, Epic):
@@ -369,7 +370,7 @@ class Orchestrator:
                 leftover = [
                     card
                     for card in await self._owner_cards(session, owner_id, (CardStatus.QUEUED,))
-                    if self.connections.has_serving_runner_for(owner_id, card.project_id)
+                    if self.connections.has_runner_for(owner_id, card.project_id)
                 ]
                 for card in leftover:
                     card.status = CardStatus.WAITING_SLOT
@@ -1183,11 +1184,11 @@ class Orchestrator:
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
                 return
-            if not self.connections.has_runner_for(owner_id, epic.project_id):
+            if not self.connections.has_runner_for(owner_id, epic.project_id, any_machine=True):
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
                 await self.broadcast_epic(epic)
                 return
-            runner = self.connections.pick_runner(owner_id, epic.project_id)
+            runner = self.connections.pick_runner(owner_id, epic.project_id, any_machine=True)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
             ):
@@ -1234,7 +1235,7 @@ class Orchestrator:
     async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
         """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
         project = await session.get(Project, epic.project_id)
-        runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id, slots=False)
+        runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id, slots=False, any_machine=True)
         if project is None or runner is None or epic.job_id is not None:
             return False
         if epic.job_action is None:
@@ -1260,7 +1261,7 @@ class Orchestrator:
             if project_id is not None:
                 query = query.where(Epic.project_id == project_id)
             for epic in (await session.scalars(query)).all():
-                if self.connections.has_runner_for(epic.requested_by_id, epic.project_id):
+                if self.connections.has_runner_for(epic.requested_by_id, epic.project_id, any_machine=True):
                     await self.dispatch_pr_job(session, epic)
 
     async def run_pr_poller(self) -> None:
@@ -1314,7 +1315,7 @@ class Orchestrator:
         Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
         False is returned; the outcome is committed either way.
         """
-        runner = self.connections.pick_runner(turn.requested_by_id, idea.project_id, slots=False)
+        runner = self.connections.pick_runner(turn.requested_by_id, idea.project_id, slots=False, any_machine=True)
         project = await session.get(Project, idea.project_id)
         assert project is not None
         trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
