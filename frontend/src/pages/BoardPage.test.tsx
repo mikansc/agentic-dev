@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CLONE_MISSING_LINK,
+  CLONE_RESCAN_LABEL,
   CLONE_MISSING_TEXT,
   CLONE_REVIEW_LABEL,
   RUNNER_OFFLINE_LINK,
@@ -351,6 +352,22 @@ describe('BoardPage runner offline banner', () => {
     );
     await userEvent.click(await screen.findByRole('button', { name: CLONE_REVIEW_LABEL }));
     expect(reviewClone).toHaveBeenCalled();
+  });
+
+  // RF-26, RF-28: the persistent warning asks every online machine of the user to scan its root now.
+  it('"Verificar agora" in the clone banner rescans the online machines', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner(),
+      makeRunner({ id: 'r2', name: 'desktop' }),
+      makeRunner({ id: 'r3', name: 'off', online: false }),
+    ]);
+    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue({} as never);
+    renderBoard([{ ...mine, status: 'waiting_clone' }]);
+    const banner = await screen.findByTestId('clone-missing-banner');
+    await userEvent.click(within(banner).getByRole('button', { name: CLONE_RESCAN_LABEL }));
+    await waitFor(() => expect(rescan).toHaveBeenCalledTimes(2));
+    expect(rescan).toHaveBeenCalledWith('p1', 'r1');
+    expect(rescan).toHaveBeenCalledWith('p1', 'r2');
   });
 
   it('does not show the clone banner for a colleague\'s card waiting for the clone', async () => {

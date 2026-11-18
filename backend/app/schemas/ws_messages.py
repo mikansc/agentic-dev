@@ -456,6 +456,13 @@ class DiscoverDispatch(_Msg):
     step: StepSpec
 
 
+class RunnerRescan(_Msg):
+    """"Verificar agora" (v9, D5, RF-26): the runner scans its root now and answers with RUNNER_REPOS, so a clone
+    made by hand is recognized without waiting for the periodic scan."""
+
+    type: Literal["RUNNER_RESCAN"] = "RUNNER_RESCAN"
+
+
 class CloneRequestMsg(_Msg):
     """Clones the project at `<root>/<repo>` (v9, D5, D6). No credential travels here (RNF-01): the runner
     clones with the machine's own git and gh."""

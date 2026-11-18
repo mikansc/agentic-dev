@@ -28,7 +28,7 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027;
 # v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028; v7: epics, feature 029;
 # v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17;
-# v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT and REPO_STATS, epic 3a00a718, D5).
+# v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT, RUNNER_RESCAN and REPO_STATS, epic 3a00a718, D5).
 PROTOCOL_VERSION = 9
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
@@ -248,11 +248,11 @@ class RunnerClient:
                     self.repos = current
                     logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
-    async def report_repos(self) -> None:
+    async def report_repos(self, *, always: bool = False) -> None:
         """Scans the root now and sends RUNNER_REPOS when the clones changed, without waiting for the
-        periodic scan (RF-15)."""
+        periodic scan (RF-15); `always` sends it even when nothing changed, as the answer to RUNNER_RESCAN."""
         current = await repos.scan(self.root_dir)
-        if current != self.repos:
+        if always or current != self.repos:
             self.repos = current
             await self.send({"type": "RUNNER_REPOS", "repos": current})
             logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
@@ -276,6 +276,10 @@ class RunnerClient:
         elif kind == "CLONE_REQUEST":
             self.on_status(f"clone requested: project {message.get('project_id')}")
             self.cloner.submit(message)
+        elif kind == "RUNNER_RESCAN":
+            # "Verificar agora" (RF-26): a clone made by hand is reported without waiting for the periodic scan.
+            self.on_status("rescan requested")
+            await self.report_repos(always=True)
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")

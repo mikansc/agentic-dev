@@ -238,6 +238,9 @@ export const api = {
     data<ProjectClones>(http.get(`/projects/${id}/clones`)).then((r) => r.machines),
   /** "Clonar": starts the clone on the machine right away; a second click returns the same request. */
   cloneProject: (id: string, runnerId: string) => data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}`)),
+  /** "Verificar agora": the machine scans its root now, so a clone made by hand is recognized (RF-26). */
+  rescanMachine: (id: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}/rescan`)),
   /** The clone a card asked for, waiting for the current user's confirmation; null when there is none (D9). */
   getPendingClone: (id: string) =>
     data<{ request: CloneConfirmation | null }>(http.get(`/projects/${id}/clone-requests/pending`)).then((r) => r.request),

@@ -30,7 +30,7 @@ from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
 from app.models.enums import ACTIVE_CLONE_STATUSES, IN_FLIGHT_CLONE_STATUSES
 from app.models.mixins import utcnow
 from app.schemas.clone import CloneConfirmationRead, CloneMachineOption, CloneRequestRead, MachineCloneRead
-from app.schemas.ws_messages import CloneRequestMsg, CloneRequestStateEvent, CloneStateEvent
+from app.schemas.ws_messages import CloneRequestMsg, CloneRequestStateEvent, CloneStateEvent, RunnerRescan
 from app.services import runners as runner_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
 from app.services.errors import (
@@ -384,6 +384,18 @@ async def request_clone(session: AsyncSession, user_id: uuid.UUID, project: Proj
     return request
 
 
+async def rescan(session: AsyncSession, user_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
+    """"Verificar agora" (RF-26, D11): RUNNER_RESCAN to the user's machine, which answers with RUNNER_REPOS; a
+    clone made by hand then lets the items waiting on it go on (RF-27). Another user's machine is refused with
+    403 (RNF-02), an offline one with 409."""
+    runner = await owned_runner(session, user_id, runner_id)
+    conn = manager.get_runner(runner.id)
+    if conn is None or not await manager.send_to_runner(conn, RunnerRescan()):
+        raise NoRunnerError("A máquina está offline")
+    logger.info("Rescan of the root folder requested on runner %s", conn.name)
+    return runner
+
+
 # ---------- the clone a dispatch asks for (RF-01, RF-06 to RF-09, D4, D9) ----------
 
 
@@ -491,6 +503,27 @@ async def pending_confirmation(
     """The project's request waiting for the user's confirmation, so a reload shows the modal again (D9)."""
     request = await owner_request(session, user_id, project.id)
     return await confirmation(session, request, project, connections) if request is not None else None
+
+
+async def settle_found(
+    session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID, runner_id: uuid.UUID
+) -> tuple[CloneRequest, uuid.UUID] | None:
+    """The machine reported the project's clone (RUNNER_REPOS) while the owner's request still waited for the
+    confirmation, e.g. a clone made by hand (RF-27, D10): the request ends as succeeded on that machine, with
+    nothing sent to any machine, so the modal closes. Returns the request and the machine it was pre-selected on;
+    None when no request was waiting for the confirmation."""
+    async with _owner_lock(owner_id):
+        request = await owner_request(session, owner_id, project_id)
+        if request is None or request.status != CloneStatus.AWAITING_CONFIRMATION:
+            return None
+        preselected = request.runner_id
+        request.runner_id = runner_id
+        request.status = CloneStatus.SUCCEEDED
+        request.percent = 100
+        request.finished_at = utcnow()
+        await session.commit()
+        logger.info("Clone request %s ended: project %s found on runner %s", request.id, project_id, runner_id)
+        return request, preselected
 
 
 async def notify_request(owner_id: uuid.UUID, request_id: uuid.UUID) -> None:

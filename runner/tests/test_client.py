@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
-from agentic_runner import __version__
+from agentic_runner import __version__, repos
 from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
 from tests.conftest import PROJECT_ID, REPO_URL, card_job, git
@@ -340,6 +340,36 @@ async def test_a_new_clone_is_reported_with_runner_repos(repo: Path, tmp_path: P
         assert fake.of("RUNNER_REPOS")[1]["repos"] == ["acme/repo"]
         await asyncio.sleep(0.3)
         assert len(fake.of("RUNNER_REPOS")) == 2
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+def test_the_root_is_scanned_every_60_seconds_by_default(repo: Path) -> None:
+    """RF-25: without any click, a clone made by hand is recognized within 60 s."""
+    assert repos.SCAN_INTERVAL_SECONDS == 60
+    assert make_client(1, "good", repo).repos_interval == 60
+
+
+async def test_rescan_reports_a_clone_made_by_hand_right_away(repo: Path, tmp_path: Path) -> None:
+    """RF-26: RUNNER_RESCAN scans the root now and answers with RUNNER_REPOS, even when nothing changed."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        # A long periodic scan: only the rescan can send RUNNER_REPOS in this test.
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo, repos_interval=3600)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_RESCAN"}))
+        await wait_until(lambda: fake.of("RUNNER_REPOS"))
+        assert fake.of("RUNNER_REPOS")[0]["repos"] == ["acme/repo"]
+        api = tmp_path / "api"
+        subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
+        git(api, "remote", "set-url", "origin", "https://github.com/Acme/API.git")
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_RESCAN"}))
+        await wait_until(lambda: len(fake.of("RUNNER_REPOS")) == 2)
+        assert fake.of("RUNNER_REPOS")[1]["repos"] == ["acme/api", "acme/repo"]
+        assert client.repos == ["acme/api", "acme/repo"]
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)

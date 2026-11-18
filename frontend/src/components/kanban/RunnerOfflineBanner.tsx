@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useContext } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
@@ -6,8 +6,8 @@ import { useCurrentUserId } from '../../hooks/useCurrentUsername';
 import { useMyRunners } from '../../hooks/useMyRunners';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectSettingsPath, RUNNER_PATH } from '../../routes/paths';
-import { api } from '../../services/api';
-import { Button } from '../../styles/ui';
+import { api, errorMessage } from '../../services/api';
+import { Button, ErrorText } from '../../styles/ui';
 import { ProjectContext } from '../layout/ProjectLayout';
 import type { TaskCard } from '../../types/api';
 
@@ -16,6 +16,7 @@ export const RUNNER_OFFLINE_LINK = 'Ver como iniciar o runner';
 export const CLONE_MISSING_TEXT = 'O projeto não está clonado nas suas máquinas online: estes cards aguardam o clone.';
 export const CLONE_MISSING_LINK = 'Ver o clone nas propriedades';
 export const CLONE_REVIEW_LABEL = 'Revisar pedido de clone';
+export const CLONE_RESCAN_LABEL = 'Verificar agora';
 
 const Banner = styled.p`
   margin: 0 0 12px;
@@ -65,6 +66,12 @@ export function RunnerOfflineBanner({ projectId, boardId, epicId }: Props) {
     queryFn: () => api.getPendingClone(projectId),
     enabled: Boolean(anyOnline && hasOwnQueuedCards(board.data, currentUserId, 'waiting_clone')),
   });
+  // "Verificar agora" (RF-26, RF-28): every online machine of the user scans its root now; a clone made by hand
+  // then lets these cards go on, and the banner goes away with their CARD_UPDATED (RF-27).
+  const rescan = useMutation({
+    mutationFn: () =>
+      Promise.all((runners ?? []).filter((r) => r.online).map((r) => api.rescanMachine(projectId, r.id))),
+  });
   // Waits for the runner list: unknown is not offline.
   if (!runners) return null;
   if (anyOnline) {
@@ -77,7 +84,11 @@ export function RunnerOfflineBanner({ projectId, boardId, epicId }: Props) {
             {CLONE_REVIEW_LABEL}
           </Button>
         )}
+        <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
+          {CLONE_RESCAN_LABEL}
+        </Button>
         <Link to={projectSettingsPath(projectId)}>{CLONE_MISSING_LINK}</Link>
+        {rescan.error && <ErrorText as="span" role="alert">{errorMessage(rescan.error)}</ErrorText>}
       </Banner>
     );
   }

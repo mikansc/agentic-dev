@@ -121,11 +121,26 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
         # The machine can now take the owner's queued work in the projects it just started serving (AD-137),
         # including the cards, epic jobs and discover turns that waited for those clones (epic 3a00a718, RF-16).
         for project_id in sorted(added):
+            await settle_found_clone(conn, project_id)
             await orchestrator.requeue_waiting_clone(conn.owner_id, project_id)
             await orchestrator.resume_waiting_discover_turns(conn.owner_id, project_id)
         await orchestrator.drain_queue(conn.owner_id)
         for project_id in sorted(added):
             await orchestrator.check_feature_prs(project_id)
+
+
+async def settle_found_clone(conn: RunnerConnection, project_id: uuid.UUID) -> None:
+    """A clone the machine reported while the owner's request waited for the confirmation, e.g. made by hand
+    after a failure or a refusal (RF-27, D10): the request ends and the modal closes in every tab of the owner."""
+    async with db.session() as session:
+        settled = await clone_service.settle_found(session, conn.owner_id, project_id, conn.runner_id)
+    if settled is None:
+        return
+    request, preselected = settled
+    await clone_service.notify_request(conn.owner_id, request.id)
+    await clone_service.notify_state(conn.owner_id, project_id, conn.runner_id)
+    if preselected != conn.runner_id:
+        await clone_service.notify_state(conn.owner_id, project_id, preselected)
 
 
 async def clone_progress(conn: RunnerConnection, msg: CloneProgress) -> None:
