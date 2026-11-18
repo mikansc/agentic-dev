@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from tests.conftest import machine_online, register_runner, sync_runner
 from tests.test_dispatch_requester import _card, _move, _project
 from tests.test_waiting_clone import card_of, clone_requests, next_of, no_clone_machine
+from tests.test_websocket_protocol import wait_for
 
 
 def pending(client: TestClient, project: dict[str, Any]) -> dict[str, Any] | None:
@@ -56,7 +57,10 @@ def test_confirming_sends_the_clone_to_the_chosen_machine_only(client: TestClien
         assert again.status_code == 200 and again.json()["status"] == "pending"
         assert sync_runner(alpha) == sync_runner(beta) == []
         assert pending(client, project) is None
-    assert card_of(client, card)["status"] == "waiting_clone"
+    # beta left with the clone in flight: the request fails and the card that waited on it fails too (RF-24).
+    wait_for(lambda: card_of(client, card)["status"] == "runner_disconnected")
+    failed = card_of(client, card)
+    assert (failed["status"], failed["last_error"]) == ("runner_disconnected", "runner desconectado durante o clone")
 
 
 def test_refusing_fails_the_waiting_cards_and_a_retry_asks_again(client: TestClient) -> None:

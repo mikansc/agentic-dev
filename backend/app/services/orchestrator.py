@@ -695,6 +695,34 @@ class Orchestrator:
         cards = await self._queued_cards(session, project_id, (CardStatus.WAITING_CLONE,))
         return [card for card in cards if card.requested_by_id == owner_id]
 
+    async def _fail_cards_after_lost_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """The cards waiting for the clone the machine took with it become `runner_disconnected`
+        (RF-24, CA-14). Only when no other active request of the project remains: with one, the clone can
+        still arrive and the cards keep waiting (D19). The retry of such a card passes through the clone
+        detection again and opens a new request (D10)."""
+        async with db.session() as session:
+            if await clone_service.owner_request(session, owner_id, project_id) is not None:
+                waiting = await self._waiting_clone(session, owner_id, project_id)
+                logger.info(
+                    "Project %s has another active clone request: %d waiting card(s) keep waiting",
+                    project_id, len(waiting),
+                )
+                return
+            cards = await self._waiting_clone(session, owner_id, project_id)
+            for card in cards:
+                card.status = CardStatus.RUNNER_DISCONNECTED
+                card.last_error = clone_service.RUNNER_LOST_MESSAGE
+                card.current_job_id = None
+                card.queued_at = None
+            if cards:
+                await session.commit()
+                for card in cards:
+                    await self.broadcast_card(card)
+        logger.info(
+            "Clone of project %s lost with its machine: %d waiting card(s) fail as runner_disconnected",
+            project_id, len(cards),
+        )
+
     async def _send_card_job(
         self,
         session: AsyncSession,
@@ -946,7 +974,7 @@ class Orchestrator:
             await self.check_feature_prs(project_id)
 
     async def on_runner_lost(self, conn: RunnerConnection) -> None:
-        """Runner disconnected or missed heartbeats: its in-flight jobs can no longer complete."""
+        """Runner disconnected or missed heartbeats: its in-flight jobs and clones can no longer complete."""
         async with db.session() as session:
             for job_id in conn.active_jobs:
                 await self._close_runs(session, job_id, "runner_disconnected")
@@ -971,6 +999,13 @@ class Orchestrator:
                 else:
                     await self._fail_discover_job(session, job_id, discover_service.RUNNER_LOST)
             conn.active_jobs.clear()
+            # A clone this machine had in flight ends now: nothing can deliver its result anymore (RF-24, D18).
+            lost_clones = await clone_service.fail_in_flight(session, conn.runner_id)
+        for request in lost_clones:
+            await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
+            await clone_service.notify_request(conn.owner_id, request.id)
+        for project_id in sorted({request.project_id for request in lost_clones}):
+            await self._fail_cards_after_lost_clone(conn.owner_id, project_id)
         await self.notify_runner_status(conn.owner_id, conn.projects)
 
     # ---------- agent runs ----------

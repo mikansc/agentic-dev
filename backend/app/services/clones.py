@@ -48,6 +48,9 @@ logger = logging.getLogger(__name__)
 PROGRESS_MIN_INTERVAL_SECONDS = 1.0
 # The error of the items that waited on a refused request (RF-08), and the request's message.
 REFUSED_MESSAGE = "Clone recusado pelo usuário"
+# A machine that went away with a clone in flight ends its request with this category and message (RF-24, D18).
+RUNNER_LOST_CATEGORY = "runner_disconnected"
+RUNNER_LOST_MESSAGE = "runner desconectado durante o clone"
 
 _owner_locks: dict[uuid.UUID, asyncio.Lock] = {}
 # Last progress written of each active request: (monotonic time, phase).
@@ -182,6 +185,30 @@ async def fail(session: AsyncSession, request: CloneRequest, category: str, mess
     request.message = message
     request.finished_at = utcnow()
     await session.commit()
+
+
+async def fail_in_flight(session: AsyncSession, runner_id: uuid.UUID) -> list[CloneRequest]:
+    """Ends the requests this machine had in flight when it disconnected (RF-24, D18).
+
+    Nothing can finish them now, and a request failed this way is never reopened by itself: the user's
+    retry of the card passes through the clone detection again and opens a new one (D10, D21)."""
+    requests = list(
+        await session.scalars(
+            select(CloneRequest).where(
+                CloneRequest.runner_id == runner_id,
+                CloneRequest.status.in_(IN_FLIGHT_CLONE_STATUSES),
+            )
+        )
+    )
+    for request in requests:
+        forget_progress(request.id)
+        request.status = CloneStatus.FAILED
+        request.category = RUNNER_LOST_CATEGORY
+        request.message = RUNNER_LOST_MESSAGE
+        request.finished_at = utcnow()
+    if requests:
+        await session.commit()
+    return requests
 
 
 async def record_stats(

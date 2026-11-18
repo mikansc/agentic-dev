@@ -214,3 +214,38 @@ def test_stats_keep_the_last_measurement(client: TestClient) -> None:
 )
 def test_public_repo_url_drops_credentials(url: str, expected: str) -> None:
     assert clones.public_repo_url(url) == expected
+
+
+def test_runner_lost_fails_only_its_requests_in_flight(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    in_flight, _ = _create(project, runner)
+    _progress(in_flight.id, runner.id, "Receiving objects", 10)
+    other_machine, _ = _create(project, make_runner(name="other"))
+
+    async def fail(session: AsyncSession) -> list[CloneRequest]:
+        return await clones.fail_in_flight(session, runner.id)
+
+    [failed] = run_db(fail)
+    assert failed.id == in_flight.id
+    assert (failed.status, failed.category, failed.message) == (
+        CloneStatus.FAILED,
+        "runner_disconnected",
+        "runner desconectado durante o clone",
+    )
+    assert failed.finished_at is not None
+    # The other machine's request is untouched, and a repeated call has nothing left to end.
+    [still] = [request for request in _requests() if request.id == other_machine.id]
+    assert still.status == CloneStatus.PENDING
+    assert run_db(fail) == []
+
+
+def test_runner_lost_ignores_requests_that_had_already_ended(client: TestClient) -> None:
+    project, runner = make_project(client), make_runner()
+    request, _ = _create(project, runner)
+    _set_status(request.id, CloneStatus.SUCCEEDED)
+
+    async def fail(session: AsyncSession) -> list[CloneRequest]:
+        return await clones.fail_in_flight(session, runner.id)
+
+    assert run_db(fail) == []
+    assert _requests()[0].status == CloneStatus.SUCCEEDED
