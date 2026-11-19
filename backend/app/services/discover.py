@@ -929,7 +929,10 @@ async def restart_from(
     cut, epic = await restartable_message(session, idea, message_id)
     if idea.active_turn_id is not None:
         raise TurnInProgressError("O agente ainda está respondendo")
-    step = await check_discover_ready(session, idea.project_id, idea.kind)
+    # The new turn runs on the machines of whoever restarted, or of the idea's author without an actor:
+    # a turn with no requester would fail with NO_RUNNER.
+    requester = actor_id or idea.created_by_id
+    step = await check_discover_ready(session, idea.project_id, idea.kind, requested_by=requester)
     impact = await restart_impact(session, idea, cut, epic)
     trigger = await _restart_trigger(session, idea, cut)
     round_ = None
@@ -967,7 +970,7 @@ async def restart_from(
         epic.product_review_at = now
         epic.updated_at = now
     trigger.state = DiscoverMessageState.NORMAL
-    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step)
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step, requester)
     read = await _dispatch(session, idea, turn)
     if epic is not None:
         from app.services.epic_archive import broadcast_epic  # deferred: it imports the orchestrator
