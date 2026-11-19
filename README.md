@@ -426,6 +426,22 @@ API: `GET /api/v1/settings`, `PUT /api/v1/settings` e `POST /api/v1/settings/res
 respondem `403` sem `settings.manage`). Decisão registrada em
 [`specs/009-global-app-settings/adr-0006-global-app-settings.md`](specs/009-global-app-settings/adr-0006-global-app-settings.md).
 
+## Documentação da API (Swagger)
+
+O backend serve a especificação OpenAPI em `/openapi.json`, o Swagger UI em `/docs` e o ReDoc em `/redoc`. Em
+dev, abra pelo endereço do frontend (`http://localhost:5173/docs`): o Vite encaminha as três rotas ao backend, e
+o "Try it out" com a sessão do navegador passa na checagem de `Origin` das escritas. Em `http://localhost:8000/docs`
+as escritas com o cookie respondem `403 origin_not_allowed`.
+
+O botão **Authorize** aceita um token de acesso (`BearerAuth`, cole o `agd_pat_...` sem o `Bearer`), que dispensa
+a checagem de `Origin` e fica salvo ao recarregar a página. Valem as regras de sempre: token `read` só lê, token
+`runner` só chega a `/api/v1/runner/whoami` e `/api/v1/tokens*` exige a sessão (`CookieAuth`). WebSockets
+(`/ws/*`) e `/mcp` ficam fora da especificação.
+
+| Variável (servidor) | Uso |
+| --- | --- |
+| `AGENTIC_OPENAPI_ENABLED` | `false` desliga `/openapi.json`, `/docs` e `/redoc` (respondem 404); padrão `true`. |
+
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e

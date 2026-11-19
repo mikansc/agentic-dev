@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     # Host header values accepted at /mcp (e.g. ["my-app.onrender.com"]); empty turns off the MCP SDK's
     # DNS rebinding protection, which only guards unauthenticated local servers (research R6).
     mcp_allowed_hosts: list[str] = []
+    # Serves the API docs: /openapi.json, Swagger UI at /docs and ReDoc at /redoc (#154). Off, all three 404.
+    openapi_enabled: bool = True
 
     @field_validator("database_url")
     @classmethod

@@ -39,6 +39,7 @@ from app.api.v1 import (
 from app.core.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
+from app.core.openapi import install_openapi
 from app.core.spa import SpaStaticFiles
 from app.services.epic_archive import backfill_report_snapshots
 from app.services.errors import DomainError
@@ -109,7 +110,17 @@ def create_app() -> FastAPI:
     leftover = [name for name in REMOVED_SETTINGS if name in os.environ]
     if leftover:
         logger.warning("Ignoring removed settings (sign-in is now with GitHub): %s", ", ".join(leftover))
-    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    docs = settings.openapi_enabled
+    app = FastAPI(
+        title=settings.app_name,
+        lifespan=lifespan,
+        openapi_url="/openapi.json" if docs else None,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        # The token typed in "Authorize" survives a reload of /docs.
+        swagger_ui_parameters={"persistAuthorization": True, "docExpansion": "none"},
+    )
+    install_openapi(app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

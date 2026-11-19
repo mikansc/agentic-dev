@@ -100,6 +100,9 @@ No painel do serviço → **Environment**:
   aceitar o domínio do serviço. Vazio aceita qualquer host (o token continua obrigatório).
 - **`AGENTIC_MCP_HTTP_ENABLED`**: `false` desliga o `/mcp` (responde 404) sem afetar a UI nem a API.
 
+A documentação da API (`/docs`, `/redoc` e `/openapi.json`) fica aberta por padrão; **`AGENTIC_OPENAPI_ENABLED`**
+`false` a desliga (responde 404). Ver "Documentação da API (Swagger)" no README principal.
+
 ## Como o plano gratuito se comporta
 
 | Situação | O que acontece |
