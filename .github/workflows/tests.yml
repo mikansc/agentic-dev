@@ -3,9 +3,11 @@ name: Tests
 on:
   pull_request:
     branches: [main]
+  # Manual run from the Actions tab: every project, regardless of changed files.
+  workflow_dispatch:
 
 concurrency:
-  group: tests-${{ github.event.pull_request.number }}
+  group: tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -16,13 +18,14 @@ jobs:
     name: Detect changed projects
     runs-on: ubuntu-latest
     outputs:
-      backend: ${{ steps.filter.outputs.backend }}
-      mcp-server: ${{ steps.filter.outputs.mcp-server }}
-      runner: ${{ steps.filter.outputs.runner }}
-      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.backend == 'true' }}
+      mcp-server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.mcp-server == 'true' }}
+      runner: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.runner == 'true' }}
+      frontend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.frontend == 'true' }}
     steps:
       - uses: actions/checkout@v7.0.1
       - id: filter
+        if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@v4.0.3
         with:
           filters: |
