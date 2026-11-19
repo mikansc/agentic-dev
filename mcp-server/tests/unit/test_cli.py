@@ -47,7 +47,7 @@ def test_stdout_carries_only_protocol_messages() -> None:
         line = process.stdout.readline()
         assert line, "server exited before answering"
         replies.append(json.loads(line))
-    process.stdin.close()
+    # communicate() flushes and closes stdin: the EOF that makes the server exit.
     rest, stderr = process.communicate(timeout=30)
     replies += [json.loads(line) for line in rest.splitlines() if line.strip()]
 
