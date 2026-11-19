@@ -396,9 +396,9 @@
     "semantic_hash": ""
   },
   "backend/app/core/config.py": {
-    "mtime": 1793150636.6917129,
-    "seen": 1794915905.872841,
-    "ast_hash": "ca1ee740b42da9b842bcb01c18969edf",
+    "mtime": 1795082447.0898175,
+    "seen": 1795082517.232173,
+    "ast_hash": "7ed78742821732035f58842eab15c7be",
     "semantic_hash": ""
   },
   "backend/app/core/constants.py": {
@@ -450,9 +450,9 @@
     "semantic_hash": ""
   },
   "backend/app/main.py": {
-    "mtime": 1795077439.15391,
-    "seen": 1795077453.117346,
-    "ast_hash": "fb62e0c56a6785d39ccc3ac2d39bdd5f",
+    "mtime": 1795082447.2001164,
+    "seen": 1795082517.232182,
+    "ast_hash": "a7144af538c272a41c753b903b5ebb72",
     "semantic_hash": ""
   },
   "backend/app/models/__init__.py": {
@@ -978,9 +978,9 @@
     "semantic_hash": ""
   },
   "backend/tests/conftest.py": {
-    "mtime": 1794972479.706731,
-    "seen": 1794972486.969515,
-    "ast_hash": "e0b0216e44c181e5facdc6dc0870bd5b",
+    "mtime": 1795081437.7596717,
+    "seen": 1795081840.707875,
+    "ast_hash": "269b5fe980949e29b3a074edd8172bf7",
     "semantic_hash": ""
   },
   "backend/tests/fixtures/handoff_cases.json": {
@@ -3108,9 +3108,9 @@
     "semantic_hash": ""
   },
   "frontend/vite.config.ts": {
-    "mtime": 1793150636.7375877,
-    "seen": 1794915905.873163,
-    "ast_hash": "f8c60859117f34e5adc867847fb370ce",
+    "mtime": 1795082401.0770488,
+    "seen": 1795082408.090976,
+    "ast_hash": "3f1d2ec3b25e6d99ccf001d42975fe57",
     "semantic_hash": ""
   },
   "mcp-server/agentic_mcp/__init__.py": {
@@ -3690,15 +3690,15 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795077439.1512325,
-    "seen": 1795077453.117803,
-    "ast_hash": "9397e6640e985c561f16aa7b9a8ea3cc",
+    "mtime": 1795082501.0338407,
+    "seen": 1795082517.232636,
+    "ast_hash": "6589d285c28248cf6406c584e62518b9",
     "semantic_hash": ""
   },
   "deploy/README.md": {
-    "mtime": 1793978328.2335455,
-    "seen": 1794915905.873234,
-    "ast_hash": "1b86c6f4611285ca49c8cd766cf39b2c",
+    "mtime": 1795082501.1341085,
+    "seen": 1795082517.232637,
+    "ast_hash": "d0486f6052ee2c04b5e9f0c19442cb1a",
     "semantic_hash": ""
   },
   "docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md": {
@@ -6093,6 +6093,18 @@
     "mtime": 1795079449.7494333,
     "seen": 1795079459.818244,
     "ast_hash": "caee52047803b4c925e3da5637c9c327",
+    "semantic_hash": ""
+  },
+  "backend/app/core/openapi.py": {
+    "mtime": 1795082485.842992,
+    "seen": 1795082517.232178,
+    "ast_hash": "007dcab78f1b95977a65dbea8df18784",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_openapi.py": {
+    "mtime": 1795082464.0129657,
+    "seen": 1795082517.2323022,
+    "ast_hash": "1ad414e32e36fbcc2db0c5d8d1cff914",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
