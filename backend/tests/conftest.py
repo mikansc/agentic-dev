@@ -15,6 +15,7 @@ from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
+from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -108,6 +109,19 @@ alembic_command.upgrade = _cached_alembic_upgrade
 def database_url(tmp_path: Path) -> str:
     # Set AGENTIC_TEST_DATABASE_URL (e.g. postgresql+asyncpg://.../agentic_test) to run against PostgreSQL.
     return os.environ.get("AGENTIC_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+
+
+async def _stop_without_waiting(self: AsyncAdapt_aiosqlite_connection) -> None:
+    """Closes a terminated connection without awaiting its worker thread.
+
+    Each test runs on its own event loop. One that ends with a query in flight leaves a worker thread dead
+    ("Event loop is closed" when it delivers the result), and the graceful close SQLAlchemy later schedules
+    for that connection awaits the thread forever, hanging a following test's teardown on the same worker.
+    """
+    self._terminate_force_close()
+
+
+AsyncAdapt_aiosqlite_connection._terminate_graceful_close = _stop_without_waiting  # type: ignore[method-assign]
 
 
 def reset_database(database_url: str) -> None:
