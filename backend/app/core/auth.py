@@ -13,6 +13,8 @@
 - A `runner` token only connects a Local Runner over /ws/runners and checks itself on
   /api/v1/runner/whoami: the rest of REST and MCP refuse it (AD-134, D3).
 - Sessions and tokens of users who are not active are refused on every request (FR-018).
+- The API docs (/openapi.json, /docs, /redoc) take the session or a token of any scope but `runner`
+  when AGENTIC_OPENAPI_REQUIRES_LOGIN is on (#154); otherwise they are open.
 
 Everything else is open: the frontend (its /login page included) holds no data of its own. The Local
 Runner authenticates with its user runner token inside /ws/runners, and /health serves the hosting
@@ -76,11 +78,14 @@ class AuthMiddleware:
         mcp_enabled: bool = True,
         allowed_origins: Iterable[str] = (),
         cookie_secure: bool = False,
+        docs_paths: Iterable[str] = (),
     ) -> None:
         self.app = app
         self.mcp_enabled = mcp_enabled
         self.allowed_origins = frozenset(allowed_origins)
         self.cookie_secure = cookie_secure
+        # Paths of the API docs that require a credential; empty leaves them open.
+        self.docs_paths = frozenset(docs_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket") or scope["path"] in EXEMPT_PATHS:
@@ -93,7 +98,7 @@ class AuthMiddleware:
         if scope["type"] == "http" and path in MCP_PATHS:
             await self._mcp(scope, receive, send, bearer or "")
             return
-        if not _protected(path):
+        if not _protected(path) and path not in self.docs_paths:
             await self.app(scope, receive, send)
             return
         if bearer is not None:
@@ -139,7 +144,7 @@ class AuthMiddleware:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
-        if not _accepts_tokens(scope["path"]) or not raw:
+        if not (_accepts_tokens(scope["path"]) or scope["path"] in self.docs_paths) or not raw:
             await self._refuse(scope, receive, send, 401, INVALID_TOKEN)
             return
         async with db.session() as session:

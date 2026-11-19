@@ -39,7 +39,7 @@ from app.api.v1 import (
 from app.core.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
-from app.core.openapi import install_openapi
+from app.core import openapi
 from app.core.spa import SpaStaticFiles
 from app.services.epic_archive import backfill_report_snapshots
 from app.services.errors import DomainError
@@ -113,6 +113,9 @@ def create_app() -> FastAPI:
     docs = settings.openapi_enabled
     app = FastAPI(
         title=settings.app_name,
+        description=openapi.DESCRIPTION,
+        version=openapi.API_VERSION,
+        openapi_tags=openapi.TAGS,
         lifespan=lifespan,
         openapi_url="/openapi.json" if docs else None,
         docs_url="/docs" if docs else None,
@@ -120,7 +123,7 @@ def create_app() -> FastAPI:
         # The token typed in "Authorize" survives a reload of /docs.
         swagger_ui_parameters={"persistAuthorization": True, "docExpansion": "none"},
     )
-    install_openapi(app)
+    openapi.install_openapi(app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -134,6 +137,7 @@ def create_app() -> FastAPI:
         mcp_enabled=settings.mcp_http_enabled,
         allowed_origins=settings.allowed_origins,
         cookie_secure=settings.cookie_secure,
+        docs_paths=openapi.DOCS_PATHS if docs and settings.openapi_requires_login else (),
     )
 
     @app.exception_handler(DomainError)

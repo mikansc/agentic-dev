@@ -438,9 +438,13 @@ a checagem de `Origin` e fica salvo ao recarregar a página. Valem as regras de 
 `runner` só chega a `/api/v1/runner/whoami` e `/api/v1/tokens*` exige a sessão (`CookieAuth`). WebSockets
 (`/ws/*`) e `/mcp` ficam fora da especificação.
 
+Os erros seguem o schema `ErrorResponse` (`detail` e um `code` estável, mais campos de alguns códigos). Cada
+operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no caminho, `404`; as escritas, `409`.
+
 | Variável (servidor) | Uso |
 | --- | --- |
 | `AGENTIC_OPENAPI_ENABLED` | `false` desliga `/openapi.json`, `/docs` e `/redoc` (respondem 404); padrão `true`. |
+| `AGENTIC_OPENAPI_REQUIRES_LOGIN` | `true` exige a sessão ou um token (exceto `runner`) nas três rotas, que respondem `401` sem credencial; padrão `false`. Entre na UI antes de abrir `/docs`. |
 
 ## Servidor MCP
 

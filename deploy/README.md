@@ -101,7 +101,8 @@ No painel do serviço → **Environment**:
 - **`AGENTIC_MCP_HTTP_ENABLED`**: `false` desliga o `/mcp` (responde 404) sem afetar a UI nem a API.
 
 A documentação da API (`/docs`, `/redoc` e `/openapi.json`) fica aberta por padrão; **`AGENTIC_OPENAPI_ENABLED`**
-`false` a desliga (responde 404). Ver "Documentação da API (Swagger)" no README principal.
+`false` a desliga (responde 404) e **`AGENTIC_OPENAPI_REQUIRES_LOGIN`** `true` a restringe a quem entrou na UI
+ou envia um token de acesso. Ver "Documentação da API (Swagger)" no README principal.
 
 ## Como o plano gratuito se comporta
 

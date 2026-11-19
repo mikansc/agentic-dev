@@ -7,8 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
+from app.core.openapi import API_VERSION
 from app.main import create_app
-from tests.conftest import bearer, issue
+from app.services.sessions import SESSION_COOKIE
+from tests.conftest import bearer, issue, sign_in
 
 
 def operations(schema: dict[str, Any], path: str) -> list[dict[str, Any]]:
@@ -33,6 +35,18 @@ def docs_off(client: TestClient) -> Iterator[TestClient]:
             yield off
     finally:
         settings.openapi_enabled = True
+
+
+@pytest.fixture
+def docs_locked(client: TestClient) -> Iterator[TestClient]:
+    """App with AGENTIC_OPENAPI_REQUIRES_LOGIN=true and no credential, sharing the database of `client`."""
+    settings = get_settings()
+    settings.openapi_requires_login = True
+    try:
+        with TestClient(create_app()) as locked:
+            yield locked
+    finally:
+        settings.openapi_requires_login = False
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc"])
@@ -72,7 +86,8 @@ def test_login_only_operations_take_the_cookie(schema: dict[str, Any], path: str
 
 
 def test_runner_whoami_takes_a_token(schema: dict[str, Any]) -> None:
-    assert all(operation["security"] == [{"BearerAuth": []}] for operation in operations(schema, "/api/v1/runner/whoami"))
+    whoami = operations(schema, "/api/v1/runner/whoami")
+    assert all(operation["security"] == [{"BearerAuth": []}] for operation in whoami)
 
 
 def test_documented_bearer_reaches_the_api(anonymous_client: TestClient) -> None:
@@ -89,3 +104,59 @@ def test_documented_bearer_reaches_the_api(anonymous_client: TestClient) -> None
 def test_docs_can_be_turned_off(docs_off: TestClient, path: str) -> None:
     assert docs_off.get(path).status_code == 404
     assert docs_off.get("/health").json() == {"status": "ok"}
+
+
+def test_document_describes_the_api(schema: dict[str, Any]) -> None:
+    assert schema["info"]["version"] == API_VERSION
+    assert "agd_pat_" in schema["info"]["description"]
+    tags = {tag["name"] for tag in schema["tags"]}
+    used = {tag for path in schema["paths"].values() for operation in path.values() for tag in operation["tags"]}
+    assert used <= tags
+
+
+def test_errors_share_one_schema(schema: dict[str, Any]) -> None:
+    error = schema["components"]["schemas"]["ErrorResponse"]
+    assert set(error["required"]) == {"detail", "code"}
+    assert error["additionalProperties"] is True
+
+
+def error_statuses(schema: dict[str, Any], path: str, method: str) -> set[str]:
+    ref = {"$ref": "#/components/schemas/ErrorResponse"}
+    responses = schema["paths"][path][method]["responses"]
+    return {
+        status
+        for status, response in responses.items()
+        if response.get("content", {}).get("application/json", {}).get("schema") == ref
+    }
+
+
+def test_api_operations_document_common_errors(schema: dict[str, Any]) -> None:
+    assert error_statuses(schema, "/api/v1/projects", "get") == {"401", "403"}
+    assert error_statuses(schema, "/api/v1/projects", "post") == {"401", "403", "409"}
+    assert error_statuses(schema, "/api/v1/projects/{project_id}", "get") == {"401", "403", "404"}
+    assert error_statuses(schema, "/api/v1/projects/{project_id}", "patch") == {"401", "403", "404", "409"}
+
+
+@pytest.mark.parametrize(("path", "method"), [("/health", "get"), ("/api/v1/auth/github/login", "get")])
+def test_open_operations_document_no_auth_errors(schema: dict[str, Any], path: str, method: str) -> None:
+    assert error_statuses(schema, path, method) == set()
+
+
+@pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/redoc"])
+def test_docs_can_require_login(client: TestClient, docs_locked: TestClient, path: str) -> None:
+    response = docs_locked.get(path)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Authentication required", "code": "unauthenticated"}
+    assert "www-authenticate" not in response.headers
+    signed_in = TestClient(docs_locked.app)
+    sign_in(signed_in, client.cookies[SESSION_COOKIE])
+    assert signed_in.get(path).status_code == 200
+
+
+def test_locked_docs_take_a_token(docs_locked: TestClient) -> None:
+    _, read = issue(scope="read")
+    assert docs_locked.get("/openapi.json", headers=bearer(read)).status_code == 200
+    _, runner = issue(scope="runner")
+    assert docs_locked.get("/openapi.json", headers=bearer(runner)).status_code == 403
+    assert docs_locked.get("/openapi.json", headers=bearer("agd_pat_whatever")).status_code == 401
+    assert docs_locked.get("/health").json() == {"status": "ok"}
