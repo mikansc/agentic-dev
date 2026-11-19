@@ -157,6 +157,11 @@ async def _granted(session: Any, user: Any, repo_url: str) -> GitHubRepo:
     return GitHubRepo(f"{owner}/{repo}", f"https://github.com/{owner}/{repo}", "main", False, owner)
 
 
+async def _dispatch_granted(session: Any, user: Any, repo_url: str) -> str:
+    """The dispatch checks GitHub too (spec 012); the users here have no stored authorization."""
+    return "granted"
+
+
 def _api(transport: httpx.ASGITransport, token: str) -> ApiClient:
     return ApiClient(Settings(url=BASE_URL, token=token), transport=transport)
 
@@ -169,6 +174,7 @@ async def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[
     manager._runners.clear()
     manager._clients.clear()
     monkeypatch.setattr(repo_access, "require_access", _granted)
+    monkeypatch.setattr(repo_access, "_dispatch_access", _dispatch_granted)
     transport = httpx.ASGITransport(app=create_app())
     cookie, write_token, read_token, member_token = await _seed_users_and_tokens()
     write_api = _api(transport, write_token)

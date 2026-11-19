@@ -41,7 +41,6 @@ from tests.conftest import (
     get_user,
     make_idea,
     make_project,
-    make_user,
     run_db,
     run_in_app,
     runner_online,
@@ -579,7 +578,8 @@ def restarts_of(idea_id: str) -> list[DiscoverRestart]:
 
 def test_restart_from_the_second_reply_archives_it_and_everything_after(client: TestClient) -> None:
     project = make_project(client)
-    actor = make_user(email="ana@example.com")
+    # The restart runs on the actor's machines, so the actor is the user whose runner is online.
+    actor = get_user()
     with runner_online(client, project) as runner:
         idea = six_message_idea(client, project, runner)
         restarted = restart(client, idea, 4, actor.id)

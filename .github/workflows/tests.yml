@@ -1,0 +1,145 @@
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+  # Manual run from the Actions tab: every project, regardless of changed files.
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changed projects
+    runs-on: ubuntu-latest
+    # paths-filter lists the PR's files through the API.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      backend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.backend == 'true' }}
+      mcp-server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.mcp-server == 'true' }}
+      runner: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.runner == 'true' }}
+      frontend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.frontend == 'true' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v4.0.3
+        with:
+          filters: |
+            workflow: &workflow
+              - '.github/workflows/tests.yml'
+            # backend and mcp-server install each other as editable dependencies
+            # and the mcp-server integration tests import the backend app.
+            backend: &python-api
+              - *workflow
+              - 'backend/**'
+              - 'mcp-server/**'
+            mcp-server:
+              - *python-api
+            runner:
+              - *workflow
+              - 'runner/**'
+            frontend:
+              - *workflow
+              - 'frontend/**'
+
+  backend:
+    name: Backend (pytest, mypy)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: |
+            backend/uv.lock
+            mcp-server/uv.lock
+      - run: uv sync --locked
+      - run: uv run pytest
+      - run: uv run mypy app
+
+  mcp-server:
+    name: MCP server (pytest, mypy)
+    needs: changes
+    if: needs.changes.outputs.mcp-server == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: |
+            backend/uv.lock
+            mcp-server/uv.lock
+      - run: uv sync --locked
+      - run: uv run pytest
+      - run: uv run mypy agentic_mcp tests
+
+  runner:
+    name: Runner (pytest, mypy)
+    needs: changes
+    if: needs.changes.outputs.runner == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: runner/uv.lock
+      - run: uv sync --locked
+      - run: uv run pytest
+      - run: uv run mypy agentic_runner
+
+  frontend:
+    name: Frontend (vitest, tsc)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # Single check to require in branch protection: skipped projects count as passed,
+  # a failed or cancelled one does not.
+  tests-ok:
+    name: Tests OK
+    needs: [backend, mcp-server, runner, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
+            echo "Some project tests failed"
+            exit 1
+          fi
