@@ -1,0 +1,246 @@
+"""Execução agêntica por card: the flag blocks only automatic dispatches (RF-12/14/15/16/20, D2-D4)."""
+
+import uuid
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.models import CardStatus, TaskCard
+from app.models.mixins import utcnow
+from app.services.orchestrator import orchestrator
+from tests.conftest import (
+    add_card_run,
+    chain_card,
+    make_agent,
+    make_chain,
+    make_project,
+    register_runner,
+    run_in_app,
+    set_card,
+    set_column_pipelines,
+    sync_runner,
+)
+
+API = "/api/v1"
+AGENT = {"name": "Backend Senior Developer", "prompt": "Implement it", "skills": []}
+
+
+def _create(client: TestClient, project_id: str, **body: Any) -> dict[str, Any]:
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "Fix login", **body})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _epic(client: TestClient, project_id: str) -> dict[str, Any]:
+    response = client.post(f"{API}/projects/{project_id}/epics", json={"title": "Auth"})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+# ---------- reads and creation ----------
+
+
+def test_card_reads_expose_the_flag_true_by_default(client: TestClient) -> None:
+    project = make_project(client)
+    epic = _epic(client, project["id"])
+    card = _create(client, project["id"], epic_id=epic["id"])
+
+    assert card["agentic_execution"] is True
+    detail = client.get(f"{API}/cards/{card['id']}").json()
+    assert detail["agentic_execution"] is True
+    board = client.get(f"{API}/projects/{project['id']}/board").json()
+    assert [c["agentic_execution"] for c in board] == [True]
+    epic_cards = client.get(f"{API}/epics/{epic['id']}/cards").json()
+    assert [c["agentic_execution"] for c in epic_cards] == [True]
+    by_key = client.get(f"{API}/projects/{project['id']}/cards/by-key/{card['key'].lower()}").json()
+    assert by_key["agentic_execution"] is True
+
+
+def test_create_card_accepts_the_flag_off(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"], agentic_execution=False)
+
+    assert card["agentic_execution"] is False
+    assert client.get(f"{API}/cards/{card['id']}").json()["agentic_execution"] is False
+
+
+# ---------- automatic dispatches ----------
+
+
+def _with_agent(client: TestClient, project: dict[str, Any], column: str = "doing") -> dict[str, Any]:
+    agent = make_agent(client, project["id"], **AGENT)
+    set_column_pipelines(client, project["id"], {column: ([{"agent_id": agent["id"]}], True)})
+    return agent
+
+
+def _dispatches(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [message for message in messages if message["type"] == "JOB_DISPATCH"]
+
+
+def _runs(client: TestClient, card_id: str) -> list[dict[str, Any]]:
+    return client.get(f"{API}/cards/{card_id}/runs").json()
+
+
+@pytest.mark.parametrize(("flag", "status"), [(True, "queued"), (False, "idle")])
+def test_create_card_in_an_agent_column_respects_the_flag(
+    client: TestClient, flag: bool, status: str
+) -> None:
+    project = make_project(client)
+    _with_agent(client, project, "backlog")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        card = _create(client, project["id"], agentic_execution=flag)
+        sent = _dispatches(sync_runner(runner))
+
+    # A new card has no requester yet, so even with the flag on it waits as `queued` (AD-137);
+    # with the flag off it never enters the queue.
+    assert sent == []
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("backlog", status)
+    assert _runs(client, card["id"]) == []
+
+
+@pytest.mark.parametrize(("flag", "status", "dispatches"), [(True, "running", 1), (False, "idle", 0)])
+def test_move_to_a_column_with_agents_respects_the_flag(
+    client: TestClient, flag: bool, status: str, dispatches: int
+) -> None:
+    project = make_project(client)
+    _with_agent(client, project)
+    card = _create(client, project["id"], agentic_execution=flag)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        moved = client.post(f"{API}/cards/{card['id']}/move", json={"column": "doing"}).json()
+        sent = _dispatches(sync_runner(runner))
+
+    assert (moved["column"], moved["status"]) == ("doing", status)
+    assert len(sent) == dispatches
+    assert len(_runs(client, card["id"])) == dispatches
+
+
+def test_blocked_automatic_trigger_clears_the_queue(client: TestClient) -> None:
+    project = make_project(client)
+    _with_agent(client, project)
+    card = _create(client, project["id"], agentic_execution=False)
+
+    async def work(session: Any) -> tuple[CardStatus, Any, int | None]:
+        stored = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert stored is not None
+        stored.column = "doing"
+        stored.status = CardStatus.WAITING_SLOT
+        stored.queued_at = utcnow()
+        stored.resume_step_index = 1
+        await session.flush()
+        await orchestrator.trigger_column(session, stored, origin="auto")
+        return stored.status, stored.queued_at, stored.resume_step_index
+
+    assert run_in_app(client, work) == (CardStatus.IDLE, None, None)
+
+
+def test_retry_runs_agents_with_the_flag_off(client: TestClient) -> None:
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = chain_card(client, project["id"], "failed")
+    set_card(card["id"], agentic_execution=False)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        retried = client.post(f"{API}/cards/{card['id']}/retry")
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["status"] == "running"
+        assert len(_dispatches([runner.receive_json()])) == 1
+
+
+def test_restart_runs_agents_with_the_flag_off(client: TestClient) -> None:
+    project = make_project(client)
+    (agent,) = make_chain(client, project["id"], ("Coder",), column="doing")
+    card = chain_card(client, project["id"], "failed")
+    set_card(card["id"], agentic_execution=False)
+    add_card_run(card, 0, agent["id"], "failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        restarted = client.post(
+            f"{API}/cards/{card['id']}/steps/0/restart", json={"agent_id": agent["id"]}
+        )
+        assert restarted.status_code == 200, restarted.text
+        assert restarted.json()["status"] == "running"
+        assert len(_dispatches([runner.receive_json()])) == 1
+
+
+# ---------- end of a job ----------
+
+
+def _advancing_board(client: TestClient, project: dict[str, Any]) -> None:
+    """Doing auto-advances into Review, which has its own agent."""
+    doing = make_agent(client, project["id"], **{**AGENT, "name": "Implementer"})
+    review = make_agent(client, project["id"], **{**AGENT, "name": "Reviewer"})
+    set_column_pipelines(
+        client,
+        project["id"],
+        {
+            "doing": ([{"agent_id": doing["id"]}], True),
+            "review": ([{"agent_id": review["id"]}], False),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("flag", "column", "status", "dispatches"),
+    [(True, "review", "running", 1), (False, "doing", "ready_for_review", 0)],
+)
+def test_successful_job_advances_only_with_the_flag_on(
+    client: TestClient, flag: bool, column: str, status: str, dispatches: int
+) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"], agentic_execution=flag)
+    set_card(card["id"], column="doing", status="failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        # Retry is manual, so it runs even with the flag off.
+        assert client.post(f"{API}/cards/{card['id']}/retry").json()["status"] == "running"
+        job = runner.receive_json()
+        assert (job["type"], job["column"]) == ("JOB_DISPATCH", "doing")
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"}
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == (column, status)
+    assert len(sent) == dispatches
+    if flag:
+        assert sent[0]["column"] == "review"
+
+
+@pytest.mark.parametrize(("result", "status"), [("failed", "failed"), ("cancelled", "cancelled")])
+def test_failure_and_cancellation_do_not_advance_with_the_flag_off(
+    client: TestClient, result: str, status: str
+) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"], agentic_execution=False)
+    set_card(card["id"], column="doing", status="failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        assert client.post(f"{API}/cards/{card['id']}/retry").json()["status"] == "running"
+        job = runner.receive_json()
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": card["id"],
+                "job_id": job["job_id"],
+                "status": result,
+                "error": "exit 1",
+            }
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", status)
+    assert sent == []
