@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Pencil, RotateCcw, Square, Trash2 } from 'lucide-react';
+import { Archive, ArrowRightLeft, Pencil, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
@@ -14,6 +14,7 @@ import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog } from '../kanban/CardFormDialog';
 import { CardRefs } from '../kanban/CardRefs';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
+import { MoveCardDialog } from '../kanban/MoveCardDialog';
 import { StatusBadge } from '../kanban/StatusBadge';
 import { CardRuns } from '../runs/AgentRunList';
 import { CardChain } from '../runs/CardChain';
@@ -53,7 +54,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   const [card, setCard] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'answers' | 'logs' | 'handoff'>('answers');
-  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'edit' | 'delete' | 'move' | null>(null);
   const key = taskLogKey(card.id);
 
   // Live lines from before opening are already part of the persisted history.
@@ -139,6 +140,11 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       )}
       {error && <ErrorText role="alert">{error}</ErrorText>}
       <Row $justify="flex-end">
+        {!card.is_archived && (
+          <Button onClick={() => setDialog('move')}>
+            <ArrowRightLeft size={14} /> Mover para outro quadro
+          </Button>
+        )}
         {canEdit(card) && (
           <>
             <Button onClick={() => setDialog('edit')}>
@@ -167,6 +173,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       </Row>
       {dialog === 'edit' && <CardFormDialog projectId={card.project_id} card={card} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && <DeleteCardDialog card={card} onClose={() => setDialog(null)} onDeleted={onClose} />}
+      {dialog === 'move' && <MoveCardDialog card={card} onClose={() => setDialog(null)} />}
     </Modal>
   );
 }

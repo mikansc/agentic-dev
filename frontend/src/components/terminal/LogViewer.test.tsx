@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoardColumns, makeCard, makeRun, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeRun, renderWithProviders } from '../../test/utils';
 import { LogViewer, RETRYABLE } from './LogViewer';
 
 describe('LogViewer', () => {
@@ -120,6 +120,30 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     renderWithProviders(<LogViewer card={makeCard({ is_archived: true })} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+  });
+
+  it('opens the same move dialog from the card modal (RF-02, D12)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard({ id: 'b1' }),
+      makeBoard({ id: 'b2', prefix: 'SP', name: 'Spec', is_default: false }),
+    ]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={() => {}} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /mover para outro quadro/i }));
+
+    expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Spec' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Quadro')).toHaveValue('b2');
+  });
+
+  it('hides the move action for archived cards', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ is_archived: true })} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /mover para outro quadro/i })).not.toBeInTheDocument();
   });
 
   it('opens the edit form for an idle Backlog card', async () => {
