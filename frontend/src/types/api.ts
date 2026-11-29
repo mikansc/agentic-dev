@@ -281,6 +281,8 @@ export interface TaskCard {
   column: ColumnKey;
   position: number;
   status: CardStatus;
+  /** Off blocks only the automatic agent dispatches; retry, restart and the manual run still work (D2, D5). */
+  agentic_execution: boolean;
   branch_name: string | null;
   commit_hash: string | null;
   last_summary: string | null;
