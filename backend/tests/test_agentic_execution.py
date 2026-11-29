@@ -168,3 +168,79 @@ def test_restart_runs_agents_with_the_flag_off(client: TestClient) -> None:
         assert restarted.status_code == 200, restarted.text
         assert restarted.json()["status"] == "running"
         assert len(_dispatches([runner.receive_json()])) == 1
+
+
+# ---------- end of a job ----------
+
+
+def _advancing_board(client: TestClient, project: dict[str, Any]) -> None:
+    """Doing auto-advances into Review, which has its own agent."""
+    doing = make_agent(client, project["id"], **{**AGENT, "name": "Implementer"})
+    review = make_agent(client, project["id"], **{**AGENT, "name": "Reviewer"})
+    set_column_pipelines(
+        client,
+        project["id"],
+        {
+            "doing": ([{"agent_id": doing["id"]}], True),
+            "review": ([{"agent_id": review["id"]}], False),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("flag", "column", "status", "dispatches"),
+    [(True, "review", "running", 1), (False, "doing", "ready_for_review", 0)],
+)
+def test_successful_job_advances_only_with_the_flag_on(
+    client: TestClient, flag: bool, column: str, status: str, dispatches: int
+) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"], agentic_execution=flag)
+    set_card(card["id"], column="doing", status="failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        # Retry is manual, so it runs even with the flag off.
+        assert client.post(f"{API}/cards/{card['id']}/retry").json()["status"] == "running"
+        job = runner.receive_json()
+        assert (job["type"], job["column"]) == ("JOB_DISPATCH", "doing")
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"}
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == (column, status)
+    assert len(sent) == dispatches
+    if flag:
+        assert sent[0]["column"] == "review"
+
+
+@pytest.mark.parametrize(("result", "status"), [("failed", "failed"), ("cancelled", "cancelled")])
+def test_failure_and_cancellation_do_not_advance_with_the_flag_off(
+    client: TestClient, result: str, status: str
+) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"], agentic_execution=False)
+    set_card(card["id"], column="doing", status="failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        assert client.post(f"{API}/cards/{card['id']}/retry").json()["status"] == "running"
+        job = runner.receive_json()
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": card["id"],
+                "job_id": job["job_id"],
+                "status": result,
+                "error": "exit 1",
+            }
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", status)
+    assert sent == []

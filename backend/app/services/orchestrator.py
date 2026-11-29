@@ -1163,7 +1163,9 @@ class Orchestrator:
                 await self.archive_card(session, card)
                 return
             following = await board_service.next_column(session, card.board_id, card.column)
-            if column is not None and column.auto_advance and following is not None:
+            # D4: with the flag off a successful job ends in `ready_for_review` in the current column;
+            # only the automatic advance (and the next dispatch) is blocked.
+            if card.agentic_execution and column is not None and column.auto_advance and following is not None:
                 await self.move_card(session, card, following.key, inherit_slot=True)
             else:
                 card.status = CardStatus.READY_FOR_REVIEW
