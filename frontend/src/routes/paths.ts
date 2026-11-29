@@ -80,6 +80,12 @@ export function boardPath(projectId: string, prefix?: string | null): string {
   return prefix ? `${base}?board=${encodeURIComponent(prefix)}` : base;
 }
 
+/** The Kanban of a board with one card open in the drawer (D5): `?card=<id>` joins `?board=PREFIX`. */
+export function boardCardPath(projectId: string, cardId: string, prefix?: string | null): string {
+  const base = boardPath(projectId, prefix);
+  return `${base}${base.includes('?') ? '&' : '?'}card=${encodeURIComponent(cardId)}`;
+}
+
 /** Address of the old global usage page: it only redirects to the usage tab of a project. */
 export const LEGACY_USAGE_PATH = '/usage';
 

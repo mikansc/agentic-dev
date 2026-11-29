@@ -13,6 +13,7 @@ import {
   makeEpic,
   makeEpicSummary,
   makeMe,
+  makeProject,
   makeRunner,
   renderWithProviders,
   withProject,
@@ -90,6 +91,31 @@ describe('BoardPage', () => {
     expect(screen.getByText('SPEC-1')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Quadro' })).toHaveValue('b2');
     expect(screen.queryByText(BOARD_NOT_FOUND)).not.toBeInTheDocument();
+  });
+
+  it('opens the card from ?card= on the board of ?board= (D5)', async () => {
+    const openCard = vi.fn();
+    renderWithProviders(withProject(<BoardPage />, makeProject(), openCard), {
+      route: '/projects/p1/board?board=SPEC&card=s1',
+      path: '/projects/:projectId/board',
+    });
+
+    expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(openCard).toHaveBeenCalledWith(expect.objectContaining({ id: 's1', key: 'SPEC-1' })),
+    );
+  });
+
+  it('keeps the origin board working without a card in the query', async () => {
+    const openCard = vi.fn();
+    renderWithProviders(withProject(<BoardPage />, makeProject(), openCard), {
+      route: '/projects/p1/board?board=SPEC',
+      path: '/projects/:projectId/board',
+    });
+
+    expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
+    await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b2', undefined));
+    expect(openCard).not.toHaveBeenCalled();
   });
 
   it('falls back to the default board for an unknown prefix, dropping the query and saying so', async () => {
