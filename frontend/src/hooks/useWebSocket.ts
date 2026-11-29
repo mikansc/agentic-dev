@@ -90,8 +90,26 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
   switch (event.type) {
     case 'CARD_UPDATED': {
       const { card } = event;
-      for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: ['board', projectId] })) {
+      const boardQueries = client.getQueriesData<TaskCard[]>({ queryKey: ['board', projectId] });
+      // D11: a card changing boards leaves one list and enters another. The event carries only the new
+      // `board_id`, so the origin is the cached board list that held the card before this event.
+      const originBoards = new Set<string>();
+      for (const [key, cards] of boardQueries) {
+        const boardId = key[2];
+        if (typeof boardId === 'string' && boardId !== card.board_id && cards?.some((c) => c.id === card.id)) {
+          originBoards.add(boardId);
+        }
+      }
+      for (const [key] of boardQueries) {
         client.setQueryData<TaskCard[]>(key, (old) => upsert(old, card, boardShowsCard(key, card)));
+      }
+      if (originBoards.size > 0) {
+        // Reconcile both lists against the server after the move; an update within the same board is
+        // already applied above and needs no refetch (D10).
+        void client.invalidateQueries({ queryKey: ['board', projectId, card.board_id] });
+        for (const boardId of originBoards) {
+          void client.invalidateQueries({ queryKey: ['board', projectId, boardId] });
+        }
       }
       const epicId = card.epic_id;
       // Relinking (feature 014) moves the card out of the epic it belonged to.
