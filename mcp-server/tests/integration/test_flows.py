@@ -244,6 +244,13 @@ async def _default_board(env: Env, project_id: str) -> dict[str, Any]:
     return next(b for b in boards if b["is_default"])
 
 
+async def _second_board(env: Env, project_id: str) -> dict[str, Any]:
+    response = await env.rest.post(f"/api/v1/projects/{project_id}/boards", json={"name": "Speckit", "prefix": "SPEC"})
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
 async def _card_with_doing_agent(env: Env) -> tuple[dict[str, Any], dict[str, Any]]:
     project = await env.project()
     agent = await env.rest.post(
@@ -268,6 +275,49 @@ async def test_us3_move_card_dispatches_the_column_agents(env: Env) -> None:
     assert (moved["column"], moved["status"]) == ("doing", "running")
     assert "JOB_DISPATCH" in runner.types()
     assert any(m.get("type") == "CARD_UPDATED" for m in browser.sent), browser.types()
+
+
+async def test_us3_move_card_to_another_board_by_uuid_and_prefix(env: Env) -> None:
+    project = await env.project()
+    source = await _default_board(env, project["id"])
+    target = await _second_board(env, project["id"])
+    card = await env.write.call("create_card", project_id=project["id"], title="Mover")
+
+    moved = await env.write.call("move_card", card_id=card["id"], column="todo", board_id=target["id"])
+    assert (moved["board_id"], moved["column"], moved["key"]) == (target["id"], "todo", "SPEC-1")
+
+    # A prefix is looked up in the project: without project_id, nothing changes.
+    failure = await env.write.fail("move_card", card_id=moved["id"], column="todo", board_id=source["prefix"])
+    assert failure.categoria == "validacao" and "project_id" in failure.text
+    assert (await env.read.call("get_card", card_id=moved["id"]))["board_id"] == target["id"]
+
+    back = await env.write.call(
+        "move_card", card_id=moved["id"], column="todo", board_id=source["prefix"], project_id=project["id"]
+    )
+    assert back["board_id"] == source["id"]
+
+
+async def test_us3_move_card_to_another_board_needs_force_and_turns_the_flag_off(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    target = await _second_board(env, project["id"])
+    await _connect_runner(project["id"])
+    assert (await env.write.call("move_card", card_id=card["id"], column="doing"))["status"] == "running"
+
+    failure = await env.write.fail("move_card", card_id=card["id"], column="todo", board_id=target["id"])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "job_running")
+    unchanged = await env.read.call("get_card", card_id=card["id"])
+    assert (unchanged["board_id"], unchanged["column"], unchanged["status"]) == (card["board_id"], "doing", "running")
+
+    moved = await env.write.call("move_card", card_id=card["id"], column="todo", board_id=target["id"], force=True)
+    assert (moved["board_id"], moved["column"], moved["agentic_execution"]) == (target["id"], "todo", False)
+
+
+async def test_us3_move_card_to_an_unknown_board_is_not_found(env: Env) -> None:
+    project = await env.project()
+    card = await env.write.call("create_card", project_id=project["id"], title="Mover")
+    failure = await env.write.fail("move_card", card_id=card["id"], column="todo", board_id=MISSING)
+    assert failure.categoria == "nao_encontrado"
+    assert (await env.read.call("get_card", card_id=card["id"]))["column"] == "backlog"
 
 
 async def test_us3_cancel_and_retry(env: Env) -> None:

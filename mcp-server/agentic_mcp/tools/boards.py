@@ -15,15 +15,29 @@ BOARD_PREFIX = re.compile(r"^[A-Za-z]{2,10}$")
 CARD_KEY = re.compile(r"^[A-Za-z]{2,10}-[0-9]+$")
 
 
+async def resolve_board_ref(client: ApiClient, project_id: str | None, board_ref: str | None) -> str | None:
+    """ID of the board for an optional `board_id`: None stays None (the API then keeps the card's board);
+    a prefix is looked up in `project_id`, which must be informed; anything else is taken as an ID."""
+    if board_ref is None or not BOARD_PREFIX.match(board_ref):
+        return board_ref
+    if project_id is None:
+        raise ToolError(
+            "validacao",
+            "informe project_id para usar o prefixo do quadro",
+            detalhes={"campos": [{"campo": "project_id", "regra": "obrigatório com o prefixo do quadro"}]},
+        )
+    board = await client.get(f"/projects/{project_id}/boards/by-prefix/{board_ref}")
+    return str(board["id"])
+
+
 async def resolve_board(client: ApiClient, project_id: str, board_ref: str | None) -> str:
     """ID of the board: a prefix is looked up, None is the default board, anything else is an ID."""
     if board_ref is None:
         boards = await client.get(f"/projects/{project_id}/boards")
         return str(next(board["id"] for board in boards if board["is_default"]))
-    if not BOARD_PREFIX.match(board_ref):
-        return board_ref
-    board = await client.get(f"/projects/{project_id}/boards/by-prefix/{board_ref}")
-    return str(board["id"])
+    board = await resolve_board_ref(client, project_id, board_ref)
+    assert board is not None
+    return board
 
 
 async def resolve_card(client: ApiClient, card_ref: str, project_id: str | None) -> str:

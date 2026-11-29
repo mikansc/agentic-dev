@@ -342,6 +342,21 @@ KANBAN_CALLS = [
         f"/cards/{C}/move",
         body={"column": "review", "position": 2, "force": True},
     ),
+    Call(
+        "move_card",
+        {"card_id": C, "column": "todo", "board_id": "SPEC", "project_id": P},
+        "POST",
+        f"/cards/{C}/move",
+        body={"column": "todo", "force": False, "board_id": "b2"},
+        prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
+    ),
+    Call(
+        "move_card",
+        {"card_id": C, "column": "todo", "board_id": "b9"},
+        "POST",
+        f"/cards/{C}/move",
+        body={"column": "todo", "force": False, "board_id": "b9"},
+    ),
     Call("retry_card", {"card_id": C}, "POST", f"/cards/{C}/retry"),
     Call("cancel_card", {"card_id": C}, "POST", f"/cards/{C}/cancel"),
     Call("archive_card", {"card_id": C}, "POST", f"/cards/{C}/archive"),
@@ -700,6 +715,19 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     )
     is_error, text = await call(mcp, "move_card", {"card_id": C, "column": "done"})
     assert is_error and text.startswith("validacao: ")
+
+
+async def test_move_card_board_prefix_requires_the_project(mcp: Client, mock_api: MockApi) -> None:
+    """A prefix is looked up in the project, as with a card key; UUIDs need no project."""
+    is_error, text = await call(mcp, "move_card", {"card_id": C, "column": "doing", "board_id": "SPEC"})
+    assert is_error and text.startswith("validacao: informe project_id para usar o prefixo do quadro")
+    assert mock_api.requests == []
+
+
+async def test_move_card_description_covers_boards_and_the_running_job(mcp: Client) -> None:
+    description = (await tools(mcp))["move_card"].description or ""
+    for term in ("board_id", "job_running", "force"):
+        assert term in description, term
 
 
 async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, mock_api: MockApi) -> None:

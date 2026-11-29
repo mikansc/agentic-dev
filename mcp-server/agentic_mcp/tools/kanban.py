@@ -8,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools.boards import resolve_board, resolve_card
+from agentic_mcp.tools.boards import resolve_board, resolve_board_ref, resolve_card
 from agentic_mcp.tools._common import (
     DESTRUCTIVE,
     READ_ONLY,
@@ -122,8 +122,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Move um card para outra coluna do seu quadro (chave da coluna, veja list_boards), o que dispara os "
-            "agentes configurados nessa coluna no runner local (sem runner online, o card fica aguardando: status queued). Se houver uma execução em andamento, "
-            "a resposta é conflito/job_running: confirme com o usuário e repita com force=true para interrompê-la."
+            "agentes configurados nessa coluna no runner local (sem runner online, o card fica aguardando: status queued). "
+            "Com board_id de outro quadro do projeto, move o card para lá, com nova chave e número, sem disparar "
+            "agentes e com a Execução Agêntica desligada. Se houver uma execução em andamento, "
+            "a resposta é conflito/job_running e o card não muda: confirme com o usuário e repita com force=true para "
+            "interrompê-la."
         ),
     )
     async def move_card(
@@ -135,11 +138,14 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         force: Annotated[
             bool, Field(description="true para interromper a execução em andamento do card ao mover.")
         ] = False,
+        board_id: BoardRef = None,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
+        board = await resolve_board_ref(client, project_id, board_id)
         card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.post(
-            f"/cards/{card_id}/move", json={"column": column, "position": position, "force": force}
+            f"/cards/{card_id}/move",
+            json={"column": column, "position": position, "force": force, "board_id": board},
         )
         return result
 
