@@ -244,3 +244,74 @@ def test_failure_and_cancellation_do_not_advance_with_the_flag_off(
     stored = client.get(f"{API}/cards/{card['id']}").json()
     assert (stored["column"], stored["status"]) == ("doing", status)
     assert sent == []
+
+
+# ---------- dedicated endpoint (D5) ----------
+
+
+def _set_flag(client: TestClient, card_id: str, value: bool) -> dict[str, Any]:
+    response = client.patch(f"{API}/cards/{card_id}/agentic-execution", json={"agentic_execution": value})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_dedicated_endpoint_changes_the_flag_outside_the_backlog(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status="ready_for_review")
+
+    updated = _set_flag(client, card["id"], False)
+
+    assert (updated["column"], updated["agentic_execution"]) == ("doing", False)
+    assert client.get(f"{API}/cards/{card['id']}").json()["agentic_execution"] is False
+    # Enabling it back keeps the card where it is and does not require a Backlog card.
+    assert _set_flag(client, card["id"], True)["agentic_execution"] is True
+
+
+@pytest.mark.parametrize("body", [{}, {"agentic_execution": None}, {"agentic_execution": True, "extra": 1}])
+def test_dedicated_endpoint_validates_the_body(client: TestClient, body: dict[str, Any]) -> None:
+    card = _create(client, make_project(client)["id"])
+    response = client.patch(f"{API}/cards/{card['id']}/agentic-execution", json=body)
+    assert response.status_code == 422, response.text
+
+
+def test_dedicated_endpoint_refuses_archived_cards(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], is_archived=True)
+
+    response = client.patch(f"{API}/cards/{card['id']}/agentic-execution", json={"agentic_execution": False})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "card_not_editable"
+    assert client.get(f"{API}/cards/{card['id']}").json()["agentic_execution"] is True
+
+
+@pytest.mark.parametrize("body", [{"title": "New"}, {"description": "New"}, {"epic_id": None}])
+def test_general_patch_keeps_title_description_and_epic_restricted_to_the_backlog(
+    client: TestClient, body: dict[str, Any]
+) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing")
+
+    response = client.patch(f"{API}/cards/{card['id']}", json=body)
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "card_not_editable"
+
+
+def test_enabling_the_flag_does_not_dispatch(client: TestClient) -> None:
+    project = make_project(client)
+    _with_agent(client, project)
+    card = _create(client, project["id"], agentic_execution=False)
+    set_card(card["id"], column="doing")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        updated = _set_flag(client, card["id"], True)
+        sent = _dispatches(sync_runner(runner))
+
+    assert (updated["column"], updated["status"], updated["agentic_execution"]) == ("doing", "idle", True)
+    assert sent == []
+    assert _runs(client, card["id"]) == []

@@ -85,6 +85,7 @@ from app.services.connection_manager import ActiveJob, ConnectionManager, Runner
 from app.services.discover_envelope import render_transcript
 from app.services.errors import (
     CardBusyError,
+    CardNotEditableError,
     ConflictError,
     DiscoverAgentMissingError,
     JobRunningError,
@@ -480,6 +481,20 @@ class Orchestrator:
         if was_waiting:
             await self.broadcast_slot_queue(card.project_id)
         await self.trigger_column(session, card, inherit_slot=inherit_slot, origin=origin)
+        return card
+
+    async def set_agentic_execution(self, session: AsyncSession, card: TaskCard, enabled: bool) -> TaskCard:
+        """Turns the card's automatic agent dispatch on or off from any non-archived column (D5).
+
+        Unlike `PATCH /cards/{id}`, the flag does not require an idle card in the Backlog. A running
+        job keeps going and only a future automatic event sees the new value; enabling never
+        dispatches anything (D13, D14).
+        """
+        if card.is_archived:
+            raise CardNotEditableError("Archived cards cannot be edited")
+        card.agentic_execution = enabled
+        await session.commit()
+        await self.broadcast_card(card)
         return card
 
     async def trigger_column(

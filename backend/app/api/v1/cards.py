@@ -11,6 +11,7 @@ from app.schemas.agents import AgentRunRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
 from app.schemas.task_card import (
+    AgenticExecutionUpdate,
     AgentRunLogRead,
     CardMove,
     StepActionRequest,
@@ -127,6 +128,15 @@ async def read_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
 async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: SessionDep) -> TaskCard:
     """Edit title/description and link, switch or unlink the epic of a card idle in the Backlog."""
     return await card_service.update_card(session, await get_card(session, card_id), data)
+
+
+@router.patch("/cards/{card_id}/agentic-execution", response_model=TaskCardRead)
+async def update_agentic_execution(
+    card_id: uuid.UUID, data: AgenticExecutionUpdate, session: SessionDep
+) -> TaskCard:
+    """Turns the card's automatic agent dispatch on or off in any non-archived column (D5)."""
+    card = await _get_active_card(session, card_id)
+    return await orchestrator.set_agentic_execution(session, card, data.agentic_execution)
 
 
 @router.delete("/cards/{card_id}", status_code=status.HTTP_204_NO_CONTENT)
