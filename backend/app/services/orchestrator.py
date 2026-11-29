@@ -793,6 +793,39 @@ class Orchestrator:
         await self.trigger_column(session, card, retry=True, origin="manual")
         return card
 
+    async def run_card(
+        self, session: AsyncSession, card: TaskCard, *, requested_by: uuid.UUID | None = None
+    ) -> TaskCard:
+        """Runs the whole chain of the card's current column as a manual action (RF-16, RF-19, D6).
+
+        Unlike a retry, this is a new execution: its runs do not point to the ones they redo. It runs
+        regardless of the card's agentic flag, which is left as it is. Only an idle card in a column
+        with agents qualifies; the compare-and-set on `idle` keeps two clicks from dispatching twice.
+        """
+        if card.is_archived:
+            raise ConflictError("Archived cards cannot run agents")
+        if card.status != CardStatus.IDLE:
+            raise ConflictError(f"Cards with status '{card.status}' cannot run agents")
+        steps = await board_service.get_column_steps(session, card.board_id, card.column)
+        if not steps:
+            raise ConflictError("The card's column has no agents to run")
+        claimed = await session.execute(
+            update(TaskCard)
+            .where(TaskCard.id == card.id, TaskCard.status == CardStatus.IDLE)
+            .values(status=CardStatus.QUEUED)
+            .execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount == 0:  # type: ignore[attr-defined]
+            await session.rollback()
+            raise ConflictError("The card is already running or queued")
+        card.status = CardStatus.QUEUED
+        # The whole chain from the first agent, not a re-execution: no resume, no retry links (D14, D18).
+        card.resume_step_index = None
+        if requested_by is not None:
+            await set_requester(session, card, requested_by)
+        await self.trigger_column(session, card, origin="manual")
+        return card
+
     async def restart_step(
         self,
         session: AsyncSession,
