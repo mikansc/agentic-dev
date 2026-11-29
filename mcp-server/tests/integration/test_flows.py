@@ -389,6 +389,22 @@ async def test_us3_create_card_with_the_agentic_flag_and_read_it_back(env: Env) 
     assert [(c["id"], c["agentic_execution"]) for c in listed["items"]] == [(epic_card["id"], False)]
 
 
+async def test_us3_set_card_agentic_execution_turns_the_flag_on_and_off(env: Env) -> None:
+    _, card = await _card_with_doing_agent(env)
+    queued = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert (queued["status"], queued["agentic_execution"]) == ("queued", True)
+
+    stopped = await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=False)
+    assert (stopped["status"], stopped["agentic_execution"]) == ("idle", False)
+    assert (await env.read.call("get_card", card_id=card["id"]))["agentic_execution"] is False
+
+    enabled = await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=True)
+    assert enabled["agentic_execution"] is True
+
+    failure = await env.write.fail("set_card_agentic_execution", card_id=MISSING, enabled=False)
+    assert failure.categoria == "nao_encontrado"
+
+
 # ---------- US4: configure projects, agents and pipelines ----------
 
 

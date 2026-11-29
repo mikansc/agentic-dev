@@ -55,6 +55,7 @@ KANBAN_TOOLS = {
     "update_card",
     "delete_card",
     "move_card",
+    "set_card_agentic_execution",
     "retry_card",
     "cancel_card",
     "archive_card",
@@ -363,6 +364,21 @@ KANBAN_CALLS = [
         "POST",
         f"/cards/{C}/move",
         body={"column": "todo", "force": False, "board_id": "b9"},
+    ),
+    Call(
+        "set_card_agentic_execution",
+        {"card_id": C, "enabled": False},
+        "PATCH",
+        f"/cards/{C}/agentic-execution",
+        body={"agentic_execution": False},
+    ),
+    Call(
+        "set_card_agentic_execution",
+        {"card_id": "SPEC-7", "project_id": P, "enabled": True},
+        "PATCH",
+        "/cards/c7/agentic-execution",
+        body={"agentic_execution": True},
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
     Call("retry_card", {"card_id": C}, "POST", f"/cards/{C}/retry"),
     Call("cancel_card", {"card_id": C}, "POST", f"/cards/{C}/cancel"),
@@ -777,8 +793,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_56_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 56
+async def test_catalog_has_57_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 57
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -874,6 +890,26 @@ async def test_update_agent_refuses_model_id_with_clear_model(mcp: Client, mock_
     is_error, text = await call(mcp, "update_agent", {"project_id": P, "agent_id": A, "model_id": M, "clear_model": True})
     assert is_error and text.startswith("validacao:")
     assert mock_api.requests == []
+
+
+async def test_set_card_agentic_execution_requires_the_flag_and_reports_conflicts(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    catalog = await tools(mcp)
+    assert catalog["set_card_agentic_execution"].input_schema["required"] == ["card_id", "enabled"]
+    assert "agentic_execution" in (catalog["set_card_agentic_execution"].description or "")
+    is_error, _ = await call(mcp, "set_card_agentic_execution", {"card_id": C})
+    assert is_error
+    assert mock_api.requests == []
+
+    mock_api.respond(
+        f"PATCH /cards/{C}/agentic-execution",
+        {"detail": "Archived cards cannot be edited", "code": "card_not_editable"},
+        status=409,
+    )
+    is_error, text = await call(mcp, "set_card_agentic_execution", {"card_id": C, "enabled": False})
+    assert is_error and text.startswith("conflito: Archived cards cannot be edited")
+    assert json.loads(text.partition("\n")[2])["code"] == "card_not_editable"
 
 
 # ---------- Discover (feature 019) ----------

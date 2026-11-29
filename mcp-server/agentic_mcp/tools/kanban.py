@@ -167,6 +167,29 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
+            "Liga ou desliga a Execução Agêntica do card (agentic_execution), que controla só os disparos "
+            "automáticos: entrar numa coluna, o avanço automático e o fim de um job. Vale em qualquer coluna do "
+            "card não arquivado, sem exigir o Backlog. Desligar cancela uma espera em fila (o card fica idle na "
+            "coluna) e não interrompe um job em execução; ligar não dispara nada por si só."
+        ),
+    )
+    async def set_card_agentic_execution(
+        card_id: CardId,
+        enabled: Annotated[
+            bool, Field(description="true para ligar e false para desligar a Execução Agêntica do card.")
+        ],
+        project_id: CardProjectId = None,
+    ) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
+        result: dict[str, Any] = await client.patch(
+            f"/cards/{card_id}/agentic-execution", json={"agentic_execution": enabled}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
             "Executa de novo os agentes da coluna atual do card (após falha, cancelamento ou runner desconectado). "
             "Cria uma nova execução no histórico (veja list_card_runs). Para reexecutar só a partir de um agente, "
             "use restart_card_agent."
