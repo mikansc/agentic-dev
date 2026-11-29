@@ -315,3 +315,77 @@ def test_enabling_the_flag_does_not_dispatch(client: TestClient) -> None:
     assert (updated["column"], updated["status"], updated["agentic_execution"]) == ("doing", "idle", True)
     assert sent == []
     assert _runs(client, card["id"]) == []
+
+
+# ---------- turning the flag off cancels the wait (D4) ----------
+
+
+def _stored(client: TestClient, card_id: str) -> tuple[CardStatus, Any, int | None, bool]:
+    async def work(session: Any) -> tuple[CardStatus, Any, int | None, bool]:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        return card.status, card.queued_at, card.resume_step_index, card.agentic_execution
+
+    return run_in_app(client, work)
+
+
+@pytest.mark.parametrize("status", ["queued", "waiting_slot"])
+def test_disabling_the_flag_cancels_the_wait_and_leaves_the_card_idle(
+    client: TestClient, status: str
+) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status=status, queued_at=utcnow(), resume_step_index=1)
+
+    updated = _set_flag(client, card["id"], False)
+
+    assert updated["agentic_execution"] is False
+    assert client.get(f"{API}/cards/{card['id']}").json()["status"] == "idle"
+    assert _stored(client, card["id"]) == (CardStatus.IDLE, None, None, False)
+
+
+def test_disabling_a_waiting_slot_card_broadcasts_the_slot_queue(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status="waiting_slot", queued_at=utcnow())
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        _set_flag(client, card["id"], False)
+        received = [browser.receive_json() for _ in range(3)]
+
+    types = [message["type"] for message in received]
+    assert "CARD_UPDATED" in types
+    slot_queue = next(message for message in received if message["type"] == "SLOT_QUEUE")
+    assert slot_queue["items"] == []
+
+
+def test_disabling_the_flag_does_not_interrupt_a_running_job(client: TestClient) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status="failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        # Retry is manual, so the job starts even though the endpoint will turn the flag off.
+        assert client.post(f"{API}/cards/{card['id']}/retry").json()["status"] == "running"
+        job = runner.receive_json()
+        assert (job["type"], job["column"]) == ("JOB_DISPATCH", "doing")
+
+        updated = _set_flag(client, card["id"], False)
+        assert updated["status"] == "running"
+        assert [m["type"] for m in sync_runner(runner) if m["type"] == "JOB_CANCEL"] == []
+
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"}
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    # The job ran to completion and did not advance the card into Review.
+    assert (stored["column"], stored["status"], stored["agentic_execution"]) == (
+        "doing",
+        "ready_for_review",
+        False,
+    )
+    assert sent == []

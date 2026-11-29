@@ -486,13 +486,19 @@ class Orchestrator:
     async def set_agentic_execution(self, session: AsyncSession, card: TaskCard, enabled: bool) -> TaskCard:
         """Turns the card's automatic agent dispatch on or off from any non-archived column (D5).
 
-        Unlike `PATCH /cards/{id}`, the flag does not require an idle card in the Backlog. A running
-        job keeps going and only a future automatic event sees the new value; enabling never
-        dispatches anything (D13, D14).
+        Unlike `PATCH /cards/{id}`, the flag does not require an idle card in the Backlog. Turning it
+        off cancels a wait in the queue (D4); a running job keeps going and only a future automatic
+        event sees the new value. Enabling never dispatches anything (D13, D14).
         """
         if card.is_archived:
             raise CardNotEditableError("Archived cards cannot be edited")
         card.agentic_execution = enabled
+        if not enabled and card.status in QUEUE_CARD_STATUSES:
+            # D4: turning it off while the card waits cancels the wait; it goes idle in the current
+            # column and forgets a pending restart. The helper also broadcasts the slot queue when
+            # the card was waiting for a free slot.
+            await self._skip_automatic_execution(session, card)
+            return card
         await session.commit()
         await self.broadcast_card(card)
         return card
