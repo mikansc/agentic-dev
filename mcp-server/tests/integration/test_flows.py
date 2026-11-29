@@ -367,6 +367,28 @@ async def test_us3_archive_card_only_in_production(env: Env) -> None:
     assert moved["is_archived"] is True
 
 
+async def test_us3_create_card_with_the_agentic_flag_and_read_it_back(env: Env) -> None:
+    project = await env.project()
+    stopped = await env.write.call("create_card", project_id=project["id"], title="Parado", agentic_execution=False)
+    assert stopped["agentic_execution"] is False
+    automatic = await env.write.call("create_card", project_id=project["id"], title="Automático")
+    assert automatic["agentic_execution"] is True
+
+    assert (await env.read.call("get_card", card_id=stopped["id"]))["agentic_execution"] is False
+    board = await env.read.call("get_kanban_board", project_id=project["id"])
+    assert {c["id"]: c["agentic_execution"] for c in board["items"]} == {
+        stopped["id"]: False,
+        automatic["id"]: True,
+    }
+
+    epic = await env.epic(project["id"])
+    epic_card = await env.write.call(
+        "create_card", project_id=project["id"], epic_id=epic["id"], title="Do épico", agentic_execution=False
+    )
+    listed = await env.read.call("list_epic_cards", epic_id=epic["id"])
+    assert [(c["id"], c["agentic_execution"]) for c in listed["items"]] == [(epic_card["id"], False)]
+
+
 # ---------- US4: configure projects, agents and pipelines ----------
 
 

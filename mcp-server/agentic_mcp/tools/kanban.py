@@ -38,7 +38,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Cria um card no Backlog de um quadro Kanban do projeto (board_id; omitido, o quadro padrão). Informe "
-            "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso."
+            "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso. "
+            "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
+            "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada."
         ),
     )
     async def create_card(
@@ -48,11 +50,23 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         epic_id: Annotated[
             str | None, Field(description="Épico ativo do projeto ao qual vincular o card (UUID); omita para card avulso.")
         ] = None,
+        agentic_execution: Annotated[
+            bool | None,
+            Field(
+                description="Execução Agêntica: false desliga os disparos automáticos; omitida, fica ligada (true)."
+            ),
+        ] = None,
         board_id: BoardRef = None,
     ) -> dict[str, Any]:
         # Omitted, the API uses the default board.
         board = await resolve_board(client, project_id, board_id) if board_id is not None else None
-        body = {"title": title, "description": description, "epic_id": epic_id, "board_id": board}
+        body = {
+            "title": title,
+            "description": description,
+            "epic_id": epic_id,
+            "agentic_execution": agentic_execution,
+            "board_id": board,
+        }
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/cards", json=body)
         return result
 

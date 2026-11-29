@@ -324,6 +324,13 @@ KANBAN_CALLS = [
         body={"title": "Login", "description": "Com GitHub", "epic_id": E, "board_id": "b2"},
         prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
     ),
+    Call(
+        "create_card",
+        {"project_id": P, "title": "Parado", "agentic_execution": False},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Parado", "agentic_execution": False},
+    ),
     Call("update_card", {"card_id": C, "title": "Novo"}, "PATCH", f"/cards/{C}", body={"title": "Novo"}),
     Call(
         "update_card",
@@ -728,6 +735,23 @@ async def test_move_card_description_covers_boards_and_the_running_job(mcp: Clie
     description = (await tools(mcp))["move_card"].description or ""
     for term in ("board_id", "job_running", "force"):
         assert term in description, term
+
+
+async def test_get_card_and_listings_pass_the_agentic_flag(mcp: Client, mock_api: MockApi) -> None:
+    card = {"id": C, "board_id": "b1", "column": "doing", "agentic_execution": False}
+    mock_api.respond(f"GET /cards/{C}", card)
+    is_error, text = await call(mcp, "get_card", {"card_id": C})
+    assert not is_error and json.loads(text)["agentic_execution"] is False
+    mock_api.respond(f"GET /projects/{P}/board", [card])
+    mock_api.respond("GET /boards/b1/columns", {"columns": [{"key": "doing"}]})
+    _, text = await call(mcp, "get_kanban_board", {"project_id": P})
+    assert json.loads(text)["items"][0]["agentic_execution"] is False
+    mock_api.respond(f"GET /epics/{E}/cards", [card])
+    _, text = await call(mcp, "list_epic_cards", {"epic_id": E})
+    assert json.loads(text)["items"][0]["agentic_execution"] is False
+    catalog = await tools(mcp)
+    for name in ("create_card", "get_card", "get_kanban_board", "list_epic_cards"):
+        assert "agentic_execution" in (catalog[name].description or ""), name
 
 
 async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, mock_api: MockApi) -> None:
