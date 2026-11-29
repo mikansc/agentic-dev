@@ -1,9 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
 
@@ -161,5 +162,37 @@ describe('Board', () => {
     expect(screen.queryByText('Elsewhere')).not.toBeInTheDocument();
     expect(getBoard.mock.calls.length).toBe(callsBefore);
     expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(false);
+  });
+
+  it('moves a card to another board from its action and stays on the origin board (RF-01, D12)', async () => {
+    vi.spyOn(api, 'getBoard').mockResolvedValue([
+      makeCard({ id: 'card-1', board_id: 'b1', title: 'Setup auth', column: 'doing' }),
+    ]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard({ id: 'b1' }),
+      makeBoard({ id: 'b2', prefix: 'SP', name: 'Spec', is_default: false }),
+    ]);
+    const move = vi
+      .spyOn(api, 'moveCard')
+      .mockResolvedValue(makeCard({ id: 'card-1', board_id: 'b2', title: 'Setup auth', column: 'doing' }));
+    const onOpenCard = vi.fn();
+    renderWithProviders(<Board projectId="p1" boardId="b1" onOpenCard={onOpenCard} />);
+
+    const card = await screen.findByTestId('card-card-1');
+    await userEvent.click(within(card).getByRole('button', { name: 'Mover para outro quadro' }));
+    expect(onOpenCard).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole('dialog', { name: 'Mover para outro quadro' });
+    await within(dialog).findByRole('option', { name: 'Spec' });
+    await waitFor(() => expect(within(dialog).getByLabelText('Coluna')).toHaveValue('doing'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mover' }));
+
+    expect(move).toHaveBeenCalledWith('card-1', 'doing', { boardId: 'b2', force: false });
+    // The dialog closes and the origin board is still what is on screen.
+    expect(screen.queryByRole('dialog', { name: 'Mover para outro quadro' })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('column-doing')).getByText('Setup auth')).toBeInTheDocument();
+    expect(onOpenCard).not.toHaveBeenCalled();
   });
 });

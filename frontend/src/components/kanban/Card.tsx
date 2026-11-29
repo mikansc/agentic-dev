@@ -1,9 +1,12 @@
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { GitBranch, GitPullRequest, Package } from 'lucide-react';
+import { ArrowRightLeft, GitBranch, GitPullRequest, Package } from 'lucide-react';
+import { useState } from 'react';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
+import { Button } from '../../styles/ui';
 import type { TaskCard } from '../../types/api';
+import { MoveCardDialog } from './MoveCardDialog';
 import { StatusBadge } from './StatusBadge';
 
 export const CardBox = styled.article<{ $dragging?: boolean }>`
@@ -45,6 +48,11 @@ const EpicIcon = styled.span`
   display: inline-flex;
   margin-top: 2px;
   color: ${({ theme }) => theme.colors.textMuted};
+`;
+
+/** The card's action: kept compact so it does not compete with the title. */
+const MoveButton = styled(Button)`
+  padding: 2px;
 `;
 
 /** Linked cards show which epic they belong to; standalone cards show nothing (FR-012). */
@@ -94,7 +102,12 @@ interface ContentProps {
   queuePosition?: number | null;
 }
 
-export function CardContent({ card, queuePosition }: ContentProps) {
+interface CardContentProps extends ContentProps {
+  /** Shows the "Mover para outro quadro" action; omitted in the drag overlay. */
+  onMove?: () => void;
+}
+
+export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
   const currentUserId = useCurrentUserId();
   return (
     <>
@@ -102,6 +115,22 @@ export function CardContent({ card, queuePosition }: ContentProps) {
       <Heading>
         <Title>{card.title}</Title>
         <EpicBadge card={card} />
+        {onMove && (
+          <MoveButton
+            type="button"
+            $variant="ghost"
+            aria-label="Mover para outro quadro"
+            title="Mover para outro quadro"
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMove();
+            }}
+          >
+            <ArrowRightLeft size={13} />
+          </MoveButton>
+        )}
       </Heading>
       <StatusBadge
         status={card.status}
@@ -127,17 +156,21 @@ export function CardContent({ card, queuePosition }: ContentProps) {
 
 export function Card({ card, onOpen, queuePosition }: ContentProps & { onOpen: (card: TaskCard) => void }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: card.id, data: { card } });
+  const [moving, setMoving] = useState(false);
   return (
-    <CardBox
-      ref={setNodeRef}
-      $dragging={isDragging}
-      style={{ transform: CSS.Translate.toString(transform) }}
-      onClick={() => onOpen(card)}
-      data-testid={`card-${card.id}`}
-      {...attributes}
-      {...listeners}
-    >
-      <CardContent card={card} queuePosition={queuePosition} />
-    </CardBox>
+    <>
+      <CardBox
+        ref={setNodeRef}
+        $dragging={isDragging}
+        style={{ transform: CSS.Translate.toString(transform) }}
+        onClick={() => onOpen(card)}
+        data-testid={`card-${card.id}`}
+        {...attributes}
+        {...listeners}
+      >
+        <CardContent card={card} queuePosition={queuePosition} onMove={() => setMoving(true)} />
+      </CardBox>
+      {moving && <MoveCardDialog card={card} onClose={() => setMoving(false)} />}
+    </>
   );
 }
