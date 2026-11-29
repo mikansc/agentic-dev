@@ -14,6 +14,7 @@ import {
   makeAppSettings,
   makeBoard,
   makeBoardColumns,
+  makeCard,
   makeMe,
   makeProject,
 } from '../test/utils';
@@ -104,6 +105,33 @@ describe('AppRoutes', () => {
   it('sends the bare project path to the board', async () => {
     renderApp('/projects/p1');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+  });
+
+  it('opens the destination board with the card in the drawer from ?board=&card= (D5)', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard(),
+      makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
+    ]);
+    vi.spyOn(api, 'getBoard').mockResolvedValue([
+      makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null }),
+    ]);
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getCardChain').mockResolvedValue({
+      card_id: 's1',
+      column: 'backlog',
+      column_name: 'Backlog',
+      card_status: 'idle',
+      current_job_id: null,
+      resume_step_index: null,
+      steps: [],
+    });
+
+    renderApp('/projects/p1/board?board=SPEC&card=s1');
+
+    expect(await screen.findByRole('dialog', { name: 'SPEC-1 · Escrever spec' })).toBeInTheDocument();
+    expect(location()).toBe('/projects/p1/board');
   });
 
   it('records the opened project as recent', async () => {

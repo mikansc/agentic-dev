@@ -1,5 +1,6 @@
 import {
   BACK_TO_DASHBOARD_LABEL,
+  boardCardPath,
   boardPath,
   boardSettingsPath,
   usageCallPath,
@@ -117,6 +118,12 @@ describe('properties and boards (feature 026)', () => {
     expect(boardPath('a')).toBe('/projects/a/board');
     expect(boardPath('a', null)).toBe('/projects/a/board');
     expect(boardPath('a', 'SPEC')).toBe('/projects/a/board?board=SPEC');
+  });
+
+  it('adds the open card to the board address (D5)', () => {
+    expect(boardCardPath('a', 'c1')).toBe('/projects/a/board?card=c1');
+    expect(boardCardPath('a', 'c1', null)).toBe('/projects/a/board?card=c1');
+    expect(boardCardPath('a', 'c1', 'SPEC')).toBe('/projects/a/board?board=SPEC&card=c1');
   });
 });
 
