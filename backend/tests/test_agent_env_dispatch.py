@@ -246,3 +246,28 @@ def test_older_runner_parser_ignores_the_extra_field() -> None:
     step = spec.model_dump(mode="json")
     read_by_old_runner = {key: step[key] for key in ("step_index", "name", "model", "prompt", "skills", "command", "can_write")}
     assert read_by_old_runner["name"] == "Dev"
+
+
+def test_card_step_with_cloud_default_anthropic_profile_omits_base_url(client: TestClient) -> None:
+    async def seed_cloud_model(session: AsyncSession) -> uuid.UUID:
+        read = await profiles.create_profile(
+            session, ProviderProfileCreate(name="Anthropic Cloud", base_url=None, token=SENTINEL)
+        )
+        model = ModelCatalogEntry(title="Claude Cloud", identifier="claude-sonnet-4-6", provider_profile_id=read.id)
+        session.add(model)
+        await session.commit()
+        return model.id
+
+    model_id = run_db(seed_cloud_model)
+    project = make_project(client)
+    card = doing_card(client, project, model_id)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        sync_runner(runner)
+
+    [step] = dispatch["steps"]
+    assert step["model"] == "claude-sonnet-4-6"
+    assert step["agent_env"] == {"ANTHROPIC_AUTH_TOKEN": SENTINEL}
+    assert "ANTHROPIC_BASE_URL" not in step["agent_env"]

@@ -1,19 +1,41 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useId, useState, type ChangeEvent, type FormEvent } from 'react';
+import styled from 'styled-components';
 import { invalidateProviderProfiles } from '../../hooks/useProviderProfiles';
 import { api } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
-import type { ProviderProfile } from '../../types/api';
+import type { ProviderKind, ProviderProfile } from '../../types/api';
 import { Modal } from '../layout/Modal';
 import {
+  PROVIDER_OPTIONS,
   profileChanges,
   profileCreateBody,
   profileNameError,
   profileTokenError,
   profileUrlError,
   profileWriteErrors,
+  requiresBaseUrl,
   type ProviderForm,
 } from './providerRules';
+
+const Select = styled.select`
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  background: ${({ theme }) => theme.colors.bg};
+  color: ${({ theme }) => theme.colors.text};
+  &:focus {
+    outline: none;
+    border-color: ${({ theme }) => theme.colors.primary};
+  }
+`;
+
+function urlPlaceholder(provider: ProviderKind): string {
+  if (provider === 'ollama') return 'http://localhost:11434';
+  if (provider === 'anthropic') return 'https://api.z.ai/api/anthropic';
+  return 'https://gateway.exemplo.com/v1';
+}
 
 /**
  * Registers a profile, or edits `profile`. The token field is always enabled and empty: the stored token never
@@ -22,15 +44,23 @@ import {
 export function ProviderProfileFormDialog({ profile, onClose }: { profile: ProviderProfile | null; onClose: () => void }) {
   const queryClient = useQueryClient();
   const nameErrorId = useId();
+  const providerErrorId = useId();
+  const urlHelpId = useId();
   const urlErrorId = useId();
   const tokenErrorId = useId();
   const tokenHelpId = useId();
-  const [form, setForm] = useState<ProviderForm>({ name: profile?.name ?? '', base_url: profile?.base_url ?? '', token: '' });
+  const [form, setForm] = useState<ProviderForm>({
+    name: profile?.name ?? '',
+    provider: profile?.provider ?? 'anthropic',
+    base_url: profile?.base_url ?? '',
+    token: '',
+  });
   const [touched, setTouched] = useState(false);
   const unchanged = profile !== null && Object.keys(profileChanges(profile, form)).length === 0;
+  const urlRequired = requiresBaseUrl(form.provider);
   const localErrors = {
     name: profileNameError(form.name),
-    base_url: profileUrlError(form.base_url),
+    base_url: profileUrlError(form.base_url, form.provider),
     token: profileTokenError(form.token, profile === null),
   };
 
@@ -44,10 +74,12 @@ export function ProviderProfileFormDialog({ profile, onClose }: { profile: Provi
   });
   const serverErrors = save.error ? profileWriteErrors(save.error) : {};
   const nameMessage = (touched && localErrors.name) || serverErrors.name;
+  const providerMessage = serverErrors.provider;
   const urlMessage = (touched && localErrors.base_url) || serverErrors.base_url;
   const tokenMessage = (touched && localErrors.token) || serverErrors.token;
+  const urlDescribedBy = [!urlRequired ? urlHelpId : null, urlMessage ? urlErrorId : null].filter(Boolean).join(' ') || undefined;
 
-  const edit = (field: keyof ProviderForm) => (e: ChangeEvent<HTMLInputElement>) => {
+  const edit = (field: Exclude<keyof ProviderForm, 'provider'>) => (e: ChangeEvent<HTMLInputElement>) => {
     if (save.isPending) return;
     setForm((current) => ({ ...current, [field]: e.target.value }));
     save.reset();
@@ -76,16 +108,41 @@ export function ProviderProfileFormDialog({ profile, onClose }: { profile: Provi
         </Label>
         {nameMessage && <ErrorText id={nameErrorId}>{nameMessage}</ErrorText>}
         <Label>
-          URL
+          Provedor
+          <Select
+            value={form.provider}
+            onChange={(e) => {
+              if (save.isPending) return;
+              setForm((current) => ({ ...current, provider: e.target.value as ProviderKind }));
+              save.reset();
+            }}
+            aria-invalid={providerMessage ? true : undefined}
+            aria-describedby={providerMessage ? providerErrorId : undefined}
+          >
+            {PROVIDER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </Label>
+        {providerMessage && <ErrorText id={providerErrorId}>{providerMessage}</ErrorText>}
+        <Label>
+          {urlRequired ? 'URL base' : 'URL base (opcional)'}
           <Input
             type="url"
             value={form.base_url}
             onChange={edit('base_url')}
-            placeholder="https://api.z.ai/api/anthropic"
+            placeholder={urlPlaceholder(form.provider)}
             aria-invalid={urlMessage ? true : undefined}
-            aria-describedby={urlMessage ? urlErrorId : undefined}
+            aria-describedby={urlDescribedBy}
           />
         </Label>
+        {!urlRequired && (
+          <Muted id={urlHelpId}>
+            Em branco, usa o endereço oficial do provedor (informe apenas para gateways ou proxies próprios).
+          </Muted>
+        )}
         {urlMessage && <ErrorText id={urlErrorId}>{urlMessage}</ErrorText>}
         <Label>
           Token

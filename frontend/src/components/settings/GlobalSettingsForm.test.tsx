@@ -4,14 +4,19 @@ import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeAppSettings, makeMe, renderWithProviders } from '../../test/utils';
-import type { AppSettings, Permission } from '../../types/api';
+import { makeAppSettings, makeMe, makeModel, renderWithProviders } from '../../test/utils';
+import type { AppSettings, CatalogModel, Permission } from '../../types/api';
 import { GlobalSettingsForm } from './GlobalSettingsForm';
 
 const SAVED = makeAppSettings({ instance_name: 'Agentic Dev' });
 
-function setup(permissions: Permission[] = ['settings.manage'], settings: AppSettings = SAVED) {
+function setup(
+  permissions: Permission[] = ['settings.manage'],
+  settings: AppSettings = SAVED,
+  models: CatalogModel[] = [],
+) {
   vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions }));
+  vi.spyOn(api, 'listModels').mockResolvedValue(models);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(queryKeys.appSettings, settings);
   renderWithProviders(<GlobalSettingsForm settings={settings} />, client);
@@ -19,8 +24,8 @@ function setup(permissions: Permission[] = ['settings.manage'], settings: AppSet
 }
 
 /** Waits for /me, after which an admin can edit. */
-async function setupEditable(settings?: AppSettings) {
-  const result = setup(['settings.manage'], settings);
+async function setupEditable(settings?: AppSettings, models?: CatalogModel[]) {
+  const result = setup(['settings.manage'], settings, models);
   await screen.findByRole('button', { name: /Salvar/ });
   return result;
 }
@@ -93,6 +98,7 @@ describe('GlobalSettingsForm', () => {
     const expected = {
       instance_name: 'Meu Agentic',
       new_project_auto_advance: { backlog: false, todo: true, doing: false, review: true, staging: false },
+      structured_output_model_id: null,
     };
     expect(update).toHaveBeenCalledWith(expected);
     expect(await screen.findByRole('status')).toHaveTextContent('Alterações salvas');
@@ -168,11 +174,12 @@ describe('GlobalSettingsForm', () => {
       new_project_auto_advance: { backlog: false, todo: true, doing: false, review: true, staging: false },
     });
 
-    it('asks for confirmation and does nothing on cancel', async () => {
+    it('asks for confirmation, mentions clearing normalization model and does nothing on cancel', async () => {
       const reset = vi.spyOn(api, 'resetSettings');
       const { user } = await setupEditable(CUSTOM);
       await user.click(screen.getByRole('button', { name: 'Restaurar padrões' }));
       const dialog = screen.getByRole('dialog', { name: 'Restaurar padrões' });
+      expect(dialog).toHaveTextContent('modelo padrão de normalização é limpo');
       await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
 
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -215,8 +222,115 @@ describe('GlobalSettingsForm', () => {
     await user.type(nameInput(), 'x');
     expect(nameInput()).toHaveValue('Agentic Dev');
     expect(toggle('Doing')).toBeDisabled();
-    for (const name of [/Salvar/, 'Descartar alterações', 'Restaurar padrões']) {
+    expect(screen.getByLabelText('Modelo padrão de normalização')).toBeDisabled();
+    for (const name of [/Salvar/, 'Descartar alterações', 'Restaurar padrões', /Testar extração estruturada/]) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
+  });
+
+  describe('Saídas estruturadas', () => {
+    const MODELS = [
+      makeModel({ id: 'm-no-profile', title: 'Local CLI', identifier: 'claude-local', provider_profile_id: null }),
+      makeModel({
+        id: 'm-flash',
+        title: 'Gemini Flash',
+        identifier: 'gemini-2.5-flash',
+        harness: 'litellm',
+        provider_profile_id: 'pp1',
+        provider_profile_name: 'Gemini Cloud',
+      }),
+      makeModel({
+        id: 'm-sonnet',
+        title: 'Sonnet API',
+        identifier: 'claude-sonnet-4-5',
+        harness: 'claude',
+        provider_profile_id: 'pp2',
+        provider_profile_name: 'Anthropic',
+      }),
+    ];
+
+    it('lists only models with a provider profile and allows testing before and after saving', async () => {
+      const probe = vi.spyOn(api, 'testStructuredOutput').mockResolvedValue({
+        ok: true,
+        provider: 'gemini',
+        model_identifier: 'gemini-2.5-flash',
+        effective_mode: 'json',
+        latency_ms: 350,
+        input_tokens: 72,
+        output_tokens: 14,
+        error: null,
+      });
+      const update = vi.spyOn(api, 'updateSettings').mockImplementation(async (body) => ({
+        ...SAVED,
+        ...body,
+        structured_output_model: { id: 'm-flash', title: 'Gemini Flash', identifier: 'gemini-2.5-flash' },
+      }));
+
+      const { user } = await setupEditable(SAVED, MODELS);
+      const select = screen.getByLabelText('Modelo padrão de normalização') as HTMLSelectElement;
+      await waitFor(() =>
+        expect(Array.from(select.options).map((o) => o.text)).toEqual([
+          'Sem modelo padrão (usar o modelo do próprio agente quando tiver perfil)',
+          'Gemini Flash (gemini-2.5-flash)',
+          'Sonnet API (claude-sonnet-4-5)',
+        ]),
+      );
+
+      const testBtn = screen.getByRole('button', { name: /Testar extração estruturada/ });
+      expect(testBtn).toBeDisabled();
+
+      // Select before saving: button enables immediately and tests the selected model!
+      await user.selectOptions(select, 'm-flash');
+      expect(testBtn).toBeEnabled();
+      expect(saveButton()).toBeEnabled();
+
+      await user.click(testBtn);
+      expect(probe).toHaveBeenCalledWith('m-flash');
+      const probeResult = await screen.findByTestId('structured-output-test-result');
+      expect(probeResult).toHaveTextContent('✔ Extração validada');
+      expect(probeResult).toHaveTextContent('json');
+      expect(probeResult).toHaveTextContent('72 / 14');
+      expect(probeResult).toHaveTextContent('350 ms');
+
+      // Save the selection
+      await user.click(saveButton());
+      expect(update).toHaveBeenCalledWith({
+        instance_name: 'Agentic Dev',
+        new_project_auto_advance: SAVED.new_project_auto_advance,
+        structured_output_model_id: 'm-flash',
+      });
+      expect(await screen.findByRole('status')).toHaveTextContent('Alterações salvas');
+      expect(saveButton()).toBeDisabled();
+
+      // Still enabled after saving!
+      expect(testBtn).toBeEnabled();
+      await user.click(testBtn);
+      expect(probe).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows an alert when the structured output probe returns ok: false', async () => {
+      vi.spyOn(api, 'testStructuredOutput').mockResolvedValue({
+        ok: false,
+        provider: 'gemini',
+        model_identifier: 'gemini-2.5-flash',
+        effective_mode: 'tools',
+        latency_ms: 190,
+        input_tokens: 0,
+        output_tokens: 0,
+        error: 'Timeout ao contatar provedor',
+      });
+
+      const savedWithModel = makeAppSettings({
+        instance_name: 'Agentic Dev',
+        structured_output_model_id: 'm-flash',
+        structured_output_model: { id: 'm-flash', title: 'Gemini Flash', identifier: 'gemini-2.5-flash' },
+      });
+      const { user } = await setupEditable(savedWithModel, MODELS);
+      await user.click(screen.getByRole('button', { name: /Testar extração estruturada/ }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('✖ Timeout ao contatar provedor');
+      expect(alert).toHaveTextContent('190 ms');
+    });
   });
 });

@@ -25,11 +25,70 @@ from app.schemas.handoff import (
 )
 from app.schemas.ws_messages import CardHandoffEvent
 from app.services import boards as board_service
+from app.services import structured_output
+from app.services import usage as usage_service
 from app.services.connection_manager import manager
 from app.services.errors import CardRunningError, HandoffColumnNotProducerError, HandoffNotFoundError
 
 HANDOFF_UNAVAILABLE = "Handoff indisponível: nenhuma coluna produziu handoff para este card."
 HANDOFF_MISSING = "Handoff inválido: a cadeia terminou sem um handoff válido."
+HANDOFF_NORMALIZED_DETAIL = "Bloco <handoff> normalizado automaticamente pela plataforma."
+
+HANDOFF_CONTRACT_INSTRUCTIONS = (
+    "Target contract: HandoffContent(summary, decisions, pending, risks).\n"
+    "- `summary`: non-empty string summarizing the concrete work actually executed by the agent, "
+    "strictly grounded in the raw agent output.\n"
+    "- `decisions`, `pending`, `risks`: lists of non-empty strings extracted ONLY from items explicitly "
+    "stated in the raw agent output.\n"
+    "- When the raw agent output contains a genuine substantive summary of the work performed, you MAY "
+    "fill `decisions`, `pending`, or `risks` with an empty list `[]` if those categories were omitted "
+    "or had nothing to report (`FR-008`).\n"
+    "- When the raw agent output is empty, blank, a refusal, an error dump without a real work summary, "
+    "or lacks substantive information about work performed on the task, you MUST return "
+    "`outcome='unrecoverable'` with a clear `reason` (`SC-002`). Never fabricate a summary."
+)
+
+
+async def normalize_handoff_output(
+    session: AsyncSession,
+    *,
+    raw_output: str,
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None = None,
+    agent_model_id: uuid.UUID | None = None,
+    agent_model_identifier: str | None = None,
+) -> tuple[HandoffContent | None, str | None]:
+    """Attempts to recover a valid `HandoffContent` from `raw_output` via `structured_output` (`FR-006`, `FR-008`).
+
+    Short-circuits blank output without calling the LLM (`SC-002`). Records `UsageSource.BACKEND` usage
+    whenever the normalizer LLM was invoked (`FR-014`). Returns `(content, None)` on recovery or `(None, detail)`.
+    """
+    if not raw_output or not raw_output.strip():
+        return None, HANDOFF_MISSING
+
+    outcome = await structured_output.extract_or_fail(
+        session,
+        HandoffContent,
+        raw_output=raw_output,
+        contract_instructions=HANDOFF_CONTRACT_INSTRUCTIONS,
+        agent_model_id=agent_model_id,
+        agent_model_identifier=agent_model_identifier,
+    )
+    if outcome.usage is not None:
+        await usage_service.record_backend_usage_safely(
+            session,
+            project_id=project_id,
+            epic_id=epic_id,
+            run_status="failed" if outcome.status == "failed" else "success",
+            usage=outcome.usage,
+        )
+    if outcome.status == "extracted" and outcome.data is not None:
+        return outcome.data, None
+    if outcome.status == "unrecoverable":
+        return None, outcome.reason or HANDOFF_MISSING
+    if outcome.status == "failed":
+        return None, outcome.error or HANDOFF_MISSING
+    return None, HANDOFF_MISSING
 
 
 async def latest_for_dispatch(session: AsyncSession, card: TaskCard) -> CardHandoff | None:

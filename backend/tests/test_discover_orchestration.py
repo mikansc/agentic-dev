@@ -822,3 +822,428 @@ def test_retry_without_runner_changes_nothing(client: TestClient) -> None:
         retry_turn(client, idea["id"], turn_id)
     assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == failed["messages"]
     assert stored_idea(idea["id"]).active_turn_id is None
+
+
+# ---------- structured envelope normalization (feature 034, T018) ----------
+
+
+def _seed_structured_normalizer(
+    *,
+    set_global: bool = True,
+    identifier: str = "gemini-2.5-flash",
+) -> uuid.UUID:
+    """Seeds ProviderProfile, ModelCatalogEntry, and optionally AppSettings.structured_output_model_id via ORM."""
+    from decimal import Decimal
+
+    from app.core.crypto import encrypt
+    from app.models import AppSettings, InstructorMode, ModelHarness, ProviderKind, ProviderProfile
+    from app.models.app_settings import SINGLETON_ID
+
+    async def work(session: AsyncSession) -> uuid.UUID:
+        profile = ProviderProfile(
+            name=f"NormProfile-{uuid.uuid4().hex[:8]}",
+            provider=ProviderKind.GEMINI,
+            base_url=None,
+            token_encrypted=encrypt("sk-test-normalizer-secret"),
+        )
+        session.add(profile)
+        await session.flush()
+        model = ModelCatalogEntry(
+            title=f"Normalizer-{uuid.uuid4().hex[:8]}",
+            identifier=identifier,
+            harness=ModelHarness.LITELLM if set_global else ModelHarness.CLAUDE,
+            instructor_mode=InstructorMode.JSON,
+            provider_profile_id=profile.id,
+            input_price_per_mtok=Decimal("0.10"),
+            output_price_per_mtok=Decimal("0.40"),
+        )
+        if not set_global:
+            profile.provider = ProviderKind.ANTHROPIC
+        session.add(model)
+        await session.flush()
+        if set_global:
+            settings_row = await session.get(AppSettings, SINGLETON_ID)
+            if settings_row is None:
+                session.add(AppSettings(id=SINGLETON_ID, structured_output_model_id=model.id))
+            else:
+                settings_row.structured_output_model_id = model.id
+        return model.id
+
+    return run_db(work)
+
+
+def _mock_json_completion(payload: dict[str, Any], *, prompt_tokens: int = 120, completion_tokens: int = 45) -> Any:
+    import json as _json
+    from litellm.types.utils import Choices, Message, ModelResponse, Usage
+
+    return ModelResponse(
+        id="resp_norm",
+        choices=[Choices(index=0, message=Message(role="assistant", content=_json.dumps({"content": payload})))],
+        usage=Usage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+        ),
+    )
+
+
+def _backend_usage_records(project_id: str) -> list[UsageRecord]:
+    from app.models import UsageSource
+
+    async def work(session: AsyncSession) -> list[UsageRecord]:
+        rows = await session.scalars(
+            select(UsageRecord)
+            .where(UsageRecord.project_id == uuid.UUID(project_id), UsageRecord.source == UsageSource.BACKEND)
+            .order_by(UsageRecord.occurred_at)
+        )
+        return list(rows.all())
+
+    return run_db(work)
+
+
+def test_close_and_tech_close_recover_malformed_envelopes_and_record_backend_usage(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T018(a): PrdEnvelope recovery in CLOSE and DecisionsEnvelope recovery in TECH_CLOSE."""
+    from app.services import structured_output
+    from tests.conftest import make_epic
+
+    _seed_structured_normalizer(set_global=True)
+    project = make_project(client)
+
+    # 1. CLOSE recovers malformed PrdEnvelope
+    async def normalize_prd(**_kwargs: Any) -> Any:
+        return _mock_json_completion(
+            {
+                "outcome": "extracted",
+                "data": {
+                    "type": "prd",
+                    "title": "Exportar Relatórios PDF",
+                    "objective": "Permitir exportação filtrada em PDF.",
+                    "prd": "# Exportar Relatórios PDF\n## Requisitos\n- RF-01 Exportar",
+                },
+            }
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", normalize_prd)
+
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar PDF")
+        runner.receive_json()
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        start_close_turn(client, idea["id"])
+        close_dispatch = runner.receive_json()
+        malformed_prd = (
+            "Aqui está o PRD consolidado:\n"
+            "Título: Exportar Relatórios PDF\n"
+            "Objetivo: Permitir exportação filtrada em PDF.\n"
+            "# Exportar Relatórios PDF\n## Requisitos\n- RF-01 Exportar"
+        )
+        finished_close = finish_discover_turn(client, idea, malformed_prd, runner=runner)
+
+    close_turn = stored_turn(close_dispatch["turn_id"])
+    assert close_turn.status == "succeeded"
+    assert close_turn.envelope_normalized is True
+    assert finished_close["draft"] is not None
+    assert finished_close["draft"]["title"] == "Exportar Relatórios PDF"
+    assert finished_close["draft"]["objective"] == "Permitir exportação filtrada em PDF."
+    assert "RF-01 Exportar" in finished_close["draft"]["prd"]
+    assert finished_close["messages"][-1]["payload"] == {"status": "ready"}
+
+    # 2. TECH_CLOSE recovers malformed DecisionsEnvelope and links UsageRecord to epic_id
+    epic = make_epic(client, project["id"], prd="# PRD\n- RF-01 Exportar")
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
+
+    async def normalize_decisions(**_kwargs: Any) -> Any:
+        return _mock_json_completion(
+            {
+                "outcome": "extracted",
+                "data": {
+                    "type": "decisions",
+                    "summary": "## Resumo Arquitetural\nRenderização assíncrona.",
+                    "decisions": [
+                        {
+                            "key": "D1",
+                            "title": "Motor PDF",
+                            "description": "Usar WeasyPrint isolado.",
+                            "requirement_refs": ["RF-01"],
+                            "cross_cutting": False,
+                            "tradeoffs": "Dependência nativa vs fidelidade CSS",
+                            "impacts": "services/pdf.py",
+                        }
+                    ],
+                },
+            }
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", normalize_decisions)
+
+    with runner_online(client, project) as runner:
+        assert client.post(f"{base}/technical/start").status_code == 202
+        first_tech = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        tech_idea = get_idea(client, first_tech["idea_id"])
+        finish_discover_turn(client, tech_idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"{base}/technical/close").status_code == 202
+        tech_close_dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        malformed_decisions = (
+            "```json\n"
+            '{"type": "decisions", "summary": "## Resumo Arquitetural\\nRenderização assíncrona.", '
+            '"decisions": [{"title": "Motor PDF", "description": "Usar WeasyPrint isolado." INVALID\n'
+            "```"
+        )
+        finish_discover_turn(client, tech_idea, malformed_decisions, runner=runner)
+
+    tech_turn = stored_turn(tech_close_dispatch["turn_id"])
+    assert tech_turn.status == "succeeded"
+    assert tech_turn.envelope_normalized is True
+    epic_body = client.get(base).json()
+    assert epic_body["technical_revision"] == 1
+    assert epic_body["technical_summary"] == "## Resumo Arquitetural\nRenderização assíncrona."
+    assert [d["key"] for d in epic_body["decisions"]] == ["D1"]
+
+    backend_records = _backend_usage_records(project["id"])
+    assert len(backend_records) == 2
+    prd_usage, tech_usage = backend_records
+    assert prd_usage.epic_id is None
+    assert prd_usage.stage_kind == "structured_fallback"
+    assert prd_usage.agent_name == "Normalização estruturada"
+    assert prd_usage.run_status == "success"
+    assert prd_usage.input_tokens == 120 and prd_usage.output_tokens == 45
+    assert tech_usage.epic_id == uuid.UUID(epic["id"])
+    assert tech_usage.stage_kind == "structured_fallback"
+
+
+def test_tech_close_domain_rejection_after_valid_parse_never_calls_normalizer(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T018(b) / FR-006: Structurally valid DecisionsEnvelope rejected by apply_decisions makes 0 normalizer calls."""
+    from app.services import structured_output
+    from tests.conftest import make_epic
+
+    _seed_structured_normalizer(set_global=True)
+    calls = 0
+
+    async def fail_if_called(**_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("Normalizer must not be called when structural parsing already succeeded (FR-006)")
+
+    monkeypatch.setattr(structured_output, "acompletion", fail_if_called)
+
+    project = make_project(client)
+    epic = make_epic(client, project["id"], prd="# PRD\n- RF-01 Login")
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
+
+    valid_decision = {
+        "key": "D1",
+        "title": "OAuth",
+        "description": "Fluxo OAuth2",
+        "requirement_refs": ["RF-01"],
+        "tradeoffs": "Complexidade",
+        "impacts": "auth.py",
+    }
+
+    with runner_online(client, project) as runner:
+        # 1. Initial round: structurally valid DecisionsEnvelope missing required `summary`.
+        assert client.post(f"{base}/technical/start").status_code == 202
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        tech_idea = get_idea(client, first["idea_id"])
+        finish_discover_turn(client, tech_idea, TEXT_REPLY, runner=runner)
+
+        assert client.post(f"{base}/technical/close").status_code == 202
+        close_1 = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        missing_summary_env = {"type": "decisions", "summary": "", "decisions": [valid_decision]}
+        after_1 = finish_discover_turn(client, tech_idea, missing_summary_env, runner=runner)
+
+        turn_1 = stored_turn(close_1["turn_id"])
+        assert calls == 0
+        assert turn_1.status == "failed"
+        assert turn_1.envelope_normalized is False
+        assert "resumo" in after_1["messages"][-1]["body"]
+
+        # Close initial round validly so we can also test review round domain rejection.
+        assert client.post(f"{base}/technical/close").status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(
+            client,
+            tech_idea,
+            {"type": "decisions", "summary": "## Arquitetura", "decisions": [valid_decision]},
+            runner=runner,
+        )
+        assert client.get(base).json()["technical_revision"] == 1
+
+        # 2. Review round: structurally valid DecisionsEnvelope removing unknown decision outside existing keys.
+        assert client.post(f"{base}/technical/review", json={"revision": 1, "items": [{"key": "D1"}]}).status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, tech_idea, TEXT_REPLY, runner=runner)
+
+        assert client.post(f"{base}/technical/close").status_code == 202
+        close_2 = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        invalid_review_env = {"type": "decisions", "decisions": [], "removed": ["D99"]}
+        after_2 = finish_discover_turn(client, tech_idea, invalid_review_env, runner=runner)
+
+        turn_2 = stored_turn(close_2["turn_id"])
+        assert calls == 0
+        assert turn_2.status == "failed"
+        assert turn_2.envelope_normalized is False
+        assert "não existem" in after_2["messages"][-1]["body"]
+
+    assert _backend_usage_records(project["id"]) == []
+
+
+def test_chat_selective_normalization_and_unrecoverable_close_refusal(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T018(c): Plain Markdown in CHAT makes 0 calls; broken questions JSON is normalized; UnrecoverableOutput fails close."""
+    import json as _json
+    from app.services import structured_output
+    from tests.conftest import make_epic
+
+    _seed_structured_normalizer(set_global=True)
+    calls = 0
+
+    project = make_project(client)
+
+    with runner_online(client, project) as runner:
+        # 1. Plain conversational Markdown (with python fence) in CHAT -> 0 normalizer calls (SC-004).
+        async def fail_on_plain_md(**_kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            raise AssertionError("Plain Markdown chat must not invoke normalizer")
+
+        monkeypatch.setattr(structured_output, "acompletion", fail_on_plain_md)
+
+        idea = make_idea(client, project["id"], "Quero exportar relatórios")
+        chat_1 = runner.receive_json()
+        plain_md = "Ótima ideia! Veja um exemplo:\n```python\ncfg = {'type': 'questions', 'questions': []}\n```"
+        after_md = finish_discover_turn(client, idea, plain_md, runner=runner)
+
+        turn_md = stored_turn(chat_1["turn_id"])
+        assert calls == 0
+        assert turn_md.status == "succeeded"
+        assert turn_md.envelope_normalized is False
+        assert after_md["messages"][-1]["kind"] == "text"
+        assert after_md["messages"][-1]["body"] == plain_md
+
+        # 2. Invalid `questions` JSON attempt (5 options) in CHAT -> normalized into valid QuestionsEnvelope.
+        async def normalize_questions(**_kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            return _mock_json_completion(
+                {
+                    "outcome": "extracted",
+                    "data": {
+                        "type": "questions",
+                        "text": "Escolha o formato principal:",
+                        "questions": [
+                            {
+                                "header": "Formato",
+                                "question": "Qual formato de exportação?",
+                                "multiSelect": False,
+                                "options": [
+                                    {"label": "PDF", "description": "Documento paginado", "recommended": True},
+                                    {"label": "CSV", "description": "Planilha simples"},
+                                    {"label": "XLSX", "description": "Excel formatado"},
+                                    {"label": "JSON / XML", "description": "Formatos estruturados"},
+                                ],
+                            }
+                        ],
+                    },
+                }
+            )
+
+        monkeypatch.setattr(structured_output, "acompletion", normalize_questions)
+
+        assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Quais formatos?"}).status_code == 202
+        chat_2 = runner.receive_json()
+        five_options_attempt = _json.dumps(
+            {
+                "type": "questions",
+                "text": "Escolha o formato principal:",
+                "questions": [
+                    {
+                        "header": "Formato",
+                        "question": "Qual formato de exportação?",
+                        "multiSelect": False,
+                        "options": [
+                            {"label": "PDF", "description": "Documento paginado"},
+                            {"label": "CSV", "description": "Planilha simples"},
+                            {"label": "XLSX", "description": "Excel"},
+                            {"label": "JSON", "description": "API"},
+                            {"label": "XML", "description": "Legado"},
+                        ],
+                    }
+                ],
+            }
+        )
+        after_q = finish_discover_turn(client, idea, five_options_attempt, runner=runner)
+
+        turn_q = stored_turn(chat_2["turn_id"])
+        assert calls == 1
+        assert turn_q.status == "succeeded"
+        assert turn_q.envelope_normalized is True
+        q_msg = after_q["messages"][-1]
+        assert q_msg["kind"] == "questions"
+        assert q_msg["payload"]["answered"] is False
+        assert len(q_msg["payload"]["questions"][0]["options"]) == 4
+
+        # Answer the pending question so we can run CLOSE next.
+        assert (
+            client.post(
+                f"/api/v1/ideas/{idea['id']}/answers",
+                json={"question_message_id": q_msg["id"], "answers": [{"index": 0, "selected": ["PDF"]}]},
+            ).status_code
+            == 202
+        )
+        runner.receive_json()
+        monkeypatch.setattr(structured_output, "acompletion", fail_on_plain_md)
+        finish_discover_turn(client, idea, "Perfeito, anotado.", runner=runner)
+
+        # 3. UnrecoverableOutput in CLOSE and TECH_CLOSE fails with INVALID_CLOSE_REPLY without inventing data (SC-002).
+        async def return_unrecoverable(**_kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            return _mock_json_completion(
+                {"outcome": "unrecoverable", "reason": "A resposta é apenas uma recusa sem conteúdo substantivo."}
+            )
+
+        monkeypatch.setattr(structured_output, "acompletion", return_unrecoverable)
+
+        start_close_turn(client, idea["id"])
+        close_unrec_dispatch = runner.receive_json()
+        failed_close = finish_discover_turn(
+            client, idea, "Desculpe, ainda não tenho informações suficientes para redigir o PRD.", runner=runner
+        )
+        close_unrec_turn = stored_turn(close_unrec_dispatch["turn_id"])
+        assert close_unrec_turn.status == "failed"
+        assert close_unrec_turn.envelope_normalized is False
+        assert failed_close["draft"] is None
+        assert failed_close["messages"][-1]["body"] == "Resposta de fechamento inválida"
+
+        epic = make_epic(client, project["id"], prd="# PRD\n- RF-01 PDF")
+        base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
+        assert client.post(f"{base}/technical/start").status_code == 202
+        tech_start = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        tech_idea = get_idea(client, tech_start["idea_id"])
+        monkeypatch.setattr(structured_output, "acompletion", fail_on_plain_md)
+        finish_discover_turn(client, tech_idea, "Analisando...", runner=runner)
+
+        monkeypatch.setattr(structured_output, "acompletion", return_unrecoverable)
+        assert client.post(f"{base}/technical/close").status_code == 202
+        tech_unrec_dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        failed_tech = finish_discover_turn(
+            client, tech_idea, "Não consegui concluir as decisões técnicas agora.", runner=runner
+        )
+        tech_unrec_turn = stored_turn(tech_unrec_dispatch["turn_id"])
+        assert tech_unrec_turn.status == "failed"
+        assert tech_unrec_turn.envelope_normalized is False
+        assert failed_tech["messages"][-1]["body"] == "Resposta de fechamento inválida"
+        epic_after = client.get(base).json()
+        assert epic_after["decisions"] == [] and epic_after["open_round"] is not None
+
+    assert calls == 3
+    assert len(_backend_usage_records(project["id"])) == 3
+

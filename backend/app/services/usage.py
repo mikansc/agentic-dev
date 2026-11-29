@@ -94,6 +94,22 @@ class Stage:
 CARD_GENERATION_STAGE = Stage("card_generation", "card_generation", "Geração de cards")
 DISCOVER_STAGE = Stage("discover", "discover", "Discover")
 TECHNICAL_STAGE = Stage("technical", "technical", "Refinamento técnico")
+BACKEND_FALLBACK_STAGE = Stage("structured_fallback", "structured_fallback", "Normalização estruturada")
+
+
+@dataclass(frozen=True)
+class BackendCallUsage:
+    """Token and cost metrics of a direct platform LLM call (feature 034, FR-014)."""
+
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    provider_cost_usd: float | None = None
+    duration_ms: int | None = None
+    output_chars: int | None = None
+    output_kind: str | None = "json"
 
 
 async def run_stage(session: AsyncSession, run: AgentRun) -> Stage:
@@ -271,12 +287,131 @@ async def record_usage_safely(session: AsyncSession, **kwargs: object) -> None:
         logger.exception("Could not record usage")
 
 
+async def record_backend_usage(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    usage: BackendCallUsage,
+    epic_id: uuid.UUID | None = None,
+    run_status: str = "success",
+    stage: Stage = BACKEND_FALLBACK_STAGE,
+    occurred_at: datetime | None = None,
+) -> UsageRecord:
+    """Records a direct platform LLM call (`UsageSource.BACKEND`, e.g. structured output normalization, FR-014)."""
+    model_name = (usage.model or "?")[:200]
+    tokens = {name: max(0, int(getattr(usage, name))) for name in TOKEN_FIELDS}
+    provider_cost = (
+        usage.provider_cost_usd
+        if usage.provider_cost_usd is not None and usage.provider_cost_usd >= 0
+        else None
+    )
+    duration_ms = usage.duration_ms if usage.duration_ms is not None and usage.duration_ms >= 0 else None
+    output_chars = usage.output_chars if usage.output_chars is not None and usage.output_chars >= 0 else None
+    output_kind = usage.output_kind if usage.output_kind in ("json", "markdown", "text") else None
+
+    prices = await _catalog_prices(session, {model_name})
+    price = prices.get(model_name)
+    if price is not None:
+        line_cost: Decimal | None = calculate_cost(tokens["input_tokens"], tokens["output_tokens"], *price)
+        cost_source = COST_CALCULATED
+        state = UsageState.COMPLETE
+    elif provider_cost is not None:
+        line_cost = _decimal(provider_cost)
+        cost_source = COST_CLI
+        state = UsageState.COMPLETE
+    else:
+        line_cost = None
+        cost_source = COST_CLI
+        state = UsageState.PARTIAL
+
+    record = UsageRecord(
+        id=uuid.uuid4(),
+        agent_run_id=None,
+        retry_of_run_id=None,
+        discover_turn_id=None,
+        project_id=project_id,
+        epic_id=epic_id,
+        source=UsageSource.BACKEND,
+        agent_id=None,
+        agent_name=stage.label[:200],
+        agent_version=None,
+        run_status=run_status[:20],
+        occurred_at=occurred_at or utcnow(),
+        state=state,
+        cost_usd=line_cost,
+        cost_source=cost_source,
+        duration_ms=duration_ms,
+        num_turns=1,
+        stage_kind=stage.kind[:32],
+        stage_key=stage.key[:100],
+        stage_label=stage.label[:200],
+        output_chars=output_chars,
+        output_kind=output_kind,
+        tool_signature=None,
+        steps_reported=True,
+        steps_count=1,
+        mechanical_steps=0,
+        tool_call_count=0,
+        **tokens,
+    )
+    record.models.append(
+        UsageRecordModel(
+            model=model_name,
+            cost_usd=line_cost,
+            cost_source=cost_source,
+            **tokens,
+        )
+    )
+    session.add(record)
+    await session.flush()
+    session.add(
+        UsageRecordStep(
+            usage_record_id=record.id,
+            position=1,
+            model=model_name,
+            text_chars=output_chars,
+            tools=[],
+            **tokens,
+        )
+    )
+    await session.flush()
+    return record
+
+
+async def record_backend_usage_safely(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    usage: BackendCallUsage,
+    epic_id: uuid.UUID | None = None,
+    run_status: str = "success",
+    stage: Stage = BACKEND_FALLBACK_STAGE,
+    occurred_at: datetime | None = None,
+) -> UsageRecord | None:
+    """`record_backend_usage` in a savepoint: a usage problem is logged and never fails the caller (FR-014)."""
+    try:
+        async with session.begin_nested():
+            return await record_backend_usage(
+                session,
+                project_id=project_id,
+                usage=usage,
+                epic_id=epic_id,
+                run_status=run_status,
+                stage=stage,
+                occurred_at=occurred_at,
+            )
+    except Exception:
+        logger.exception("Could not record backend usage")
+        return None
+
+
 # ---------- dashboard (contracts/usage-api.md) ----------
 
 MAX_RANGE_DAYS = 731
 TOP_SERIES = 5
 OTHERS = "others"
 DELETED_PREFIX = "deleted:"
+BACKEND_PREFIX = "backend:"
 
 
 NO_EPIC: Final = "none"
@@ -315,34 +450,52 @@ def parse_query(
 
 @dataclass(frozen=True)
 class AgentKey:
-    """An agent of the dashboard: its id, or project + name once it was deleted (research R6)."""
+    """An agent of the dashboard: its id, a platform backend service, or project + name once deleted (research R6, R11)."""
 
     agent_id: uuid.UUID | None
     project_id: uuid.UUID | None = None
     name: str | None = None
+    backend: bool = False
 
     @staticmethod
     def parse(text: str) -> "AgentKey | None":
-        if text.startswith(DELETED_PREFIX):
-            project, _, name = text.removeprefix(DELETED_PREFIX).partition(":")
-            try:
-                return AgentKey(None, uuid.UUID(project), name) if name else None
-            except ValueError:
-                return None
+        for prefix, is_backend in ((DELETED_PREFIX, False), (BACKEND_PREFIX, True)):
+            if text.startswith(prefix):
+                project, _, name = text.removeprefix(prefix).partition(":")
+                try:
+                    return AgentKey(None, uuid.UUID(project), name, backend=is_backend) if name else None
+                except ValueError:
+                    return None
         try:
             return AgentKey(uuid.UUID(text))
         except ValueError:
             return None
 
     @staticmethod
-    def of(agent_id: uuid.UUID | None, project_id: uuid.UUID, name: str) -> str:
-        return str(agent_id) if agent_id is not None else f"{DELETED_PREFIX}{project_id}:{name}"
+    def of(
+        agent_id: uuid.UUID | None,
+        project_id: uuid.UUID,
+        name: str,
+        source: UsageSource | str | None = None,
+    ) -> str:
+        if agent_id is not None:
+            return str(agent_id)
+        prefix = BACKEND_PREFIX if source == UsageSource.BACKEND else DELETED_PREFIX
+        return f"{prefix}{project_id}:{name}"
 
     def condition(self) -> ColumnElement[bool]:
         if self.agent_id is not None:
             return UsageRecord.agent_id == self.agent_id
+        source_cond = (
+            UsageRecord.source == UsageSource.BACKEND
+            if self.backend
+            else UsageRecord.source != UsageSource.BACKEND
+        )
         return and_(
-            UsageRecord.agent_id.is_(None), UsageRecord.project_id == self.project_id, UsageRecord.agent_name == self.name
+            UsageRecord.agent_id.is_(None),
+            source_cond,
+            UsageRecord.project_id == self.project_id,
+            UsageRecord.agent_name == self.name,
         )
 
 
@@ -478,8 +631,8 @@ async def summarize(
         await session.execute(
             select(
                 UsageRecord.project_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
-                UsageRecord.occurred_at, UsageRecord.state, UsageRecord.cost_usd, UsageRecord.duration_ms,
-                UsageRecord.num_turns, *(getattr(UsageRecord, name) for name in TOKEN_FIELDS),
+                UsageRecord.source, UsageRecord.occurred_at, UsageRecord.state, UsageRecord.cost_usd,
+                UsageRecord.duration_ms, UsageRecord.num_turns, *(getattr(UsageRecord, name) for name in TOKEN_FIELDS),
             ).where(*conditions)
         )
     ).all()
@@ -500,10 +653,11 @@ async def summarize(
     by_agent: dict[str, _Acc] = defaultdict(_Acc)
     by_version: dict[str, dict[int | None, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
     by_bucket: dict[date, dict[str, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
-    identity: dict[str, tuple[uuid.UUID | None, uuid.UUID, str]] = {}
+    identity: dict[str, tuple[uuid.UUID | None, uuid.UUID, str, bool]] = {}
     for row in rows:
-        key = AgentKey.of(row.agent_id, row.project_id, row.agent_name)
-        identity.setdefault(key, (row.agent_id, row.project_id, row.agent_name))
+        key = AgentKey.of(row.agent_id, row.project_id, row.agent_name, row.source)
+        is_deleted = row.agent_id is None and row.source != UsageSource.BACKEND
+        identity.setdefault(key, (row.agent_id, row.project_id, row.agent_name, is_deleted))
         totals.add(row)
         by_agent[key].add(row)
         by_version[key][row.agent_version].add(row)
@@ -511,7 +665,7 @@ async def summarize(
         by_bucket[bucket_start(local_day, granularity)][key].add(row)
 
     projects, agent_names = await _names(
-        session, {p for _, p, _ in identity.values()}, {a for a, _, _ in identity.values() if a is not None}
+        session, {p for _, p, _, _ in identity.values()}, {a for a, _, _, _ in identity.values() if a is not None}
     )
     agents = [
         UsageAgentRow(
@@ -520,7 +674,7 @@ async def summarize(
             name=agent_names.get(agent_id, name) if agent_id is not None else name,
             project_id=pid,
             project_name=projects.get(pid, "?"),
-            deleted=agent_id is None,
+            deleted=deleted,
             cost_usd=_money(acc.cost),
             tokens=acc.token_totals(),
             runs=acc.runs,
@@ -535,7 +689,7 @@ async def summarize(
             ],
         )
         for key, acc in by_agent.items()
-        for agent_id, pid, name in [identity[key]]
+        for agent_id, pid, name, deleted in [identity[key]]
     ]
     agents.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.name))
 
@@ -621,14 +775,15 @@ async def epic_usage(session: AsyncSession, epic_id: uuid.UUID) -> EpicUsageRead
 
 async def list_agent_options(session: AsyncSession, project_id: uuid.UUID | None = None) -> list[UsageAgentOption]:
     """Agents with any usage record, of all time: the dashboard's agent filter."""
-    query = select(UsageRecord.agent_id, UsageRecord.project_id, UsageRecord.agent_name).distinct()
+    query = select(UsageRecord.agent_id, UsageRecord.project_id, UsageRecord.agent_name, UsageRecord.source).distinct()
     if project_id is not None:
         query = query.where(UsageRecord.project_id == project_id)
-    seen: dict[str, tuple[uuid.UUID | None, uuid.UUID, str]] = {}
-    for agent_id, pid, name in (await session.execute(query)).all():
-        seen.setdefault(AgentKey.of(agent_id, pid, name), (agent_id, pid, name))
+    seen: dict[str, tuple[uuid.UUID | None, uuid.UUID, str, bool]] = {}
+    for agent_id, pid, name, source in (await session.execute(query)).all():
+        is_deleted = agent_id is None and source != UsageSource.BACKEND
+        seen.setdefault(AgentKey.of(agent_id, pid, name, source), (agent_id, pid, name, is_deleted))
     projects, agent_names = await _names(
-        session, {p for _, p, _ in seen.values()}, {a for a, _, _ in seen.values() if a is not None}
+        session, {p for _, p, _, _ in seen.values()}, {a for a, _, _, _ in seen.values() if a is not None}
     )
     options = [
         UsageAgentOption(
@@ -636,9 +791,9 @@ async def list_agent_options(session: AsyncSession, project_id: uuid.UUID | None
             name=agent_names.get(agent_id, name) if agent_id is not None else name,
             project_id=pid,
             project_name=projects.get(pid, "?"),
-            deleted=agent_id is None,
+            deleted=deleted,
         )
-        for key, (agent_id, pid, name) in seen.items()
+        for key, (agent_id, pid, name, deleted) in seen.items()
     ]
     return sorted(options, key=lambda o: (o.project_name.lower(), o.name.lower(), o.key))
 

@@ -64,6 +64,7 @@ import type {
   RepositoryAccess,
   RestartPreview,
   SlotQueue,
+  StructuredOutputTestResult,
   ReviewItem,
   TaskCard,
   TechDecisionVersion,
@@ -206,9 +207,12 @@ export const api = {
   getSettings: () => data<AppSettings>(http.get('/settings')),
   updateSettings: (body: AppSettingsUpdate) => data<AppSettings>(http.put('/settings', body)),
   resetSettings: () => data<AppSettings>(http.post('/settings/reset')),
+  testStructuredOutput: (modelId: string) =>
+    data<StructuredOutputTestResult>(http.post('/settings/structured-output/test', { model_id: modelId })),
   listModels: () => data<CatalogModel[]>(http.get('/models')),
   createModel: (body: ModelInput) => data<CatalogModel>(http.post('/models', body)),
-  updateModel: (id: string, body: Partial<ModelInput>) => data<CatalogModel>(http.patch(`/models/${id}`, body)),
+  updateModel: (id: string, body: Omit<Partial<ModelInput>, 'harness'>) =>
+    data<CatalogModel>(http.patch(`/models/${id}`, body)),
   // Needs `settings.manage`; readers of the catalog get the profile name from the model itself.
   listProviderProfiles: () => data<ProviderProfile[]>(http.get('/provider-profiles')),
   createProviderProfile: (body: ProviderProfileCreate) => data<ProviderProfile>(http.post('/provider-profiles', body)),

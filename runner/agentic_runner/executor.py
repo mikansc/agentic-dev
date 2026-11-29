@@ -30,6 +30,7 @@ Once a job reported its end (JOB_FINISHED, EPIC_FINISHED, DISCOVER_FINISHED), it
 import asyncio
 import contextlib
 import functools
+import json
 import logging
 import shlex
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
@@ -54,11 +55,16 @@ Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Log = Callable[[str, str], Awaitable[None]]
 # (step, chained input, the step's warnings) -> prompt; a builder may add warnings (e.g. truncation).
 PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str]
-# (step, its final answer) -> extra fields of its AGENT_RUN_FINISHED; raises AgentFailed to fail the step.
-StepFinisher = Callable[[dict[str, Any], AgentOutputParser], dict[str, Any]]
+# (step, 1st parser, step's warnings, all parsers of the step) -> extra fields of AGENT_RUN_FINISHED.
+StepFinisher = Callable[
+    [dict[str, Any], AgentOutputParser, list[dict[str, str]], list[AgentOutputParser]],
+    Awaitable[dict[str, Any]],
+]
 
 # `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
-DEFAULT_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- {prompt}"
+DEFAULT_AGENT_COMMAND = (
+    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+)
 # Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
@@ -387,15 +393,27 @@ def render_discover_command(
     )
 
 
-def render_command(template: str, step: dict[str, Any], prompt: str, policy: CommandPolicy = DEFAULT_POLICY) -> str:
+def render_command(
+    template: str,
+    step: dict[str, Any],
+    prompt: str,
+    policy: CommandPolicy = DEFAULT_POLICY,
+    *,
+    session_id: str | None = None,
+    force_read_only: bool = False,
+) -> str:
     if step.get("command"):
         return str(step["command"])
+    if session_id and "{session_flags}" not in template:
+        raise ValueError("Agent command template does not include {session_flags}")
+    can_write = bool(step.get("can_write")) and not force_read_only
     return template.format(
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
         model_flags=model_flags(step.get("model")),
         name=shlex.quote(step["name"]),
-        tool_flags=write_tool_flags(policy) if step.get("can_write") else read_only_tool_flags(policy),
+        tool_flags=write_tool_flags(policy) if can_write else read_only_tool_flags(policy),
+        session_flags=shlex.join(["--resume", session_id]) if session_id else "",
     )
 
 
@@ -410,20 +428,13 @@ def chained_input(previous: str, warnings: list[dict[str, str]]) -> str:
     return truncate_section(previous, warnings, "chain_input_truncated", "Previous answer")
 
 
-def handoff_finisher(job: dict[str, Any]) -> StepFinisher | None:
-    """For a producing column: the last step's answer must end with a valid handoff (feature 027)."""
-    if not job.get("produce_handoff"):
-        return None
-
-    def finish(step: dict[str, Any], parser: AgentOutputParser) -> dict[str, Any]:
-        if not is_last_step(job, step):
-            return {}
-        try:
-            return {"handoff": extract_handoff(parser.output)}
-        except HandoffError as exc:
-            raise AgentFailed(f"Invalid handoff: {exc}", parser) from exc
-
-    return finish
+def build_handoff_retry_prompt(reason: str) -> str:
+    """Prompt of the read-only `--resume` retry when a producing column's last step returned an invalid handoff."""
+    return (
+        f"Your previous reply had an invalid <handoff> block: {reason}.\n"
+        "Do not edit any files or run write commands. Reply ONLY with the corrected <handoff>{...}</handoff> block:\n\n"
+        f"{HANDOFF_INSTRUCTION}"
+    )
 
 
 class Executor:
@@ -754,6 +765,7 @@ class Executor:
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         snap: workspace_guard.Snapshot | None = None
         parser = AgentOutputParser(cwd)
+        parsers: list[AgentOutputParser] = [parser]
         token = agent_env(step).get(AGENT_TOKEN_KEY)
         try:
             if not step.get("can_write"):
@@ -779,10 +791,12 @@ class Executor:
                         f"Agent '{step['name']}' was denied {len(denials)} action(s); see the permission_denied warning",
                         parser,
                     )
-            if finish is not None:
-                result.update(finish(step, parser))
-            result.update(status="success", output=redact(parser.output, token), skills_called=parser.skills_called)
-            return parser.output
+            output = parser.output
+            extra = await finish(step, parser, warnings, parsers) if finish is not None else {}
+            if "output" in extra:
+                output = str(extra.pop("output"))
+            result.update(extra, status="success", output=redact(output, token), skills_called=parser.skills_called)
+            return output
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
             raise
@@ -793,9 +807,111 @@ class Executor:
             raise
         finally:
             result["finished_at"] = _now()
-            if (usage := parser.usage) is not None:
+            if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
                 result["usage"] = usage
             await self._report(result)
+
+    async def _retry_handoff(
+        self,
+        step: dict[str, Any],
+        session_id: str,
+        reason: str,
+        cwd: Path,
+        log: Log,
+        parsers: list[AgentOutputParser],
+    ) -> AgentOutputParser:
+        """One read-only `--resume` turn to repair an invalid `<handoff>` block without modifying the worktree."""
+        prompt = build_handoff_retry_prompt(reason)
+        token = agent_env(step).get(AGENT_TOKEN_KEY)
+        try:
+            command = render_command(
+                self.agent_command,
+                step,
+                prompt,
+                self.policy,
+                session_id=session_id,
+                force_read_only=True,
+            )
+        except ValueError as exc:
+            raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact(str(exc), token)}") from exc
+        try:
+            snap = await workspace_guard.snapshot(cwd)
+        except workspace_guard.NotAGitRepository as exc:
+            raise AgentFailed("Handoff retry requires a git repository") from exc
+        stderr: list[str] = []
+        retry_parser = AgentOutputParser(cwd)
+        parsers.append(retry_parser)
+        read_only_step = {**step, "can_write": False}
+        try:
+            await self._run_agent(
+                read_only_step,
+                prompt,
+                log,
+                cwd=cwd,
+                command=command,
+                stderr=stderr,
+                parser=retry_parser,
+            )
+        except AgentFailed as exc:
+            texts = ["".join(stderr), (exc.parser.error_text or "") if exc.parser else ""]
+            if any(SESSION_NOT_FOUND in text for text in texts):
+                raise SessionNotFound(f"Session {session_id} not found", exc.parser) from exc
+            raise
+        finally:
+            reverted = await workspace_guard.restore(cwd, snap)
+            if reverted:
+                await log("system", f"↺ Reverted changes of handoff retry: {', '.join(reverted)}\n")
+        if denials := retry_parser.permission_denials:
+            await log("system", f"⛔ {format_denials(denials, cwd, requires_write)}\n")
+        return retry_parser
+
+    def _handoff_finisher(self, job: dict[str, Any], cwd: Path, log: Log) -> StepFinisher | None:
+        """For a producing column: extracts the last step's `<handoff>`, retrying once read-only via `--resume`
+        if needed, or forwards `handoff=None` with `handoff_unparsed` so the backend can normalize it."""
+        if not job.get("produce_handoff"):
+            return None
+
+        async def finish(
+            step: dict[str, Any],
+            parser: AgentOutputParser,
+            warnings: list[dict[str, str]],
+            parsers: list[AgentOutputParser],
+        ) -> dict[str, Any]:
+            if not is_last_step(job, step):
+                return {}
+            try:
+                return {"handoff": extract_handoff(parser.output)}
+            except HandoffError as first_exc:
+                first_reason = str(first_exc)
+                last_reason = first_reason
+
+            session_id = parser.session_id
+            token = agent_env(step).get(AGENT_TOKEN_KEY)
+            if session_id and not step.get("command") and "{session_flags}" in self.agent_command:
+                await log(
+                    "system",
+                    f"↻ Invalid handoff ({redact(first_reason, token)}); retrying once with --resume (read-only)\n",
+                )
+                try:
+                    retry_parser = await self._retry_handoff(step, session_id, first_reason, cwd, log, parsers)
+                except SessionNotFound:
+                    await log("system", f"Session {session_id} not found; skipping handoff retry\n")
+                except AgentFailed as exc:
+                    await log("system", f"Handoff retry failed ({redact(str(exc), token)}); keeping original answer\n")
+                else:
+                    try:
+                        extracted = extract_handoff(retry_parser.output)
+                    except HandoffError as retry_exc:
+                        last_reason = str(retry_exc)
+                    else:
+                        combined = f"{parser.output}\n\n<handoff>{json.dumps(extracted, ensure_ascii=False)}</handoff>"
+                        warnings.append({"code": "handoff_retried", "detail": redact(first_reason, token)})
+                        return {"handoff": extracted, "output": combined}
+
+            warnings.append({"code": "handoff_unparsed", "detail": redact(last_reason, token)})
+            return {"handoff": None}
+
+        return finish
 
     async def _run_steps(
         self,
@@ -863,7 +979,7 @@ class Executor:
                         job,
                         lambda step, chained, warnings: build_card_prompt(job, step, chained, warnings),
                         log,
-                        handoff_finisher(job),
+                        self._handoff_finisher(job, path, log),
                         cwd=path,
                     )
                     result.update(

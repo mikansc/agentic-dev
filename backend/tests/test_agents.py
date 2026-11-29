@@ -135,3 +135,34 @@ def test_unknown_model_id_is_rejected(client: TestClient) -> None:
     assert client.post(url, json={"name": "B", "prompt": "x", "model": "sonnet"}).status_code == 422
     unchanged = client.get(f"{url}/{agent['id']}").json()
     assert (unchanged["model_id"], unchanged["model"], unchanged["version"]) == (None, None, 1)
+
+
+def test_litellm_harness_model_is_rejected_for_cli_agents(client: TestClient) -> None:
+    project = make_project(client)
+    profile = client.post(
+        "/api/v1/provider-profiles",
+        json={"name": "Gemini Cloud", "provider": "gemini", "token": "sk-gemini"},
+    ).json()
+    litellm_model = client.post(
+        "/api/v1/models",
+        json={
+            "title": "Gemini Flash",
+            "identifier": "gemini-2.5-flash",
+            "harness": "litellm",
+            "provider_profile_id": profile["id"],
+        },
+    ).json()
+
+    url = f"/api/v1/projects/{project['id']}/agents"
+    bad_create = client.post(url, json={"name": "Bot", "prompt": "x", "model_id": litellm_model["id"]})
+    assert bad_create.status_code == 422
+    assert bad_create.json()["errors"] == [
+        {"loc": ["body", "model_id"], "msg": "model harness is not compatible with CLI agents"}
+    ]
+
+    agent = make_agent(client, project["id"])
+    bad_update = client.patch(f"{url}/{agent['id']}", json={"model_id": litellm_model["id"]})
+    assert bad_update.status_code == 422
+    assert bad_update.json()["errors"] == [
+        {"loc": ["body", "model_id"], "msg": "model harness is not compatible with CLI agents"}
+    ]

@@ -141,6 +141,49 @@ class UsageSource(StrEnum):
     CARD = "card"
     EPIC = "epic"
     DISCOVER = "discover"
+    BACKEND = "backend"
+
+
+# ---------- multi-provider models & structured output (feature 034) ----------
+
+
+class ProviderKind(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    DEEPSEEK = "deepseek"
+    OPENROUTER = "openrouter"
+    OLLAMA = "ollama"
+    OPENAI_COMPATIBLE = "openai_compatible"
+
+
+CLOUD_DEFAULT_URL_PROVIDERS = frozenset(
+    {
+        ProviderKind.ANTHROPIC,
+        ProviderKind.OPENAI,
+        ProviderKind.GEMINI,
+        ProviderKind.DEEPSEEK,
+        ProviderKind.OPENROUTER,
+    }
+)
+REQUIRED_URL_PROVIDERS = frozenset(
+    {
+        ProviderKind.OLLAMA,
+        ProviderKind.OPENAI_COMPATIBLE,
+    }
+)
+
+
+class ModelHarness(StrEnum):
+    CLAUDE = "claude"
+    LITELLM = "litellm"
+
+
+class InstructorMode(StrEnum):
+    AUTO = "auto"
+    TOOLS = "tools"
+    JSON = "json"
+    MD_JSON = "md_json"
 
 
 class UsageTriageDecision(StrEnum):

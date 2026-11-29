@@ -1,9 +1,11 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+
+from app.models.enums import InstructorMode, ModelHarness
 
 IDENTIFIER_MAX = 200
 
@@ -38,13 +40,23 @@ class ModelCreate(BaseModel):
 
     title: str = Field(max_length=200)
     identifier: str
-    # `claude` is the only harness for now; it is stored but never sent to the runner.
-    harness: Literal["claude"] = "claude"
-    # The profile the model runs against; null runs on the CLI's own login.
-    provider_profile_id: uuid.UUID | None = None
+    # `claude` runs on the CLI (and backend fallback when it has a profile); `litellm` is backend-only (feature 034).
+    harness: ModelHarness = ModelHarness.CLAUDE
+    instructor_mode: InstructorMode = InstructorMode.AUTO
+    # The profile the model runs against; null runs on the CLI's own login (`claude` only).
+    provider_profile_id: uuid.UUID | None = Field(default=None, validate_default=True)
     # Both or neither: a half-priced model would price one side of its usage as zero.
     input_price_per_mtok: Price | None = None
     output_price_per_mtok: Price | None = None
+
+    @field_validator("provider_profile_id")
+    @classmethod
+    def _profile_required_for_litellm(
+        cls, value: uuid.UUID | None, info: ValidationInfo
+    ) -> uuid.UUID | None:
+        if info.data.get("harness") == ModelHarness.LITELLM and value is None:
+            raise ValueError("provider_profile_id is required when harness is litellm")
+        return value
 
     @model_validator(mode="after")
     def _prices_in_pair(self) -> "ModelCreate":
@@ -57,13 +69,13 @@ class ModelCreate(BaseModel):
 
 
 class ModelUpdate(BaseModel):
-    """Partial update: only the fields sent are changed. The identifier is validated only when sent."""
+    """Partial update: only the fields sent are changed (`harness` is immutable after creation)."""
 
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, max_length=200)
     identifier: str | None = None
-    harness: Literal["claude"] | None = None
+    instructor_mode: InstructorMode | None = None
     # These three accept an explicit null to clear them (profile and prices); the others ignore null.
     provider_profile_id: uuid.UUID | None = None
     input_price_per_mtok: Price | None = None
@@ -98,7 +110,8 @@ class ModelRef(BaseModel):
 
 
 class ModelRead(ModelRef):
-    harness: str
+    harness: ModelHarness
+    instructor_mode: InstructorMode = InstructorMode.AUTO
     # Name only: the URL and the token stay behind `settings.manage` (D10).
     provider_profile_id: uuid.UUID | None = None
     provider_profile_name: str | None = None
@@ -107,6 +120,7 @@ class ModelRead(ModelRef):
     output_price_per_mtok: Decimal | None = None
     # Agents (of any project) linked to the model.
     usage_count: int = 0
+    used_in_settings: bool = False
     created_at: datetime
     updated_at: datetime
 

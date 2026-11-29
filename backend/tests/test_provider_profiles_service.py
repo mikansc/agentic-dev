@@ -7,10 +7,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import decrypt
-from app.models import ModelCatalogEntry, ProviderProfile
+from app.models import CLOUD_DEFAULT_URL_PROVIDERS, REQUIRED_URL_PROVIDERS, ModelCatalogEntry, ModelHarness, ProviderKind, ProviderProfile
 from app.schemas.provider_profiles import ProviderProfileCreate, ProviderProfileUpdate
 from app.services import provider_profiles as service
-from app.services.errors import ConflictError, NotFoundError, ProviderProfileInUseError
+from app.services.errors import (
+    ConflictError,
+    NotFoundError,
+    ProviderProfileClaudeModelsError,
+    ProviderProfileInUseError,
+    ValidationFailed,
+)
 from tests.conftest import run_db
 
 
@@ -84,3 +90,144 @@ def test_delete_is_refused_with_the_models_and_works_once_they_are_unlinked(clie
         return [m["title"] for m in error.value.extra["models"]]
 
     assert run_db(work) == ["Alpha", "Zeta"]
+
+
+def test_seven_providers_and_conditional_base_url(client: object) -> None:
+    from pydantic import ValidationError
+
+    for kind in CLOUD_DEFAULT_URL_PROVIDERS:
+        created = ProviderProfileCreate(name=f"Cloud {kind}", provider=kind, base_url="   ", token="secret")
+        assert created.provider == kind and created.base_url is None
+
+    for kind in REQUIRED_URL_PROVIDERS:
+        with pytest.raises(ValidationError):
+            ProviderProfileCreate(name=f"Local {kind}", provider=kind, token="secret")
+        with pytest.raises(ValidationError):
+            ProviderProfileCreate(name=f"Local {kind}", provider=kind, base_url="  ", token="secret")
+        valid = ProviderProfileCreate(
+            name=f"Local {kind}", provider=kind, base_url="http://localhost:11434", token="secret"
+        )
+        assert valid.base_url == "http://localhost:11434"
+
+    async def work(session: AsyncSession) -> None:
+        cloud = await service.create_profile(
+            session, ProviderProfileCreate(name="Anthropic Cloud", provider=ProviderKind.ANTHROPIC, token="sk-1")
+        )
+        assert cloud.provider == ProviderKind.ANTHROPIC and cloud.base_url is None
+
+        # Cannot switch a profile without base_url to a provider that requires one unless base_url is supplied too.
+        with pytest.raises(ValidationFailed) as err:
+            await service.update_profile(session, cloud.id, ProviderProfileUpdate(provider=ProviderKind.OLLAMA))
+        assert err.value.extra["errors"][0]["loc"] == ["body", "base_url"]
+
+        switched = await service.update_profile(
+            session,
+            cloud.id,
+            ProviderProfileUpdate(provider=ProviderKind.OLLAMA, base_url="http://localhost:11434"),
+        )
+        assert switched.provider == ProviderKind.OLLAMA and switched.base_url == "http://localhost:11434"
+
+        # Cannot clear base_url while provider requires it.
+        with pytest.raises(ValidationFailed):
+            await service.update_profile(session, cloud.id, ProviderProfileUpdate(base_url=""))
+        with pytest.raises(ValidationFailed):
+            await service.update_profile(session, cloud.id, ProviderProfileUpdate(base_url=None))
+
+        # Switching back to a cloud provider allows clearing base_url via "" or None, while omitting keeps it.
+        back = await service.update_profile(session, cloud.id, ProviderProfileUpdate(provider=ProviderKind.GEMINI))
+        assert back.provider == ProviderKind.GEMINI and back.base_url == "http://localhost:11434"
+        cleared = await service.update_profile(session, cloud.id, ProviderProfileUpdate(base_url=""))
+        assert cleared.base_url is None
+
+    run_db(work)
+
+
+def test_changing_provider_away_from_anthropic_is_blocked_while_claude_models_use_it(client: object) -> None:
+    async def work(session: AsyncSession) -> list[str]:
+        profile = await service.create_profile(session, new("Anthropic Proxy"))
+        session.add_all(
+            [
+                ModelCatalogEntry(
+                    title="Sonnet", identifier="claude-sonnet", harness=ModelHarness.CLAUDE, provider_profile_id=profile.id
+                ),
+                ModelCatalogEntry(
+                    title="Haiku", identifier="claude-haiku", harness=ModelHarness.CLAUDE, provider_profile_id=profile.id
+                ),
+                ModelCatalogEntry(
+                    title="Normalizer",
+                    identifier="gpt-4o-mini",
+                    harness=ModelHarness.LITELLM,
+                    provider_profile_id=profile.id,
+                ),
+            ]
+        )
+        await session.commit()
+
+        with pytest.raises(ProviderProfileClaudeModelsError) as error:
+            await service.update_profile(session, profile.id, ProviderProfileUpdate(provider=ProviderKind.OPENAI))
+        assert error.value.code == "provider_profile_claude_models"
+        blocked_titles = [m["title"] for m in error.value.extra["models"]]
+
+        # Unlinking only the claude models allows changing the provider even while litellm models remain linked.
+        claude_entries = (
+            await session.scalars(select(ModelCatalogEntry).where(ModelCatalogEntry.harness == ModelHarness.CLAUDE))
+        ).all()
+        for entry in claude_entries:
+            entry.provider_profile_id = None
+        await session.commit()
+
+        updated = await service.update_profile(session, profile.id, ProviderProfileUpdate(provider=ProviderKind.OPENAI))
+        assert updated.provider == ProviderKind.OPENAI
+        return blocked_titles
+
+    assert run_db(work) == ["Haiku", "Sonnet"]
+
+
+def test_agent_envs_omits_base_url_when_cloud_default_and_skips_litellm_models(client: object) -> None:
+    async def work(session: AsyncSession) -> dict[str, dict[str, str]]:
+        cloud = await service.create_profile(
+            session, ProviderProfileCreate(name="Official Anthropic", provider=ProviderKind.ANTHROPIC, token="sk-cloud")
+        )
+        custom = await service.create_profile(
+            session,
+            ProviderProfileCreate(
+                name="Gateway Anthropic",
+                provider=ProviderKind.ANTHROPIC,
+                base_url="https://gw.example.com",
+                token="sk-gw",
+            ),
+        )
+        gemini = await service.create_profile(
+            session, ProviderProfileCreate(name="Gemini", provider=ProviderKind.GEMINI, token="ai-key")
+        )
+        session.add_all(
+            [
+                ModelCatalogEntry(
+                    title="Cloud Sonnet",
+                    identifier="claude-sonnet-cloud",
+                    harness=ModelHarness.CLAUDE,
+                    provider_profile_id=cloud.id,
+                ),
+                ModelCatalogEntry(
+                    title="GW Sonnet",
+                    identifier="claude-sonnet-gw",
+                    harness=ModelHarness.CLAUDE,
+                    provider_profile_id=custom.id,
+                ),
+                ModelCatalogEntry(
+                    title="Gemini Flash",
+                    identifier="gemini-2.5-flash",
+                    harness=ModelHarness.LITELLM,
+                    provider_profile_id=gemini.id,
+                ),
+            ]
+        )
+        await session.commit()
+        return await service.agent_envs(
+            session, ["claude-sonnet-cloud", "claude-sonnet-gw", "gemini-2.5-flash"]
+        )
+
+    assert run_db(work) == {
+        "claude-sonnet-cloud": {"ANTHROPIC_AUTH_TOKEN": "sk-cloud"},
+        "claude-sonnet-gw": {"ANTHROPIC_BASE_URL": "https://gw.example.com", "ANTHROPIC_AUTH_TOKEN": "sk-gw"},
+    }

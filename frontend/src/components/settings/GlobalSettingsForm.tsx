@@ -1,19 +1,21 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { RotateCcw, Save } from 'lucide-react';
+import { FlaskConical, RotateCcw, Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
+import { useModels } from '../../hooks/useModels';
 import { usePermissions } from '../../hooks/usePermissions';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, type ApiErrorBody } from '../../services/api';
 import { Modal } from '../layout/Modal';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row } from '../../styles/ui';
 import { DEFAULT_COLUMN_LABELS, type AdvanceableColumn, type AppSettings } from '../../types/api';
+import { formatStructuredOutputProbe } from './modelRules';
 
 const NAME_MAX = 60;
 const ADVANCEABLE_COLUMNS: AdvanceableColumn[] = ['backlog', 'todo', 'doing', 'review', 'staging'];
 
-type Field = 'instance_name' | 'new_project_auto_advance';
+type Field = 'instance_name' | 'new_project_auto_advance' | 'structured_output_model_id';
 
 const Form = styled.form`
   display: flex;
@@ -42,6 +44,37 @@ const Switch = styled.label`
   font-size: 13px;
 `;
 
+const SelectRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: ${({ theme }) => theme.space(2)};
+  flex-wrap: wrap;
+`;
+
+const Select = styled.select`
+  flex: 1;
+  min-width: 240px;
+  padding: 8px 10px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  background: ${({ theme }) => theme.colors.bg};
+  color: ${({ theme }) => theme.colors.text};
+  &:focus {
+    outline: none;
+    border-color: ${({ theme }) => theme.colors.primary};
+  }
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+`;
+
+const ProbeSuccess = styled.p`
+  margin: 0;
+  font-size: 12px;
+  color: ${({ theme }) => theme.colors.success};
+`;
+
 const Footer = styled(Row)`
   justify-content: space-between;
 `;
@@ -60,7 +93,13 @@ function fieldErrorsOf(error: unknown): Partial<Record<Field, string>> | null {
   const errors: Partial<Record<Field, string>> = {};
   for (const item of detail as { loc?: unknown[]; msg: string }[]) {
     const field = item.loc?.[1];
-    if (field === 'instance_name' || field === 'new_project_auto_advance') errors[field] ??= item.msg;
+    if (
+      field === 'instance_name' ||
+      field === 'new_project_auto_advance' ||
+      field === 'structured_output_model_id'
+    ) {
+      errors[field] ??= item.msg;
+    }
   }
   return Object.keys(errors).length ? errors : null;
 }
@@ -73,14 +112,19 @@ interface Props {
 export function GlobalSettingsForm({ settings }: Props) {
   const queryClient = useQueryClient();
   const canEdit = usePermissions().can('settings.manage');
+  const modelsQuery = useModels();
   const instanceHeadingId = useId();
   const projectsHeadingId = useId();
+  const structuredHeadingId = useId();
+  const structuredSelectId = useId();
+  const structuredErrorId = useId();
   const helpId = useId();
   const nameErrorId = useId();
   const columnsErrorId = useId();
   const [saved, setSaved] = useState(settings);
   const [instanceName, setInstanceName] = useState(settings.instance_name);
   const [autoAdvance, setAutoAdvance] = useState(settings.new_project_auto_advance);
+  const [structuredModelId, setStructuredModelId] = useState(settings.structured_output_model_id ?? '');
   const [touched, setTouched] = useState(false);
   const [serverErrors, setServerErrors] = useState<Partial<Record<Field, string>>>({});
   const [notice, setNotice] = useState<string | null>(null);
@@ -90,27 +134,41 @@ export function GlobalSettingsForm({ settings }: Props) {
   const localError = nameError(normalizedName);
   const dirty =
     normalizedName !== saved.instance_name ||
-    ADVANCEABLE_COLUMNS.some((c) => autoAdvance[c] !== saved.new_project_auto_advance[c]);
+    ADVANCEABLE_COLUMNS.some((c) => autoAdvance[c] !== saved.new_project_auto_advance[c]) ||
+    structuredModelId !== (saved.structured_output_model_id ?? '');
+
+  const testProbe = useMutation({
+    mutationFn: (modelId: string) => api.testStructuredOutput(modelId),
+  });
 
   const apply = (values: AppSettings, message: string) => {
     queryClient.setQueryData(queryKeys.appSettings, values);
     setSaved(values);
     setInstanceName(values.instance_name);
     setAutoAdvance(values.new_project_auto_advance);
+    setStructuredModelId(values.structured_output_model_id ?? '');
     setTouched(false);
     setServerErrors({});
     setNotice(message);
   };
 
   const save = useMutation({
-    mutationFn: () => api.updateSettings({ instance_name: normalizedName, new_project_auto_advance: autoAdvance }),
+    mutationFn: () =>
+      api.updateSettings({
+        instance_name: normalizedName,
+        new_project_auto_advance: autoAdvance,
+        structured_output_model_id: structuredModelId || null,
+      }),
     onSuccess: (values) => apply(values, 'Alterações salvas'),
     onError: (error) => setServerErrors(fieldErrorsOf(error) ?? {}),
   });
 
   const restore = useMutation({
     mutationFn: api.resetSettings,
-    onSuccess: (values) => apply(values, 'Padrões restaurados'),
+    onSuccess: (values) => {
+      testProbe.reset();
+      apply(values, 'Padrões restaurados');
+    },
   });
   const busy = save.isPending || restore.isPending;
 
@@ -130,12 +188,20 @@ export function GlobalSettingsForm({ settings }: Props) {
   const discard = () => {
     setInstanceName(saved.instance_name);
     setAutoAdvance(saved.new_project_auto_advance);
+    setStructuredModelId(saved.structured_output_model_id ?? '');
     setTouched(false);
+    testProbe.reset();
     edited();
   };
 
+  const eligibleModels = (modelsQuery.data ?? []).filter((m) => m.provider_profile_id !== null);
+  const fallbackRef = saved.structured_output_model;
+  const fallbackMissing =
+    fallbackRef && !eligibleModels.some((m) => m.id === fallbackRef.id) ? fallbackRef : null;
+
   const nameMessage = (touched && localError) || serverErrors.instance_name;
   const columnsMessage = serverErrors.new_project_auto_advance;
+  const structuredMessage = serverErrors.structured_output_model_id;
   // A 422 is shown next to its field; anything else as a general alert.
   const generalError =
     (save.error && !fieldErrorsOf(save.error) ? errorMessage(save.error) : null) ??
@@ -190,6 +256,62 @@ export function GlobalSettingsForm({ settings }: Props) {
           </Switches>
           {columnsMessage && <ErrorText id={columnsErrorId}>{columnsMessage}</ErrorText>}
         </Section>
+        <Section aria-labelledby={structuredHeadingId}>
+          <h2 id={structuredHeadingId}>Saídas estruturadas</h2>
+          <Muted>
+            Modelo usado pela plataforma para recuperar handoffs e envelopes malformados. Sem modelo padrão, a
+            plataforma usa o modelo do próprio agente quando ele possuir perfil de provedor.
+          </Muted>
+          <Label htmlFor={structuredSelectId}>Modelo padrão de normalização</Label>
+          <SelectRow>
+            <Select
+              id={structuredSelectId}
+              value={structuredModelId}
+              disabled={!canEdit}
+              aria-invalid={structuredMessage ? true : undefined}
+              aria-describedby={structuredMessage ? structuredErrorId : undefined}
+              onChange={(e) => {
+                setStructuredModelId(e.target.value);
+                testProbe.reset();
+                edited();
+              }}
+            >
+              <option value="">Sem modelo padrão (usar o modelo do próprio agente quando tiver perfil)</option>
+              {fallbackMissing && (
+                <option value={fallbackMissing.id}>
+                  {fallbackMissing.title} ({fallbackMissing.identifier})
+                </option>
+              )}
+              {eligibleModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.title} ({model.identifier})
+                </option>
+              ))}
+            </Select>
+            {canEdit && (
+              <Button
+                type="button"
+                disabled={!structuredModelId || testProbe.isPending || busy}
+                onClick={() => testProbe.mutate(structuredModelId)}
+              >
+                <FlaskConical size={14} /> Testar extração estruturada
+              </Button>
+            )}
+          </SelectRow>
+          {testProbe.isPending && <Muted>Testando extração estruturada…</Muted>}
+          {!testProbe.isPending && testProbe.data?.ok && (
+            <ProbeSuccess data-testid="structured-output-test-result">
+              {formatStructuredOutputProbe(testProbe.data)}
+            </ProbeSuccess>
+          )}
+          {!testProbe.isPending && testProbe.data && !testProbe.data.ok && (
+            <ErrorText role="alert">{formatStructuredOutputProbe(testProbe.data)}</ErrorText>
+          )}
+          {!testProbe.isPending && testProbe.error && (
+            <ErrorText role="alert">✖ {errorMessage(testProbe.error)}</ErrorText>
+          )}
+          {structuredMessage && <ErrorText id={structuredErrorId}>{structuredMessage}</ErrorText>}
+        </Section>
         {canEdit && (
           <Footer>
             <Button type="button" disabled={busy} onClick={() => setConfirmingReset(true)}>
@@ -211,8 +333,8 @@ export function GlobalSettingsForm({ settings }: Props) {
       {confirmingReset && (
         <Modal title="Restaurar padrões" onClose={() => setConfirmingReset(false)}>
           <Muted>
-            O nome da instância volta a seguir a variável AGENTIC_APP_NAME e o avanço automático padrão de todas as
-            colunas é desligado. Projetos existentes não mudam.
+            O nome da instância volta a seguir a variável AGENTIC_APP_NAME, o avanço automático padrão de todas as
+            colunas é desligado e o modelo padrão de normalização é limpo. Projetos existentes não mudam.
           </Muted>
           <Row $justify="flex-end">
             <Button type="button" onClick={() => setConfirmingReset(false)}>

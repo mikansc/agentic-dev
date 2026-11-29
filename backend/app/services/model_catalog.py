@@ -11,14 +11,33 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, ModelCatalogEntry, Project, ProviderProfile
+from app.models import Agent, AppSettings, ModelCatalogEntry, ModelHarness, Project, ProviderKind, ProviderProfile
+from app.models.app_settings import SINGLETON_ID
 from app.schemas.model_catalog import ModelCreate, ModelRead, ModelUpdate, ModelUsage
-from app.services.errors import ConflictError, ModelInUseError, NotFoundError, ValidationFailed
+from app.services.errors import (
+    ConflictError,
+    ModelInUseError,
+    ModelProfileRequiredBySettingsError,
+    NotFoundError,
+    ValidationFailed,
+)
 
 
-def _read(entry: ModelCatalogEntry, usage_count: int, profile_names: dict[uuid.UUID, str]) -> ModelRead:
+def _read(
+    entry: ModelCatalogEntry,
+    usage_count: int,
+    profile_names: dict[uuid.UUID, str],
+    *,
+    used_in_settings: bool = False,
+) -> ModelRead:
     name = profile_names.get(entry.provider_profile_id) if entry.provider_profile_id else None
-    return ModelRead.model_validate(entry).model_copy(update={"usage_count": usage_count, "provider_profile_name": name})
+    return ModelRead.model_validate(entry).model_copy(
+        update={
+            "usage_count": usage_count,
+            "provider_profile_name": name,
+            "used_in_settings": used_in_settings,
+        }
+    )
 
 
 async def _profile_names(session: AsyncSession) -> dict[uuid.UUID, str]:
@@ -26,12 +45,39 @@ async def _profile_names(session: AsyncSession) -> dict[uuid.UUID, str]:
     return {profile_id: name for profile_id, name in rows.all()}
 
 
-async def _ensure_profile(session: AsyncSession, profile_id: uuid.UUID | None) -> None:
-    """An unknown profile is a 422 on the field, not a 500 on the foreign key."""
-    if profile_id is not None and await session.get(ProviderProfile, profile_id) is None:
+async def _settings_row(session: AsyncSession, *, lock: bool = False) -> AppSettings | None:
+    query = select(AppSettings).where(AppSettings.id == SINGLETON_ID)
+    if lock:
+        query = query.with_for_update()
+    return await session.scalar(query)
+
+
+async def _settings_model_id(session: AsyncSession) -> uuid.UUID | None:
+    row = await _settings_row(session)
+    return row.structured_output_model_id if row is not None else None
+
+
+async def _validate_profile_for_harness(
+    session: AsyncSession, harness: ModelHarness, profile_id: uuid.UUID | None
+) -> None:
+    """Validates profile existence and `harness` × `provider` compatibility (`FR-010`)."""
+    if profile_id is None:
+        if harness == ModelHarness.LITELLM:
+            raise ValidationFailed(
+                "Provider profile is required for litellm models",
+                errors=[{"loc": ["body", "provider_profile_id"], "msg": "provider profile is required for litellm models"}],
+            )
+        return
+    profile = await session.get(ProviderProfile, profile_id)
+    if profile is None:
         raise ValidationFailed(
             "Provider profile not found",
             errors=[{"loc": ["body", "provider_profile_id"], "msg": "provider profile not found"}],
+        )
+    if harness == ModelHarness.CLAUDE and profile.provider != ProviderKind.ANTHROPIC:
+        raise ValidationFailed(
+            "Claude CLI models require an Anthropic provider profile",
+            errors=[{"loc": ["body", "provider_profile_id"], "msg": "claude harness requires an anthropic provider profile"}],
         )
 
 
@@ -45,7 +91,11 @@ async def list_models(session: AsyncSession) -> list[ModelRead]:
     )
     entries = (await session.scalars(select(ModelCatalogEntry).order_by(ModelCatalogEntry.title))).all()
     names = await _profile_names(session)
-    return [_read(e, counts.get(e.id, 0), names) for e in entries]
+    settings_model_id = await _settings_model_id(session)
+    return [
+        _read(e, counts.get(e.id, 0), names, used_in_settings=(e.id == settings_model_id))
+        for e in entries
+    ]
 
 
 async def get_model(session: AsyncSession, model_id: uuid.UUID, *, lock: bool = False) -> ModelCatalogEntry:
@@ -103,30 +153,41 @@ async def _commit(session: AsyncSession) -> None:
 
 async def create_model(session: AsyncSession, data: ModelCreate) -> ModelRead:
     await _ensure_free(session, title=data.title, identifier=data.identifier)
-    await _ensure_profile(session, data.provider_profile_id)
+    await _validate_profile_for_harness(session, data.harness, data.provider_profile_id)
     entry = ModelCatalogEntry(
         title=data.title,
         identifier=data.identifier,
         harness=data.harness,
+        instructor_mode=data.instructor_mode,
         provider_profile_id=data.provider_profile_id,
         input_price_per_mtok=data.input_price_per_mtok,
         output_price_per_mtok=data.output_price_per_mtok,
     )
     session.add(entry)
     await _commit(session)
-    return _read(entry, 0, await _profile_names(session))
+    return _read(entry, 0, await _profile_names(session), used_in_settings=False)
 
 
 async def update_model(
     session: AsyncSession, model_id: uuid.UUID, data: ModelUpdate
 ) -> tuple[ModelRead, set[uuid.UUID]]:
     """Applies the fields sent. A new identifier or profile bumps the version of every linked agent (it changes
-    what they run); a title or a price never does. Profile and prices accept null to clear them; the other
+    what they run); a title, mode or price never does. Profile and prices accept null to clear them; the other
     fields ignore it. Returns the model and the projects whose agents show it."""
     entry = await get_model(session, model_id, lock=True)
+    settings_model_id = await _settings_model_id(session)
+    used_in_settings = settings_model_id == entry.id
+
     nullable = {"provider_profile_id", "input_price_per_mtok", "output_price_per_mtok"}
     changes = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None or k in nullable}
-    await _ensure_profile(session, changes.get("provider_profile_id"))
+
+    if "provider_profile_id" in changes:
+        await _validate_profile_for_harness(session, ModelHarness(entry.harness), changes["provider_profile_id"])
+        if changes["provider_profile_id"] is None and used_in_settings:
+            raise ModelProfileRequiredBySettingsError(
+                "Model is configured in instance settings and requires a provider profile"
+            )
+
     # Only values that differ from the current ones can collide with another entry.
     await _ensure_free(
         session,
@@ -144,21 +205,29 @@ async def update_model(
     for key, value in changes.items():
         setattr(entry, key, value)
     await _commit(session)
-    return _read(entry, len(agents), await _profile_names(session)), {a.project_id for a in agents}
+    return (
+        _read(entry, len(agents), await _profile_names(session), used_in_settings=used_in_settings),
+        {a.project_id for a in agents},
+    )
 
 
 async def delete_model(
     session: AsyncSession, model_id: uuid.UUID, confirm_title: str | None
 ) -> set[uuid.UUID]:
-    """Deletes a model. Unused: no confirmation. In use: `confirm_title` must repeat the title, and then the
-    agents go back to the default model (version + 1) before the entry is removed. Returns the affected projects."""
+    """Deletes a model. Unused: no confirmation. In use (by agents or instance settings): `confirm_title` must
+    repeat the title, and then linked agents go back to the default model (version + 1) and `AppSettings` is
+    cleared before the entry is removed. Returns the affected projects."""
     entry = await get_model(session, model_id, lock=True)
+    settings_row = await _settings_row(session, lock=True)
+    used_in_settings = settings_row is not None and settings_row.structured_output_model_id == entry.id
     # Counted after the lock: a link made while the confirmation modal was open is seen here.
     agents = (await session.scalars(select(Agent).where(Agent.model_id == entry.id))).all()
-    if agents:
+    if agents or used_in_settings:
         if confirm_title is None:
             raise ModelInUseError(
-                "Model is used by agents", usages=[u.model_dump(mode="json") for u in await usages_of(session, entry.id)]
+                "Model is used by agents or instance settings" if used_in_settings else "Model is used by agents",
+                usages=[u.model_dump(mode="json") for u in await usages_of(session, entry.id)],
+                used_in_settings=used_in_settings,
             )
         if confirm_title.strip() != entry.title:
             raise ValidationFailed(
@@ -169,6 +238,8 @@ async def delete_model(
             agent.model = None
             agent.model_id = None
             agent.version += 1
+        if used_in_settings and settings_row is not None:
+            settings_row.structured_output_model_id = None
         await session.flush()
     await session.delete(entry)
     await _commit(session)

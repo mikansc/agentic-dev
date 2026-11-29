@@ -15,11 +15,19 @@ function renderPage(models: CatalogModel[], permissions: 'admin' | 'member' = 'a
 describe('ModelsPage', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('lists title, identifier, harness and how many agents use each model', async () => {
-    renderPage([makeModel({ usage_count: 3 })]);
+  it('lists title, identifier, harness, extraction mode and how many agents use each model', async () => {
+    renderPage([makeModel({ usage_count: 3, instructor_mode: undefined })], 'member');
     const row = (await screen.findByText('Sonnet')).closest('tr')!;
     expect(screen.getByRole('heading', { name: 'Modelos' })).toBeInTheDocument();
-    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Sonnet', 'claude-sonnet-5', 'claude', '—', '—', '3']);
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual([
+      'Sonnet',
+      'claude-sonnet-5',
+      'claude',
+      'auto',
+      '—',
+      '—',
+      '3',
+    ]);
   });
 
   it('shows why the catalog failed to load', async () => {
@@ -99,6 +107,7 @@ describe('ModelsPage', () => {
         id: 'm2',
         title: 'GPT-5',
         identifier: 'openai/gpt-5',
+        instructor_mode: 'tools',
         provider_profile_id: 'pp1',
         provider_profile_name: 'GLM',
         input_price_per_mtok: '1.250000',
@@ -106,10 +115,11 @@ describe('ModelsPage', () => {
       }),
     ]);
     const row = (await screen.findByText('GPT-5')).closest('tr')!;
-    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual([
+    expect(within(row).getAllByRole('cell').slice(0, 7).map((c) => c.textContent)).toEqual([
       'GPT-5',
       'openai/gpt-5',
       'claude',
+      'tools',
       'GLM',
       '1.25 / 10',
       '0',
@@ -138,5 +148,59 @@ describe('ModelsPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'openai/gpt-5', provider_profile_id: 'pp1' })));
     await waitFor(() => expect(api.listModels).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows Testar only on models with a provider profile and displays probe metrics or error alert', async () => {
+    const probe = vi
+      .spyOn(api, 'testStructuredOutput')
+      .mockResolvedValueOnce({
+        ok: true,
+        provider: 'gemini',
+        model_identifier: 'gemini-2.5-flash',
+        effective_mode: 'json',
+        latency_ms: 420,
+        input_tokens: 88,
+        output_tokens: 16,
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        provider: 'gemini',
+        model_identifier: 'gemini-2.5-flash',
+        effective_mode: 'json',
+        latency_ms: 210,
+        input_tokens: 0,
+        output_tokens: 0,
+        error: 'Credencial inválida',
+      });
+
+    renderPage([
+      makeModel({ id: 'm1', title: 'Sem Perfil', provider_profile_id: null }),
+      makeModel({
+        id: 'm2',
+        title: 'Gemini Flash',
+        identifier: 'gemini-2.5-flash',
+        harness: 'litellm',
+        instructor_mode: 'auto',
+        provider_profile_id: 'pp1',
+        provider_profile_name: 'Gemini Cloud',
+      }),
+    ]);
+
+    const testBtn = await screen.findByRole('button', { name: 'Testar Gemini Flash' });
+    expect(screen.queryByRole('button', { name: 'Testar Sem Perfil' })).not.toBeInTheDocument();
+
+    await userEvent.click(testBtn);
+    expect(probe).toHaveBeenCalledWith('m2');
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('✔ Extração validada');
+    expect(status).toHaveTextContent('json');
+    expect(status).toHaveTextContent('88 / 16');
+    expect(status).toHaveTextContent('420 ms');
+
+    await userEvent.click(testBtn);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('✖ Credencial inválida');
+    expect(alert).toHaveTextContent('210 ms');
   });
 });

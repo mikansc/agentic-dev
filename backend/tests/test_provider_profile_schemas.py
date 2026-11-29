@@ -16,8 +16,6 @@ def test_values_are_trimmed() -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "",
-        "   ",
         "api.example.com",
         "ftp://api.example.com",
         "file:///etc/passwd",
@@ -35,6 +33,15 @@ def test_invalid_urls_are_rejected(url: str) -> None:
         create(base_url=url)
     with pytest.raises(ValidationError):
         ProviderProfileUpdate(base_url=url)
+
+
+@pytest.mark.parametrize("url", ["", "   "])
+def test_blank_urls_normalize_to_none_for_cloud_and_fail_for_required_url_providers(url: str) -> None:
+    assert create(base_url=url).base_url is None
+    assert ProviderProfileUpdate(base_url=url).base_url is None
+    for provider in ("ollama", "openai_compatible"):
+        with pytest.raises(ValidationError):
+            create(provider=provider, base_url=url)
 
 
 @pytest.mark.parametrize("url", ["http://localhost:8080", "https://api.example.com/anthropic", "http://10.0.0.1/v1"])

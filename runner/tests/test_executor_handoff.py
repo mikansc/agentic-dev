@@ -1,16 +1,144 @@
-"""Column handoff in card jobs (feature 027, contracts/runner-protocol.md)."""
+"""Column handoff in card jobs (features 027 & 034, contracts/runner-protocol.md)."""
 
 import json
 import shlex
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.executor import MAX_CHAIN_CHARS, Executor, build_card_prompt
+import pytest
+
+from agentic_runner.executor import (
+    DEFAULT_AGENT_COMMAND,
+    MAX_CHAIN_CHARS,
+    READ_ONLY_TOOL_FLAGS,
+    Executor,
+    build_card_prompt,
+    render_command,
+)
 from agentic_runner.handoff import HANDOFF_INSTRUCTION
-from tests.conftest import Recorder, card_job
+from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
+from tests.conftest import PROJECT_ID, Recorder, card_job, git
 
 CONTENT = {"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"], "risks": []}
 HANDOFF = {"column_key": "doing", "column_name": "Doing", "version": 2, "content": CONTENT}
+
+FAKE_HANDOFF_CLAUDE = r'''
+import json, os, subprocess, sys
+
+args = sys.argv[1:]
+state_path = os.environ["FAKE_HANDOFF_STATE"]
+with open(state_path) as f:
+    state = json.load(f)
+
+calls = state["calls"]
+idx = len(calls)
+resume = args[args.index("--resume") + 1] if "--resume" in args else None
+prompt = args[args.index("--") + 1] if "--" in args else args[-1]
+calls.append({
+    "args": args,
+    "cwd": os.getcwd(),
+    "resume": resume,
+    "prompt": prompt,
+    "can_write_env": os.environ.get("AGENTIC_CAN_WRITE"),
+})
+with open(state_path, "w") as f:
+    json.dump(state, f)
+
+plan = state["plan"][idx]
+
+for rel, text in (plan.get("write_files") or {}).items():
+    with open(rel, "w") as wf:
+        wf.write(text)
+
+if plan.get("commit_message"):
+    subprocess.run(["git", "add", "-A"], check=True)
+    subprocess.run(["git", "commit", "-q", "-m", plan["commit_message"]], check=True)
+
+for event in plan.get("events") or []:
+    print(json.dumps(event), flush=True)
+
+if plan.get("raw_stdout"):
+    sys.stdout.write(plan["raw_stdout"])
+    sys.stdout.flush()
+
+if plan.get("stderr"):
+    print(plan["stderr"], file=sys.stderr, flush=True)
+
+sys.exit(plan.get("exit_code", 0))
+'''
+
+
+class FakeHandoffClaude:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan: list[dict[str, Any]]) -> None:
+        script = tmp_path / "fake_handoff_claude.py"
+        script.write_text(FAKE_HANDOFF_CLAUDE)
+        self.state_path = tmp_path / "fake_handoff_state.json"
+        self.state_path.write_text(json.dumps({"plan": plan, "calls": []}))
+        monkeypatch.setenv("FAKE_HANDOFF_STATE", str(self.state_path))
+        self.command = DEFAULT_AGENT_COMMAND.replace(
+            "claude -p --output-format stream-json --verbose",
+            f"python3 {shlex.quote(str(script))}",
+        )
+        self.script = script
+
+    def calls(self) -> list[dict[str, Any]]:
+        data: dict[str, Any] = json.loads(self.state_path.read_text())
+        return list(data["calls"])
+
+
+def stream_turn(
+    result_text: str,
+    *,
+    session_id: str | None = "sess-1",
+    msg_id: str = "m1",
+    input_tokens: int = 100,
+    output_tokens: int = 40,
+    cost_usd: float = 0.05,
+    is_error: bool = False,
+) -> list[dict[str, Any]]:
+    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+    events: list[dict[str, Any]] = []
+    if session_id is not None:
+        events.append({"type": "system", "subtype": "init", "session_id": session_id})
+    events.append(
+        {
+            "type": "assistant",
+            "message": {
+                "id": msg_id,
+                "model": "claude-sonnet-4-6",
+                "content": [{"type": "text", "text": result_text}],
+                "usage": usage,
+            },
+        }
+    )
+    events.append(
+        {
+            "type": "result",
+            "subtype": "error_during_execution" if is_error else "success",
+            "is_error": is_error,
+            "result": result_text,
+            **({"session_id": session_id} if session_id is not None else {}),
+            "usage": usage,
+            "total_cost_usd": cost_usd,
+            "duration_ms": 250,
+            "num_turns": 1,
+            "modelUsage": {
+                "claude-sonnet-4-6": {
+                    "inputTokens": input_tokens,
+                    "outputTokens": output_tokens,
+                    "costUSD": cost_usd,
+                }
+            },
+        }
+    )
+    return events
+
+
+def parsed_usage(events: list[dict[str, Any]], cwd: Path) -> dict[str, Any] | None:
+    parser = AgentOutputParser(cwd)
+    for event in events:
+        parser.feed(json.dumps(event) + "\n")
+    return parser.usage
 
 
 def emits(content: dict[str, Any]) -> str:
@@ -44,6 +172,33 @@ def test_columns_without_handoff_keep_the_same_prompt() -> None:
     assert "Handoff" not in plain
 
 
+def test_default_agent_command_and_render_command_session_flags() -> None:
+    assert (
+        DEFAULT_AGENT_COMMAND
+        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+    )
+    normal = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "Dev", "can_write": True}, "do work"))
+    assert "--resume" not in normal
+    assert "--permission-mode" in normal
+
+    resumed = shlex.split(
+        render_command(
+            DEFAULT_AGENT_COMMAND,
+            {"name": "Dev", "can_write": True},
+            "fix handoff",
+            session_id="sess-42",
+            force_read_only=True,
+        )
+    )
+    assert resumed[resumed.index("--resume") + 1] == "sess-42"
+    assert resumed.index("--resume") < resumed.index("--")
+    assert "--permission-mode" not in resumed
+    assert shlex.split(READ_ONLY_TOOL_FLAGS) == resumed[resumed.index("--setting-sources") : resumed.index("--resume")]
+
+    # Custom templates without `{session_flags}` continue formatting cleanly when `session_id` is None.
+    assert render_command("custom-cli {prompt}", {"name": "Dev", "can_write": True}, "hello") == "custom-cli hello"
+
+
 async def test_valid_block_is_reported_on_the_last_step(repo: Path) -> None:
     rec = Recorder()
     await Executor(repo.parent, rec).run_card_job(
@@ -58,23 +213,281 @@ async def test_valid_block_is_reported_on_the_last_step(repo: Path) -> None:
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
 
 
-async def test_missing_block_fails_the_step_and_keeps_its_answer(repo: Path) -> None:
+async def test_missing_block_on_explicit_command_skips_resume_and_preserves_commit(repo: Path) -> None:
     rec = Recorder()
-    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo all done"}], produce_handoff=True))
+    executor = Executor(repo.parent, rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo all done"}], produce_handoff=True))
     run = rec.of("AGENT_RUN_FINISHED")[0]
-    assert run["status"] == "failed"
-    assert run["error"] == "Invalid handoff: missing <handoff> block"
+    assert run["status"] == "success"
+    assert "error" not in run
     assert run["output"] == "all done"
-    assert "handoff" not in run
-    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
+    assert run["handoff"] is None
+    assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "missing <handoff> block"}]
+    job_done = rec.of("JOB_FINISHED")[0]
+    assert job_done["status"] == "success"
+    assert job_done["commit_hash"] == git(executor.worktrees_of(PROJECT_ID, repo).card_path("task-1"), "rev-parse", "--short=12", "HEAD").strip()
 
 
-async def test_invalid_block_names_the_field(repo: Path) -> None:
+async def test_invalid_block_on_explicit_command_names_the_field_in_warning(repo: Path) -> None:
     rec = Recorder()
     await Executor(repo.parent, rec).run_card_job(
         card_job([{"name": "A", "command": emits({**CONTENT, "risks": "none"})}], produce_handoff=True)
     )
-    assert rec.of("AGENT_RUN_FINISHED")[0]["error"] == "Invalid handoff: field 'risks' missing or invalid"
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert run["handoff"] is None
+    assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "field 'risks' missing or invalid"}]
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+async def test_resume_retries_once_read_only_reverts_retry_writes_and_combines_output(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "sk-ant-super-secret-token"
+    first_text = (
+        f"## Summary\nImplemented login flow (auth={secret}).\n\n"
+        '<handoff>{"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"]}</handoff>'
+    )
+    repaired_handoff = {"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"], "risks": ["rate limit"]}
+    second_text = f"<handoff>{json.dumps(repaired_handoff)}</handoff>"
+
+    turn1_events = stream_turn(first_text, session_id="sess-abc", msg_id="m1", input_tokens=120, output_tokens=60, cost_usd=0.08)
+    turn2_events = stream_turn(second_text, session_id="sess-abc", msg_id="m2", input_tokens=30, output_tokens=25, cost_usd=0.02)
+
+    fake = FakeHandoffClaude(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            {
+                "write_files": {"login.py": "def login():\n    return True\n"},
+                "commit_message": "feat: add login",
+                "events": turn1_events,
+            },
+            {
+                # Attempt rogue edits and new files during the --resume retry; WorkspaceGuard MUST revert them
+                # while keeping login.py from the 1st run intact!
+                "write_files": {"login.py": "CORRUPTED DURING RETRY\n", "rogue_retry.txt": "should vanish\n"},
+                "events": turn2_events,
+            },
+        ],
+    )
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=fake.command)
+    await executor.run_card_job(
+        card_job(
+            [{"name": "Implementer", "can_write": True, "agent_env": {"ANTHROPIC_AUTH_TOKEN": secret}}],
+            produce_handoff=True,
+        )
+    )
+
+    calls = fake.calls()
+    assert len(calls) == 2
+
+    # 1st call had write permissions and no --resume.
+    assert calls[0]["resume"] is None
+    assert "--permission-mode" in calls[0]["args"]
+    assert calls[0]["can_write_env"] == "1"
+
+    # 2nd call used --resume <session_id>, read-only flags, and retry prompt with exact error + HANDOFF_INSTRUCTION.
+    assert calls[1]["resume"] == "sess-abc"
+    assert "--permission-mode" not in calls[1]["args"]
+    assert "Edit,Write,NotebookEdit" in calls[1]["args"]
+    assert calls[1]["can_write_env"] == "0"
+    assert "field 'risks' missing or invalid" in calls[1]["prompt"]
+    assert HANDOFF_INSTRUCTION in calls[1]["prompt"]
+
+    worktree = executor.worktrees_of(PROJECT_ID, repo).card_path("task-1")
+    assert (worktree / "login.py").read_text() == "def login():\n    return True\n"
+    assert not (worktree / "rogue_retry.txt").exists()
+
+    expected_commit = git(worktree, "rev-parse", "--short=12", "HEAD").strip()
+    assert git(worktree, "log", "-1", "--pretty=%s").strip() == "feat: add login"
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert "error" not in run
+    assert run["handoff"] == repaired_handoff
+    expected_combined = (
+        first_text.replace(secret, "***")
+        + "\n\n<handoff>"
+        + json.dumps(repaired_handoff, ensure_ascii=False)
+        + "</handoff>"
+    )
+    assert run["output"] == expected_combined
+    assert secret not in run["output"]
+    assert secret not in rec.output()
+    assert run["warnings"] == [{"code": "handoff_retried", "detail": "field 'risks' missing or invalid"}]
+    assert run["usage"] == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
+
+    job_done = rec.of("JOB_FINISHED")[0]
+    assert job_done["status"] == "success"
+    assert job_done["commit_hash"] == expected_commit
+
+
+async def test_uncommitted_files_from_first_run_survive_retry_guard_while_retry_edits_revert(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn1_events = stream_turn("Implemented draft without handoff.", session_id="sess-dirty", msg_id="m1")
+    turn2_events = stream_turn(f"<handoff>{json.dumps(CONTENT)}</handoff>", session_id="sess-dirty", msg_id="m2")
+    fake = FakeHandoffClaude(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            {"write_files": {"draft.txt": "from-first-run\n"}, "events": turn1_events},
+            {"write_files": {"draft.txt": "overwritten-in-retry\n", "extra.txt": "bad\n"}, "events": turn2_events},
+        ],
+    )
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=fake.command)
+    await executor.run_card_job(card_job([{"name": "Dev", "can_write": True}], produce_handoff=True))
+
+    worktree = executor.worktrees_of(PROJECT_ID, repo).card_path("task-1")
+    assert (worktree / "draft.txt").read_text() == "from-first-run\n"
+    assert not (worktree / "extra.txt").exists()
+    assert rec.of("AGENT_RUN_FINISHED")[0]["handoff"] == CONTENT
+
+
+async def test_still_invalid_after_single_retry_emits_handoff_unparsed_and_keeps_commit(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn1_events = stream_turn("Finished implementation without block.", session_id="sess-2", msg_id="m1", input_tokens=80, output_tokens=30)
+    turn2_events = stream_turn('<handoff>{"summary": "   ", "decisions": [], "pending": [], "risks": []}</handoff>', session_id="sess-2", msg_id="m2", input_tokens=20, output_tokens=15)
+    turn3_events = stream_turn(f"<handoff>{json.dumps(CONTENT)}</handoff>", session_id="sess-2", msg_id="m3")
+
+    fake = FakeHandoffClaude(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            {
+                "write_files": {"app.py": "x = 1\n"},
+                "commit_message": "feat: add app",
+                "events": turn1_events,
+            },
+            {
+                "write_files": {"rogue.py": "bad = 1\n"},
+                "events": turn2_events,
+            },
+            {"events": turn3_events},  # Must NEVER be reached: at most 1 retry!
+        ],
+    )
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=fake.command)
+    await executor.run_card_job(card_job([{"name": "Dev", "can_write": True}], produce_handoff=True))
+
+    assert len(fake.calls()) == 2
+    worktree = executor.worktrees_of(PROJECT_ID, repo).card_path("task-1")
+    assert not (worktree / "rogue.py").exists()
+    expected_commit = git(worktree, "rev-parse", "--short=12", "HEAD").strip()
+    assert git(worktree, "log", "-1", "--pretty=%s").strip() == "feat: add app"
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert "error" not in run
+    assert run["handoff"] is None
+    assert run["output"] == "Finished implementation without block."
+    assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "field 'summary' missing or invalid"}]
+    assert run["usage"] == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
+
+    job_done = rec.of("JOB_FINISHED")[0]
+    assert job_done["status"] == "success"
+    assert job_done["commit_hash"] == expected_commit
+
+
+async def test_skips_resume_when_session_id_is_missing(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn1_events = stream_turn("Done without session id.", session_id=None, msg_id="m1")
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": turn1_events}])
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=fake.command)
+    await executor.run_card_job(card_job([{"name": "Dev", "can_write": True}], produce_handoff=True))
+
+    assert len(fake.calls()) == 1
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert run["handoff"] is None
+    assert run["output"] == "Done without session id."
+    assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "missing <handoff> block"}]
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+async def test_skips_resume_when_custom_agent_command_lacks_session_flags(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn1_events = stream_turn("Done with custom template.", session_id="sess-custom", msg_id="m1")
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": turn1_events}])
+    custom_template = f"python3 {shlex.quote(str(fake.script))} {{model_flags}} {{tool_flags}} -- {{prompt}}"
+    assert "{session_flags}" not in custom_template
+
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=custom_template)
+    await executor.run_card_job(card_job([{"name": "Dev", "can_write": True}], produce_handoff=True))
+
+    assert len(fake.calls()) == 1
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert run["handoff"] is None
+    assert run["output"] == "Done with custom template."
+    assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "missing <handoff> block"}]
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+@pytest.mark.parametrize("via_error_event", [False, True])
+async def test_session_not_found_on_resume_falls_back_cleanly_to_handoff_unparsed(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, via_error_event: bool
+) -> None:
+    turn1_events = stream_turn("Completed work, forgot handoff.", session_id="sess-gone", msg_id="m1", input_tokens=90, output_tokens=45)
+    retry_step: dict[str, Any]
+    if via_error_event:
+        retry_events = stream_turn(
+            "No conversation found with session ID: sess-gone",
+            session_id="sess-gone",
+            msg_id="m2",
+            input_tokens=5,
+            output_tokens=5,
+            is_error=True,
+        )
+        retry_step = {"write_files": {"dirty_retry.txt": "revert-me\n"}, "events": retry_events, "exit_code": 0}
+    else:
+        retry_events = []
+        retry_step = {
+            "write_files": {"dirty_retry.txt": "revert-me\n"},
+            "stderr": "No conversation found with session ID: sess-gone",
+            "exit_code": 1,
+        }
+
+    fake = FakeHandoffClaude(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            {"write_files": {"done.py": "ok = True\n"}, "commit_message": "feat: done", "events": turn1_events},
+            retry_step,
+        ],
+    )
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=fake.command)
+    await executor.run_card_job(card_job([{"name": "Dev", "can_write": True}], produce_handoff=True))
+
+    assert len(fake.calls()) == 2
+    worktree = executor.worktrees_of(PROJECT_ID, repo).card_path("task-1")
+    assert not (worktree / "dirty_retry.txt").exists()
+    expected_commit = git(worktree, "rev-parse", "--short=12", "HEAD").strip()
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert "error" not in run
+    assert run["handoff"] is None
+    assert run["output"] == "Completed work, forgot handoff."
+    assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "missing <handoff> block"}]
+    expected_usage = merge_usage(
+        parsed_usage(turn1_events, worktree),
+        parsed_usage(retry_events, worktree) if retry_events else None,
+    )
+    assert run["usage"] == expected_usage
+
+    job_done = rec.of("JOB_FINISHED")[0]
+    assert job_done["status"] == "success"
+    assert job_done["commit_hash"] == expected_commit
 
 
 async def test_non_producing_column_ignores_blocks(repo: Path) -> None:

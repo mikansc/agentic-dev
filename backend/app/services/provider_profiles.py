@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import InvalidToken, decrypt, encrypt
-from app.models import ModelCatalogEntry, ProviderProfile
+from app.models import REQUIRED_URL_PROVIDERS, ModelCatalogEntry, ModelHarness, ProviderKind, ProviderProfile
 from app.schemas.agents import StepSpec
 from app.schemas.provider_profiles import (
     ProviderProfileCreate,
@@ -23,8 +23,10 @@ from app.schemas.provider_profiles import (
 from app.services.errors import (
     ConflictError,
     NotFoundError,
+    ProviderProfileClaudeModelsError,
     ProviderProfileInUseError,
     ProviderProfileUnavailableError,
+    ValidationFailed,
 )
 
 PROFILE_UNAVAILABLE = "Não foi possível usar o perfil de provedor do modelo do agente. Reinforme o token do perfil."
@@ -34,6 +36,7 @@ def _read(profile: ProviderProfile) -> ProviderProfileRead:
     return ProviderProfileRead(
         id=profile.id,
         name=profile.name,
+        provider=ProviderKind(profile.provider),
         base_url=profile.base_url,
         token_configured=bool(profile.token_encrypted),
         created_at=profile.created_at,
@@ -56,12 +59,15 @@ async def get_profile(session: AsyncSession, profile_id: uuid.UUID, *, lock: boo
     return profile
 
 
-async def models_of(session: AsyncSession, profile_id: uuid.UUID) -> list[ProviderProfileModelRef]:
-    rows = await session.execute(
-        select(ModelCatalogEntry.id, ModelCatalogEntry.title, ModelCatalogEntry.identifier)
-        .where(ModelCatalogEntry.provider_profile_id == profile_id)
-        .order_by(ModelCatalogEntry.title)
+async def models_of(
+    session: AsyncSession, profile_id: uuid.UUID, *, harness: ModelHarness | None = None
+) -> list[ProviderProfileModelRef]:
+    query = select(ModelCatalogEntry.id, ModelCatalogEntry.title, ModelCatalogEntry.identifier).where(
+        ModelCatalogEntry.provider_profile_id == profile_id
     )
+    if harness is not None:
+        query = query.where(ModelCatalogEntry.harness == harness)
+    rows = await session.execute(query.order_by(ModelCatalogEntry.title))
     return [ProviderProfileModelRef(id=i, title=t, identifier=n) for i, t, n in rows.all()]
 
 
@@ -84,7 +90,12 @@ async def _commit(session: AsyncSession) -> None:
 
 async def create_profile(session: AsyncSession, data: ProviderProfileCreate) -> ProviderProfileRead:
     await _ensure_name_free(session, data.name)
-    profile = ProviderProfile(name=data.name, base_url=data.base_url, token_encrypted=encrypt(data.token))
+    profile = ProviderProfile(
+        name=data.name,
+        provider=data.provider,
+        base_url=data.base_url,
+        token_encrypted=encrypt(data.token),
+    )
     session.add(profile)
     await _commit(session)
     return _read(profile)
@@ -95,11 +106,30 @@ async def update_profile(
 ) -> ProviderProfileRead:
     """Applies the fields sent. The token is replaced only when a filled one is sent."""
     profile = await get_profile(session, profile_id, lock=True)
+    effective_provider = data.provider if data.provider is not None else ProviderKind(profile.provider)
+    effective_base_url = data.base_url if "base_url" in data.model_fields_set else profile.base_url
+
+    if effective_provider in REQUIRED_URL_PROVIDERS and effective_base_url is None:
+        raise ValidationFailed(
+            "Base URL is required for this provider",
+            errors=[{"loc": ["body", "base_url"], "msg": "base_url is required for this provider"}],
+        )
+
+    if profile.provider == ProviderKind.ANTHROPIC and effective_provider != ProviderKind.ANTHROPIC:
+        claude_models = await models_of(session, profile.id, harness=ModelHarness.CLAUDE)
+        if claude_models:
+            raise ProviderProfileClaudeModelsError(
+                "Provider profile is used by Claude CLI models",
+                models=[m.model_dump(mode="json") for m in claude_models],
+            )
+
     if data.name is not None and data.name != profile.name:
         await _ensure_name_free(session, data.name, exclude=profile.id)
         profile.name = data.name
-    if data.base_url is not None:
-        profile.base_url = data.base_url
+    if data.provider is not None:
+        profile.provider = data.provider
+    if "base_url" in data.model_fields_set:
+        profile.base_url = effective_base_url
     if data.token is not None:
         profile.token_encrypted = encrypt(data.token)
     await _commit(session)
@@ -127,11 +157,11 @@ async def delete_profile(session: AsyncSession, profile_id: uuid.UUID) -> None:
 
 
 async def agent_envs(session: AsyncSession, identifiers: Iterable[str | None]) -> dict[str, dict[str, str]]:
-    """The `agent_env` of each model identifier that runs against a provider profile (D4, D6).
+    """The `agent_env` of each CLI model identifier that runs against a provider profile (D4, D6).
 
     Resolved at every dispatch, never cached or stored: the token is decrypted only here and travels in
-    the message to the runner. Models without a profile are absent from the result. The token is never
-    logged; an undecryptable one raises a generic error, with the cause suppressed.
+    the message to the runner. Models without a profile (or `litellm` backend-only models) are absent from
+    the result. When `base_url` is null (official Anthropic cloud), `ANTHROPIC_BASE_URL` is omitted.
     """
     wanted = {i for i in identifiers if i}
     if not wanted:
@@ -139,7 +169,10 @@ async def agent_envs(session: AsyncSession, identifiers: Iterable[str | None]) -
     rows = await session.execute(
         select(ModelCatalogEntry.identifier, ProviderProfile.base_url, ProviderProfile.token_encrypted)
         .join(ProviderProfile, ProviderProfile.id == ModelCatalogEntry.provider_profile_id)
-        .where(ModelCatalogEntry.identifier.in_(wanted))
+        .where(
+            ModelCatalogEntry.identifier.in_(wanted),
+            ModelCatalogEntry.harness == ModelHarness.CLAUDE,
+        )
     )
     envs: dict[str, dict[str, str]] = {}
     for identifier, base_url, token_encrypted in rows.all():
@@ -147,7 +180,11 @@ async def agent_envs(session: AsyncSession, identifiers: Iterable[str | None]) -
             token = decrypt(token_encrypted)
         except InvalidToken:
             raise ProviderProfileUnavailableError(PROFILE_UNAVAILABLE) from None
-        envs[identifier] = {"ANTHROPIC_BASE_URL": base_url, "ANTHROPIC_AUTH_TOKEN": token}
+        env: dict[str, str] = {}
+        if base_url is not None:
+            env["ANTHROPIC_BASE_URL"] = base_url
+        env["ANTHROPIC_AUTH_TOKEN"] = token
+        envs[identifier] = env
     return envs
 
 
