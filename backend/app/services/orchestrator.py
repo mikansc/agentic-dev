@@ -29,6 +29,7 @@ from app.models import (
     BoardColumn,
     CardHandoff,
     CardStatus,
+    ColumnRole,
     DiscoverIdea,
     DiscoverMessage,
     DiscoverTurn,
@@ -85,6 +86,7 @@ from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
 from app.services.discover_envelope import render_transcript
 from app.services.errors import (
+    BoardNotFoundError,
     CardBusyError,
     CardNotEditableError,
     ConflictError,
@@ -92,6 +94,7 @@ from app.services.errors import (
     JobRunningError,
     NotFoundError,
     ProviderProfileUnavailableError,
+    ValidationFailed,
 )
 
 logger = logging.getLogger(__name__)
@@ -435,6 +438,15 @@ class Orchestrator:
         )
         return 0 if current is None else current + 1
 
+    @staticmethod
+    def _reset_card_state(card: TaskCard) -> None:
+        """Clears the execution state of a card that enters a column without dispatching anything."""
+        card.status = CardStatus.IDLE
+        card.current_job_id = None
+        card.last_error = None
+        card.resume_step_index = None
+        card.queued_at = None
+
     async def move_card(
         self,
         session: AsyncSession,
@@ -473,15 +485,61 @@ class Orchestrator:
         was_waiting = card.status == CardStatus.WAITING_SLOT
         card.column = column
         card.position = position if position is not None else await self._next_position(session, card.board_id, column)
-        card.status = CardStatus.IDLE
-        card.current_job_id = None
-        card.last_error = None
-        card.resume_step_index = None
-        card.queued_at = None
+        self._reset_card_state(card)
         await session.commit()
         if was_waiting:
             await self.broadcast_slot_queue(card.project_id)
         await self.trigger_column(session, card, inherit_slot=inherit_slot, origin=origin)
+        return card
+
+    async def change_board(
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        board_id: uuid.UUID,
+        column: str,
+        *,
+        force: bool = False,
+    ) -> TaskCard:
+        """Moves a card to another board of the same project, giving it a new number and key.
+
+        The destination's active, non-final column receives the card at its end. The card starts idle
+        and its agentic flag stays off, so crossing boards never dispatches agents (D1); branch, commit,
+        PR and merge date are kept. A running job needs `force`; a waiting card leaves the queue. The
+        number is allocated from the destination board and committed together with the move.
+        """
+        if card.is_archived:
+            raise ConflictError("Archived cards cannot be moved")
+        board = await board_service.get_board(session, board_id)
+        if board.project_id != card.project_id:
+            raise BoardNotFoundError("Quadro não encontrado")
+        target = await board_service.get_active_column(session, board.id, column)
+        if target.role == ColumnRole.FINAL:
+            raise ValidationFailed(
+                "A coluna final não pode receber um card movido de outro quadro",
+                errors=[{"loc": ["column"], "msg": "final_column"}],
+            )
+        if card.status == CardStatus.RUNNING:
+            if not force:
+                raise JobRunningError(
+                    "An agent job is running for this card; confirm to interrupt it before moving."
+                )
+            await self._cancel_job(card)
+        was_waiting = card.status == CardStatus.WAITING_SLOT
+        position = await self._next_position(session, board.id, column)
+        number = await board_service.allocate_card_numbers(session, board)
+        card.board_id = board.id
+        # The readable key comes from the board's prefix, so the relationship must point to the target.
+        card.board = board
+        card.number = number
+        card.column = column
+        card.position = position
+        self._reset_card_state(card)
+        card.agentic_execution = False
+        await session.commit()
+        if was_waiting:
+            await self.broadcast_slot_queue(card.project_id)
+        await self.broadcast_card(card)
         return card
 
     async def set_agentic_execution(self, session: AsyncSession, card: TaskCard, enabled: bool) -> TaskCard:
