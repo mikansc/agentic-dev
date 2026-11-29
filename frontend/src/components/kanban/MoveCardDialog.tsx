@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { ArrowRightLeft } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useBoardColumns, useBoards } from '../../hooks/useBoards';
+import { boardCardPath } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import {
@@ -10,6 +11,7 @@ import {
   type BoardColumn,
   type TaskCard,
 } from '../../types/api';
+import { useToast } from '../common/Toast';
 import { Notice } from '../discover/DiscoverNotices';
 import { Modal } from '../layout/Modal';
 
@@ -32,6 +34,7 @@ export function preselectColumn(columns: BoardColumn[], current: string): string
  * only then the move interrupts its job (`force`); the dialog closes and the origin board stays on screen.
  */
 export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () => void }) {
+  const { showToast } = useToast();
   const boards = useBoards(card.project_id);
   const otherBoards = (boards.data ?? []).filter((board) => board.id !== card.board_id);
   const [chosenBoardId, setChosenBoardId] = useState('');
@@ -47,7 +50,21 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
 
   const move = useMutation({
     mutationFn: (force: boolean) => api.moveCard(card.id, column, { boardId, force }),
-    onSuccess: () => onClose(),
+    onSuccess: (moved) => {
+      // D8: the toast announces the new key; the old one must not appear anywhere.
+      const destination = boards.data?.find((board) => board.id === moved.board_id);
+      const prefix = destination && !destination.is_default ? destination.prefix : null;
+      showToast({
+        message: destination
+          ? `Card ${moved.key} movido para o quadro ${destination.name}.`
+          : `Card ${moved.key} movido para outro quadro.`,
+        // D11: without the destination board loaded there is no address to link to.
+        action: destination
+          ? { label: 'Abrir card no destino', to: boardCardPath(card.project_id, moved.id, prefix) }
+          : undefined,
+      });
+      onClose();
+    },
     onError: (err) => {
       // The card started running after the dialog opened: ask before interrupting the job.
       if (errorCode(err) === 'job_running' && !confirming) {

@@ -117,6 +117,65 @@ describe('MoveCardDialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('confirms the move with the new key and a link to the card on the destination board (D8)', async () => {
+    vi.spyOn(api, 'moveCard').mockResolvedValue(
+      makeCard({ id: 'card-1', key: 'DEV-3', board_id: 'b3', column: 'backlog' }),
+    );
+    setup({ column: 'backlog', key: 'OLD-1' });
+
+    await userEvent.selectOptions(await screen.findByLabelText('Quadro'), 'b3');
+    await waitFor(() => expect(screen.getByLabelText('Coluna')).toHaveValue('backlog'));
+    await userEvent.click(screen.getByRole('button', { name: 'Mover' }));
+
+    const toast = await screen.findByTestId('toast');
+    expect(toast).toHaveTextContent('Card DEV-3 movido para o quadro Docs.');
+    expect(toast).not.toHaveTextContent('OLD-1');
+    expect(within(toast).getByRole('link', { name: 'Abrir card no destino' })).toHaveAttribute(
+      'href',
+      '/projects/p1/board?board=DOC&card=card-1',
+    );
+    expect(within(toast).getByRole('button', { name: 'Fechar toast' })).toBeInTheDocument();
+  });
+
+  it('closes the confirmation toast from its button (D12)', async () => {
+    vi.spyOn(api, 'moveCard').mockResolvedValue(makeCard({ id: 'card-1', key: 'DEV-3', board_id: 'b2' }));
+    setup({ column: 'backlog' });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
+    await userEvent.click(within(await screen.findByTestId('toast')).getByRole('button', { name: 'Fechar toast' }));
+
+    expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+  });
+
+  it('leaves ?board out of the link when the destination is the default board (D10)', async () => {
+    const spec = makeBoard({ id: 'b2', prefix: 'SP', name: 'Spec', is_default: false });
+    vi.spyOn(api, 'moveCard').mockResolvedValue(
+      makeCard({ id: 'card-1', key: 'DEV-3', board_id: 'b1', column: 'backlog' }),
+    );
+    setup({ board_id: 'b2', column: 'backlog' }, { boards: [makeBoard({ id: 'b1' }), spec] });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
+
+    const toast = await screen.findByTestId('toast');
+    expect(within(toast).getByRole('link', { name: 'Abrir card no destino' })).toHaveAttribute(
+      'href',
+      '/projects/p1/board?card=card-1',
+    );
+  });
+
+  it('shows the new key without a link when the destination board is not loaded (D11)', async () => {
+    vi.spyOn(api, 'moveCard').mockResolvedValue(
+      makeCard({ id: 'card-1', key: 'DEV-3', board_id: 'gone', column: 'backlog' }),
+    );
+    setup({ column: 'backlog' });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
+
+    const toast = await screen.findByTestId('toast');
+    expect(toast).toHaveTextContent('Card DEV-3 movido para outro quadro.');
+    expect(within(toast).queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('asks before moving a running card and sends force only after the confirmation', async () => {
     const move = vi.spyOn(api, 'moveCard').mockResolvedValue(makeCard({ board_id: 'b2' }));
     const { onClose } = setup({ column: 'doing', status: 'running' });
