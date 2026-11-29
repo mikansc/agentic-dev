@@ -56,6 +56,7 @@ KANBAN_TOOLS = {
     "delete_card",
     "move_card",
     "set_card_agentic_execution",
+    "run_card",
     "retry_card",
     "cancel_card",
     "archive_card",
@@ -378,6 +379,14 @@ KANBAN_CALLS = [
         "PATCH",
         "/cards/c7/agentic-execution",
         body={"agentic_execution": True},
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
+    ),
+    Call("run_card", {"card_id": C}, "POST", f"/cards/{C}/run"),
+    Call(
+        "run_card",
+        {"card_id": "SPEC-7", "project_id": P},
+        "POST",
+        "/cards/c7/run",
         prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
     Call("retry_card", {"card_id": C}, "POST", f"/cards/{C}/retry"),
@@ -793,8 +802,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_57_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 57
+async def test_catalog_has_58_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 58
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -910,6 +919,28 @@ async def test_set_card_agentic_execution_requires_the_flag_and_reports_conflict
     is_error, text = await call(mcp, "set_card_agentic_execution", {"card_id": C, "enabled": False})
     assert is_error and text.startswith("conflito: Archived cards cannot be edited")
     assert json.loads(text.partition("\n")[2])["code"] == "card_not_editable"
+
+
+async def test_run_card_explains_the_idle_precondition_and_keeps_the_flag(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    assert catalog["run_card"].input_schema["required"] == ["card_id"]
+    description = catalog["run_card"].description or ""
+    for term in ("idle", "Execução Agêntica", "conflito"):
+        assert term in description, term
+    mock_api.respond(
+        f"POST /cards/{C}/run",
+        {"detail": "Cards with status 'running' cannot run agents", "code": "conflict"},
+        status=409,
+    )
+    is_error, text = await call(mcp, "run_card", {"card_id": C})
+    assert is_error and text.startswith("conflito: Cards with status 'running' cannot run agents")
+
+
+async def test_instructions_mention_the_board_move_manual_run_and_the_flag() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    for name in ("board_id", "run_card", "set_card_agentic_execution", "agentic_execution"):
+        assert name in INSTRUCTIONS, name
 
 
 # ---------- Discover (feature 019) ----------

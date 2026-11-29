@@ -190,6 +190,21 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
+            "Executa a cadeia completa de agentes da coluna atual do card agora, numa execução nova, como ação "
+            "manual: roda mesmo com a Execução Agêntica desligada e não altera a flag. O card precisa estar idle "
+            "numa coluna com agentes; senão a resposta é conflito e o card não muda. Sem runner online, o card fica "
+            "na fila (queued). Para reexecutar depois de falha, use retry_card."
+        ),
+    )
+    async def run_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
+        result: dict[str, Any] = await client.post(f"/cards/{card_id}/run")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
             "Executa de novo os agentes da coluna atual do card (após falha, cancelamento ou runner desconectado). "
             "Cria uma nova execução no histórico (veja list_card_runs). Para reexecutar só a partir de um agente, "
             "use restart_card_agent."
@@ -218,7 +233,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "automático: recebe a saída do agente anterior, usa a configuração atual dos agentes e aplica o avanço "
             "automático da coluna. Os agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card "
             "e todos os agentes anteriores concluíram com sucesso; sem runner, o card fica na fila. Para rodar a "
-            "cadeia inteira, use retry_card."
+            "cadeia inteira, use retry_card ou run_card."
         ),
     )
     async def restart_card_agent(

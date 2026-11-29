@@ -405,6 +405,28 @@ async def test_us3_set_card_agentic_execution_turns_the_flag_on_and_off(env: Env
     assert failure.categoria == "nao_encontrado"
 
 
+async def test_us3_run_card_dispatches_the_chain_with_the_flag_off(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=False)
+    idle = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert (idle["column"], idle["status"]) == ("doing", "idle")
+
+    runner = await _connect_runner(project["id"])
+    ran = await env.write.call("run_card", card_id=card["id"])
+    assert (ran["status"], ran["agentic_execution"]) == ("running", False)
+    assert "JOB_DISPATCH" in runner.types()
+    runs = (await env.read.call("list_card_runs", card_id=card["id"]))["items"]
+    assert [r["status"] for r in runs] == ["pending"]
+
+
+async def test_us3_run_card_refuses_a_column_without_agents(env: Env) -> None:
+    _, card = await _card_with_doing_agent(env)
+    failure = await env.write.fail("run_card", card_id=card["id"])
+    assert failure.categoria == "conflito"
+    unchanged = await env.read.call("get_card", card_id=card["id"])
+    assert (unchanged["column"], unchanged["status"]) == ("backlog", "idle")
+
+
 # ---------- US4: configure projects, agents and pipelines ----------
 
 
