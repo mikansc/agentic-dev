@@ -38,6 +38,7 @@ from app.models import (
     FINAL_KEY,
     HandoffOrigin,
     IdeaKind,
+    KanbanBoard,
     PipelineScope,
     PipelineStep,
     Project,
@@ -716,7 +717,7 @@ class Orchestrator:
         card.queued_at = None
         card.branch_name = card.branch_name or branch_name_for(card)
         runs = self._pending_runs(
-            card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board_id=card.board_id
+            card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board=card.board
         )
         # Only the chain's first agent gets the handoff; a restart from step N > 0 does not run it (R7).
         if handoff is not None and start_index == 0 and runs:
@@ -996,9 +997,12 @@ class Orchestrator:
         *,
         card_id: uuid.UUID | None = None,
         epic_id: uuid.UUID | None = None,
-        board_id: uuid.UUID | None = None,
+        board: KanbanBoard | None = None,
     ) -> list[AgentRun]:
-        """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs."""
+        """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs.
+
+        The board is assigned (not just its id) so the first broadcast already carries its prefix and name (D12).
+        """
         return [
             AgentRun(
                 id=uuid.uuid4(),
@@ -1006,7 +1010,8 @@ class Orchestrator:
                 job_id=job_id,
                 card_id=card_id,
                 epic_id=epic_id,
-                board_id=board_id,
+                board_id=board.id if board is not None else None,
+                board=board,
                 scope=scope,
                 target=target,
                 step_index=spec.step_index,
