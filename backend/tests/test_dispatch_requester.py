@@ -157,13 +157,14 @@ def test_denied_access_refuses_the_dispatch_in_portuguese(client: TestClient, mo
     with runner_online(client, project) as runner:
         moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
         retried = client.post(f"/api/v1/cards/{card['id']}/retry")
+        ran = client.post(f"/api/v1/cards/{card['id']}/run")
         idea = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"})
         sent = sync_runner(runner)
 
     assert moved.status_code == 403, moved.text
     assert moved.json()["code"] == "repo_access_denied"
     assert moved.json()["detail"] == repo_access.DISPATCH_DENIED
-    assert retried.status_code == 403 and idea.status_code == 403
+    assert retried.status_code == 403 and ran.status_code == 403 and idea.status_code == 403
     assert asked and set(asked) == {project["repo_url"]}
     assert _dispatches(sent) == [] and _dispatches(sent, "DISCOVER_DISPATCH") == []
     assert client.get(f"/api/v1/cards/{card['id']}").json()["column"] == "backlog"
@@ -285,6 +286,7 @@ def test_without_github_authorization_every_dispatch_is_refused(
         responses = {
             "move": client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}),
             "retry": client.post(f"/api/v1/cards/{card['id']}/retry"),
+            "run": client.post(f"/api/v1/cards/{card['id']}/run"),
             "restart": client.post(f"/api/v1/cards/{card['id']}/steps/0/restart", json={"agent_id": str(uuid.uuid4())}),
             "new idea": client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Outra ideia"}),
             "idea message": client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Só admins"}),
