@@ -56,6 +56,14 @@ class TaskCardUpdate(BaseModel):
         return self
 
 
+class AgenticExecutionUpdate(BaseModel):
+    """Toggles the card's automatic agent dispatch from any non-archived column (D5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agentic_execution: bool
+
+
 class RequestedByRead(BaseModel):
     """Who asked for a card's work (D13): just enough for "Aguardando runner de <nome>"."""
 

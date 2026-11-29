@@ -244,3 +244,148 @@ def test_failure_and_cancellation_do_not_advance_with_the_flag_off(
     stored = client.get(f"{API}/cards/{card['id']}").json()
     assert (stored["column"], stored["status"]) == ("doing", status)
     assert sent == []
+
+
+# ---------- dedicated endpoint (D5) ----------
+
+
+def _set_flag(client: TestClient, card_id: str, value: bool) -> dict[str, Any]:
+    response = client.patch(f"{API}/cards/{card_id}/agentic-execution", json={"agentic_execution": value})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_dedicated_endpoint_changes_the_flag_outside_the_backlog(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status="ready_for_review")
+
+    updated = _set_flag(client, card["id"], False)
+
+    assert (updated["column"], updated["agentic_execution"]) == ("doing", False)
+    assert client.get(f"{API}/cards/{card['id']}").json()["agentic_execution"] is False
+    # Enabling it back keeps the card where it is and does not require a Backlog card.
+    assert _set_flag(client, card["id"], True)["agentic_execution"] is True
+
+
+@pytest.mark.parametrize("body", [{}, {"agentic_execution": None}, {"agentic_execution": True, "extra": 1}])
+def test_dedicated_endpoint_validates_the_body(client: TestClient, body: dict[str, Any]) -> None:
+    card = _create(client, make_project(client)["id"])
+    response = client.patch(f"{API}/cards/{card['id']}/agentic-execution", json=body)
+    assert response.status_code == 422, response.text
+
+
+def test_dedicated_endpoint_refuses_archived_cards(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], is_archived=True)
+
+    response = client.patch(f"{API}/cards/{card['id']}/agentic-execution", json={"agentic_execution": False})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "card_not_editable"
+    assert client.get(f"{API}/cards/{card['id']}").json()["agentic_execution"] is True
+
+
+@pytest.mark.parametrize("body", [{"title": "New"}, {"description": "New"}, {"epic_id": None}])
+def test_general_patch_keeps_title_description_and_epic_restricted_to_the_backlog(
+    client: TestClient, body: dict[str, Any]
+) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing")
+
+    response = client.patch(f"{API}/cards/{card['id']}", json=body)
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "card_not_editable"
+
+
+def test_enabling_the_flag_does_not_dispatch(client: TestClient) -> None:
+    project = make_project(client)
+    _with_agent(client, project)
+    card = _create(client, project["id"], agentic_execution=False)
+    set_card(card["id"], column="doing")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        updated = _set_flag(client, card["id"], True)
+        sent = _dispatches(sync_runner(runner))
+
+    assert (updated["column"], updated["status"], updated["agentic_execution"]) == ("doing", "idle", True)
+    assert sent == []
+    assert _runs(client, card["id"]) == []
+
+
+# ---------- turning the flag off cancels the wait (D4) ----------
+
+
+def _stored(client: TestClient, card_id: str) -> tuple[CardStatus, Any, int | None, bool]:
+    async def work(session: Any) -> tuple[CardStatus, Any, int | None, bool]:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        return card.status, card.queued_at, card.resume_step_index, card.agentic_execution
+
+    return run_in_app(client, work)
+
+
+@pytest.mark.parametrize("status", ["queued", "waiting_slot"])
+def test_disabling_the_flag_cancels_the_wait_and_leaves_the_card_idle(
+    client: TestClient, status: str
+) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status=status, queued_at=utcnow(), resume_step_index=1)
+
+    updated = _set_flag(client, card["id"], False)
+
+    assert updated["agentic_execution"] is False
+    assert client.get(f"{API}/cards/{card['id']}").json()["status"] == "idle"
+    assert _stored(client, card["id"]) == (CardStatus.IDLE, None, None, False)
+
+
+def test_disabling_a_waiting_slot_card_broadcasts_the_slot_queue(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status="waiting_slot", queued_at=utcnow())
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        _set_flag(client, card["id"], False)
+        received = [browser.receive_json() for _ in range(3)]
+
+    types = [message["type"] for message in received]
+    assert "CARD_UPDATED" in types
+    slot_queue = next(message for message in received if message["type"] == "SLOT_QUEUE")
+    assert slot_queue["items"] == []
+
+
+def test_disabling_the_flag_does_not_interrupt_a_running_job(client: TestClient) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status="failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        # Retry is manual, so the job starts even though the endpoint will turn the flag off.
+        assert client.post(f"{API}/cards/{card['id']}/retry").json()["status"] == "running"
+        job = runner.receive_json()
+        assert (job["type"], job["column"]) == ("JOB_DISPATCH", "doing")
+
+        updated = _set_flag(client, card["id"], False)
+        assert updated["status"] == "running"
+        assert [m["type"] for m in sync_runner(runner) if m["type"] == "JOB_CANCEL"] == []
+
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"}
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    # The job ran to completion and did not advance the card into Review.
+    assert (stored["column"], stored["status"], stored["agentic_execution"]) == (
+        "doing",
+        "ready_for_review",
+        False,
+    )
+    assert sent == []
