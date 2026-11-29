@@ -1,14 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArrowRightLeft, Pencil, RotateCcw, Square, Trash2 } from 'lucide-react';
+import { Archive, ArrowRightLeft, Pencil, Play, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
-import { useBoardColumns } from '../../hooks/useBoards';
+import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
-import { columnLabel, FINAL_COLUMN_KEY, INITIAL_COLUMN_KEY, type CardStatus, type TaskCard } from '../../types/api';
+import {
+  columnLabel,
+  FINAL_COLUMN_KEY,
+  INITIAL_COLUMN_KEY,
+  type CardStatus,
+  type PipelineStep,
+  type TaskCard,
+} from '../../types/api';
 import { Notice } from '../discover/DiscoverNotices';
 import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
@@ -31,6 +38,11 @@ const ACTIVE: ReadonlySet<CardStatus> = new Set<CardStatus>(['running', 'queued'
 /** Edit, (un)link and delete only apply to cards waiting in the Backlog (FR-005, FR-013). */
 export function canEdit(card: TaskCard): boolean {
   return !card.is_archived && card.column === INITIAL_COLUMN_KEY && !ACTIVE.has(card.status);
+}
+
+/** Manual run (D6): only a non-archived, idle card whose column has agents and whose flag is off. */
+export function canRunAgents(card: TaskCard, steps: PipelineStep[]): boolean {
+  return !card.is_archived && card.status === 'idle' && !card.agentic_execution && steps.length > 0;
 }
 
 const Tabs = styled.div`
@@ -79,8 +91,10 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   }, [queryClient, card.id, card.project_id, card.updated_at, card.is_archived, onClose]);
 
   const columns = useBoardColumns(card.board_id);
+  const pipeline = useBoardPipeline(card.board_id);
   const { positionOfCard } = useSlotQueue(card.project_id);
   const columnName = columns.data?.columns.find((c) => c.key === card.column)?.name ?? columnLabel(card.column);
+  const columnSteps = pipeline.data?.columns[card.column] ?? [];
   const history = useQuery({ queryKey: queryKeys.cardLogs(card.id), queryFn: () => api.getCardLogs(card.id), staleTime: Infinity });
   const live = useLiveLogs(key);
   const lines = useMemo<LogLine[]>(
@@ -102,6 +116,17 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   // The dedicated endpoint changes the flag from any non-archived column (D5); the answer is the saved card.
   const agentic = useMutation({
     mutationFn: (enabled: boolean) => api.setAgenticExecution(card.id, enabled),
+    onSuccess: (updated) => {
+      setError(null);
+      setCard(updated);
+      upsertBoardCard(queryClient, updated);
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+
+  // Manual dispatch of the column chain (D6): a new execution that leaves the card's flag as it is.
+  const run = useMutation({
+    mutationFn: () => api.runCard(card.id),
     onSuccess: (updated) => {
       setError(null);
       setCard(updated);
@@ -178,6 +203,11 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
               <Trash2 size={14} /> Excluir
             </Button>
           </>
+        )}
+        {canRunAgents(card, columnSteps) && (
+          <Button onClick={() => run.mutate()} disabled={run.isPending}>
+            <Play size={14} /> Executar agentes
+          </Button>
         )}
         {card.status === 'running' && (
           <Button $variant="danger" onClick={() => action.mutate('cancel')} disabled={action.isPending}>

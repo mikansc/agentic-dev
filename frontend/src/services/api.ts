@@ -321,6 +321,8 @@ export const api = {
   setAgenticExecution: (cardId: string, agenticExecution: boolean) =>
     data<TaskCard>(http.patch(`/cards/${cardId}/agentic-execution`, { agentic_execution: agenticExecution })),
   retryCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/retry`)),
+  /** Runs the whole chain of the card's current column on demand, even with the agentic flag off (RF-16, D6). */
+  runCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/run`)),
   cancelCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/cancel`)),
   archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),
   getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),
