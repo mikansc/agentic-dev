@@ -157,6 +157,12 @@ async def _granted(session: Any, user: Any, repo_url: str) -> GitHubRepo:
     return GitHubRepo(f"{owner}/{repo}", f"https://github.com/{owner}/{repo}", "main", False, owner)
 
 
+async def _dispatch_allowed(*_args: Any, **_kwargs: Any) -> None:
+    """Dispatches are authorized: the seeded users have no GitHub authorization row, and GitHub access
+    is covered by the backend tests, not by these flows."""
+    return None
+
+
 def _api(transport: httpx.ASGITransport, token: str) -> ApiClient:
     return ApiClient(Settings(url=BASE_URL, token=token), transport=transport)
 
@@ -169,6 +175,7 @@ async def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[
     manager._runners.clear()
     manager._clients.clear()
     monkeypatch.setattr(repo_access, "require_access", _granted)
+    monkeypatch.setattr(repo_access, "require_dispatch_access", _dispatch_allowed)
     transport = httpx.ASGITransport(app=create_app())
     cookie, write_token, read_token, member_token = await _seed_users_and_tokens()
     write_api = _api(transport, write_token)

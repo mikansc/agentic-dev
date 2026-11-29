@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 from app.core.database import db
-from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, TaskCard
+from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, TaskCard, User
 from app.services.connection_manager import RunnerConnection, manager
+from sqlalchemy import select
 
 from agentic_mcp.client import ToolError
 from tests.contract.test_tools import READ_TOOLS
@@ -216,10 +217,24 @@ class FakeSocket:
         return [message.get("type", "") for message in self.sent]
 
 
+async def _admin_user_id() -> uuid.UUID:
+    async with db.session() as session:
+        admin = await session.scalar(select(User).where(User.github_login == "admin"))
+    assert admin is not None
+    return admin.id
+
+
 async def _connect_runner(project_id: str) -> FakeSocket:
     socket = FakeSocket()
     await manager.add_runner(
-        RunnerConnection(socket=socket, runner_id=uuid.uuid4(), project_id=uuid.UUID(project_id), name="fake")
+        RunnerConnection(
+            socket=socket,
+            runner_id=uuid.uuid4(),
+            owner_id=await _admin_user_id(),
+            token_id=uuid.uuid4(),
+            name="fake",
+            projects=frozenset({uuid.UUID(project_id)}),
+        )
     )
     return socket
 
@@ -247,7 +262,7 @@ async def test_us3_move_card_dispatches_the_column_agents(env: Env) -> None:
     project, card = await _card_with_doing_agent(env)
     runner = await _connect_runner(project["id"])
     browser = FakeSocket()
-    await manager.add_client(uuid.UUID(project["id"]), browser)
+    await manager.add_client(await _admin_user_id(), uuid.UUID(project["id"]), browser)
 
     moved = await env.write.call("move_card", card_id=card["id"], column="doing")
     assert (moved["column"], moved["status"]) == ("doing", "running")
@@ -598,7 +613,14 @@ class DiscoverRunner:
 
 async def _discover_runner(project_id: str) -> DiscoverRunner:
     socket = FakeSocket()
-    conn = RunnerConnection(socket=socket, runner_id=uuid.uuid4(), project_id=uuid.UUID(project_id), name="fake")
+    conn = RunnerConnection(
+        socket=socket,
+        runner_id=uuid.uuid4(),
+        owner_id=await _admin_user_id(),
+        token_id=uuid.uuid4(),
+        name="fake",
+        projects=frozenset({uuid.UUID(project_id)}),
+    )
     await manager.add_runner(conn)
     return DiscoverRunner(conn, socket)
 
