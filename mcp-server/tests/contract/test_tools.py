@@ -55,6 +55,8 @@ KANBAN_TOOLS = {
     "update_card",
     "delete_card",
     "move_card",
+    "set_card_agentic_execution",
+    "run_card",
     "retry_card",
     "cancel_card",
     "archive_card",
@@ -324,6 +326,13 @@ KANBAN_CALLS = [
         body={"title": "Login", "description": "Com GitHub", "epic_id": E, "board_id": "b2"},
         prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
     ),
+    Call(
+        "create_card",
+        {"project_id": P, "title": "Parado", "agentic_execution": False},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Parado", "agentic_execution": False},
+    ),
     Call("update_card", {"card_id": C, "title": "Novo"}, "PATCH", f"/cards/{C}", body={"title": "Novo"}),
     Call(
         "update_card",
@@ -341,6 +350,44 @@ KANBAN_CALLS = [
         "POST",
         f"/cards/{C}/move",
         body={"column": "review", "position": 2, "force": True},
+    ),
+    Call(
+        "move_card",
+        {"card_id": C, "column": "todo", "board_id": "SPEC", "project_id": P},
+        "POST",
+        f"/cards/{C}/move",
+        body={"column": "todo", "force": False, "board_id": "b2"},
+        prior={f"GET /projects/{P}/boards/by-prefix/SPEC": {"id": "b2"}},
+    ),
+    Call(
+        "move_card",
+        {"card_id": C, "column": "todo", "board_id": "b9"},
+        "POST",
+        f"/cards/{C}/move",
+        body={"column": "todo", "force": False, "board_id": "b9"},
+    ),
+    Call(
+        "set_card_agentic_execution",
+        {"card_id": C, "enabled": False},
+        "PATCH",
+        f"/cards/{C}/agentic-execution",
+        body={"agentic_execution": False},
+    ),
+    Call(
+        "set_card_agentic_execution",
+        {"card_id": "SPEC-7", "project_id": P, "enabled": True},
+        "PATCH",
+        "/cards/c7/agentic-execution",
+        body={"agentic_execution": True},
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
+    ),
+    Call("run_card", {"card_id": C}, "POST", f"/cards/{C}/run"),
+    Call(
+        "run_card",
+        {"card_id": "SPEC-7", "project_id": P},
+        "POST",
+        "/cards/c7/run",
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
     Call("retry_card", {"card_id": C}, "POST", f"/cards/{C}/retry"),
     Call("cancel_card", {"card_id": C}, "POST", f"/cards/{C}/cancel"),
@@ -702,6 +749,36 @@ async def test_move_card_column_is_validated_by_the_server(mcp: Client, mock_api
     assert is_error and text.startswith("validacao: ")
 
 
+async def test_move_card_board_prefix_requires_the_project(mcp: Client, mock_api: MockApi) -> None:
+    """A prefix is looked up in the project, as with a card key; UUIDs need no project."""
+    is_error, text = await call(mcp, "move_card", {"card_id": C, "column": "doing", "board_id": "SPEC"})
+    assert is_error and text.startswith("validacao: informe project_id para usar o prefixo do quadro")
+    assert mock_api.requests == []
+
+
+async def test_move_card_description_covers_boards_and_the_running_job(mcp: Client) -> None:
+    description = (await tools(mcp))["move_card"].description or ""
+    for term in ("board_id", "job_running", "force"):
+        assert term in description, term
+
+
+async def test_get_card_and_listings_pass_the_agentic_flag(mcp: Client, mock_api: MockApi) -> None:
+    card = {"id": C, "board_id": "b1", "column": "doing", "agentic_execution": False}
+    mock_api.respond(f"GET /cards/{C}", card)
+    is_error, text = await call(mcp, "get_card", {"card_id": C})
+    assert not is_error and json.loads(text)["agentic_execution"] is False
+    mock_api.respond(f"GET /projects/{P}/board", [card])
+    mock_api.respond("GET /boards/b1/columns", {"columns": [{"key": "doing"}]})
+    _, text = await call(mcp, "get_kanban_board", {"project_id": P})
+    assert json.loads(text)["items"][0]["agentic_execution"] is False
+    mock_api.respond(f"GET /epics/{E}/cards", [card])
+    _, text = await call(mcp, "list_epic_cards", {"epic_id": E})
+    assert json.loads(text)["items"][0]["agentic_execution"] is False
+    catalog = await tools(mcp)
+    for name in ("create_card", "get_card", "get_kanban_board", "list_epic_cards"):
+        assert "agentic_execution" in (catalog[name].description or ""), name
+
+
 async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, mock_api: MockApi) -> None:
     for route, response in BOARDS.items():
         mock_api.respond(route, response)
@@ -725,8 +802,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_56_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 56
+async def test_catalog_has_58_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 58
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -822,6 +899,48 @@ async def test_update_agent_refuses_model_id_with_clear_model(mcp: Client, mock_
     is_error, text = await call(mcp, "update_agent", {"project_id": P, "agent_id": A, "model_id": M, "clear_model": True})
     assert is_error and text.startswith("validacao:")
     assert mock_api.requests == []
+
+
+async def test_set_card_agentic_execution_requires_the_flag_and_reports_conflicts(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    catalog = await tools(mcp)
+    assert catalog["set_card_agentic_execution"].input_schema["required"] == ["card_id", "enabled"]
+    assert "agentic_execution" in (catalog["set_card_agentic_execution"].description or "")
+    is_error, _ = await call(mcp, "set_card_agentic_execution", {"card_id": C})
+    assert is_error
+    assert mock_api.requests == []
+
+    mock_api.respond(
+        f"PATCH /cards/{C}/agentic-execution",
+        {"detail": "Archived cards cannot be edited", "code": "card_not_editable"},
+        status=409,
+    )
+    is_error, text = await call(mcp, "set_card_agentic_execution", {"card_id": C, "enabled": False})
+    assert is_error and text.startswith("conflito: Archived cards cannot be edited")
+    assert json.loads(text.partition("\n")[2])["code"] == "card_not_editable"
+
+
+async def test_run_card_explains_the_idle_precondition_and_keeps_the_flag(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    assert catalog["run_card"].input_schema["required"] == ["card_id"]
+    description = catalog["run_card"].description or ""
+    for term in ("idle", "Execução Agêntica", "conflito"):
+        assert term in description, term
+    mock_api.respond(
+        f"POST /cards/{C}/run",
+        {"detail": "Cards with status 'running' cannot run agents", "code": "conflict"},
+        status=409,
+    )
+    is_error, text = await call(mcp, "run_card", {"card_id": C})
+    assert is_error and text.startswith("conflito: Cards with status 'running' cannot run agents")
+
+
+async def test_instructions_mention_the_board_move_manual_run_and_the_flag() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    for name in ("board_id", "run_card", "set_card_agentic_execution", "agentic_execution"):
+        assert name in INSTRUCTIONS, name
 
 
 # ---------- Discover (feature 019) ----------

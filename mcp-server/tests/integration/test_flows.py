@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 from app.core.database import db
-from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, TaskCard
+from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, TaskCard, User
 from app.services.connection_manager import RunnerConnection, manager
+from sqlalchemy import select
 
 from agentic_mcp.client import ToolError
 from tests.contract.test_tools import READ_TOOLS
@@ -216,10 +217,24 @@ class FakeSocket:
         return [message.get("type", "") for message in self.sent]
 
 
+async def _admin_user_id() -> uuid.UUID:
+    async with db.session() as session:
+        admin = await session.scalar(select(User).where(User.github_login == "admin"))
+    assert admin is not None
+    return admin.id
+
+
 async def _connect_runner(project_id: str) -> FakeSocket:
     socket = FakeSocket()
     await manager.add_runner(
-        RunnerConnection(socket=socket, runner_id=uuid.uuid4(), project_id=uuid.UUID(project_id), name="fake")
+        RunnerConnection(
+            socket=socket,
+            runner_id=uuid.uuid4(),
+            owner_id=await _admin_user_id(),
+            token_id=uuid.uuid4(),
+            name="fake",
+            projects=frozenset({uuid.UUID(project_id)}),
+        )
     )
     return socket
 
@@ -227,6 +242,13 @@ async def _connect_runner(project_id: str) -> FakeSocket:
 async def _default_board(env: Env, project_id: str) -> dict[str, Any]:
     boards = (await env.rest.get(f"/api/v1/projects/{project_id}/boards")).json()
     return next(b for b in boards if b["is_default"])
+
+
+async def _second_board(env: Env, project_id: str) -> dict[str, Any]:
+    response = await env.rest.post(f"/api/v1/projects/{project_id}/boards", json={"name": "Speckit", "prefix": "SPEC"})
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
 
 
 async def _card_with_doing_agent(env: Env) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -247,12 +269,55 @@ async def test_us3_move_card_dispatches_the_column_agents(env: Env) -> None:
     project, card = await _card_with_doing_agent(env)
     runner = await _connect_runner(project["id"])
     browser = FakeSocket()
-    await manager.add_client(uuid.UUID(project["id"]), browser)
+    await manager.add_client(await _admin_user_id(), uuid.UUID(project["id"]), browser)
 
     moved = await env.write.call("move_card", card_id=card["id"], column="doing")
     assert (moved["column"], moved["status"]) == ("doing", "running")
     assert "JOB_DISPATCH" in runner.types()
     assert any(m.get("type") == "CARD_UPDATED" for m in browser.sent), browser.types()
+
+
+async def test_us3_move_card_to_another_board_by_uuid_and_prefix(env: Env) -> None:
+    project = await env.project()
+    source = await _default_board(env, project["id"])
+    target = await _second_board(env, project["id"])
+    card = await env.write.call("create_card", project_id=project["id"], title="Mover")
+
+    moved = await env.write.call("move_card", card_id=card["id"], column="todo", board_id=target["id"])
+    assert (moved["board_id"], moved["column"], moved["key"]) == (target["id"], "todo", "SPEC-1")
+
+    # A prefix is looked up in the project: without project_id, nothing changes.
+    failure = await env.write.fail("move_card", card_id=moved["id"], column="todo", board_id=source["prefix"])
+    assert failure.categoria == "validacao" and "project_id" in failure.text
+    assert (await env.read.call("get_card", card_id=moved["id"]))["board_id"] == target["id"]
+
+    back = await env.write.call(
+        "move_card", card_id=moved["id"], column="todo", board_id=source["prefix"], project_id=project["id"]
+    )
+    assert back["board_id"] == source["id"]
+
+
+async def test_us3_move_card_to_another_board_needs_force_and_turns_the_flag_off(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    target = await _second_board(env, project["id"])
+    await _connect_runner(project["id"])
+    assert (await env.write.call("move_card", card_id=card["id"], column="doing"))["status"] == "running"
+
+    failure = await env.write.fail("move_card", card_id=card["id"], column="todo", board_id=target["id"])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "job_running")
+    unchanged = await env.read.call("get_card", card_id=card["id"])
+    assert (unchanged["board_id"], unchanged["column"], unchanged["status"]) == (card["board_id"], "doing", "running")
+
+    moved = await env.write.call("move_card", card_id=card["id"], column="todo", board_id=target["id"], force=True)
+    assert (moved["board_id"], moved["column"], moved["agentic_execution"]) == (target["id"], "todo", False)
+
+
+async def test_us3_move_card_to_an_unknown_board_is_not_found(env: Env) -> None:
+    project = await env.project()
+    card = await env.write.call("create_card", project_id=project["id"], title="Mover")
+    failure = await env.write.fail("move_card", card_id=card["id"], column="todo", board_id=MISSING)
+    assert failure.categoria == "nao_encontrado"
+    assert (await env.read.call("get_card", card_id=card["id"]))["column"] == "backlog"
 
 
 async def test_us3_cancel_and_retry(env: Env) -> None:
@@ -300,6 +365,66 @@ async def test_us3_archive_card_only_in_production(env: Env) -> None:
     moved = await env.write.call("move_card", card_id=card["id"], column="production")
     # Production without agents confirms the deploy (archives) on its own, as on the web.
     assert moved["is_archived"] is True
+
+
+async def test_us3_create_card_with_the_agentic_flag_and_read_it_back(env: Env) -> None:
+    project = await env.project()
+    stopped = await env.write.call("create_card", project_id=project["id"], title="Parado", agentic_execution=False)
+    assert stopped["agentic_execution"] is False
+    automatic = await env.write.call("create_card", project_id=project["id"], title="Automático")
+    assert automatic["agentic_execution"] is True
+
+    assert (await env.read.call("get_card", card_id=stopped["id"]))["agentic_execution"] is False
+    board = await env.read.call("get_kanban_board", project_id=project["id"])
+    assert {c["id"]: c["agentic_execution"] for c in board["items"]} == {
+        stopped["id"]: False,
+        automatic["id"]: True,
+    }
+
+    epic = await env.epic(project["id"])
+    epic_card = await env.write.call(
+        "create_card", project_id=project["id"], epic_id=epic["id"], title="Do épico", agentic_execution=False
+    )
+    listed = await env.read.call("list_epic_cards", epic_id=epic["id"])
+    assert [(c["id"], c["agentic_execution"]) for c in listed["items"]] == [(epic_card["id"], False)]
+
+
+async def test_us3_set_card_agentic_execution_turns_the_flag_on_and_off(env: Env) -> None:
+    _, card = await _card_with_doing_agent(env)
+    queued = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert (queued["status"], queued["agentic_execution"]) == ("queued", True)
+
+    stopped = await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=False)
+    assert (stopped["status"], stopped["agentic_execution"]) == ("idle", False)
+    assert (await env.read.call("get_card", card_id=card["id"]))["agentic_execution"] is False
+
+    enabled = await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=True)
+    assert enabled["agentic_execution"] is True
+
+    failure = await env.write.fail("set_card_agentic_execution", card_id=MISSING, enabled=False)
+    assert failure.categoria == "nao_encontrado"
+
+
+async def test_us3_run_card_dispatches_the_chain_with_the_flag_off(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=False)
+    idle = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert (idle["column"], idle["status"]) == ("doing", "idle")
+
+    runner = await _connect_runner(project["id"])
+    ran = await env.write.call("run_card", card_id=card["id"])
+    assert (ran["status"], ran["agentic_execution"]) == ("running", False)
+    assert "JOB_DISPATCH" in runner.types()
+    runs = (await env.read.call("list_card_runs", card_id=card["id"]))["items"]
+    assert [r["status"] for r in runs] == ["pending"]
+
+
+async def test_us3_run_card_refuses_a_column_without_agents(env: Env) -> None:
+    _, card = await _card_with_doing_agent(env)
+    failure = await env.write.fail("run_card", card_id=card["id"])
+    assert failure.categoria == "conflito"
+    unchanged = await env.read.call("get_card", card_id=card["id"])
+    assert (unchanged["column"], unchanged["status"]) == ("backlog", "idle")
 
 
 # ---------- US4: configure projects, agents and pipelines ----------
@@ -598,7 +723,14 @@ class DiscoverRunner:
 
 async def _discover_runner(project_id: str) -> DiscoverRunner:
     socket = FakeSocket()
-    conn = RunnerConnection(socket=socket, runner_id=uuid.uuid4(), project_id=uuid.UUID(project_id), name="fake")
+    conn = RunnerConnection(
+        socket=socket,
+        runner_id=uuid.uuid4(),
+        owner_id=await _admin_user_id(),
+        token_id=uuid.uuid4(),
+        name="fake",
+        projects=frozenset({uuid.UUID(project_id)}),
+    )
     await manager.add_runner(conn)
     return DiscoverRunner(conn, socket)
 
