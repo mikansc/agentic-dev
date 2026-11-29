@@ -308,8 +308,13 @@ export const api = {
     data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
   createEpicCard: (epicId: string, body: { title: string; description: string }) =>
     data<TaskCard>(http.post(`/epics/${epicId}/cards`, body)),
-  moveCard: (cardId: string, column: ColumnKey, opts: { position?: number; force?: boolean } = {}) =>
-    data<TaskCard>(http.post(`/cards/${cardId}/move`, { column, ...opts })),
+  /** `boardId` of another board moves the card there (D7); without it the move stays within its board. */
+  moveCard: (cardId: string, column: ColumnKey, opts: { position?: number; force?: boolean; boardId?: string } = {}) => {
+    const { boardId, ...body } = opts;
+    return data<TaskCard>(
+      http.post(`/cards/${cardId}/move`, { column, ...body, ...(boardId ? { board_id: boardId } : {}) }),
+    );
+  },
   updateCard: (cardId: string, body: Partial<CardInput>) => data<TaskCard>(http.patch(`/cards/${cardId}`, body)),
   deleteCard: (cardId: string) => http.delete(`/cards/${cardId}`).then(() => undefined),
   retryCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/retry`)),

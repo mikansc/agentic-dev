@@ -1,9 +1,13 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { makeCard, makeMe, renderWithProviders } from '../../test/utils';
-import { CardContent } from './Card';
+import { api } from '../../services/api';
+import { makeBoard, makeBoardColumns, makeCard, makeMe, renderWithProviders } from '../../test/utils';
+import { Card, CardContent } from './Card';
+
+afterEach(() => vi.restoreAllMocks());
 
 function client(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
@@ -96,5 +100,27 @@ describe('CardContent', () => {
     );
     expect(screen.getByText('PR mergeado')).toBeInTheDocument();
     expect(screen.queryByText(/Conflito com a feature branch/)).not.toBeInTheDocument();
+  });
+
+  it('shows no move action on the content rendered in the drag overlay', () => {
+    renderWithProviders(<CardContent card={makeCard({ epic_id: null })} />, client());
+    expect(screen.queryByRole('button', { name: 'Mover para outro quadro' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Card action', () => {
+  it('opens the move dialog without opening the card', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard({ id: 'b1' }),
+      makeBoard({ id: 'b2', prefix: 'SP', name: 'Spec', is_default: false }),
+    ]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    const onOpen = vi.fn();
+    renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={onOpen} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Mover para outro quadro' }));
+
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();
   });
 });
