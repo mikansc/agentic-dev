@@ -111,6 +111,7 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
     column: 'backlog',
     position: 0,
     status: 'idle',
+    agentic_execution: true,
     branch_name: null,
     commit_hash: null,
     last_summary: null,

@@ -11,7 +11,7 @@ import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, FINAL_COLUMN_KEY, INITIAL_COLUMN_KEY, type CardStatus, type TaskCard } from '../../types/api';
 import { Notice } from '../discover/DiscoverNotices';
 import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
-import { CardFormDialog } from '../kanban/CardFormDialog';
+import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
 import { CardRefs } from '../kanban/CardRefs';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { MoveCardDialog } from '../kanban/MoveCardDialog';
@@ -99,6 +99,17 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
     onError: (err) => setError(errorMessage(err)),
   });
 
+  // The dedicated endpoint changes the flag from any non-archived column (D5); the answer is the saved card.
+  const agentic = useMutation({
+    mutationFn: (enabled: boolean) => api.setAgenticExecution(card.id, enabled),
+    onSuccess: (updated) => {
+      setError(null);
+      setCard(updated);
+      upsertBoardCard(queryClient, updated);
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+
   return (
     <Modal title={`${card.key} · ${card.title}`} onClose={onClose}>
       <Row $gap={3}>
@@ -115,6 +126,19 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         {card.is_archived && <Muted>Arquivado</Muted>}
       </Row>
       <CardRefs card={card} />
+      {!card.is_archived && (
+        <Row>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={card.agentic_execution}
+              disabled={agentic.isPending}
+              onChange={(e) => agentic.mutate(e.target.checked)}
+            />
+            Execução Agêntica
+          </label>
+        </Row>
+      )}
       {card.merge_conflict_at && <Notice role="status">{MERGE_CONFLICT_TEXT}</Notice>}
       {card.description && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{card.description}</p>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}

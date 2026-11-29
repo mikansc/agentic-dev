@@ -122,6 +122,38 @@ describe('LogViewer', () => {
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
   });
 
+  it('shows the agentic execution checkbox for a non-archived card in any column (RF-19, D12)', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ column: 'review', agentic_execution: true })} onClose={() => {}} />);
+
+    expect(screen.getByRole('checkbox', { name: 'Execução Agêntica' })).toBeChecked();
+  });
+
+  it('saves the checkbox through the dedicated endpoint and reflects the saved value (D5)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const save = vi
+      .spyOn(api, 'setAgenticExecution')
+      .mockResolvedValue(makeCard({ column: 'doing', agentic_execution: false }));
+    renderWithProviders(
+      <LogViewer card={makeCard({ column: 'doing', agentic_execution: true })} onClose={() => {}} />,
+    );
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Execução Agêntica' }));
+
+    expect(save).toHaveBeenCalledWith('card-1', false);
+    expect(await screen.findByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeChecked();
+  });
+
+  it('hides the agentic execution checkbox for archived cards', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ is_archived: true })} onClose={() => {}} />);
+
+    expect(screen.queryByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeInTheDocument();
+  });
+
   it('opens the same move dialog from the card modal (RF-02, D12)', async () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);

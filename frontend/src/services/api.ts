@@ -317,6 +317,9 @@ export const api = {
   },
   updateCard: (cardId: string, body: Partial<CardInput>) => data<TaskCard>(http.patch(`/cards/${cardId}`, body)),
   deleteCard: (cardId: string) => http.delete(`/cards/${cardId}`).then(() => undefined),
+  /** Turns the card's automatic agent dispatch on or off from any non-archived column (D5). */
+  setAgenticExecution: (cardId: string, agenticExecution: boolean) =>
+    data<TaskCard>(http.patch(`/cards/${cardId}/agentic-execution`, { agentic_execution: agenticExecution })),
   retryCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/retry`)),
   cancelCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/cancel`)),
   archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),
