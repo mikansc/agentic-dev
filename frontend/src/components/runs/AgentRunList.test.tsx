@@ -36,8 +36,29 @@ describe('AgentRunList', () => {
     expect(within(previous!).getByText('exit 1')).toBeInTheDocument();
   });
 
-  it('labels jobs restarted from a later step', () => {
+  it('shows the board each job ran in, origin and destination (D8)', () => {
+    const runs = [
+      makeRun({ id: 'n1', job_id: 'new', board_id: 'b2', board_prefix: 'SPEC', board_name: 'Speckit' }),
+      makeRun({ id: 'o1', job_id: 'old', board_id: 'b1', board_prefix: 'AD', board_name: 'Kanban - agentic-dev' }),
+    ];
+    renderWithProviders(<AgentRunList runs={runs} />);
+    const [latest, previous] = screen.getAllByRole('region');
+    expect(latest).toHaveTextContent('Quadro: SPEC · Speckit');
+    expect(previous).toHaveTextContent('Quadro: AD · Kanban - agentic-dev');
+  });
+
+  it('shows no board label when the board was removed (D14)', () => {
     renderWithProviders(
+      <AgentRunList
+        runs={[makeRun({ id: 'o1', board_id: null, board_prefix: null, board_name: null, status: 'success', output: 'ok' })]}
+      />,
+    );
+    const [only] = screen.getAllByRole('region');
+    expect(only).not.toHaveTextContent('Quadro:');
+    expect(within(only!).getByTestId('run-output')).toHaveTextContent('ok');
+  });
+
+  it('labels jobs restarted from a later step', () => {    renderWithProviders(
       <AgentRunList
         runs={[
           makeRun({ id: 'n1', job_id: 'new', step_index: 1, status: 'running' }),

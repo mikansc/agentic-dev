@@ -679,6 +679,10 @@ export interface AgentRun {
   job_id: string;
   card_id: string | null;
   epic_id: string | null;
+  /** Board the run happened in (D8); all null for epic runs or a removed board. */
+  board_id: string | null;
+  board_prefix: string | null;
+  board_name: string | null;
   scope: PipelineScope;
   target: string;
   step_index: number;
