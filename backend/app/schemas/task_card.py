@@ -125,6 +125,9 @@ class CardMove(BaseModel):
     position: int | None = None
     # Required to interrupt a running agent job (the UI asks the user to confirm first).
     force: bool = False
+    # Another board of the same project moves the card there (new number and key); omitted or the
+    # card's current board keeps the column move of the board it is on (D7).
+    board_id: uuid.UUID | None = None
 
 
 class StepActionRequest(BaseModel):

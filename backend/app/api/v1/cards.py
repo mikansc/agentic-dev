@@ -211,9 +211,14 @@ async def stop_card_step(card_id: uuid.UUID, step_index: int, data: StepActionRe
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)
 async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, user: CurrentUserDep) -> TaskCard:
     """The column's agents run on the runners of the user who moved the card (D1), if GitHub does not
-    deny them the repository (D2)."""
+    deny them the repository (D2).
+
+    `board_id` of another board of the project moves the card there, with a new number and key (D7);
+    without it, or with the card's current board, the move stays within the card's board."""
     card = await _get_active_card(session, card_id)
     await repo_access.require_dispatch_access(session, user, card.project_id)
+    if data.board_id is not None and data.board_id != card.board_id:
+        return await orchestrator.change_board(session, card, data.board_id, data.column, force=data.force)
     return await orchestrator.move_card(
         session, card, data.column, position=data.position, force=data.force, requested_by=user.id
     )
