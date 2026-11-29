@@ -213,6 +213,7 @@ def _mutations(project_id: str, epic_id: str, card_id: str) -> list[tuple[str, s
         ("POST", f"/api/v1/epics/{epic_id}/cards", {"title": "New"}),
         ("POST", f"/api/v1/cards/{card_id}/move", {"column": "todo"}),
         ("POST", f"/api/v1/cards/{card_id}/retry", None),
+        ("POST", f"/api/v1/cards/{card_id}/run", None),
         ("POST", f"/api/v1/cards/{card_id}/cancel", None),
         ("POST", f"/api/v1/cards/{card_id}/archive", None),
     ]
