@@ -87,6 +87,19 @@ export type LogStream = 'stdout' | 'stderr' | 'system';
 /** `phase`: runs of the delivery phases removed by feature 029, kept in history and reports. */
 export type PipelineScope = 'column' | 'discover' | 'technical' | 'card_generation' | 'phase';
 
+export type ProviderKind =
+  | 'anthropic'
+  | 'openai'
+  | 'gemini'
+  | 'deepseek'
+  | 'openrouter'
+  | 'ollama'
+  | 'openai_compatible';
+
+export type ModelHarness = 'claude' | 'litellm';
+
+export type InstructorMode = 'auto' | 'tools' | 'json' | 'md_json';
+
 /** The model of an agent as its readers see it. */
 export interface ModelRef {
   id: string;
@@ -96,7 +109,8 @@ export interface ModelRef {
 
 /** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
 export interface CatalogModel extends ModelRef {
-  harness: string;
+  harness: ModelHarness;
+  instructor_mode?: InstructorMode;
   /** Only the profile's id and name reach readers; its URL and token need `settings.manage`. */
   provider_profile_id: string | null;
   provider_profile_name: string | null;
@@ -104,6 +118,7 @@ export interface CatalogModel extends ModelRef {
   input_price_per_mtok: string | null;
   output_price_per_mtok: string | null;
   usage_count: number;
+  used_in_settings?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -111,27 +126,19 @@ export interface CatalogModel extends ModelRef {
 export interface ModelInput {
   title: string;
   identifier: string;
-  harness: 'claude';
+  harness: ModelHarness;
+  instructor_mode?: InstructorMode;
   provider_profile_id?: string | null;
   input_price_per_mtok?: string | null;
   output_price_per_mtok?: string | null;
 }
 
-/** A provider profile as the settings area lists it (admins only): the token is never returned. */
+/** A provider profile as the API returns it (admins only): whether a token is set, never the token (D1). */
 export interface ProviderProfile {
   id: string;
   name: string;
-  base_url: string;
-  token_configured: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-/** A provider profile as the API returns it: whether a token is set, never the token (D1). */
-export interface ProviderProfile {
-  id: string;
-  name: string;
-  base_url: string;
+  provider?: ProviderKind;
+  base_url: string | null;
   token_configured: boolean;
   created_at: string;
   updated_at: string;
@@ -140,7 +147,8 @@ export interface ProviderProfile {
 /** Body of POST /provider-profiles. */
 export interface ProviderProfileCreate {
   name: string;
-  base_url: string;
+  provider?: ProviderKind;
+  base_url?: string | null;
   token: string;
 }
 
@@ -948,10 +956,33 @@ export interface AppSettings {
   instance_name: string;
   /** Auto-advance copied into the columns of each board created afterwards (feature 026). */
   new_project_auto_advance: Record<AdvanceableColumn, boolean>;
+  structured_output_model_id?: string | null;
+  structured_output_model?: ModelRef | null;
 }
 
-/** Body of PUT /settings: both fields, always. */
-export type AppSettingsUpdate = AppSettings;
+/** Body of PUT /settings. */
+export interface AppSettingsUpdate {
+  instance_name: string;
+  new_project_auto_advance: Record<AdvanceableColumn, boolean>;
+  structured_output_model_id?: string | null;
+}
+
+/** Body of POST /settings/structured-output/test. */
+export interface StructuredOutputTestRequest {
+  model_id: string;
+}
+
+/** Response of POST /settings/structured-output/test. */
+export interface StructuredOutputTestResult {
+  ok: boolean;
+  provider: ProviderKind;
+  model_identifier: string;
+  effective_mode: Exclude<InstructorMode, 'auto'>;
+  latency_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  error: string | null;
+}
 
 // --- Discover (feature 019): ideas refined in a chat with the project's discover agent. ---
 
@@ -1109,7 +1140,7 @@ export interface DiscoverLogEvent {
 // ---------- usage (feature 020, contracts/usage-api.md) ----------
 
 export type UsageState = 'complete' | 'partial' | 'none';
-export type UsageSource = 'card' | 'epic' | 'discover';
+export type UsageSource = 'card' | 'epic' | 'discover' | 'backend';
 export type UsageRunStatus = 'success' | 'failed' | 'cancelled';
 export type UsageGranularity = 'day' | 'week' | 'month';
 

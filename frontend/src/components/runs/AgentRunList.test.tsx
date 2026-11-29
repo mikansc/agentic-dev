@@ -70,6 +70,33 @@ describe('AgentRunList', () => {
     expect(screen.getByText(/O handoff recebido era longo demais/)).toBeInTheDocument();
   });
 
+  it('displays clear Portuguese labels for structured output recovery warnings', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [
+        { code: 'handoff_retried', detail: 'Missing risks field' },
+        { code: 'handoff_unparsed', detail: 'No <handoff> block found' },
+        { code: 'handoff_normalized', detail: 'Normalized via gpt-4o-mini' },
+        { code: 'envelope_normalized', detail: 'Normalized CardsEnvelope' },
+      ],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    const statuses = screen.getAllByRole('status');
+    expect(statuses).toHaveLength(4);
+    expect(statuses[0]).toHaveTextContent(
+      /O bloco de handoff precisou ser corrigido em uma retomada somente leitura no runner\..*Missing risks field/,
+    );
+    expect(statuses[1]).toHaveTextContent(
+      /O bloco de handoff não pôde ser lido diretamente no runner e foi encaminhado à plataforma\..*No <handoff> block found/,
+    );
+    expect(statuses[2]).toHaveTextContent(
+      /O handoff foi normalizado automaticamente pela plataforma\..*Normalized via gpt-4o-mini/,
+    );
+    expect(statuses[3]).toHaveTextContent(
+      /A saída estruturada foi normalizada automaticamente pela plataforma\..*Normalized CardsEnvelope/,
+    );
+  });
+
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();

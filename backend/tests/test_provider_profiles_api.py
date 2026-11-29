@@ -58,7 +58,8 @@ def unlink_models() -> None:
 def test_create_and_list_never_return_the_token(client: TestClient) -> None:
     created = make_profile(client)
     assert created["token_configured"] is True
-    assert set(created) == {"id", "name", "base_url", "token_configured", "created_at", "updated_at"}
+    assert created["provider"] == "anthropic"
+    assert set(created) == {"id", "name", "provider", "base_url", "token_configured", "created_at", "updated_at"}
     listing = client.get(PROFILES)
     assert listing.status_code == 200
     encrypted = stored_token(created["id"])
@@ -113,9 +114,80 @@ def test_validation_errors_do_not_echo_the_token(client: TestClient) -> None:
 
 def test_invalid_urls_are_rejected(client: TestClient) -> None:
     profile = make_profile(client)
-    for url in ("ftp://api.example.com", "api.example.com", "https://user:pass@api.example.com", "https://", ""):
+    for url in ("ftp://api.example.com", "api.example.com", "https://user:pass@api.example.com", "https://"):
         assert client.post(PROFILES, json={"name": "X", "base_url": url, "token": "t"}).status_code == 422, url
         assert client.patch(f"{PROFILES}/{profile['id']}", json={"base_url": url}).status_code == 422, url
+
+
+def test_seven_providers_and_conditional_base_url(client: TestClient) -> None:
+    for provider in ("anthropic", "openai", "gemini", "deepseek", "openrouter"):
+        res = client.post(PROFILES, json={"name": f"Cloud {provider}", "provider": provider, "base_url": "  ", "token": TOKEN})
+        assert res.status_code == 201, res.text
+        body = res.json()
+        assert (body["provider"], body["base_url"]) == (provider, None)
+
+    for provider in ("ollama", "openai_compatible"):
+        for missing_url in ({}, {"base_url": None}, {"base_url": ""}, {"base_url": "   "}):
+            bad = client.post(PROFILES, json={"name": f"Bad {provider}", "provider": provider, "token": TOKEN, **missing_url})
+            assert bad.status_code == 422 and TOKEN not in bad.text
+        ok = client.post(
+            PROFILES,
+            json={"name": f"Local {provider}", "provider": provider, "base_url": "http://localhost:11434", "token": TOKEN},
+        )
+        assert ok.status_code == 201, ok.text
+        created = ok.json()
+        assert (created["provider"], created["base_url"]) == (provider, "http://localhost:11434")
+        # Clearing base_url on a provider that requires it fails with 422.
+        assert client.patch(f"{PROFILES}/{created['id']}", json={"base_url": ""}).status_code == 422
+        assert client.patch(f"{PROFILES}/{created['id']}", json={"base_url": None}).status_code == 422
+
+    # On a cloud provider, explicit "" or null clears base_url, while omitting it keeps it.
+    with_url = make_profile(client, "Anthropic Custom")
+    assert with_url["base_url"] == "https://api.example.com/anthropic"
+    kept = client.patch(f"{PROFILES}/{with_url['id']}", json={"name": "Anthropic Kept"}).json()
+    assert kept["base_url"] == "https://api.example.com/anthropic"
+    cleared = client.patch(f"{PROFILES}/{with_url['id']}", json={"base_url": ""}).json()
+    assert cleared["base_url"] is None
+    # Switching a url-less profile to ollama without supplying base_url is 422.
+    assert client.patch(f"{PROFILES}/{with_url['id']}", json={"provider": "ollama"}).status_code == 422
+
+
+def test_patch_blocks_changing_provider_from_anthropic_while_claude_models_linked(client: TestClient) -> None:
+    profile = make_profile(client, "Anthropic Shared")
+    zeta = link_model(profile["id"], "Zeta", "zeta")
+    alpha = link_model(profile["id"], "Alpha", "alpha")
+
+    async def add_litellm_model(session: AsyncSession) -> None:
+        session.add(
+            ModelCatalogEntry(
+                title="Normalizer",
+                identifier="normalizer",
+                harness="litellm",
+                provider_profile_id=uuid.UUID(profile["id"]),
+            )
+        )
+
+    run_db(add_litellm_model)
+
+    blocked = client.patch(f"{PROFILES}/{profile['id']}", json={"provider": "openai"})
+    assert blocked.status_code == 409
+    body = blocked.json()
+    assert body["code"] == "provider_profile_claude_models"
+    assert body["models"] == [
+        {"id": alpha, "title": "Alpha", "identifier": "alpha"},
+        {"id": zeta, "title": "Zeta", "identifier": "zeta"},
+    ]
+    assert TOKEN not in blocked.text
+
+    async def unlink_claude_only(session: AsyncSession) -> None:
+        rows = (await session.scalars(select(ModelCatalogEntry).where(ModelCatalogEntry.harness == "claude"))).all()
+        for row in rows:
+            row.provider_profile_id = None
+
+    run_db(unlink_claude_only)
+    allowed = client.patch(f"{PROFILES}/{profile['id']}", json={"provider": "openai"})
+    assert allowed.status_code == 200
+    assert allowed.json()["provider"] == "openai"
 
 
 def test_validation_error_keeps_the_fastapi_shape_elsewhere(client: TestClient) -> None:

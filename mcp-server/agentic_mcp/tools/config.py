@@ -41,7 +41,10 @@ class ColumnPipeline(BaseModel):
 AgentName = Annotated[str, Field(description="Nome do agente, único no projeto.")]
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
-ModelId = Annotated[str | None, Field(description="ID (UUID) de um modelo do catálogo (list_models); omitido, o padrão do runner.")]
+ModelId = Annotated[
+    str | None,
+    Field(description='ID (UUID) de um modelo do catálogo com harness="claude" (list_models); omitido, o padrão do runner.'),
+]
 Skills = Annotated[list[str] | None, Field(description="Skills disponíveis ao agente (nomes).")]
 Command = Annotated[str | None, Field(description="Comando customizado que o runner executa no lugar do padrão.")]
 
@@ -110,7 +113,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Cadastra um agente no catálogo do projeto. Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
-            "can_write=true permite que o agente altere arquivos e faça commits."
+            'can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com harness="claude".'
         ),
     )
     async def create_agent(
@@ -140,7 +143,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Altera um agente do catálogo; só os campos enviados mudam e as próximas execuções usam a nova versão. "
-            "Sem model_id, o modelo atual é mantido; clear_model=true volta ao padrão do runner."
+            'Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com harness="claude"; clear_model=true volta ao padrão do runner.'
         ),
     )
     async def update_agent(
@@ -150,7 +153,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         prompt: Annotated[str | None, Field(description="Novo prompt.")] = None,
         description: Description = None,
         model_id: Annotated[
-            str | None, Field(description="ID (UUID) de um modelo do catálogo (list_models); omitido, mantém o atual.")
+            str | None,
+            Field(description='ID (UUID) de um modelo do catálogo com harness="claude" (list_models); omitido, mantém o atual.'),
         ] = None,
         clear_model: Annotated[bool, Field(description="true para o agente voltar ao modelo padrão do runner.")] = False,
         skills: Skills = None,

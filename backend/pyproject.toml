@@ -16,6 +16,9 @@ dependencies = [
     # GitHub login (feature 012): Fernet for stored GitHub tokens, httpx for the GitHub API.
     "cryptography>=43",
     "httpx>=0.27",
+    # Multi-provider structured output recovery (feature 034): Instructor + LiteLLM async client.
+    "instructor>=1.7",
+    "litellm>=1.60",
 ]
 
 [dependency-groups]

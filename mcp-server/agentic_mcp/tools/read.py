@@ -30,7 +30,7 @@ PROJECT_FIELDS = (
     "default_branch",
     "worktree_setup_command",
 )
-MODEL_FIELDS = ("id", "title", "identifier", "harness")
+MODEL_FIELDS = ("id", "title", "identifier", "harness", "instructor_mode")
 # The API returns at most this many log lines (the most recent ones).
 LOG_FETCH = 2000
 UI_HINT = "o texto completo está na interface web do Agentic Dev."
@@ -120,8 +120,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Configurações globais da instância: nome da instância e o avanço automático padrão de cada coluna "
-            "para novos projetos. Somente leitura pelo MCP."
+            "Configurações globais da instância: nome da instância, o avanço automático padrão de cada coluna "
+            "para novos projetos e o modelo padrão opcional para saídas estruturadas "
+            "(structured_output_model_id e structured_output_model). Somente leitura pelo MCP."
         ),
     )
     async def get_global_settings() -> dict[str, Any]:
@@ -332,8 +333,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista o catálogo de modelos da instância: ID, título, identificador e harness. Use o ID como model_id em "
-            "create_agent e update_agent."
+            "Lista o catálogo de modelos da instância: ID, título, identificador, harness e instructor_mode. "
+            'Apenas modelos com harness="claude" podem ser informados como model_id em create_agent e update_agent '
+            '(modelos com harness="litellm" são exclusivos da API de saídas estruturadas da plataforma).'
         ),
     )
     async def list_models(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:

@@ -278,7 +278,10 @@ def test_render_prefers_explicit_command() -> None:
 
 
 def test_model_flags_in_default_commands() -> None:
-    assert DEFAULT_AGENT_COMMAND == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- {prompt}"
+    assert (
+        DEFAULT_AGENT_COMMAND
+        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+    )
     for can_write in (False, True):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus", "can_write": can_write}, "p"))
         assert args[args.index("--model") + 1] == "opus"
@@ -400,7 +403,11 @@ def test_agents_never_get_irreversible_mcp_tools() -> None:
 
 def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:
     command = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": False}, "p")
-    assert command.endswith(f"{READ_ONLY_TOOL_FLAGS} -- p")
+    assert shlex.split(command)[-len(shlex.split(READ_ONLY_TOOL_FLAGS)) - 2 :] == [
+        *shlex.split(READ_ONLY_TOOL_FLAGS),
+        "--",
+        "p",
+    ]
     args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": True}, "--help me"))
     assert args[-2:] == ["--", "--help me"]
 

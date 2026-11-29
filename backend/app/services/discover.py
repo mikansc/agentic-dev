@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     DISCOVER_TARGET,
     TECHNICAL_TARGET,
+    Agent,
     DiscoverAuthor,
     DiscoverIdea,
     DiscoverMessage,
@@ -55,6 +56,7 @@ from app.schemas.discover import (
     IdeaTurnRead,
     RestartPreview,
 )
+from app.services import discover_envelope
 from app.services import projects as project_service
 from app.services.connection_manager import manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
@@ -63,6 +65,7 @@ from app.services.discover_envelope import (
     PrdEnvelope,
     QuestionsEnvelope,
     TextEnvelope,
+    looks_like_json_attempt,
     parse_envelope,
     render_answers,
 )
@@ -373,6 +376,18 @@ async def _set_prd_status(session: AsyncSession, turn: DiscoverTurn, status: str
         trigger.body = body or texts[status]
 
 
+async def _turn_agent_model(session: AsyncSession, turn: DiscoverTurn) -> tuple[str | None, uuid.UUID | None]:
+    raw_ident = turn.agent_snapshot.get("model") if turn.agent_snapshot else None
+    ident = raw_ident.strip() if isinstance(raw_ident, str) and raw_ident.strip() else None
+    if ident is not None:
+        return ident, None
+    if turn.agent_id is not None:
+        agent = await session.get(Agent, turn.agent_id)
+        if agent is not None and agent.model_id is not None:
+            return None, agent.model_id
+    return None, None
+
+
 async def finish_turn(
     session: AsyncSession,
     idea: DiscoverIdea,
@@ -400,6 +415,19 @@ async def finish_turn(
             status, error = DiscoverTurnStatus.FAILED, EMPTY_REPLY
         elif turn.kind == DiscoverTurnKind.CLOSE:
             envelope = parse_envelope(output or "", turn.kind)
+            if not isinstance(envelope, PrdEnvelope):
+                ident, model_id = await _turn_agent_model(session, turn)
+                envelope = await discover_envelope.normalize_discover_envelope(
+                    session,
+                    output or "",
+                    DiscoverTurnKind.CLOSE,
+                    project_id=idea.project_id,
+                    epic_id=idea.epic_id,
+                    agent_model_identifier=ident,
+                    agent_model_id=model_id,
+                )
+                if isinstance(envelope, PrdEnvelope):
+                    turn.envelope_normalized = True
             if isinstance(envelope, PrdEnvelope):
                 idea.draft_title = envelope.title.strip()[:200]
                 idea.draft_objective = envelope.objective.strip()
@@ -412,12 +440,27 @@ async def finish_turn(
             from app.services import epic_technical  # deferred: it imports this module
 
             envelope = parse_envelope(output or "", turn.kind)
+            normalized = False
+            if not isinstance(envelope, DecisionsEnvelope):
+                ident, model_id = await _turn_agent_model(session, turn)
+                envelope = await discover_envelope.normalize_discover_envelope(
+                    session,
+                    output or "",
+                    DiscoverTurnKind.TECH_CLOSE,
+                    project_id=idea.project_id,
+                    epic_id=idea.epic_id,
+                    agent_model_identifier=ident,
+                    agent_model_id=model_id,
+                )
+                normalized = isinstance(envelope, DecisionsEnvelope)
             error = (
                 await epic_technical.apply_decisions(session, idea, envelope)
                 if isinstance(envelope, DecisionsEnvelope)
                 else INVALID_CLOSE_REPLY
             )
             if error is None:
+                if normalized:
+                    turn.envelope_normalized = True
                 await _set_prd_status(session, turn, "ready")
             else:
                 status = DiscoverTurnStatus.FAILED
@@ -452,6 +495,19 @@ async def finish_turn(
 
 async def _add_agent_reply(session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn, output: str) -> None:
     envelope = parse_envelope(output, DiscoverTurnKind.CHAT)
+    if envelope is None and looks_like_json_attempt(output):
+        ident, model_id = await _turn_agent_model(session, turn)
+        envelope = await discover_envelope.normalize_discover_envelope(
+            session,
+            output,
+            DiscoverTurnKind.CHAT,
+            project_id=idea.project_id,
+            epic_id=idea.epic_id,
+            agent_model_identifier=ident,
+            agent_model_id=model_id,
+        )
+        if envelope is not None:
+            turn.envelope_normalized = True
     if isinstance(envelope, QuestionsEnvelope):
         await add_message(
             session,

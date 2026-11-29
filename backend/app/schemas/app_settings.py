@@ -1,10 +1,12 @@
-"""Global app settings (contracts/settings-api.md)."""
+"""Global app settings (contracts/settings-api.md, feature 034 contracts/rest-api.md §4)."""
 
-from typing import Annotated
+import uuid
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from app.models.enums import DEFAULT_COLUMNS, FINAL_KEY
+from app.models.enums import DEFAULT_COLUMNS, FINAL_KEY, ProviderKind
+from app.schemas.model_catalog import ModelRef
 
 INSTANCE_NAME_MAX = 60
 
@@ -22,6 +24,9 @@ class AppSettingsRead(BaseModel):
     instance_name: str
     # Always the advanceable columns, never production.
     new_project_auto_advance: dict[str, bool]
+    # Optional default model for backend structured normalization (feature 034, FR-012).
+    structured_output_model_id: uuid.UUID | None = None
+    structured_output_model: ModelRef | None = None
 
 
 class AppSettingsUpdate(BaseModel):
@@ -31,6 +36,14 @@ class AppSettingsUpdate(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=INSTANCE_NAME_MAX)
     ]
     new_project_auto_advance: dict[str, bool]
+    structured_output_model_id: Annotated[uuid.UUID | None, Field(default=None, strict=False)] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_readonly_model_ref(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "structured_output_model" in data:
+            return {k: v for k, v in data.items() if k != "structured_output_model"}
+        return data
 
     @field_validator("new_project_auto_advance")
     @classmethod
@@ -39,3 +52,26 @@ class AppSettingsUpdate(BaseModel):
         if set(value) != expected:
             raise ValueError(f"Must have exactly the columns {', '.join(sorted(expected))}")
         return value
+
+
+class StructuredOutputTestRequest(BaseModel):
+    """Body of `POST /api/v1/settings/structured-output/test` (`contracts/rest-api.md` §4)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: uuid.UUID
+
+
+class StructuredOutputTestResult(BaseModel):
+    """Response of `POST /api/v1/settings/structured-output/test` (`contracts/rest-api.md` §4)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    ok: bool
+    provider: ProviderKind
+    model_identifier: str
+    effective_mode: Literal["tools", "json", "md_json"]
+    latency_ms: int
+    input_tokens: int = 0
+    output_tokens: int = 0
+    error: str | None = None

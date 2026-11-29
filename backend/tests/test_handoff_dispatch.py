@@ -1,19 +1,48 @@
 """Column handoff in card dispatches (feature 027: US1, US4, US5; research R4–R9)."""
 
+import json
 import uuid
+from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from litellm.types.utils import (
+    ChatCompletionMessageToolCall,
+    Choices,
+    Function,
+    Message,
+    ModelResponse,
+    Usage,
+)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentRun, CardHandoff, HandoffOrigin, TaskCard
+from app.core.crypto import encrypt
+from app.models import (
+    Agent,
+    AgentRun,
+    AppSettings,
+    CardHandoff,
+    HandoffOrigin,
+    InstructorMode,
+    ModelCatalogEntry,
+    ModelHarness,
+    ProviderKind,
+    ProviderProfile,
+    TaskCard,
+    UsageRecord,
+    UsageSource,
+)
+from app.models.app_settings import SINGLETON_ID
 from app.schemas.handoff import HandoffContent
 from app.services import handoffs as handoff_service
+from app.services import structured_output
 from tests.conftest import (
     default_board,
     get_user,
     make_agent,
+    make_epic,
     make_project,
     run_db,
     run_in_app,
@@ -65,22 +94,39 @@ def _finish(
     *,
     handoff: dict[str, Any] | None = None,
     job_status: str = "success",
+    last_output: str = "ok",
+    last_warnings: list[dict[str, str]] | None = None,
+    commit_hash: str | None = None,
+    pr_url: str | None = None,
 ) -> list[dict[str, Any]]:
     """Reports every step as successful (the last one with `handoff`) and the job; returns what the
     cloud sent meanwhile (e.g. the next column's dispatch)."""
     steps = dispatch["steps"]
     for step in steps:
+        is_last = step is steps[-1]
         message: dict[str, Any] = {
             "type": "AGENT_RUN_FINISHED",
             "job_id": dispatch["job_id"],
             "step_index": step["step_index"],
             "status": "success",
-            "output": "ok",
+            "output": last_output if is_last else "ok",
         }
-        if handoff is not None and step is steps[-1]:
+        if is_last and last_warnings is not None:
+            message["warnings"] = last_warnings
+        if handoff is not None and is_last:
             message["handoff"] = handoff
         runner.send_json(message)
-    runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": dispatch["job_id"], "status": job_status})
+    job_msg: dict[str, Any] = {
+        "type": "JOB_FINISHED",
+        "task_id": card["id"],
+        "job_id": dispatch["job_id"],
+        "status": job_status,
+    }
+    if commit_hash is not None:
+        job_msg["commit_hash"] = commit_hash
+    if pr_url is not None:
+        job_msg["pr_url"] = pr_url
+    runner.send_json(job_msg)
     return sync_runner(runner)
 
 
@@ -226,7 +272,7 @@ def test_success_without_a_valid_handoff_fails_the_card(client: TestClient) -> N
         _finish(runner, card, doing, handoff={**CONTENT, "summary": " "})
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert stored["status"] == "failed"
-    assert stored["last_error"] == handoff_service.HANDOFF_MISSING
+    assert stored["last_error"].startswith("Invalid handoff:")
     assert _versions(card["id"]) == []
     last = [r for r in client.get(f"/api/v1/cards/{card['id']}/runs").json() if r["step_index"] == 1][0]
     assert last["status"] == "failed" and last["error"].startswith("Invalid handoff:")
@@ -357,3 +403,502 @@ def test_versions_are_never_deleted(client: TestClient) -> None:
         return int(await session.scalar(select(func.count()).select_from(CardHandoff)) or 0)
 
     assert run_db(count) == 1
+
+
+# ---------- Feature 034 US1 (T011): backend handoff normalization fallback ----------
+
+
+def _seed_structured_model(
+    *,
+    identifier: str = "gemini-2.5-flash",
+    provider: ProviderKind = ProviderKind.GEMINI,
+    harness: ModelHarness = ModelHarness.LITELLM,
+    instructor_mode: InstructorMode = InstructorMode.AUTO,
+    set_as_global: bool = False,
+    assign_to_agent_id: str | None = None,
+    input_price_per_mtok: Decimal | None = Decimal("0.15"),
+    output_price_per_mtok: Decimal | None = Decimal("0.60"),
+) -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        profile = ProviderProfile(
+            name=f"Normalizer-{uuid.uuid4().hex[:8]}",
+            provider=provider,
+            base_url="https://api.anthropic.com" if provider == ProviderKind.ANTHROPIC else None,
+            token_encrypted=encrypt("sk-handoff-normalizer-secret"),
+        )
+        session.add(profile)
+        await session.flush()
+
+        model = ModelCatalogEntry(
+            title=f"Model {identifier}",
+            identifier=identifier,
+            harness=harness,
+            instructor_mode=instructor_mode,
+            provider_profile_id=profile.id,
+            input_price_per_mtok=input_price_per_mtok,
+            output_price_per_mtok=output_price_per_mtok,
+        )
+        session.add(model)
+        await session.flush()
+
+        if set_as_global:
+            settings_row = await session.get(AppSettings, SINGLETON_ID)
+            if settings_row is None:
+                session.add(AppSettings(id=SINGLETON_ID, structured_output_model_id=model.id))
+            else:
+                settings_row.structured_output_model_id = model.id
+
+        if assign_to_agent_id is not None:
+            agent = await session.get(Agent, uuid.UUID(assign_to_agent_id))
+            assert agent is not None
+            agent.model_id = model.id
+
+        await session.commit()
+        return model.id
+
+    return run_db(work)
+
+
+def _instructor_union_response(
+    outcome_body: dict[str, Any],
+    *,
+    kwargs: dict[str, Any],
+    prompt_tokens: int = 120,
+    completion_tokens: int = 35,
+) -> ModelResponse:
+    wrapped = {"content": outcome_body}
+    usage = Usage(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=prompt_tokens + completion_tokens,
+    )
+    if "tools" in kwargs and kwargs["tools"]:
+        tool_name = kwargs["tools"][0]["function"]["name"]
+        tc = ChatCompletionMessageToolCall(
+            id="call_norm_1",
+            type="function",
+            function=Function(name=tool_name, arguments=json.dumps(wrapped)),
+        )
+        return ModelResponse(
+            id="resp_norm_tools",
+            choices=[Choices(index=0, message=Message(role="assistant", content=None, tool_calls=[tc]))],
+            usage=usage,
+        )
+    return ModelResponse(
+        id="resp_norm_json",
+        choices=[Choices(index=0, message=Message(role="assistant", content=json.dumps(wrapped)))],
+        usage=usage,
+    )
+
+
+def _backend_usage_records(project_id: str) -> list[UsageRecord]:
+    async def work(session: AsyncSession) -> list[UsageRecord]:
+        rows = (
+            await session.scalars(
+                select(UsageRecord)
+                .where(
+                    UsageRecord.project_id == uuid.UUID(project_id),
+                    UsageRecord.source == UsageSource.BACKEND,
+                )
+                .order_by(UsageRecord.occurred_at)
+            )
+        ).all()
+        return list(rows)
+
+    return run_db(work)
+
+
+def _last_run_row(job_id: str) -> AgentRun:
+    async def work(session: AsyncSession) -> AgentRun:
+        run = await session.scalar(
+            select(AgentRun).where(AgentRun.job_id == uuid.UUID(job_id)).order_by(AgentRun.step_index.desc()).limit(1)
+        )
+        assert run is not None
+        return run
+
+    return run_db(work)
+
+
+def test_producing_column_normalizes_missing_handoff_via_global_model_and_auto_advances(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, card = _setup(
+        client,
+        {"doing": {"handoff_produces": True, "auto_advance": True}, "review": {"handoff_consumes": True}},
+        auto_advance=("doing",),
+    )
+    epic = make_epic(client, project["id"])
+    set_card(card["id"], epic_id=uuid.UUID(epic["id"]))
+    _seed_structured_model(
+        identifier="gemini-2.5-flash",
+        provider=ProviderKind.GEMINI,
+        harness=ModelHarness.LITELLM,
+        set_as_global=True,
+    )
+
+    prose_output = (
+        "Implemented OAuth2 callback endpoint and PKCE state verification.\n"
+        "Decision: store refresh token in an HttpOnly SameSite=Lax cookie."
+    )
+    seen_calls: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> ModelResponse:
+        seen_calls.append(kwargs)
+        return _instructor_union_response(
+            {
+                "outcome": "extracted",
+                "data": {
+                    "summary": "Implemented OAuth2 callback endpoint and PKCE state verification.",
+                    "decisions": ["Store refresh token in an HttpOnly SameSite=Lax cookie"],
+                    "pending": [],
+                    "risks": [],
+                },
+            },
+            kwargs=kwargs,
+            prompt_tokens=140,
+            completion_tokens=42,
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", fake_acompletion)
+
+    with runner_online(client, project) as runner:
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        sent = _finish(
+            runner,
+            card,
+            doing,
+            handoff=None,
+            last_output=prose_output,
+            last_warnings=[{"code": "handoff_unparsed", "detail": "missing <handoff>...</handoff> block"}],
+            commit_hash="deadbeef1234",
+            pr_url="https://github.com/acme/demo/pull/77",
+        )
+
+    assert len(seen_calls) == 1
+    user_prompt = seen_calls[0]["messages"][-1]["content"]
+    assert prose_output in user_prompt
+
+    # Omitted lists (`pending`, `risks`) filled with `[]`, `produced_handoff` saved, prior warning preserved.
+    last_run = _last_run_row(doing["job_id"])
+    expected_handoff = {
+        "summary": "Implemented OAuth2 callback endpoint and PKCE state verification.",
+        "decisions": ["Store refresh token in an HttpOnly SameSite=Lax cookie"],
+        "pending": [],
+        "risks": [],
+    }
+    assert last_run.produced_handoff == expected_handoff
+    assert [w["code"] for w in last_run.warnings] == ["handoff_unparsed", "handoff_normalized"]
+
+    # UsageRecord(UsageSource.BACKEND) recorded with project_id + epic_id.
+    backend_usages = _backend_usage_records(project["id"])
+    assert len(backend_usages) == 1
+    assert backend_usages[0].epic_id == uuid.UUID(epic["id"])
+    assert backend_usages[0].stage_kind == "structured_fallback"
+    assert backend_usages[0].agent_name == "Normalização estruturada"
+    assert backend_usages[0].run_status == "success"
+    assert backend_usages[0].input_tokens == 140
+    assert backend_usages[0].output_tokens == 42
+
+    # CardHandoff created, commit_hash & pr_url preserved, and card auto-advanced to `review`.
+    assert _versions(card["id"]) == [("doing", 1, "agent")]
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["column"] == "review"
+    assert stored["commit_hash"] == "deadbeef1234"
+    assert stored["pr_url"] == "https://github.com/acme/demo/pull/77"
+
+    review_dispatch = next(m for m in sent if m["type"] == "JOB_DISPATCH")
+    assert review_dispatch["column"] == "review"
+    assert review_dispatch["handoff"]["version"] == 1
+    assert review_dispatch["handoff"]["content"] == expected_handoff
+
+
+def test_producing_column_normalizes_via_agent_model_fallback_when_global_setting_unset(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}})
+    agents = client.get(f"/api/v1/projects/{project['id']}/agents").json()
+    second_agent = next(a for a in agents if a["name"] == "Second")
+    _seed_structured_model(
+        identifier="claude-sonnet-4-5",
+        provider=ProviderKind.ANTHROPIC,
+        harness=ModelHarness.CLAUDE,
+        set_as_global=False,
+        assign_to_agent_id=second_agent["id"],
+    )
+
+    seen_models: list[str] = []
+
+    async def fake_acompletion(**kwargs: Any) -> ModelResponse:
+        seen_models.append(kwargs["model"])
+        return _instructor_union_response(
+            {
+                "outcome": "extracted",
+                "data": {
+                    "summary": "Refactored session middleware and updated unit tests.",
+                    "decisions": [],
+                    "pending": [],
+                    "risks": [],
+                },
+            },
+            kwargs=kwargs,
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", fake_acompletion)
+
+    ws_events: list[dict[str, Any]] = []
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        _finish(
+            runner,
+            card,
+            doing,
+            handoff=None,
+            last_output="Refactored session middleware and updated unit tests; all green.",
+            last_warnings=[{"code": "handoff_unparsed", "detail": "'risks' is required"}],
+            commit_hash="cafebabe0001",
+        )
+        for _ in range(25):
+            ev = browser.receive_json()
+            ws_events.append(ev)
+            if ev["type"] == "CARD_UPDATED" and ev["card"]["status"] == "ready_for_review":
+                break
+
+    assert seen_models == ["claude-sonnet-4-5"]
+    assert _versions(card["id"]) == [("doing", 1, "agent")]
+    assert any(
+        ev["type"] == "AGENT_RUN_UPDATED"
+        and ev["run"]["step_index"] == 1
+        and [w["code"] for w in ev["run"]["warnings"]] == ["handoff_unparsed", "handoff_normalized"]
+        for ev in ws_events
+    )
+    assert any(ev["type"] == "CARD_HANDOFF" and ev["version"] == 1 for ev in ws_events)
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["status"] == "ready_for_review"
+    assert stored["commit_hash"] == "cafebabe0001"
+    last_run = _last_run_row(doing["job_id"])
+    assert [w["code"] for w in last_run.warnings] == ["handoff_unparsed", "handoff_normalized"]
+    assert len(_backend_usage_records(project["id"])) == 1
+
+
+def test_unrecoverable_handoff_output_fails_run_and_card_preserving_commit_and_blocking_auto_advance(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, card = _setup(
+        client,
+        {"doing": {"handoff_produces": True, "auto_advance": True}, "review": {"handoff_consumes": True}},
+        auto_advance=("doing",),
+    )
+    _seed_structured_model(
+        identifier="gemini-2.5-flash",
+        provider=ProviderKind.GEMINI,
+        harness=ModelHarness.LITELLM,
+        set_as_global=True,
+    )
+
+    async def fake_acompletion(**kwargs: Any) -> ModelResponse:
+        return _instructor_union_response(
+            {
+                "outcome": "unrecoverable",
+                "reason": "Agent returned a refusal without any summary of executed work.",
+            },
+            kwargs=kwargs,
+            prompt_tokens=90,
+            completion_tokens=18,
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", fake_acompletion)
+
+    ws_events: list[dict[str, Any]] = []
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        sent = _finish(
+            runner,
+            card,
+            doing,
+            handoff=None,
+            last_output="I cannot complete this task because the API credentials are missing.",
+            last_warnings=[{"code": "handoff_unparsed", "detail": "missing <handoff>...</handoff> block"}],
+            commit_hash="abcd1234ef00",
+            pr_url="https://github.com/acme/demo/pull/88",
+        )
+        for _ in range(25):
+            ev = browser.receive_json()
+            ws_events.append(ev)
+            if ev["type"] == "CARD_UPDATED" and ev["card"]["status"] == "failed":
+                break
+
+    # Auto-advance blocked, no CardHandoff created, commit_hash & pr_url preserved (FR-015, SC-003).
+    assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
+    assert _versions(card["id"]) == []
+    assert any(
+        ev["type"] == "AGENT_RUN_UPDATED"
+        and ev["run"]["step_index"] == 1
+        and ev["run"]["status"] == "failed"
+        and ev["run"]["error"] == "Invalid handoff: Agent returned a refusal without any summary of executed work."
+        for ev in ws_events
+    )
+    assert any(
+        ev["type"] == "CARD_UPDATED"
+        and ev["card"]["status"] == "failed"
+        and ev["card"]["commit_hash"] == "abcd1234ef00"
+        and ev["card"]["pr_url"] == "https://github.com/acme/demo/pull/88"
+        for ev in ws_events
+    )
+
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["column"] == "doing"
+    assert stored["status"] == "failed"
+    assert stored["last_error"] == "Invalid handoff: Agent returned a refusal without any summary of executed work."
+    assert stored["commit_hash"] == "abcd1234ef00"
+    assert stored["pr_url"] == "https://github.com/acme/demo/pull/88"
+
+    last_run = _last_run_row(doing["job_id"])
+    assert last_run.status.value == "failed"
+    assert last_run.error == "Invalid handoff: Agent returned a refusal without any summary of executed work."
+    assert last_run.produced_handoff is None
+    assert [w["code"] for w in last_run.warnings] == ["handoff_unparsed"]
+    assert len(_backend_usage_records(project["id"])) == 1
+
+
+def test_missing_profile_fails_run_and_card_preserving_commit(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    async def forbidden_acompletion(**_kwargs: Any) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("LLM normalizer must not be called when no profile exists")
+
+    monkeypatch.setattr(structured_output, "acompletion", forbidden_acompletion)
+
+    project, card = _setup(
+        client,
+        {"doing": {"handoff_produces": True, "auto_advance": True}, "review": {"handoff_consumes": True}},
+        auto_advance=("doing",),
+    )
+    with runner_online(client, project) as runner:
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        sent = _finish(
+            runner,
+            card,
+            doing,
+            handoff=None,
+            last_output="Implemented login flow without emitting <handoff> block.",
+            commit_hash="111122223333",
+            pr_url="https://github.com/acme/demo/pull/91",
+        )
+
+    assert calls == 0
+    assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["column"] == "doing"
+    assert stored["status"] == "failed"
+    assert stored["last_error"].startswith("Invalid handoff:")
+    assert stored["commit_hash"] == "111122223333"
+    assert stored["pr_url"] == "https://github.com/acme/demo/pull/91"
+    last_run = _last_run_row(doing["job_id"])
+    assert last_run.status.value == "failed"
+    assert last_run.error is not None and last_run.error.startswith("Invalid handoff:")
+    assert _backend_usage_records(project["id"]) == []
+
+
+def test_blank_output_short_circuits_without_llm_call_and_preserves_commit(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    async def forbidden_acompletion(**_kwargs: Any) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("LLM normalizer must not be called on blank output")
+
+    monkeypatch.setattr(structured_output, "acompletion", forbidden_acompletion)
+
+    project, card = _setup(
+        client,
+        {"doing": {"handoff_produces": True, "auto_advance": True}, "review": {"handoff_consumes": True}},
+        auto_advance=("doing",),
+    )
+    _seed_structured_model(
+        identifier="gemini-2.5-flash",
+        provider=ProviderKind.GEMINI,
+        harness=ModelHarness.LITELLM,
+        set_as_global=True,
+    )
+    with runner_online(client, project) as runner:
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        sent = _finish(
+            runner,
+            card,
+            doing,
+            handoff=None,
+            last_output="   \n\t  ",
+            commit_hash="444455556666",
+            pr_url="https://github.com/acme/demo/pull/92",
+        )
+
+    assert calls == 0
+    assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["column"] == "doing"
+    assert stored["status"] == "failed"
+    assert stored["last_error"].startswith("Invalid handoff:")
+    assert stored["commit_hash"] == "444455556666"
+    assert stored["pr_url"] == "https://github.com/acme/demo/pull/92"
+    last_run = _last_run_row(doing["job_id"])
+    assert last_run.status.value == "failed"
+    assert last_run.error is not None and last_run.error.startswith("Invalid handoff:")
+    assert _backend_usage_records(project["id"]) == []
+
+
+def test_normalize_handoff_output_records_failed_usage_on_instructor_retry_exhaustion(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = make_project(client)
+    _seed_structured_model(
+        identifier="gemini-2.5-flash",
+        provider=ProviderKind.GEMINI,
+        harness=ModelHarness.LITELLM,
+        set_as_global=True,
+    )
+
+    async def broken_acompletion(**_kwargs: Any) -> ModelResponse:
+        return ModelResponse(
+            id="resp_bad",
+            choices=[Choices(index=0, message=Message(role="assistant", content="not valid json"))],
+            usage=Usage(prompt_tokens=50, completion_tokens=10, total_tokens=60),
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", broken_acompletion)
+
+    async def invoke(session: AsyncSession) -> tuple[HandoffContent | None, str | None]:
+        return await handoff_service.normalize_handoff_output(
+            session,
+            raw_output="Implemented login endpoint and session cookie.",
+            project_id=uuid.UUID(project["id"]),
+        )
+
+    normalized, detail = run_db(invoke)
+    assert normalized is None
+    assert detail is not None and len(detail) > 0
+    usages = _backend_usage_records(project["id"])
+    assert len(usages) == 1
+    assert usages[0].run_status == "failed"

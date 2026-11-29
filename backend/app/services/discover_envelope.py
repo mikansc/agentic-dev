@@ -6,9 +6,10 @@ the rule lives in one place and a malformed answer still reaches the user as pla
 
 import json
 import re
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Protocol
+from typing import Annotated, Any, Final, Literal, Protocol, cast, overload
 
 from pydantic import (
     AfterValidator,
@@ -20,9 +21,12 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import DiscoverAuthor, DiscoverMessageKind, DiscoverMessageState, DiscoverTurnKind
 from app.schemas.discover import DiscoverAnswer, DiscoverOption, DiscoverQuestion
+from app.services import structured_output
+from app.services import usage as usage_service
 
 TRANSCRIPT_LIMIT = 200_000
 TRANSCRIPT_CUT_MARKER = "[… histórico anterior omitido …]\n\n"
@@ -135,15 +139,37 @@ class DecisionsEnvelope(_Envelope):
 
 
 CloseEnvelope = PrdEnvelope | DecisionsEnvelope
+ChatStructuredEnvelope = Annotated[QuestionsEnvelope | TextEnvelope, Field(discriminator="type")]
 Envelope = Annotated[
     TextEnvelope | QuestionsEnvelope | PrdEnvelope | DecisionsEnvelope, Field(discriminator="type")
 ]
 _envelope_adapter: TypeAdapter[Envelope] = TypeAdapter(Envelope)
+_UNLABELED_JSON_BLOCK = re.compile(r"```[ \t]*\r?\n\s*\{.*?\}\s*```", re.DOTALL)
+_OPEN_JSON_FENCE = re.compile(r"```json\b", re.IGNORECASE)
 # What each close turn must answer with; chat turns accept neither.
 _CLOSE_ENVELOPES: dict[DiscoverTurnKind, type[BaseModel]] = {
     DiscoverTurnKind.CLOSE: PrdEnvelope,
     DiscoverTurnKind.TECH_CLOSE: DecisionsEnvelope,
 }
+
+
+def looks_like_json_attempt(output: str) -> bool:
+    """True when a chat reply visibly tried to emit a JSON envelope (FR-007, SC-004).
+
+    Plain conversational Markdown (including typed code fences like ```python / ```ts) returns False,
+    guaranteeing zero normalization calls on normal text turns.
+    """
+    stripped = output.strip()
+    if not stripped:
+        return False
+    if stripped.startswith("{"):
+        return True
+    if _JSON_BLOCK.search(stripped) or _OPEN_JSON_FENCE.search(stripped):
+        return True
+    for block in _UNLABELED_JSON_BLOCK.findall(stripped):
+        if '"type"' in block or '"questions"' in block:
+            return True
+    return False
 
 
 def _candidate(output: str) -> Any:
@@ -225,6 +251,209 @@ def parse_cards_envelope(output: str) -> CardsEnvelope | None:
         return CardsEnvelope.model_validate(data)
     except ValidationError:
         return None
+
+
+# ---------- structured fallback normalization (feature 034, T021, FR-006..FR-008, FR-014) ----------
+
+_PRD_CONTRACT_INSTRUCTIONS: Final[str] = (
+    "Target contract: PrdEnvelope (type='prd', title, objective, prd).\n"
+    "- Extract non-blank 'title', 'objective', and 'prd' (full PRD Markdown) ONLY when genuine PRD content "
+    "(problem/context, objective, and substantive requirements/sections) is explicitly present in raw_output.\n"
+    "- NEVER invent, guess, or fabricate requirements, objectives, titles, or PRD sections.\n"
+    "- If raw_output is empty, an error/refusal, or conversational text without a genuine PRD, "
+    "return outcome='unrecoverable'."
+)
+
+_DECISIONS_CONTRACT_INSTRUCTIONS: Final[str] = (
+    "Target contract: DecisionsEnvelope (type='decisions', summary, decisions, removed).\n"
+    "- Extract 'summary' ONLY when an architectural summary is explicitly present in raw_output; "
+    "keep summary=None when omitted (NEVER invent a summary).\n"
+    "- Extract each decision ('key' as D<n> when present, 'title' <= 200 chars, 'description', "
+    "'requirement_refs' as RF-xx/RNF-xx/US-xx or short quote <= 200 chars, 'cross_cutting' true only when "
+    "explicitly transversal without requirement_refs, 'tradeoffs', 'impacts', and optional 'adr') and 'removed' "
+    "ONLY from content explicitly present in raw_output.\n"
+    "- NEVER invent technical decisions, descriptions, rationales/tradeoffs, impacts, or requirement references.\n"
+    "- If raw_output lacks explicit technical decisions (and has no explicit review removals or summary updates), "
+    "return outcome='unrecoverable'."
+)
+
+_CHAT_CONTRACT_INSTRUCTIONS: Final[str] = (
+    "Target contract: ChatStructuredEnvelope — either QuestionsEnvelope (type='questions', optional 'text', "
+    "1 to 4 'questions' each with non-blank 'header', 'question', 'multiSelect', and 2 to 4 unique-label 'options') "
+    "or TextEnvelope (type='text', non-blank 'text').\n"
+    "- Normalize malformed 'questions' or 'text' JSON envelope attempts using ONLY questions, options, descriptions, "
+    "and text explicitly written in raw_output.\n"
+    "- When a question in raw_output has more than 4 options or duplicate option labels, consolidate or trim to "
+    "2–4 unique options strictly from the options explicitly present in raw_output without inventing new questions "
+    "or unrelated options.\n"
+    "- If raw_output is empty, blank, or has no usable question or text content, return outcome='unrecoverable'."
+)
+
+_CARDS_CONTRACT_INSTRUCTIONS: Final[str] = (
+    "Target contract: CardsEnvelope (type='cards', cards with at least 1 item).\n"
+    "- Extract 'cards' in their exact order ('title' <= 300 chars, 'description' preserving acceptance criteria "
+    "and details from raw_output, 'requirement_refs', and 'decision_keys' such as D1, D2) ONLY when explicit "
+    "backlog card definitions with traceability (requirement_refs and/or decision_keys) exist in raw_output.\n"
+    "- NEVER fabricate or invent backlog cards, titles, descriptions, acceptance criteria, requirement references, "
+    "or decision keys.\n"
+    "- If raw_output is empty, an error/refusal, or lacks explicit traceable card definitions, "
+    "return outcome='unrecoverable'."
+)
+
+
+async def _record_normalization_usage(
+    session: AsyncSession,
+    *,
+    outcome: structured_output.StructuredCallOutcome[Any],
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None,
+) -> None:
+    if outcome.usage is not None:
+        await usage_service.record_backend_usage_safely(
+            session,
+            project_id=project_id,
+            epic_id=epic_id,
+            run_status="failed" if outcome.status == "failed" else "success",
+            usage=outcome.usage,
+        )
+
+
+@overload
+async def normalize_discover_envelope(
+    session: AsyncSession,
+    raw_output: str,
+    kind: Literal[DiscoverTurnKind.CLOSE],
+    *,
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None = None,
+    agent_model_identifier: str | None = None,
+    agent_model_id: uuid.UUID | None = None,
+) -> PrdEnvelope | None: ...
+
+
+@overload
+async def normalize_discover_envelope(
+    session: AsyncSession,
+    raw_output: str,
+    kind: Literal[DiscoverTurnKind.TECH_CLOSE],
+    *,
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None = None,
+    agent_model_identifier: str | None = None,
+    agent_model_id: uuid.UUID | None = None,
+) -> DecisionsEnvelope | None: ...
+
+
+@overload
+async def normalize_discover_envelope(
+    session: AsyncSession,
+    raw_output: str,
+    kind: Literal[DiscoverTurnKind.CHAT],
+    *,
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None = None,
+    agent_model_identifier: str | None = None,
+    agent_model_id: uuid.UUID | None = None,
+) -> QuestionsEnvelope | TextEnvelope | None: ...
+
+
+@overload
+async def normalize_discover_envelope(
+    session: AsyncSession,
+    raw_output: str,
+    kind: DiscoverTurnKind,
+    *,
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None = None,
+    agent_model_identifier: str | None = None,
+    agent_model_id: uuid.UUID | None = None,
+) -> PrdEnvelope | DecisionsEnvelope | QuestionsEnvelope | TextEnvelope | None: ...
+
+
+async def normalize_discover_envelope(
+    session: AsyncSession,
+    raw_output: str,
+    kind: DiscoverTurnKind,
+    *,
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None = None,
+    agent_model_identifier: str | None = None,
+    agent_model_id: uuid.UUID | None = None,
+) -> PrdEnvelope | DecisionsEnvelope | QuestionsEnvelope | TextEnvelope | None:
+    """Normalizes a malformed Discover reply (`CLOSE`, `TECH_CLOSE`, or `CHAT` JSON attempt) via Instructor."""
+    if not raw_output or not raw_output.strip():
+        return None
+    if kind == DiscoverTurnKind.CHAT and not looks_like_json_attempt(raw_output):
+        return None
+
+    schema: type[Any]
+    if kind == DiscoverTurnKind.CLOSE:
+        schema = PrdEnvelope
+        instructions = _PRD_CONTRACT_INSTRUCTIONS
+    elif kind == DiscoverTurnKind.TECH_CLOSE:
+        schema = DecisionsEnvelope
+        instructions = _DECISIONS_CONTRACT_INSTRUCTIONS
+    else:
+        schema = cast(type[QuestionsEnvelope | TextEnvelope], ChatStructuredEnvelope)
+        instructions = _CHAT_CONTRACT_INSTRUCTIONS
+
+    outcome = await structured_output.extract_or_fail(
+        session,
+        schema,
+        raw_output=raw_output,
+        contract_instructions=instructions,
+        agent_model_identifier=agent_model_identifier,
+        agent_model_id=agent_model_id,
+    )
+    await _record_normalization_usage(
+        session,
+        outcome=outcome,
+        project_id=project_id,
+        epic_id=epic_id,
+    )
+    if outcome.status != "extracted" or outcome.data is None:
+        return None
+    if (
+        isinstance(outcome.data, DecisionsEnvelope)
+        and not outcome.data.decisions
+        and not outcome.data.removed
+        and not (outcome.data.summary or "").strip()
+    ):
+        return None
+    result: PrdEnvelope | DecisionsEnvelope | QuestionsEnvelope | TextEnvelope = outcome.data
+    return result
+
+
+async def normalize_cards_envelope(
+    session: AsyncSession,
+    raw_output: str,
+    *,
+    project_id: uuid.UUID,
+    epic_id: uuid.UUID | None = None,
+    agent_model_identifier: str | None = None,
+    agent_model_id: uuid.UUID | None = None,
+) -> CardsEnvelope | None:
+    """Normalizes a malformed `generate_cards` output into `CardsEnvelope` via Instructor."""
+    if not raw_output or not raw_output.strip():
+        return None
+
+    outcome = await structured_output.extract_or_fail(
+        session,
+        CardsEnvelope,
+        raw_output=raw_output,
+        contract_instructions=_CARDS_CONTRACT_INSTRUCTIONS,
+        agent_model_identifier=agent_model_identifier,
+        agent_model_id=agent_model_id,
+    )
+    await _record_normalization_usage(
+        session,
+        outcome=outcome,
+        project_id=project_id,
+        epic_id=epic_id,
+    )
+    if outcome.status != "extracted" or outcome.data is None:
+        return None
+    return outcome.data
 
 
 def _question(raw: DiscoverQuestion | Mapping[str, Any]) -> DiscoverQuestion:

@@ -23,6 +23,7 @@ from sqlalchemy.orm import selectinload
 from app.core.database import db
 from app.models import (
     CARD_GENERATION_TARGET,
+    Agent,
     AgentRun,
     AgentRunLog,
     AgentRunStatus,
@@ -1341,16 +1342,68 @@ class Orchestrator:
             if column is not None and column.handoff_produces and msg.job_id is not None:
                 # Before the auto-advance below, so the next column already finds it (feature 027, R4).
                 # Filtered in Python: an unset JSON column may hold JSON null rather than SQL NULL.
-                runs = await session.scalars(
-                    select(AgentRun).where(AgentRun.job_id == msg.job_id).order_by(AgentRun.step_index.desc())
+                all_runs = list(
+                    (
+                        await session.scalars(
+                            select(AgentRun)
+                            .options(selectinload(AgentRun.usage), selectinload(AgentRun.consumed_handoff))
+                            .where(AgentRun.job_id == msg.job_id)
+                            .order_by(AgentRun.step_index.desc())
+                        )
+                    ).all()
                 )
-                produced = next((r for r in runs if r.produced_handoff is not None), None)
+                last_run = all_runs[0] if all_runs else None
+                produced = next((r for r in all_runs if r.produced_handoff is not None), None)
+                normalized_run: AgentRun | None = None
                 if produced is None or produced.produced_handoff is None:
-                    card.status = CardStatus.FAILED
-                    card.last_error = handoff_service.HANDOFF_MISSING
-                    await session.commit()
-                    await self.broadcast_card(card)
-                    return
+                    if last_run is None:
+                        card.status = CardStatus.FAILED
+                        card.last_error = f"Invalid handoff: {handoff_service.HANDOFF_MISSING}"
+                        await session.commit()
+                        await self.broadcast_card(card)
+                        return
+                    agent_model_id, agent_model_identifier = await self._resolve_run_agent_model(session, last_run)
+                    normalized_handoff, detail = await handoff_service.normalize_handoff_output(
+                        session,
+                        raw_output=last_run.output or "",
+                        project_id=card.project_id,
+                        epic_id=card.epic_id,
+                        agent_model_id=agent_model_id,
+                        agent_model_identifier=agent_model_identifier,
+                    )
+                    if normalized_handoff is None:
+                        if (
+                            last_run.status == AgentRunStatus.FAILED
+                            and last_run.error
+                            and last_run.error.startswith("Invalid handoff:")
+                            and detail == handoff_service.HANDOFF_MISSING
+                        ):
+                            error_msg = last_run.error
+                        else:
+                            raw_detail = (detail or handoff_service.HANDOFF_MISSING).strip()
+                            error_msg = (
+                                raw_detail
+                                if raw_detail.startswith("Invalid handoff:")
+                                else f"Invalid handoff: {raw_detail}"
+                            )
+                        last_run.status = AgentRunStatus.FAILED
+                        last_run.error = error_msg
+                        card.status = CardStatus.FAILED
+                        card.last_error = last_run.error
+                        await session.commit()
+                        await self._broadcast_runs(card.project_id, [last_run])
+                        await self.broadcast_card(card)
+                        return
+                    last_run.status = AgentRunStatus.SUCCESS
+                    last_run.error = None
+                    last_run.produced_handoff = normalized_handoff.model_dump()
+                    last_run.warnings = [
+                        *list(last_run.warnings or []),
+                        {"code": "handoff_normalized", "detail": handoff_service.HANDOFF_NORMALIZED_DETAIL},
+                    ]
+                    produced = last_run
+                    normalized_run = last_run
+                assert produced.produced_handoff is not None
                 handoff = await handoff_service.create_version(
                     session,
                     card,
@@ -1359,6 +1412,8 @@ class Orchestrator:
                     origin=HandoffOrigin.AGENT,
                     agent_run_id=produced.id,
                 )
+                if normalized_run is not None:
+                    await self._broadcast_runs(card.project_id, [normalized_run])
                 await handoff_service.broadcast(handoff)
 
             card.status = CardStatus.SUCCESS
@@ -1373,6 +1428,25 @@ class Orchestrator:
                 card.status = CardStatus.READY_FOR_REVIEW
                 await session.commit()
                 await self.broadcast_card(card)
+
+    @staticmethod
+    async def _resolve_run_agent_model(
+        session: AsyncSession, run: AgentRun
+    ) -> tuple[uuid.UUID | None, str | None]:
+        """Resolves `(model_id, model_identifier)` for structured-output fallback from `run`'s agent or snapshot."""
+        agent_model_id: uuid.UUID | None = None
+        agent_model_identifier: str | None = None
+        if run.agent_id is not None:
+            agent_row = await session.get(Agent, run.agent_id)
+            if agent_row is not None:
+                agent_model_id = agent_row.model_id
+                if agent_row.model is not None:
+                    agent_model_identifier = agent_row.model.identifier
+        if not agent_model_identifier:
+            snap_model = (run.agent_snapshot or {}).get("model")
+            if isinstance(snap_model, str) and snap_model.strip():
+                agent_model_identifier = snap_model.strip()
+        return agent_model_id, agent_model_identifier
 
     async def _send_back_for_conflict(self, session: AsyncSession, card: TaskCard, error: str | None) -> None:
         """The card's PR conflicts with its epic's feature branch: back to the last agent column before the

@@ -5,6 +5,7 @@ import { Button, Muted, Row } from '../../styles/ui';
 import type { ProviderProfile } from '../../types/api';
 import { ProviderProfileDeleteDialog } from './ProviderProfileDeleteDialog';
 import { ProviderProfileFormDialog } from './ProviderProfileFormDialog';
+import { providerLabel } from './providerRules';
 
 const Table = styled.table`
   width: 100%;
@@ -20,7 +21,7 @@ const Table = styled.table`
   code { font-family: ${({ theme }) => theme.font.mono}; font-size: 12px; word-break: break-all; }
 `;
 
-/** Name, URL and whether a token is set: the token itself is never shown (D1). */
+/** Name, provider, URL and whether a token is set: the token itself is never shown (D1). */
 export function ProviderProfileList({ profiles }: { profiles: ProviderProfile[] }) {
   const [editing, setEditing] = useState<ProviderProfile | null>(null);
   const [deleting, setDeleting] = useState<ProviderProfile | null>(null);
@@ -33,6 +34,7 @@ export function ProviderProfileList({ profiles }: { profiles: ProviderProfile[] 
         <thead>
           <tr>
             <th>Nome</th>
+            <th>Provedor</th>
             <th>URL</th>
             <th>Token</th>
             <th aria-label="Ações" />
@@ -42,9 +44,8 @@ export function ProviderProfileList({ profiles }: { profiles: ProviderProfile[] 
           {profiles.map((profile) => (
             <tr key={profile.id}>
               <td>{profile.name}</td>
-              <td>
-                <code>{profile.base_url}</code>
-              </td>
+              <td>{providerLabel(profile.provider)}</td>
+              <td>{profile.base_url ? <code>{profile.base_url}</code> : <Muted>Padrão oficial</Muted>}</td>
               <td>{profile.token_configured ? 'Token configurado' : 'Sem token'}</td>
               <td>
                 <Row>

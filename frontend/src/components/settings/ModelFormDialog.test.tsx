@@ -33,21 +33,32 @@ const save = () => userEvent.click(screen.getByRole('button', { name: 'Salvar' }
 describe('ModelFormDialog', () => {
   beforeEach(() => {
     vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([
-      makeProviderProfile({ name: 'OpenRouter' }),
-      makeProviderProfile({ id: 'pp2', name: 'GLM' }),
+      makeProviderProfile({ name: 'OpenRouter', provider: 'anthropic' }),
+      makeProviderProfile({ id: 'pp2', name: 'GLM', provider: 'anthropic' }),
+      makeProviderProfile({ id: 'pp3', name: 'Gemini Cloud', provider: 'gemini', base_url: null }),
     ]);
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('shows the harness disabled with claude when registering and when editing', () => {
+  it('enables harness selection when registering and disables it when editing', () => {
     const { unmount } = renderForm();
-    expect(screen.getByLabelText('Comando do harness')).toBeDisabled();
-    expect(screen.getByLabelText('Comando do harness')).toHaveValue('claude');
+    const createHarness = screen.getByLabelText('Tipo de execução') as HTMLSelectElement;
+    expect(createHarness).toBeEnabled();
+    expect(createHarness).toHaveValue('claude');
+    expect(Array.from(createHarness.options).map((o) => o.text)).toEqual([
+      'CLI Claude + Plataforma',
+      'Exclusivo da Plataforma (API)',
+    ]);
     unmount();
 
-    renderForm(makeModel());
-    expect(screen.getByLabelText('Comando do harness')).toBeDisabled();
-    expect(screen.getByLabelText('Comando do harness')).toHaveValue('claude');
+    const { unmount: unmountClaude } = renderForm(makeModel());
+    expect(screen.getByLabelText('Tipo de execução')).toBeDisabled();
+    expect(screen.getByLabelText('Tipo de execução')).toHaveValue('claude');
+    unmountClaude();
+
+    renderForm(makeModel({ harness: 'litellm', provider_profile_id: 'pp3', provider_profile_name: 'Gemini Cloud' }));
+    expect(screen.getByLabelText('Tipo de execução')).toBeDisabled();
+    expect(screen.getByLabelText('Tipo de execução')).toHaveValue('litellm');
   });
 
   it('registers a model with the claude harness, trimming its values', async () => {
@@ -59,7 +70,12 @@ describe('ModelFormDialog', () => {
     await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5 ');
     await save();
 
-    expect(create).toHaveBeenCalledWith({ title: 'Sonnet', identifier: 'claude-sonnet-5', harness: 'claude' });
+    expect(create).toHaveBeenCalledWith({
+      title: 'Sonnet',
+      identifier: 'claude-sonnet-5',
+      harness: 'claude',
+      instructor_mode: 'auto',
+    });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     for (const queryKey of [['models'], ['agents'], ['pipeline'], ['boardPipeline'], ['cardChain']]) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey });
@@ -302,6 +318,7 @@ describe('ModelFormDialog', () => {
         title: 'GPT-5',
         identifier: 'openai/gpt-5',
         harness: 'claude',
+        instructor_mode: 'auto',
         provider_profile_id: 'pp1',
         input_price_per_mtok: '1.25',
         output_price_per_mtok: '10',
@@ -370,6 +387,63 @@ describe('ModelFormDialog', () => {
       await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), await screen.findByRole('option', { name: 'GLM' }));
       await save();
       expect(await screen.findByText('O perfil de provedor não existe mais. Escolha outro.')).toBeInTheDocument();
+    });
+
+    it('filters non-Anthropic profiles on claude, requires a profile on litellm and saves instructor_mode', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel({ harness: 'litellm' }));
+      renderForm();
+
+      await screen.findByRole('option', { name: 'OpenRouter' });
+      expect(screen.getByRole('option', { name: 'Nenhum (login do próprio CLI)' })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'Gemini Cloud' })).not.toBeInTheDocument();
+
+      await userEvent.selectOptions(screen.getByLabelText('Tipo de execução'), 'litellm');
+      expect(screen.queryByRole('option', { name: 'Nenhum (login do próprio CLI)' })).not.toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Gemini Cloud' })).toBeInTheDocument();
+
+      await userEvent.type(screen.getByLabelText('Título'), 'Gemini Flash');
+      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'gemini-2.5-flash');
+      await save();
+      expect(create).not.toHaveBeenCalled();
+      expect(screen.getByText('Selecione um perfil de provedor.')).toBeInTheDocument();
+
+      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), 'pp3');
+      await userEvent.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'json');
+      await save();
+
+      expect(create).toHaveBeenCalledWith({
+        title: 'Gemini Flash',
+        identifier: 'gemini-2.5-flash',
+        harness: 'litellm',
+        instructor_mode: 'json',
+        provider_profile_id: 'pp3',
+      });
+    });
+
+    it('updates instructor_mode without asking for usage impact and shows 409 model_used_in_settings on profile', async () => {
+      const usage = vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+      const update = vi
+        .spyOn(api, 'updateModel')
+        .mockResolvedValueOnce(makeModel({ instructor_mode: 'md_json' }))
+        .mockRejectedValueOnce(
+          apiError(409, { detail: 'Model used in settings', code: 'model_used_in_settings' }),
+        );
+      const { unmount } = renderForm(priced);
+
+      await userEvent.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'md_json');
+      await save();
+      expect(usage).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledWith('m1', { instructor_mode: 'md_json' });
+      unmount();
+
+      renderForm(priced);
+      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), '');
+      await save();
+      expect(
+        await screen.findByText(
+          'Este modelo está selecionado como padrão nas Configurações da instância e não pode ficar sem perfil de provedor.',
+        ),
+      ).toBeInTheDocument();
     });
   });
 });

@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent
+from app.models import Agent, AppSettings
+from app.models.app_settings import SINGLETON_ID
 from tests.conftest import make_agent, make_project, run_db
 
 MODELS = "/api/v1/models"
@@ -393,3 +394,140 @@ def test_members_cannot_set_profile_or_prices(
     assert member.post(MODELS, json={"title": "X", "identifier": "x", "provider_profile_id": profile["id"], **PRICES}).status_code == 403
     assert member.patch(f"{MODELS}/{model['id']}", json=PRICES).status_code == 403
     assert member.get(PROFILES).status_code == 403
+
+
+# ---------- feature 034: multi-provider harnesses, instructor_mode, settings guard & CLI agent guard ----------
+
+
+def _set_settings_model(model_id: str | None) -> None:
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(AppSettings, SINGLETON_ID)
+        if row is None:
+            row = AppSettings(id=SINGLETON_ID, instance_name=None, new_project_auto_advance={})
+            session.add(row)
+        row.structured_output_model_id = uuid.UUID(model_id) if model_id else None
+        await session.commit()
+
+    run_db(work)
+
+
+def _get_settings_model() -> uuid.UUID | None:
+    async def work(session: AsyncSession) -> uuid.UUID | None:
+        row = await session.get(AppSettings, SINGLETON_ID)
+        return row.structured_output_model_id if row is not None else None
+
+    return run_db(work)
+
+
+def test_litellm_harness_crud_and_cross_provider_validation(client: TestClient) -> None:
+    gemini_profile = client.post(
+        PROFILES, json={"name": "Gemini Cloud", "provider": "gemini", "token": "ai-secret"}
+    ).json()
+    anthropic_profile = make_profile(client, "Anthropic Proxy")
+
+    # litellm requires provider_profile_id on create.
+    no_profile = client.post(MODELS, json={"title": "Flash", "identifier": "gemini-2.5-flash", "harness": "litellm"})
+    assert no_profile.status_code == 422
+
+    # claude rejects non-anthropic profiles on create and patch.
+    bad_claude = client.post(
+        MODELS,
+        json={"title": "Bad Claude", "identifier": "claude-bad", "harness": "claude", "provider_profile_id": gemini_profile["id"]},
+    )
+    assert bad_claude.status_code == 422
+    assert bad_claude.json()["errors"][0]["loc"] == ["body", "provider_profile_id"]
+
+    claude_model = make_model(client, "Claude Sonnet", "claude-sonnet-4")
+    assert claude_model["instructor_mode"] == "auto"
+    assert claude_model["used_in_settings"] is False
+    bad_patch = client.patch(f"{MODELS}/{claude_model['id']}", json={"provider_profile_id": gemini_profile["id"]})
+    assert bad_patch.status_code == 422
+    assert bad_patch.json()["errors"][0]["loc"] == ["body", "provider_profile_id"]
+
+    # litellm accepts any provider and supports instructor_mode CRUD.
+    litellm_model = make_model(
+        client,
+        "Gemini Flash",
+        "gemini-2.5-flash",
+        harness="litellm",
+        instructor_mode="json",
+        provider_profile_id=gemini_profile["id"],
+    )
+    assert (litellm_model["harness"], litellm_model["instructor_mode"]) == ("litellm", "json")
+
+    updated = client.patch(
+        f"{MODELS}/{litellm_model['id']}",
+        json={"instructor_mode": "tools", "provider_profile_id": anthropic_profile["id"]},
+    )
+    assert updated.status_code == 200
+    assert (updated.json()["instructor_mode"], updated.json()["provider_profile_id"]) == ("tools", anthropic_profile["id"])
+
+    # harness is immutable in PATCH (even sending the same value is forbidden).
+    for h in ("claude", "litellm"):
+        assert client.patch(f"{MODELS}/{litellm_model['id']}", json={"harness": h}).status_code == 422
+
+    # Clearing provider_profile_id on a litellm model is rejected with 422.
+    clear_litellm = client.patch(f"{MODELS}/{litellm_model['id']}", json={"provider_profile_id": None})
+    assert clear_litellm.status_code == 422
+    assert clear_litellm.json()["errors"][0]["loc"] == ["body", "provider_profile_id"]
+
+
+def test_agents_reject_litellm_models_on_create_and_update(client: TestClient) -> None:
+    project = make_project(client)
+    gemini_profile = client.post(
+        PROFILES, json={"name": "Gemini Cloud", "provider": "gemini", "token": "ai-secret"}
+    ).json()
+    litellm_model = make_model(
+        client, "Gemini Flash", "gemini-2.5-flash", harness="litellm", provider_profile_id=gemini_profile["id"]
+    )
+    claude_model = make_model(client, "Sonnet", "claude-sonnet-4")
+
+    bad_create = client.post(
+        f"/api/v1/projects/{project['id']}/agents",
+        json={"name": "Bot", "prompt": "x", "model_id": litellm_model["id"]},
+    )
+    assert bad_create.status_code == 422
+    assert bad_create.json()["errors"][0]["loc"] == ["body", "model_id"]
+    assert "not compatible with CLI agents" in bad_create.json()["errors"][0]["msg"]
+
+    agent = linked_agent(client, project["id"], claude_model, "Dev")
+    bad_patch = client.patch(agent_url(project["id"], agent["id"]), json={"model_id": litellm_model["id"]})
+    assert bad_patch.status_code == 422
+    assert bad_patch.json()["errors"][0]["loc"] == ["body", "model_id"]
+    assert client.get(agent_url(project["id"], agent["id"])).json()["model_id"] == claude_model["id"]
+
+
+def test_model_used_in_settings_blocks_clearing_profile_and_requires_confirm_title_on_delete(client: TestClient) -> None:
+    profile = make_profile(client)
+    model = make_model(client, "Sonnet Normalizer", "claude-sonnet-4", provider_profile_id=profile["id"])
+    _set_settings_model(model["id"])
+
+    listed = client.get(MODELS).json()
+    assert listed[0]["used_in_settings"] is True
+
+    # Clearing provider_profile_id while referenced by AppSettings -> 409 model_used_in_settings.
+    blocked_clear = client.patch(f"{MODELS}/{model['id']}", json={"provider_profile_id": None})
+    assert blocked_clear.status_code == 409
+    assert blocked_clear.json()["code"] == "model_used_in_settings"
+
+    # Renaming keeps used_in_settings=True in response.
+    renamed = client.patch(f"{MODELS}/{model['id']}", json={"title": "Sonnet Global"})
+    assert renamed.status_code == 200 and renamed.json()["used_in_settings"] is True
+
+    # Deleting without confirm_title fails with 409 model_in_use (used_in_settings=True, usages=[]).
+    needs_confirm = client.delete(f"{MODELS}/{model['id']}")
+    assert needs_confirm.status_code == 409
+    assert needs_confirm.json()["code"] == "model_in_use"
+    assert needs_confirm.json()["usages"] == []
+    assert needs_confirm.json()["used_in_settings"] is True
+
+    # Wrong confirm_title -> 422, leaving model and AppSettings intact.
+    wrong = client.delete(f"{MODELS}/{model['id']}", params={"confirm_title": "Wrong"})
+    assert wrong.status_code == 422
+    assert _get_settings_model() == uuid.UUID(model["id"])
+
+    # Matching confirm_title clears AppSettings.structured_output_model_id and deletes the model.
+    deleted = client.delete(f"{MODELS}/{model['id']}", params={"confirm_title": " Sonnet Global "})
+    assert deleted.status_code == 204
+    assert _get_settings_model() is None
+    assert client.get(MODELS).json() == []

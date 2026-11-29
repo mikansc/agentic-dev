@@ -668,3 +668,363 @@ def test_record_total_is_the_sum_of_the_model_lines(client: TestClient) -> None:
         "claude-opus-5-5": (Decimal("0.25"), "cli"),
     }
     assert record.cost_usd == Decimal("21.25")
+
+
+# ---------- feature 034: UsageSource.BACKEND recording & dashboard aggregation (T007, T043) ----------
+
+
+def record_backend(
+    project_id: str,
+    usage: Any,
+    *,
+    epic_id: str | None = None,
+    run_status: str = "success",
+    occurred_at: Any = None,
+    safely: bool = True,
+) -> UsageRecord | None:
+    async def work(session: AsyncSession) -> UsageRecord | None:
+        fn = usage_service.record_backend_usage_safely if safely else usage_service.record_backend_usage
+        kwargs: dict[str, Any] = {
+            "project_id": uuid.UUID(project_id),
+            "usage": usage,
+            "epic_id": uuid.UUID(epic_id) if epic_id is not None else None,
+            "run_status": run_status,
+        }
+        if occurred_at is not None:
+            kwargs["occurred_at"] = occurred_at
+        return await fn(session, **kwargs)
+
+    return run_db(work)
+
+
+def test_backend_usage_with_catalog_price_calculates_cost_and_marks_complete(client: TestClient) -> None:
+    add_priced_model("gpt-4o-mini", "0.15", "0.60")
+    project = make_project(client)
+    epic_id = str(_new_epic(client, project["id"]))
+    call_usage = usage_service.BackendCallUsage(
+        model="gpt-4o-mini",
+        input_tokens=1_000_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=50_000,
+        provider_cost_usd=9.99,  # catalog price takes precedence over provider estimate
+        duration_ms=840,
+        output_chars=512,
+        output_kind="json",
+    )
+    created = record_backend(project["id"], call_usage, epic_id=epic_id)
+    assert created is not None
+    [record] = records()
+    assert (record.source, record.state, record.run_status) == ("backend", "complete", "success")
+    assert (record.agent_run_id, record.discover_turn_id, record.retry_of_run_id) == (None, None, None)
+    assert (record.project_id, record.epic_id) == (uuid.UUID(project["id"]), uuid.UUID(epic_id))
+    assert (record.agent_id, record.agent_name, record.agent_version) == (None, "Normalização estruturada", None)
+    assert (record.stage_kind, record.stage_key, record.stage_label) == (
+        "structured_fallback",
+        "structured_fallback",
+        "Normalização estruturada",
+    )
+    assert (record.input_tokens, record.output_tokens, record.cache_read_tokens, record.cache_write_tokens) == (
+        1_000_000,
+        500_000,
+        200_000,
+        50_000,
+    )
+    assert (record.cost_usd, record.cost_source) == (Decimal("0.45"), "calculated")
+    assert (record.duration_ms, record.num_turns, record.output_chars, record.output_kind, record.tool_signature) == (
+        840,
+        1,
+        512,
+        "json",
+        None,
+    )
+    assert (record.steps_reported, record.steps_count, record.mechanical_steps, record.tool_call_count) == (
+        True,
+        1,
+        0,
+        0,
+    )
+    [line] = record.models
+    assert (line.model, line.cost_usd, line.cost_source) == ("gpt-4o-mini", Decimal("0.45"), "calculated")
+    [saved_step] = steps_of(record.id)
+    assert (saved_step.position, saved_step.model, saved_step.text_chars, saved_step.tools) == (
+        1,
+        "gpt-4o-mini",
+        512,
+        [],
+    )
+    assert (saved_step.input_tokens, saved_step.output_tokens) == (1_000_000, 500_000)
+
+
+def test_backend_usage_without_catalog_price_uses_provider_cost(client: TestClient) -> None:
+    project = make_project(client)
+    call_usage = usage_service.BackendCallUsage(
+        model="openrouter/deepseek-r1",
+        input_tokens=2000,
+        output_tokens=600,
+        provider_cost_usd=0.0042,
+        duration_ms=1200,
+        output_chars=240,
+    )
+    record_backend(project["id"], call_usage)
+    [record] = records()
+    assert (record.source, record.state, record.cost_usd, record.cost_source) == (
+        "backend",
+        "complete",
+        Decimal("0.0042"),
+        "cli",
+    )
+    [line] = record.models
+    assert (line.model, line.cost_usd, line.cost_source) == ("openrouter/deepseek-r1", Decimal("0.0042"), "cli")
+
+
+def test_backend_usage_unpriced_is_recorded_as_partial_without_cost(client: TestClient) -> None:
+    add_priced_model("ollama-local", "0.5", None)  # incomplete catalog pricing falls back
+    project = make_project(client)
+    call_usage = usage_service.BackendCallUsage(
+        model="ollama-local",
+        input_tokens=1500,
+        output_tokens=350,
+        provider_cost_usd=None,
+        duration_ms=950,
+        output_chars=None,
+    )
+    record_backend(project["id"], call_usage, run_status="failed")
+    [record] = records()
+    assert (record.source, record.state, record.run_status, record.cost_usd, record.cost_source) == (
+        "backend",
+        "partial",
+        "failed",
+        None,
+        "cli",
+    )
+    assert record.models[0].cost_usd is None
+    [saved_step] = steps_of(record.id)
+    assert (saved_step.position, saved_step.input_tokens, saved_step.output_tokens, saved_step.text_chars) == (
+        1,
+        1500,
+        350,
+        None,
+    )
+
+
+def test_record_backend_usage_safely_isolates_errors_in_savepoint(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    logged: list[str] = []
+    monkeypatch.setattr(usage_service.logger, "exception", lambda message, *a, **k: logged.append(message))
+
+    async def boom(*args: object, **kwargs: object) -> UsageRecord:
+        raise RuntimeError("catalog exploded")
+
+    monkeypatch.setattr(usage_service, "record_backend_usage", boom)
+
+    async def work(session: AsyncSession) -> UsageRecord | None:
+        # Outer transaction work before savepoint failure must survive intact.
+        epic = await session.get(KanbanBoard, (await session.scalar(select(KanbanBoard.id))))
+        assert epic is not None
+        epic.description = "outer-survives"
+        return await usage_service.record_backend_usage_safely(
+            session,
+            project_id=uuid.UUID(project["id"]),
+            usage=usage_service.BackendCallUsage(model="gpt-4o-mini", input_tokens=10, output_tokens=5),
+        )
+
+    assert run_db(work) is None
+    assert records() == []
+    assert len(logged) == 1
+
+    async def read_desc(session: AsyncSession) -> str | None:
+        board = await session.scalar(select(KanbanBoard).where(KanbanBoard.project_id == uuid.UUID(project["id"])))
+        assert board is not None
+        return board.description
+
+    assert run_db(read_desc) == "outer-survives"
+
+
+def test_dashboard_summary_and_agent_options_treat_backend_as_non_deleted_and_filterable(
+    client: TestClient,
+) -> None:
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 10, 10, 15, 0, tzinfo=UTC)
+    project, agent, job = card_run(client)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+
+    # Also create a deleted agent that happens to share the same label, to prove keys do not collide.
+    same_name_agent = make_agent(client, project["id"], name="Normalização estruturada")
+    other_card = chain_card(client, project["id"], status="running")
+    deleted_job = add_card_run(other_card, 0, same_name_agent["id"], "running")
+    finish_run(client, project["id"], deleted_job, usage=COMPLETE)
+    assert client.delete(f"/api/v1/projects/{project['id']}/agents/{same_name_agent['id']}").status_code == 204
+
+    # Fix timestamps into the queried window (and clear agent_id when SQLite FK pragma is off).
+    async def move_dates(session: AsyncSession) -> None:
+        for row in await session.scalars(select(UsageRecord)):
+            row.occurred_at = at
+            if row.agent_id in (None, uuid.UUID(same_name_agent["id"])):
+                row.agent_id = None
+                row.agent_name = "Normalização estruturada"
+        await session.commit()
+
+    run_db(move_dates)
+
+    add_priced_model("gpt-4o-mini", "1", "2")
+    record_backend(
+        project["id"],
+        usage_service.BackendCallUsage(model="gpt-4o-mini", input_tokens=1_000_000, output_tokens=500_000),
+        occurred_at=at,
+    )
+
+    params = {"from": "2026-10-01", "to": "2026-10-30", "tz": "America/Sao_Paulo"}
+    backend_key = f"backend:{project['id']}:Normalização estruturada"
+    deleted_key = f"deleted:{project['id']}:Normalização estruturada"
+
+    # 1. Source filter `source=backend` isolates the platform call.
+    only_backend = client.get("/api/v1/usage/summary", params={**params, "source": "backend"})
+    assert only_backend.status_code == 200, only_backend.text
+    backend_body = only_backend.json()
+    assert backend_body["totals"]["runs"] == 1
+    assert backend_body["totals"]["cost_usd"] == 2.0
+    [backend_agent_row] = backend_body["agents"]
+    assert (
+        backend_agent_row["key"],
+        backend_agent_row["agent_id"],
+        backend_agent_row["name"],
+        backend_agent_row["deleted"],
+    ) == (backend_key, None, "Normalização estruturada", False)
+
+    # 2. Unfiltered summary distinguishes `backend:` (deleted=False) from `deleted:` (deleted=True).
+    all_summary = client.get("/api/v1/usage/summary", params={**params, "project_id": project["id"]}).json()
+    by_key = {row["key"]: row for row in all_summary["agents"]}
+    assert by_key[backend_key]["deleted"] is False
+    assert by_key[deleted_key]["deleted"] is True
+
+    # 3. Filtering by `agent=backend:...` vs `agent=deleted:...` returns disjoint totals.
+    by_backend_key = client.get("/api/v1/usage/summary", params={**params, "agent": backend_key}).json()
+    assert (by_backend_key["totals"]["runs"], by_backend_key["totals"]["cost_usd"]) == (1, 2.0)
+    by_deleted_key = client.get("/api/v1/usage/summary", params={**params, "agent": deleted_key}).json()
+    assert (by_deleted_key["totals"]["runs"], by_deleted_key["totals"]["cost_usd"]) == (1, 0.4213)
+
+    # 4. Invalid `backend:` keys are rejected with 422.
+    assert client.get("/api/v1/usage/summary", params={**params, "agent": "backend:not-a-uuid:x"}).status_code == 422
+    assert client.get("/api/v1/usage/summary", params={**params, "agent": f"backend:{project['id']}:"}).status_code == 422
+
+    # 5. `/api/v1/usage/agents` lists the platform entry with `deleted=False`.
+    options = client.get("/api/v1/usage/agents", params={"project_id": project["id"]}).json()
+    options_by_key = {opt["key"]: opt for opt in options}
+    assert options_by_key[backend_key] == {
+        "key": backend_key,
+        "name": "Normalização estruturada",
+        "project_id": project["id"],
+        "project_name": project["name"],
+        "deleted": False,
+    }
+    assert options_by_key[deleted_key]["deleted"] is True
+
+
+def test_epic_usage_and_agent_calls_include_backend_records(client: TestClient) -> None:
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 10, 10, 15, 0, tzinfo=UTC)
+    project, _, job = card_run(client)
+    epic_id = _new_epic(client, project["id"])
+    set_card(run_db(lambda s: _card_of(s, job)), epic_id=epic_id)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+
+    async def set_run_at(session: AsyncSession) -> None:
+        for row in await session.scalars(select(UsageRecord)):
+            row.occurred_at = at
+
+    run_db(set_run_at)
+
+    priced_record = record_backend(
+        project["id"],
+        usage_service.BackendCallUsage(
+            model="claude-haiku-4-5",
+            input_tokens=800,
+            output_tokens=200,
+            provider_cost_usd=0.0787,
+            duration_ms=420,
+            output_chars=128,
+        ),
+        epic_id=str(epic_id),
+        occurred_at=at,
+    )
+    assert priced_record is not None
+    record_backend(
+        project["id"],
+        usage_service.BackendCallUsage(
+            model="ollama/qwen2.5",
+            input_tokens=500,
+            output_tokens=100,
+            provider_cost_usd=None,
+        ),
+        epic_id=str(epic_id),
+        occurred_at=at,
+    )
+
+    # Epic usage sums card + backend records (priced and unpriced).
+    epic_resp = client.get(f"/api/v1/projects/{project['id']}/epics/{epic_id}/usage")
+    assert epic_resp.status_code == 200, epic_resp.text
+    epic_body = epic_resp.json()
+    assert epic_body["runs"] == 3
+    assert epic_body["no_data_runs"] == 1
+    assert epic_body["cost_usd"] == 0.5  # 0.4213 + 0.0787
+    assert epic_body["tokens"]["input"] == 1200 + 800 + 500
+    assert epic_body["tokens"]["output"] == 3400 + 200 + 100
+
+    # Agent calls list & detail expose `structured_fallback` and filter by `backend:` key.
+    params = {"from": "2026-10-01", "to": "2026-10-30", "tz": "America/Sao_Paulo"}
+    backend_key = f"backend:{project['id']}:Normalização estruturada"
+    calls_resp = client.get(
+        f"/api/v1/projects/{project['id']}/agent-calls",
+        params={**params, "stage_kind": "structured_fallback", "agent": backend_key},
+    )
+    assert calls_resp.status_code == 200, calls_resp.text
+    calls_page = calls_resp.json()
+    assert calls_page["total"] == 2
+    priced_item = next(i for i in calls_page["items"] if i["id"] == str(priced_record.id))
+    assert (
+        priced_item["source"],
+        priced_item["agent_id"],
+        priced_item["agent_name"],
+        priced_item["stage_kind"],
+        priced_item["stage_key"],
+        priced_item["stage_label"],
+        priced_item["steps_reported"],
+        priced_item["steps_count"],
+    ) == (
+        "backend",
+        None,
+        "Normalização estruturada",
+        "structured_fallback",
+        "structured_fallback",
+        "Normalização estruturada",
+        True,
+        1,
+    )
+
+    detail_resp = client.get(f"/api/v1/projects/{project['id']}/agent-calls/{priced_record.id}")
+    assert detail_resp.status_code == 200, detail_resp.text
+    detail = detail_resp.json()
+    assert detail["models"] == [
+        {
+            "model": "claude-haiku-4-5",
+            "input_tokens": 800,
+            "output_tokens": 200,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "cost_usd": 0.0787,
+        }
+    ]
+    assert detail["steps"] == [
+        {
+            "position": 1,
+            "model": "claude-haiku-4-5",
+            "tokens": {"input": 800, "output": 200, "cache_read": 0, "cache_write": 0, "total": 1000},
+            "text_chars": 128,
+            "tools": [],
+        }
+    ]

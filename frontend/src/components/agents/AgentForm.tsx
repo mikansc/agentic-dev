@@ -61,7 +61,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   const [skillsText, setSkillsText] = useState(form.skills.join(', '));
   const [advanced, setAdvanced] = useState(Boolean(agent?.command));
   const set = <K extends keyof AgentInput>(key: K, value: AgentInput[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const catalog = useModels().data ?? [];
+  const catalog = (useModels().data ?? []).filter((m) => m.harness === 'claude');
   // The agent's model stays an option while the catalog loads or if it fails, so saving never changes it by accident.
   const current = agent?.model;
   const models = current && !catalog.some((m) => m.id === current.id) ? [current, ...catalog] : catalog;

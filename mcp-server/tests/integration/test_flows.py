@@ -116,7 +116,13 @@ async def test_us1_lists_the_model_catalog(env: Env) -> None:
 
     page = await env.read.call("list_models")
     [listed] = [m for m in page["items"] if m["id"] == created["id"]]
-    assert listed == {"id": created["id"], "title": "Sonnet", "identifier": "claude-sonnet-5-5", "harness": "claude"}
+    assert listed == {
+        "id": created["id"],
+        "title": "Sonnet",
+        "identifier": "claude-sonnet-5-5",
+        "harness": "claude",
+        "instructor_mode": created.get("instructor_mode"),
+    }
 
 
 async def test_us1_unknown_project_is_not_found(env: Env) -> None:
