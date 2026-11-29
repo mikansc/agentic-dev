@@ -23,6 +23,8 @@ class TaskCardCreate(BaseModel):
     epic_id: uuid.UUID | None = None
     # None = the project's default board (feature 026). Epic cards may go to any board (feature 029).
     board_id: uuid.UUID | None = None
+    # Automatic dispatches run agents unless the card opts out; retry and restart always run (D10).
+    agentic_execution: bool = True
 
     @field_validator("title")
     @classmethod
@@ -86,6 +88,8 @@ class TaskCardRead(BaseModel):
     column: str
     position: int
     status: CardStatus
+    # Off blocks only the automatic dispatches (entry in a column, auto-advance, end of job); D2.
+    agentic_execution: bool
     branch_name: str | None
     commit_hash: str | None
     last_summary: str | None
