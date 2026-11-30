@@ -4,27 +4,40 @@ import styled from 'styled-components';
 import { invalidateModelQueries, useProviderProfiles } from '../../hooks/useModels';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
-import type { CatalogModel, CatalogModelUsage } from '../../types/api';
+import type { CatalogModel, CatalogModelUsage, InstructorMode, ModelHarness } from '../../types/api';
 import { Modal } from '../layout/Modal';
 import { ModelImpactDialog } from './ModelImpactDialog';
 import { ToolUseWarning } from './ToolUseWarning';
 import {
+  HARNESS_OPTIONS,
+  INSTRUCTOR_MODE_OPTIONS,
+  compatibleProfiles,
   identifierError,
   initialForm,
   modelChanges,
   modelCreation,
   modelWriteErrors,
   pricesError,
+  providerProfileError,
   titleError,
   type ModelForm,
 } from './modelRules';
 
 const Select = styled.select`
+  width: 100%;
   padding: 8px 10px;
   border-radius: ${({ theme }) => theme.radii.sm};
   border: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.bg};
   color: ${({ theme }) => theme.colors.text};
+  &:focus {
+    outline: none;
+    border-color: ${({ theme }) => theme.colors.primary};
+  }
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
 `;
 
 const PriceRow = styled.div`
@@ -35,7 +48,7 @@ const PriceRow = styled.div`
 
 /**
  * Registers a model, or edits `model`. A new identifier or provider profile of a model in use shows its impact
- * first; a title or a price just saves. Only reached with `settings.manage`, which the profiles list needs.
+ * first; a title, instructor mode or price just saves. Only reached with `settings.manage`, which the profiles list needs.
  */
 export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -56,6 +69,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
     title: titleError(form.title),
     // Identifiers imported out of format stay as they are: only a new value has to follow the rules.
     identifier: !changes || identifierChanged ? identifierError(form.identifier) : null,
+    providerProfile: providerProfileError(form.harness, form.providerProfileId),
     prices: pricesError(form.inputPrice, form.outputPrice),
   };
 
@@ -80,25 +94,35 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
   const serverErrors = save.error ? modelWriteErrors(save.error) : {};
   const titleMessage = (touched && localErrors.title) || serverErrors.title;
   const identifierMessage = (touched && localErrors.identifier) || serverErrors.identifier;
-  const profileMessage = serverErrors.providerProfile;
+  const profileMessage = (touched && localErrors.providerProfile) || serverErrors.providerProfile;
   const pricesMessage = (touched && localErrors.prices) || serverErrors.prices;
   // The saved profile stays selectable by name while the list loads, or if it is gone from it.
-  const profileOptions = profiles.data ?? [];
+  const profileOptions = compatibleProfiles(profiles.data ?? [], form.harness);
   const savedProfile = model?.provider_profile_id;
   const savedMissing = savedProfile && !profileOptions.some((profile) => profile.id === savedProfile);
 
-  const edit = (field: Exclude<keyof ModelForm, 'providerProfileId'>) => (e: ChangeEvent<HTMLInputElement>) => {
-    // What is being checked or saved must stay what the form shows.
-    if (busy) return;
-    setForm((current) => ({ ...current, [field]: e.target.value }));
-    save.reset();
-    checkUsage.reset();
-  };
+  const edit =
+    (field: 'title' | 'identifier' | 'inputPrice' | 'outputPrice') => (e: ChangeEvent<HTMLInputElement>) => {
+      // What is being checked or saved must stay what the form shows.
+      if (busy) return;
+      setForm((current) => ({ ...current, [field]: e.target.value }));
+      save.reset();
+      checkUsage.reset();
+    };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (unchanged || localErrors.title || localErrors.identifier || localErrors.prices || busy) return;
+    if (
+      unchanged ||
+      localErrors.title ||
+      localErrors.identifier ||
+      localErrors.providerProfile ||
+      localErrors.prices ||
+      busy
+    ) {
+      return;
+    }
     if (model && needsImpact) checkUsage.mutate(model.id);
     else save.mutate();
   };
@@ -131,6 +155,42 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
         {identifierMessage && <ErrorText id={identifierErrorId}>{identifierMessage}</ErrorText>}
         <Muted>Qualquer identificador de texto livre é aceito, por exemplo openai/gpt-5.</Muted>
         <Label>
+          Tipo de execução
+          <Select
+            value={form.harness}
+            disabled={model !== null}
+            onChange={(e) => {
+              if (busy || model !== null) return;
+              const nextHarness = e.target.value as ModelHarness;
+              setForm((current) => {
+                const allowed = compatibleProfiles(profiles.data ?? [], nextHarness);
+                const keepProfile =
+                  !current.providerProfileId || allowed.some((p) => p.id === current.providerProfileId);
+                return {
+                  ...current,
+                  harness: nextHarness,
+                  providerProfileId: keepProfile ? current.providerProfileId : '',
+                };
+              });
+              save.reset();
+              checkUsage.reset();
+            }}
+          >
+            {HARNESS_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </Label>
+        <Muted>
+          {model
+            ? 'O tipo de execução é fixado na criação e não pode ser alterado.'
+            : form.harness === 'litellm'
+              ? 'Exclusivo para chamadas diretas da plataforma; exige perfil de provedor e não aparece nos agentes CLI.'
+              : 'Compatível com agentes CLI no Runner (perfil Anthropic ou login local) e com a plataforma.'}
+        </Muted>
+        <Label>
           Perfil de provedor
           <Select
             value={form.providerProfileId}
@@ -143,7 +203,13 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
             aria-invalid={profileMessage ? true : undefined}
             aria-describedby={profileMessage ? profileErrorId : undefined}
           >
-            <option value="">Nenhum (login do próprio CLI)</option>
+            {form.harness === 'claude' ? (
+              <option value="">Nenhum (login do próprio CLI)</option>
+            ) : (
+              <option value="" disabled>
+                Selecione um perfil de provedor
+              </option>
+            )}
             {savedMissing && <option value={savedProfile}>{model?.provider_profile_name ?? savedProfile}</option>}
             {profileOptions.map((profile) => (
               <option key={profile.id} value={profile.id}>
@@ -154,6 +220,24 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
         </Label>
         {profileMessage && <ErrorText id={profileErrorId}>{profileMessage}</ErrorText>}
         {profiles.isError && <ErrorText role="alert">Não foi possível carregar os perfis de provedor.</ErrorText>}
+        <Label>
+          Modo de extração estruturada
+          <Select
+            value={form.instructorMode}
+            onChange={(e) => {
+              if (busy) return;
+              setForm((current) => ({ ...current, instructorMode: e.target.value as InstructorMode }));
+              save.reset();
+              checkUsage.reset();
+            }}
+          >
+            {INSTRUCTOR_MODE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </Label>
         <PriceRow>
           <Label>
             Preço de entrada (USD por 1M de tokens)
@@ -180,11 +264,6 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
         </PriceRow>
         {pricesMessage && <ErrorText id={pricesErrorId}>{pricesMessage}</ErrorText>}
         <ToolUseWarning />
-        <Label>
-          Comando do harness
-          <Input value="claude" disabled />
-        </Label>
-        <Muted>Por enquanto, claude é o único harness disponível.</Muted>
         {serverErrors.general && <ErrorText role="alert">{serverErrors.general}</ErrorText>}
         {checkUsage.error && (
           <ErrorText role="alert">

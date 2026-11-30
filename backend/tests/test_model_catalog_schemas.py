@@ -1,3 +1,4 @@
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -28,7 +29,32 @@ def test_only_the_claude_harness_is_accepted() -> None:
     with pytest.raises(ValidationError):
         ModelCreate(title="T", identifier="x", harness="codex")
     with pytest.raises(ValidationError):
-        ModelUpdate(harness="codex")
+        ModelUpdate(harness="codex")  # type: ignore[call-arg]
+
+
+def test_litellm_harness_requires_profile_and_harness_is_immutable_on_update() -> None:
+    profile_id = uuid.uuid4()
+    litellm_model = ModelCreate(title="Gemini", identifier="gemini-2.5-flash", harness="litellm", provider_profile_id=profile_id)
+    assert litellm_model.harness == "litellm"
+    assert litellm_model.provider_profile_id == profile_id
+
+    with pytest.raises(ValidationError):
+        ModelCreate(title="Gemini", identifier="gemini-2.5-flash", harness="litellm")
+
+    for h in ("claude", "litellm", "codex"):
+        with pytest.raises(ValidationError):
+            ModelUpdate(harness=h)  # type: ignore[call-arg]
+
+
+def test_instructor_mode_defaults_to_auto_and_validates_choices() -> None:
+    assert ModelCreate(title="T", identifier="x").instructor_mode == "auto"
+    for mode in ("auto", "tools", "json", "md_json"):
+        assert ModelCreate(title="T", identifier="x", instructor_mode=mode).instructor_mode == mode
+        assert ModelUpdate(instructor_mode=mode).instructor_mode == mode
+    with pytest.raises(ValidationError):
+        ModelCreate(title="T", identifier="x", instructor_mode="xml")
+    with pytest.raises(ValidationError):
+        ModelUpdate(instructor_mode="xml")
 
 
 def test_update_validates_only_what_is_sent() -> None:

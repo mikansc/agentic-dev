@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.services.orchestrator import orchestrator
@@ -394,3 +395,240 @@ def test_deleting_the_last_active_card_finalizes_the_pr(client: TestClient) -> N
         [finalize] = dispatches(runner)
     assert finalize["action"] == "finalize_pr"
     assert client.get(epic_url(epic)).json()["status"] == "ready_for_merge"
+
+
+# ---------- structured cards envelope normalization (feature 034, T019) ----------
+
+
+def _seed_cards_normalizer() -> None:
+    """Seeds ProviderProfile, ModelCatalogEntry, and AppSettings.structured_output_model_id directly via ORM."""
+    import uuid
+    from decimal import Decimal
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.core.crypto import encrypt
+    from app.models import AppSettings, InstructorMode, ModelCatalogEntry, ModelHarness, ProviderKind, ProviderProfile
+    from app.models.app_settings import SINGLETON_ID
+    from tests.conftest import run_db
+
+    async def work(session: AsyncSession) -> None:
+        profile = ProviderProfile(
+            name=f"CardsNorm-{uuid.uuid4().hex[:8]}",
+            provider=ProviderKind.GEMINI,
+            base_url=None,
+            token_encrypted=encrypt("sk-cards-normalizer-secret"),
+        )
+        session.add(profile)
+        await session.flush()
+        model = ModelCatalogEntry(
+            title=f"CardsNormalizer-{uuid.uuid4().hex[:8]}",
+            identifier="gemini-2.5-flash",
+            harness=ModelHarness.LITELLM,
+            instructor_mode=InstructorMode.JSON,
+            provider_profile_id=profile.id,
+            input_price_per_mtok=Decimal("0.15"),
+            output_price_per_mtok=Decimal("0.60"),
+        )
+        session.add(model)
+        await session.flush()
+        settings_row = await session.get(AppSettings, SINGLETON_ID)
+        if settings_row is None:
+            session.add(AppSettings(id=SINGLETON_ID, structured_output_model_id=model.id))
+        else:
+            settings_row.structured_output_model_id = model.id
+
+    run_db(work)
+
+
+def _cards_json_completion(payload: dict[str, Any], *, prompt_tokens: int = 140, completion_tokens: int = 55) -> Any:
+    from litellm.types.utils import Choices, Message, ModelResponse, Usage
+
+    return ModelResponse(
+        id="resp_cards_norm",
+        choices=[Choices(index=0, message=Message(role="assistant", content=json.dumps({"content": payload})))],
+        usage=Usage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+        ),
+    )
+
+
+def test_generate_cards_recovers_malformed_envelope_adds_warning_and_records_epic_usage(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T019: Recover CardsEnvelope when parse_cards_envelope returns None -> cards in order, warning on last run, UsageRecord(BACKEND)."""
+    import uuid
+    import pytest
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import AgentRun, UsageRecord, UsageSource
+    from app.services import structured_output
+    from tests.conftest import run_db
+
+    _ = pytest
+    _seed_cards_normalizer()
+
+    async def normalize_cards(**_kwargs: Any) -> Any:
+        return _cards_json_completion(
+            {
+                "outcome": "extracted",
+                "data": {
+                    "type": "cards",
+                    "cards": [
+                        {
+                            "title": "Primeiro card",
+                            "description": "Critérios 1",
+                            "requirement_refs": ["RF-01"],
+                            "decision_keys": ["D1"],
+                        },
+                        {
+                            "title": "Segundo card",
+                            "description": "Critérios 2",
+                            "requirement_refs": ["RF-01"],
+                            "decision_keys": ["D2"],
+                        },
+                        {
+                            "title": "Terceiro card",
+                            "description": "Critérios 3",
+                            "requirement_refs": [],
+                            "decision_keys": ["D3"],
+                        },
+                    ],
+                },
+            }
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", normalize_cards)
+
+    project = make_project(client)
+    malformed_output = (
+        "Seguem os cards gerados para o épico:\n"
+        "1. Primeiro card (RF-01, D1) - Critérios 1\n"
+        "2. Segundo card (RF-01, D2) - Critérios 2\n"
+        "3. Terceiro card (D3) - Critérios 3\n"
+        "```json\n{\"type\": \"cards\", \"cards\": [BROKEN\n```"
+    )
+
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": generate["job_id"], "step_index": 0})
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": generate["job_id"],
+                "step_index": 0,
+                "status": "success",
+                "output": malformed_output,
+                "warnings": [],
+            }
+        )
+        assert finish(runner, generate, output=malformed_output) == []
+
+    body = client.get(epic_url(epic)).json()
+    assert body["status"] == "executing"
+    assert body["cards_generated_revision"] == 2
+    cards = sorted(body["cards"], key=lambda c: c["number"])
+    assert [c["title"] for c in cards] == ["Primeiro card", "Segundo card", "Terceiro card"]
+    assert [c["decision_keys"] for c in cards] == [["D1"], ["D2"], ["D3"]]
+
+    async def inspect_db(session: AsyncSession) -> tuple[AgentRun, list[UsageRecord]]:
+        last_run = await session.scalar(
+            select(AgentRun)
+            .where(AgentRun.job_id == uuid.UUID(generate["job_id"]))
+            .order_by(AgentRun.step_index.desc())
+            .limit(1)
+        )
+        assert last_run is not None
+        usages = (
+            await session.scalars(
+                select(UsageRecord).where(
+                    UsageRecord.project_id == uuid.UUID(project["id"]),
+                    UsageRecord.source == UsageSource.BACKEND,
+                )
+            )
+        ).all()
+        return last_run, list(usages)
+
+    last_run, usages = run_db(inspect_db)
+    assert any(w.get("code") == "envelope_normalized" for w in last_run.warnings)
+    assert len(usages) == 1
+    assert usages[0].epic_id == uuid.UUID(epic["id"])
+    assert usages[0].stage_kind == "structured_fallback"
+    assert usages[0].agent_name == "Normalização estruturada"
+    assert usages[0].run_status == "success"
+    assert usages[0].input_tokens == 140 and usages[0].output_tokens == 55
+
+
+def test_generate_cards_unrecoverable_output_fails_prepare_with_zero_cards(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T019 / SC-002: UnrecoverableOutput in generate_cards fails with PREPARE_FAILED (INVALID_CARDS) and 0 cards."""
+    import uuid
+    import pytest
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import AgentRun, UsageRecord, UsageSource
+    from app.services import structured_output
+    from tests.conftest import run_db
+
+    _ = pytest
+    _seed_cards_normalizer()
+
+    async def unrecoverable_cards(**_kwargs: Any) -> Any:
+        return _cards_json_completion(
+            {"outcome": "unrecoverable", "reason": "A saída não contém definições explícitas de cards."}
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", unrecoverable_cards)
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": generate["job_id"], "step_index": 0})
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": generate["job_id"],
+                "step_index": 0,
+                "status": "success",
+                "output": "Desculpe, ocorreu um erro e não consegui listar os cards.",
+                "warnings": [],
+            }
+        )
+        assert finish(runner, generate, output="Desculpe, ocorreu um erro e não consegui listar os cards.") == []
+
+    failed = client.get(epic_url(epic)).json()
+    assert failed["status"] == "prepare_failed"
+    assert failed["prepare_error"] == "Resposta do gerador de cards inválida"
+    assert failed["cards"] == []
+
+    async def inspect_db(session: AsyncSession) -> tuple[AgentRun, list[UsageRecord]]:
+        last_run = await session.scalar(
+            select(AgentRun)
+            .where(AgentRun.job_id == uuid.UUID(generate["job_id"]))
+            .order_by(AgentRun.step_index.desc())
+            .limit(1)
+        )
+        assert last_run is not None
+        usages = (
+            await session.scalars(
+                select(UsageRecord).where(
+                    UsageRecord.project_id == uuid.UUID(project["id"]),
+                    UsageRecord.source == UsageSource.BACKEND,
+                )
+            )
+        ).all()
+        return last_run, list(usages)
+
+    last_run, usages = run_db(inspect_db)
+    assert all(w.get("code") != "envelope_normalized" for w in last_run.warnings)
+    assert len(usages) == 1
+    assert usages[0].epic_id == uuid.UUID(epic["id"])
+

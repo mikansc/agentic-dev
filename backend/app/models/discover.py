@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -146,6 +146,7 @@ class DiscoverTurn(UUIDPrimaryKey, Base):
     resumed_session_id: Mapped[str | None] = mapped_column(String(100), default=None)
     # The runner could not resume the session and replayed the transcript (R3).
     session_reset: Mapped[bool] = mapped_column(Boolean, default=False)
+    envelope_normalized: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     output: Mapped[str | None] = mapped_column(Text, default=None)
     error: Mapped[str | None] = mapped_column(Text, default=None)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

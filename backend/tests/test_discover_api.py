@@ -843,7 +843,7 @@ def test_restart_archives_the_branch_records_the_actor_and_broadcasts(client: Te
     assert [m["seq"] for m in body["messages"]] == [1, 2, 3]
     assert body["active_turn"]["status"] == "running" and body["has_active_turn"] is True
     assert sent[-1]["session_id"] is None and sent[-1]["message"] == "Só admins"
-    assert update_event == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"]}
+    assert update_event == {"type": "DISCOVER_UPDATED", "idea_id": idea["id"], "turn_status": "running"}
 
     async def audit(session: AsyncSession) -> tuple[uuid.UUID | None, dict[str, Any], bool]:
         row = await session.scalar(select(DiscoverRestart).where(DiscoverRestart.idea_id == uuid.UUID(idea["id"])))
@@ -1076,6 +1076,7 @@ def test_restart_reopens_the_product_of_an_epic_in_planning(client: TestClient) 
         "status": "planning",
         "archived": False,
         "product_in_review": True,
+        "job_state": None,
     }
     # The approved PRD stays in the epic until the new one is confirmed (RF-11).
     assert in_review["product_in_review"] is True and in_review["status"] == "planning"

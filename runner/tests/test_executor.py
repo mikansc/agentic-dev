@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 import subprocess
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -277,7 +278,10 @@ def test_render_prefers_explicit_command() -> None:
 
 
 def test_model_flags_in_default_commands() -> None:
-    assert DEFAULT_AGENT_COMMAND == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- {prompt}"
+    assert (
+        DEFAULT_AGENT_COMMAND
+        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+    )
     for can_write in (False, True):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus", "can_write": can_write}, "p"))
         assert args[args.index("--model") + 1] == "opus"
@@ -399,7 +403,11 @@ def test_agents_never_get_irreversible_mcp_tools() -> None:
 
 def test_default_command_keeps_prompt_out_of_variadic_tool_flags() -> None:
     command = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": False}, "p")
-    assert command.endswith(f"{READ_ONLY_TOOL_FLAGS} -- p")
+    assert shlex.split(command)[-len(shlex.split(READ_ONLY_TOOL_FLAGS)) - 2 :] == [
+        *shlex.split(READ_ONLY_TOOL_FLAGS),
+        "--",
+        "p",
+    ]
     args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "can_write": True}, "--help me"))
     assert args[-2:] == ["--", "--help me"]
 
@@ -1414,3 +1422,120 @@ async def test_token_is_redacted_from_the_failure_message(repo: Path, tmp_path: 
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "failed" and "401 bad key ***" in run["error"]
     assert SENTINEL not in json.dumps(rec.messages)
+
+
+# ---------- size of the clone after each job (epic 3a00a718, D13) ----------
+
+
+def measured_after_finish(rec: Recorder, executor: Executor) -> list[tuple[str, Path]]:
+    """Records `on_clone_used` calls in `rec`, so a test sees them in order with the *_FINISHED messages."""
+    calls: list[tuple[str, Path]] = []
+
+    def used(project_id: str, clone: Path) -> None:
+        calls.append((project_id, clone))
+        rec.messages.append({"type": "MEASURE", "project_id": project_id})
+
+    executor.on_clone_used = used
+    return calls
+
+
+async def test_card_job_asks_for_the_size_after_job_finished(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    calls = measured_after_finish(rec, executor)
+    await executor.run_card_job(card_job([{"name": "A", "command": "exit 1"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
+    # Failed or not, the job used the clone: its status goes first, then the measurement (RNF-04).
+    assert calls == [(PROJECT_ID, repo)]
+    assert [m["type"] for m in rec.messages][-2:] == ["JOB_FINISHED", "MEASURE"]
+
+
+async def test_job_without_its_clone_asks_for_no_size(tmp_path: Path) -> None:
+    rec = Recorder()
+    executor = Executor(tmp_path / "code", rec)
+    calls = measured_after_finish(rec, executor)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed" and calls == []
+
+
+async def test_discover_turn_asks_for_the_size_after_discover_finished(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    calls = measured_after_finish(rec, executor)
+    await executor.run_discover_job(discover_job())
+    assert calls == [(PROJECT_ID, repo)]
+    assert [m["type"] for m in rec.messages][-2:] == ["DISCOVER_FINISHED", "MEASURE"]
+
+
+async def test_measurement_runs_outside_the_slots_and_coalesces(repo: Path) -> None:
+    """D13, RNF-04, RF-31: a slow measurement neither delays the job's status nor holds a slot, and the jobs
+    that end meanwhile give one more measurement, not one each."""
+    from agentic_runner.repo_stats import SizeMeter
+
+    started, release = threading.Event(), threading.Event()
+    sizes: list[Path] = []
+
+    def measure(path: Path) -> int:
+        sizes.append(path)
+        started.set()
+        release.wait(10)
+        return 1
+
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    await executor.slots.set_limit(1)
+    meter = SizeMeter(rec, measure=measure)
+    executor.on_clone_used = meter.request
+    job = card_job([{"name": "A", "command": "echo ok"}])
+    try:
+        await asyncio.wait_for(executor.run_card_job(job), 10)
+        await asyncio.to_thread(started.wait, 10)
+        # The measurement is still running: the only slot is free and two more jobs end meanwhile.
+        await asyncio.wait_for(executor.run_card_job(job), 10)
+        await asyncio.wait_for(executor.run_card_job(job), 10)
+        assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success"] * 3
+        assert rec.of("REPO_STATS") == []
+    finally:
+        release.set()
+    await meter.wait()
+    assert len(sizes) == 2
+    assert [m["project_id"] for m in rec.of("REPO_STATS")] == [PROJECT_ID, PROJECT_ID]
+
+
+async def test_failed_measurement_keeps_the_job_status(repo: Path) -> None:
+    """RF-33: a measurement that fails sends nothing and changes nothing of the job."""
+    from agentic_runner.repo_stats import SizeMeter
+
+    def measure(_: Path) -> int:
+        raise OSError("disk gone")
+
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    meter = SizeMeter(rec, measure=measure)
+    executor.on_clone_used = meter.request
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    await meter.wait()
+    assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success"]
+    assert rec.of("REPO_STATS") == []
+
+
+# ---------- partial clone (epic 3a00a718, D14) ----------
+
+
+async def test_partial_clone_logs_that_it_needs_the_network(repo: Path) -> None:
+    git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    # Informative only: the job runs as usual.
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    [note] = [m for m in rec.of("LOG_STREAM") if "Clone parcial" in m["chunk"]]
+    assert note["stream"] == "system" and note["job_id"] == "job-1"
+    assert "blob:none" in note["chunk"] and "exigem rede" in note["chunk"]
+
+
+async def test_complete_clone_logs_nothing_about_the_network(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert "Clone parcial" not in rec.output()

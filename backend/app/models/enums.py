@@ -67,6 +67,9 @@ class CardStatus(StrEnum):
     IDLE = "idle"
     QUEUED = "queued"  # column has agents but no runner online yet
     WAITING_SLOT = "waiting_slot"  # runner online but no free slot
+    # Runner online but none of the requester's machines has the project's clone (epic 3a00a718, D2):
+    # waits for the clone request, with no timeout (RF-03, RF-04).
+    WAITING_CLONE = "waiting_clone"
     RUNNING = "running"
     READY_FOR_REVIEW = "ready_for_review"  # success without auto_advance
     SUCCESS = "success"
@@ -138,6 +141,49 @@ class UsageSource(StrEnum):
     CARD = "card"
     EPIC = "epic"
     DISCOVER = "discover"
+    BACKEND = "backend"
+
+
+# ---------- multi-provider models & structured output (feature 034) ----------
+
+
+class ProviderKind(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    DEEPSEEK = "deepseek"
+    OPENROUTER = "openrouter"
+    OLLAMA = "ollama"
+    OPENAI_COMPATIBLE = "openai_compatible"
+
+
+CLOUD_DEFAULT_URL_PROVIDERS = frozenset(
+    {
+        ProviderKind.ANTHROPIC,
+        ProviderKind.OPENAI,
+        ProviderKind.GEMINI,
+        ProviderKind.DEEPSEEK,
+        ProviderKind.OPENROUTER,
+    }
+)
+REQUIRED_URL_PROVIDERS = frozenset(
+    {
+        ProviderKind.OLLAMA,
+        ProviderKind.OPENAI_COMPATIBLE,
+    }
+)
+
+
+class ModelHarness(StrEnum):
+    CLAUDE = "claude"
+    LITELLM = "litellm"
+
+
+class InstructorMode(StrEnum):
+    AUTO = "auto"
+    TOOLS = "tools"
+    JSON = "json"
+    MD_JSON = "md_json"
 
 
 class UsageTriageDecision(StrEnum):
@@ -235,6 +281,32 @@ class DiscoverTurnKind(StrEnum):
 
 class DiscoverTurnStatus(StrEnum):
     RUNNING = "running"
+    # The requester's machines are online but none has the project's clone (epic 3a00a718, D2): the turn
+    # waits for the clone, with no timeout, and goes on once it is in place (RF-16).
+    WAITING_CLONE = "waiting_clone"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+# ---------- clone pelas propriedades (epic 3a00a718, D3, D4) ----------
+
+
+class CloneStatus(StrEnum):
+    """Lifecycle of a clone request of one project on one machine (D4)."""
+
+    # Opened by a dispatch without the clone (RF-01): nothing reaches the machine before the user confirms
+    # (RF-09); the machine is the one pre-selected, and the confirmation may pick another (RF-06).
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    PENDING = "pending"  # confirmed, CLONE_REQUEST not acknowledged by progress yet
+    CLONING = "cloning"  # the runner reported progress
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    REFUSED = "refused"  # the user refused the confirmation (RF-08)
+    CANCELLED = "cancelled"  # the machine pre-selected went offline before the confirmation (D8, D22)
+
+
+# At most one request per (project, machine) in these statuses (partial unique index, D4).
+ACTIVE_CLONE_STATUSES = (CloneStatus.AWAITING_CONFIRMATION, CloneStatus.PENDING, CloneStatus.CLONING)
+# Confirmed and handed to the machine: the only ones the runner reports on.
+IN_FLIGHT_CLONE_STATUSES = (CloneStatus.PENDING, CloneStatus.CLONING)

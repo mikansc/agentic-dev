@@ -1,6 +1,14 @@
 import { AxiosError } from 'axios';
-import { errorCode, errorMessage, type ApiErrorBody } from '../../services/api';
-import type { CatalogModel, CatalogModelUsage, ModelInput } from '../../types/api';
+import { errorCode, errorField, errorMessage, type ApiErrorBody } from '../../services/api';
+import type {
+  CatalogModel,
+  CatalogModelUsage,
+  InstructorMode,
+  ModelHarness,
+  ModelInput,
+  ProviderProfile,
+  StructuredOutputTestResult,
+} from '../../types/api';
 
 /** Client-side copy of the server rules for catalog entries (backend app.schemas.model_catalog). */
 export const MAX_MODEL_TITLE = 200;
@@ -9,10 +17,24 @@ export const MAX_MODEL_IDENTIFIER = 200;
 export const MAX_PRICE_INTEGER_DIGITS = 8;
 export const MAX_PRICE_DECIMAL_PLACES = 6;
 
+export const HARNESS_OPTIONS: { value: ModelHarness; label: string }[] = [
+  { value: 'claude', label: 'CLI Claude + Plataforma' },
+  { value: 'litellm', label: 'Exclusivo da Plataforma (API)' },
+];
+
+export const INSTRUCTOR_MODE_OPTIONS: { value: InstructorMode; label: string }[] = [
+  { value: 'auto', label: 'Automático (recomendado por provedor)' },
+  { value: 'tools', label: 'Chamada de ferramentas (Tools)' },
+  { value: 'json', label: 'Objeto JSON' },
+  { value: 'md_json', label: 'JSON em bloco Markdown' },
+];
+
 export interface ModelForm {
   title: string;
   identifier: string;
-  /** Id of the provider profile, or '' for the CLI's own login. */
+  harness: ModelHarness;
+  instructorMode: InstructorMode;
+  /** Id of the provider profile, or '' for the CLI's own login (claude only). */
   providerProfileId: string;
   /** USD per million tokens as typed; '' when empty. */
   inputPrice: string;
@@ -25,6 +47,16 @@ export interface ModelFormErrors {
   providerProfile?: string;
   prices?: string;
   general?: string;
+}
+
+export function compatibleProfiles(profiles: ProviderProfile[], harness: ModelHarness): ProviderProfile[] {
+  if (harness === 'claude') return profiles.filter((p) => (p.provider ?? 'anthropic') === 'anthropic');
+  return profiles;
+}
+
+export function providerProfileError(harness: ModelHarness, providerProfileId: string): string | null {
+  if (harness === 'litellm' && !providerProfileId) return 'Selecione um perfil de provedor.';
+  return null;
 }
 
 export function titleError(title: string): string | null {
@@ -55,6 +87,8 @@ export function initialForm(model: CatalogModel | null): ModelForm {
   return {
     title: model?.title ?? '',
     identifier: model?.identifier ?? '',
+    harness: model?.harness ?? 'claude',
+    instructorMode: model?.instructor_mode ?? 'auto',
     providerProfileId: model?.provider_profile_id ?? '',
     inputPrice: formatPrice(model?.input_price_per_mtok ?? null),
     outputPrice: formatPrice(model?.output_price_per_mtok ?? null),
@@ -98,17 +132,20 @@ function changed(saved: string, typed: string): string | undefined {
 
 /**
  * Body of the PATCH: only the fields that changed, since the API validates every identifier it receives.
- * An emptied profile or price pair goes as `null`, which clears it; the prices always go together.
+ * `harness` is immutable after creation and is never sent. An emptied profile or price pair goes as `null`,
+ * which clears it; the prices always go together.
  */
-export function modelChanges(model: CatalogModel, form: ModelForm): Partial<ModelInput> {
+export function modelChanges(model: CatalogModel, form: ModelForm): Omit<Partial<ModelInput>, 'harness'> {
   const title = changed(model.title, form.title);
   const identifier = changed(model.identifier, form.identifier);
+  const instructorModeChanged = form.instructorMode !== (model.instructor_mode ?? 'auto');
   const profileChanged = form.providerProfileId !== (model.provider_profile_id ?? '');
   const pricesChanged =
     !samePrice(model.input_price_per_mtok, form.inputPrice) || !samePrice(model.output_price_per_mtok, form.outputPrice);
   return {
     ...(title === undefined ? {} : { title }),
     ...(identifier === undefined ? {} : { identifier }),
+    ...(instructorModeChanged ? { instructor_mode: form.instructorMode } : {}),
     ...(profileChanged ? { provider_profile_id: form.providerProfileId || null } : {}),
     ...(pricesChanged ? priceFields(form) : {}),
   };
@@ -119,7 +156,8 @@ export function modelCreation(form: ModelForm): ModelInput {
   return {
     title: form.title.trim(),
     identifier: form.identifier.trim(),
-    harness: 'claude',
+    harness: form.harness,
+    instructor_mode: form.instructorMode,
     ...(form.providerProfileId ? { provider_profile_id: form.providerProfileId } : {}),
     ...(normalizePrice(form.inputPrice) ? priceFields(form) : {}),
   };
@@ -138,15 +176,35 @@ export function usageSummary(usages: CatalogModelUsage[]): string {
   return `${usages.length} ${usages.length === 1 ? 'agente' : 'agentes'} em ${projects} ${projects === 1 ? 'projeto' : 'projetos'}`;
 }
 
+export function formatStructuredOutputProbe(result: StructuredOutputTestResult): string {
+  if (result.ok) {
+    return `✔ Extração validada — Modo efetivo: ${result.effective_mode} · Tokens (in / out): ${result.input_tokens} / ${result.output_tokens} · Latência: ${result.latency_ms} ms`;
+  }
+  return `✖ ${result.error ?? 'Falha na extração estruturada.'} — Modo efetivo: ${result.effective_mode} · Latência: ${result.latency_ms} ms`;
+}
+
 export function modelDeleteError(error: unknown): string {
   const code = errorCode(error);
-  if (code === 'model_in_use') return 'Este modelo passou a ser usado por agentes. Digite o título para confirmar a exclusão.';
+  if (code === 'model_in_use') {
+    const usages = errorField<CatalogModelUsage[]>(error, 'usages');
+    const usedInSettings = errorField<boolean>(error, 'used_in_settings');
+    if (usedInSettings && (!usages || usages.length === 0)) {
+      return 'Este modelo passou a ser usado nas Configurações globais. Digite o título para confirmar a exclusão.';
+    }
+    return 'Este modelo passou a ser usado por agentes. Digite o título para confirmar a exclusão.';
+  }
   if (code === 'validation_error') return 'O título digitado não coincide com o título atual do modelo.';
   return errorMessage(error);
 }
 
 /** Where to show a failed write. The API answers conflicts with a generic code, so only `detail` names the field. */
 export function modelWriteErrors(error: unknown): ModelFormErrors {
+  if (errorCode(error) === 'model_used_in_settings') {
+    return {
+      providerProfile:
+        'Este modelo está selecionado como padrão nas Configurações da instância e não pode ficar sem perfil de provedor.',
+    };
+  }
   const message = errorMessage(error);
   if (message === 'Model title already in use') return { title: 'Já existe um modelo com este título.' };
   if (message === 'Model identifier already in use') return { identifier: 'Já existe um modelo com este identificador.' };
@@ -161,8 +219,12 @@ export function modelWriteErrors(error: unknown): ModelFormErrors {
     for (const item of list as { loc?: unknown[]; msg: string }[]) {
       const field = item.loc?.[1];
       if (field === 'title' || field === 'identifier') errors[field] ??= item.msg;
-      else if (field === 'provider_profile_id') errors.providerProfile ??= 'O perfil de provedor não existe mais. Escolha outro.';
-      else if (field === 'input_price_per_mtok' || field === 'output_price_per_mtok') errors.prices ??= item.msg;
+      else if (field === 'provider_profile_id') {
+        errors.providerProfile ??=
+          message === 'Provider profile not found' || item.msg.toLowerCase().includes('not found')
+            ? 'O perfil de provedor não existe mais. Escolha outro.'
+            : item.msg;
+      } else if (field === 'input_price_per_mtok' || field === 'output_price_per_mtok') errors.prices ??= item.msg;
     }
     if (Object.keys(errors).length) return errors;
   }

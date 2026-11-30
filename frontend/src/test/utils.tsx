@@ -281,11 +281,13 @@ export function makeModel(overrides: Partial<CatalogModel> = {}): CatalogModel {
     title: 'Sonnet',
     identifier: 'claude-sonnet-5',
     harness: 'claude',
+    instructor_mode: 'auto',
     provider_profile_id: null,
     provider_profile_name: null,
     input_price_per_mtok: null,
     output_price_per_mtok: null,
     usage_count: 0,
+    used_in_settings: false,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
@@ -296,6 +298,7 @@ export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): P
   return {
     id: 'pp1',
     name: 'GLM',
+    provider: 'anthropic',
     base_url: 'https://api.z.ai/api/anthropic',
     token_configured: true,
     created_at: '2026-11-01T00:00:00Z',
@@ -327,6 +330,8 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
   return {
     instance_name: 'Agentic Dev Control Plane',
     new_project_auto_advance: { backlog: false, todo: false, doing: false, review: false, staging: false },
+    structured_output_model_id: null,
+    structured_output_model: null,
     ...overrides,
   };
 }

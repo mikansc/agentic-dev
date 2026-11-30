@@ -1,6 +1,7 @@
+import uuid
 from typing import Any
 
-from sqlalchemy import CheckConstraint, SmallInteger, String, text
+from sqlalchemy import CheckConstraint, ForeignKey, SmallInteger, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -22,4 +23,7 @@ class AppSettings(Timestamps, Base):
     # {column: bool} copied into each new project's column configs; missing columns are false.
     new_project_auto_advance: Mapped[dict[str, Any]] = mapped_column(
         JSONType, default=dict, server_default=text("'{}'")
+    )
+    structured_output_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_catalog.id", ondelete="SET NULL"), nullable=True, default=None
     )

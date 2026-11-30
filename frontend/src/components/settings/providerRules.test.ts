@@ -1,7 +1,9 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it } from 'vitest';
 import { makeProviderProfile } from '../../test/utils';
+import type { ProviderKind } from '../../types/api';
 import {
+  PROVIDER_OPTIONS,
   profileChanges,
   profileCreateBody,
   profileInUseModels,
@@ -9,6 +11,8 @@ import {
   profileTokenError,
   profileUrlError,
   profileWriteErrors,
+  providerLabel,
+  requiresBaseUrl,
 } from './providerRules';
 
 function apiError(status: number, body: object): AxiosError {
@@ -22,14 +26,57 @@ function apiError(status: number, body: object): AxiosError {
   });
 }
 
+describe('provider options and helpers', () => {
+  it('lists the 7 providers in the contract order with Portuguese labels', () => {
+    expect(PROVIDER_OPTIONS).toEqual([
+      { value: 'anthropic', label: 'Anthropic' },
+      { value: 'openai', label: 'OpenAI' },
+      { value: 'gemini', label: 'Gemini' },
+      { value: 'deepseek', label: 'DeepSeek' },
+      { value: 'openrouter', label: 'OpenRouter' },
+      { value: 'ollama', label: 'Ollama' },
+      { value: 'openai_compatible', label: 'OpenAI Compatível (Custom)' },
+    ]);
+    expect(providerLabel()).toBe('Anthropic');
+    expect(providerLabel('gemini')).toBe('Gemini');
+    expect(providerLabel('openai_compatible')).toBe('OpenAI Compatível (Custom)');
+  });
+
+  it('requires base_url only for ollama and openai_compatible', () => {
+    const cloud: ProviderKind[] = ['anthropic', 'openai', 'gemini', 'deepseek', 'openrouter'];
+    for (const p of cloud) expect(requiresBaseUrl(p)).toBe(false);
+    expect(requiresBaseUrl('ollama')).toBe(true);
+    expect(requiresBaseUrl('openai_compatible')).toBe(true);
+  });
+});
+
 describe('profileUrlError', () => {
   it.each(['https://api.z.ai/api/anthropic', 'http://localhost:8080', 'HTTPS://Example.com/v1', '  https://a.io  '])(
     'accepts %s',
     (url) => expect(profileUrlError(url)).toBeNull(),
   );
 
+  it.each(['anthropic', 'openai', 'gemini', 'deepseek', 'openrouter'] as const)(
+    'accepts an empty URL for cloud provider %s',
+    (provider) => {
+      expect(profileUrlError('', provider)).toBeNull();
+      expect(profileUrlError('   ', provider)).toBeNull();
+    },
+  );
+
+  it('accepts an empty URL when provider defaults to anthropic', () => {
+    expect(profileUrlError('')).toBeNull();
+  });
+
+  it.each(['ollama', 'openai_compatible'] as const)(
+    'requires a base URL for %s',
+    (provider) => {
+      expect(profileUrlError('', provider)).toBe('Informe a URL base.');
+      expect(profileUrlError('   ', provider)).toBe('Informe a URL base.');
+    },
+  );
+
   it.each([
-    ['', 'Informe a URL.'],
     ['api.z.ai', 'Comece com http:// ou https://.'],
     ['ftp://a.io', 'Comece com http:// ou https://.'],
     ['https://a io', 'Não use espaços nem caracteres de controle.'],
@@ -38,7 +85,10 @@ describe('profileUrlError', () => {
     ['https://user@a.io', 'Não inclua credenciais na URL.'],
     ['https://a.io:99999', 'Informe uma URL válida.'],
     [`https://a.io/${'x'.repeat(500)}`, 'Use no máximo 500 caracteres.'],
-  ])('refuses %j', (url, message) => expect(profileUrlError(url)).toBe(message));
+  ])('refuses %j', (url, message) => {
+    expect(profileUrlError(url, 'anthropic')).toBe(message);
+    expect(profileUrlError(url, 'ollama')).toBe(message);
+  });
 });
 
 describe('name and token rules', () => {
@@ -57,24 +107,48 @@ describe('name and token rules', () => {
 });
 
 describe('request bodies', () => {
-  const profile = makeProviderProfile({ name: 'GLM', base_url: 'https://a.io' });
+  const profile = makeProviderProfile({ name: 'GLM', provider: 'anthropic', base_url: 'https://a.io' });
 
-  it('trims the creation body', () => {
-    expect(profileCreateBody({ name: ' GLM ', base_url: ' https://a.io ', token: ' sk ' })).toEqual({
+  it('trims the creation body and normalizes blank base_url to null', () => {
+    expect(profileCreateBody({ name: ' GLM ', provider: 'anthropic', base_url: ' https://a.io ', token: ' sk ' })).toEqual({
       name: 'GLM',
+      provider: 'anthropic',
       base_url: 'https://a.io',
       token: 'sk',
     });
+    expect(profileCreateBody({ name: ' Gemini Cloud ', provider: 'gemini', base_url: '   ', token: ' AIza ' })).toEqual({
+      name: 'Gemini Cloud',
+      provider: 'gemini',
+      base_url: null,
+      token: 'AIza',
+    });
   });
 
-  it('leaves the token out of an edit while the field is empty', () => {
-    expect(profileChanges(profile, { name: 'GLM 2', base_url: 'https://a.io', token: '' })).toEqual({ name: 'GLM 2' });
-    expect(profileChanges(profile, { name: 'GLM', base_url: 'https://b.io', token: '   ' })).toEqual({ base_url: 'https://b.io' });
-    expect(profileChanges(profile, { name: 'GLM', base_url: 'https://a.io', token: '' })).toEqual({});
+  it('leaves unchanged fields and empty token out of an edit, normalizing cleared base_url to null', () => {
+    expect(profileChanges(profile, { name: 'GLM 2', provider: 'anthropic', base_url: 'https://a.io', token: '' })).toEqual({
+      name: 'GLM 2',
+    });
+    expect(profileChanges(profile, { name: 'GLM', provider: 'anthropic', base_url: 'https://b.io', token: '   ' })).toEqual({
+      base_url: 'https://b.io',
+    });
+    expect(profileChanges(profile, { name: 'GLM', provider: 'anthropic', base_url: '   ', token: '' })).toEqual({
+      base_url: null,
+    });
+    expect(profileChanges(profile, { name: 'GLM', provider: 'openai', base_url: 'https://a.io', token: '' })).toEqual({
+      provider: 'openai',
+    });
+    expect(profileChanges(profile, { name: 'GLM', provider: 'anthropic', base_url: 'https://a.io', token: '' })).toEqual({});
+  });
+
+  it('treats missing saved provider as anthropic and null saved base_url as empty', () => {
+    const cloudDefault = makeProviderProfile({ name: 'Anthropic Oficial', provider: undefined, base_url: null });
+    expect(profileChanges(cloudDefault, { name: 'Anthropic Oficial', provider: 'anthropic', base_url: '  ', token: '' })).toEqual({});
   });
 
   it('sends the token once it is filled', () => {
-    expect(profileChanges(profile, { name: 'GLM', base_url: 'https://a.io', token: ' new ' })).toEqual({ token: 'new' });
+    expect(profileChanges(profile, { name: 'GLM', provider: 'anthropic', base_url: 'https://a.io', token: ' new ' })).toEqual({
+      token: 'new',
+    });
   });
 });
 
@@ -86,7 +160,7 @@ describe('API errors', () => {
     expect(profileInUseModels(new Error('x'))).toEqual([]);
   });
 
-  it('places a 422 on its field and a 409 on the name', () => {
+  it('places a 422 on its field and a duplicate-name 409 on the name', () => {
     expect(
       profileWriteErrors(apiError(422, { detail: [{ loc: ['body', 'base_url'], msg: 'must have a host', type: 'x' }] })),
     ).toEqual({ base_url: 'must have a host' });
@@ -94,5 +168,21 @@ describe('API errors', () => {
       name: 'Já existe um perfil com este nome.',
     });
     expect(profileWriteErrors(new Error('offline'))).toEqual({ general: 'offline' });
+  });
+
+  it('explains a 409 provider_profile_claude_models error in general listing linked models', () => {
+    const err = apiError(409, {
+      code: 'provider_profile_claude_models',
+      detail: 'Provider profile has claude models',
+      models: [
+        { id: 'm1', title: 'Sonnet', identifier: 'claude-sonnet-5' },
+        { id: 'm2', title: 'Opus', identifier: 'claude-opus-4' },
+      ],
+    });
+    const result = profileWriteErrors(err);
+    expect(result.name).toBeUndefined();
+    expect(result.general).toContain('Anthropic');
+    expect(result.general).toContain('Sonnet (claude-sonnet-5)');
+    expect(result.general).toContain('Opus (claude-opus-4)');
   });
 });

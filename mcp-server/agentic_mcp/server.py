@@ -30,7 +30,9 @@ desliga, `create_card` pode criá-la desligada e `run_card` executa a cadeia da 
 desligada. O limite de \
 jobs simultâneos por runner é global nesta versão; com todas as vagas ocupadas, o card fica em \
 `waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
-significando sem runner online. Para reexecutar ou parar um agente específico do card, consulte \
+significando sem runner online. Com runner online sem o clone do repositório, o card fica em `waiting_clone` \
+("aguardando clone") até o dono confirmar o clone na interface web e o clone terminar; recusar o clone leva o card \
+a `failed`, e `retry_card` pede o clone de novo. Para reexecutar ou parar um agente específico do card, consulte \
 `get_card_chain` e use `restart_card_agent` / `stop_card_agent`. Colunas podem produzir e consumir handoff \
 (resumo, decisões, pendências, riscos) entre si: `set_column_handoff` liga ou desliga isso numa coluna, \
 `get_pipeline` mostra as flags e `get_card_handoff` / `update_card_handoff` leem e editam o handoff do card.

@@ -131,3 +131,69 @@ def test_0010_creates_the_discover_tables(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert not tables & {"discover_ideas", "discover_messages", "discover_turns"}
+
+
+def test_0027_creates_clone_requests_with_one_active_request_per_machine(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0027")
+    with sqlite3.connect(db) as conn:
+        index = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'uq_clone_requests_active'").fetchone()[0]
+        assert "UNIQUE" in index and "status IN ('pending', 'cloning')" in index
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(runner_repo_stats)")}
+        assert columns == {"runner_id", "project_id", "size_bytes", "measured_at", "dirty", "branch"}
+
+    command.downgrade(cfg, "0026")
+    with sqlite3.connect(db) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert not {"clone_requests", "runner_repo_stats"} & tables
+
+
+def _clone_request(conn: sqlite3.Connection, request_id: str, status: str) -> None:
+    conn.execute(
+        "INSERT INTO clone_requests (id, project_id, runner_id, status, attempt) VALUES (?, 'p1', 'r1', ?, 1)",
+        (request_id, status),
+    )
+
+
+def test_0028_a_request_awaiting_confirmation_is_active(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0028")
+    with sqlite3.connect(db) as conn:
+        index = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'uq_clone_requests_active'").fetchone()[0]
+        assert "status IN ('awaiting_confirmation', 'pending', 'cloning')" in index
+        _clone_request(conn, "a", "awaiting_confirmation")
+        # One active request per (project, machine): a second one, awaiting or confirmed, is refused (D4).
+        with pytest.raises(sqlite3.IntegrityError):
+            _clone_request(conn, "b", "pending")
+        _clone_request(conn, "c", "refused")
+        conn.execute(
+            "INSERT INTO task_cards (id, project_id, board_id, number, title, description, \"column\", position, "
+            "status, is_archived, requirement_refs, decision_keys) "
+            "VALUES ('c1', 'p1', 'b1', 1, 'T', '', 'doing', 0, 'waiting_clone', 0, '[]', '[]')"
+        )
+        conn.commit()
+
+    # The previous revision knows neither status: the request is refused and the card waits as queued.
+    command.downgrade(cfg, "0027")
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT status FROM clone_requests WHERE id = 'a'").fetchone() == ("refused",)
+        assert conn.execute("SELECT status FROM task_cards WHERE id = 'c1'").fetchone() == ("queued",)
+        index = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'uq_clone_requests_active'").fetchone()[0]
+        assert "status IN ('pending', 'cloning')" in index
+
+
+def test_0029_adds_the_epic_waiting_clone_timestamp(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0029")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(epics)")}
+        # Nullable timestamp, null by default: the waiting state is only filled while the job waits (D2).
+        assert columns["waiting_clone_at"][2] == "DATETIME" and columns["waiting_clone_at"][3] == 0
+
+    command.downgrade(cfg, "0028")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(epics)")}
+        assert "waiting_clone_at" not in columns

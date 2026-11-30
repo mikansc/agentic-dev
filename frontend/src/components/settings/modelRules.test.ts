@@ -1,13 +1,19 @@
 import { AxiosError, AxiosHeaders } from 'axios';
-import { makeModel, makeModelUsage } from '../../test/utils';
+import { makeModel, makeModelUsage, makeProviderProfile } from '../../test/utils';
 import {
+  HARNESS_OPTIONS,
+  INSTRUCTOR_MODE_OPTIONS,
+  compatibleProfiles,
   formatPrice,
+  formatStructuredOutputProbe,
   identifierError,
   initialForm,
   modelChanges,
   modelCreation,
+  modelDeleteError,
   modelWriteErrors,
   pricesError,
+  providerProfileError,
   titleError,
   usageSummary,
   type ModelForm,
@@ -16,6 +22,8 @@ import {
 const form = (overrides: Partial<ModelForm> = {}): ModelForm => ({
   title: 'Sonnet',
   identifier: 'claude-sonnet-5',
+  harness: 'claude',
+  instructorMode: 'auto',
   providerProfileId: '',
   inputPrice: '',
   outputPrice: '',
@@ -173,7 +181,12 @@ describe('profile and prices in the form payloads', () => {
   });
 
   it('leaves profile and prices out of a creation that has none', () => {
-    expect(modelCreation(form({ title: ' A ', identifier: ' b ' }))).toEqual({ title: 'A', identifier: 'b', harness: 'claude' });
+    expect(modelCreation(form({ title: ' A ', identifier: ' b ' }))).toEqual({
+      title: 'A',
+      identifier: 'b',
+      harness: 'claude',
+      instructor_mode: 'auto',
+    });
   });
 
   it('sends profile and both prices on creation', () => {
@@ -181,6 +194,7 @@ describe('profile and prices in the form payloads', () => {
       title: 'Sonnet',
       identifier: 'claude-sonnet-5',
       harness: 'claude',
+      instructor_mode: 'auto',
       provider_profile_id: 'pp1',
       input_price_per_mtok: '3.5',
       output_price_per_mtok: '15',
@@ -215,5 +229,95 @@ describe('profile and prices in the form payloads', () => {
     expect(modelWriteErrors(apiError(422, { detail: [{ loc: ['body', 'input_price_per_mtok'], msg: 'too low' }] }))).toEqual({
       prices: 'too low',
     });
+  });
+});
+
+describe('harness, instructor_mode, settings conflicts and probe formatting', () => {
+  it('exposes contract options for harness and instructor_mode', () => {
+    expect(HARNESS_OPTIONS).toEqual([
+      { value: 'claude', label: 'CLI Claude + Plataforma' },
+      { value: 'litellm', label: 'Exclusivo da Plataforma (API)' },
+    ]);
+    expect(INSTRUCTOR_MODE_OPTIONS).toEqual([
+      { value: 'auto', label: 'Automático (recomendado por provedor)' },
+      { value: 'tools', label: 'Chamada de ferramentas (Tools)' },
+      { value: 'json', label: 'Objeto JSON' },
+      { value: 'md_json', label: 'JSON em bloco Markdown' },
+    ]);
+  });
+
+  it('filters profiles to anthropic for claude and allows all profiles (requiring one) for litellm', () => {
+    const anthropicLegacy = makeProviderProfile({ id: 'p1', provider: undefined });
+    const anthropicExplicit = makeProviderProfile({ id: 'p2', provider: 'anthropic' });
+    const gemini = makeProviderProfile({ id: 'p3', provider: 'gemini', name: 'Gemini Cloud' });
+    const list = [anthropicLegacy, anthropicExplicit, gemini];
+
+    expect(compatibleProfiles(list, 'claude')).toEqual([anthropicLegacy, anthropicExplicit]);
+    expect(compatibleProfiles(list, 'litellm')).toEqual(list);
+
+    expect(providerProfileError('claude', '')).toBeNull();
+    expect(providerProfileError('litellm', '')).toBe('Selecione um perfil de provedor.');
+    expect(providerProfileError('litellm', 'p3')).toBeNull();
+  });
+
+  it('sends instructor_mode changes and never sends harness on PATCH', () => {
+    const saved = makeModel({ harness: 'litellm', instructor_mode: 'auto', provider_profile_id: 'p3' });
+    expect(modelChanges(saved, { ...initialForm(saved), harness: 'claude', instructorMode: 'json' })).toEqual({
+      instructor_mode: 'json',
+    });
+    expect(modelChanges(saved, initialForm(saved))).toEqual({});
+  });
+
+  it('maps 409 model_used_in_settings on write and delete', () => {
+    expect(
+      modelWriteErrors(
+        apiError(409, {
+          detail: 'Model is selected in settings',
+          code: 'model_used_in_settings',
+        }),
+      ),
+    ).toEqual({
+      providerProfile:
+        'Este modelo está selecionado como padrão nas Configurações da instância e não pode ficar sem perfil de provedor.',
+    });
+
+    expect(
+      modelDeleteError(
+        apiError(409, {
+          detail: 'Model in use',
+          code: 'model_in_use',
+          usages: [],
+          used_in_settings: true,
+        }),
+      ),
+    ).toBe('Este modelo passou a ser usado nas Configurações globais. Digite o título para confirmar a exclusão.');
+  });
+
+  it('formats structured output probe results for success and failure', () => {
+    expect(
+      formatStructuredOutputProbe({
+        ok: true,
+        provider: 'gemini',
+        model_identifier: 'gemini-2.5-flash',
+        effective_mode: 'json',
+        latency_ms: 482,
+        input_tokens: 94,
+        output_tokens: 18,
+        error: null,
+      }),
+    ).toBe('✔ Extração validada — Modo efetivo: json · Tokens (in / out): 94 / 18 · Latência: 482 ms');
+
+    expect(
+      formatStructuredOutputProbe({
+        ok: false,
+        provider: 'gemini',
+        model_identifier: 'gemini-2.5-flash',
+        effective_mode: 'tools',
+        latency_ms: 310,
+        input_tokens: 0,
+        output_tokens: 0,
+        error: 'Invalid API key',
+      }),
+    ).toBe('✖ Invalid API key — Modo efetivo: tools · Latência: 310 ms');
   });
 });

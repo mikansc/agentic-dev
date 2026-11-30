@@ -1,0 +1,258 @@
+import { QueryClient } from '@tanstack/react-query';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AxiosError, type AxiosResponse } from 'axios';
+import { act } from 'react';
+import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import { makeProject, renderWithProviders } from '../../test/utils';
+import type { MachineClone } from '../../types/api';
+import {
+  checkoutWarnings,
+  cloneStatusText,
+  failureLabel,
+  formatBytes,
+  ProjectMachines,
+  RESCAN_LABEL,
+  RESCAN_SENT_TEXT,
+} from './ProjectMachines';
+
+function machine(overrides: Partial<MachineClone> = {}): MachineClone {
+  return {
+    runner_id: 'r1',
+    runner_name: 'laptop',
+    online: true,
+    path: '/home/dev/code/demo',
+    cloned: false,
+    clone: null,
+    size_bytes: null,
+    measured_at: null,
+    dirty: null,
+    branch: null,
+    off_default_branch: false,
+    can_clone: true,
+    ...overrides,
+  };
+}
+
+function cloning(percent: number | null, phase: string | null = 'Receiving objects'): MachineClone['clone'] {
+  return {
+    id: 'c1',
+    status: 'cloning',
+    phase,
+    percent,
+    category: null,
+    message: null,
+    attempt: 1,
+    created_at: '2026-11-17T12:00:00Z',
+    finished_at: null,
+  };
+}
+
+function setup(machines: MachineClone[]) {
+  vi.spyOn(api, 'getProjectClones').mockResolvedValue(machines);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderWithProviders(<ProjectMachines project={makeProject()} />, client);
+  return { client, user: userEvent.setup() };
+}
+
+describe('ProjectMachines', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the path, the status and "Clonar" for an online machine without the clone', async () => {
+    setup([machine()]);
+    const row = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(row).getByText('/home/dev/code/demo')).toBeInTheDocument();
+    expect(within(row).getByText('Não clonado')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Clonar' })).toBeEnabled();
+  });
+
+  // RF-26, RF-27: a clone made by hand is recognized right away, and the row follows CLONE_STATE.
+  it('"Verificar agora" asks the machine to scan its root and the row follows the clone it finds', async () => {
+    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue(machine());
+    const failed = machine({
+      can_clone: true,
+      clone: { ...cloning(null)!, status: 'failed', category: 'network', message: 'Rede.' },
+    });
+    const { client, user } = setup([failed]);
+    await user.click(await screen.findByRole('button', { name: RESCAN_LABEL }));
+    expect(rescan).toHaveBeenCalledWith('p1', 'r1');
+    expect(await screen.findByText(RESCAN_SENT_TEXT)).toBeInTheDocument();
+    act(() => {
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({ cloned: true, can_clone: false }),
+      });
+    });
+    expect(await screen.findByText('Pronto')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: RESCAN_LABEL })).not.toBeInTheDocument();
+  });
+
+  it('offers "Verificar agora" only on an online machine without the clone and not cloning', async () => {
+    setup([
+      machine({ runner_id: 'r1', runner_name: 'ready', cloned: true, can_clone: false }),
+      machine({ runner_id: 'r2', runner_name: 'off', online: false, can_clone: false }),
+      machine({ runner_id: 'r3', runner_name: 'busy', can_clone: false, clone: cloning(10) }),
+      machine({ runner_id: 'r4', runner_name: 'waiting', can_clone: true }),
+    ]);
+    const waiting = await screen.findByRole('listitem', { name: 'waiting' });
+    expect(within(waiting).getByRole('button', { name: RESCAN_LABEL })).toBeEnabled();
+    for (const name of ['ready', 'off', 'busy']) {
+      const row = screen.getByRole('listitem', { name });
+      expect(within(row).queryByRole('button', { name: RESCAN_LABEL })).not.toBeInTheDocument();
+    }
+  });
+
+  it('clones on click and shows the request right away', async () => {
+    const clone = vi
+      .spyOn(api, 'cloneProject')
+      .mockResolvedValue(machine({ can_clone: false, clone: { ...cloning(null)!, status: 'pending' } }));
+    const { user } = setup([machine()]);
+    await user.click(await screen.findByRole('button', { name: 'Clonar' }));
+    expect(clone).toHaveBeenCalledWith('p1', 'r1');
+    expect(await screen.findByText('Clonando: aguardando a máquina')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clonar' })).not.toBeInTheDocument();
+  });
+
+  it('follows the progress and then the size from CLONE_STATE', async () => {
+    const { client } = setup([machine()]);
+    await screen.findByRole('listitem', { name: 'laptop' });
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({ can_clone: false, clone: cloning(42) }),
+      }),
+    );
+    expect(await screen.findByText('Clonando: Receiving objects 42%')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Progresso do clone em laptop' })).toHaveAttribute('value', '42');
+
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({
+          cloned: true,
+          can_clone: false,
+          size_bytes: 1288490189,
+          measured_at: '2026-11-17T12:00:00Z',
+        }),
+      }),
+    );
+    expect(await screen.findByText('Pronto')).toBeInTheDocument();
+    expect(screen.getByText(/1,2 GB em disco, medido em/)).toBeInTheDocument();
+  });
+
+  it('shows no disabled button: an offline machine says why, a cloned one is ready', async () => {
+    setup([
+      machine({ runner_id: 'r1', runner_name: 'desktop', online: false, can_clone: false }),
+      machine({ runner_id: 'r2', runner_name: 'laptop', cloned: true, can_clone: false }),
+    ]);
+    const offline = await screen.findByRole('listitem', { name: 'desktop' });
+    expect(within(offline).getByText('Ligue o runner dessa máquina para clonar o projeto.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clonar' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('listitem', { name: 'laptop' })).getByText('Pronto')).toBeInTheDocument();
+  });
+
+  it('warns, without blocking, about local changes and another branch (RF-29, CA-15)', async () => {
+    setup([
+      machine({ cloned: true, can_clone: false, dirty: true, branch: 'feature/x', off_default_branch: true }),
+      machine({ runner_id: 'r2', runner_name: 'desktop', cloned: true, can_clone: false, dirty: false, branch: 'main' }),
+    ]);
+    const warned = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(warned).getByRole('note')).toHaveTextContent(
+      'O clone tem mudanças locais. O clone está no branch feature/x, fora do branch padrão (main). Os cards rodam normalmente, em worktrees próprias.',
+    );
+    expect(within(screen.getByRole('listitem', { name: 'desktop' })).queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('tells the user without machines how to get one', async () => {
+    setup([]);
+    expect(await screen.findByText(/Nenhuma máquina sua conectou ainda/)).toBeInTheDocument();
+  });
+
+  it('shows the message of a refused request', async () => {
+    vi.spyOn(api, 'cloneProject').mockRejectedValue(
+      new AxiosError('Forbidden', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 403,
+        data: { detail: 'Só o dono da máquina pode clonar projetos nela', code: 'forbidden' },
+      } as AxiosResponse),
+    );
+    const { user } = setup([machine()]);
+    await user.click(await screen.findByRole('button', { name: 'Clonar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Só o dono da máquina pode clonar projetos nela');
+  });
+
+  it('shows the classified failure and enables "Clonar" again', async () => {
+    const message = 'Autenticação ou permissão. Rode `gh auth login` ou configure sua chave SSH.';
+    const { client } = setup([machine({ can_clone: false, clone: cloning(30) })]);
+    const row = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(row).queryByRole('button', { name: 'Clonar' })).not.toBeInTheDocument();
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CLONE_STATE',
+        project_id: 'p1',
+        runner_id: 'r1',
+        machine: machine({ clone: { ...cloning(30)!, status: 'failed', category: 'auth_permission', message } }),
+      }),
+    );
+    expect(await within(row).findByText('Erro: autenticação ou permissão')).toBeInTheDocument();
+    expect(within(row).getByText(message)).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Clonar' })).toBeEnabled();
+  });
+
+  it('refetches when the machine of the event is not listed yet', async () => {
+    const { client } = setup([]);
+    await screen.findByText(/Nenhuma máquina sua conectou ainda/);
+    act(() =>
+      applyServerEvent(client, 'p1', { type: 'CLONE_STATE', project_id: 'p1', runner_id: 'r9', machine: machine() }),
+    );
+    await waitFor(() => expect(api.getProjectClones).toHaveBeenCalledTimes(2));
+    expect(client.getQueryState(queryKeys.projectClones('p1'))).toBeDefined();
+  });
+});
+
+describe('clone helpers', () => {
+  it('formats sizes in base 1024', () => {
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(1536)).toBe('1,5 KB');
+    expect(formatBytes(50 * 1024 * 1024)).toBe('50 MB');
+  });
+
+  it('lists the checkout warnings of a cloned machine only', () => {
+    expect(checkoutWarnings(machine({ cloned: true, dirty: false, branch: 'main' }), 'main')).toEqual([]);
+    expect(checkoutWarnings(machine({ cloned: true, dirty: false, off_default_branch: true }), 'main')).toEqual([
+      'O clone está com HEAD desanexado, fora do branch padrão (main).',
+    ]);
+    expect(checkoutWarnings(machine({ cloned: false, dirty: true, off_default_branch: true }), 'main')).toEqual([]);
+  });
+
+  it('describes the status of each row', () => {
+    expect(cloneStatusText(machine({ cloned: true }))).toBe('Pronto');
+    expect(cloneStatusText(machine({ clone: cloning(null, null) }))).toBe('Clonando: iniciando');
+    expect(cloneStatusText(machine({ clone: { ...cloning(10)!, status: 'failed', category: 'network' } }))).toBe(
+      'Erro: rede',
+    );
+    expect(cloneStatusText(machine({ clone: { ...cloning(10)!, status: 'succeeded' } }))).toBe('Não clonado');
+    expect(cloneStatusText(machine({ clone: { ...cloning(null)!, status: 'awaiting_confirmation' } }))).toBe(
+      'Aguardando sua confirmação para clonar',
+    );
+    expect(cloneStatusText(machine({ clone: { ...cloning(null)!, status: 'refused' } }))).toBe('Não clonado');
+    // The machine went offline before the confirmation: the request is cancelled with its own text (D8, D22).
+    expect(cloneStatusText(machine({ clone: { ...cloning(null)!, status: 'cancelled' } }))).toBe(
+      'Clone cancelado: a máquina desconectou antes da confirmação',
+    );
+  });
+
+  it('labels each failure category, unknown ones as "outro"', () => {
+    expect(failureLabel('auth_permission')).toBe('autenticação ou permissão');
+    expect(failureLabel('no_space')).toBe('falta de espaço');
+    expect(failureLabel('runner_disconnected')).toBe('máquina desconectada');
+    expect(failureLabel('clone_failed')).toBe('outro');
+    expect(failureLabel(null)).toBe('outro');
+  });
+});

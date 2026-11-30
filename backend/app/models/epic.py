@@ -72,6 +72,9 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
     job_scope: Mapped[str | None] = mapped_column(String(10), default=None)
     job_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
     job_queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Set while the queued job waits for the project's clone: it stays out of the slot queue without losing
+    # its place in the FIFO, which `job_queued_at` keeps (epic 3a00a718, D2, D15).
+    waiting_clone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Set while the epic is archived (read-only, out of the list and the board). Not to be
     # confused with TaskCard.is_archived, which marks cards that reached Production.

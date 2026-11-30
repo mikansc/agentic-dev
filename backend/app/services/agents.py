@@ -5,7 +5,16 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import PROJECT_SCOPE_TARGETS, Agent, AgentRun, BoardColumn, ModelCatalogEntry, PipelineScope, PipelineStep
+from app.models import (
+    PROJECT_SCOPE_TARGETS,
+    Agent,
+    AgentRun,
+    BoardColumn,
+    ModelCatalogEntry,
+    ModelHarness,
+    PipelineScope,
+    PipelineStep,
+)
 from app.models.agent import EXECUTION_FIELDS
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
 from app.services import boards as board_service
@@ -104,6 +113,11 @@ async def _find_model(session: AsyncSession, model_id: uuid.UUID | None) -> Mode
     entry = await session.get(ModelCatalogEntry, model_id)
     if entry is None:
         raise ValidationFailed("Unknown model", errors=[{"loc": ["body", "model_id"], "msg": "model not found"}])
+    if entry.harness != ModelHarness.CLAUDE:
+        raise ValidationFailed(
+            "Incompatible model harness",
+            errors=[{"loc": ["body", "model_id"], "msg": "model harness is not compatible with CLI agents"}],
+        )
     return entry
 
 

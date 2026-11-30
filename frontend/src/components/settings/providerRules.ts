@@ -1,20 +1,46 @@
 import { AxiosError } from 'axios';
 import { errorCode, errorField, errorMessage, type ApiErrorBody } from '../../services/api';
-import type { ProviderProfile, ProviderProfileCreate, ProviderProfileModelRef, ProviderProfileUpdate } from '../../types/api';
+import type {
+  ProviderKind,
+  ProviderProfile,
+  ProviderProfileCreate,
+  ProviderProfileModelRef,
+  ProviderProfileUpdate,
+} from '../../types/api';
 
 /** Client-side copy of the server rules for provider profiles (backend app.schemas.provider_profiles). */
 export const MAX_PROFILE_NAME = 200;
 export const MAX_PROFILE_URL = 500;
 export const MAX_PROFILE_TOKEN = 500;
 
+export const PROVIDER_OPTIONS: { value: ProviderKind; label: string }[] = [
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'gemini', label: 'Gemini' },
+  { value: 'deepseek', label: 'DeepSeek' },
+  { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'ollama', label: 'Ollama' },
+  { value: 'openai_compatible', label: 'OpenAI Compatível (Custom)' },
+];
+
+export function providerLabel(provider: ProviderKind = 'anthropic'): string {
+  return PROVIDER_OPTIONS.find((option) => option.value === provider)?.label ?? provider;
+}
+
+export function requiresBaseUrl(provider: ProviderKind): boolean {
+  return provider === 'ollama' || provider === 'openai_compatible';
+}
+
 export interface ProviderForm {
   name: string;
+  provider: ProviderKind;
   base_url: string;
   token: string;
 }
 
 export interface ProviderFormErrors {
   name?: string;
+  provider?: string;
   base_url?: string;
   token?: string;
   general?: string;
@@ -27,10 +53,13 @@ export function profileNameError(name: string): string | null {
   return null;
 }
 
-/** An http(s) URL with a host and no credentials: the token travels apart, never inside the URL. */
-export function profileUrlError(value: string): string | null {
+/**
+ * An http(s) URL with a host and no credentials: the token travels apart, never inside the URL.
+ * Cloud providers have a known official endpoint, so an empty URL is valid; Ollama and custom compatible endpoints require one.
+ */
+export function profileUrlError(value: string, provider: ProviderKind = 'anthropic'): string | null {
   const url = value.trim();
-  if (!url) return 'Informe a URL.';
+  if (!url) return requiresBaseUrl(provider) ? 'Informe a URL base.' : null;
   if (url.length > MAX_PROFILE_URL) return `Use no máximo ${MAX_PROFILE_URL} caracteres.`;
   if (/[\s\p{C}\p{Z}]/u.test(url)) return 'Não use espaços nem caracteres de controle.';
   if (!/^https?:\/\//i.test(url)) return 'Comece com http:// ou https://.';
@@ -54,7 +83,13 @@ export function profileTokenError(token: string, required: boolean): string | nu
 }
 
 export function profileCreateBody(form: ProviderForm): ProviderProfileCreate {
-  return { name: form.name.trim(), base_url: form.base_url.trim(), token: form.token.trim() };
+  const baseUrl = form.base_url.trim();
+  return {
+    name: form.name.trim(),
+    provider: form.provider,
+    base_url: baseUrl || null,
+    token: form.token.trim(),
+  };
 }
 
 /** What differs from the saved value, trimmed. */
@@ -66,11 +101,16 @@ function changed(saved: string, typed: string): string | undefined {
 /** Body of the PATCH: only what changed. The token goes only when filled: an empty field keeps the stored token (D1). */
 export function profileChanges(profile: ProviderProfile, form: ProviderForm): ProviderProfileUpdate {
   const name = changed(profile.name, form.name);
-  const base_url = changed(profile.base_url, form.base_url);
+  const savedProvider = profile.provider ?? 'anthropic';
+  const providerChanged = form.provider !== savedProvider;
+  const savedUrl = profile.base_url ?? '';
+  const typedUrl = form.base_url.trim();
+  const urlChanged = typedUrl !== savedUrl;
   const token = form.token.trim();
   return {
     ...(name === undefined ? {} : { name }),
-    ...(base_url === undefined ? {} : { base_url }),
+    ...(providerChanged ? { provider: form.provider } : {}),
+    ...(urlChanged ? { base_url: typedUrl || null } : {}),
     ...(token ? { token } : {}),
   };
 }
@@ -87,7 +127,7 @@ export function profileDeleteError(error: unknown): string {
   return errorMessage(error);
 }
 
-const FIELDS = ['name', 'base_url', 'token'] as const;
+const FIELDS = ['name', 'provider', 'base_url', 'token'] as const;
 
 /** Where to show a failed write: a 422 names the field in `loc`; a 409 on the name belongs to the name field. */
 export function profileWriteErrors(error: unknown): ProviderFormErrors {
@@ -100,6 +140,15 @@ export function profileWriteErrors(error: unknown): ProviderFormErrors {
       if (known) errors[known] ??= item.msg;
     }
     if (Object.keys(errors).length) return errors;
+  }
+  if (errorCode(error) === 'provider_profile_claude_models') {
+    const models = errorField<ProviderProfileModelRef[]>(error, 'models') ?? [];
+    const list = models.map((m) => `${m.title} (${m.identifier})`).join(', ');
+    return {
+      general: list
+        ? `Este perfil possui modelos Claude vinculados (${list}) e deve permanecer com o provedor Anthropic.`
+        : 'Este perfil possui modelos Claude vinculados e deve permanecer com o provedor Anthropic.',
+    };
   }
   if (error instanceof AxiosError && error.response?.status === 409) {
     return { name: 'Já existe um perfil com este nome.' };

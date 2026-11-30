@@ -19,16 +19,28 @@ function apiError(status: number, body: object): AxiosError {
 describe('ProviderProfileList', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('lists name, URL and the token indicator, never a token', () => {
+  it('lists name, provider label, URL (or Padrão oficial when null) and the token indicator, never a token', () => {
     renderWithProviders(
       <ProviderProfileList
-        profiles={[makeProviderProfile(), makeProviderProfile({ id: 'pp2', name: 'Kimi', base_url: 'https://k.io', token_configured: false })]}
+        profiles={[
+          makeProviderProfile(),
+          makeProviderProfile({
+            id: 'pp2',
+            name: 'Gemini Cloud',
+            provider: 'gemini',
+            base_url: null,
+            token_configured: false,
+          }),
+        ]}
       />,
     );
+    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent);
+    expect(headers.slice(0, 4)).toEqual(['Nome', 'Provedor', 'URL', 'Token']);
+
     const rows = screen.getAllByRole('row').slice(1);
-    expect(rows.map((row) => within(row).getAllByRole('cell').slice(0, 3).map((c) => c.textContent))).toEqual([
-      ['GLM', 'https://api.z.ai/api/anthropic', 'Token configurado'],
-      ['Kimi', 'https://k.io', 'Sem token'],
+    expect(rows.map((row) => within(row).getAllByRole('cell').slice(0, 4).map((c) => c.textContent))).toEqual([
+      ['GLM', 'Anthropic', 'https://api.z.ai/api/anthropic', 'Token configurado'],
+      ['Gemini Cloud', 'Gemini', 'Padrão oficial', 'Sem token'],
     ]);
   });
 

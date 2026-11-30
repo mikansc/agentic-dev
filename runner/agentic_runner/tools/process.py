@@ -64,6 +64,11 @@ async def run_streaming(
         raise
 
 
+async def terminate(process: asyncio.subprocess.Process) -> None:
+    """Ends a process started with `start_new_session=True` and its whole group (SIGTERM, then SIGKILL after 5s)."""
+    await _terminate(process)
+
+
 async def _terminate(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return

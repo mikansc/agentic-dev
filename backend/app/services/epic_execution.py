@@ -32,6 +32,8 @@ from sqlalchemy.orm import selectinload
 from app.models import (
     CARD_GENERATION_TARGET,
     INITIAL_KEY,
+    Agent,
+    AgentRun,
     Epic,
     EpicStatus,
     FeaturePrState,
@@ -48,6 +50,7 @@ from app.models.mixins import utcnow
 from app.schemas.ws_messages import EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
 from app.services import default_agents
 from app.services import boards as board_service
+from app.services import discover_envelope
 from app.services import projects as project_service
 from app.services.discover_envelope import parse_cards_envelope
 from app.services.errors import DiscoverAgentMissingError, EpicArchivedError, EpicStateError
@@ -64,6 +67,10 @@ SLOT_ACTIONS = (PREPARE, UPDATE_ADRS, GENERATE_CARDS)
 POLL_SECONDS = 30
 INVALID_CARDS = "Resposta do gerador de cards inválida"
 CANCELLED = "Job cancelado"
+ENVELOPE_NORMALIZED_WARNING: dict[str, str] = {
+    "code": "envelope_normalized",
+    "detail": "Envelope de cards normalizado automaticamente pela plataforma.",
+}
 
 
 def ensure_active(epic: Epic) -> None:
@@ -236,6 +243,8 @@ async def queue(
     epic.job_scope = scope
     epic.job_id = None
     epic.job_queued_at = utcnow()
+    # A new dispatch decides again whether the job waits for the clone.
+    epic.waiting_clone_at = None
     await session.commit()
     await orchestrator.dispatch_epic_job(session, epic)
 
@@ -276,6 +285,25 @@ async def generate_for_changes(session: AsyncSession, epic: Epic, requested_by: 
     await queue(session, epic, GENERATE_CARDS, "changed", requested_by=requested_by)
 
 
+async def _card_generator_model(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    last_run: AgentRun | None,
+) -> tuple[str | None, uuid.UUID | None]:
+    raw_ident = last_run.agent_snapshot.get("model") if last_run is not None and last_run.agent_snapshot else None
+    ident = raw_ident.strip() if isinstance(raw_ident, str) and raw_ident.strip() else None
+    if ident is not None:
+        return ident, None
+    if last_run is not None and last_run.agent_id is not None:
+        agent = await session.get(Agent, last_run.agent_id)
+        if agent is not None and agent.model_id is not None:
+            return None, agent.model_id
+    steps = await project_service.get_steps(session, project_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET)
+    if steps and steps[0].agent.model_id is not None:
+        return None, steps[0].agent.model_id
+    return None, None
+
+
 async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished) -> list[TaskCard]:
     """Applies a finished epic job; returns the cards it created (the caller triggers their column).
 
@@ -302,8 +330,31 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
         return []
     envelope = parse_cards_envelope(msg.output or "")
     if envelope is None:
-        _fail(epic, INVALID_CARDS)
-        return []
+        last_run = await session.scalar(
+            select(AgentRun)
+            .options(selectinload(AgentRun.usage))
+            .where(AgentRun.job_id == msg.job_id)
+            .order_by(AgentRun.step_index.desc())
+            .limit(1)
+        )
+        ident, model_id = await _card_generator_model(session, epic.project_id, last_run)
+        envelope = await discover_envelope.normalize_cards_envelope(
+            session,
+            msg.output or "",
+            project_id=epic.project_id,
+            epic_id=epic.id,
+            agent_model_identifier=ident,
+            agent_model_id=model_id,
+        )
+        if envelope is None:
+            _fail(epic, INVALID_CARDS)
+            return []
+        if last_run is not None:
+            last_run.warnings = [*(last_run.warnings or []), dict(ENVELOPE_NORMALIZED_WARNING)]
+            await session.flush()
+            from app.services.orchestrator import orchestrator
+
+            await orchestrator._broadcast_runs(epic.project_id, [last_run])
     cards = await _create_cards(session, epic, envelope.cards)
     epic.cards_generated_revision = epic.approved_revision
     _done(epic)
@@ -317,10 +368,19 @@ def _fail(epic: Epic, error: str) -> None:
 
 
 def fail_queued_job(epic: Epic, error: str) -> None:
-    """A queued job that cannot be dispatched (no compatible card generator): it leaves the queue and
-    the preparation fails, so "Tentar de novo" queues it again once the pipeline is fixed."""
+    """A queued job that cannot be dispatched (no compatible card generator, a refused clone): it leaves
+    the queue and the preparation fails, so "Tentar de novo" queues it again once the pipeline is fixed."""
     epic.job_queued_at = None
+    epic.waiting_clone_at = None
     _fail(epic, error)
+
+
+def job_state(epic: Epic) -> str | None:
+    """What the API and the events report about the epic's job (US4): waiting for the clone (D2), running,
+    queued for a runner or a slot; None when no job is queued or running."""
+    if epic.waiting_clone_at is not None:
+        return "waiting_clone"
+    return "running" if epic.job_id else "queued" if epic.job_queued_at else None
 
 
 def _done(epic: Epic) -> None:
@@ -328,6 +388,7 @@ def _done(epic: Epic) -> None:
     epic.prepare_error = None
     epic.job_action = None
     epic.job_scope = None
+    epic.waiting_clone_at = None
 
 
 async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any]) -> list[TaskCard]:

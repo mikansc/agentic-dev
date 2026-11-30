@@ -55,12 +55,14 @@ def is_clone(path: Path) -> bool:
 
 
 async def scan(root: Path) -> list[str]:
-    """`owner/repo` of the first-level clones of `root` with a recognizable `origin`, sorted and unique."""
+    """`owner/repo` of the first-level clones of `root` with a recognizable `origin`, sorted and unique.
+
+    Hidden folders are skipped, among them the clones in progress (`.agentic-clone-*`, epic 3a00a718, D7)."""
     if not root.is_dir():
         return []
     slugs: set[str] = set()
     for entry in root.iterdir():
-        if not is_clone(entry):
+        if entry.name.startswith(".") or not is_clone(entry):
             continue
         url = await git.remote_url(entry)
         slug = normalize_remote(url) if url else None

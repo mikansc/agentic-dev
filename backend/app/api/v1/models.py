@@ -40,7 +40,7 @@ async def update_model(model_id: uuid.UUID, data: ModelUpdate, session: SessionD
 
 @router.delete("/{model_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=manage)
 async def delete_model(model_id: uuid.UUID, session: SessionDep, confirm_title: str | None = None) -> Response:
-    """Unused models go without confirmation; models in use need `confirm_title` to repeat the title."""
+    """Unused models go without confirmation; models in use (by agents or instance settings) need `confirm_title` to repeat the title."""
     await _notify(await service.delete_model(session, model_id, confirm_title))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

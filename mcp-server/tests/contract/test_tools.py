@@ -659,7 +659,14 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
 
 async def test_list_models_returns_a_page_of_summaries(mcp: Client, mock_api: MockApi) -> None:
     models = [
-        {"id": f"m{i}", "title": f"Modelo {i}", "identifier": f"id-{i}", "harness": "claude", "usage_count": i}
+        {
+            "id": f"m{i}",
+            "title": f"Modelo {i}",
+            "identifier": f"id-{i}",
+            "harness": "claude" if i % 2 == 0 else "litellm",
+            "instructor_mode": "auto" if i % 2 == 0 else "json",
+            "usage_count": i,
+        }
         for i in range(3)
     ]
     mock_api.respond("GET /models", models)
@@ -667,10 +674,29 @@ async def test_list_models_returns_a_page_of_summaries(mcp: Client, mock_api: Mo
     assert not is_error, text
     page = json.loads(text)
     assert page["items"] == [
-        {"id": "m1", "title": "Modelo 1", "identifier": "id-1", "harness": "claude"},
-        {"id": "m2", "title": "Modelo 2", "identifier": "id-2", "harness": "claude"},
+        {"id": "m1", "title": "Modelo 1", "identifier": "id-1", "harness": "litellm", "instructor_mode": "json"},
+        {"id": "m2", "title": "Modelo 2", "identifier": "id-2", "harness": "claude", "instructor_mode": "auto"},
     ]
     assert page["next_offset"] is None
+
+
+async def test_structured_output_and_agent_model_descriptions(mcp: Client) -> None:
+    catalog = await tools(mcp)
+
+    list_models_desc = catalog["list_models"].description or ""
+    assert "instructor_mode" in list_models_desc
+    assert 'harness="claude"' in list_models_desc
+    assert 'harness="litellm"' in list_models_desc
+
+    settings_desc = catalog["get_global_settings"].description or ""
+    assert "structured_output_model_id" in settings_desc
+    assert "structured_output_model" in settings_desc
+
+    for name in ("create_agent", "update_agent"):
+        tool_def = catalog[name]
+        assert 'harness="claude"' in (tool_def.description or ""), name
+        model_prop = tool_def.input_schema["properties"]["model_id"]
+        assert 'harness="claude"' in model_prop["description"], name
 
 
 async def test_kanban_board_filters_by_column_and_sorts(mcp: Client, mock_api: MockApi) -> None:
@@ -843,6 +869,7 @@ async def test_instructions_explain_waiting_slot_and_queued() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "`waiting_slot`" in INSTRUCTIONS and "aguardando vaga" in INSTRUCTIONS
+    assert "`waiting_clone`" in INSTRUCTIONS and "aguardando clone" in INSTRUCTIONS
     assert "começa sozinho" in INSTRUCTIONS
     assert "`queued` continua" in INSTRUCTIONS and "sem runner online" in INSTRUCTIONS
 

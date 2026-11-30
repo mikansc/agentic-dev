@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+
+from app.models.enums import REQUIRED_URL_PROVIDERS, ProviderKind
 
 NAME_MAX = 200
 URL_MAX = 500
@@ -39,6 +41,12 @@ def validate_base_url(value: str) -> str:
     return value
 
 
+def _optional_base_url(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    return validate_base_url(value)
+
+
 def _token(value: str) -> str:
     # The messages never repeat the value: it is a secret.
     value = value.strip()
@@ -53,12 +61,21 @@ class ProviderProfileCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(max_length=NAME_MAX)
-    base_url: str
+    provider: ProviderKind = ProviderKind.ANTHROPIC
+    base_url: str | None = Field(default=None, validate_default=True)
     token: str = Field(repr=False)
 
     check_name = field_validator("name")(_name)
-    check_base_url = field_validator("base_url")(validate_base_url)
     check_token = field_validator("token")(_token)
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url(cls, value: str | None, info: ValidationInfo) -> str | None:
+        normalized = _optional_base_url(value)
+        provider = info.data.get("provider")
+        if provider in REQUIRED_URL_PROVIDERS and normalized is None:
+            raise ValueError("base_url is required for this provider")
+        return normalized
 
 
 class ProviderProfileUpdate(BaseModel):
@@ -67,6 +84,7 @@ class ProviderProfileUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, max_length=NAME_MAX)
+    provider: ProviderKind | None = None
     base_url: str | None = None
     token: str | None = Field(default=None, repr=False)
 
@@ -78,7 +96,7 @@ class ProviderProfileUpdate(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _base_url(cls, value: str | None) -> str | None:
-        return None if value is None else validate_base_url(value)
+        return _optional_base_url(value)
 
     @field_validator("token")
     @classmethod
@@ -93,7 +111,8 @@ class ProviderProfileRead(BaseModel):
 
     id: uuid.UUID
     name: str
-    base_url: str
+    provider: ProviderKind
+    base_url: str | None
     token_configured: bool
     created_at: datetime
     updated_at: datetime

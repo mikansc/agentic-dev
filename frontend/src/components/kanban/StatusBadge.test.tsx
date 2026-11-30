@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { renderWithProviders } from '../../test/utils';
-import { queuedLabel, StatusBadge } from './StatusBadge';
+import { queuedLabel, StatusBadge, WAITING_CLONE_HINT } from './StatusBadge';
 
 describe('StatusBadge for queued cards (D13)', () => {
   it('says "Aguardando seu runner" on the current user\'s card', () => {
@@ -23,6 +23,13 @@ describe('StatusBadge for queued cards (D13)', () => {
   it('keeps the generic label while the requester or the current user is unknown', () => {
     expect(queuedLabel(null, 'u1')).toBe('Aguardando runner');
     expect(queuedLabel({ id: 'u1', name: 'Ana' }, undefined)).toBe('Aguardando runner');
+  });
+
+  it('says "Aguardando clone" for a card waiting for the project\'s clone, with no progress (RF-05)', () => {
+    renderWithProviders(<StatusBadge status="waiting_clone" requestedBy={{ id: 'u1', name: 'Ana' }} currentUserId="u1" />);
+    const badge = screen.getByText('Aguardando clone');
+    expect(badge).toHaveAttribute('data-status', 'waiting_clone');
+    expect(badge).toHaveAttribute('title', WAITING_CLONE_HINT);
   });
 
   it('leaves the other statuses as they were', () => {

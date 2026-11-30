@@ -190,6 +190,8 @@ def test_queued_card_starts_when_runner_repos_adds_its_project(client: TestClien
         ws.send_json(_register(token["token"], []))
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
         assert sync_runner(ws) == []
+        # Online without the clone, the card waits for it (epic 3a00a718, D1); the clone appearing resumes it.
+        assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "waiting_clone"
         ws.send_json({"type": "RUNNER_REPOS", "repos": ["acme/demo"]})
         received = sync_runner(ws)
         assert [m["type"] for m in received] == ["WORKTREE_SYNC", "JOB_DISPATCH"]

@@ -55,6 +55,17 @@ describe('LogViewer', () => {
     expect(await screen.findByRole('button', { name: /interromper/i })).toBeInTheDocument();
   });
 
+  it('cancels the wait of a card waiting for the clone, and it cannot be edited meanwhile (RF-23)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const cancel = vi.spyOn(api, 'cancelCard').mockResolvedValue(makeCard({ status: 'cancelled', column: 'backlog' }));
+    renderWithProviders(<LogViewer card={makeCard({ status: 'waiting_clone', column: 'backlog' })} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /cancelar espera/i }));
+    expect(cancel).toHaveBeenCalledWith('card-1');
+  });
+
   it('shows the agents of the column above the card actions', async () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);

@@ -41,7 +41,7 @@ describe('ModelDeleteDialog', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(remove).toHaveBeenCalledWith('m1', undefined);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    for (const queryKey of [['models'], ['agents'], ['pipeline'], ['boardPipeline'], ['cardChain']]) {
+    for (const queryKey of [['models'], ['agents'], ['pipeline'], ['boardPipeline'], ['cardChain'], ['appSettings']]) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey });
     }
   });
@@ -146,5 +146,51 @@ describe('ModelDeleteDialog', () => {
     renderWithProviders(<ModelDeleteDialog model={makeModel()} onClose={() => {}} />, client);
     expect(await screen.findByLabelText('Digite o título do modelo para confirmar')).toBeInTheDocument();
     expect(usage).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires typed title confirmation when used_in_settings is true even with zero agent usages', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+    const remove = vi.spyOn(api, 'deleteModel').mockResolvedValue(undefined);
+    const { client, onClose } = renderDialog(makeModel({ used_in_settings: true }));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    const input = await screen.findByLabelText('Digite o título do modelo para confirmar');
+    expect(screen.getByText(/Sem modelo padrão/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
+
+    const submit = screen.getByRole('button', { name: 'Excluir definitivamente' });
+    expect(submit).toBeDisabled();
+    await userEvent.type(input, 'Sonnet');
+    await userEvent.click(submit);
+
+    expect(remove).toHaveBeenCalledWith('m1', 'Sonnet');
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['appSettings'] });
+  });
+
+  it('switches to title confirmation when 409 reports used_in_settings', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+    const remove = vi
+      .spyOn(api, 'deleteModel')
+      .mockRejectedValueOnce(
+        apiError(409, {
+          detail: 'Model is used in settings',
+          code: 'model_in_use',
+          usages: [],
+          used_in_settings: true,
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+    const { onClose } = renderDialog();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+
+    const input = await screen.findByLabelText('Digite o título do modelo para confirmar');
+    expect(screen.getByRole('alert')).toHaveTextContent('passou a ser usado nas Configurações globais');
+    expect(screen.getByText(/Sem modelo padrão/)).toBeInTheDocument();
+
+    await userEvent.type(input, 'Sonnet{Enter}');
+    expect(remove).toHaveBeenLastCalledWith('m1', 'Sonnet');
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });

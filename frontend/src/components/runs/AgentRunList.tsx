@@ -105,6 +105,10 @@ export const WARNING_TEXT: Record<string, string> = {
   chain_input_truncated: 'A resposta do passo anterior era longa demais e foi truncada.',
   permission_denied: 'O agente teve ações negadas por falta de permissão.',
   handoff_truncated: 'O handoff recebido era longo demais e foi truncado no prompt.',
+  handoff_retried: 'O bloco de handoff precisou ser corrigido em uma retomada somente leitura no runner.',
+  handoff_unparsed: 'O bloco de handoff não pôde ser lido diretamente no runner e foi encaminhado à plataforma.',
+  handoff_normalized: 'O handoff foi normalizado automaticamente pela plataforma.',
+  envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
 };
 
 const UsageLine = styled.span`

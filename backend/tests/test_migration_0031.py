@@ -1,4 +1,4 @@
-"""0027 adds task_cards.agentic_execution, true for existing and new cards (execução agêntica por card, D2)."""
+"""0031 adds task_cards.agentic_execution, true for existing and new cards (execução agêntica por card, D2)."""
 
 import sqlite3
 import uuid
@@ -27,7 +27,7 @@ def _card(conn: sqlite3.Connection, project: str, board: str, number: int) -> st
 def test_upgrade_defaults_existing_and_new_cards_to_true(tmp_path: Path) -> None:
     db = tmp_path / "m.db"
     cfg = alembic_config(db)
-    command.upgrade(cfg, "0026")
+    command.upgrade(cfg, "0030")
     with sqlite3.connect(db) as conn:
         project, board = _id(), _id()
         conn.execute(
@@ -42,7 +42,7 @@ def test_upgrade_defaults_existing_and_new_cards_to_true(tmp_path: Path) -> None
         existing = _card(conn, project, board, 1)
         conn.commit()
 
-    command.upgrade(cfg, "0027")
+    command.upgrade(cfg, "0031")
     with sqlite3.connect(db) as conn:
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(task_cards)")}
         assert columns["agentic_execution"][3] == 1  # NOT NULL
@@ -52,8 +52,8 @@ def test_upgrade_defaults_existing_and_new_cards_to_true(tmp_path: Path) -> None
         new = _card(conn, project, board, 2)
         assert conn.execute("SELECT agentic_execution FROM task_cards WHERE id = ?", (new,)).fetchone() == (1,)
 
-    command.downgrade(cfg, "0026")
+    command.downgrade(cfg, "0030")
     with sqlite3.connect(db) as conn:
         assert "agentic_execution" not in {row[1] for row in conn.execute("PRAGMA table_info(task_cards)")}
 
-    command.upgrade(cfg, "0027")
+    command.upgrade(cfg, "0031")

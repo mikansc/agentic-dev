@@ -81,4 +81,38 @@ describe('AgentForm', () => {
       expect(update.mock.calls[0]![1]).toBe('a');
     });
   });
+
+  describe('seletor de modelos (FR-011)', () => {
+    it('excludes litellm platform-only models and lists only claude models', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([
+        makeModel({ id: 'sonnet', title: 'Claude Sonnet', identifier: 'claude-sonnet-5', harness: 'claude' }),
+        makeModel({
+          id: 'gpt-mini',
+          title: 'GPT-4o Mini',
+          identifier: 'gpt-4o-mini',
+          harness: 'litellm',
+          provider_profile_id: 'pp1',
+        }),
+        makeModel({
+          id: 'gemini-flash',
+          title: 'Gemini Flash',
+          identifier: 'gemini-2.5-flash',
+          harness: 'litellm',
+          provider_profile_id: 'pp2',
+        }),
+        makeModel({ id: 'opus', title: 'Claude Opus', identifier: 'claude-opus-4', harness: 'claude' }),
+      ]);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+
+      await screen.findByRole('option', { name: 'Claude Sonnet' });
+      const select = screen.getByLabelText('Modelo') as HTMLSelectElement;
+      expect(Array.from(select.options).map((o) => o.text)).toEqual([
+        'modelo padrão',
+        'Claude Sonnet',
+        'Claude Opus',
+      ]);
+      expect(screen.queryByRole('option', { name: 'GPT-4o Mini' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'Gemini Flash' })).not.toBeInTheDocument();
+    });
+  });
 });

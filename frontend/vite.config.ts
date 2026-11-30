@@ -10,6 +10,10 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:8000',
       '/ws': { target: 'ws://localhost:8000', ws: true },
+      // API docs on this origin too: "Try it out" with the session cookie passes the Origin check (#154).
+      '/docs': 'http://localhost:8000',
+      '/redoc': 'http://localhost:8000',
+      '/openapi.json': 'http://localhost:8000',
     },
   },
   test: {

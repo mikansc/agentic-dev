@@ -39,6 +39,12 @@ class NoRunnerError(ConflictError):
     code = "runner_offline"
 
 
+class AlreadyClonedError(ConflictError):
+    """"Clonar" on a machine that already has the project's clone (RF-11: never reclone)."""
+
+    code = "already_cloned"
+
+
 class EpicArchivedError(ConflictError):
     """Any change to an archived (read-only) epic or its cards."""
 
@@ -351,15 +357,43 @@ class TechnicalConversationError(ConflictError):
 
 
 class ModelInUseError(ConflictError):
-    """Delete of a model that agents still use; `usages` lists them and `confirm_title` must repeat the title."""
+    """Delete of a model that agents or instance settings still use; `usages` lists them and `confirm_title` must repeat the title."""
 
     code = "model_in_use"
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        usages: list[dict[str, Any]] | None = None,
+        used_in_settings: bool = False,
+        **extra: Any,
+    ) -> None:
+        super().__init__(
+            detail,
+            usages=usages if usages is not None else [],
+            used_in_settings=used_in_settings,
+            **extra,
+        )
+        self.used_in_settings = used_in_settings
+
+
+class ModelProfileRequiredBySettingsError(ConflictError):
+    """Clearing `provider_profile_id` of a model selected in `AppSettings.structured_output_model_id` (FR-012)."""
+
+    code = "model_used_in_settings"
 
 
 class ProviderProfileInUseError(ConflictError):
     """Delete of a provider profile that catalog models still use; `models` lists them."""
 
     code = "provider_profile_in_use"
+
+
+class ProviderProfileClaudeModelsError(ConflictError):
+    """Changing a profile's `provider` away from `anthropic` while `harness='claude'` models still use it (FR-009)."""
+
+    code = "provider_profile_claude_models"
 
 
 class ProviderProfileUnavailableError(DomainError):

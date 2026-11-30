@@ -10,6 +10,7 @@ import { api, errorMessage } from '../../services/api';
 import { ErrorText, Muted } from '../../styles/ui';
 import type { Project, TaskCard } from '../../types/api';
 import { ToastProvider } from '../common/Toast';
+import { CloneConfirmationModal } from '../projects/CloneConfirmationModal';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
 import { LogViewer } from '../terminal/LogViewer';
 
@@ -17,6 +18,8 @@ export interface ProjectContextValue {
   project: Project;
   connected: boolean;
   openCard: (card: TaskCard) => void;
+  /** Opens again the clone confirmation this tab closed without answering (epic 3a00a718, D12). */
+  reviewClone?: () => void;
 }
 
 const ProjectDescription = styled.p`
@@ -58,6 +61,7 @@ export function ProjectLayout() {
   });
   const { ready, touch, remove } = useRecentProjects(undefined);
   const [openCard, setOpenCard] = useState<TaskCard | null>(null);
+  const [cloneDismissed, setCloneDismissed] = useState<string | null>(null);
   const notFound = isAxiosError(project.error) && project.error.response?.status === 404;
   const loaded = project.data;
   const { connected } = useProjectStatusSync(projectId, loaded);
@@ -75,7 +79,9 @@ export function ProjectLayout() {
   if (!loaded) return <Muted>Carregando projeto…</Muted>;
 
   return (
-    <ProjectContext.Provider value={{ project: loaded, connected, openCard: setOpenCard }}>
+    <ProjectContext.Provider
+      value={{ project: loaded, connected, openCard: setOpenCard, reviewClone: () => setCloneDismissed(null) }}
+    >
       <ToastProvider>
         <header>
           <h1 style={{ margin: 0, fontSize: 20 }}>{loaded.name}</h1>
@@ -88,6 +94,7 @@ export function ProjectLayout() {
         )}
         <Outlet />
         {openCard && <LogViewer key={openCard.id} card={openCard} onClose={() => setOpenCard(null)} />}
+        <CloneConfirmationModal projectId={projectId} dismissed={cloneDismissed} onDismiss={setCloneDismissed} />
       </ToastProvider>
     </ProjectContext.Provider>
   );

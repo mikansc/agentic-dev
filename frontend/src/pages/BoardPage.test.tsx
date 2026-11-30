@@ -3,7 +3,14 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RUNNER_OFFLINE_LINK, RUNNER_OFFLINE_TEXT } from '../components/kanban/RunnerOfflineBanner';
+import {
+  CLONE_MISSING_LINK,
+  CLONE_RESCAN_LABEL,
+  CLONE_MISSING_TEXT,
+  CLONE_REVIEW_LABEL,
+  RUNNER_OFFLINE_LINK,
+  RUNNER_OFFLINE_TEXT,
+} from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import {
@@ -19,6 +26,7 @@ import {
   withProject,
 } from '../test/utils';
 import type { TaskCard } from '../types/api';
+import { ProjectContext } from '../components/layout/ProjectLayout';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 const main = makeBoard();
@@ -332,6 +340,66 @@ describe('BoardPage runner offline banner', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument());
     expect(screen.getByText('Executando')).toBeInTheDocument();
+  });
+
+  // Epic 3a00a718, D12: with a runner online, the own cards wait for the project's clone, not for a runner.
+  it('tells a card waiting for the clone from one waiting for a runner', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    renderBoard([{ ...mine, status: 'waiting_clone' }]);
+    const banner = await screen.findByTestId('clone-missing-banner');
+    expect(banner).toHaveTextContent(CLONE_MISSING_TEXT);
+    expect(within(banner).getByRole('link', { name: CLONE_MISSING_LINK })).toHaveAttribute(
+      'href',
+      '/projects/p1/settings',
+    );
+    expect(screen.getByText('Aguardando clone')).toBeInTheDocument();
+    expect(screen.queryByTestId('runner-offline-banner')).not.toBeInTheDocument();
+  });
+
+  it('reopens the clone confirmation from the banner while the request waits', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    vi.spyOn(api, 'getBoard').mockResolvedValue([{ ...mine, status: 'waiting_clone' }]);
+    vi.spyOn(api, 'getPendingClone').mockResolvedValue({
+      request_id: 'req-1',
+      project_id: 'p1',
+      project_name: 'Demo',
+      repo: 'acme/demo',
+      machines: [],
+      runner_id: null,
+      created_at: '2026-11-17T12:00:00Z',
+    });
+    const reviewClone = vi.fn();
+    renderWithProviders(
+      <ProjectContext.Provider value={{ project: makeProject(), connected: true, openCard: () => {}, reviewClone }}>
+        <BoardPage />
+      </ProjectContext.Provider>,
+      { route: '/projects/p1/board', path: '/projects/:projectId/board' },
+    );
+    await userEvent.click(await screen.findByRole('button', { name: CLONE_REVIEW_LABEL }));
+    expect(reviewClone).toHaveBeenCalled();
+  });
+
+  // RF-26, RF-28: the persistent warning asks every online machine of the user to scan its root now.
+  it('"Verificar agora" in the clone banner rescans the online machines', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner(),
+      makeRunner({ id: 'r2', name: 'desktop' }),
+      makeRunner({ id: 'r3', name: 'off', online: false }),
+    ]);
+    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue({} as never);
+    renderBoard([{ ...mine, status: 'waiting_clone' }]);
+    const banner = await screen.findByTestId('clone-missing-banner');
+    await userEvent.click(within(banner).getByRole('button', { name: CLONE_RESCAN_LABEL }));
+    await waitFor(() => expect(rescan).toHaveBeenCalledTimes(2));
+    expect(rescan).toHaveBeenCalledWith('p1', 'r1');
+    expect(rescan).toHaveBeenCalledWith('p1', 'r2');
+  });
+
+  it('does not show the clone banner for a colleague\'s card waiting for the clone', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    renderBoard([{ ...theirs, status: 'waiting_clone' }]);
+    expect(await screen.findByText('Aguardando clone')).toBeInTheDocument();
+    expect(screen.queryByTestId('clone-missing-banner')).not.toBeInTheDocument();
   });
 
   it('goes away when the own card leaves queued even before the runner list refreshes', async () => {

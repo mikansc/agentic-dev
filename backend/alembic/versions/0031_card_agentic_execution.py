@@ -4,8 +4,8 @@ Adds `agentic_execution` (NOT NULL, default true) to `task_cards`. Existing card
 behaviour: entering a column, auto-advance and the end of a job still dispatch agents. Downgrade drops
 the column and every card's value is lost.
 
-Revision ID: 0027
-Revises: 0026
+Revision ID: 0031
+Revises: 0030
 Create Date: 2026-11-29
 """
 from collections.abc import Sequence
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0027"
-down_revision: str | None = "0026"
+revision: str = "0031"
+down_revision: str | None = "0030"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

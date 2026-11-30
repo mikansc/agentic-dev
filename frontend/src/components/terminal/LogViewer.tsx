@@ -29,11 +29,12 @@ import { CardHandoff } from '../runs/CardHandoff';
 import { Modal } from '../layout/Modal';
 import { Terminal } from './Terminal';
 
-// `waiting_slot` stays out: the card starts on its own when a slot frees (feature 028); moving it leaves the queue.
+// `waiting_slot` and `waiting_clone` stay out: the card starts on its own when a slot frees (feature 028) or the clone
+// ends (epic 3a00a718); moving it leaves the wait.
 export const RETRYABLE: ReadonlySet<CardStatus> = new Set<CardStatus>(['failed', 'runner_disconnected', 'cancelled', 'queued']);
 
 /** Statuses with a job about to run or running: the card can't be edited or deleted (backend answers 409). */
-const ACTIVE: ReadonlySet<CardStatus> = new Set<CardStatus>(['running', 'queued', 'waiting_slot']);
+const ACTIVE: ReadonlySet<CardStatus> = new Set<CardStatus>(['running', 'queued', 'waiting_slot', 'waiting_clone']);
 
 /** Edit, (un)link and delete only apply to cards waiting in the Backlog (FR-005, FR-013). */
 export function canEdit(card: TaskCard): boolean {
@@ -212,6 +213,12 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         {card.status === 'running' && (
           <Button $variant="danger" onClick={() => action.mutate('cancel')} disabled={action.isPending}>
             <Square size={14} /> Interromper
+          </Button>
+        )}
+        {card.status === 'waiting_clone' && (
+          // Leaves the wait only: the clone goes on (RF-23).
+          <Button $variant="danger" onClick={() => action.mutate('cancel')} disabled={action.isPending}>
+            <Square size={14} /> Cancelar espera
           </Button>
         )}
         {RETRYABLE.has(card.status) && (

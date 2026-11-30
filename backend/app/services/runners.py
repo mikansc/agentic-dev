@@ -123,7 +123,8 @@ async def owned(session: AsyncSession, owner_id: uuid.UUID, runner_id: uuid.UUID
     return runner
 
 
-def _stored_projects(runner: Runner) -> set[uuid.UUID]:
+def stored_projects(runner: Runner) -> set[uuid.UUID]:
+    """Projects the machine served when it last reported its clones (kept in `system_info`)."""
     found: set[uuid.UUID] = set()
     for value in runner.system_info.get("projects", []):
         try:
@@ -144,7 +145,7 @@ async def read_runners(
     runners = list(
         (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
     )
-    served = {r.id: live[r.id].projects if r.id in live else _stored_projects(r) for r in runners}
+    served = {r.id: live[r.id].projects if r.id in live else stored_projects(r) for r in runners}
     wanted = set().union(*served.values()) if served else set()
     names: dict[uuid.UUID, str] = {}
     if wanted:

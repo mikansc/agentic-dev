@@ -175,7 +175,7 @@ Decisão registrada em
 
 ## Agentes e pipelines
 
-Os agentes são cadastrados uma vez por projeto em **Propriedades → Agentes** (nome, descrição, modelo, prompt, skills) e
+Os agentes são cadastrados uma vez por projeto em **Propriedades → Agentes** (nome, descrição, modelo compatível com CLI `claude`, prompt, skills) e
 selecionados nos pipelines do projeto (**Propriedades → Pipelines**: Discover, Técnico e Geração de cards) e
 de cada coluna de cada quadro (**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
 "usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
@@ -191,9 +191,9 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 [Execução em paralelo e worktrees](#execução-em-paralelo-e-worktrees)), nunca para o seu clone.
 
 Por padrão cada agente é executado com
-`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} -- <prompt>`; troque com a variável
+`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- <prompt>`; troque com a variável
 `AGENTIC_AGENT_COMMAND` (definida antes do `start`)
-(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}` e `{tool_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
+(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}`, `{tool_flags}` e `{session_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; `{session_flags}` fica vazio na 1ª tentativa e envia `--resume <session_id>` na retomada de handoff; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
 nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
 
@@ -258,14 +258,21 @@ Decisão registrada em
 
 Em **Propriedades → Quadros Kanban**, cada coluna pode **produzir** e/ou **consumir** handoff (tudo vem
 desligado). Numa coluna produtora, o último agente recebe a instrução de terminar com um bloco
-`<handoff>{"summary", "decisions", "pending", "risks"}</handoff>`. Se o bloco faltar ou for inválido, a coluna
-falha; se a cadeia terminar com sucesso, uma nova versão do handoff é gravada no card. Uma coluna consumidora
+`<handoff>{"summary", "decisions", "pending", "risks"}</handoff>`. Se o bloco faltar ou for inválido e houver
+sessão retomável (sem `command` próprio), o runner faz até **1 retomada somente leitura** com `--resume` sob
+`WorkspaceGuard` (`handoff_retried`, preservando a 1ª resposta e somando o consumo); se persistir inválido (ou
+sem sessão), o runner preserva `commit_hash` e `pr_url` e envia a resposta bruta (`handoff_unparsed`) ao
+backend, que tenta normalizá-la via `Instructor` + `LiteLLM` (`handoff_normalized`) sem inventar conteúdo —
+somente quando irrecuperável a execução e o card ficam `failed`. O mesmo normalizador multi-provedor atua como
+fallback em fechamentos de PRD e blocos estruturados do Discover, decisões do Refinamento Técnico e Geração de
+Cards (`envelope_normalized`). Se a cadeia terminar com handoff válido, uma nova versão é gravada no card. Uma coluna consumidora
 entrega ao seu **primeiro** agente a versão mais recente da última outra coluna que produziu; sem nenhuma, o
 card fica `failed` ("Handoff indisponível") e nenhum job é enviado. A aba **Handoff** do card mostra as versões
 e permite editar ou criar uma (gera uma versão humana, só com o card parado). Ao ligar o consumo na Review, a
 tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do handoff. Pelo MCP:
-`get_card_handoff` e `update_card_handoff`. Requer runner com protocolo 5. Decisão registrada em
-[`specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`](specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md).
+`get_card_handoff` e `update_card_handoff`. Requer runner com protocolo 5 ou superior. Decisões registradas em
+[`specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`](specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md) e
+[`specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`](specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md).
 
 ### Execução em paralelo e worktrees
 
@@ -297,8 +304,10 @@ em [`specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`](specs/028
 ## Consumo do Claude
 
 A aba **Consumo** das **Propriedades** do projeto (`/projects/<id>/settings/usage`) mostra os tokens e o custo
-estimado das execuções do Claude feitas pelo runner naquele projeto: passos de agente em cards, geração de
-cards dos épicos e turnos do Discover e da conversa técnica (execuções antigas de fases de entrega continuam
+estimado das execuções naquele projeto: passos de agente em cards, geração de
+cards dos épicos, turnos do Discover e da conversa técnica no runner e chamadas de **normalização estruturada**
+executadas diretamente pelo backend (origem **Plataforma**, `source: "backend"`, estágio `structured_fallback`,
+associadas ao projeto e ao épico quando aplicável; execuções antigas de fases de entrega continuam
 na conta). O consumo é sempre do projeto aberto, sem filtro de projeto. Os filtros
 (período, agente, origem e status) ficam na URL e as datas seguem o fuso do navegador. Links antigos para
 `/usage` redirecionam para essa aba (do projeto do link ou do último usado). A aba traz:
@@ -310,7 +319,7 @@ na conta). O consumo é sempre do projeto aberto, sem filtro de projeto. Os filt
 
 O detalhe do card mostra o consumo de cada run e o total do card.
 
-O custo é o `total_cost_usd` que o próprio Claude Code calcula com **preços de API**. Em assinatura Pro/Max
+O custo das runs no runner é o `total_cost_usd` que o próprio Claude Code calcula com **preços de API** (ou o cálculo pelos preços do catálogo de modelos nas chamadas de **Plataforma**). Em assinatura Pro/Max
 ele não é o valor cobrado, por isso aparece sempre como **custo estimado**. Uma run interrompida antes do
 fim registra os tokens consumidos até ali, sem custo ("consumo parcial"). Agentes com comando customizado, ou
 runners anteriores a esta versão, aparecem como "sem dados de uso". Só execuções a partir desta versão entram
@@ -344,8 +353,9 @@ projeto ali não sai das configurações.
 
 | Endereço | Página |
 |----------|--------|
-| `/settings/globals` | Configurações globais: nome da instância e avanço automático padrão de novos projetos (`/settings` abre esta) |
-| `/settings/tokens` | Tokens de acesso pessoais (servidor MCP) |
+| `/settings/globals` | Configurações globais: nome da instância, avanço automático padrão e modelo padrão de normalização (`/settings` abre esta) |
+| `/settings/models` | Perfis de Provedor e Catálogo de Modelos |
+| `/settings/tokens` | Tokens de acesso pessoais (servidor MCP e runner) |
 | `/settings/users` | Usuários e auditoria (administradores) |
 
 `/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
@@ -413,18 +423,67 @@ Como criar os Apps (um de produção, outro de desenvolvimento local) e validar 
 ## Configurações globais
 
 **Configurações globais** fica em `/settings/globals` (menu do avatar → **Configurações**). Todos veem os valores;
-só quem tem `settings.manage` (administradores) altera, descarta ou restaura os padrões.
+só quem tem `settings.manage` (administradores) altera, testa a extração, descarta ou restaura os padrões.
 
 - **Nome da instância** (1 a 60 caracteres): aparece na marca da navbar e no fim do título das abas.
   Enquanto nenhum nome for salvo, vale `AGENTIC_APP_NAME` (padrão `Agentic Dev Control Plane`); o nome
   salvo prevalece sobre a variável. Para manter o nome curto antigo, use `AGENTIC_APP_NAME="Agentic Dev"`.
 - **Avanço automático padrão** (Backlog, To Do, Doing, Review e Staging): copiado para as colunas de cada
   quadro criado depois, inclusive o quadro inicial de novos projetos. Quadros existentes não mudam.
-- **Restaurar padrões**: pede confirmação, volta o nome a seguir `AGENTIC_APP_NAME` e desliga todas as colunas.
+- **Saídas estruturadas**: define opcionalmente o **Modelo padrão de normalização** (qualquer modelo do catálogo
+  com Perfil de Provedor vinculado) para o fallback via `Instructor` + `LiteLLM` no backend. Sem modelo padrão,
+  o backend usa automaticamente o modelo e o perfil do próprio agente quando disponível (ou mantém o fallback
+  inativo se o agente usar apenas login local do CLI). O botão **Testar extração estruturada** valida o modelo
+  selecionado antes ou depois de salvar, exibindo status, modo efetivo, tokens e latência sem gravar consumo em
+  projetos. Enquanto selecionado aqui, o modelo é tratado como "em uso" (não permite remover seu Perfil de
+  Provedor e pede confirmação pelo título ao excluir do catálogo).
+- **Restaurar padrões**: pede confirmação, volta o nome a seguir `AGENTIC_APP_NAME`, desliga todas as colunas e
+  limpa o modelo padrão de normalização.
 
-API: `GET /api/v1/settings`, `PUT /api/v1/settings` e `POST /api/v1/settings/reset` (as duas últimas
-respondem `403` sem `settings.manage`). Decisão registrada em
-[`specs/009-global-app-settings/adr-0006-global-app-settings.md`](specs/009-global-app-settings/adr-0006-global-app-settings.md).
+API: `GET /api/v1/settings`, `PUT /api/v1/settings`, `POST /api/v1/settings/reset` e
+`POST /api/v1/settings/structured-output/test` (as três últimas respondem `403` sem `settings.manage`). Decisão
+registrada em [`specs/009-global-app-settings/adr-0006-global-app-settings.md`](specs/009-global-app-settings/adr-0006-global-app-settings.md).
+
+### Perfis de provedor e catálogo de modelos
+
+A página **Modelos** (`/settings/models`) reúne os **Perfis de Provedor** e o **Catálogo de Modelos** da
+instância (edição restrita a `settings.manage`):
+
+- **Perfis de Provedor** (`/api/v1/provider-profiles`): guardam credenciais cifradas com Fernet (somente escrita;
+  nunca expostas em respostas, logs ou diagnósticos) para 7 provedores suportados — `Anthropic` (padrão em novos
+  cadastros e mantido nos perfis pré-existentes), `OpenAI`, `Gemini`, `DeepSeek` e `OpenRouter` (com **URL base
+  opcional**, usando o endereço oficial padrão quando em branco) e `Ollama` e `OpenAI Compatível (Custom)` (com
+  **URL base obrigatória**). Enquanto houver modelos `claude` vinculados a um perfil `Anthropic`, trocar o
+  provedor para outro retorna `409`.
+- **Catálogo de Modelos** (`/api/v1/models`): define título, identificador único, preços por milhão de tokens
+  (input/output), **tipo de execução** (`harness`, fixado na criação e somente leitura na edição: `claude` para
+  agentes CLI no runner + plataforma, aceitando perfil `Anthropic` ou nenhum; `litellm` exclusivo para chamadas da
+  plataforma, exigindo Perfil de Provedor e bloqueado em Agentes de projeto) e **modo de extração estruturada**
+  (`instructor_mode`: `auto`, `tools`, `json` ou `md_json`). Cada linha com Perfil de Provedor traz a ação
+  **Testar extração estruturada**.
+
+Decisão registrada em
+[`specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`](specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md).
+
+## Documentação da API (Swagger)
+
+O backend serve a especificação OpenAPI em `/openapi.json`, o Swagger UI em `/docs` e o ReDoc em `/redoc`. Em
+dev, abra pelo endereço do frontend (`http://localhost:5173/docs`): o Vite encaminha as três rotas ao backend, e
+o "Try it out" com a sessão do navegador passa na checagem de `Origin` das escritas. Em `http://localhost:8000/docs`
+as escritas com o cookie respondem `403 origin_not_allowed`.
+
+O botão **Authorize** aceita um token de acesso (`BearerAuth`, cole o `agd_pat_...` sem o `Bearer`), que dispensa
+a checagem de `Origin` e fica salvo ao recarregar a página. Valem as regras de sempre: token `read` só lê, token
+`runner` só chega a `/api/v1/runner/whoami` e `/api/v1/tokens*` exige a sessão (`CookieAuth`). WebSockets
+(`/ws/*`) e `/mcp` ficam fora da especificação.
+
+Os erros seguem o schema `ErrorResponse` (`detail` e um `code` estável, mais campos de alguns códigos). Cada
+operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no caminho, `404`; as escritas, `409`.
+
+| Variável (servidor) | Uso |
+| --- | --- |
+| `AGENTIC_OPENAPI_ENABLED` | `false` desliga `/openapi.json`, `/docs` e `/redoc` (respondem 404); padrão `true`. |
+| `AGENTIC_OPENAPI_REQUIRES_LOGIN` | `true` exige a sessão ou um token (exceto `runner`) nas três rotas, que respondem `401` sem credencial; padrão `false`. Entre na UI antes de abrir `/docs`. |
 
 ## Servidor MCP
 
@@ -515,7 +574,7 @@ Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e to
 **Operações (58).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
-`list_agents`, `get_agent`, `list_models` (ID, título, identificador e harness do catálogo de modelos),
+`list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
 `get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
 `get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
@@ -529,7 +588,7 @@ desligada), `set_card_agentic_execution` (liga ou desliga a Execução Agêntica
 card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`, `update_project`,
-`create_agent` e `update_agent` (modelo por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
+`create_agent` e `update_agent` (modelo compatível com `harness="claude"` por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
 e `clear_model=true` volta ao padrão), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
 `produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
@@ -578,6 +637,10 @@ Com o runner novo, agentes com modelo passam a usá-lo de fato, o que pode mudar
 agentes com `command` próprio e templates de `AGENTIC_AGENT_COMMAND` sem `{model_flags}` não mudam. Detalhes na
 [nota de release](docs/releases/cadastro-de-modelos.md).
 
+### Atualizando para saídas estruturadas multi-provedor
+
+A migração `0030` estende Perfis de Provedor (7 provedores, mantendo `Anthropic` nos existentes), Modelos (`harness = "litellm"` e `instructor_mode`) e Configurações (`structured_output_model_id`), sem desconectar runners ativos: o protocolo WebSocket permanece na versão `v9` (sem close `4426`). A normalização via `Instructor`/`LiteLLM` em Discover, Refinamento Técnico e Geração de Cards vale assim que o backend sobe, e a retomada `--resume` somente leitura no Handoff com preservação de `commit_hash` entra em vigor conforme cada máquina atualiza o `agentic-runner`. Detalhes na [nota de release](docs/releases/saidas-estruturadas-instructor.md).
+
 ## Protocolo do Runner
 
 O runner abre a conexão (`/ws/runners`) e envia `RUNNER_REGISTER` com o token e `protocol_version: 8`; nenhuma
@@ -604,7 +667,10 @@ as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DIS
 `pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). Mensagens: `JOB_DISPATCH`,
 `JOB_CANCEL`, `EPIC_DISPATCH`, `DISCOVER_DISPATCH`, `WORKTREE_SYNC`, `WORKTREE_RELEASE` (nuvem → runner); `HEARTBEAT`,
 `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`, `EPIC_FINISHED`, `DISCOVER_FINISHED` (runner →
-nuvem). Detalhes em
+nuvem). A versão 9 (épico 3a00a718, D5) traz o clone pelas propriedades do projeto: `CLONE_REQUEST` (nuvem → runner, sem
+credenciais), `CLONE_PROGRESS`, `CLONE_RESULT` e `REPO_STATS` (runner → nuvem); runners v8 recebem a orientação de
+atualizar e são fechados com `4426`
+([`specs/033-clone-from-project-settings/contracts/runner-protocol.md`](specs/033-clone-from-project-settings/contracts/runner-protocol.md)). Detalhes em
 [`specs/029-epics-replace-deliveries/contracts/runner-protocol.md`](specs/029-epics-replace-deliveries/contracts/runner-protocol.md),
 [`specs/028-runner-worktree-jobs/contracts/runner-protocol.md`](specs/028-runner-worktree-jobs/contracts/runner-protocol.md) e em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e

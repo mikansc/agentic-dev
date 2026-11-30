@@ -284,3 +284,198 @@ def test_card_with_only_a_decision_is_traceable() -> None:
 def test_other_envelopes_are_not_cards() -> None:
     assert parse_cards_envelope(json.dumps({"type": "text", "text": "oi"})) is None
     assert parse_cards_envelope("sem json") is None
+
+
+# ---------- selective chat normalization guard (feature 034, FR-007, SC-004) ----------
+
+
+@pytest.mark.parametrize(
+    "plain_markdown",
+    [
+        "",
+        "   ",
+        "Entendi sua ideia! Vamos refinar os requisitos principais.",
+        "## Resumo\n- Item 1\n- Item 2 com `{variavel}` inline",
+        "Exemplo em Python:\n```python\ndata = {'type': 'questions', 'questions': []}\n```",
+        "Script bash:\n```bash\necho \"hello\"\n```",
+        "TypeScript:\n```ts\ninterface Foo { bar: string }\n```",
+    ],
+)
+def test_looks_like_json_attempt_is_false_for_plain_markdown(plain_markdown: str) -> None:
+    from app.services.discover_envelope import looks_like_json_attempt
+
+    assert looks_like_json_attempt(plain_markdown) is False
+
+
+@pytest.mark.parametrize(
+    "broken_structured",
+    [
+        '{"type": "questions", "questions": [{"header": "Escopo", "question": "Qual?"}]}',
+        '  {\n  "questions": [\n    {"question": "Faltou fechar chave"',
+        'Aqui estão as perguntas:\n```json\n{"type": "questions", "questions": []}\n```',
+        '```json\n{"type": "questions", invalid json',
+        '```\n{"type": "questions", "questions": [{"header": "A"}]}\n```',
+    ],
+)
+def test_looks_like_json_attempt_is_true_for_json_envelope_attempts(broken_structured: str) -> None:
+    from app.services.discover_envelope import looks_like_json_attempt
+
+    assert looks_like_json_attempt(broken_structured) is True
+
+
+# ---------- backend envelope normalization (feature 034, T021) ----------
+
+
+async def test_normalize_envelopes_short_circuit_blank_and_plain_chat_without_llm_calls(
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import uuid
+    from sqlalchemy import func, select
+    from app.core.database import db
+    from app.models import Project, UsageRecord
+    from app.services import structured_output
+    from app.services.discover_envelope import normalize_cards_envelope, normalize_discover_envelope
+    from tests.conftest import reset_database
+
+    reset_database(database_url)
+    calls = 0
+
+    async def fail_if_called(**_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("acompletion should not be called on blank or plain-markdown chat inputs")
+
+    monkeypatch.setattr(structured_output, "acompletion", fail_if_called)
+
+    async with db.session() as session:
+        project = Project(name="NormDemo", repo_url="https://github.com/acme/norm")
+        session.add(project)
+        await session.commit()
+
+        for kind in (CLOSE, TECH_CLOSE, CHAT):
+            assert await normalize_discover_envelope(session, "   \n\t  ", kind, project_id=project.id) is None
+        assert await normalize_cards_envelope(session, "   ", project_id=project.id) is None
+
+        # Plain conversational Markdown in CHAT must never call LLM even when non-empty (SC-004).
+        assert (
+            await normalize_discover_envelope(
+                session,
+                "Vamos refinar o escopo.\n```python\nx = {'type': 'questions'}\n```",
+                CHAT,
+                project_id=project.id,
+            )
+            is None
+        )
+
+        usage_count = await session.scalar(select(func.count(UsageRecord.id)))
+        assert calls == 0
+        assert usage_count == 0
+        assert isinstance(project.id, uuid.UUID)
+
+
+async def test_normalize_envelopes_agent_fallback_and_failed_usage_status(
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+    from sqlalchemy import select
+    from app.core.crypto import encrypt
+    from app.core.database import db
+    from app.models import (
+        InstructorMode,
+        ModelCatalogEntry,
+        ModelHarness,
+        Project,
+        ProviderKind,
+        ProviderProfile,
+        UsageRecord,
+        UsageSource,
+    )
+    from app.services import structured_output
+    from app.services.discover_envelope import normalize_cards_envelope, normalize_discover_envelope
+    from app.services.structured_output import RawCallMetrics, StructuredCallOutcome
+    from tests.conftest import reset_database
+
+    reset_database(database_url)
+
+    async with db.session() as session:
+        project = Project(name="FallbackDemo", repo_url="https://github.com/acme/fallback")
+        profile = ProviderProfile(
+            name="AgentAnthropicProfile",
+            provider=ProviderKind.ANTHROPIC,
+            base_url=None,
+            token_encrypted=encrypt("sk-ant-agent-secret"),
+        )
+        session.add_all([project, profile])
+        await session.flush()
+        agent_model = ModelCatalogEntry(
+            title="Agent Sonnet",
+            identifier="claude-sonnet-4-5",
+            harness=ModelHarness.CLAUDE,
+            instructor_mode=InstructorMode.JSON,
+            provider_profile_id=profile.id,
+            input_price_per_mtok=Decimal("3.00"),
+            output_price_per_mtok=Decimal("15.00"),
+        )
+        session.add(agent_model)
+        await session.commit()
+
+        from litellm.types.utils import Choices, Message, ModelResponse, Usage
+
+        async def ok_text_acompletion(**_kwargs: Any) -> ModelResponse:
+            payload = {"content": {"outcome": "extracted", "data": {"type": "text", "text": "Texto recuperado"}}}
+            return ModelResponse(
+                id="resp_agent_fb",
+                choices=[Choices(index=0, message=Message(role="assistant", content=json.dumps(payload)))],
+                usage=Usage(prompt_tokens=50, completion_tokens=15, total_tokens=65),
+            )
+
+        monkeypatch.setattr(structured_output, "acompletion", ok_text_acompletion)
+        chat_res = await normalize_discover_envelope(
+            session,
+            '```json\n{"type": "text", "text": "Texto recuperado"\n```',
+            CHAT,
+            project_id=project.id,
+            agent_model_identifier="claude-sonnet-4-5",
+        )
+        assert chat_res == TextEnvelope(type="text", text="Texto recuperado")
+
+        # Simulate exhausted retries (`status="failed"` with metrics) -> records `run_status="failed"`.
+        async def failed_extract_or_fail(*_args: Any, **_kwargs: Any) -> StructuredCallOutcome[Any]:
+            return StructuredCallOutcome(
+                status="failed",
+                error="Max retries exceeded",
+                metrics=RawCallMetrics(
+                    model="claude-sonnet-4-5",
+                    provider=ProviderKind.ANTHROPIC,
+                    effective_mode="json",
+                    input_tokens=80,
+                    output_tokens=20,
+                    latency_ms=110,
+                ),
+            )
+
+        monkeypatch.setattr(structured_output, "extract_or_fail", failed_extract_or_fail)
+        cards_res = await normalize_cards_envelope(
+            session,
+            "broken cards output",
+            project_id=project.id,
+            agent_model_id=agent_model.id,
+        )
+        assert cards_res is None
+        await session.commit()
+
+        records = (
+            await session.scalars(
+                select(UsageRecord)
+                .where(UsageRecord.project_id == project.id, UsageRecord.source == UsageSource.BACKEND)
+                .order_by(UsageRecord.occurred_at)
+            )
+        ).all()
+        assert [(r.run_status, r.input_tokens, r.output_tokens) for r in records] == [
+            ("success", 50, 15),
+            ("failed", 80, 20),
+        ]
+
+

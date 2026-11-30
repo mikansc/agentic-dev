@@ -67,6 +67,15 @@ describe('ProjectUsagePanel', () => {
     await waitFor(() => expect(lastQuery()).toMatchObject({ agent: 'a1', project_id: 'p1' }));
   });
 
+  it('offers Plataforma (source=backend) in the source filter and queries backend usage', async () => {
+    render();
+    await screen.findByRole('region', { name: 'Runs' });
+    const sourceSelect = screen.getByRole('combobox', { name: 'Origem' });
+    expect(within(sourceSelect).getByRole('option', { name: 'Plataforma' })).toHaveValue('backend');
+    await userEvent.selectOptions(sourceSelect, 'backend');
+    await waitFor(() => expect(lastQuery()).toMatchObject({ source: 'backend', project_id: 'p1' }));
+  });
+
   it('lists all epics, marks the archived ones and filters by epic or by none', async () => {
     render();
     const epic = await screen.findByRole('combobox', { name: 'Épico' });

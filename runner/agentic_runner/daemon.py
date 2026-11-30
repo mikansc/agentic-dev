@@ -30,7 +30,7 @@ from typing import Any
 
 from agentic_runner import __version__
 from agentic_runner.client import HEARTBEAT_STATUS, AuthenticationError, RunnerClient, RunnerOutdatedError
-from agentic_runner.config import RunnerConfig, ensure_home
+from agentic_runner.config import RunnerConfig, clones_dir, ensure_home
 from agentic_runner.executor import RUNNER_CONFIG_ENV, Executor
 from agentic_runner.logging_setup import LOG_FILE
 
@@ -299,7 +299,7 @@ def serve(
         loop = asyncio.get_running_loop()
         client = RunnerClient(
             config.server_url, config.token, config.name, make_executor, root_dir=config.root_dir,
-            on_status=writer.on_status,
+            markers_dir=clones_dir(home), on_status=writer.on_status,
         )
         holder.append(client)
         client.executor.on_jobs_change = writer.write
