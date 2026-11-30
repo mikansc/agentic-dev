@@ -23,7 +23,11 @@ os quadros (com o prefixo e as chaves das colunas); as tools de Kanban aceitam `
 ex.: SPEC) e, sem ele, usam o quadro padrão. Cada card tem uma chave legível (ex.: SPEC-7), aceita em `card_id` \
 junto com `project_id`. Cards são criados direto no Kanban com `create_card`, avulsos ou vinculados a um épico \
 ativo (`epic_id`, em qualquer quadro); `update_card` e `delete_card` só valem para cards no Backlog sem \
-execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto. O limite de \
+execução. Mover um card de coluna dispara os agentes daquela coluna no runner local do projeto; com `board_id` \
+de outro quadro, o card muda de quadro com nova chave e número, sem disparar agentes e com a Execução Agêntica \
+(`agentic_execution`) desligada. A flag controla só os disparos automáticos: `set_card_agentic_execution` liga ou \
+desliga, `create_card` pode criá-la desligada e `run_card` executa a cadeia da coluna na hora, mesmo com a flag \
+desligada. O limite de \
 jobs simultâneos por runner é global nesta versão; com todas as vagas ocupadas, o card fica em \
 `waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
 significando sem runner online. Com runner online sem o clone do repositório, o card fica em `waiting_clone` \

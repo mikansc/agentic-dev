@@ -31,6 +31,7 @@ from app.models import (
     CardHandoff,
     CardStatus,
     CloneStatus,
+    ColumnRole,
     DiscoverIdea,
     DiscoverMessage,
     DiscoverTurn,
@@ -40,6 +41,7 @@ from app.models import (
     FINAL_KEY,
     HandoffOrigin,
     IdeaKind,
+    KanbanBoard,
     PipelineScope,
     PipelineStep,
     Project,
@@ -87,12 +89,15 @@ from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
 from app.services.discover_envelope import render_transcript
 from app.services.errors import (
+    BoardNotFoundError,
     CardBusyError,
+    CardNotEditableError,
     ConflictError,
     DiscoverAgentMissingError,
     JobRunningError,
     NotFoundError,
     ProviderProfileUnavailableError,
+    ValidationFailed,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,6 +115,10 @@ QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 WAITING_CARD_STATUSES = (*QUEUE_CARD_STATUSES, CardStatus.WAITING_CLONE)
 
 WorktreeKind = Literal["card", "epic"]
+# Why a column was triggered: `auto` is a reaction of the platform (entry in a column, auto-advance,
+# end of a job, epic-created cards) and respects the card's agentic flag; `manual` is a user action
+# (retry, restart, queue drain) that always runs agents (D3, D17).
+ExecutionOrigin = Literal["auto", "manual"]
 
 # Owners whose slot lock the current task already holds: `drain_queue` dispatches through the same
 # code as a direct dispatch without acquiring the (non-reentrant) lock again (research R10).
@@ -374,7 +383,9 @@ class Orchestrator:
                     if isinstance(item, Epic):
                         await self.dispatch_epic_job(session, item, inherit_slot=True)
                     else:
-                        await self.trigger_column(session, item, inherit_slot=True)
+                        # The entry into the queue was already decided; draining does not re-evaluate
+                        # the agentic flag (D17).
+                        await self.trigger_column(session, item, inherit_slot=True, origin="manual")
                     touched.add(item.project_id)
                 # Every slot is busy: cards of this owner in a project with a serving machine online now
                 # wait for a slot, keeping their place (research R19). Others stay `queued`.
@@ -439,6 +450,15 @@ class Orchestrator:
         )
         return 0 if current is None else current + 1
 
+    @staticmethod
+    def _reset_card_state(card: TaskCard) -> None:
+        """Clears the execution state of a card that enters a column without dispatching anything."""
+        card.status = CardStatus.IDLE
+        card.current_job_id = None
+        card.last_error = None
+        card.resume_step_index = None
+        card.queued_at = None
+
     async def move_card(
         self,
         session: AsyncSession,
@@ -449,12 +469,14 @@ class Orchestrator:
         force: bool = False,
         inherit_slot: bool = False,
         requested_by: uuid.UUID | None = None,
+        origin: ExecutionOrigin = "auto",
     ) -> TaskCard:
         """Moves the card and runs the new column. `inherit_slot` is set only by the auto-advance, whose
         card takes the slot its finished job just freed instead of joining the queue (research R22).
 
         `requested_by` is the user who moved it, whose runners run the column (D1); the auto-advance
-        passes none and the card keeps the previous step's requester."""
+        passes none and the card keeps the previous step's requester. `origin` keeps a user move
+        blocked by the card's agentic flag (D15): moving is an entry in a column, not a retry."""
         if card.is_archived:
             raise ConflictError("Archived cards cannot be moved")
         await board_service.get_active_column(session, card.board_id, column)
@@ -475,30 +497,113 @@ class Orchestrator:
         was_waiting = card.status == CardStatus.WAITING_SLOT
         card.column = column
         card.position = position if position is not None else await self._next_position(session, card.board_id, column)
-        card.status = CardStatus.IDLE
-        card.current_job_id = None
-        card.last_error = None
-        card.resume_step_index = None
-        card.queued_at = None
+        self._reset_card_state(card)
         await session.commit()
         if was_waiting:
             await self.broadcast_slot_queue(card.project_id)
-        await self.trigger_column(session, card, inherit_slot=inherit_slot)
+        await self.trigger_column(session, card, inherit_slot=inherit_slot, origin=origin)
+        return card
+
+    async def change_board(
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        board_id: uuid.UUID,
+        column: str,
+        *,
+        force: bool = False,
+    ) -> TaskCard:
+        """Moves a card to another board of the same project, giving it a new number and key.
+
+        The destination's active, non-final column receives the card at its end. The card starts idle
+        and its agentic flag stays off, so crossing boards never dispatches agents (D1); branch, commit,
+        PR and merge date are kept. A running job needs `force`; a waiting card leaves the queue. The
+        number is allocated from the destination board and committed together with the move.
+        """
+        if card.is_archived:
+            raise ConflictError("Archived cards cannot be moved")
+        board = await board_service.get_board(session, board_id)
+        if board.project_id != card.project_id:
+            raise BoardNotFoundError("Quadro não encontrado")
+        target = await board_service.get_active_column(session, board.id, column)
+        if target.role == ColumnRole.FINAL:
+            raise ValidationFailed(
+                "A coluna final não pode receber um card movido de outro quadro",
+                errors=[{"loc": ["column"], "msg": "final_column"}],
+            )
+        if card.status == CardStatus.RUNNING:
+            if not force:
+                raise JobRunningError(
+                    "An agent job is running for this card; confirm to interrupt it before moving."
+                )
+            await self._cancel_job(card)
+        was_waiting = card.status == CardStatus.WAITING_SLOT
+        position = await self._next_position(session, board.id, column)
+        number = await board_service.allocate_card_numbers(session, board)
+        card.board_id = board.id
+        # The readable key comes from the board's prefix, so the relationship must point to the target.
+        card.board = board
+        card.number = number
+        card.column = column
+        card.position = position
+        self._reset_card_state(card)
+        card.agentic_execution = False
+        await session.commit()
+        if was_waiting:
+            await self.broadcast_slot_queue(card.project_id)
+        await self.broadcast_card(card)
+        return card
+
+    async def set_agentic_execution(self, session: AsyncSession, card: TaskCard, enabled: bool) -> TaskCard:
+        """Turns the card's automatic agent dispatch on or off from any non-archived column (D5).
+
+        Unlike `PATCH /cards/{id}`, the flag does not require an idle card in the Backlog. Turning it
+        off cancels a wait in the queue (D4); a running job keeps going and only a future automatic
+        event sees the new value. Enabling never dispatches anything (D13, D14).
+        """
+        if card.is_archived:
+            raise CardNotEditableError("Archived cards cannot be edited")
+        card.agentic_execution = enabled
+        if not enabled and card.status in QUEUE_CARD_STATUSES:
+            # D4: turning it off while the card waits cancels the wait; it goes idle in the current
+            # column and forgets a pending restart. The helper also broadcasts the slot queue when
+            # the card was waiting for a free slot.
+            await self._skip_automatic_execution(session, card)
+            return card
+        await session.commit()
+        await self.broadcast_card(card)
         return card
 
     async def trigger_column(
-        self, session: AsyncSession, card: TaskCard, *, inherit_slot: bool = False, retry: bool = False
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        *,
+        inherit_slot: bool = False,
+        retry: bool = False,
+        origin: ExecutionOrigin = "auto",
     ) -> None:
         """Reacts to a card entering (or being retried in) its current column.
 
         A card queued by a restart (`resume_step_index`) resumes from that step if the chain still allows it.
         `retry` marks a re-execution (retry or restart), whose runs point to the ones they redo (D6).
+
+        With `origin="auto"` and the card's agentic flag off, nothing is dispatched: the card stays
+        `idle` in its column (and leaves the queue, if it was in it). Manual retry, restart and the queue
+        drain pass `origin="manual"` and keep running agents (D3, D17).
         """
         if card.resume_step_index is not None:
+            if origin == "auto" and not card.agentic_execution:
+                await self._skip_automatic_execution(session, card)
+                return
             await self._resume_card_job(session, card, card.resume_step_index, inherit_slot=inherit_slot)
             return
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
-        if steps or await self._merges_into_feature(session, card):
+        merges_into_feature = await self._merges_into_feature(session, card)
+        if (steps or merges_into_feature) and origin == "auto" and not card.agentic_execution:
+            await self._skip_automatic_execution(session, card)
+            return
+        if steps or merges_into_feature:
             await self._dispatch_card_job(session, card, steps, inherit_slot=inherit_slot, retry=retry)
         elif card.column == FINAL_KEY:
             await self.archive_card(session, card)
@@ -509,6 +614,19 @@ class Orchestrator:
                 card.queued_at = None
             await session.commit()
             await self.broadcast_card(card)
+
+    async def _skip_automatic_execution(self, session: AsyncSession, card: TaskCard) -> None:
+        """The card's agentic flag blocked an automatic dispatch: it stays idle in the current column,
+        leaving the queue and any pending resume behind (D3)."""
+        was_waiting = card.status == CardStatus.WAITING_SLOT
+        card.status = CardStatus.IDLE
+        card.current_job_id = None
+        card.resume_step_index = None
+        card.queued_at = None
+        await session.commit()
+        await self.broadcast_card(card)
+        if was_waiting:
+            await self.broadcast_slot_queue(card.project_id)
 
     async def _resume_card_job(
         self, session: AsyncSession, card: TaskCard, start: int, *, inherit_slot: bool = False
@@ -872,7 +990,7 @@ class Orchestrator:
         card.queued_at = None
         card.branch_name = card.branch_name or branch_name_for(card)
         runs = self._pending_runs(
-            card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board_id=card.board_id
+            card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board=card.board
         )
         # Only the chain's first agent gets the handoff; a restart from step N > 0 does not run it (R7).
         if handoff is not None and start_index == 0 and runs:
@@ -975,7 +1093,40 @@ class Orchestrator:
             await set_requester(session, card, requested_by)
         # Retry always runs the whole chain, even over a queued restart.
         card.resume_step_index = None
-        await self.trigger_column(session, card, retry=True)
+        await self.trigger_column(session, card, retry=True, origin="manual")
+        return card
+
+    async def run_card(
+        self, session: AsyncSession, card: TaskCard, *, requested_by: uuid.UUID | None = None
+    ) -> TaskCard:
+        """Runs the whole chain of the card's current column as a manual action (RF-16, RF-19, D6).
+
+        Unlike a retry, this is a new execution: its runs do not point to the ones they redo. It runs
+        regardless of the card's agentic flag, which is left as it is. Only an idle card in a column
+        with agents qualifies; the compare-and-set on `idle` keeps two clicks from dispatching twice.
+        """
+        if card.is_archived:
+            raise ConflictError("Archived cards cannot run agents")
+        if card.status != CardStatus.IDLE:
+            raise ConflictError(f"Cards with status '{card.status}' cannot run agents")
+        steps = await board_service.get_column_steps(session, card.board_id, card.column)
+        if not steps:
+            raise ConflictError("The card's column has no agents to run")
+        claimed = await session.execute(
+            update(TaskCard)
+            .where(TaskCard.id == card.id, TaskCard.status == CardStatus.IDLE)
+            .values(status=CardStatus.QUEUED)
+            .execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount == 0:  # type: ignore[attr-defined]
+            await session.rollback()
+            raise ConflictError("The card is already running or queued")
+        card.status = CardStatus.QUEUED
+        # The whole chain from the first agent, not a re-execution: no resume, no retry links (D14, D18).
+        card.resume_step_index = None
+        if requested_by is not None:
+            await set_requester(session, card, requested_by)
+        await self.trigger_column(session, card, origin="manual")
         return card
 
     async def restart_step(
@@ -1147,9 +1298,12 @@ class Orchestrator:
         *,
         card_id: uuid.UUID | None = None,
         epic_id: uuid.UUID | None = None,
-        board_id: uuid.UUID | None = None,
+        board: KanbanBoard | None = None,
     ) -> list[AgentRun]:
-        """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs."""
+        """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs.
+
+        The board is assigned (not just its id) so the first broadcast already carries its prefix and name (D12).
+        """
         return [
             AgentRun(
                 id=uuid.uuid4(),
@@ -1157,7 +1311,8 @@ class Orchestrator:
                 job_id=job_id,
                 card_id=card_id,
                 epic_id=epic_id,
-                board_id=board_id,
+                board_id=board.id if board is not None else None,
+                board=board,
                 scope=scope,
                 target=target,
                 step_index=spec.step_index,
@@ -1422,7 +1577,9 @@ class Orchestrator:
                 await self.archive_card(session, card)
                 return
             following = await board_service.next_column(session, card.board_id, card.column)
-            if column is not None and column.auto_advance and following is not None:
+            # D4: with the flag off a successful job ends in `ready_for_review` in the current column;
+            # only the automatic advance (and the next dispatch) is blocked.
+            if card.agentic_execution and column is not None and column.auto_advance and following is not None:
                 await self.move_card(session, card, following.key, inherit_slot=True)
             else:
                 card.status = CardStatus.READY_FOR_REVIEW

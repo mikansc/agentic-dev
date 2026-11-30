@@ -8,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools.boards import resolve_board, resolve_card
+from agentic_mcp.tools.boards import resolve_board, resolve_board_ref, resolve_card
 from agentic_mcp.tools._common import (
     DESTRUCTIVE,
     READ_ONLY,
@@ -38,7 +38,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Cria um card no Backlog de um quadro Kanban do projeto (board_id; omitido, o quadro padrão). Informe "
-            "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso."
+            "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso. "
+            "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
+            "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada."
         ),
     )
     async def create_card(
@@ -48,11 +50,23 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         epic_id: Annotated[
             str | None, Field(description="Épico ativo do projeto ao qual vincular o card (UUID); omita para card avulso.")
         ] = None,
+        agentic_execution: Annotated[
+            bool | None,
+            Field(
+                description="Execução Agêntica: false desliga os disparos automáticos; omitida, fica ligada (true)."
+            ),
+        ] = None,
         board_id: BoardRef = None,
     ) -> dict[str, Any]:
         # Omitted, the API uses the default board.
         board = await resolve_board(client, project_id, board_id) if board_id is not None else None
-        body = {"title": title, "description": description, "epic_id": epic_id, "board_id": board}
+        body = {
+            "title": title,
+            "description": description,
+            "epic_id": epic_id,
+            "agentic_execution": agentic_execution,
+            "board_id": board,
+        }
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/cards", json=body)
         return result
 
@@ -122,8 +136,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Move um card para outra coluna do seu quadro (chave da coluna, veja list_boards), o que dispara os "
-            "agentes configurados nessa coluna no runner local (sem runner online, o card fica aguardando: status queued). Se houver uma execução em andamento, "
-            "a resposta é conflito/job_running: confirme com o usuário e repita com force=true para interrompê-la."
+            "agentes configurados nessa coluna no runner local (sem runner online, o card fica aguardando: status queued). "
+            "Com board_id de outro quadro do projeto, move o card para lá, com nova chave e número, sem disparar "
+            "agentes e com a Execução Agêntica desligada. Se houver uma execução em andamento, "
+            "a resposta é conflito/job_running e o card não muda: confirme com o usuário e repita com force=true para "
+            "interrompê-la."
         ),
     )
     async def move_card(
@@ -135,12 +152,53 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         force: Annotated[
             bool, Field(description="true para interromper a execução em andamento do card ao mover.")
         ] = False,
+        board_id: BoardRef = None,
+        project_id: CardProjectId = None,
+    ) -> dict[str, Any]:
+        board = await resolve_board_ref(client, project_id, board_id)
+        card_id = await resolve_card(client, card_id, project_id)
+        result: dict[str, Any] = await client.post(
+            f"/cards/{card_id}/move",
+            json={"column": column, "position": position, "force": force, "board_id": board},
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Liga ou desliga a Execução Agêntica do card (agentic_execution), que controla só os disparos "
+            "automáticos: entrar numa coluna, o avanço automático e o fim de um job. Vale em qualquer coluna do "
+            "card não arquivado, sem exigir o Backlog. Desligar cancela uma espera em fila (o card fica idle na "
+            "coluna) e não interrompe um job em execução; ligar não dispara nada por si só."
+        ),
+    )
+    async def set_card_agentic_execution(
+        card_id: CardId,
+        enabled: Annotated[
+            bool, Field(description="true para ligar e false para desligar a Execução Agêntica do card.")
+        ],
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
         card_id = await resolve_card(client, card_id, project_id)
-        result: dict[str, Any] = await client.post(
-            f"/cards/{card_id}/move", json={"column": column, "position": position, "force": force}
+        result: dict[str, Any] = await client.patch(
+            f"/cards/{card_id}/agentic-execution", json={"agentic_execution": enabled}
         )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Executa a cadeia completa de agentes da coluna atual do card agora, numa execução nova, como ação "
+            "manual: roda mesmo com a Execução Agêntica desligada e não altera a flag. O card precisa estar idle "
+            "numa coluna com agentes; senão a resposta é conflito e o card não muda. Sem runner online, o card fica "
+            "na fila (queued). Para reexecutar depois de falha, use retry_card."
+        ),
+    )
+    async def run_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
+        result: dict[str, Any] = await client.post(f"/cards/{card_id}/run")
         return result
 
     @tool(
@@ -175,7 +233,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "automático: recebe a saída do agente anterior, usa a configuração atual dos agentes e aplica o avanço "
             "automático da coluna. Os agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card "
             "e todos os agentes anteriores concluíram com sucesso; sem runner, o card fica na fila. Para rodar a "
-            "cadeia inteira, use retry_card."
+            "cadeia inteira, use retry_card ou run_card."
         ),
     )
     async def restart_card_agent(

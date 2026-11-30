@@ -4,6 +4,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
+import { ToastProvider } from '../components/common/Toast';
 import { ProjectContext } from '../components/layout/ProjectLayout';
 import { theme } from '../styles/theme';
 import {
@@ -72,7 +73,9 @@ export function renderWithProviders(ui: ReactElement, options: QueryClient | Ren
     client,
     ...render(
       <QueryClientProvider client={client}>
-        <ThemeProvider theme={theme}>{tree}</ThemeProvider>
+        <ThemeProvider theme={theme}>
+          <ToastProvider>{tree}</ToastProvider>
+        </ThemeProvider>
       </QueryClientProvider>,
     ),
   };
@@ -111,6 +114,7 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
     column: 'backlog',
     position: 0,
     status: 'idle',
+    agentic_execution: true,
     branch_name: null,
     commit_hash: null,
     last_summary: null,
@@ -195,6 +199,9 @@ export function makeRun(overrides: Partial<AgentRun> = {}): AgentRun {
     job_id: 'job-1',
     card_id: 'card-1',
     epic_id: null,
+    board_id: null,
+    board_prefix: null,
+    board_name: null,
     scope: 'column',
     target: 'review',
     step_index: 0,

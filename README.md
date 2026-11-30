@@ -571,7 +571,7 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (56).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (58).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
@@ -580,9 +580,12 @@ arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, d
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
 `approve_epic` (com o quadro dos cards, UUID ou prefixo; padrão, o quadro padrão), `retry_epic_preparation` e
-`generate_epic_cards_for_changes`. Kanban: `create_card` (avulso ou num épico ativo, em qualquer quadro),
-`update_card`, `delete_card`, `move_card`, `retry_card`, `cancel_card`, `archive_card`, `restart_card_agent`,
-`stop_card_agent` (reexecutar ou parar um agente específico da cadeia do card), `update_card_handoff`. As
+`generate_epic_cards_for_changes`. Kanban: `create_card` (avulso ou num épico ativo, em qualquer quadro, com
+`agentic_execution` opcional), `update_card`, `delete_card`, `move_card` (com `board_id`, muda de quadro com nova
+chave e a flag desligada; sem ele, muda de coluna), `run_card` (executa a cadeia da coluna agora, mesmo com a flag
+desligada), `set_card_agentic_execution` (liga ou desliga a Execução Agêntica), `retry_card`, `cancel_card`,
+`archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do
+card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`, `update_project`,
 `create_agent` e `update_agent` (modelo compatível com `harness="claude"` por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual

@@ -23,6 +23,8 @@ class TaskCardCreate(BaseModel):
     epic_id: uuid.UUID | None = None
     # None = the project's default board (feature 026). Epic cards may go to any board (feature 029).
     board_id: uuid.UUID | None = None
+    # Automatic dispatches run agents unless the card opts out; retry and restart always run (D10).
+    agentic_execution: bool = True
 
     @field_validator("title")
     @classmethod
@@ -52,6 +54,14 @@ class TaskCardUpdate(BaseModel):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
+
+
+class AgenticExecutionUpdate(BaseModel):
+    """Toggles the card's automatic agent dispatch from any non-archived column (D5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agentic_execution: bool
 
 
 class RequestedByRead(BaseModel):
@@ -86,6 +96,8 @@ class TaskCardRead(BaseModel):
     column: str
     position: int
     status: CardStatus
+    # Off blocks only the automatic dispatches (entry in a column, auto-advance, end of job); D2.
+    agentic_execution: bool
     branch_name: str | None
     commit_hash: str | None
     last_summary: str | None
@@ -113,6 +125,9 @@ class CardMove(BaseModel):
     position: int | None = None
     # Required to interrupt a running agent job (the UI asks the user to confirm first).
     force: bool = False
+    # Another board of the same project moves the card there (new number and key); omitted or the
+    # card's current board keeps the column move of the board it is on (D7).
+    board_id: uuid.UUID | None = None
 
 
 class StepActionRequest(BaseModel):

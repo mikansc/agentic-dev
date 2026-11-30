@@ -335,11 +335,21 @@ export const api = {
     data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
   createEpicCard: (epicId: string, body: { title: string; description: string }) =>
     data<TaskCard>(http.post(`/epics/${epicId}/cards`, body)),
-  moveCard: (cardId: string, column: ColumnKey, opts: { position?: number; force?: boolean } = {}) =>
-    data<TaskCard>(http.post(`/cards/${cardId}/move`, { column, ...opts })),
+  /** `boardId` of another board moves the card there (D7); without it the move stays within its board. */
+  moveCard: (cardId: string, column: ColumnKey, opts: { position?: number; force?: boolean; boardId?: string } = {}) => {
+    const { boardId, ...body } = opts;
+    return data<TaskCard>(
+      http.post(`/cards/${cardId}/move`, { column, ...body, ...(boardId ? { board_id: boardId } : {}) }),
+    );
+  },
   updateCard: (cardId: string, body: Partial<CardInput>) => data<TaskCard>(http.patch(`/cards/${cardId}`, body)),
   deleteCard: (cardId: string) => http.delete(`/cards/${cardId}`).then(() => undefined),
+  /** Turns the card's automatic agent dispatch on or off from any non-archived column (D5). */
+  setAgenticExecution: (cardId: string, agenticExecution: boolean) =>
+    data<TaskCard>(http.patch(`/cards/${cardId}/agentic-execution`, { agentic_execution: agenticExecution })),
   retryCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/retry`)),
+  /** Runs the whole chain of the card's current column on demand, even with the agentic flag off (RF-16, D6). */
+  runCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/run`)),
   cancelCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/cancel`)),
   archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),
   getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),

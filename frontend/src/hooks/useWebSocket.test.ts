@@ -30,6 +30,48 @@ describe('applyServerEvent', () => {
     expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b2'))?.[0]?.column).toBe('c_1a2b3c4d');
   });
 
+  it('moves the card between cached boards and refetches both lists (D11)', () => {
+    const client = new QueryClient();
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [makeCard({ id: 'x', board_id: 'b1' })]);
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b2'), []);
+
+    applyServerEvent(client, 'p1', {
+      type: 'CARD_UPDATED',
+      card: makeCard({ id: 'x', board_id: 'b2', column: 'doing' }),
+    });
+
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))).toEqual([]);
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b2'))?.map((c) => c.id)).toEqual(['x']);
+    expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(queryKeys.board('p1', 'b2'))?.isInvalidated).toBe(true);
+  });
+
+  it('keeps the same-board update in cache without refetching the board (D10)', () => {
+    const client = new QueryClient();
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [makeCard({ id: 'x', board_id: 'b1' })]);
+
+    applyServerEvent(client, 'p1', {
+      type: 'CARD_UPDATED',
+      card: makeCard({ id: 'x', board_id: 'b1', title: 'Renamed' }),
+    });
+
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))?.[0]?.title).toBe('Renamed');
+    expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(false);
+  });
+
+  it('ignores a card of another board without touching the shown list (D11)', () => {
+    const client = new QueryClient();
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [makeCard({ id: 'x', board_id: 'b1' })]);
+
+    applyServerEvent(client, 'p1', {
+      type: 'CARD_UPDATED',
+      card: makeCard({ id: 'other', board_id: 'b2', title: 'Other board' }),
+    });
+
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))?.map((c) => c.id)).toEqual(['x']);
+    expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(false);
+  });
+
   it('refetches boards, their columns and pipelines on BOARDS_UPDATED', () => {
     const client = new QueryClient();
     for (const key of [queryKeys.boards('p1'), queryKeys.boardColumns('b1'), queryKeys.boardPipeline('b1')]) {

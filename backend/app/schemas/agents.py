@@ -188,6 +188,10 @@ class AgentRunRead(BaseModel):
     job_id: uuid.UUID
     card_id: uuid.UUID | None
     epic_id: uuid.UUID | None
+    # Board the run happened in (D8); all three are None for epic runs or a deleted board.
+    board_id: uuid.UUID | None = None
+    board_prefix: str | None = None
+    board_name: str | None = None
     scope: PipelineScope
     target: str
     step_index: int
@@ -211,12 +215,19 @@ class AgentRunRead(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _usage_if_loaded(cls, data: Any) -> Any:
-        """`AgentRun.usage` and `consumed_handoff` never load implicitly (lazy="raise"): read them only when loaded."""
+        """`AgentRun.usage`/`consumed_handoff` never load implicitly (lazy="raise") and `board` is joined by the
+        queries: read each one only when already loaded, so a plain validation never triggers a lazy load."""
         if isinstance(data, dict) or not hasattr(data, "__mapper__"):
             return data
         unloaded = sa_inspect(data).unloaded
         values = {
-            name: None if name in unloaded else getattr(data, name) for name in cls.model_fields if name != "usage_record_id"
+            name: None if name in unloaded else getattr(data, name)
+            for name in cls.model_fields
+            if name not in ("usage_record_id", "board_prefix", "board_name")
         }
         values["usage_record_id"] = None if values["usage"] is None else values["usage"].id
+        # The board's readable identity (D8): derived from the joined relation, never from the card's current board.
+        board = None if "board" in unloaded else data.board
+        values["board_prefix"] = board.prefix if board is not None else None
+        values["board_name"] = board.name if board is not None else None
         return values

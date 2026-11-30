@@ -65,6 +65,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         description=data.description,
         column=INITIAL_KEY,
         position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
+        agentic_execution=data.agentic_execution,
     )
     session.add(card)
     await session.commit()
