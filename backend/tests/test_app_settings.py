@@ -258,6 +258,7 @@ def test_put_and_get_structured_output_model_and_validation(client: TestClient, 
             "id": litellm_model["id"],
             "title": litellm_model["title"],
             "identifier": litellm_model["identifier"],
+            "harness": litellm_model["harness"],
         },
     )
     assert put_resp.json() == expected

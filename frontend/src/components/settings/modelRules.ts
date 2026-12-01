@@ -3,6 +3,7 @@ import { errorCode, errorField, errorMessage, type ApiErrorBody } from '../../se
 import type {
   CatalogModel,
   CatalogModelUsage,
+  HarnessInfo,
   InstructorMode,
   ModelHarness,
   ModelInput,
@@ -17,10 +18,62 @@ export const MAX_MODEL_IDENTIFIER = 200;
 export const MAX_PRICE_INTEGER_DIGITS = 8;
 export const MAX_PRICE_DECIMAL_PLACES = 6;
 
-export const HARNESS_OPTIONS: { value: ModelHarness; label: string }[] = [
-  { value: 'claude', label: 'CLI Claude + Plataforma' },
-  { value: 'litellm', label: 'Exclusivo da Plataforma (API)' },
+/**
+ * Built-in fallback harness metadata matching backend `HARNESS_REGISTRY`, used while
+ * `GET /api/v1/harnesses` is loading or in unit tests that omit explicit `harnesses`.
+ */
+export const DEFAULT_HARNESSES: HarnessInfo[] = [
+  {
+    id: 'claude',
+    label: 'CLI Claude + Plataforma',
+    description:
+      'Compatível com agentes CLI no Runner (perfil Anthropic opcional ou login local) e com chamadas estruturadas da plataforma.',
+    kind: 'cli',
+    profile_policy: 'optional',
+    allowed_providers: ['anthropic'],
+    supports_structured_output: true,
+  },
+  {
+    id: 'agy',
+    label: 'CLI Antigravity (agy)',
+    description: 'Compatível com agentes CLI no Runner usando o login local da ferramenta agy.',
+    kind: 'cli',
+    profile_policy: 'none',
+    allowed_providers: [],
+    supports_structured_output: false,
+  },
+  {
+    id: 'litellm',
+    label: 'Exclusivo da Plataforma (API)',
+    description:
+      'Exclusivo para chamadas diretas da plataforma; exige perfil de provedor e não aparece nos agentes CLI.',
+    kind: 'api',
+    profile_policy: 'required',
+    allowed_providers: null,
+    supports_structured_output: true,
+  },
 ];
+
+function resolveHarnesses(harnesses?: HarnessInfo[]): HarnessInfo[] {
+  return harnesses && harnesses.length > 0 ? harnesses : DEFAULT_HARNESSES;
+}
+
+/** Looks up the metadata for `harness` in `harnesses`, falling back to `DEFAULT_HARNESSES`. */
+export function getHarnessInfo(harness: ModelHarness | string, harnesses?: HarnessInfo[]): HarnessInfo | undefined {
+  return resolveHarnesses(harnesses).find((h) => h.id === harness);
+}
+
+/** Builds `<select>` options from `harnesses` (or `DEFAULT_HARNESSES` when omitted/empty). */
+export function harnessOptions(harnesses?: HarnessInfo[]): { value: ModelHarness; label: string }[] {
+  return resolveHarnesses(harnesses).map((h) => ({ value: h.id, label: h.label }));
+}
+
+/** Human-readable harness label from `harnesses`, falling back to the raw harness ID. */
+export function harnessLabel(harness: ModelHarness | string, harnesses?: HarnessInfo[]): string {
+  return getHarnessInfo(harness, harnesses)?.label ?? harness;
+}
+
+export const HARNESS_OPTIONS: { value: ModelHarness; label: string }[] = harnessOptions(DEFAULT_HARNESSES);
 
 export const INSTRUCTOR_MODE_OPTIONS: { value: InstructorMode; label: string }[] = [
   { value: 'auto', label: 'Automático (recomendado por provedor)' },
@@ -49,14 +102,41 @@ export interface ModelFormErrors {
   general?: string;
 }
 
-export function compatibleProfiles(profiles: ProviderProfile[], harness: ModelHarness): ProviderProfile[] {
-  if (harness === 'claude') return profiles.filter((p) => (p.provider ?? 'anthropic') === 'anthropic');
-  return profiles;
+/** Filters `profiles` to those allowed by `harness` according to `harnesses` metadata. */
+export function compatibleProfiles(
+  profiles: ProviderProfile[],
+  harness: ModelHarness,
+  harnesses?: HarnessInfo[],
+): ProviderProfile[] {
+  const info = getHarnessInfo(harness, harnesses);
+  if (!info) return profiles;
+  if (info.profile_policy === 'none') return [];
+  if (info.allowed_providers === null) return profiles;
+  const allowed = new Set(info.allowed_providers);
+  return profiles.filter((p) => allowed.has(p.provider ?? 'anthropic'));
 }
 
-export function providerProfileError(harness: ModelHarness, providerProfileId: string): string | null {
-  if (harness === 'litellm' && !providerProfileId) return 'Selecione um perfil de provedor.';
+/** Validates `providerProfileId` against the `profile_policy` of `harness`. */
+export function providerProfileError(
+  harness: ModelHarness,
+  providerProfileId: string,
+  harnesses?: HarnessInfo[],
+): string | null {
+  const info = getHarnessInfo(harness, harnesses);
+  if (!info) return null;
+  if (info.profile_policy === 'required' && !providerProfileId) return 'Selecione um perfil de provedor.';
+  if (info.profile_policy === 'none' && providerProfileId) return 'Este harness não aceita perfil de provedor.';
   return null;
+}
+
+/** Returns whether `harness` supports platform structured output extraction (`instructor`). */
+export function supportsStructuredOutput(harness: ModelHarness, harnesses?: HarnessInfo[]): boolean {
+  return getHarnessInfo(harness, harnesses)?.supports_structured_output ?? false;
+}
+
+/** Returns whether `harness` runs on a Local Runner CLI (`kind === 'cli'`). */
+export function isCliHarness(harness: ModelHarness, harnesses?: HarnessInfo[]): boolean {
+  return getHarnessInfo(harness, harnesses)?.kind === 'cli';
 }
 
 export function titleError(title: string): string | null {

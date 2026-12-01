@@ -2,6 +2,11 @@ import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
 import { queryKeys } from './useWebSocket';
 
+/** Registered execution harnesses from GET /harnesses (metadata & validation rules). */
+export function useHarnesses() {
+  return useQuery({ queryKey: queryKeys.harnesses, queryFn: api.listHarnesses, staleTime: Infinity });
+}
+
 /** The instance's model catalog, by title. */
 export function useModels() {
   return useQuery({ queryKey: queryKeys.models, queryFn: api.listModels });

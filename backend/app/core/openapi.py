@@ -51,6 +51,7 @@ TAGS: list[dict[str, str]] = [
     {"name": "epics", "description": "Epics: PRD, technical epic, approval, report and archive."},
     {"name": "discover", "description": "Ideas refined with the discover agent into a PRD."},
     {"name": "agents", "description": "Agents of a project."},
+    {"name": "harnesses", "description": "Pre-registered CLI and platform execution harnesses."},
     {"name": "models", "description": "Catalog of models the agents run."},
     {"name": "provider-profiles", "description": "Provider credentials of the model catalog."},
     {"name": "github", "description": "Repositories and issues seen through the GitHub App."},

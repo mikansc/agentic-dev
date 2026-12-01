@@ -1,19 +1,26 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { makeModel, makeModelUsage, makeProviderProfile } from '../../test/utils';
+import type { HarnessInfo } from '../../types/api';
 import {
+  DEFAULT_HARNESSES,
   HARNESS_OPTIONS,
   INSTRUCTOR_MODE_OPTIONS,
   compatibleProfiles,
   formatPrice,
   formatStructuredOutputProbe,
+  getHarnessInfo,
+  harnessLabel,
+  harnessOptions,
   identifierError,
   initialForm,
+  isCliHarness,
   modelChanges,
   modelCreation,
   modelDeleteError,
   modelWriteErrors,
   pricesError,
   providerProfileError,
+  supportsStructuredOutput,
   titleError,
   usageSummary,
   type ModelForm,
@@ -236,6 +243,7 @@ describe('harness, instructor_mode, settings conflicts and probe formatting', ()
   it('exposes contract options for harness and instructor_mode', () => {
     expect(HARNESS_OPTIONS).toEqual([
       { value: 'claude', label: 'CLI Claude + Plataforma' },
+      { value: 'agy', label: 'CLI Antigravity (agy)' },
       { value: 'litellm', label: 'Exclusivo da Plataforma (API)' },
     ]);
     expect(INSTRUCTOR_MODE_OPTIONS).toEqual([
@@ -246,18 +254,57 @@ describe('harness, instructor_mode, settings conflicts and probe formatting', ()
     ]);
   });
 
-  it('filters profiles to anthropic for claude and allows all profiles (requiring one) for litellm', () => {
+  it('filters profiles and validates profile policy across claude, agy and litellm', () => {
     const anthropicLegacy = makeProviderProfile({ id: 'p1', provider: undefined });
     const anthropicExplicit = makeProviderProfile({ id: 'p2', provider: 'anthropic' });
     const gemini = makeProviderProfile({ id: 'p3', provider: 'gemini', name: 'Gemini Cloud' });
     const list = [anthropicLegacy, anthropicExplicit, gemini];
 
     expect(compatibleProfiles(list, 'claude')).toEqual([anthropicLegacy, anthropicExplicit]);
+    expect(compatibleProfiles(list, 'agy')).toEqual([]);
     expect(compatibleProfiles(list, 'litellm')).toEqual(list);
 
     expect(providerProfileError('claude', '')).toBeNull();
+    expect(providerProfileError('agy', '')).toBeNull();
+    expect(providerProfileError('agy', 'p1')).toBe('Este harness não aceita perfil de provedor.');
     expect(providerProfileError('litellm', '')).toBe('Selecione um perfil de provedor.');
     expect(providerProfileError('litellm', 'p3')).toBeNull();
+
+    expect(supportsStructuredOutput('claude')).toBe(true);
+    expect(supportsStructuredOutput('agy')).toBe(false);
+    expect(supportsStructuredOutput('litellm')).toBe(true);
+
+    expect(isCliHarness('claude')).toBe(true);
+    expect(isCliHarness('agy')).toBe(true);
+    expect(isCliHarness('litellm')).toBe(false);
+  });
+
+  it('derives options, labels, compatible profiles and capabilities dynamically from HarnessInfo[]', () => {
+    const customHarnesses: HarnessInfo[] = [
+      {
+        ...DEFAULT_HARNESSES[1]!,
+        label: 'Agy Customizado',
+        profile_policy: 'optional',
+        allowed_providers: ['gemini'],
+        supports_structured_output: true,
+      },
+      {
+        ...DEFAULT_HARNESSES[2]!,
+        kind: 'cli',
+      },
+    ];
+    const anthropic = makeProviderProfile({ id: 'p1', provider: 'anthropic' });
+    const gemini = makeProviderProfile({ id: 'p2', provider: 'gemini' });
+
+    expect(harnessOptions(customHarnesses)).toEqual([
+      { value: 'agy', label: 'Agy Customizado' },
+      { value: 'litellm', label: 'Exclusivo da Plataforma (API)' },
+    ]);
+    expect(harnessLabel('agy', customHarnesses)).toBe('Agy Customizado');
+    expect(getHarnessInfo('agy', customHarnesses)?.label).toBe('Agy Customizado');
+    expect(compatibleProfiles([anthropic, gemini], 'agy', customHarnesses)).toEqual([gemini]);
+    expect(supportsStructuredOutput('agy', customHarnesses)).toBe(true);
+    expect(isCliHarness('litellm', customHarnesses)).toBe(true);
   });
 
   it('sends instructor_mode changes and never sends harness on PATCH', () => {

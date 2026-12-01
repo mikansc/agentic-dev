@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeAgent, makeModel, renderWithProviders } from '../../test/utils';
+import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
 
@@ -21,6 +22,7 @@ function apiError(status: number, data: object): AxiosError {
 
 describe('AgentCatalog', () => {
   beforeEach(() => {
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
   });
 
@@ -37,17 +39,26 @@ describe('AgentCatalog', () => {
     expect(within(screen.getByTestId('agent-Reviewer')).queryByText('pode gravar')).not.toBeInTheDocument();
   });
 
-  it('shows the title of the agent model, or the default label', async () => {
+  it('shows the title and discrete harness badge of the agent model, or the default label', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([
-      makeAgent({ id: 'a', name: 'Dev', model: makeModel({ title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' }) }),
+      makeAgent({ id: 'a', name: 'Dev', model: makeModel({ title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5', harness: 'claude' }) }),
+      makeAgent({ id: 'c', name: 'Coder', model: makeModel({ id: 'm2', title: 'Gemini 4 Neon', identifier: 'gemini-4-neon', harness: 'agy' }) }),
       makeAgent({ id: 'b', name: 'Reviewer', model: null }),
     ]);
     renderWithProviders(<AgentCatalog projectId="p1" />);
 
     const dev = await screen.findByTestId('agent-Dev');
     expect(within(dev).getByText(/Sonnet Rápido/)).toBeInTheDocument();
+    expect(within(dev).getByText('claude')).toBeInTheDocument();
     expect(within(dev).queryByText(/claude-sonnet-5-5/)).not.toBeInTheDocument();
-    expect(within(screen.getByTestId('agent-Reviewer')).getByText(/modelo padrão/)).toBeInTheDocument();
+
+    const coder = screen.getByTestId('agent-Coder');
+    expect(within(coder).getByText(/Gemini 4 Neon/)).toBeInTheDocument();
+    expect(within(coder).getByText('agy')).toBeInTheDocument();
+
+    const reviewer = screen.getByTestId('agent-Reviewer');
+    expect(within(reviewer).getByText(/modelo padrão/)).toBeInTheDocument();
+    expect(within(reviewer).queryByText('claude')).not.toBeInTheDocument();
   });
 
   it('creates an agent with write access off by default', async () => {
@@ -94,8 +105,8 @@ describe('AgentCatalog', () => {
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
       await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
-      await screen.findByRole('option', { name: 'Sonnet Rápido' });
-      expect(options()).toEqual(['modelo padrão', 'Opus Principal', 'Sonnet Rápido']);
+      await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
+      expect(options()).toEqual(['modelo padrão', 'Opus Principal · claude', 'Sonnet Rápido · claude']);
       expect(screen.getByLabelText('Modelo')).toHaveValue('');
     });
 
@@ -108,7 +119,7 @@ describe('AgentCatalog', () => {
       await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
       await userEvent.type(screen.getByLabelText('Nome'), 'Analyst');
       await userEvent.type(screen.getByLabelText('Prompt'), 'x');
-      await screen.findByRole('option', { name: 'Opus Principal' });
+      await screen.findByRole('option', { name: 'Opus Principal · claude' });
       await userEvent.selectOptions(screen.getByLabelText('Modelo'), 'opus');
       await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -137,7 +148,7 @@ describe('AgentCatalog', () => {
       await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
       await userEvent.type(screen.getByLabelText('Nome'), 'Analyst');
       await userEvent.type(screen.getByLabelText('Prompt'), 'x');
-      await screen.findByRole('option', { name: 'Sonnet Rápido' });
+      await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
       await userEvent.selectOptions(screen.getByLabelText('Modelo'), 'sonnet');
       expect(screen.getByRole('note')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /salvar agente/i })).toBeEnabled();
@@ -151,7 +162,7 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
       const update = await openEdit();
 
-      await screen.findByRole('option', { name: 'Opus Principal' });
+      await screen.findByRole('option', { name: 'Opus Principal · claude' });
       expect(screen.getByLabelText('Modelo')).toHaveValue('sonnet');
       await userEvent.selectOptions(screen.getByLabelText('Modelo'), '');
       await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
@@ -164,15 +175,15 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
       await openEdit();
 
-      await screen.findByRole('option', { name: 'Opus Principal' });
-      expect(options()).toEqual(['modelo padrão', 'Opus Principal', 'Sonnet Rápido']);
+      await screen.findByRole('option', { name: 'Opus Principal · claude' });
+      expect(options()).toEqual(['modelo padrão', 'Opus Principal · claude', 'Sonnet Rápido · claude']);
     });
 
     it('keeps the current model and saves it while the catalog loads', async () => {
       vi.spyOn(api, 'listModels').mockReturnValue(new Promise(() => {}));
       const update = await openEdit();
 
-      expect(options()).toEqual(['modelo padrão', 'Sonnet Rápido']);
+      expect(options()).toEqual(['modelo padrão', 'Sonnet Rápido · claude']);
       await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
       expect(update.mock.calls[0]![2]).toMatchObject({ model_id: 'sonnet' });
     });

@@ -20,7 +20,7 @@ from app.core.current_user import CurrentUser
 from app.core.database import db
 from app.models import CloneStatus
 from app.schemas.ws_messages import (
-    RUNNER_PROTOCOL_VERSION,
+    MIN_RUNNER_PROTOCOL_VERSION,
     AgentRunFinished,
     AgentRunStarted,
     CloneProgress,
@@ -54,7 +54,7 @@ REGISTER_TIMEOUT_SECONDS = 10.0
 WS_RUNNER_OUTDATED = 4426
 # v8 runners would ignore CLONE_REQUEST (epic 3a00a718, D5); v7 ones still hold a project token (D3).
 RUNNER_OUTDATED_DETAIL = (
-    f"Runner desatualizado: o servidor exige o protocolo {RUNNER_PROTOCOL_VERSION}. Atualize o agentic-runner "
+    f"Runner desatualizado: o servidor exige o protocolo {MIN_RUNNER_PROTOCOL_VERSION}. Atualize o agentic-runner "
     "e execute `agentic-runner setup` para configurá-lo com um token de usuário"
 )
 async def _refuse(websocket: WebSocket, detail: str, code: int = status.WS_1008_POLICY_VIOLATION) -> None:
@@ -75,7 +75,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
     if not isinstance(msg, RunnerRegister):
         await _refuse(websocket, "First message must be RUNNER_REGISTER")
         return None
-    if msg.protocol_version < RUNNER_PROTOCOL_VERSION:
+    if msg.protocol_version < MIN_RUNNER_PROTOCOL_VERSION:
         logger.info("Refusing runner %s on protocol %d", msg.runner_name, msg.protocol_version)
         await _refuse(websocket, RUNNER_OUTDATED_DETAIL, WS_RUNNER_OUTDATED)
         return None
@@ -86,7 +86,8 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             await _refuse(websocket, "Invalid runner token")
             return None
         projects = await runner_service.served_projects(session, msg.repos)
-        runner = await runner_service.register(session, auth, msg, projects)
+        harnesses = runner_service.normalize_harnesses(msg.harnesses, protocol_version=msg.protocol_version)
+        runner = await runner_service.register(session, auth, msg, projects, harnesses)
         conn = RunnerConnection(
             socket=websocket,
             runner_id=runner.id,
@@ -94,6 +95,8 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             token_id=runner.token_id,
             name=runner.name,
             projects=projects,
+            harnesses=frozenset(harnesses),
+            protocol_version=msg.protocol_version,
             max_parallel=runner.max_parallel,
         )
         return conn, runner.max_parallel
@@ -108,16 +111,26 @@ async def disconnect_runner(conn: RunnerConnection) -> None:
 
 
 async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
-    """RUNNER_REPOS (D17): a clone appeared or went away under the root folder."""
+    """RUNNER_REPOS (D17): a clone appeared or went away under the root folder (and/or harnesses on rescan)."""
+    normalized_harnesses: list[str] | None = None
+    if msg.harnesses is not None:
+        normalized_harnesses = runner_service.normalize_harnesses(
+            msg.harnesses, protocol_version=conn.protocol_version
+        )
     async with db.session() as session:
         projects = await runner_service.served_projects(session, msg.repos)
-        await runner_service.set_repos(session, conn.runner_id, msg.repos, projects)
+        await runner_service.set_repos(session, conn.runner_id, msg.repos, projects, harnesses=normalized_harnesses)
     added, removed = projects - conn.projects, conn.projects - projects
     conn.projects = projects
+    harnesses_changed = False
+    if normalized_harnesses is not None:
+        new_harnesses = frozenset(normalized_harnesses)
+        harnesses_changed = new_harnesses != conn.harnesses
+        conn.harnesses = new_harnesses
     await orchestrator.send_worktree_sync(conn, added)
-    if added or removed:
+    if added or removed or harnesses_changed:
         await orchestrator.notify_runner_status(conn.owner_id, added | removed)
-    if added:
+    if added or harnesses_changed:
         # The machine can now take the owner's queued work in the projects it just started serving (AD-137),
         # including the cards, epic jobs and discover turns that waited for those clones (epic 3a00a718, RF-16).
         for project_id in sorted(added):

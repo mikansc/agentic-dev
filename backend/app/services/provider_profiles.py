@@ -5,13 +5,14 @@ row lock and refuses while a model uses it, so a link made meanwhile waits for t
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import InvalidToken, decrypt, encrypt
+from app.core.harnesses import HARNESS_REGISTRY, get_harness
 from app.models import REQUIRED_URL_PROVIDERS, ModelCatalogEntry, ModelHarness, ProviderKind, ProviderProfile
 from app.schemas.agents import StepSpec
 from app.schemas.provider_profiles import (
@@ -115,12 +116,24 @@ async def update_profile(
             errors=[{"loc": ["body", "base_url"], "msg": "base_url is required for this provider"}],
         )
 
-    if profile.provider == ProviderKind.ANTHROPIC and effective_provider != ProviderKind.ANTHROPIC:
-        claude_models = await models_of(session, profile.id, harness=ModelHarness.CLAUDE)
-        if claude_models:
+    if effective_provider != ProviderKind(profile.provider):
+        linked_entries = (
+            await session.scalars(
+                select(ModelCatalogEntry)
+                .where(ModelCatalogEntry.provider_profile_id == profile.id)
+                .order_by(ModelCatalogEntry.title)
+            )
+        ).all()
+        incompatible = [
+            ProviderProfileModelRef(id=entry.id, title=entry.title, identifier=entry.identifier)
+            for entry in linked_entries
+            if (allowed := get_harness(entry.harness).allowed_providers) is not None
+            and effective_provider not in allowed
+        ]
+        if incompatible:
             raise ProviderProfileClaudeModelsError(
-                "Provider profile is used by Claude CLI models",
-                models=[m.model_dump(mode="json") for m in claude_models],
+                "Provider profile is used by models incompatible with this provider",
+                models=[m.model_dump(mode="json") for m in incompatible],
             )
 
     if data.name is not None and data.name != profile.name:
@@ -156,41 +169,97 @@ async def delete_profile(session: AsyncSession, profile_id: uuid.UUID) -> None:
         ) from None
 
 
+def _build_harness_env(
+    env_mapping: Mapping[str, str], base_url: str | None, token_encrypted: str
+) -> dict[str, str]:
+    try:
+        token = decrypt(token_encrypted)
+    except InvalidToken:
+        raise ProviderProfileUnavailableError(PROFILE_UNAVAILABLE) from None
+    env: dict[str, str] = {}
+    if base_url is not None and "base_url" in env_mapping:
+        env[env_mapping["base_url"]] = base_url
+    if "token" in env_mapping:
+        env[env_mapping["token"]] = token
+    return env
+
+
 async def agent_envs(session: AsyncSession, identifiers: Iterable[str | None]) -> dict[str, dict[str, str]]:
     """The `agent_env` of each CLI model identifier that runs against a provider profile (D4, D6).
 
     Resolved at every dispatch, never cached or stored: the token is decrypted only here and travels in
-    the message to the runner. Models without a profile (or `litellm` backend-only models) are absent from
+    the message to the runner. Models without a profile (or harnesses without `env_mapping`) are absent from
     the result. When `base_url` is null (official Anthropic cloud), `ANTHROPIC_BASE_URL` is omitted.
     """
     wanted = {i for i in identifiers if i}
     if not wanted:
         return {}
+    env_harnesses = [spec.id.value for spec in HARNESS_REGISTRY.values() if spec.env_mapping]
+    if not env_harnesses:
+        return {}
     rows = await session.execute(
-        select(ModelCatalogEntry.identifier, ProviderProfile.base_url, ProviderProfile.token_encrypted)
+        select(
+            ModelCatalogEntry.harness,
+            ModelCatalogEntry.identifier,
+            ProviderProfile.base_url,
+            ProviderProfile.token_encrypted,
+        )
         .join(ProviderProfile, ProviderProfile.id == ModelCatalogEntry.provider_profile_id)
         .where(
             ModelCatalogEntry.identifier.in_(wanted),
-            ModelCatalogEntry.harness == ModelHarness.CLAUDE,
+            ModelCatalogEntry.harness.in_(env_harnesses),
         )
     )
     envs: dict[str, dict[str, str]] = {}
-    for identifier, base_url, token_encrypted in rows.all():
-        try:
-            token = decrypt(token_encrypted)
-        except InvalidToken:
-            raise ProviderProfileUnavailableError(PROFILE_UNAVAILABLE) from None
-        env: dict[str, str] = {}
-        if base_url is not None:
-            env["ANTHROPIC_BASE_URL"] = base_url
-        env["ANTHROPIC_AUTH_TOKEN"] = token
-        envs[identifier] = env
+    for harness, identifier, base_url, token_encrypted in rows.all():
+        spec = HARNESS_REGISTRY.get(harness)
+        if spec is None or not spec.env_mapping:
+            continue
+        envs[identifier] = _build_harness_env(spec.env_mapping, base_url, token_encrypted)
+    return envs
+
+
+async def agent_envs_for_specs(
+    session: AsyncSession, specs: Iterable[StepSpec]
+) -> dict[tuple[str, str], dict[str, str]]:
+    """Resolves `agent_env` keyed by `(harness, identifier)` using each harness's declared `env_mapping`."""
+    wanted_pairs: set[tuple[str, str]] = set()
+    for step in specs:
+        if not step.model:
+            continue
+        harness = step.harness or ModelHarness.CLAUDE.value
+        meta = HARNESS_REGISTRY.get(harness)
+        if meta is not None and meta.env_mapping:
+            wanted_pairs.add((harness, step.model))
+    if not wanted_pairs:
+        return {}
+    rows = await session.execute(
+        select(
+            ModelCatalogEntry.harness,
+            ModelCatalogEntry.identifier,
+            ProviderProfile.base_url,
+            ProviderProfile.token_encrypted,
+        )
+        .join(ProviderProfile, ProviderProfile.id == ModelCatalogEntry.provider_profile_id)
+        .where(
+            or_(*(and_(ModelCatalogEntry.harness == h, ModelCatalogEntry.identifier == i) for h, i in sorted(wanted_pairs)))
+        )
+    )
+    envs: dict[tuple[str, str], dict[str, str]] = {}
+    for harness, identifier, base_url, token_encrypted in rows.all():
+        meta = HARNESS_REGISTRY.get(harness)
+        if meta is None or not meta.env_mapping:
+            continue
+        envs[(harness, identifier)] = _build_harness_env(meta.env_mapping, base_url, token_encrypted)
     return envs
 
 
 async def attach_agent_env(session: AsyncSession, specs: list[StepSpec]) -> None:
-    """Sets `agent_env` on the specs whose model has a provider profile; the others stay without it."""
-    envs = await agent_envs(session, (spec.model for spec in specs))
+    """Sets `agent_env` on the specs whose `(harness, model)` has a provider profile; the others stay without it."""
+    envs = await agent_envs_for_specs(session, specs)
     for spec in specs:
-        if spec.model in envs:
-            spec.agent_env = envs[spec.model]
+        if not spec.model:
+            continue
+        key = (spec.harness or ModelHarness.CLAUDE.value, spec.model)
+        if key in envs:
+            spec.agent_env = envs[key]

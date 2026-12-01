@@ -121,7 +121,7 @@ def test_agents_read_the_model_object_and_reject_unknown_ids(client: TestClient)
     project = make_project(client)
     model = make_model(client)
     agent = linked_agent(client, project["id"], model)
-    expected = {"id": model["id"], "title": "Sonnet", "identifier": "claude-sonnet-4"}
+    expected = {"id": model["id"], "title": "Sonnet", "identifier": "claude-sonnet-4", "harness": "claude"}
     assert (agent["model_id"], agent["model"]) == (model["id"], expected)
     listed = {a["id"]: a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json()}
     assert listed[agent["id"]]["model"] == expected

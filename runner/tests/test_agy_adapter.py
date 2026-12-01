@@ -1,0 +1,352 @@
+"""Unit tests for `AgyAdapter` and `AgyOutputParser` (feature 035, T026)."""
+
+import json
+import shlex
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentic_runner.harnesses.agy import AGY_DISCOVER_MCP_DENIED, AGY_MCP_DENIED, AgyAdapter, AgyOutputParser
+from agentic_runner.tools.agent_output import MAX_STEP_TOOLS, MAX_STEPS, MAX_TOOL_TARGET_CHARS
+from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
+
+REPO = Path("/work/repo")
+
+
+def feed(parser: AgyOutputParser, *events: dict[str, Any] | str) -> list[str | None]:
+    return [parser.feed(e if isinstance(e, str) else json.dumps(e) + "\n") for e in events]
+
+
+def _settings_from_args(args: list[str]) -> dict[str, Any]:
+    return dict(json.loads(args[args.index("--settings") + 1]))
+
+
+def test_agy_adapter_metadata() -> None:
+    adapter = AgyAdapter()
+    assert adapter.id == "agy"
+    assert adapter.binary == "agy"
+    assert adapter.allowed_env_keys == ()
+    assert adapter.secret_env_keys == ()
+
+
+def test_build_command_read_only_and_discover_flags() -> None:
+    adapter = AgyAdapter()
+    policy = CommandPolicy(read_allow=(*READ_COMMANDS, "uv run pytest"), read_deny=DEFAULT_POLICY.read_deny)
+
+    cmd = adapter.build_command(
+        {"name": "Reviewer", "can_write": False, "model": "gemini-2.5-pro"},
+        "Review this PR",
+        policy,
+        command_override="should-be-ignored {prompt}",
+    )
+    args = shlex.split(cmd)
+    assert args[:4] == ["agy", "--output-format", "stream-json", "--model"]
+    assert args[4] == "gemini-2.5-pro"
+    assert "--sandbox" in args
+    assert "--mode" not in args
+    assert "plan" not in args
+    assert args[-2:] == ["-p", "Review this PR"]
+
+    settings = _settings_from_args(args)
+    allow = set(settings["permissions"]["allow"])
+    deny = set(settings["permissions"]["deny"])
+    assert {"mcp(agentic-dev)", "read_file(*)", "command(uv run pytest *)", "command(uv run pytest)"} <= allow
+    assert {"command(rtk uv run pytest *)", "command(rtk git status *)", "command(rtk ls *)"} <= allow
+    assert {"write_file(*)", *AGY_MCP_DENIED, "command(git push *)", "command(rtk git push *)"} <= deny
+    assert "mcp(agentic-dev:*idea*)" not in deny
+
+    # Discover forces read-only even if can_write=True and denies *idea* MCP tools.
+    discover_cmd = adapter.build_command(
+        {"name": "Discover", "can_write": True},
+        "Next question",
+        DEFAULT_POLICY,
+        session_id="conv-123",
+        discover=True,
+    )
+    d_args = shlex.split(discover_cmd)
+    assert "--sandbox" in d_args
+    assert "--mode" not in d_args
+    assert d_args[d_args.index("--resume") + 1] == "conv-123"
+    d_settings = _settings_from_args(d_args)
+    assert set(AGY_DISCOVER_MCP_DENIED) <= set(d_settings["permissions"]["deny"])
+
+
+def test_build_command_write_mode_and_force_read_only() -> None:
+    adapter = AgyAdapter()
+    policy = CommandPolicy(write_deny=("git push --force",))
+
+    write_cmd = adapter.build_command(
+        {"name": "Dev", "can_write": True, "model": "sonnet-4"},
+        "Implement feature",
+        policy,
+        command_override="ignored",
+    )
+    args = shlex.split(write_cmd)
+    assert "--sandbox" not in args
+    assert args[args.index("--mode") + 1] == "accept-edits"
+    assert args[-2:] == ["-p", "Implement feature"]
+    settings = _settings_from_args(args)
+    assert settings["toolPermission"] == "always-proceed"
+    assert settings["permissions"]["allow"] == ["command(*)", "write_file(*)", "read_file(*)", "mcp(agentic-dev)"]
+    assert set(settings["permissions"]["deny"]) == {
+        *AGY_MCP_DENIED,
+        "command(git push --force *)",
+        "command(git push --force)",
+        "command(rtk git push --force *)",
+        "command(rtk git push --force)",
+    }
+
+    # force_read_only overrides can_write=True (e.g. handoff retry).
+    ro_cmd = adapter.build_command(
+        {"name": "Dev", "can_write": True},
+        "Fix handoff",
+        policy,
+        session_id="conv-9",
+        force_read_only=True,
+    )
+    ro_args = shlex.split(ro_cmd)
+    assert "--sandbox" in ro_args
+    assert "--mode" not in ro_args
+    assert ro_args[ro_args.index("--resume") + 1] == "conv-9"
+
+
+def test_build_command_rejects_dash_model_and_supports_resume() -> None:
+    adapter = AgyAdapter()
+    with pytest.raises(ValueError, match="must not start with '-'"):
+        adapter.build_command({"name": "A", "model": "--bad"}, "hi", DEFAULT_POLICY)
+    assert adapter.supports_resume({"name": "A"}, command_override="no-session-flags") is True
+    assert adapter.supports_resume({"name": "A", "command": "echo hi"}) is False
+
+
+def test_parser_streams_text_tools_and_complete_usage() -> None:
+    parser = AgyOutputParser(REPO, model="gemini-2.5-pro")
+    shown = feed(
+        parser,
+        {"event": "init", "conversation_id": "conv-1", "init": {"cwd": str(REPO)}},
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-1",
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "agent_response",
+                "text_delta": "Hello ",
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-1",
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "agent_response",
+                "text_delta": "",
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-1",
+                "step_index": 1,
+                "state": "DONE",
+                "step_type": "agent_response",
+                "text_delta": "world\n",
+                "usage": {"input_tokens": 100, "output_tokens": 25, "cache_read_tokens": 40},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-1",
+                "step_index": 2,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "parameters": {"CommandLine": "rtk ls -A"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-1",
+                "step_index": 2,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "parameters": {"CommandLine": "rtk ls -A"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-1",
+                "step_index": 3,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "view_file",
+                "tool_info": {"name": "view_file", "parameters": {"AbsolutePath": "/work/repo/src/main.py"}},
+            },
+        },
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-1",
+                "status": "SUCCESS",
+                "response": "## Done\n26\n",
+                "duration_seconds": 3.456,
+                "num_turns": 2,
+                "usage": {"input_tokens": 500, "output_tokens": 80, "cache_read_tokens": 120},
+            },
+        },
+    )
+
+    assert shown == [None, "Hello ", None, "world\n", "⚙ run_command\n", None, "⚙ view_file\n", None]
+    assert parser.mode == "json"
+    assert parser.session_id == "conv-1"
+    assert parser.has_result is True
+    assert parser.is_error is False
+    assert parser.error_text is None
+    assert parser.output == "## Done\n26"
+    assert parser.usage == {
+        "state": "complete",
+        "input_tokens": 500,
+        "output_tokens": 80,
+        "cache_read_tokens": 120,
+        "cache_write_tokens": 0,
+        "cost_usd": None,
+        "duration_ms": 3456,
+        "num_turns": 2,
+        "models": [
+            {
+                "model": "gemini-2.5-pro",
+                "input_tokens": 500,
+                "output_tokens": 80,
+                "cache_read_tokens": 120,
+                "cache_write_tokens": 0,
+                "cost_usd": None,
+            }
+        ],
+        "steps": [
+            {
+                "position": 1,
+                "model": "gemini-2.5-pro",
+                "input_tokens": 100,
+                "output_tokens": 25,
+                "cache_read_tokens": 40,
+                "cache_write_tokens": 0,
+                "text_chars": 12,
+                "tools": [
+                    {"name": "run_command", "target": "rtk ls"},
+                    {"name": "view_file", "target": "src/main.py"},
+                ],
+            }
+        ],
+        "output_chars": 10,
+        "output_kind": "markdown",
+        "tool_signature": ["run_command", "view_file"],
+        "truncated": False,
+    }
+
+
+def test_parser_partial_usage_and_synthetic_tool_step() -> None:
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {"event": "init", "conversation_id": "conv-2"},
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "write_to_file",
+                "tool_info": {"parameters": {"TargetFile": "/work/repo/app.py"}},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "state": "DONE",
+                "step_type": "agent_response",
+                "text_delta": "working",
+                "usage": {"input_tokens": 12, "output_tokens": 4},
+            },
+        },
+    )
+    assert parser.output == "working"
+    usage = parser.usage
+    assert usage is not None
+    assert usage["state"] == "partial"
+    assert usage["cost_usd"] is None
+    assert (usage["input_tokens"], usage["output_tokens"]) == (12, 4)
+    assert usage["models"][0]["model"] == "agy"
+    assert len(usage["steps"]) == 2
+    assert usage["steps"][0]["tools"] == [{"name": "write_to_file", "target": "app.py"}]
+
+
+def test_parser_error_status_raw_mode_and_caps() -> None:
+    err = AgyOutputParser(REPO)
+    feed(err, {"event": "result", "result": {"status": "FAILED", "response": "boom"}})
+    assert err.is_error is True
+    assert err.error_text == "boom"
+
+    raw = AgyOutputParser(REPO)
+    shown = feed(raw, "\n", "plain line\n", '{"event": "result"}\n')
+    assert raw.mode == "raw"
+    assert shown == ["\n", "plain line\n", '{"event": "result"}\n']
+    assert raw.output == 'plain line\n{"event": "result"}'
+    assert raw.usage is None
+
+    capped = AgyOutputParser(REPO)
+    events: list[dict[str, Any]] = [
+        {"event": "step_update", "step_update": {"step_index": i, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}}}
+        for i in range(MAX_STEPS + 2)
+    ]
+    feed(capped, *events)
+    assert capped.usage is not None
+    assert len(capped.usage["steps"]) == MAX_STEPS
+    assert capped.usage["truncated"] is True
+
+    tools_capped = AgyOutputParser(REPO)
+    feed(
+        tools_capped,
+        {
+            "event": "step_update",
+            "step_update": {"step_index": 0, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}},
+        },
+        *[
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": i,
+                    "state": "ACTIVE",
+                    "step_type": "tool",
+                    "tool_name": "view_file",
+                    "tool_info": {"parameters": {"Path": "d/" + ("a" * 300)}},
+                },
+            }
+            for i in range(1, MAX_STEP_TOOLS + 3)
+        ],
+    )
+    assert tools_capped.usage is not None
+    tools = tools_capped.usage["steps"][0]["tools"]
+    assert len(tools) == MAX_STEP_TOOLS
+    assert len(tools[0]["target"]) == MAX_TOOL_TARGET_CHARS
+    assert tools_capped.usage["truncated"] is True
+
+
+def test_is_session_not_found_detects_stderr_and_mismatched_conversation_id() -> None:
+    adapter = AgyAdapter()
+    parser = AgyOutputParser(REPO)
+    parser.session_id = "new-conv-uuid"
+
+    # Without a requested session_id, never flagged.
+    assert adapter.is_session_not_found('warning: conversation "x" not found', parser, None) is False
+    # Matching conversation_id and clean stderr -> OK.
+    assert adapter.is_session_not_found("", parser, "new-conv-uuid") is False
+    # Stderr warning -> detected.
+    assert adapter.is_session_not_found('warning: conversation "old-uuid" not found\n', None, "old-uuid") is True
+    # Exit 0 silent new conversation_id without stderr warning -> detected via mismatch.
+    assert adapter.is_session_not_found("", parser, "old-uuid") is True

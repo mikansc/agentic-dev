@@ -176,6 +176,7 @@ REQUIRED_URL_PROVIDERS = frozenset(
 
 class ModelHarness(StrEnum):
     CLAUDE = "claude"
+    AGY = "agy"
     LITELLM = "litellm"
 
 

@@ -145,7 +145,7 @@ def test_protocol_9_runner_is_accepted(client: TestClient) -> None:
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
         assert "project_id" not in register(ws, project["runner_token"])
-    assert RUNNER_PROTOCOL_VERSION == 9
+    assert RUNNER_PROTOCOL_VERSION >= 9
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:

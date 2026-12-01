@@ -5,6 +5,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from app.core.harnesses import get_harness
 from app.models.enums import InstructorMode, ModelHarness
 
 IDENTIFIER_MAX = 200
@@ -40,10 +41,10 @@ class ModelCreate(BaseModel):
 
     title: str = Field(max_length=200)
     identifier: str
-    # `claude` runs on the CLI (and backend fallback when it has a profile); `litellm` is backend-only (feature 034).
+    # Execution harness from `HARNESS_REGISTRY` (`claude`, `agy`, `litellm`, ...).
     harness: ModelHarness = ModelHarness.CLAUDE
     instructor_mode: InstructorMode = InstructorMode.AUTO
-    # The profile the model runs against; null runs on the CLI's own login (`claude` only).
+    # The profile the model runs against; policy depends on the harness (`none`, `optional`, `required`).
     provider_profile_id: uuid.UUID | None = Field(default=None, validate_default=True)
     # Both or neither: a half-priced model would price one side of its usage as zero.
     input_price_per_mtok: Price | None = None
@@ -51,11 +52,17 @@ class ModelCreate(BaseModel):
 
     @field_validator("provider_profile_id")
     @classmethod
-    def _profile_required_for_litellm(
+    def _validate_profile_policy(
         cls, value: uuid.UUID | None, info: ValidationInfo
     ) -> uuid.UUID | None:
-        if info.data.get("harness") == ModelHarness.LITELLM and value is None:
-            raise ValueError("provider_profile_id is required when harness is litellm")
+        harness = info.data.get("harness")
+        if harness is None:
+            return value
+        spec = get_harness(harness)
+        if spec.profile_policy == "required" and value is None:
+            raise ValueError("provider profile is required for this harness")
+        if spec.profile_policy == "none" and value is not None:
+            raise ValueError("this harness does not accept a provider profile")
         return value
 
     @model_validator(mode="after")
@@ -107,6 +114,7 @@ class ModelRef(BaseModel):
     id: uuid.UUID
     title: str
     identifier: str
+    harness: ModelHarness = ModelHarness.CLAUDE
 
 
 class ModelRead(ModelRef):

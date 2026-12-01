@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
-from app.models.enums import JobKind
+from app.models.enums import JobKind, ModelHarness
 from app.schemas.ws_messages import RunnerStatusEvent
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,9 @@ class RunnerConnection:
     name: str
     # Projects whose repository the runner reported under its root folder (`repos`, RUNNER_REPOS).
     projects: frozenset[uuid.UUID] = frozenset()
+    # CLI harnesses available on this machine (v10+ RUNNER_REGISTER/RUNNER_REPOS; v9 defaults to {"claude"}).
+    harnesses: frozenset[str] = frozenset({ModelHarness.CLAUDE.value})
+    protocol_version: int = 9
     # The machine's limit of card and epic jobs at once (`runners.max_parallel`, D6).
     max_parallel: int = DEFAULT_MAX_PARALLEL
     last_seen: float = field(default_factory=time.monotonic)
@@ -72,6 +75,10 @@ class RunnerConnection:
     def serves(self, project_id: uuid.UUID) -> bool:
         """Whether the machine has the project's clone under its root folder (D17)."""
         return project_id in self.projects
+
+    def supports(self, required: Iterable[str]) -> bool:
+        """Whether the machine has every CLI harness in `required`."""
+        return frozenset(required) <= self.harnesses
 
     def touch(self) -> None:
         self.last_seen = time.monotonic()
@@ -145,38 +152,87 @@ class ConnectionManager:
             return []
         return sorted(self._dispatchable(owner_id), key=lambda c: (c.name, c.runner_id))
 
-    def candidates(
-        self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, any_machine: bool = False
-    ) -> list[RunnerConnection]:
-        """The owner's machines online with the project's clone (epic 3a00a718, D1, D17): a machine without it
-        never gets a job it cannot run. Empty without an owner: a job nobody asked for runs nowhere. A machine
-        draining for a `stop` is never a candidate, so its jobs go to another machine or stay `queued` (D9).
+    def has_compatible_runner(self, owner_id: uuid.UUID | None, harnesses: Iterable[str] = ()) -> bool:
+        """Whether the owner has at least one dispatchable machine online supporting all `harnesses`."""
+        required = frozenset(harnesses)
+        return any(conn.supports(required) for conn in self.dispatchable_runners(owner_id))
 
-        `any_machine` keeps the former fallback (every machine of the owner when none has the clone) for the
-        epic jobs and discover turns, which only wait for a clone from the next card of the epic on."""
+    def missing_harnesses(self, owner_id: uuid.UUID | None, harnesses: Iterable[str]) -> list[str]:
+        """Required harnesses missing across online dispatchable machines of `owner_id`."""
+        required = frozenset(harnesses)
+        if not required:
+            return []
         machines = self.dispatchable_runners(owner_id)
+        if any(conn.supports(required) for conn in machines):
+            return []
+        available_anywhere = frozenset().union(*(conn.harnesses for conn in machines))
+        globally_missing = sorted(required - available_anywhere)
+        if globally_missing:
+            return globally_missing
+        # Each required harness exists on some machine, but no single machine supports all of them together.
+        return sorted(required)
+
+    def candidates(
+        self,
+        owner_id: uuid.UUID | None,
+        project_id: uuid.UUID,
+        *,
+        any_machine: bool = False,
+        harnesses: Iterable[str] = (),
+    ) -> list[RunnerConnection]:
+        """The owner's machines online with the project's clone and supporting `harnesses` (epic 3a00a718, D1, D17;
+        feature 035): a machine without them never gets a job it cannot run. Empty without an owner: a job nobody
+        asked for runs nowhere. A machine draining for a `stop` is never a candidate, so its jobs go to another
+        machine or stay `queued` (D9).
+
+        `any_machine` keeps the former fallback (every compatible machine of the owner when none has the clone)
+        for epic jobs and discover turns, which only wait for a clone from the next card of the epic on."""
+        required = frozenset(harnesses)
+        machines = [c for c in self.dispatchable_runners(owner_id) if c.supports(required)]
         serving = [c for c in machines if c.serves(project_id)]
         return serving or machines if any_machine else serving
 
-    def has_runner_for(self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, any_machine: bool = False) -> bool:
-        """Whether the owner has a machine online with the project's clone: tells `waiting_slot` from
+    def has_runner_for(
+        self,
+        owner_id: uuid.UUID | None,
+        project_id: uuid.UUID,
+        *,
+        any_machine: bool = False,
+        harnesses: Iterable[str] = (),
+    ) -> bool:
+        """Whether the owner has a compatible machine online with the project's clone: tells `waiting_slot` from
         `queued` and `waiting_clone`, and lets a `queued` card leave the queue (D6, D17)."""
-        return bool(self.candidates(owner_id, project_id, any_machine=any_machine))
+        return bool(self.candidates(owner_id, project_id, any_machine=any_machine, harnesses=harnesses))
 
-    def needs_clone(self, owner_id: uuid.UUID | None, project_id: uuid.UUID) -> bool:
-        """Whether the owner has a machine online taking jobs but none of them has the project's clone: the
-        item waits in `waiting_clone` rather than `queued`, which keeps meaning no runner online (D1, RF-02)."""
-        return bool(self.dispatchable_runners(owner_id)) and not self.has_runner_for(owner_id, project_id)
+    def needs_clone(
+        self,
+        owner_id: uuid.UUID | None,
+        project_id: uuid.UUID,
+        *,
+        harnesses: Iterable[str] = (),
+    ) -> bool:
+        """Whether the owner has a compatible machine online taking jobs but none of them has the project's clone:
+        the item waits in `waiting_clone` rather than `queued`, which keeps meaning no runner online (D1, RF-02)."""
+        required = frozenset(harnesses)
+        return self.has_compatible_runner(owner_id, required) and not self.has_runner_for(
+            owner_id, project_id, harnesses=required
+        )
 
     def pick_runner(
-        self, owner_id: uuid.UUID | None, project_id: uuid.UUID, *, slots: bool = True, any_machine: bool = False
+        self,
+        owner_id: uuid.UUID | None,
+        project_id: uuid.UUID,
+        *,
+        slots: bool = True,
+        any_machine: bool = False,
+        harnesses: Iterable[str] = (),
     ) -> RunnerConnection | None:
         """The owner's machine to dispatch a job of the project to (D1, D6, D17).
 
         Among the candidates, with `slots` the one with the fewest slot jobs below its own `max_parallel`,
         None when all are full; without `slots` (discover turns and PR jobs, outside the limit) the least
         busy, counting every job. `any_machine` as in `candidates`."""
-        conns = self.candidates(owner_id, project_id, any_machine=any_machine)
+        conns = self.candidates(owner_id, project_id, any_machine=any_machine, harnesses=harnesses)
         if not slots:
             return min(conns, key=lambda c: len(c.active_jobs), default=None)
         return min((c for c in conns if c.has_free_slot), key=lambda c: c.slot_jobs, default=None)

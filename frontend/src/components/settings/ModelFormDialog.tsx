@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import styled from 'styled-components';
-import { invalidateModelQueries, useProviderProfiles } from '../../hooks/useModels';
+import { invalidateModelQueries, useHarnesses, useProviderProfiles } from '../../hooks/useModels';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import type { CatalogModel, CatalogModelUsage, InstructorMode, ModelHarness } from '../../types/api';
@@ -9,9 +9,10 @@ import { Modal } from '../layout/Modal';
 import { ModelImpactDialog } from './ModelImpactDialog';
 import { ToolUseWarning } from './ToolUseWarning';
 import {
-  HARNESS_OPTIONS,
   INSTRUCTOR_MODE_OPTIONS,
   compatibleProfiles,
+  getHarnessInfo,
+  harnessOptions,
   identifierError,
   initialForm,
   modelChanges,
@@ -19,6 +20,7 @@ import {
   modelWriteErrors,
   pricesError,
   providerProfileError,
+  supportsStructuredOutput,
   titleError,
   type ModelForm,
 } from './modelRules';
@@ -57,9 +59,14 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
   const profileErrorId = useId();
   const pricesErrorId = useId();
   const profiles = useProviderProfiles(true);
+  const harnesses = useHarnesses().data;
   const [form, setForm] = useState<ModelForm>(initialForm(model));
   const [touched, setTouched] = useState(false);
   const [impact, setImpact] = useState<CatalogModelUsage[] | null>(null);
+  const harnessSelectOptions = harnessOptions(harnesses);
+  const selectedHarness = getHarnessInfo(form.harness, harnesses);
+  const profilePolicy = selectedHarness?.profile_policy ?? 'optional';
+  const showStructuredMode = supportsStructuredOutput(form.harness, harnesses);
   const changes = model ? modelChanges(model, form) : null;
   const unchanged = changes !== null && Object.keys(changes).length === 0;
   const identifierChanged = changes !== null && 'identifier' in changes;
@@ -69,7 +76,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
     title: titleError(form.title),
     // Identifiers imported out of format stay as they are: only a new value has to follow the rules.
     identifier: !changes || identifierChanged ? identifierError(form.identifier) : null,
-    providerProfile: providerProfileError(form.harness, form.providerProfileId),
+    providerProfile: providerProfileError(form.harness, form.providerProfileId, harnesses),
     prices: pricesError(form.inputPrice, form.outputPrice),
   };
 
@@ -97,7 +104,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
   const profileMessage = (touched && localErrors.providerProfile) || serverErrors.providerProfile;
   const pricesMessage = (touched && localErrors.prices) || serverErrors.prices;
   // The saved profile stays selectable by name while the list loads, or if it is gone from it.
-  const profileOptions = compatibleProfiles(profiles.data ?? [], form.harness);
+  const profileOptions = compatibleProfiles(profiles.data ?? [], form.harness, harnesses);
   const savedProfile = model?.provider_profile_id;
   const savedMissing = savedProfile && !profileOptions.some((profile) => profile.id === savedProfile);
 
@@ -162,21 +169,32 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
             onChange={(e) => {
               if (busy || model !== null) return;
               const nextHarness = e.target.value as ModelHarness;
+              const nextInfo = getHarnessInfo(nextHarness, harnesses);
               setForm((current) => {
-                const allowed = compatibleProfiles(profiles.data ?? [], nextHarness);
+                if (nextInfo?.profile_policy === 'none') {
+                  return {
+                    ...current,
+                    harness: nextHarness,
+                    providerProfileId: '',
+                    instructorMode: nextInfo.supports_structured_output ? current.instructorMode : 'auto',
+                  };
+                }
+                const allowed = compatibleProfiles(profiles.data ?? [], nextHarness, harnesses);
                 const keepProfile =
                   !current.providerProfileId || allowed.some((p) => p.id === current.providerProfileId);
                 return {
                   ...current,
                   harness: nextHarness,
                   providerProfileId: keepProfile ? current.providerProfileId : '',
+                  instructorMode:
+                    nextInfo && !nextInfo.supports_structured_output ? 'auto' : current.instructorMode,
                 };
               });
               save.reset();
               checkUsage.reset();
             }}
           >
-            {HARNESS_OPTIONS.map((option) => (
+            {harnessSelectOptions.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -186,58 +204,67 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
         <Muted>
           {model
             ? 'O tipo de execução é fixado na criação e não pode ser alterado.'
-            : form.harness === 'litellm'
-              ? 'Exclusivo para chamadas diretas da plataforma; exige perfil de provedor e não aparece nos agentes CLI.'
-              : 'Compatível com agentes CLI no Runner (perfil Anthropic ou login local) e com a plataforma.'}
+            : (selectedHarness?.description ?? '')}
         </Muted>
-        <Label>
-          Perfil de provedor
-          <Select
-            value={form.providerProfileId}
-            onChange={(e) => {
-              if (busy) return;
-              setForm((current) => ({ ...current, providerProfileId: e.target.value }));
-              save.reset();
-              checkUsage.reset();
-            }}
-            aria-invalid={profileMessage ? true : undefined}
-            aria-describedby={profileMessage ? profileErrorId : undefined}
-          >
-            {form.harness === 'claude' ? (
-              <option value="">Nenhum (login do próprio CLI)</option>
-            ) : (
-              <option value="" disabled>
-                Selecione um perfil de provedor
-              </option>
-            )}
-            {savedMissing && <option value={savedProfile}>{model?.provider_profile_name ?? savedProfile}</option>}
-            {profileOptions.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.name}
-              </option>
-            ))}
-          </Select>
-        </Label>
+        {profilePolicy === 'none' ? (
+          <Label as="div">
+            Perfil de provedor
+            <Muted>Este harness usa exclusivamente o login local da CLI.</Muted>
+          </Label>
+        ) : (
+          <Label>
+            Perfil de provedor
+            <Select
+              value={form.providerProfileId}
+              onChange={(e) => {
+                if (busy) return;
+                setForm((current) => ({ ...current, providerProfileId: e.target.value }));
+                save.reset();
+                checkUsage.reset();
+              }}
+              aria-invalid={profileMessage ? true : undefined}
+              aria-describedby={profileMessage ? profileErrorId : undefined}
+            >
+              {profilePolicy === 'optional' ? (
+                <option value="">Nenhum (login do próprio CLI)</option>
+              ) : (
+                <option value="" disabled>
+                  Selecione um perfil de provedor
+                </option>
+              )}
+              {savedMissing && <option value={savedProfile}>{model?.provider_profile_name ?? savedProfile}</option>}
+              {profileOptions.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.name}
+                </option>
+              ))}
+            </Select>
+          </Label>
+        )}
         {profileMessage && <ErrorText id={profileErrorId}>{profileMessage}</ErrorText>}
-        {profiles.isError && <ErrorText role="alert">Não foi possível carregar os perfis de provedor.</ErrorText>}
-        <Label>
-          Modo de extração estruturada
-          <Select
-            value={form.instructorMode}
-            onChange={(e) => {
-              if (busy) return;
-              setForm((current) => ({ ...current, instructorMode: e.target.value as InstructorMode }));
-              save.reset();
-              checkUsage.reset();
-            }}
-          >
-            {INSTRUCTOR_MODE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </Label>
+        {profilePolicy !== 'none' && profiles.isError && (
+          <ErrorText role="alert">Não foi possível carregar os perfis de provedor.</ErrorText>
+        )}
+        {showStructuredMode && (
+          <Label>
+            Modo de extração estruturada
+            <Select
+              value={form.instructorMode}
+              onChange={(e) => {
+                if (busy) return;
+                setForm((current) => ({ ...current, instructorMode: e.target.value as InstructorMode }));
+                save.reset();
+                checkUsage.reset();
+              }}
+            >
+              {INSTRUCTOR_MODE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Label>
+        )}
         <PriceRow>
           <Label>
             Preço de entrada (USD por 1M de tokens)

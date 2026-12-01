@@ -25,7 +25,10 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # WORKTREE_* (feature 028, ADR-0018), v6 would expect STAGE_DISPATCH and ignore EPIC_DISPATCH
 # (feature 029, ADR-0019), v7 would bind the session to one project and ignore the `project_id` of each
 # message (epic 07dacfbb, D5), v8 would ignore CLONE_REQUEST and never send REPO_STATS (epic 3a00a718, D5).
-RUNNER_PROTOCOL_VERSION = 9
+# v9 runners do not send `harnesses` and are accepted assuming `{"claude"}`; v10 runners report
+# `harnesses` on registration and rescan (feature 035).
+MIN_RUNNER_PROTOCOL_VERSION = 9
+RUNNER_PROTOCOL_VERSION = 10
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
 
@@ -142,6 +145,7 @@ class RunnerRegister(_Msg):
     # `root_dir` holds the clones; v8 runners no longer send a single `repo_path`.
     system_info: dict[str, Any] = Field(default_factory=dict)
     repos: list[RepoSlug] = Field(default_factory=list)
+    harnesses: list[str] | None = None
     protocol_version: int = 1
 
 
@@ -150,6 +154,7 @@ class RunnerRepos(_Msg):
 
     type: Literal["RUNNER_REPOS"]
     repos: list[RepoSlug]
+    harnesses: list[str] | None = None
 
 
 class RunnerDraining(_Msg):

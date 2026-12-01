@@ -104,6 +104,45 @@ describe('RunnerPage', () => {
     expect(screen.getByRole('status', { name: 'Runner offline' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Instalar o runner' })).toBeInTheDocument();
   });
+
+  it('shows detected CLI harness chips on the runner card', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ name: 'laptop da Ana', harnesses: ['agy', 'claude'] }),
+    ]);
+    renderPage();
+
+    const machine = await screen.findByRole('region', { name: 'laptop da Ana' });
+    const harnesses = within(machine).getByRole('list', { name: 'Harnesses CLI de laptop da Ana' });
+    expect(within(harnesses).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['agy', 'claude']);
+    expect(within(machine).queryByText('Nenhum CLI detectado no PATH desta máquina.')).not.toBeInTheDocument();
+  });
+
+  it('shows empty-state message when no CLI harnesses are detected', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ name: 'servidor', harnesses: [] }),
+    ]);
+    renderPage();
+
+    const machine = await screen.findByRole('region', { name: 'servidor' });
+    expect(within(machine).getByText('Nenhum CLI detectado no PATH desta máquina.')).toBeInTheDocument();
+    expect(within(machine).queryByRole('list', { name: 'Harnesses CLI de servidor' })).not.toBeInTheDocument();
+  });
+
+  it('updates detected CLI harnesses when RUNNER_STATUS arrives', async () => {
+    const list = vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ name: 'pc', harnesses: [] }),
+    ]);
+    const { client } = renderPage();
+
+    const machine = await screen.findByRole('region', { name: 'pc' });
+    expect(within(machine).getByText('Nenhum CLI detectado no PATH desta máquina.')).toBeInTheDocument();
+
+    list.mockResolvedValue([makeRunner({ name: 'pc', harnesses: ['agy', 'claude'] })]);
+    act(() => applyServerEvent(client, '', { type: 'RUNNER_STATUS', project_id: null, online: true, runners: ['pc'] }));
+
+    const harnesses = await within(machine).findByRole('list', { name: 'Harnesses CLI de pc' });
+    expect(within(harnesses).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['agy', 'claude']);
+  });
 });
 
 describe('isRunnerOnline', () => {

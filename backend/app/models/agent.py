@@ -6,7 +6,7 @@ from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, In
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import AgentRunStatus, PipelineScope
+from app.models.enums import AgentRunStatus, ModelHarness, PipelineScope
 from app.models.mixins import Timestamps, UUIDPrimaryKey
 from app.models.model_catalog import ModelCatalogEntry
 from app.models.types import JSONType, str_enum
@@ -48,6 +48,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
         return {
             "name": self.name,
             "model": self.model.identifier if self.model is not None else None,
+            "harness": self.model.harness if self.model is not None else ModelHarness.CLAUDE.value,
             # Only the profile's id (never its token): Discover compares it between turns to decide on --resume (D9).
             "provider_profile_id": (
                 str(self.model.provider_profile_id)

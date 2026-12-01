@@ -3,10 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeAgent, makeModel, renderWithProviders } from '../../test/utils';
+import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
 
 describe('AgentForm', () => {
   beforeEach(() => {
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
   });
 
@@ -83,9 +85,10 @@ describe('AgentForm', () => {
   });
 
   describe('seletor de modelos (FR-011)', () => {
-    it('excludes litellm platform-only models and lists only claude models', async () => {
+    it('excludes litellm platform-only models, lists cli harnesses (claude and agy) with harness suffix, and saves agy without online runners', async () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([
         makeModel({ id: 'sonnet', title: 'Claude Sonnet', identifier: 'claude-sonnet-5', harness: 'claude' }),
+        makeModel({ id: 'neon', title: 'Gemini 4 Neon', identifier: 'gemini-4-neon', harness: 'agy' }),
         makeModel({
           id: 'gpt-mini',
           title: 'GPT-4o Mini',
@@ -102,17 +105,28 @@ describe('AgentForm', () => {
         }),
         makeModel({ id: 'opus', title: 'Claude Opus', identifier: 'claude-opus-4', harness: 'claude' }),
       ]);
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
 
-      await screen.findByRole('option', { name: 'Claude Sonnet' });
+      await screen.findByRole('option', { name: 'Claude Sonnet · claude' });
       const select = screen.getByLabelText('Modelo') as HTMLSelectElement;
       expect(Array.from(select.options).map((o) => o.text)).toEqual([
         'modelo padrão',
-        'Claude Sonnet',
-        'Claude Opus',
+        'Claude Sonnet · claude',
+        'Gemini 4 Neon · agy',
+        'Claude Opus · claude',
       ]);
-      expect(screen.queryByRole('option', { name: 'GPT-4o Mini' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('option', { name: 'Gemini Flash' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: /GPT-4o Mini/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: /Gemini Flash/ })).not.toBeInTheDocument();
+
+      await userEvent.type(screen.getByLabelText('Nome'), 'Coder Agy');
+      await userEvent.type(screen.getByLabelText('Prompt'), 'Implemente o card');
+      await userEvent.selectOptions(select, 'neon');
+      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Coder Agy', model_id: 'neon' }));
+      expect(onClose).toHaveBeenCalled();
     });
   });
 });

@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.harnesses import get_harness
 from app.models import Agent, AppSettings, ModelCatalogEntry, ModelHarness, Project, ProviderKind, ProviderProfile
 from app.models.app_settings import SINGLETON_ID
 from app.schemas.model_catalog import ModelCreate, ModelRead, ModelUpdate, ModelUsage
@@ -60,24 +61,30 @@ async def _settings_model_id(session: AsyncSession) -> uuid.UUID | None:
 async def _validate_profile_for_harness(
     session: AsyncSession, harness: ModelHarness, profile_id: uuid.UUID | None
 ) -> None:
-    """Validates profile existence and `harness` × `provider` compatibility (`FR-010`)."""
+    """Validates profile existence and `harness` × `provider` compatibility using `HarnessSpec`."""
+    spec = get_harness(harness)
     if profile_id is None:
-        if harness == ModelHarness.LITELLM:
+        if spec.profile_policy == "required":
             raise ValidationFailed(
-                "Provider profile is required for litellm models",
-                errors=[{"loc": ["body", "provider_profile_id"], "msg": "provider profile is required for litellm models"}],
+                "Provider profile is required for this harness",
+                errors=[{"loc": ["body", "provider_profile_id"], "msg": "provider profile is required for this harness"}],
             )
         return
+    if spec.profile_policy == "none":
+        raise ValidationFailed(
+            "This harness does not accept a provider profile",
+            errors=[{"loc": ["body", "provider_profile_id"], "msg": "this harness does not accept a provider profile"}],
+        )
     profile = await session.get(ProviderProfile, profile_id)
     if profile is None:
         raise ValidationFailed(
             "Provider profile not found",
             errors=[{"loc": ["body", "provider_profile_id"], "msg": "provider profile not found"}],
         )
-    if harness == ModelHarness.CLAUDE and profile.provider != ProviderKind.ANTHROPIC:
+    if spec.allowed_providers is not None and ProviderKind(profile.provider) not in spec.allowed_providers:
         raise ValidationFailed(
-            "Claude CLI models require an Anthropic provider profile",
-            errors=[{"loc": ["body", "provider_profile_id"], "msg": "claude harness requires an anthropic provider profile"}],
+            "Provider profile is incompatible with this harness",
+            errors=[{"loc": ["body", "provider_profile_id"], "msg": "provider profile is incompatible with this harness"}],
         )
 
 
@@ -127,19 +134,28 @@ async def get_usages(session: AsyncSession, model_id: uuid.UUID) -> list[ModelUs
 
 
 async def _ensure_free(
-    session: AsyncSession, *, title: str | None, identifier: str | None, exclude: uuid.UUID | None = None
+    session: AsyncSession,
+    *,
+    harness: ModelHarness,
+    title: str | None,
+    identifier: str | None,
+    exclude: uuid.UUID | None = None,
 ) -> None:
-    for column, value, message in (
-        (ModelCatalogEntry.title, title, "Model title already in use"),
-        (ModelCatalogEntry.identifier, identifier, "Model identifier already in use"),
-    ):
-        if value is None:
-            continue
-        query = select(ModelCatalogEntry.id).where(column == value)
+    if title is not None:
+        title_query = select(ModelCatalogEntry.id).where(ModelCatalogEntry.title == title)
         if exclude is not None:
-            query = query.where(ModelCatalogEntry.id != exclude)
-        if await session.scalar(query) is not None:
-            raise ConflictError(message)
+            title_query = title_query.where(ModelCatalogEntry.id != exclude)
+        if await session.scalar(title_query) is not None:
+            raise ConflictError("Model title already in use")
+    if identifier is not None:
+        ident_query = select(ModelCatalogEntry.id).where(
+            ModelCatalogEntry.harness == harness,
+            ModelCatalogEntry.identifier == identifier,
+        )
+        if exclude is not None:
+            ident_query = ident_query.where(ModelCatalogEntry.id != exclude)
+        if await session.scalar(ident_query) is not None:
+            raise ConflictError("Model identifier already in use")
 
 
 async def _commit(session: AsyncSession) -> None:
@@ -152,7 +168,7 @@ async def _commit(session: AsyncSession) -> None:
 
 
 async def create_model(session: AsyncSession, data: ModelCreate) -> ModelRead:
-    await _ensure_free(session, title=data.title, identifier=data.identifier)
+    await _ensure_free(session, harness=data.harness, title=data.title, identifier=data.identifier)
     await _validate_profile_for_harness(session, data.harness, data.provider_profile_id)
     entry = ModelCatalogEntry(
         title=data.title,
@@ -191,6 +207,7 @@ async def update_model(
     # Only values that differ from the current ones can collide with another entry.
     await _ensure_free(
         session,
+        harness=ModelHarness(entry.harness),
         title=changes["title"] if changes.get("title", entry.title) != entry.title else None,
         identifier=changes["identifier"] if changes.get("identifier", entry.identifier) != entry.identifier else None,
         exclude=entry.id,

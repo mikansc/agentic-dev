@@ -18,7 +18,7 @@ the calls of subagents.
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -101,17 +101,7 @@ class AgentOutputParser:
 
     def _steps_usage(self) -> dict[str, Any]:
         """The additive `RunUsage` fields (steps, output size and kind, tool signature); empty without steps."""
-        if not self._steps:
-            return {}
-        steps = [{**step, "tools": list(step["tools"])} for step in self._steps.values()]
-        output = self.output
-        return {
-            "steps": steps,
-            "output_chars": len(output),
-            "output_kind": _output_kind(output),
-            "tool_signature": _tool_signature(steps),
-            "truncated": self._steps_truncated,
-        }
+        return build_steps_usage(self._steps, self.output, self._steps_truncated)
 
     @property
     def error_text(self) -> str | None:
@@ -203,6 +193,20 @@ class AgentOutputParser:
                     target = target[:MAX_TOOL_TARGET_CHARS]
                     self._steps_truncated = True
                 step["tools"].append({"name": name, "target": target})
+
+
+def build_steps_usage(steps_map: Mapping[str, dict[str, Any]], output: str, truncated: bool) -> dict[str, Any]:
+    """The additive `RunUsage` fields (steps, output size and kind, tool signature); empty without steps."""
+    if not steps_map:
+        return {}
+    steps = [{**step, "tools": list(step["tools"])} for step in steps_map.values()]
+    return {
+        "steps": steps,
+        "output_chars": len(output),
+        "output_kind": _output_kind(output),
+        "tool_signature": _tool_signature(steps),
+        "truncated": truncated,
+    }
 
 
 def merge_usage(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any] | None:

@@ -18,6 +18,7 @@ from websockets.exceptions import ConnectionClosed
 from agentic_runner import __version__, repos
 from agentic_runner.cloner import Cloner
 from agentic_runner.executor import Executor
+from agentic_runner.harnesses import detect_available_harnesses
 from agentic_runner.repo_stats import SizeMeter
 
 logger = logging.getLogger(__name__)
@@ -28,8 +29,9 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v5: column handoff in JOB_DISPATCH / AGENT_RUN_FINISHED, feature 027;
 # v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028; v7: epics, feature 029;
 # v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17;
-# v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT, RUNNER_RESCAN and REPO_STATS, epic 3a00a718, D5).
-PROTOCOL_VERSION = 9
+# v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT, RUNNER_RESCAN and REPO_STATS, epic 3a00a718, D5;
+# v10: CLI `harnesses` detected in PATH on RUNNER_REGISTER and RUNNER_RESCAN RUNNER_REPOS, feature 035).
+PROTOCOL_VERSION = 10
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
@@ -89,6 +91,8 @@ class RunnerClient:
         self.repos_interval = repos_interval
         # `owner/repo` of the clones last reported to the cloud (RUNNER_REGISTER / RUNNER_REPOS, D17).
         self.repos: list[str] = []
+        # CLI harness IDs detected in PATH on registration or RUNNER_RESCAN (feature 035).
+        self.harnesses: list[str] = []
         self.max_backoff = max_backoff
         self.on_status = on_status or (lambda _: None)
         self.executor = executor_factory(self)
@@ -158,6 +162,7 @@ class RunnerClient:
             # A clone of a previous session that ended abruptly is cleaned before the scan reports the root.
             await self.cloner.cleanup_markers()
             self.repos = await repos.scan(self.root_dir)
+            self.harnesses = detect_available_harnesses()
             await ws.send(
                 json.dumps(
                     {
@@ -167,6 +172,7 @@ class RunnerClient:
                         "version": __version__,
                         "system_info": await system_info(self.root_dir),
                         "repos": self.repos,
+                        "harnesses": self.harnesses,
                         "protocol_version": PROTOCOL_VERSION,
                     }
                 )
@@ -250,11 +256,17 @@ class RunnerClient:
 
     async def report_repos(self, *, always: bool = False) -> None:
         """Scans the root now and sends RUNNER_REPOS when the clones changed, without waiting for the
-        periodic scan (RF-15); `always` sends it even when nothing changed, as the answer to RUNNER_RESCAN."""
+        periodic scan (RF-15); `always` sends it even when nothing changed and re-detects `harnesses`, as the
+        answer to RUNNER_RESCAN."""
         current = await repos.scan(self.root_dir)
         if always or current != self.repos:
             self.repos = current
-            await self.send({"type": "RUNNER_REPOS", "repos": current})
+            payload: dict[str, Any] = {"type": "RUNNER_REPOS", "repos": current}
+            if always:
+                harnesses = detect_available_harnesses()
+                self.harnesses = harnesses
+                payload["harnesses"] = harnesses
+            await self.send(payload)
             logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
     async def _cloned(self, project_id: str, path: Path) -> None:

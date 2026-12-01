@@ -287,10 +287,11 @@ async def add_message(
 
 
 async def resumed_session_id(session: AsyncSession, idea: DiscoverIdea, snapshot: dict[str, Any]) -> str | None:
-    """The session a new turn resumes: the idea's, unless the model or provider profile changed since the
-    previous turn (a session from another model/provider cannot be resumed; the transcript carries the context, D9).
+    """The session a new turn resumes: the idea's, unless the harness, model or provider profile changed since
+    the previous turn (a session from another harness/model/provider cannot be resumed; the transcript carries
+    the context, D9).
 
-    A key missing from an older snapshot counts as None.
+    A missing `"harness"` key in an older snapshot counts as `"claude"`; other missing keys count as None.
     """
     if idea.agent_session_id is None:
         return None
@@ -300,7 +301,10 @@ async def resumed_session_id(session: AsyncSession, idea: DiscoverIdea, snapshot
         .order_by(DiscoverTurn.started_at.desc())
         .limit(1)
     )
-    if previous is not None and any(previous.get(key) != snapshot.get(key) for key in ("model", "provider_profile_id")):
+    if previous is not None and (
+        (previous.get("harness") or "claude") != (snapshot.get("harness") or "claude")
+        or any(previous.get(key) != snapshot.get(key) for key in ("model", "provider_profile_id"))
+    ):
         return None
     return idea.agent_session_id
 

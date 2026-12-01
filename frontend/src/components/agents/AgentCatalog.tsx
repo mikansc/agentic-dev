@@ -58,6 +58,18 @@ export const WriteBadge = styled.span`
   border: 1px solid ${({ theme }) => theme.colors.warning};
 `;
 
+export const HarnessBadge = styled.span`
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-family: ${({ theme }) => theme.font.mono};
+  font-size: 11px;
+  color: ${({ theme }) => theme.colors.textMuted};
+  background: ${({ theme }) => theme.colors.surface};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+`;
+
 export function CanWriteBadge() {
   return (
     <WriteBadge title="Este agente pode criar e alterar arquivos no repositório">
@@ -89,9 +101,9 @@ function AgentItem({
         <Row $gap={2}>
           <strong>{agent.name}</strong>
           {agent.can_write && <CanWriteBadge />}
-          <Muted>
-            {modelLabel(agent.model)} · v{agent.version}
-          </Muted>
+          <Muted>{modelLabel(agent.model)}</Muted>
+          {agent.model?.harness && <HarnessBadge>{agent.model.harness}</HarnessBadge>}
+          <Muted>· v{agent.version}</Muted>
         </Row>
         {agent.description && <span>{agent.description}</span>}
         <Muted>

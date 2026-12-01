@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import InvalidToken, decrypt
+from app.core.harnesses import HARNESS_REGISTRY, get_harness
 from app.models import AppSettings, InstructorMode, ModelCatalogEntry, ModelHarness, ProviderKind, ProviderProfile
 from app.models.app_settings import SINGLETON_ID
 from app.services.errors import NotFoundError, ProviderProfileUnavailableError, ValidationFailed
@@ -244,6 +245,8 @@ async def _load_entry_with_profile(
 ) -> ResolvedStructuredModel | None:
     if entry is None or entry.provider_profile_id is None:
         return None
+    if not get_harness(entry.harness).supports_structured_output:
+        return None
     profile = await session.get(ProviderProfile, entry.provider_profile_id)
     if profile is None:
         return None
@@ -255,13 +258,14 @@ async def resolve_structured_model(
     *,
     agent_model_identifier: str | None = None,
     agent_model_id: uuid.UUID | None = None,
+    agent_harness: str | None = None,
 ) -> ResolvedStructuredModel | None:
     """Resolves the target model for backend structured normalization (`research.md` R6, `FR-012`).
 
     Resolution order:
     1. Global `AppSettings` (`id = 1`) `structured_output_model_id`, if set and linked to a `ProviderProfile`.
     2. Fallback to the agent's `ModelCatalogEntry` (by `agent_model_id` or `agent_model_identifier`) when it
-       has `provider_profile_id != None`.
+       supports structured output and has `provider_profile_id != None`.
     3. `None` when neither is configured (backend normalization stays inactive).
     """
     settings_row = await session.get(AppSettings, SINGLETON_ID)
@@ -275,9 +279,31 @@ async def resolve_structured_model(
     if agent_model_id is not None:
         agent_entry = await session.get(ModelCatalogEntry, agent_model_id)
     if agent_entry is None and agent_model_identifier:
-        agent_entry = await session.scalar(
-            select(ModelCatalogEntry).where(ModelCatalogEntry.identifier == agent_model_identifier)
-        )
+        if agent_harness is not None:
+            if not get_harness(agent_harness).supports_structured_output:
+                return None
+            agent_entry = await session.scalar(
+                select(ModelCatalogEntry).where(
+                    ModelCatalogEntry.harness == agent_harness,
+                    ModelCatalogEntry.identifier == agent_model_identifier,
+                )
+            )
+        else:
+            supported_harnesses = [
+                spec.id.value for spec in HARNESS_REGISTRY.values() if spec.supports_structured_output
+            ]
+            candidates = (
+                await session.scalars(
+                    select(ModelCatalogEntry).where(
+                        ModelCatalogEntry.identifier == agent_model_identifier,
+                        ModelCatalogEntry.harness.in_(supported_harnesses),
+                    )
+                )
+            ).all()
+            if len(candidates) == 1:
+                agent_entry = candidates[0]
+            elif candidates:
+                agent_entry = next((e for e in candidates if e.harness == ModelHarness.CLAUDE), None)
     return await _load_entry_with_profile(session, agent_entry, source="agent_model")
 
 
@@ -452,6 +478,7 @@ async def extract_or_fail(
     contract_instructions: str,
     agent_model_identifier: str | None = None,
     agent_model_id: uuid.UUID | None = None,
+    agent_harness: str | None = None,
     max_retries: int = DEFAULT_MAX_RETRIES,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> StructuredCallOutcome[T]:
@@ -461,6 +488,7 @@ async def extract_or_fail(
             session,
             agent_model_identifier=agent_model_identifier,
             agent_model_id=agent_model_id,
+            agent_harness=agent_harness,
         )
     except ProviderProfileUnavailableError as exc:
         return StructuredCallOutcome(status="failed", error=exc.detail)
@@ -534,6 +562,11 @@ async def probe_structured_output(
     entry = await session.get(ModelCatalogEntry, model_id)
     if entry is None:
         raise NotFoundError("Model not found")
+    if not get_harness(entry.harness).supports_structured_output:
+        raise ValidationFailed(
+            "Model harness does not support structured output",
+            errors=[{"loc": ["body", "model_id"], "msg": "model harness does not support structured output"}],
+        )
     if entry.provider_profile_id is None:
         raise ValidationFailed(
             "Model has no provider profile configured",

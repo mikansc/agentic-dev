@@ -56,3 +56,19 @@ def test_other_tools_record_only_their_name() -> None:
     assert summarize_target("mcp__agentic-dev__get_card", {"card_id": "x"}, REPO) is None
     assert summarize_target("WebSearch", {"query": "q"}, REPO) is None
     assert summarize_target("Bash", "not a dict", REPO) is None
+
+
+def test_agy_tools_are_summarized() -> None:
+    assert summarize_target("run_command", {"CommandLine": "rtk git status"}, REPO) == "rtk git"
+    assert summarize_target("run_command", {"command": "uv run pytest -q"}, REPO) == "uv run"
+    assert summarize_target("view_file", {"AbsolutePath": "/work/repo/src/a.py"}, REPO) == "src/a.py"
+    assert summarize_target("read_file", {"Path": "/work/repo/src/b.py"}, REPO) == "src/b.py"
+    assert summarize_target("write_to_file", {"TargetFile": "/work/repo/new.py"}, REPO) == "new.py"
+    assert summarize_target("write_file", {"Path": "out.txt"}, REPO) == "out.txt"
+    assert summarize_target("replace_file_content", {"TargetFile": "/work/repo/x.py"}, REPO) == "x.py"
+    assert summarize_target("multi_replace_file_content", {"TargetFile": "/etc/passwd"}, REPO) == OUTSIDE_REPO
+    assert summarize_target("edit_file", {"Path": "y.py"}, REPO) == "y.py"
+    assert summarize_target("list_dir", {"DirectoryPath": "/work/repo/src"}, REPO) == "src"
+    assert summarize_target("find_by_name", {"SearchDirectory": "/work/repo/tests"}, REPO) == "tests"
+    assert summarize_target("grep_search", {"SearchPath": "/work/repo/app"}, REPO) == "app"
+    assert summarize_target("grep_search", {"Query": "foo"}, REPO) is None

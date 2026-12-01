@@ -35,6 +35,7 @@ import type {
   GitHubIssuePage,
   GitHubLabelList,
   GitHubRepositoryList,
+  HarnessInfo,
   Idea,
   IdeaConfirm,
   IdeaConfirmed,
@@ -209,6 +210,7 @@ export const api = {
   resetSettings: () => data<AppSettings>(http.post('/settings/reset')),
   testStructuredOutput: (modelId: string) =>
     data<StructuredOutputTestResult>(http.post('/settings/structured-output/test', { model_id: modelId })),
+  listHarnesses: () => data<HarnessInfo[]>(http.get('/harnesses')),
   listModels: () => data<CatalogModel[]>(http.get('/models')),
   createModel: (body: ModelInput) => data<CatalogModel>(http.post('/models', body)),
   updateModel: (id: string, body: Omit<Partial<ModelInput>, 'harness'>) =>

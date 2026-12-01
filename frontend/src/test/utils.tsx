@@ -315,6 +315,7 @@ export function makeRunner(overrides: Partial<RunnerMachine> = {}): RunnerMachin
     projects: [{ id: 'p1', name: 'Alpha' }],
     max_parallel: 2,
     active_jobs: 0,
+    harnesses: ['claude'],
     ...overrides,
   };
 }

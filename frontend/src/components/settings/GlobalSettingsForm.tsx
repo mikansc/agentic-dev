@@ -3,14 +3,14 @@ import { AxiosError } from 'axios';
 import { FlaskConical, RotateCcw, Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
-import { useModels } from '../../hooks/useModels';
+import { useHarnesses, useModels } from '../../hooks/useModels';
 import { usePermissions } from '../../hooks/usePermissions';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, type ApiErrorBody } from '../../services/api';
 import { Modal } from '../layout/Modal';
 import { Button, ErrorText, Input, Label, Muted, Panel, Row } from '../../styles/ui';
 import { DEFAULT_COLUMN_LABELS, type AdvanceableColumn, type AppSettings } from '../../types/api';
-import { formatStructuredOutputProbe } from './modelRules';
+import { formatStructuredOutputProbe, supportsStructuredOutput } from './modelRules';
 
 const NAME_MAX = 60;
 const ADVANCEABLE_COLUMNS: AdvanceableColumn[] = ['backlog', 'todo', 'doing', 'review', 'staging'];
@@ -113,6 +113,7 @@ export function GlobalSettingsForm({ settings }: Props) {
   const queryClient = useQueryClient();
   const canEdit = usePermissions().can('settings.manage');
   const modelsQuery = useModels();
+  const harnesses = useHarnesses().data;
   const instanceHeadingId = useId();
   const projectsHeadingId = useId();
   const structuredHeadingId = useId();
@@ -194,7 +195,9 @@ export function GlobalSettingsForm({ settings }: Props) {
     edited();
   };
 
-  const eligibleModels = (modelsQuery.data ?? []).filter((m) => m.provider_profile_id !== null);
+  const eligibleModels = (modelsQuery.data ?? []).filter(
+    (m) => supportsStructuredOutput(m.harness, harnesses) && m.provider_profile_id !== null,
+  );
   const fallbackRef = saved.structured_output_model;
   const fallbackMissing =
     fallbackRef && !eligibleModels.some((m) => m.id === fallbackRef.id) ? fallbackRef : null;

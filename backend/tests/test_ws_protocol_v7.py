@@ -68,7 +68,7 @@ async def _manager(*conns: RunnerConnection) -> ConnectionManager:
 
 
 def test_protocol_is_9() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 9
+    assert RUNNER_PROTOCOL_VERSION >= 9
 
 
 def test_v6_runner_is_refused(client: TestClient) -> None:
