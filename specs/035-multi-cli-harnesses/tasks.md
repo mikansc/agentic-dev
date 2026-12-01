@@ -20,7 +20,7 @@
 
 **Purpose**: Preparar a migração de banco de dados e o esqueleto do pacote modular de adaptadores no Runner.
 
-- [X] T001 Create Alembic migration replacing `UNIQUE(identifier)` with `UniqueConstraint("harness", "identifier", name="uq_model_catalog_harness_identifier")` via `batch_alter_table` (SQLite + PostgreSQL compatible) in `backend/alembic/versions/0031_multi_cli_harnesses.py`
+- [X] T001 Create Alembic migration replacing `UNIQUE(identifier)` with `UniqueConstraint("harness", "identifier", name="uq_model_catalog_harness_identifier")` via `batch_alter_table` (SQLite + PostgreSQL compatible) in `backend/alembic/versions/0032_multi_cli_harnesses.py`
 - [X] T002 [P] Create runner harnesses package initializer exporting adapter registry symbols in `runner/agentic_runner/harnesses/__init__.py`
 
 ---
@@ -42,7 +42,7 @@
 - [X] T011 [P] Add `HarnessInfo`, extend `ModelHarness` with `'agy'`, add `harness` to `ModelRef`, and add `harnesses: string[]` to `RunnerMachine` in `frontend/src/types/api.ts`
 - [X] T012 Add `api.listHarnesses()` (`GET /api/v1/harnesses`) in `frontend/src/services/api.ts`, add `harnesses` query key in `frontend/src/hooks/useWebSocket.ts`, and expose `useHarnesses()` in `frontend/src/hooks/useModels.ts`
 
-**Checkpoint**: Fundação pronta — registro declarativo, migração `0031`, endpoint `/harnesses`, snapshot/StepSpec, protocolos base do Runner e cliente Frontend prontos.
+**Checkpoint**: Fundação pronta — registro declarativo, migração `0032`, endpoint `/harnesses`, snapshot/StepSpec, protocolos base do Runner e cliente Frontend prontos.
 
 ---
 

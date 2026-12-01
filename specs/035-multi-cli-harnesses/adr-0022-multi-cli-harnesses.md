@@ -17,7 +17,7 @@ Precisamos suportar múltiplos harnesses de linha de comando pré-cadastrados em
    - O Frontend consome `GET /api/v1/harnesses` dinamicamente, eliminando listas fixas em `modelRules.ts` e permitindo adicionar futuros harnesses CLI sem alterar a UI.
    - `ModelCatalogEntry.harness` permanece o ponto único onde o usuário escolhe o harness (imutável após criação); `Agent` continua selecionando apenas `model_id` (`None` permanece `claude`).
 
-2. **Alteração de schema (`0031_multi_cli_harnesses`)**:
+2. **Alteração de schema (`0032_multi_cli_harnesses`)**:
    - A restrição `UNIQUE(identifier)` de `model_catalog` é substituída por `UNIQUE(harness, identifier)` (`uq_model_catalog_harness_identifier`), mantendo `UNIQUE(title)`.
    - Lookups em `provider_profiles.py`, `structured_output.py` e `usage.py` passam a qualificar por `(harness, identifier)` ou `model_id`.
 

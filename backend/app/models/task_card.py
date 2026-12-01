@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import inspect
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -47,6 +47,9 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     # The card never changes board (feature 026); `number` is sequential per board and never reused.
     board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kanban_boards.id", ondelete="CASCADE"), index=True)
     number: Mapped[int] = mapped_column(Integer)
+    # Whether entering a column, auto-advance and a finished job may dispatch agents (D2). Off blocks
+    # only those automatic dispatches: retry and restart keep running agents.
+    agentic_execution: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     title: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text, default="")
     # Key of a column of the card's board (ADR-0016).

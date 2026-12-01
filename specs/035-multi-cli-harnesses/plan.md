@@ -10,7 +10,7 @@
 
 Destravar a plataforma — hoje restrita a `claude` (CLI) e `litellm` (API interna) — para suportar múltiplos harnesses CLI pré-cadastrados em código, entregando `claude` e `agy` (Antigravity CLI) já nesta versão com o mínimo de configuração para o usuário:
 
-1. **Backend (Registro Declarativo & Catálogo)**: centralizar os metadados e políticas de cada harness em `backend/app/core/harnesses.py` (`HARNESS_REGISTRY`), expor `GET /api/v1/harnesses` para o Frontend, migrar `model_catalog` para unicidade composta `(harness, identifier)` (`0031_multi_cli_harnesses.py`), aceitar qualquer harness `kind == "cli"` em `Agent`, qualificar lookups de credenciais/preços/structured-output por `(harness, identifier)` e incluir `harness` em `Agent.snapshot()` / `StepSpec` (invalidando sessões do Discover ao trocar de harness).
+1. **Backend (Registro Declarativo & Catálogo)**: centralizar os metadados e políticas de cada harness em `backend/app/core/harnesses.py` (`HARNESS_REGISTRY`), expor `GET /api/v1/harnesses` para o Frontend, migrar `model_catalog` para unicidade composta `(harness, identifier)` (`0032_multi_cli_harnesses.py`), aceitar qualquer harness `kind == "cli"` em `Agent`, qualificar lookups de credenciais/preços/structured-output por `(harness, identifier)` e incluir `harness` em `Agent.snapshot()` / `StepSpec` (invalidando sessões do Discover ao trocar de harness).
 2. **Protocolo v10 (Retrocompatível com v9) & Roteamento**: aceitar runners v9 (assumindo `harnesses = {"claude"}`) e v10+ (reportando `harnesses` detectados via `shutil.which` em `RUNNER_REGISTER` e `RUNNER_RESCAN → RUNNER_REPOS`). Filtrar máquinas no `ConnectionManager` por `required_harnesses(steps) <= conn.harnesses` (ignorando passos com `Agent.command`), falhando imediatamente quando nenhuma máquina online possui os harnesses exigidos e filtrando `CloneRequest` apenas para máquinas compatíveis.
 3. **Runner (Adaptadores Modulares)**: criar `runner/agentic_runner/harnesses/` (`base.py`, `registry.py`, `claude.py`, `agy.py`) para encapsular construção de comando, env/redação, tradução best-effort de `CommandPolicy`/MCP (`--settings`, `--sandbox`, `--mode accept-edits` no `agy`, com `WorkspaceGuard` obrigatório em `can_write=False`), parser de saída normalizado para `RunUsage` (`AgyOutputParser` + extensão de `step_summary.py`) e detecção robusta de `SessionNotFound` (inclusive exit 0 com novo `conversation_id` no `agy`).
 4. **Frontend (Dinâmico & Discreto)**: consumir `GET /api/v1/harnesses` em `ModelFormDialog` e `ModelCatalog`, listar todos os modelos CLI com indicação do harness em `AgentForm` e `AgentCatalog`, ocultar modelos não-elegíveis nas Configurações Globais e exibir badges dos harnesses detectados por máquina em `RunnerPage`.
@@ -26,7 +26,7 @@ Destravar a plataforma — hoje restrita a `claude` (CLI) e `litellm` (API inter
 - Runner: Typer, websockets, rich, asyncio subprocess, stdlib (`shutil`, `shlex`, `json`)
 - Frontend: React 19, TypeScript (strict), Styled Components, TanStack Query, Axios, lucide-react
 
-**Storage**: PostgreSQL (produção) e SQLite async (testes), via Alembic (`0031_multi_cli_harnesses.py`); metadados de harnesses em código (sem nova tabela) e `Runner.system_info` JSON para persistir últimos harnesses reportados por máquina.
+**Storage**: PostgreSQL (produção) e SQLite async (testes), via Alembic (`0032_multi_cli_harnesses.py`); metadados de harnesses em código (sem nova tabela) e `Runner.system_info` JSON para persistir últimos harnesses reportados por máquina.
 
 **Testing**: `pytest` + `pytest-asyncio` (Backend e Runner), `vitest` + Testing Library (Frontend), `tsc --noEmit` / `mypy` / `pyright`.
 
@@ -60,7 +60,7 @@ Destravar a plataforma — hoje restrita a `claude` (CLI) e `litellm` (API inter
 | **III. Epic Lifecycle & Spec-Driven Workflow** | PASS | PASS | Discover, Refinamento Técnico e Geração de Cards funcionam com qualquer harness CLI (`claude` e `agy`), invalidando sessões ao trocar de harness e preservando o fluxo de épicos. |
 | **IV. Strict Technology Stack Constraints** | PASS | PASS | Backend Python 3.12+ / FastAPI / SQLAlchemy 2.0 async / Alembic / Pydantic v2; Runner Python / Typer / websockets; Frontend React 19 / TypeScript strict / Styled Components (sem Tailwind). |
 | **V. Test-First & Real-Time Observability** | PASS | PASS | Streaming em tempo real preservado para `agy` (`text_delta` e `⚙ <tool>`); plano inclui suítes `pytest` (backend + runner) e `vitest` (frontend) cobrindo contratos REST, WebSocket v9/v10 e adaptadores. |
-| **Governance — ADR obrigatório para protocolo do Runner e schema de BD** | PASS (planejado) | PASS | [adr-0022-multi-cli-harnesses.md](./adr-0022-multi-cli-harnesses.md) criado documentando protocolo v10 (retrocompatível v9) e migração `0031_multi_cli_harnesses`. |
+| **Governance — ADR obrigatório para protocolo do Runner e schema de BD** | PASS (planejado) | PASS | [adr-0022-multi-cli-harnesses.md](./adr-0022-multi-cli-harnesses.md) criado documentando protocolo v10 (retrocompatível v9) e migração `0032_multi_cli_harnesses`. |
 
 **Resultado dos Gates**: **APROVADO** — nenhuma violação não justificada.
 
@@ -75,7 +75,7 @@ specs/035-multi-cli-harnesses/
 ├── spec.md                              # Especificação funcional (US1–US4, FR-001–FR-016)
 ├── plan.md                              # Este arquivo (/speckit-plan)
 ├── research.md                          # Phase 0: fatos empíricos (agy 1.5.18) e decisões R1–R8
-├── data-model.md                        # Phase 1: HarnessSpec, migração 0031, snapshot e roteamento
+├── data-model.md                        # Phase 1: HarnessSpec, migração 0032, snapshot e roteamento
 ├── quickstart.md                        # Phase 1: cenários executáveis de validação ponta a ponta
 ├── adr-0022-multi-cli-harnesses.md      # Governance: ADR de protocolo v10 e schema model_catalog
 ├── checklists/
@@ -91,7 +91,7 @@ specs/035-multi-cli-harnesses/
 ```text
 backend/
 ├── alembic/versions/
-│   └── 0031_multi_cli_harnesses.py      # [NEW] Troca UNIQUE(identifier) → UNIQUE(harness, identifier)
+│   └── 0032_multi_cli_harnesses.py      # [NEW] Troca UNIQUE(identifier) → UNIQUE(harness, identifier)
 ├── app/
 │   ├── core/
 │   │   └── harnesses.py                 # [NEW] HARNESS_REGISTRY declarativo (claude, agy, litellm) e helpers

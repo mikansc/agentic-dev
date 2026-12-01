@@ -12,6 +12,7 @@ from app.models.model_catalog import ModelCatalogEntry
 from app.models.types import JSONType, str_enum
 
 if TYPE_CHECKING:
+    from app.models.board import KanbanBoard
     from app.models.handoff import CardHandoff
     from app.models.project import Project
     from app.models.usage import UsageRecord
@@ -150,6 +151,9 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
+    # Board of the run (feature 026); joined so the history shows the board it happened in, even
+    # after the card moves to another board. None once the board is deleted (SET NULL).
+    board: Mapped["KanbanBoard | None"] = relationship(lazy="joined")
     # Claude usage reported when the run finished (feature 020); None before it, or for older runs.
     # Never loaded implicitly: readers that show it ask for it (selectinload / refresh).
     usage: Mapped["UsageRecord | None"] = relationship(

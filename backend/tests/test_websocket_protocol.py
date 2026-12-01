@@ -644,6 +644,30 @@ def test_card_edits_and_deletions_reach_clients(client: TestClient) -> None:
         assert deleted == {"type": "CARD_DELETED", "card_id": card["id"], "epic_id": None}
 
 
+def test_card_moved_to_another_board_reaches_clients_with_the_new_board_id(client: TestClient) -> None:
+    """The cross-board broadcast carries the destination board and the new key (D11)."""
+    project = make_project(client)
+    target = client.post(
+        f"/api/v1/projects/{project['id']}/boards", json={"name": "Speckit", "prefix": "SPK"}
+    )
+    assert target.status_code == 201, target.text
+    board = target.json()
+    card = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Move me"}).json()
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        response = client.post(
+            f"/api/v1/cards/{card['id']}/move",
+            json={"column": "doing", "board_id": board["id"]},
+        )
+        assert response.status_code == 200, response.text
+        updated = receive_until(browser, lambda m: m["type"] == "CARD_UPDATED" and m["card"]["id"] == card["id"])
+
+    assert updated["card"]["board_id"] == board["id"]
+    assert updated["card"]["board_id"] != card["board_id"]
+    assert updated["card"]["key"] == f"{board['prefix']}-1"
+    assert updated["card"]["column"] == "doing"
+
+
 def test_saving_the_pipeline_notifies_clients(client: TestClient) -> None:
     """Open cards refresh their chain view (feature 016) on AGENTS_CHANGED."""
     project = make_project(client)

@@ -11,6 +11,7 @@ from app.schemas.agents import AgentRunRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
 from app.schemas.task_card import (
+    AgenticExecutionUpdate,
     AgentRunLogRead,
     CardMove,
     StepActionRequest,
@@ -129,6 +130,15 @@ async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: Session
     return await card_service.update_card(session, await get_card(session, card_id), data)
 
 
+@router.patch("/cards/{card_id}/agentic-execution", response_model=TaskCardRead)
+async def update_agentic_execution(
+    card_id: uuid.UUID, data: AgenticExecutionUpdate, session: SessionDep
+) -> TaskCard:
+    """Turns the card's automatic agent dispatch on or off in any non-archived column (D5)."""
+    card = await _get_active_card(session, card_id)
+    return await orchestrator.set_agentic_execution(session, card, data.agentic_execution)
+
+
 @router.delete("/cards/{card_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> None:
     """Permanent: removes the card, its runs and its logs."""
@@ -201,9 +211,14 @@ async def stop_card_step(card_id: uuid.UUID, step_index: int, data: StepActionRe
 @router.post("/cards/{card_id}/move", response_model=TaskCardRead)
 async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, user: CurrentUserDep) -> TaskCard:
     """The column's agents run on the runners of the user who moved the card (D1), if GitHub does not
-    deny them the repository (D2)."""
+    deny them the repository (D2).
+
+    `board_id` of another board of the project moves the card there, with a new number and key (D7);
+    without it, or with the card's current board, the move stays within the card's board."""
     card = await _get_active_card(session, card_id)
     await repo_access.require_dispatch_access(session, user, card.project_id)
+    if data.board_id is not None and data.board_id != card.board_id:
+        return await orchestrator.change_board(session, card, data.board_id, data.column, force=data.force)
     return await orchestrator.move_card(
         session, card, data.column, position=data.position, force=data.force, requested_by=user.id
     )
@@ -214,6 +229,15 @@ async def retry_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserD
     card = await _get_active_card(session, card_id)
     await repo_access.require_dispatch_access(session, user, card.project_id)
     return await orchestrator.retry_card(session, card, requested_by=user.id)
+
+
+@router.post("/cards/{card_id}/run", response_model=TaskCardRead)
+async def run_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> TaskCard:
+    """Runs the whole chain of the card's current column on demand, even with the agentic flag off
+    (RF-16, D6); the card must be idle in a column with agents."""
+    card = await _get_active_card(session, card_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id)
+    return await orchestrator.run_card(session, card, requested_by=user.id)
 
 
 @router.post("/cards/{card_id}/cancel", response_model=TaskCardRead)

@@ -129,6 +129,11 @@ const USAGE_TAGS: Partial<Record<RunUsage['state'], string>> = { partial: 'consu
 
 const runTokens = (u: RunUsage) => u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens;
 
+/** `Quadro: PREFIXO · Nome` of the job, when the run carries its board (D8); a removed board shows nothing (D14). */
+function boardLabel(run: AgentRun): string | null {
+  return run.board_prefix && run.board_name ? `Quadro: ${run.board_prefix} · ${run.board_name}` : null;
+}
+
 /** `US$ 0,42 · 9,8 mil tokens`, with the breakdown and models in the tooltip (feature 020). */
 function RunUsageLine({ usage }: { usage: RunUsage }) {
   const tag = USAGE_TAGS[usage.state];
@@ -253,20 +258,24 @@ export function AgentRunList({
   return (
     <Jobs data-testid="agent-runs">
       {showUsage && <CardUsageTotal runs={runs} />}
-      {ordered.map((list, i) => (
-        <section key={list[0]!.job_id} aria-label={i === 0 ? 'Execução mais recente' : 'Execução anterior'}>
-          <Muted>
-            {i === 0 ? 'Execução mais recente' : 'Execução anterior'}
-            {list[0]!.step_index > 0 ? ` · retomada a partir do passo ${list[0]!.step_index + 1}` : ''}
-            {startedAt(list) ? ` · ${new Date(startedAt(list)!).toLocaleString()}` : ''}
-          </Muted>
-          <Steps>
-            {list.map((run) => (
-              <RunStep key={run.id} run={run} showUsage={showUsage} projectId={projectId} />
-            ))}
-          </Steps>
-        </section>
-      ))}
+      {ordered.map((list, i) => {
+        const board = boardLabel(list[0]!);
+        return (
+          <section key={list[0]!.job_id} aria-label={i === 0 ? 'Execução mais recente' : 'Execução anterior'}>
+            <Muted>
+              {i === 0 ? 'Execução mais recente' : 'Execução anterior'}
+              {list[0]!.step_index > 0 ? ` · retomada a partir do passo ${list[0]!.step_index + 1}` : ''}
+              {board ? ` · ${board}` : ''}
+              {startedAt(list) ? ` · ${new Date(startedAt(list)!).toLocaleString()}` : ''}
+            </Muted>
+            <Steps>
+              {list.map((run) => (
+                <RunStep key={run.id} run={run} showUsage={showUsage} projectId={projectId} />
+              ))}
+            </Steps>
+          </section>
+        );
+      })}
     </Jobs>
   );
 }

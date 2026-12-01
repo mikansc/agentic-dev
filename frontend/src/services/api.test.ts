@@ -1,7 +1,7 @@
 import type { InternalAxiosRequestConfig } from 'axios';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeAgentCallDetail, makeAgentCallGroup, makeAgentCallPage } from '../test/usage';
-import { makeRun } from '../test/utils';
+import { makeCard, makeRun } from '../test/utils';
 import type { AgentRun } from '../types/api';
 import { api, http } from './api';
 
@@ -135,6 +135,31 @@ describe('agent calls (registro de chamadas, D7)', () => {
     const run: AgentRun = makeRun({ usage_record_id: 'c1' });
     expect(run.usage_record_id).toBe('c1');
     expect(makeRun().usage_record_id).toBeUndefined();
+  });
+});
+
+describe('moveCard', () => {
+  function captureRequests() {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: makeCard(), status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('sends the target board as board_id, the field the API reads (D10)', async () => {
+    const requests = captureRequests();
+    await api.moveCard('c1', 'doing', { boardId: 'b2', force: true });
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/cards\/c1\/move$/);
+    expect(JSON.parse(String(requests[0]?.body))).toEqual({ column: 'doing', force: true, board_id: 'b2' });
+  });
+
+  it('keeps a same-board move without board_id', async () => {
+    const requests = captureRequests();
+    await api.moveCard('c1', 'review', { position: 2 });
+    expect(JSON.parse(String(requests[0]?.body))).toEqual({ column: 'review', position: 2 });
   });
 });
 

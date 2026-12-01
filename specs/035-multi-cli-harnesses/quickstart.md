@@ -9,7 +9,7 @@ Este guia define os cenários executáveis para validar ponta a ponta o suporte 
 ## Pré-requisitos
 
 - Dependências instaladas em `backend/`, `runner/` e `frontend/`.
-- Migração `0031_multi_cli_harnesses` aplicada ao banco de dados (`uv run alembic upgrade head` em `backend/`).
+- Migração `0032_multi_cli_harnesses` aplicada ao banco de dados (`uv run alembic upgrade head` em `backend/`).
 - Para validação manual ao vivo do adaptador `agy`: binário `agy` disponível no `PATH` e autenticado localmente (`agy models` responde sem erro).
 
 ---

@@ -9,6 +9,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { ErrorText, Muted } from '../../styles/ui';
 import type { Project, TaskCard } from '../../types/api';
+import { ToastProvider } from '../common/Toast';
 import { CloneConfirmationModal } from '../projects/CloneConfirmationModal';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
 import { LogViewer } from '../terminal/LogViewer';
@@ -81,18 +82,20 @@ export function ProjectLayout() {
     <ProjectContext.Provider
       value={{ project: loaded, connected, openCard: setOpenCard, reviewClone: () => setCloneDismissed(null) }}
     >
-      <header>
-        <h1 style={{ margin: 0, fontSize: 20 }}>{loaded.name}</h1>
-        {loaded.description?.trim() && (
-          <ProjectDescription data-testid="project-description">{loaded.description}</ProjectDescription>
+      <ToastProvider>
+        <header>
+          <h1 style={{ margin: 0, fontSize: 20 }}>{loaded.name}</h1>
+          {loaded.description?.trim() && (
+            <ProjectDescription data-testid="project-description">{loaded.description}</ProjectDescription>
+          )}
+        </header>
+        {repoAccess.data === 'denied' && (
+          <AccessWarning role="status">Você não tem acesso a este repositório no GitHub.</AccessWarning>
         )}
-      </header>
-      {repoAccess.data === 'denied' && (
-        <AccessWarning role="status">Você não tem acesso a este repositório no GitHub.</AccessWarning>
-      )}
-      <Outlet />
-      {openCard && <LogViewer key={openCard.id} card={openCard} onClose={() => setOpenCard(null)} />}
-      <CloneConfirmationModal projectId={projectId} dismissed={cloneDismissed} onDismiss={setCloneDismissed} />
+        <Outlet />
+        {openCard && <LogViewer key={openCard.id} card={openCard} onClose={() => setOpenCard(null)} />}
+        <CloneConfirmationModal projectId={projectId} dismissed={cloneDismissed} onDismiss={setCloneDismissed} />
+      </ToastProvider>
     </ProjectContext.Provider>
   );
 }

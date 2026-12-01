@@ -1,10 +1,31 @@
-import { screen, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
+import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
 
 describe('Board', () => {
+  /** Renders one board over a fake server state, so a refetch sees the post-commit data. */
+  function renderBoard(
+    server: Record<string, TaskCard[]>,
+    boardId: string,
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  ) {
+    const getBoard = vi
+      .spyOn(api, 'getBoard')
+      .mockImplementation(async (_projectId, id) => server[id ?? boardId] ?? []);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    return {
+      getBoard,
+      ...renderWithProviders(<Board projectId="p1" boardId={boardId} onOpenCard={() => {}} />, { client }),
+    };
+  }
+
   it("renders the board's columns, in order, with their cards", async () => {
     const getBoard = vi.spyOn(api, 'getBoard').mockResolvedValue([
       makeCard({ id: 'a', title: 'Model', column: 'backlog' }),
@@ -82,5 +103,116 @@ describe('Board', () => {
 
     expect(await screen.findByText('Aguardando vaga (posição 2)')).toBeInTheDocument();
     expect(queue).toHaveBeenCalledWith('p1');
+  });
+
+  it('removes the card from the origin board when another board receives it (D11)', async () => {
+    const moved = makeCard({ id: 'card-1', board_id: 'b2', title: 'Setup auth' });
+    const server: Record<string, TaskCard[]> = {
+      b1: [makeCard({ id: 'card-1', board_id: 'b1', title: 'Setup auth' })],
+      b2: [],
+    };
+    const { client } = renderBoard(server, 'b1');
+    expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+
+    // The backend commits before the broadcast: the refetch after the event already sees the move.
+    server.b1 = [];
+    server.b2 = [moved];
+    act(() => applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: moved }));
+
+    await waitFor(() => expect(screen.queryByText('Setup auth')).not.toBeInTheDocument());
+  });
+
+  it('inserts the card into the destination board when it arrives from another board (D11)', async () => {
+    const origin = makeCard({ id: 'card-1', board_id: 'b1', title: 'Setup auth' });
+    const moved = makeCard({ id: 'card-1', board_id: 'b2', title: 'Setup auth', column: 'doing' });
+    const server: Record<string, TaskCard[]> = { b1: [], b2: [] };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // The origin list was opened earlier and is still cached; the move must invalidate it too.
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [origin]);
+    renderBoard(server, 'b2', client);
+    await screen.findByTestId('column-backlog');
+    expect(screen.queryByText('Setup auth')).not.toBeInTheDocument();
+
+    server.b1 = [];
+    server.b2 = [moved];
+    act(() => applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: moved }));
+
+    expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+    expect(within(screen.getByTestId('column-doing')).getByText('Setup auth')).toBeInTheDocument();
+    expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(true);
+  });
+
+  it("does not change the shown list for a card of another board (D11)", async () => {
+    const server: Record<string, TaskCard[]> = {
+      b1: [makeCard({ id: 'card-1', board_id: 'b1', title: 'Setup auth' })],
+      b2: [],
+    };
+    const { client, getBoard } = renderBoard(server, 'b1');
+    expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+    const callsBefore = getBoard.mock.calls.length;
+
+    act(() =>
+      applyServerEvent(client, 'p1', {
+        type: 'CARD_UPDATED',
+        card: makeCard({ id: 'card-2', board_id: 'b2', title: 'Elsewhere' }),
+      }),
+    );
+
+    expect(screen.getByText('Setup auth')).toBeInTheDocument();
+    expect(screen.queryByText('Elsewhere')).not.toBeInTheDocument();
+    expect(getBoard.mock.calls.length).toBe(callsBefore);
+    expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(false);
+  });
+
+  it('opens the card of openCardId once, even after a refetch (D9)', async () => {
+    const onOpenCard = vi.fn();
+    const getBoard = vi.spyOn(api, 'getBoard').mockResolvedValue([makeCard({ id: 'a', title: 'Deep link' })]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    const { client } = renderWithProviders(
+      <Board projectId="p1" boardId="b2" openCardId="a" onOpenCard={onOpenCard} />,
+    );
+
+    await waitFor(() => expect(onOpenCard).toHaveBeenCalledTimes(1));
+    expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.board('p1', 'b2') });
+    });
+
+    await waitFor(() => expect(getBoard).toHaveBeenCalledTimes(2));
+    expect(onOpenCard).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves a card to another board from its action and stays on the origin board (RF-01, D12)', async () => {
+    vi.spyOn(api, 'getBoard').mockResolvedValue([
+      makeCard({ id: 'card-1', board_id: 'b1', title: 'Setup auth', column: 'doing' }),
+    ]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard({ id: 'b1' }),
+      makeBoard({ id: 'b2', prefix: 'SP', name: 'Spec', is_default: false }),
+    ]);
+    const move = vi
+      .spyOn(api, 'moveCard')
+      .mockResolvedValue(makeCard({ id: 'card-1', board_id: 'b2', title: 'Setup auth', column: 'doing' }));
+    const onOpenCard = vi.fn();
+    renderWithProviders(<Board projectId="p1" boardId="b1" onOpenCard={onOpenCard} />);
+
+    const card = await screen.findByTestId('card-card-1');
+    await userEvent.click(within(card).getByRole('button', { name: 'Mover para outro quadro' }));
+    expect(onOpenCard).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole('dialog', { name: 'Mover para outro quadro' });
+    await within(dialog).findByRole('option', { name: 'Spec' });
+    await waitFor(() => expect(within(dialog).getByLabelText('Coluna')).toHaveValue('doing'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mover' }));
+
+    expect(move).toHaveBeenCalledWith('card-1', 'doing', { boardId: 'b2', force: false });
+    // The dialog closes and the origin board is still what is on screen.
+    expect(screen.queryByRole('dialog', { name: 'Mover para outro quadro' })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('column-doing')).getByText('Setup auth')).toBeInTheDocument();
+    expect(onOpenCard).not.toHaveBeenCalled();
   });
 });

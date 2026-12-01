@@ -55,6 +55,8 @@ export function BoardPage() {
 
   const requested = params.get('board');
   const epicId = params.get('epic') ?? undefined;
+  // Deep link with the card on the destination board (D5): ?board=PREFIX&card=<id> opens its drawer.
+  const openCardId = params.get('card') ?? undefined;
   const epic = useQuery({
     queryKey: queryKeys.epic(project.id, epicId ?? ''),
     queryFn: () => api.getEpic(project.id, epicId!),
@@ -137,7 +139,14 @@ export function BoardPage() {
         </Button>
       </Row>
       <RunnerOfflineBanner projectId={project.id} boardId={board.id} epicId={epicId} />
-      <Board key={board.id} projectId={project.id} boardId={board.id} epicId={epicId} onOpenCard={openCard} />
+      <Board
+        key={board.id}
+        projectId={project.id}
+        boardId={board.id}
+        epicId={epicId}
+        openCardId={openCardId}
+        onOpenCard={openCard}
+      />
       {creating && <CardFormDialog projectId={project.id} boardId={board.id} onClose={() => setCreating(false)} />}
     </>
   );

@@ -29,7 +29,7 @@ Este documento consolida todas as decisões técnicas de fase 0 e os fatos verif
 
 ## R2 — Unicidade `(harness, identifier)` no Catálogo de Modelos e desambiguação de lookups
 
-- **Decision**: Substituir a restrição única global `UNIQUE(identifier)` da tabela `model_catalog` por uma restrição composta `UNIQUE(harness, identifier)` na migração Alembic `0031_multi_cli_harnesses.py` (mantendo `UNIQUE(title)`). Atualizar todos os pontos que buscam `ModelCatalogEntry` por `identifier` para qualificar por `harness` (ou preferir `model_id`):
+- **Decision**: Substituir a restrição única global `UNIQUE(identifier)` da tabela `model_catalog` por uma restrição composta `UNIQUE(harness, identifier)` na migração Alembic `0032_multi_cli_harnesses.py` (mantendo `UNIQUE(title)`). Atualizar todos os pontos que buscam `ModelCatalogEntry` por `identifier` para qualificar por `harness` (ou preferir `model_id`):
   1. `backend/app/services/model_catalog.py`: `_ensure_free()` verifica colisão de `(harness, identifier)` e `title`.
   2. `backend/app/services/provider_profiles.py`: `agent_envs()` recebe pares `(harness, identifier)` (em vez de filtrar fixo por `ModelHarness.CLAUDE`) e consulta `HARNESS_REGISTRY[harness].env_mapping` para montar `agent_env` apenas para harnesses que declaram `env_mapping`.
   3. `backend/app/services/structured_output.py`: `resolve_structured_model()` aceita `agent_harness: str | None = None` quando cai no fallback por `agent_model_identifier`, filtrando por `ModelCatalogEntry.harness == effective_harness` e verificando `HARNESS_REGISTRY[entry.harness].supports_structured_output`.

@@ -31,7 +31,7 @@ Definido em `backend/app/core/harnesses.py` (sem CRUD de usuário):
 
 ## 2. Alteração de Schema: `model_catalog` (`ModelCatalogEntry`)
 
-**Migração Alembic**: `backend/alembic/versions/0031_multi_cli_harnesses.py` (revisão pai: `0030_structured_output_recovery`).
+**Migração Alembic**: `backend/alembic/versions/0032_multi_cli_harnesses.py` (revisão pai: `0031_card_agentic_execution`).
 
 ### Alterações na tabela `model_catalog`
 
