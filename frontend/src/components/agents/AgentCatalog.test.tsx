@@ -4,7 +4,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeAgent, makeModel, renderWithProviders } from '../../test/utils';
+import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
+import { makeAgent, makeMe, makeModel, renderWithProviders } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
@@ -22,6 +23,8 @@ function apiError(status: number, data: object): AxiosError {
 
 describe('AgentCatalog', () => {
   beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
   });
@@ -479,6 +482,41 @@ describe('AgentCatalog', () => {
       renderWithProviders(<AgentCatalog projectId="p1" />);
       await screen.findByText(/nenhum agente cadastrado/i);
       expect(screen.queryByRole('button', { name: /visualizar agentes em grade/i })).not.toBeInTheDocument();
+    });
+
+    it('restores the saved view', async () => {
+      writeAgentCatalogView('anonymous', 'grid');
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      expect(await screen.findByTestId('agent-Dev')).toHaveAttribute('data-view', 'grid');
+      expect(screen.getByRole('button', { name: /visualizar agentes em grade/i })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    });
+
+    it('saves the chosen view for the current user', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const toggle = await screen.findByRole('button', { name: /visualizar agentes em grade/i });
+      await userEvent.click(toggle);
+      expect(readAgentCatalogView('anonymous')).toBe('grid');
+
+      await userEvent.click(toggle);
+      expect(readAgentCatalogView('anonymous')).toBe('list');
+    });
+
+    it('restores the saved view of the signed-in user', async () => {
+      vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ username: 'ana' }));
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+      writeAgentCatalogView('ana', 'grid');
+      writeAgentCatalogView('bob', 'list');
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      await waitFor(() => expect(item).toHaveAttribute('data-view', 'grid'));
     });
   });
 });
