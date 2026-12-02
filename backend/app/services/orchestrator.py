@@ -1084,7 +1084,7 @@ class Orchestrator:
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
             setup_command=project.worktree_setup_command,
         )
-        runner.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id)
+        runner.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id, project_id=project.id)
         if not await self.connections.send_to_runner(runner, message):
             runner.active_jobs.pop(job_id, None)
             card.status = CardStatus.RUNNER_DISCONNECTED
@@ -1770,7 +1770,7 @@ class Orchestrator:
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
-            runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC)
+            runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id)
             if not await self.connections.send_to_runner(runner, message):
                 runner.active_jobs.pop(job_id, None)
                 await self._close_runs(session, job_id, "Failed to reach runner")
@@ -1818,7 +1818,7 @@ class Orchestrator:
         message = await epic_execution.build_dispatch(session, epic, project, job_id, [])
         epic.job_id = job_id
         await session.commit()
-        runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, takes_slot=False)
+        runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id, takes_slot=False)
         if not await self.connections.send_to_runner(runner, message):
             runner.active_jobs.pop(job_id, None)
             epic.job_id = None
@@ -1965,7 +1965,7 @@ class Orchestrator:
         )
         sent = False
         if runner is not None:
-            runner.active_jobs[turn.job_id] = ActiveJob(JobKind.DISCOVER)
+            runner.active_jobs[turn.job_id] = ActiveJob(JobKind.DISCOVER, project_id=project.id)
             sent = await self.connections.send_to_runner(runner, message)
             if not sent:
                 runner.active_jobs.pop(turn.job_id, None)
