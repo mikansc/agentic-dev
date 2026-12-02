@@ -26,9 +26,11 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # (feature 029, ADR-0019), v7 would bind the session to one project and ignore the `project_id` of each
 # message (epic 07dacfbb, D5), v8 would ignore CLONE_REQUEST and never send REPO_STATS (epic 3a00a718, D5).
 # v9 runners do not send `harnesses` and are accepted assuming `{"claude"}`; v10 runners report
-# `harnesses` on registration and rescan (feature 035).
+# `harnesses` on registration and rescan (feature 035). v11 adds CLONE_DELETE / CLONE_DELETE_RESULT / CLONE_MISSING,
+# the `projects` of RUNNER_RESCAN, `worktrees_size_bytes` of REPO_STATS and `error_code = "clone_missing"`
+# (epic 2866c246, D1); v9/v10 runners stay connected and simply do not support deletion.
 MIN_RUNNER_PROTOCOL_VERSION = 9
-RUNNER_PROTOCOL_VERSION = 10
+RUNNER_PROTOCOL_VERSION = 11
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
 
@@ -195,8 +197,8 @@ class JobFinished(_Msg):
     commit_hash: str | None = None
     summary: str | None = None
     error: str | None = None
-    # Feature 029: why a built-in action failed, and the card's pull request.
-    error_code: Literal["merge_conflict", "pr_failed"] | None = None
+    # Feature 029: why a built-in action failed, and the card's pull request. v11 adds `clone_missing` (D1).
+    error_code: Literal["merge_conflict", "pr_failed", "clone_missing"] | None = None
     pr_url: str | None = None
     pr_merged: bool | None = None
 
@@ -210,6 +212,8 @@ class EpicFinished(_Msg):
     action: EpicAction
     status: Literal["success", "failed", "cancelled"]
     error: str | None = None
+    # v11 (D1): the project's clone vanished from the machine.
+    error_code: Literal["clone_missing"] | None = None
     pr_url: str | None = None
     pr_state: Literal["open", "closed", "merged"] | None = None
     output: str | None = None
@@ -224,6 +228,8 @@ class DiscoverFinished(_Msg):
     # The agent's final answer, uninterpreted: the cloud parses the envelope.
     output: str = ""
     error: str | None = None
+    # v11 (D1): the project's clone vanished from the machine.
+    error_code: Literal["clone_missing"] | None = None
     # From the `system/init` event of the run that produced `output`; None if it never started.
     session_id: str | None = None
     # The session could not be resumed and the turn was replayed from the transcript (R3).
@@ -282,12 +288,66 @@ class CloneResult(_Msg):
     message: str | None = Field(default=None, max_length=4000)
 
 
+CloneDeleteStatus = Literal["deleted", "not_found", "blocked_active_jobs", "blocked_git_pending", "error"]
+
+
+class CloneDeleteActiveJob(BaseModel):
+    """A job still running on the project when a deletion was asked for (v11, D4): it blocks the deletion."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    job_id: uuid.UUID
+    kind: str = Field(min_length=1, max_length=40)
+    label: str = Field(min_length=1, max_length=300)
+
+
+class CloneGitIssue(BaseModel):
+    """Uncommitted or unpushed state found before a deletion without `force` (v11, D4)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    path: str = Field(min_length=1, max_length=1000)
+    scope: Literal["clone", "worktree"]
+    dirty: bool = False
+    unpushed_branches: list[str] = Field(default_factory=list)
+    stash_count: int = Field(default=0, ge=0)
+
+
+class CloneDeleteResult(_Msg):
+    """End of a CLONE_DELETE (v11, D1, D4): the correlated answer to its `request_id`. Blocked statuses carry
+    what stood in the way; `error` means the runner could not complete the deletion."""
+
+    type: Literal["CLONE_DELETE_RESULT"]
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    status: CloneDeleteStatus
+    active_jobs: list[CloneDeleteActiveJob] = Field(default_factory=list)
+    git_issues: list[CloneGitIssue] = Field(default_factory=list)
+    message: str | None = Field(default=None, max_length=4000)
+
+
+CloneMissingReason = Literal["missing", "invalid_git", "origin_mismatch"]
+
+
+class CloneMissing(_Msg):
+    """The project's clone under the runner's root folder is gone or unusable (v11, D1, D6). The project leaves
+    the served set through the RUNNER_REPOS the runner sends first; the reason classifies why."""
+
+    type: Literal["CLONE_MISSING"]
+    project_id: uuid.UUID
+    repo_url: str | None = Field(default=None, max_length=1000)
+    reason: CloneMissingReason
+    path: str | None = Field(default=None, max_length=1000)
+
+
 class RepoStats(_Msg):
     """Size of a project's clone, measured in the background (v9, D13, RF-31). A failed measurement sends
     nothing: the last value stays (RF-33).
 
     `dirty` and `branch` describe the clone's checkout (RF-29); both are optional (an older runner, or git
-    could not read the clone): without `dirty`, nothing is known of it. `branch` is None on a detached HEAD."""
+    could not read the clone): without `dirty`, nothing is known of it. `branch` is None on a detached HEAD.
+    v11 adds `worktrees_size_bytes`, the size of the project's job worktrees (epic 2866c246, D5); absent from
+    older runners and from a measurement that could not read them."""
 
     type: Literal["REPO_STATS"]
     project_id: uuid.UUID
@@ -295,6 +355,7 @@ class RepoStats(_Msg):
     measured_at: datetime
     dirty: bool | None = None
     branch: str | None = Field(default=None, max_length=255)
+    worktrees_size_bytes: int | None = Field(default=None, ge=0)
 
 
 RunnerMessage = Annotated[
@@ -311,6 +372,8 @@ RunnerMessage = Annotated[
     | AgentRunFinished
     | CloneProgress
     | CloneResult
+    | CloneDeleteResult
+    | CloneMissing
     | RepoStats,
     Field(discriminator="type"),
 ]
@@ -461,11 +524,22 @@ class DiscoverDispatch(_Msg):
     step: StepSpec
 
 
+class RunnerRescanProject(BaseModel):
+    """A project whose clone the rescan must verify and measure (v11, D1, D5)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    project_id: uuid.UUID
+    repo_url: str = Field(min_length=1, max_length=1000)
+
+
 class RunnerRescan(_Msg):
     """"Verificar agora" (v9, D5, RF-26): the runner scans its root now and answers with RUNNER_REPOS, so a clone
-    made by hand is recognized without waiting for the periodic scan."""
+    made by hand is recognized without waiting for the periodic scan. v11 adds `projects` to target the check
+    and the on-demand REPO_STATS (epic 2866c246, D1); absent, the runner keeps its former full scan."""
 
     type: Literal["RUNNER_RESCAN"] = "RUNNER_RESCAN"
+    projects: list[RunnerRescanProject] = Field(default_factory=list)
 
 
 class CloneRequestMsg(_Msg):
@@ -477,6 +551,17 @@ class CloneRequestMsg(_Msg):
     project_id: uuid.UUID
     repo_url: str
     attempt: int = 1
+
+
+class CloneDelete(_Msg):
+    """Deletes the project's clone on the machine (v11, D1, D4). `force` skips the git safety check; active jobs
+    block the deletion even with it. `repo_url` is the repository the clone must have as `origin`."""
+
+    type: Literal["CLONE_DELETE"] = "CLONE_DELETE"
+    request_id: uuid.UUID
+    project_id: uuid.UUID
+    repo_url: str | None = Field(default=None, max_length=1000)
+    force: bool = False
 
 
 class ErrorMsg(_Msg):
