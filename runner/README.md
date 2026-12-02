@@ -133,8 +133,23 @@ uv run pytest && uv run mypy agentic_runner
 
 ## Versionamento e release
 
-A versão do runner tem fonte única em `runner/pyproject.toml` (`agentic_runner.__version__` lê os metadados
-do pacote instalado). Para publicar uma nova versão com tag `runner/vX.Y.Z`:
+A versão do runner segue **SemVer (`MAJOR.MINOR.PATCH`)** com fonte única em `runner/pyproject.toml`
+(`agentic_runner.__version__` lê os metadados do pacote instalado; ver regra em `.agents/rules/runner-semver.md`).
+
+### Automático no merge para `main`
+
+Toda alteração em `runner/**` que chega na `main` dispara o workflow
+[`.github/workflows/auto-version-runner.yml`](../.github/workflows/auto-version-runner.yml):
+
+- Se o PR já atualizou `runner/pyproject.toml` (via `uv version --bump ...`), a versão é mantida e apenas
+  a tag `runner/vX.Y.Z` é criada.
+- Caso contrário, o workflow infere o bump pelos commits (`BREAKING CHANGE` / `!:` → `major`, `feat` →
+  `minor`, demais alterações → `patch`), atualiza `runner/pyproject.toml` e `runner/uv.lock`, faz o commit
+  e cria a tag `runner/vX.Y.Z`.
+- Em seguida ele aciona [`.github/workflows/release-runner.yml`](../.github/workflows/release-runner.yml) para
+  rodar testes, `mypy`, `uv build` e publicar o GitHub Release.
+
+### Manual (opcional)
 
 ```bash
 cd runner
@@ -147,9 +162,7 @@ git tag -a "runner/v$(cd runner && uv version --short)" -m "agentic-runner $(cd 
 git push origin HEAD --follow-tags
 ```
 
-O push da tag `runner/v*` dispara o workflow [`.github/workflows/release-runner.yml`](../.github/workflows/release-runner.yml),
-que valida a correspondência entre a tag e `runner/pyproject.toml`, roda testes e `mypy`, gera o wheel/sdist
-(`uv build`) e publica o GitHub Release. Para instalar uma tag específica direto do GitHub:
+Para instalar uma tag específica direto do GitHub:
 
 ```bash
 uv tool install "git+https://github.com/mikansc/agentic-dev.git@runner/v0.2.0#subdirectory=runner"

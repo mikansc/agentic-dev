@@ -1,0 +1,106 @@
+name: Auto Version Runner
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'runner/**'
+
+concurrency:
+  group: release-runner-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    name: Bump runner version and tag
+    if: "!startsWith(github.event.head_commit.message, 'chore(runner): release v') && !contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: runner/uv.lock
+
+      - name: Determine and apply SemVer bump
+        id: version
+        run: |
+          set -euo pipefail
+
+          prev_sha="${{ github.event.before }}"
+          head_sha="${{ github.sha }}"
+
+          read_toml_version() {
+            python3 -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])'
+          }
+
+          head_version="$(git show "${head_sha}:runner/pyproject.toml" | read_toml_version)"
+          prev_version=""
+          if [ -n "$prev_sha" ] && [ "$prev_sha" != "0000000000000000000000000000000000000000" ]; then
+            if git cat-file -e "${prev_sha}:runner/pyproject.toml" 2>/dev/null; then
+              prev_version="$(git show "${prev_sha}:runner/pyproject.toml" | read_toml_version)"
+            fi
+          fi
+
+          if [ -n "$prev_version" ] && [ "$head_version" != "$prev_version" ] && ! git rev-parse -q --verify "refs/tags/runner/v${head_version}" >/dev/null; then
+            tag="runner/v${head_version}"
+            echo "Version already bumped in commit (${prev_version} -> ${head_version}); tagging ${tag}."
+            git tag -a "$tag" "$head_sha" -m "agentic-runner v${head_version}"
+            git push origin "$tag"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$prev_sha" ] && [ "$prev_sha" != "0000000000000000000000000000000000000000" ]; then
+            commits="$(git log --format=%B "${prev_sha}..${head_sha}")"
+          else
+            commits="$(git log -1 --format=%B "$head_sha")"
+          fi
+
+          bump="patch"
+          if echo "$commits" | grep -Eq '(^BREAKING[ -]CHANGE:|^[a-zA-Z]+(\([^)]+\))?!:)'; then
+            bump="major"
+          elif echo "$commits" | grep -Eq '^[Ff]eat(\([^)]+\))?:'; then
+            bump="minor"
+          fi
+
+          git pull --rebase origin main
+
+          echo "Auto-bumping runner version (${bump})..."
+          (cd runner && uv version --bump "$bump")
+          new_version="$(cd runner && uv version --short)"
+          tag="runner/v${new_version}"
+
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "Tag ${tag} already exists; refusing to overwrite."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add runner/pyproject.toml runner/uv.lock
+          git commit -m "chore(runner): release v${new_version} [skip ci]"
+          git tag -a "$tag" -m "agentic-runner v${new_version}"
+          git push origin main --follow-tags
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: bump
+    if: needs.bump.outputs.tag != ''
+    uses: ./.github/workflows/release-runner.yml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.bump.outputs.tag }}
