@@ -1734,15 +1734,15 @@
     "semantic_hash": ""
   },
   "frontend/src/components/agents/AgentCatalog.test.tsx": {
-    "mtime": 1796167015.9673848,
-    "seen": 1796168778.2506082,
-    "ast_hash": "b8c2d5e8aca4ce1105b2e915c5994ff9",
+    "mtime": 1796211187.4917896,
+    "seen": 1796211202.401715,
+    "ast_hash": "d6bc3d8a7442763bdb9adadb6e02e731",
     "semantic_hash": ""
   },
   "frontend/src/components/agents/AgentCatalog.tsx": {
-    "mtime": 1796166947.1841981,
-    "seen": 1796168778.250609,
-    "ast_hash": "95e86366f9dd8399b8f72c48e30591c9",
+    "mtime": 1796211187.492254,
+    "seen": 1796211202.401716,
+    "ast_hash": "9557a5f3f635d535b0e78a06ea15b955",
     "semantic_hash": ""
   },
   "frontend/src/components/agents/AgentForm.test.tsx": {
@@ -3372,15 +3372,15 @@
     "semantic_hash": ""
   },
   "frontend/src/services/preferences.test.ts": {
-    "mtime": 1792899802.1457999,
-    "seen": 1796168778.250793,
-    "ast_hash": "891c47f00f1a0601e5cf2cd83a62da5a",
+    "mtime": 1796211187.4928079,
+    "seen": 1796211202.4019232,
+    "ast_hash": "d3ad2d5e88edbf3d53ef256760003b97",
     "semantic_hash": ""
   },
   "frontend/src/services/preferences.ts": {
-    "mtime": 1792899802.1459343,
-    "seen": 1796168778.250794,
-    "ast_hash": "abde4b127ee3e094532ddabd15f89181",
+    "mtime": 1796211187.493275,
+    "seen": 1796211202.4019241,
+    "ast_hash": "ec8aee2c6125251e85e519759df29339",
     "semantic_hash": ""
   },
   "frontend/src/services/repoUrl.test.ts": {
@@ -3648,9 +3648,9 @@
     "semantic_hash": ""
   },
   "mcp-server/tests/integration/test_flows.py": {
-    "mtime": 1796168767.6995826,
-    "seen": 1796168778.250824,
-    "ast_hash": "d3ec95bac979528a5da3b15b62d6c29a",
+    "mtime": 1796173435.7768857,
+    "seen": 1796173496.960712,
+    "ast_hash": "402b43ba1d386a8f95947d3f6d383381",
     "semantic_hash": ""
   },
   "mcp-server/tests/unit/__init__.py": {
@@ -3690,9 +3690,9 @@
     "semantic_hash": ""
   },
   "runner/agentic_runner/__init__.py": {
-    "mtime": 1792801627.6671689,
-    "seen": 1796168778.250829,
-    "ast_hash": "4867131295172353fe6c2295851defc7",
+    "mtime": 1796211236.5013998,
+    "seen": 1796211372.5343318,
+    "ast_hash": "f5b5f6b779feb533c5e425c774fd391a",
     "semantic_hash": ""
   },
   "runner/agentic_runner/__main__.py": {
@@ -4512,9 +4512,9 @@
     "semantic_hash": ""
   },
   "runner/README.md": {
-    "mtime": 1796005866.2078571,
-    "seen": 1796168778.250931,
-    "ast_hash": "375e9725cb52f146c66ed9f8b5edf5ad",
+    "mtime": 1796211262.131252,
+    "seen": 1796211372.534441,
+    "ast_hash": "673126b9f7617ec1bb10ef8ed5b1104a",
     "semantic_hash": ""
   },
   "specs/001-core-platform/plan.md": {
@@ -6501,6 +6501,18 @@
     "mtime": 1796168767.5343826,
     "seen": 1796168850.99699,
     "ast_hash": "c9b8681787f3825a85f8d4a5e001c533",
+    "semantic_hash": ""
+  },
+  ".github/workflows/release-runner.yml": {
+    "mtime": 1796211261.1137726,
+    "seen": 1796211372.533865,
+    "ast_hash": "17c4a70f594f662c021dc9113a7f73b7",
+    "semantic_hash": ""
+  },
+  "runner/tests/test_version.py": {
+    "mtime": 1796211254.4007435,
+    "seen": 1796211372.534375,
+    "ast_hash": "70b5f730da546b0c8f1c8a1564964b27",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
