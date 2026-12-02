@@ -1,9 +1,14 @@
 """Protocol v11: clone deletion, missing clone and the on-demand monitoring fields (epic 2866c246, D1)."""
 
+import asyncio
 import uuid
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import CloneRequest, CloneStatus
 from app.schemas.ws_messages import (
     MIN_RUNNER_PROTOCOL_VERSION,
     RUNNER_PROTOCOL_VERSION,
@@ -16,6 +21,15 @@ from app.schemas.ws_messages import (
     RunnerRescan,
     RunnerRescanProject,
     runner_message_adapter,
+)
+from app.services.connection_manager import manager
+from tests.conftest import (
+    issue_token,
+    make_chain,
+    make_project,
+    run_db,
+    run_in_app,
+    sync_runner,
 )
 
 PROJECT_ID = uuid.uuid4()
@@ -175,3 +189,123 @@ def test_finished_messages_accept_the_clone_missing_error_code() -> None:
                 "error_code": "merge_conflict",
             }
         )
+
+
+# ---------- integration with the runners socket ----------
+
+
+def _register(ws: Any, token: str, version: int, repos: list[str]) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "type": "RUNNER_REGISTER",
+        "token": token,
+        "runner_name": "laptop",
+        "repos": repos,
+        "protocol_version": version,
+    }
+    if version >= 10:
+        payload["harnesses"] = ["claude"]
+    ws.send_json(payload)
+    reply: dict[str, Any] = ws.receive_json()
+    assert reply["type"] == "RUNNER_REGISTERED", reply
+    return reply
+
+
+@pytest.mark.parametrize(("version", "supported"), [(9, False), (10, False), (11, True)])
+def test_registration_keeps_v9_and_v10_and_records_the_deletion_capability(
+    client: TestClient, version: int, supported: bool
+) -> None:
+    project = make_project(client)
+    token = issue_token(client)["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        reply = _register(ws, token, version, ["acme/demo"])
+        conn = manager.get_runner(uuid.UUID(str(reply["runner_id"])))
+        assert conn is not None
+        assert conn.protocol_version == version
+        assert conn.supports_clone_delete is supported
+        assert conn.serves(uuid.UUID(project["id"]))
+
+
+@pytest.mark.parametrize("version", [9, 10])
+def test_v9_and_v10_runners_keep_running_card_jobs(client: TestClient, version: int) -> None:
+    project = make_project(client)
+    make_chain(client, project["id"], ("Dev",))
+    card = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix login"}).json()
+    token = issue_token(client)["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, version, ["acme/demo"])
+        assert ws.receive_json()["type"] == "WORKTREE_SYNC"
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()
+        assert moved["status"] == "running"
+        [dispatch] = sync_runner(ws)
+        assert dispatch["type"] == "JOB_DISPATCH"
+        assert (dispatch["project_id"], dispatch["task_id"]) == (project["id"], card["id"])
+
+
+@pytest.mark.parametrize("version", [9, 10])
+def test_v9_and_v10_runners_keep_answering_clone_requests(client: TestClient, version: int) -> None:
+    project = make_project(client)
+    token = issue_token(client)["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        reply = _register(ws, token, version, [])
+        runner_id = uuid.UUID(str(reply["runner_id"]))
+
+        async def open_request(session: AsyncSession) -> uuid.UUID:
+            request = CloneRequest(project_id=uuid.UUID(project["id"]), runner_id=runner_id)
+            session.add(request)
+            await session.flush()
+            return request.id
+
+        request_id = run_db(open_request)
+        base = {"request_id": str(request_id), "project_id": project["id"]}
+        ws.send_json({"type": "CLONE_PROGRESS", **base, "phase": "Receiving objects", "percent": 50})
+        ws.send_json({"type": "CLONE_RESULT", **base, "status": "success", "cloned": True, "path": "/code/demo"})
+        sync_runner(ws)
+
+        async def read_request(session: AsyncSession) -> CloneRequest | None:
+            return await session.get(CloneRequest, request_id)
+
+        stored = run_db(read_request)
+        assert stored is not None
+        assert (stored.status, stored.percent) == (CloneStatus.SUCCEEDED, 100)
+
+
+def test_clone_delete_result_over_the_socket_resolves_the_reserved_future(client: TestClient) -> None:
+    project = make_project(client)
+    token = issue_token(client)["token"]
+    request_id = uuid.uuid4()
+    with client.websocket_connect("/ws/runners") as ws:
+        reply = _register(ws, token, 11, [])
+        runner_id = uuid.UUID(str(reply["runner_id"]))
+
+        async def reserve(session: AsyncSession) -> asyncio.Future[CloneDeleteResult]:
+            conn = manager.get_runner(runner_id)
+            assert conn is not None
+            return manager.reserve_clone_delete(conn, uuid.UUID(project["id"]), request_id)
+
+        future = run_in_app(client, reserve)
+        ws.send_json(
+            {
+                "type": "CLONE_DELETE_RESULT",
+                "request_id": str(request_id),
+                "project_id": project["id"],
+                "status": "deleted",
+            }
+        )
+        assert sync_runner(ws) == []
+
+        async def wait_result(session: AsyncSession) -> CloneDeleteResult:
+            return await asyncio.wait_for(future, 5)
+
+        result = run_in_app(client, wait_result)
+        assert (result.request_id, result.status) == (request_id, "deleted")
+
+        # A result nobody waits for is dropped without an error or a session close.
+        ws.send_json(
+            {
+                "type": "CLONE_DELETE_RESULT",
+                "request_id": str(uuid.uuid4()),
+                "project_id": project["id"],
+                "status": "not_found",
+            }
+        )
+        assert sync_runner(ws) == []
