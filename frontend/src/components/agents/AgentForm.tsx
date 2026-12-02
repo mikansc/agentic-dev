@@ -2,12 +2,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
-import { useModels } from '../../hooks/useModels';
+import { useHarnesses, useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
 import { modelLabel, type Agent, type AgentInput } from '../../types/api';
 import { Modal } from '../layout/Modal';
+import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
 import { duplicateName } from './agentDuplicate';
 
@@ -61,7 +62,8 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   const [skillsText, setSkillsText] = useState(form.skills.join(', '));
   const [advanced, setAdvanced] = useState(Boolean(agent?.command));
   const set = <K extends keyof AgentInput>(key: K, value: AgentInput[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const catalog = (useModels().data ?? []).filter((m) => m.harness === 'claude');
+  const harnesses = useHarnesses().data;
+  const catalog = (useModels().data ?? []).filter((m) => isCliHarness(m.harness, harnesses));
   // The agent's model stays an option while the catalog loads or if it fails, so saving never changes it by accident.
   const current = agent?.model;
   const models = current && !catalog.some((m) => m.id === current.id) ? [current, ...catalog] : catalog;
@@ -97,7 +99,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             <option value="">{modelLabel(null)}</option>
             {models.map((model) => (
               <option key={model.id} value={model.id}>
-                {model.title}
+                {model.harness ? `${model.title} · ${model.harness}` : model.title}
               </option>
             ))}
           </Input>

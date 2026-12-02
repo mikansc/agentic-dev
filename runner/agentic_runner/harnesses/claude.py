@@ -1,0 +1,206 @@
+"""Claude Code CLI harness adapter and command rendering helpers."""
+
+import shlex
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from agentic_runner.harnesses.base import OutputParser, binary_available, validate_model_identifier
+from agentic_runner.tools.agent_output import AgentOutputParser
+from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
+
+# `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
+DEFAULT_AGENT_COMMAND = (
+    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+)
+# Discover turns: read-only flags plus the discover MCP tools (an agent must not drive its own idea), and
+# `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
+DISCOVER_AGENT_COMMAND = (
+    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+)
+
+# Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
+# nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
+AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
+AGENTIC_MCP_DENIED = [
+    "mcp__agentic-dev__delete_card",
+    "mcp__agentic-dev__delete_agent",
+    "mcp__agentic-dev__archive_epic",
+]
+DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
+
+# Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
+SESSION_NOT_FOUND = "No conversation found"
+
+CLAUDE_ALLOWED_ENV_KEYS: tuple[str, ...] = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")
+CLAUDE_SECRET_ENV_KEYS: tuple[str, ...] = ("ANTHROPIC_AUTH_TOKEN",)
+
+ClaudeOutputParser = AgentOutputParser
+
+
+def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: Sequence[str] = ()) -> str:
+    """Flags of agents without write access: the policy's read commands, edit tools and the commands with
+    effects outside the worktree denied (the guard still reverts anything else in the repository). User
+    settings are skipped as for agents with write access: user hooks and `~/.claude` must not leak in."""
+    return shlex.join(
+        [
+            "--setting-sources",
+            "project,local",
+            "--allowedTools",
+            AGENTIC_MCP_ALLOWED,
+            *policy.read_only_allowed(),
+            "--disallowedTools",
+            "Edit,Write,NotebookEdit",
+            *AGENTIC_MCP_DENIED,
+            *policy.read_only_denied(),
+            *extra_denied,
+        ]
+    )
+
+
+READ_ONLY_TOOL_FLAGS = read_only_tool_flags()
+
+
+def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
+    """Flags of agents with write access: `claude -p` has nobody to approve prompts, so edits inside the
+    repository are auto-accepted and every shell command is allowed, except the permissions file's
+    `[write] deny`. User settings are skipped because user hooks may rewrite commands (`git` -> `rtk git`)."""
+    return shlex.join(
+        [
+            "--setting-sources",
+            "project,local",
+            "--permission-mode",
+            "acceptEdits",
+            "--allowedTools",
+            "Bash",
+            AGENTIC_MCP_ALLOWED,
+            "--disallowedTools",
+            *AGENTIC_MCP_DENIED,
+            *policy.write_denied(),
+        ]
+    )
+
+
+WRITE_TOOL_FLAGS = write_tool_flags()
+DISCOVER_TOOL_FLAGS = read_only_tool_flags(DEFAULT_POLICY, DISCOVER_MCP_DENIED)
+
+
+def model_flags(model: str | None) -> str:
+    """`--model <id>` for an agent with a model, empty without one. A leading `-` would be read as another
+    option by the CLI, so it is refused."""
+    validated = validate_model_identifier(model)
+    if not validated:
+        return ""
+    return shlex.join(["--model", validated])
+
+
+def render_discover_command(
+    template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
+) -> str:
+    """Format a Claude discover command template for a single turn."""
+    if step.get("command"):
+        return str(step["command"])
+    return template.format(
+        prompt=shlex.quote(prompt),
+        model=shlex.quote(step.get("model") or ""),
+        model_flags=model_flags(step.get("model")),
+        name=shlex.quote(step["name"]),
+        tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
+        session_flags=shlex.join(["--resume", session_id]) if session_id else "",
+    )
+
+
+def render_command(
+    template: str,
+    step: dict[str, Any],
+    prompt: str,
+    policy: CommandPolicy = DEFAULT_POLICY,
+    *,
+    session_id: str | None = None,
+    force_read_only: bool = False,
+) -> str:
+    """Format a Claude step command template for read-only or write execution."""
+    if step.get("command"):
+        return str(step["command"])
+    if session_id and "{session_flags}" not in template:
+        raise ValueError("Agent command template does not include {session_flags}")
+    can_write = bool(step.get("can_write")) and not force_read_only
+    return template.format(
+        prompt=shlex.quote(prompt),
+        model=shlex.quote(step.get("model") or ""),
+        model_flags=model_flags(step.get("model")),
+        name=shlex.quote(step["name"]),
+        tool_flags=write_tool_flags(policy) if can_write else read_only_tool_flags(policy),
+        session_flags=shlex.join(["--resume", session_id]) if session_id else "",
+    )
+
+
+class ClaudeAdapter:
+    """Harness adapter for the `claude` CLI."""
+
+    id: str = "claude"
+    binary: str = "claude"
+    allowed_env_keys: tuple[str, ...] = CLAUDE_ALLOWED_ENV_KEYS
+    secret_env_keys: tuple[str, ...] = CLAUDE_SECRET_ENV_KEYS
+
+    def is_available(self) -> bool:
+        """Return whether the `claude` CLI is available on `PATH`."""
+        return binary_available(self.binary)
+
+    def build_command(
+        self,
+        step: dict[str, Any],
+        prompt: str,
+        policy: CommandPolicy,
+        *,
+        session_id: str | None = None,
+        force_read_only: bool = False,
+        discover: bool = False,
+        command_override: str | None = None,
+    ) -> str:
+        """Build the `claude` CLI command string for a step or discover turn."""
+        if discover:
+            template = command_override or DISCOVER_AGENT_COMMAND
+            return render_discover_command(template, step, prompt, session_id, policy)
+        template = command_override or DEFAULT_AGENT_COMMAND
+        return render_command(
+            template,
+            step,
+            prompt,
+            policy,
+            session_id=session_id,
+            force_read_only=force_read_only,
+        )
+
+    def supports_resume(
+        self,
+        step: dict[str, Any],
+        *,
+        command_override: str | None = None,
+    ) -> bool:
+        """Return whether the rendered command supports `--resume <session_id>`."""
+        if step.get("command"):
+            return False
+        template = command_override or DEFAULT_AGENT_COMMAND
+        return "{session_flags}" in template
+
+    def create_parser(
+        self,
+        cwd: Path,
+        *,
+        model: str | None = None,
+    ) -> OutputParser:
+        """Create a stream-json output parser for Claude Code output."""
+        return AgentOutputParser(cwd)
+
+    def is_session_not_found(
+        self,
+        stderr: str,
+        parser: OutputParser | None,
+        requested_session_id: str | None,
+    ) -> bool:
+        """Return whether Claude reported that the requested `--resume` session does not exist."""
+        if not requested_session_id:
+            return False
+        error_text = (parser.error_text or "") if parser is not None else ""
+        return SESSION_NOT_FOUND in stderr or SESSION_NOT_FOUND in error_text

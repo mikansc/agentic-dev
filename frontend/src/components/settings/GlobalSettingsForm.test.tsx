@@ -6,6 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeAppSettings, makeMe, makeModel, renderWithProviders } from '../../test/utils';
 import type { AppSettings, CatalogModel, Permission } from '../../types/api';
+import { DEFAULT_HARNESSES } from './modelRules';
 import { GlobalSettingsForm } from './GlobalSettingsForm';
 
 const SAVED = makeAppSettings({ instance_name: 'Agentic Dev' });
@@ -16,6 +17,7 @@ function setup(
   models: CatalogModel[] = [],
 ) {
   vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions }));
+  vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
   vi.spyOn(api, 'listModels').mockResolvedValue(models);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(queryKeys.appSettings, settings);
@@ -232,6 +234,13 @@ describe('GlobalSettingsForm', () => {
     const MODELS = [
       makeModel({ id: 'm-no-profile', title: 'Local CLI', identifier: 'claude-local', provider_profile_id: null }),
       makeModel({
+        id: 'm-agy',
+        title: 'Gemini Agy',
+        identifier: 'gemini-4-neon',
+        harness: 'agy',
+        provider_profile_id: 'pp-ignored',
+      }),
+      makeModel({
         id: 'm-flash',
         title: 'Gemini Flash',
         identifier: 'gemini-2.5-flash',
@@ -249,7 +258,7 @@ describe('GlobalSettingsForm', () => {
       }),
     ];
 
-    it('lists only models with a provider profile and allows testing before and after saving', async () => {
+    it('lists only models with structured output support and a provider profile, allowing testing before and after saving', async () => {
       const probe = vi.spyOn(api, 'testStructuredOutput').mockResolvedValue({
         ok: true,
         provider: 'gemini',

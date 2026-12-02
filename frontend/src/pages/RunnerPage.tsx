@@ -57,6 +57,29 @@ const Select = styled.select`
   color: ${({ theme }) => theme.colors.text};
 `;
 
+const HarnessList = styled.ul`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  && {
+    padding-left: 0;
+  }
+`;
+
+const HarnessBadge = styled.li`
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-family: ${({ theme }) => theme.font.mono};
+  font-size: 11px;
+  color: ${({ theme }) => theme.colors.text};
+  background: ${({ theme }) => theme.colors.surfaceRaised};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+`;
+
 function lastContact(value: string | null): string {
   return value ? new Date(value).toLocaleString('pt-BR') : 'nunca';
 }
@@ -68,6 +91,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners }),
   });
   const limitId = `runner-limit-${runner.id}`;
+  const harnesses = runner.harnesses ?? [];
   return (
     <Machine aria-label={runner.name}>
       <header>
@@ -82,6 +106,18 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
         <dt>Jobs ativos</dt>
         <dd>
           {runner.active_jobs} de {runner.max_parallel}
+        </dd>
+        <dt>Harnesses CLI</dt>
+        <dd>
+          {harnesses.length > 0 ? (
+            <HarnessList aria-label={`Harnesses CLI de ${runner.name}`}>
+              {harnesses.map((harness) => (
+                <HarnessBadge key={harness}>{harness}</HarnessBadge>
+              ))}
+            </HarnessList>
+          ) : (
+            <Muted>Nenhum CLI detectado no PATH desta máquina.</Muted>
+          )}
         </dd>
         <dt>Projetos atendidos</dt>
         <dd>

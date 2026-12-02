@@ -4,6 +4,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
 import { makeModel, makeModelUsage, makeProviderProfile, renderWithProviders } from '../../test/utils';
 import type { CatalogModel, CatalogModelUsage } from '../../types/api';
+import { DEFAULT_HARNESSES } from './modelRules';
 import { ModelFormDialog } from './ModelFormDialog';
 
 function apiError(status: number, body: object): AxiosError {
@@ -32,6 +33,7 @@ const save = () => userEvent.click(screen.getByRole('button', { name: 'Salvar' }
 
 describe('ModelFormDialog', () => {
   beforeEach(() => {
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([
       makeProviderProfile({ name: 'OpenRouter', provider: 'anthropic' }),
       makeProviderProfile({ id: 'pp2', name: 'GLM', provider: 'anthropic' }),
@@ -40,20 +42,25 @@ describe('ModelFormDialog', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('enables harness selection when registering and disables it when editing', () => {
+  it('enables harness selection when registering and disables it when editing', async () => {
     const { unmount } = renderForm();
     const createHarness = screen.getByLabelText('Tipo de execução') as HTMLSelectElement;
     expect(createHarness).toBeEnabled();
     expect(createHarness).toHaveValue('claude');
-    expect(Array.from(createHarness.options).map((o) => o.text)).toEqual([
-      'CLI Claude + Plataforma',
-      'Exclusivo da Plataforma (API)',
-    ]);
+    await waitFor(() =>
+      expect(Array.from(createHarness.options).map((o) => o.text)).toEqual([
+        'CLI Claude + Plataforma',
+        'CLI Antigravity (agy)',
+        'Exclusivo da Plataforma (API)',
+      ]),
+    );
+    expect(screen.getByText(DEFAULT_HARNESSES[0]!.description)).toBeInTheDocument();
     unmount();
 
     const { unmount: unmountClaude } = renderForm(makeModel());
     expect(screen.getByLabelText('Tipo de execução')).toBeDisabled();
     expect(screen.getByLabelText('Tipo de execução')).toHaveValue('claude');
+    expect(screen.getByText('O tipo de execução é fixado na criação e não pode ser alterado.')).toBeInTheDocument();
     unmountClaude();
 
     renderForm(makeModel({ harness: 'litellm', provider_profile_id: 'pp3', provider_profile_name: 'Gemini Cloud' }));
@@ -444,6 +451,54 @@ describe('ModelFormDialog', () => {
           'Este modelo está selecionado como padrão nas Configurações da instância e não pode ficar sem perfil de provedor.',
         ),
       ).toBeInTheDocument();
+    });
+
+    it('hides profile select and structured mode for agy, clears previous selections and sends auto default', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel({ harness: 'agy' }));
+      const { onClose } = renderForm();
+
+      await userEvent.selectOptions(
+        screen.getByLabelText('Perfil de provedor'),
+        await screen.findByRole('option', { name: 'OpenRouter' }),
+      );
+      await userEvent.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'json');
+
+      await userEvent.selectOptions(screen.getByLabelText('Tipo de execução'), 'agy');
+      expect(screen.getByText(DEFAULT_HARNESSES[1]!.description)).toBeInTheDocument();
+      expect(screen.queryByLabelText('Perfil de provedor')).not.toBeInTheDocument();
+      expect(screen.getByText('Este harness usa exclusivamente o login local da CLI.')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Modo de extração estruturada')).not.toBeInTheDocument();
+
+      await userEvent.type(screen.getByLabelText('Título'), 'Gemini 4 Neon');
+      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'gemini-4-neon');
+      await save();
+
+      expect(create).toHaveBeenCalledWith({
+        title: 'Gemini 4 Neon',
+        identifier: 'gemini-4-neon',
+        harness: 'agy',
+        instructor_mode: 'auto',
+      });
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('populates harness select and description dynamically from GET /harnesses', async () => {
+      vi.spyOn(api, 'listHarnesses').mockResolvedValue([
+        {
+          ...DEFAULT_HARNESSES[1]!,
+          label: 'Antigravity Dinâmico',
+          description: 'Descrição dinâmica vinda da API.',
+        },
+        ...DEFAULT_HARNESSES.filter((h) => h.id !== 'agy'),
+      ]);
+      renderForm();
+
+      const select = screen.getByLabelText('Tipo de execução') as HTMLSelectElement;
+      await screen.findByRole('option', { name: 'Antigravity Dinâmico' });
+      expect(select.options[0]!.text).toBe('Antigravity Dinâmico');
+
+      await userEvent.selectOptions(select, 'agy');
+      expect(screen.getByText('Descrição dinâmica vinda da API.')).toBeInTheDocument();
     });
   });
 });

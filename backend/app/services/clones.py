@@ -16,7 +16,7 @@ import contextlib
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from datetime import datetime
 from urllib.parse import urlsplit, urlunsplit
 
@@ -57,6 +57,8 @@ RUNNER_LOST_BEFORE_CONFIRMATION_MESSAGE = "máquina desconectada antes da confir
 _owner_locks: dict[uuid.UUID, asyncio.Lock] = {}
 # Last progress written of each active request: (monotonic time, phase).
 _last_progress: dict[uuid.UUID, tuple[float, str | None]] = {}
+# Harnesses required by the dispatch(es) waiting on an awaiting_confirmation request (feature 035).
+_request_harnesses: dict[uuid.UUID, frozenset[str]] = {}
 
 
 @contextlib.asynccontextmanager
@@ -146,6 +148,7 @@ async def record_progress(
 def forget_progress(request_id: uuid.UUID) -> None:
     """Drops the rate limit state of a request that ended."""
     _last_progress.pop(request_id, None)
+    _request_harnesses.pop(request_id, None)
 
 
 async def finish(
@@ -227,6 +230,7 @@ async def cancel_awaiting(session: AsyncSession, runner_id: uuid.UUID) -> list[C
         )
     )
     for request in requests:
+        _request_harnesses.pop(request.id, None)
         request.status = CloneStatus.CANCELLED
         request.category = RUNNER_LOST_CATEGORY
         request.message = RUNNER_LOST_BEFORE_CONFIRMATION_MESSAGE
@@ -422,16 +426,26 @@ def least_busy(conns: list[RunnerConnection]) -> RunnerConnection | None:
 
 
 async def open_for_dispatch(
-    session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID, connections: ConnectionManager = manager
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    project_id: uuid.UUID,
+    connections: ConnectionManager = manager,
+    *,
+    required_harnesses: Iterable[str] = (),
 ) -> tuple[CloneRequest | None, bool]:
     """The request an item without the clone waits on, opening it `awaiting_confirmation` on the owner's least
-    busy machine when the owner has none; returns whether it was created. None when the owner has no machine
-    online (the item is then `queued`). Never sends CLONE_REQUEST: that waits for the confirmation (RF-09)."""
+    busy compatible machine when the owner has none; returns whether it was created. None when the owner has
+    no compatible machine online (the item is then `queued`). Never sends CLONE_REQUEST: that waits for the
+    confirmation (RF-09)."""
+    required = frozenset(required_harnesses)
     async with _owner_lock(owner_id):
         existing = await owner_request(session, owner_id, project_id)
         if existing is not None:
+            if required and existing.status == CloneStatus.AWAITING_CONFIRMATION:
+                _request_harnesses[existing.id] = _request_harnesses.get(existing.id, frozenset()) | required
             return existing, False
-        machine = least_busy(connections.dispatchable_runners(owner_id))
+        compatible = [c for c in connections.dispatchable_runners(owner_id) if c.supports(required)]
+        machine = least_busy(compatible)
         if machine is None:
             return None, False
         request = CloneRequest(
@@ -449,7 +463,11 @@ async def open_for_dispatch(
             existing = await owner_request(session, owner_id, project_id)
             if existing is None:
                 raise
+            if required and existing.status == CloneStatus.AWAITING_CONFIRMATION:
+                _request_harnesses[existing.id] = _request_harnesses.get(existing.id, frozenset()) | required
             return existing, False
+        if required:
+            _request_harnesses[request.id] = required
         logger.info(
             "Clone request %s awaiting confirmation: project %s, pre-selected runner %s",
             request.id, project_id, machine.name,
@@ -458,16 +476,30 @@ async def open_for_dispatch(
 
 
 async def confirmation(
-    session: AsyncSession, request: CloneRequest, project: Project, connections: ConnectionManager = manager
+    session: AsyncSession,
+    request: CloneRequest,
+    project: Project,
+    connections: ConnectionManager = manager,
+    *,
+    required_harnesses: Iterable[str] | None = None,
 ) -> CloneConfirmationRead | None:
-    """What the modal shows for a request awaiting confirmation: the requester's machines online without the
-    clone, the least busy pre-selected (RF-06, RF-07); None once the request left that status."""
+    """What the modal shows for a request awaiting confirmation: the requester's compatible machines online
+    without the clone, the least busy pre-selected (RF-06, RF-07); None once the request left that status."""
     if request.status != CloneStatus.AWAITING_CONFIRMATION:
         return None
     runner = await session.get(Runner, request.runner_id)
     if runner is None:
         return None
-    conns = [c for c in connections.dispatchable_runners(runner.owner_id) if not c.serves(project.id)]
+    required = (
+        frozenset(required_harnesses)
+        if required_harnesses is not None
+        else _request_harnesses.get(request.id, frozenset())
+    )
+    conns = [
+        c
+        for c in connections.dispatchable_runners(runner.owner_id)
+        if not c.serves(project.id) and c.supports(required)
+    ]
     machines: list[CloneMachineOption] = []
     for conn in conns:
         row = await session.get(Runner, conn.runner_id)
@@ -517,6 +549,7 @@ async def settle_found(
         if request is None or request.status != CloneStatus.AWAITING_CONFIRMATION:
             return None
         preselected = request.runner_id
+        _request_harnesses.pop(request.id, None)
         request.runner_id = runner_id
         request.status = CloneStatus.SUCCEEDED
         request.percent = 100
@@ -526,7 +559,12 @@ async def settle_found(
         return request, preselected
 
 
-async def notify_request(owner_id: uuid.UUID, request_id: uuid.UUID) -> None:
+async def notify_request(
+    owner_id: uuid.UUID,
+    request_id: uuid.UUID,
+    *,
+    required_harnesses: Iterable[str] | None = None,
+) -> None:
     """CLONE_REQUEST_STATE to every browser socket of the requester (D9): the modal opens or closes in all
     their tabs, and only theirs (RNF-02)."""
     async with db.session() as session:
@@ -538,7 +576,7 @@ async def notify_request(owner_id: uuid.UUID, request_id: uuid.UUID) -> None:
             project_id=project.id,
             request_id=request.id,
             status=request.status,
-            confirmation=await confirmation(session, request, project),
+            confirmation=await confirmation(session, request, project, required_harnesses=required_harnesses),
         )
     await manager.send_to_user(owner_id, event)
 
@@ -610,6 +648,7 @@ async def refuse(session: AsyncSession, user_id: uuid.UUID, project: Project, re
             return request
         if request.status != CloneStatus.AWAITING_CONFIRMATION:
             raise ConflictError("O clone já foi confirmado e não pode mais ser recusado")
+        _request_harnesses.pop(request.id, None)
         request.status = CloneStatus.REFUSED
         request.message = REFUSED_MESSAGE
         request.finished_at = utcnow()

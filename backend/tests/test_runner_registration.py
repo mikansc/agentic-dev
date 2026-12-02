@@ -73,6 +73,7 @@ def test_runner_token_creates_a_machine_of_its_owner(client: TestClient) -> None
             "root_dir": "/home/dev/code",
             "repos": ["acme/demo"],
             "projects": [project["id"]],
+            "harnesses": ["claude"],
         }
     wait_for(lambda: _runners()[0].online is False)
 

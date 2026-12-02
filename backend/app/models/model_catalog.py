@@ -1,7 +1,7 @@
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Numeric, String
+from sqlalchemy import ForeignKey, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -13,11 +13,12 @@ class ModelCatalogEntry(UUIDPrimaryKey, Timestamps, Base):
     """A model of the instance catalog, shared by every project; agents reference it by `Agent.model_id`."""
 
     __tablename__ = "model_catalog"
+    __table_args__ = (UniqueConstraint("harness", "identifier", name="uq_model_catalog_harness_identifier"),)
 
     title: Mapped[str] = mapped_column(String(200), unique=True)
-    # What the runner passes to the CLI; unique so the same model is not listed twice.
-    identifier: Mapped[str] = mapped_column(String(200), unique=True)
-    # `claude` runs via the CLI (and backend fallback when it has a profile); `litellm` is backend-only (034).
+    # What the runner passes to the CLI; unique per harness so the same identifier can exist across harnesses.
+    identifier: Mapped[str] = mapped_column(String(200))
+    # Declarative harness id (`claude`, `agy`, `litellm`, ...); immutable after creation.
     harness: Mapped[str] = mapped_column(String(40), default=ModelHarness.CLAUDE)
     instructor_mode: Mapped[str] = mapped_column(String(20), default=InstructorMode.AUTO, server_default="auto")
     # The provider profile the model runs against; null runs on the CLI's own login. RESTRICT: a profile in use is not deleted.

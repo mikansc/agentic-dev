@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react';
+import { DEFAULT_HARNESSES } from '../components/settings/modelRules';
 import { api } from '../services/api';
 import { makeAppSettings, makeMe, makeProviderProfile, renderWithProviders } from '../test/utils';
 import { GlobalSettingsPage } from './GlobalSettingsPage';
@@ -6,6 +7,7 @@ import { GlobalSettingsPage } from './GlobalSettingsPage';
 function renderPage(permissions: string[]) {
   vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: permissions as never }));
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+  vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
   return renderWithProviders(<GlobalSettingsPage />);
 }
 

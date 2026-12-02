@@ -1,0 +1,353 @@
+"""Antigravity (`agy`) CLI harness adapter and NDJSON stream-json parser."""
+
+import json
+import logging
+import re
+import shlex
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from agentic_runner.harnesses.base import OutputParser, binary_available, validate_model_identifier
+from agentic_runner.tools.agent_output import (
+    MAX_STEP_TOOLS,
+    MAX_STEPS,
+    MAX_TOOL_TARGET_CHARS,
+    TOKEN_FIELDS,
+    _count,
+    _model_entry,
+    _usage,
+    build_steps_usage,
+)
+from agentic_runner.tools.command_policy import RTK_ONLY_READ_COMMANDS, CommandPolicy, with_rtk
+from agentic_runner.tools.step_summary import summarize_target
+
+logger = logging.getLogger(__name__)
+
+AGY_MCP_DENIED: tuple[str, ...] = (
+    "mcp(agentic-dev:delete_card)",
+    "mcp(agentic-dev:delete_agent)",
+    "mcp(agentic-dev:archive_epic)",
+)
+AGY_DISCOVER_MCP_DENIED: tuple[str, ...] = ("mcp(agentic-dev:*idea*)",)
+
+_SESSION_NOT_FOUND_RE = re.compile(r'conversation\s+"[^"]+"\s+not found', re.IGNORECASE)
+_TOKEN_KEYS: tuple[str, ...] = tuple(TOKEN_FIELDS.values())
+
+
+def _command_rules(prefixes: Iterable[str]) -> list[str]:
+    """Translate shell command prefixes to agy's `command(<prefix> *)` + `command(<prefix>)` rules."""
+    rules: list[str] = []
+    for prefix in prefixes:
+        rules.append(f"command({prefix} *)")
+        rules.append(f"command({prefix})")
+    return rules
+
+
+def _agy_tokens(values: dict[str, Any]) -> dict[str, int]:
+    """Normalize an `agy` usage object into the control-plane `RunUsage` token fields."""
+    return {
+        "input_tokens": _count(values.get("input_tokens")) or 0,
+        "output_tokens": _count(values.get("output_tokens")) or 0,
+        "cache_read_tokens": _count(values.get("cache_read_tokens")) or 0,
+        "cache_write_tokens": _count(values.get("cache_write_tokens")) or 0,
+    }
+
+
+def _agy_event(line: str) -> dict[str, Any] | None:
+    try:
+        value = json.loads(line)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) and "event" in value else None
+
+
+class AgyOutputParser:
+    """Parses `agy --output-format stream-json` NDJSON output into `OutputParser` fields."""
+
+    def __init__(self, repo: Path | None = None, *, model: str | None = None) -> None:
+        self._repo = repo
+        self._model_name = model or "agy"
+        self.mode: str | None = None
+        self.skills_called: list[str] = []
+        self.is_error = False
+        self.permission_denials: list[dict[str, Any]] = []
+        self.session_id: str | None = None
+        self.has_result = False
+        self._raw: list[str] = []
+        self._texts: list[str] = []
+        self._result: str | None = None
+        self._step_usage: dict[str, dict[str, int]] = {}
+        self._final_usage: dict[str, Any] | None = None
+        self._steps: dict[str, dict[str, Any]] = {}
+        self._last_agent_step_key: str | None = None
+        self._seen_tool_steps: set[str] = set()
+        self._anon_tool_seq = 0
+        self._steps_truncated = False
+
+    @property
+    def output(self) -> str:
+        """Final response text when available, else accumulated streamed deltas or raw stdout."""
+        if self.mode == "json":
+            return (self._result if self._result is not None else "".join(self._texts)).strip()
+        return "".join(self._raw).strip()
+
+    @property
+    def usage(self) -> dict[str, Any] | None:
+        """Normalized `RunUsage` dictionary (`complete` or `partial`), or `None` if no usage was seen."""
+        if self._final_usage is not None:
+            return {**self._final_usage, **self._steps_usage()}
+        if not self._step_usage:
+            return None
+        totals = {key: sum(u[key] for u in self._step_usage.values()) for key in _TOKEN_KEYS}
+        models = [_model_entry(self._model_name, totals, None)]
+        partial = _usage("partial", totals, None, None, None, models)
+        return {**partial, **self._steps_usage()}
+
+    def _steps_usage(self) -> dict[str, Any]:
+        return build_steps_usage(self._steps, self.output, self._steps_truncated)
+
+    @property
+    def error_text(self) -> str | None:
+        """Final result text when the run ended in error."""
+        return self._result if self.is_error else None
+
+    def feed(self, line: str) -> str | None:
+        """Consume one stdout line and return text to emit to the live log, if any."""
+        if self.mode is None:
+            if not line.strip():
+                return line
+            self.mode = "json" if _agy_event(line) is not None else "raw"
+        if self.mode == "raw":
+            self._raw.append(line)
+            return line
+        event = _agy_event(line)
+        if event is None:
+            return line
+        return self._handle(event)
+
+    def _ensure_step(self, key: str) -> dict[str, Any] | None:
+        step = self._steps.get(key)
+        if step is not None:
+            return step
+        if len(self._steps) >= MAX_STEPS:
+            self._steps_truncated = True
+            return None
+        step = {
+            "position": len(self._steps) + 1,
+            "model": self._model_name,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "text_chars": 0,
+            "tools": [],
+        }
+        self._steps[key] = step
+        return step
+
+    def _handle(self, event: dict[str, Any]) -> str | None:
+        kind = event.get("event")
+        if kind == "init":
+            if conv_id := event.get("conversation_id"):
+                self.session_id = str(conv_id)
+            return None
+        if kind == "step_update":
+            update = event.get("step_update")
+            if not isinstance(update, dict):
+                return None
+            return self._handle_step_update(update)
+        if kind == "result":
+            res = event.get("result")
+            if not isinstance(res, dict):
+                return None
+            self.has_result = True
+            if not self.session_id and res.get("conversation_id"):
+                self.session_id = str(res["conversation_id"])
+            self._result = str(res.get("response") or res.get("error") or "")
+            self.is_error = str(res.get("status") or "").upper() != "SUCCESS"
+            if isinstance(res.get("usage"), dict):
+                tokens = _agy_tokens(res["usage"])
+                duration_sec = res.get("duration_seconds")
+                duration_ms = (
+                    int(round(float(duration_sec) * 1000))
+                    if isinstance(duration_sec, (int, float))
+                    and not isinstance(duration_sec, bool)
+                    and duration_sec >= 0
+                    else None
+                )
+                num_turns = _count(res.get("num_turns"))
+                models = [_model_entry(self._model_name, tokens, None)]
+                self._final_usage = _usage("complete", tokens, None, duration_ms, num_turns, models)
+            return None
+        return None
+
+    def _handle_step_update(self, update: dict[str, Any]) -> str | None:
+        step_type = update.get("step_type")
+        step_index = update.get("step_index")
+        if step_type == "agent_response":
+            key = f"agent-{step_index}" if step_index is not None else "agent-unknown"
+            step = self._ensure_step(key)
+            if step is not None:
+                self._last_agent_step_key = key
+            text_delta = update.get("text_delta")
+            if isinstance(text_delta, str) and text_delta:
+                self._texts.append(text_delta)
+                if step is not None:
+                    step["text_chars"] += len(text_delta)
+            if isinstance(usage := update.get("usage"), dict):
+                tokens = _agy_tokens(usage)
+                self._step_usage[key] = tokens
+                if step is not None:
+                    step.update(tokens)
+            return text_delta if isinstance(text_delta, str) and text_delta else None
+        if step_type == "tool":
+            if step_index is not None:
+                tool_key = str(step_index)
+            else:
+                self._anon_tool_seq += 1
+                tool_key = f"anon-{self._anon_tool_seq}"
+            if tool_key in self._seen_tool_steps:
+                return None
+            self._seen_tool_steps.add(tool_key)
+            raw_info = update.get("tool_info")
+            tool_info = raw_info if isinstance(raw_info, dict) else {}
+            tool_name = str(update.get("tool_name") or tool_info.get("name") or "tool")
+            params = tool_info.get("parameters")
+            try:
+                self._record_tool(tool_key, tool_name, params)
+            except Exception:  # noqa: BLE001 - step telemetry never fails a run
+                logger.warning("Could not record agy tool step %s", tool_name, exc_info=True)
+            return f"⚙ {tool_name}\n"
+        return None
+
+    def _record_tool(self, tool_key: str, tool_name: str, params: Any) -> None:
+        target_step: dict[str, Any] | None = None
+        if self._last_agent_step_key is not None:
+            target_step = self._steps.get(self._last_agent_step_key)
+        if target_step is None and self._steps:
+            target_step = next(reversed(self._steps.values()))
+        if target_step is None:
+            synth_key = f"synthetic-{tool_key}"
+            target_step = self._ensure_step(synth_key)
+            if target_step is not None:
+                self._last_agent_step_key = synth_key
+        if target_step is None:
+            return
+        if len(target_step["tools"]) >= MAX_STEP_TOOLS:
+            self._steps_truncated = True
+            return
+        target = summarize_target(tool_name, params, self._repo)
+        if target is not None and len(target) > MAX_TOOL_TARGET_CHARS:
+            target = target[:MAX_TOOL_TARGET_CHARS]
+            self._steps_truncated = True
+        target_step["tools"].append({"name": tool_name, "target": target})
+
+
+class AgyAdapter:
+    """Harness adapter for the Antigravity (`agy`) CLI."""
+
+    id: str = "agy"
+    binary: str = "agy"
+    allowed_env_keys: tuple[str, ...] = ()
+    secret_env_keys: tuple[str, ...] = ()
+
+    def is_available(self) -> bool:
+        """Return whether the `agy` binary resolves on `PATH`."""
+        return binary_available(self.binary)
+
+    def build_command(
+        self,
+        step: dict[str, Any],
+        prompt: str,
+        policy: CommandPolicy,
+        *,
+        session_id: str | None = None,
+        force_read_only: bool = False,
+        discover: bool = False,
+        command_override: str | None = None,
+    ) -> str:
+        """Build a shell-quoted `agy` invocation with best-effort `--settings` permissions."""
+        if step.get("command"):
+            return str(step["command"])
+        # FR-016: `--agent-command` / `discover_command` applies exclusively to `claude`.
+        _ = command_override
+        model = validate_model_identifier(step.get("model"))
+        args: list[str] = ["agy", "--output-format", "stream-json"]
+        if model:
+            args.extend(["--model", model])
+        if session_id:
+            args.extend(["--resume", session_id])
+
+        is_write = bool(step.get("can_write")) and not force_read_only and not discover
+        if is_write:
+            write_settings = {
+                "toolPermission": "always-proceed",
+                "permissions": {
+                    "allow": [
+                        "command(*)",
+                        "write_file(*)",
+                        "read_file(*)",
+                        "mcp(agentic-dev)",
+                    ],
+                    "deny": [
+                        *AGY_MCP_DENIED,
+                        *_command_rules(with_rtk(policy.write_deny)),
+                    ],
+                },
+            }
+            args.extend(["--mode", "accept-edits", "--settings", json.dumps(write_settings)])
+        else:
+            read_only_settings = {
+                "permissions": {
+                    "allow": [
+                        "mcp(agentic-dev)",
+                        "read_file(*)",
+                        *_command_rules([*with_rtk(policy.read_allow), *RTK_ONLY_READ_COMMANDS]),
+                    ],
+                    "deny": [
+                        "write_file(*)",
+                        *AGY_MCP_DENIED,
+                        *(AGY_DISCOVER_MCP_DENIED if discover else ()),
+                        *_command_rules(with_rtk(policy.read_deny)),
+                    ],
+                }
+            }
+            args.extend(["--sandbox", "--settings", json.dumps(read_only_settings)])
+
+        args.extend(["-p", prompt])
+        return shlex.join(args)
+
+    def supports_resume(
+        self,
+        step: dict[str, Any],
+        *,
+        command_override: str | None = None,
+    ) -> bool:
+        """`agy` always supports `--resume` unless an explicit `step['command']` is set."""
+        _ = command_override
+        return not bool(step.get("command"))
+
+    def create_parser(
+        self,
+        cwd: Path,
+        *,
+        model: str | None = None,
+    ) -> OutputParser:
+        """Create an `AgyOutputParser` for the run's worktree and configured model."""
+        return AgyOutputParser(cwd, model=model)
+
+    def is_session_not_found(
+        self,
+        stderr: str,
+        parser: OutputParser | None,
+        requested_session_id: str | None,
+    ) -> bool:
+        """Detect missing `--resume` sessions via stderr warning or mismatched new `conversation_id`."""
+        if not requested_session_id:
+            return False
+        if _SESSION_NOT_FOUND_RE.search(stderr):
+            return True
+        if parser is not None and parser.session_id is not None and parser.session_id != requested_session_id:
+            return True
+        return False

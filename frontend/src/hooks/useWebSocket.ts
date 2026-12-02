@@ -17,6 +17,7 @@ import { discoverLogStore } from './useDiscoverLog';
 export const queryKeys = {
   me: ['me'] as const,
   appSettings: ['appSettings'] as const,
+  harnesses: ['harnesses'] as const,
   models: ['models'] as const,
   providerProfiles: ['providerProfiles'] as const,
   modelUsage: (id: string) => ['modelUsage', id] as const,

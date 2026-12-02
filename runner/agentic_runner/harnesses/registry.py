@@ -1,0 +1,24 @@
+"""Registry of supported CLI harness adapters and PATH-based auto-detection."""
+
+from agentic_runner.harnesses.agy import AgyAdapter
+from agentic_runner.harnesses.base import HarnessAdapter
+from agentic_runner.harnesses.claude import ClaudeAdapter
+
+HARNESS_ADAPTERS: dict[str, HarnessAdapter] = {
+    "claude": ClaudeAdapter(),
+    "agy": AgyAdapter(),
+}
+
+
+def get_adapter(harness_id: str) -> HarnessAdapter:
+    """Return the registered `HarnessAdapter` for `harness_id`, or raise `ValueError`."""
+    adapter = HARNESS_ADAPTERS.get(harness_id)
+    if adapter is None:
+        supported = ", ".join(sorted(HARNESS_ADAPTERS))
+        raise ValueError(f"Unknown CLI harness {harness_id!r} (supported: {supported})")
+    return adapter
+
+
+def detect_available_harnesses() -> list[str]:
+    """Return a sorted list of harness IDs whose CLI binaries are available on `PATH`."""
+    return sorted(adapter.id for adapter in HARNESS_ADAPTERS.values() if adapter.is_available())

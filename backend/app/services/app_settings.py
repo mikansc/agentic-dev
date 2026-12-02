@@ -6,6 +6,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.harnesses import get_harness
 from app.models import AppSettings, ModelCatalogEntry
 from app.models.app_settings import SINGLETON_ID
 from app.schemas.app_settings import AppSettingsRead, AppSettingsUpdate, advanceable_columns
@@ -64,6 +65,16 @@ async def update(session: AsyncSession, data: AppSettingsUpdate) -> AppSettingsR
             raise ValidationFailed(
                 "Unknown model",
                 errors=[{"loc": ["body", "structured_output_model_id"], "msg": "model not found"}],
+            )
+        if not get_harness(entry.harness).supports_structured_output:
+            raise ValidationFailed(
+                "Model harness does not support structured output",
+                errors=[
+                    {
+                        "loc": ["body", "structured_output_model_id"],
+                        "msg": "model harness does not support structured output",
+                    }
+                ],
             )
         if entry.provider_profile_id is None:
             raise ValidationFailed(

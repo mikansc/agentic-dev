@@ -15,15 +15,26 @@ from typing import Any
 SUBCOMMAND_PROGRAMS = frozenset(
     {"git", "gh", "npm", "pnpm", "yarn", "uv", "pip", "cargo", "go", "docker", "kubectl", "make", "rtk", "alembic"}
 )
-# File tools and the input field that holds their path. Glob/Grep point at a directory, and only when given one.
-FILE_PATH_FIELDS = {
-    "Read": "file_path",
-    "Write": "file_path",
-    "Edit": "file_path",
-    "MultiEdit": "file_path",
-    "NotebookEdit": "notebook_path",
-    "Glob": "path",
-    "Grep": "path",
+# File tools and the candidate input fields that hold their path (Claude Code + agy tools).
+# Glob/Grep/list_dir/find_by_name/grep_search point at a directory, and only when given one.
+FILE_PATH_FIELDS: dict[str, tuple[str, ...]] = {
+    "Read": ("file_path",),
+    "Write": ("file_path",),
+    "Edit": ("file_path",),
+    "MultiEdit": ("file_path",),
+    "NotebookEdit": ("notebook_path",),
+    "Glob": ("path",),
+    "Grep": ("path",),
+    "view_file": ("Path", "AbsolutePath", "file_path"),
+    "read_file": ("Path", "AbsolutePath", "file_path"),
+    "write_to_file": ("TargetFile", "Path", "file_path"),
+    "write_file": ("TargetFile", "Path", "file_path"),
+    "replace_file_content": ("TargetFile", "Path", "file_path"),
+    "multi_replace_file_content": ("TargetFile", "Path", "file_path"),
+    "edit_file": ("TargetFile", "Path", "file_path"),
+    "list_dir": ("DirectoryPath", "SearchDirectory", "SearchPath", "path"),
+    "find_by_name": ("DirectoryPath", "SearchDirectory", "SearchPath", "path"),
+    "grep_search": ("DirectoryPath", "SearchDirectory", "SearchPath", "path"),
 }
 OUTSIDE_REPO = "(fora do repo)"
 
@@ -38,9 +49,12 @@ def summarize_target(name: str, tool_input: Any, repo: Path | None) -> str | Non
         return None
     if name == "Bash":
         return summarize_command(tool_input.get("command"))
-    field = FILE_PATH_FIELDS.get(name)
-    if field is not None and isinstance(path := tool_input.get(field), str) and path:
-        return relative_to_repo(path, repo)
+    if name == "run_command":
+        return summarize_command(tool_input.get("CommandLine") or tool_input.get("command"))
+    if (fields := FILE_PATH_FIELDS.get(name)) is not None:
+        for field in fields:
+            if isinstance(path := tool_input.get(field), str) and path:
+                return relative_to_repo(path, repo)
     return None
 
 

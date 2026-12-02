@@ -32,8 +32,7 @@ import contextlib
 import functools
 import json
 import logging
-import shlex
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,6 +40,26 @@ from typing import Any
 from agentic_runner.config import default_home
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
+from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
+from agentic_runner.harnesses.claude import (
+    AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
+    AGENTIC_MCP_DENIED as AGENTIC_MCP_DENIED,
+    CLAUDE_ALLOWED_ENV_KEYS as CLAUDE_ALLOWED_ENV_KEYS,
+    CLAUDE_SECRET_ENV_KEYS as CLAUDE_SECRET_ENV_KEYS,
+    DEFAULT_AGENT_COMMAND as DEFAULT_AGENT_COMMAND,
+    DISCOVER_AGENT_COMMAND as DISCOVER_AGENT_COMMAND,
+    DISCOVER_MCP_DENIED as DISCOVER_MCP_DENIED,
+    DISCOVER_TOOL_FLAGS as DISCOVER_TOOL_FLAGS,
+    READ_ONLY_TOOL_FLAGS as READ_ONLY_TOOL_FLAGS,
+    SESSION_NOT_FOUND as SESSION_NOT_FOUND,
+    WRITE_TOOL_FLAGS as WRITE_TOOL_FLAGS,
+    model_flags as model_flags,
+    read_only_tool_flags as read_only_tool_flags,
+    render_command as render_command,
+    render_discover_command as render_discover_command,
+    write_tool_flags as write_tool_flags,
+)
+from agentic_runner.harnesses.registry import get_adapter
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
 from agentic_runner.repos import is_clone, normalize_remote, repo_name
 from agentic_runner.slots import SlotLimiter
@@ -57,62 +76,14 @@ Log = Callable[[str, str], Awaitable[None]]
 PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str]
 # (step, 1st parser, step's warnings, all parsers of the step) -> extra fields of AGENT_RUN_FINISHED.
 StepFinisher = Callable[
-    [dict[str, Any], AgentOutputParser, list[dict[str, str]], list[AgentOutputParser]],
+    [dict[str, Any], OutputParser, list[dict[str, str]], list[OutputParser]],
     Awaitable[dict[str, Any]],
 ]
 
-# `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
-DEFAULT_AGENT_COMMAND = (
-    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
-)
-# Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
-# nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
-AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
-# The only variables a step's `agent_env` may set in the agent process (provider profiles, D5).
-AGENT_ENV_ALLOWED = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")
-AGENT_TOKEN_KEY = "ANTHROPIC_AUTH_TOKEN"
+# Re-exported Claude defaults for backwards compatibility with existing callers/tests.
+AGENT_ENV_ALLOWED = CLAUDE_ALLOWED_ENV_KEYS
+AGENT_TOKEN_KEY = CLAUDE_SECRET_ENV_KEYS[0]
 REDACTED = "***"
-AGENTIC_MCP_DENIED = ["mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"]
-
-
-def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: Sequence[str] = ()) -> str:
-    """Flags of agents without write access: the policy's read commands, edit tools and the commands with
-    effects outside the worktree denied (the guard still reverts anything else in the repository). User
-    settings are skipped as for agents with write access: user hooks and `~/.claude` must not leak in."""
-    return shlex.join(
-        [
-            "--setting-sources", "project,local",
-            "--allowedTools", AGENTIC_MCP_ALLOWED, *policy.read_only_allowed(),
-            "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *policy.read_only_denied(),
-            *extra_denied,
-        ]
-    )
-
-
-READ_ONLY_TOOL_FLAGS = read_only_tool_flags()
-
-
-def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
-    """Flags of agents with write access: `claude -p` has nobody to approve prompts, so edits inside the
-    repository are auto-accepted and every shell command is allowed, except the permissions file's
-    `[write] deny`. User settings are skipped because user hooks may rewrite commands (`git` -> `rtk git`)."""
-    return shlex.join(
-        [
-            "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
-            "--allowedTools", "Bash", AGENTIC_MCP_ALLOWED,
-            "--disallowedTools", *AGENTIC_MCP_DENIED, *policy.write_denied(),
-        ]
-    )
-
-
-WRITE_TOOL_FLAGS = write_tool_flags()
-# Discover turns: read-only flags plus the discover MCP tools (an agent must not drive its own idea), and
-# `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
-DISCOVER_AGENT_COMMAND = "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
-DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
-DISCOVER_TOOL_FLAGS = read_only_tool_flags(DEFAULT_POLICY, DISCOVER_MCP_DENIED)
-# Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
-SESSION_NOT_FOUND = "No conversation found"
 # The runner home holds the job worktrees too: `--home` / AGENTIC_RUNNER_HOME move both (D7).
 DEFAULT_DATA_DIR = default_home()
 # The runner's own settings (token included) never reach an agent's environment (D16).
@@ -139,13 +110,13 @@ MAX_CHAIN_CHARS = 100_000
 
 
 class AgentFailed(Exception):
-    def __init__(self, message: str, parser: AgentOutputParser | None = None) -> None:
+    def __init__(self, message: str, parser: OutputParser | None = None) -> None:
         super().__init__(message)
         self.parser = parser  # set when the agent ran: its answer is still reported
 
 
 class SessionNotFound(AgentFailed):
-    """`--resume` failed because the Claude Code session does not exist on this machine."""
+    """`--resume` failed because the CLI session does not exist on this machine."""
 
 
 class RepositoryError(RuntimeError):
@@ -166,13 +137,35 @@ class BuiltinActionError(RuntimeError):
 
 def agent_env(step: dict[str, Any]) -> dict[str, str]:
     """The step's `agent_env` limited to the allowed keys; anything else is ignored."""
-    raw = step.get("agent_env") or {}
-    return {key: str(raw[key]) for key in AGENT_ENV_ALLOWED if raw.get(key)}
+    return filter_agent_env(step, AGENT_ENV_ALLOWED)
 
 
 def redact(text: str, secret: str | None) -> str:
     """Replaces every occurrence of `secret` in `text` with `***`."""
     return text.replace(secret, REDACTED) if secret else text
+
+
+def _step_secrets(step: Mapping[str, Any], adapter: HarnessAdapter | None) -> list[str]:
+    """Collect secret environment values from `step['agent_env']` that must be redacted."""
+    raw = step.get("agent_env") or {}
+    if not isinstance(raw, Mapping):
+        return []
+    keys = adapter.secret_env_keys if adapter is not None else CLAUDE_SECRET_ENV_KEYS
+    return [str(raw[key]) for key in keys if raw.get(key)]
+
+
+def redact_secrets(text: str, secrets: Sequence[str]) -> str:
+    """Replace every secret value in `secrets` with `***`."""
+    for secret in secrets:
+        text = redact(text, secret)
+    return text
+
+
+def _resolve_step_adapter(step: Mapping[str, Any]) -> HarnessAdapter | None:
+    """Resolve the `HarnessAdapter` for `step`, or `None` when an explicit `step['command']` is set."""
+    if step.get("command"):
+        return None
+    return get_adapter(str(step.get("harness") or "claude"))
 
 
 def _now() -> str:
@@ -366,55 +359,6 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
         "só chaves de decisões listadas acima; devolva os cards na ordem de execução."
     )
     return "\n\n".join(p for p in parts if p)
-
-
-def model_flags(model: str | None) -> str:
-    """`--model <id>` for an agent with a model, empty without one. A leading `-` would be read as another
-    option by the CLI, so it is refused."""
-    if not model:
-        return ""
-    if model.startswith("-"):
-        raise ValueError(f"Invalid model identifier {model!r}: it must not start with '-'")
-    return shlex.join(["--model", model])
-
-
-def render_discover_command(
-    template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
-) -> str:
-    if step.get("command"):
-        return str(step["command"])
-    return template.format(
-        prompt=shlex.quote(prompt),
-        model=shlex.quote(step.get("model") or ""),
-        model_flags=model_flags(step.get("model")),
-        name=shlex.quote(step["name"]),
-        tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
-        session_flags=shlex.join(["--resume", session_id]) if session_id else "",
-    )
-
-
-def render_command(
-    template: str,
-    step: dict[str, Any],
-    prompt: str,
-    policy: CommandPolicy = DEFAULT_POLICY,
-    *,
-    session_id: str | None = None,
-    force_read_only: bool = False,
-) -> str:
-    if step.get("command"):
-        return str(step["command"])
-    if session_id and "{session_flags}" not in template:
-        raise ValueError("Agent command template does not include {session_flags}")
-    can_write = bool(step.get("can_write")) and not force_read_only
-    return template.format(
-        prompt=shlex.quote(prompt),
-        model=shlex.quote(step.get("model") or ""),
-        model_flags=model_flags(step.get("model")),
-        name=shlex.quote(step["name"]),
-        tool_flags=write_tool_flags(policy) if can_write else read_only_tool_flags(policy),
-        session_flags=shlex.join(["--resume", session_id]) if session_id else "",
-    )
 
 
 def truncate_section(text: str, warnings: list[dict[str, str]], code: str, label: str) -> str:
@@ -689,6 +633,24 @@ class Executor:
 
     # ---------- steps ----------
 
+    def _command_override(self, adapter: HarnessAdapter, *, discover: bool = False) -> str | None:
+        """Return `--agent-command` / `discover_command` only for `claude` (FR-016)."""
+        if adapter.id != "claude":
+            return None
+        return self.discover_command if discover else self.agent_command
+
+    def _ensure_adapter_available(self, adapter: HarnessAdapter, *, discover: bool = False) -> None:
+        """Fail fast before spawning a subprocess when the harness CLI binary is absent from `PATH`."""
+        custom_claude_override = adapter.id == "claude" and (
+            (self.discover_command != DISCOVER_AGENT_COMMAND)
+            if discover
+            else (self.agent_command != DEFAULT_AGENT_COMMAND)
+        )
+        if not custom_claude_override and not adapter.is_available():
+            raise AgentFailed(
+                f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
+            )
+
     async def _run_agent(
         self,
         step: dict[str, Any],
@@ -698,11 +660,13 @@ class Executor:
         cwd: Path,
         command: str | None = None,
         stderr: list[str] | None = None,
-        parser: AgentOutputParser | None = None,
-    ) -> AgentOutputParser:
+        parser: OutputParser | None = None,
+    ) -> OutputParser:
+        adapter = _resolve_step_adapter(step)
+        step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
         # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
-            **agent_env(step),
+            **step_env,
             "AGENTIC_AGENT_NAME": step["name"],
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
@@ -710,12 +674,17 @@ class Executor:
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
-        parser = parser or AgentOutputParser(cwd)
-        # The token never reaches a log or a failure message (D6).
-        token = agent_env(step).get(AGENT_TOKEN_KEY)
+        if parser is None:
+            parser = (
+                AgentOutputParser(cwd)
+                if adapter is None
+                else adapter.create_parser(cwd, model=step.get("model"))
+            )
+        # Secrets never reach a log or a failure message (D6).
+        secrets = _step_secrets(step, adapter)
 
         async def log(stream: str, chunk: str) -> None:
-            await emit_log(stream, redact(chunk, token))
+            await emit_log(stream, redact_secrets(chunk, secrets))
 
         async def on_output(stream: str, chunk: str) -> None:
             if stream == "stderr" and stderr is not None:
@@ -726,15 +695,34 @@ class Executor:
                 await log(stream, shown)
 
         await log("system", f"▶ Agent '{step['name']}' started\n")
-        try:
-            command = command or render_command(self.agent_command, step, prompt, self.policy)
-        except ValueError as exc:
-            raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact(str(exc), token)}", parser) from exc
+        if command is None:
+            if adapter is None:
+                command = str(step["command"])
+            else:
+                try:
+                    command = adapter.build_command(
+                        step,
+                        prompt,
+                        self.policy,
+                        command_override=self._command_override(adapter),
+                    )
+                except ValueError as exc:
+                    raise AgentFailed(
+                        f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}",
+                        parser,
+                    ) from exc
+                try:
+                    self._ensure_adapter_available(adapter)
+                except AgentFailed as exc:
+                    raise AgentFailed(str(exc), parser) from exc
         code = await run_streaming(command, cwd, on_output, env=env, unset_env=RUNNER_CONFIG_ENV)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
-            raise AgentFailed(f"Agent '{step['name']}' reported an error: {redact(parser.output[:500], token)}", parser)
+            raise AgentFailed(
+                f"Agent '{step['name']}' reported an error: {redact_secrets(parser.output[:500], secrets)}",
+                parser,
+            )
         await log("system", f"✔ Agent '{step['name']}' finished\n")
         return parser
 
@@ -764,10 +752,20 @@ class Executor:
         }
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         snap: workspace_guard.Snapshot | None = None
-        parser = AgentOutputParser(cwd)
-        parsers: list[AgentOutputParser] = [parser]
-        token = agent_env(step).get(AGENT_TOKEN_KEY)
+        parsers: list[OutputParser] = []
+        secrets = _step_secrets(step, None)
         try:
+            try:
+                adapter = _resolve_step_adapter(step)
+            except ValueError as exc:
+                raise AgentFailed(str(exc)) from exc
+            secrets = _step_secrets(step, adapter)
+            parser: OutputParser = (
+                AgentOutputParser(cwd)
+                if adapter is None
+                else adapter.create_parser(cwd, model=step.get("model"))
+            )
+            parsers.append(parser)
             if not step.get("can_write"):
                 try:
                     snap = await workspace_guard.snapshot(cwd)
@@ -795,15 +793,23 @@ class Executor:
             extra = await finish(step, parser, warnings, parsers) if finish is not None else {}
             if "output" in extra:
                 output = str(extra.pop("output"))
-            result.update(extra, status="success", output=redact(output, token), skills_called=parser.skills_called)
+            result.update(
+                extra,
+                status="success",
+                output=redact_secrets(output, secrets),
+                skills_called=parser.skills_called,
+            )
             return output
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
             raise
         except Exception as exc:
             if isinstance(exc, AgentFailed) and exc.parser is not None:
-                result.update(output=redact(exc.parser.output, token), skills_called=exc.parser.skills_called)
-            result.update(status="failed", error=redact(str(exc), token))
+                result.update(
+                    output=redact_secrets(exc.parser.output, secrets),
+                    skills_called=exc.parser.skills_called,
+                )
+            result.update(status="failed", error=redact_secrets(str(exc), secrets))
             raise
         finally:
             result["finished_at"] = _now()
@@ -818,28 +824,30 @@ class Executor:
         reason: str,
         cwd: Path,
         log: Log,
-        parsers: list[AgentOutputParser],
-    ) -> AgentOutputParser:
+        parsers: list[OutputParser],
+    ) -> OutputParser:
         """One read-only `--resume` turn to repair an invalid `<handoff>` block without modifying the worktree."""
+        adapter = get_adapter(str(step.get("harness") or "claude"))
+        secrets = _step_secrets(step, adapter)
         prompt = build_handoff_retry_prompt(reason)
-        token = agent_env(step).get(AGENT_TOKEN_KEY)
         try:
-            command = render_command(
-                self.agent_command,
+            command = adapter.build_command(
                 step,
                 prompt,
                 self.policy,
                 session_id=session_id,
                 force_read_only=True,
+                command_override=self._command_override(adapter),
             )
         except ValueError as exc:
-            raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact(str(exc), token)}") from exc
+            raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}") from exc
+        self._ensure_adapter_available(adapter)
         try:
             snap = await workspace_guard.snapshot(cwd)
         except workspace_guard.NotAGitRepository as exc:
             raise AgentFailed("Handoff retry requires a git repository") from exc
         stderr: list[str] = []
-        retry_parser = AgentOutputParser(cwd)
+        retry_parser = adapter.create_parser(cwd, model=step.get("model"))
         parsers.append(retry_parser)
         read_only_step = {**step, "can_write": False}
         try:
@@ -853,14 +861,15 @@ class Executor:
                 parser=retry_parser,
             )
         except AgentFailed as exc:
-            texts = ["".join(stderr), (exc.parser.error_text or "") if exc.parser else ""]
-            if any(SESSION_NOT_FOUND in text for text in texts):
+            if adapter.is_session_not_found("".join(stderr), exc.parser, session_id):
                 raise SessionNotFound(f"Session {session_id} not found", exc.parser) from exc
             raise
         finally:
             reverted = await workspace_guard.restore(cwd, snap)
             if reverted:
                 await log("system", f"↺ Reverted changes of handoff retry: {', '.join(reverted)}\n")
+        if adapter.is_session_not_found("".join(stderr), retry_parser, session_id):
+            raise SessionNotFound(f"Session {session_id} not found", retry_parser)
         if denials := retry_parser.permission_denials:
             await log("system", f"⛔ {format_denials(denials, cwd, requires_write)}\n")
         return retry_parser
@@ -873,9 +882,9 @@ class Executor:
 
         async def finish(
             step: dict[str, Any],
-            parser: AgentOutputParser,
+            parser: OutputParser,
             warnings: list[dict[str, str]],
-            parsers: list[AgentOutputParser],
+            parsers: list[OutputParser],
         ) -> dict[str, Any]:
             if not is_last_step(job, step):
                 return {}
@@ -886,18 +895,28 @@ class Executor:
                 last_reason = first_reason
 
             session_id = parser.session_id
-            token = agent_env(step).get(AGENT_TOKEN_KEY)
-            if session_id and not step.get("command") and "{session_flags}" in self.agent_command:
+            adapter = _resolve_step_adapter(step)
+            secrets = _step_secrets(step, adapter)
+            can_resume = (
+                bool(session_id)
+                and adapter is not None
+                and adapter.supports_resume(step, command_override=self._command_override(adapter))
+            )
+            if can_resume:
+                assert session_id is not None
                 await log(
                     "system",
-                    f"↻ Invalid handoff ({redact(first_reason, token)}); retrying once with --resume (read-only)\n",
+                    f"↻ Invalid handoff ({redact_secrets(first_reason, secrets)}); retrying once with --resume (read-only)\n",
                 )
                 try:
                     retry_parser = await self._retry_handoff(step, session_id, first_reason, cwd, log, parsers)
                 except SessionNotFound:
                     await log("system", f"Session {session_id} not found; skipping handoff retry\n")
                 except AgentFailed as exc:
-                    await log("system", f"Handoff retry failed ({redact(str(exc), token)}); keeping original answer\n")
+                    await log(
+                        "system",
+                        f"Handoff retry failed ({redact_secrets(str(exc), secrets)}); keeping original answer\n",
+                    )
                 else:
                     try:
                         extracted = extract_handoff(retry_parser.output)
@@ -905,10 +924,10 @@ class Executor:
                         last_reason = str(retry_exc)
                     else:
                         combined = f"{parser.output}\n\n<handoff>{json.dumps(extracted, ensure_ascii=False)}</handoff>"
-                        warnings.append({"code": "handoff_retried", "detail": redact(first_reason, token)})
+                        warnings.append({"code": "handoff_retried", "detail": redact_secrets(first_reason, secrets)})
                         return {"handoff": extracted, "output": combined}
 
-            warnings.append({"code": "handoff_unparsed", "detail": redact(last_reason, token)})
+            warnings.append({"code": "handoff_unparsed", "detail": redact_secrets(last_reason, secrets)})
             return {"handoff": None}
 
         return finish
@@ -1166,8 +1185,8 @@ class Executor:
         cwd: Path,
         session_id: str | None,
         log: Log,
-        parsers: list[AgentOutputParser],
-    ) -> AgentOutputParser:
+        parsers: list[OutputParser],
+    ) -> OutputParser:
         """One run of the discover agent, read-only: whatever it changes in the worktree is reverted.
 
         Its parser is appended to `parsers` before it runs, so the turn reports the usage of every attempt.
@@ -1175,27 +1194,46 @@ class Executor:
         step = job["step"]
         prompt = build_discover_prompt(job, with_context=session_id is None)
         try:
-            command = render_discover_command(self.discover_command, step, prompt, session_id, self.policy)
+            adapter = _resolve_step_adapter(step)
         except ValueError as exc:
-            raise AgentFailed(f"Agent '{step['name']}' cannot run: {exc}") from exc
+            raise AgentFailed(str(exc)) from exc
+        secrets = _step_secrets(step, adapter)
+        if adapter is None:
+            command = str(step["command"])
+            parser: OutputParser = AgentOutputParser(cwd)
+        else:
+            try:
+                command = adapter.build_command(
+                    step,
+                    prompt,
+                    self.policy,
+                    session_id=session_id,
+                    force_read_only=True,
+                    discover=True,
+                    command_override=self._command_override(adapter, discover=True),
+                )
+            except ValueError as exc:
+                raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}") from exc
+            self._ensure_adapter_available(adapter, discover=True)
+            parser = adapter.create_parser(cwd, model=step.get("model"))
         try:
             snap = await workspace_guard.snapshot(cwd)
         except workspace_guard.NotAGitRepository as exc:
             raise AgentFailed("Discover worktree is not a git repository") from exc
         stderr: list[str] = []
-        parser = AgentOutputParser(cwd)
         parsers.append(parser)
         try:
             await self._run_agent(step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser)
         except AgentFailed as exc:
-            texts = ["".join(stderr), (exc.parser.error_text or "") if exc.parser else ""]
-            if session_id and any(SESSION_NOT_FOUND in text for text in texts):
+            if adapter is not None and adapter.is_session_not_found("".join(stderr), exc.parser, session_id):
                 raise SessionNotFound(f"Session {session_id} not found", exc.parser) from exc
             raise
         finally:
             reverted = await workspace_guard.restore(cwd, snap)
             if reverted:
                 await log("system", f"↺ Reverted changes of the discover agent: {', '.join(reverted)}\n")
+        if adapter is not None and adapter.is_session_not_found("".join(stderr), parser, session_id):
+            raise SessionNotFound(f"Session {session_id} not found", parser)
         if denials := parser.permission_denials:
             await log("system", f"⛔ {format_denials(denials, cwd, requires_write)}\n")
         return parser
@@ -1217,8 +1255,14 @@ class Executor:
             "session_id": None,
             "session_reset": False,
         }
-        parsers: list[AgentOutputParser] = []
+        parsers: list[OutputParser] = []
         clone: Path | None = None
+        step = job.get("step") or {}
+        try:
+            adapter = _resolve_step_adapter(step)
+        except ValueError:
+            adapter = None
+        secrets = _step_secrets(step, adapter)
         try:
             # No slot: the turn reads its own worktree and never waits for a card or epic job (R4, FR-011).
             worktree = await self._discover_worktree(job)
@@ -1233,15 +1277,23 @@ class Executor:
                     await log("system", f"Session {session_id} not found; restarting the conversation from its history\n")
                     result["session_reset"] = True
                     parser = await self._discover_attempt(job, worktree.path, None, log, parsers)
-            result.update(status="success", output=parser.output, session_id=parser.session_id)
+            result.update(
+                status="success",
+                output=redact_secrets(parser.output, secrets),
+                session_id=parser.session_id,
+            )
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Turn cancelled")
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
             logger.exception("Discover job %s failed", job_id)
             if isinstance(exc, AgentFailed) and exc.parser is not None:
-                result.update(output=exc.parser.output, session_id=exc.parser.session_id)
-            await log("stderr", f"✖ {exc}\n")
-            result.update(status="failed", error=str(exc))
+                result.update(
+                    output=redact_secrets(exc.parser.output, secrets),
+                    session_id=exc.parser.session_id,
+                )
+            error_text = redact_secrets(str(exc), secrets)
+            await log("stderr", f"✖ {error_text}\n")
+            result.update(status="failed", error=error_text)
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             result["usage"] = usage
         self._log_finished(result, job_target(job))

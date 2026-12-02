@@ -13,7 +13,7 @@ from pydantic import (
 )
 from sqlalchemy import inspect as sa_inspect
 
-from app.models.enums import AgentRunStatus, PipelineScope
+from app.models.enums import AgentRunStatus, ModelHarness, PipelineScope
 from app.schemas.model_catalog import ModelRef
 from app.schemas.usage import RunUsageRead
 
@@ -146,6 +146,7 @@ class StepSpec(BaseModel):
     version: int
     name: str
     model: str | None = None
+    harness: str = ModelHarness.CLAUDE.value
     prompt: str
     skills: list[str] = Field(default_factory=list)
     command: str | None = None

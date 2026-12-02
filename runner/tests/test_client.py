@@ -78,9 +78,10 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         await asyncio.wait_for(client.registered.wait(), 5)
         # The clone's size is measured after each job, by the client's meter (D13).
         assert client.executor.on_clone_used == client.sizes.request
-        # Protocol 9: one session per machine, with the clones under the root (D5, D17).
+        # Protocol 10: one session per machine, with the clones under the root (D5, D17) and detected harnesses.
         register = fake.registers[0]
-        assert register["protocol_version"] == 9
+        assert register["protocol_version"] == PROTOCOL_VERSION == 10
+        assert isinstance(register["harnesses"], list)
         assert (register["version"], register["repos"]) == (__version__, ["acme/repo"])
         assert register["system_info"]["root_dir"] == str(repo.parent) and "repo_path" not in register["system_info"]
         assert client.executor.slots.limit == 2
@@ -151,8 +152,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_9() -> None:
-    assert PROTOCOL_VERSION == 9
+def test_protocol_version_is_10() -> None:
+    assert PROTOCOL_VERSION == 10
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -451,6 +452,78 @@ async def test_clone_request_reports_repos_right_away_outside_the_slots(
         assert stats["project_id"] == PROJECT_ID and stats["size_bytes"] > 0
         assert client.executor.slots.active == 1
         await client.executor.slots.release()
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T037/T040: RUNNER_REGISTER reports the CLI harnesses detected in PATH at connection time."""
+    monkeypatch.setattr(
+        "agentic_runner.harnesses.base.shutil.which",
+        lambda b: f"/usr/local/bin/{b}" if b in {"agy", "claude"} else None,
+    )
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        register = fake.registers[0]
+        assert register["protocol_version"] == 10
+        assert register["harnesses"] == ["agy", "claude"]
+        assert client.harnesses == ["agy", "claude"]
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_redetects_harnesses_and_watch_repos_does_not(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T037/T040: RUNNER_RESCAN re-detects harnesses and includes them in RUNNER_REPOS; _watch_repos does not."""
+    from agentic_runner.harnesses import detect_available_harnesses as real_detect
+
+    available = {"claude"}
+    detect_calls = 0
+
+    def spy_detect() -> list[str]:
+        nonlocal detect_calls
+        detect_calls += 1
+        return real_detect()
+
+    monkeypatch.setattr(
+        "agentic_runner.harnesses.base.shutil.which",
+        lambda b: f"/usr/local/bin/{b}" if b in available else None,
+    )
+    monkeypatch.setattr("agentic_runner.client.detect_available_harnesses", spy_detect)
+
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo, repos_interval=0.1)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        assert fake.registers[0]["harnesses"] == ["claude"]
+        assert detect_calls == 1
+
+        # Trigger periodic _watch_repos via a repo change; PATH must NOT be polled and harnesses omitted.
+        api = tmp_path / "api"
+        subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
+        git(api, "remote", "set-url", "origin", "https://github.com/Acme/API.git")
+        await wait_until(lambda: len(fake.of("RUNNER_REPOS")) == 1)
+        watch_msg = fake.of("RUNNER_REPOS")[0]
+        assert watch_msg["repos"] == ["acme/api", "acme/repo"]
+        assert "harnesses" not in watch_msg
+        assert detect_calls == 1
+
+        # Now `agy` becomes available; RUNNER_RESCAN ("Verificar agora") re-detects and reports it.
+        available.add("agy")
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_RESCAN"}))
+        await wait_until(lambda: len(fake.of("RUNNER_REPOS")) == 2)
+        rescan_msg = fake.of("RUNNER_REPOS")[1]
+        assert rescan_msg["repos"] == ["acme/api", "acme/repo"]
+        assert rescan_msg["harnesses"] == ["agy", "claude"]
+        assert client.harnesses == ["agy", "claude"]
+        assert detect_calls == 2
+
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)

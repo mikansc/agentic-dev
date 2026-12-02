@@ -41,6 +41,7 @@ class RunnerRead(BaseModel):
     max_parallel: int
     # Card and epic jobs running there now, the ones `max_parallel` limits.
     active_jobs: int
+    harnesses: list[str] = Field(default_factory=list)
 
 
 class RunnersMe(BaseModel):

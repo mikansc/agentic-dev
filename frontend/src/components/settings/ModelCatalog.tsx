@@ -2,13 +2,14 @@ import { useMutation } from '@tanstack/react-query';
 import { FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import styled from 'styled-components';
+import { useHarnesses } from '../../hooks/useModels';
 import { usePermissions } from '../../hooks/usePermissions';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { CatalogModel, StructuredOutputTestResult } from '../../types/api';
 import { ModelDeleteDialog } from './ModelDeleteDialog';
 import { ModelFormDialog } from './ModelFormDialog';
-import { formatPrice, formatStructuredOutputProbe } from './modelRules';
+import { formatPrice, formatStructuredOutputProbe, harnessLabel, supportsStructuredOutput } from './modelRules';
 
 const Table = styled.table`
   width: 100%;
@@ -45,6 +46,7 @@ interface ProbeState {
 /** The catalog as a table, read-only without `settings.manage`. */
 export function ModelCatalog({ models }: { models: CatalogModel[] }) {
   const canEdit = usePermissions().can('settings.manage');
+  const harnesses = useHarnesses().data;
   const [editing, setEditing] = useState<CatalogModel | 'new' | null>(null);
   const [deleting, setDeleting] = useState<CatalogModel | null>(null);
   const [probe, setProbe] = useState<ProbeState | null>(null);
@@ -106,7 +108,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
                     <td>
                       <code>{model.identifier}</code>
                     </td>
-                    <td>{model.harness}</td>
+                    <td>{harnessLabel(model.harness, harnesses)}</td>
                     <td>{model.instructor_mode ?? 'auto'}</td>
                     <td>{model.provider_profile_name ?? '—'}</td>
                     <td>{priceLabel(model)}</td>
@@ -114,7 +116,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
                     {canEdit && (
                       <td>
                         <Row>
-                          {model.provider_profile_id !== null && (
+                          {supportsStructuredOutput(model.harness, harnesses) && model.provider_profile_id !== null && (
                             <Button
                               type="button"
                               disabled={testProbe.isPending}

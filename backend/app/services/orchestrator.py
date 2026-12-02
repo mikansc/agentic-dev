@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import db
+from app.core.harnesses import missing_harness_error, required_harnesses
 from app.models import (
     CARD_GENERATION_TARGET,
     Agent,
@@ -84,6 +85,7 @@ from app.services import clones as clone_service
 from app.services import discover as discover_service
 from app.services import epic_execution
 from app.services import handoffs as handoff_service
+from app.services import projects as project_service
 from app.services import provider_profiles as provider_profile_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
@@ -353,6 +355,21 @@ class Orchestrator:
             queue = await self.slot_queue(session, project_id)
         await self.connections.broadcast(project_id, SlotQueueEvent(project_id=project_id, items=queue.items))
 
+    async def _card_required_harnesses(self, session: AsyncSession, card: TaskCard) -> frozenset[str]:
+        steps = await board_service.get_column_steps(session, card.board_id, card.column)
+        start = card.resume_step_index or 0
+        return required_harnesses(step_specs(steps, start))
+
+    async def _epic_required_harnesses(self, session: AsyncSession, epic: Epic) -> frozenset[str]:
+        if epic.job_action != epic_execution.GENERATE_CARDS:
+            return frozenset()
+        steps = await project_service.get_steps(
+            session, epic.project_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET
+        )
+        if not steps:
+            return frozenset()
+        return required_harnesses(step_specs(steps))
+
     async def drain_queue(self, owner_id: uuid.UUID) -> None:
         """Dispatches the owner's queue, oldest first, while one of their machines has a free slot
         (FR-021, FR-022). The queue spans every project of the owner, in global arrival order, so a slot
@@ -368,16 +385,35 @@ class Orchestrator:
             async with db.session() as session:
                 queue = await self._owner_queue(session, owner_id)
                 for item in queue:
+                    epic_job = isinstance(item, Epic)
+                    harnesses = (
+                        await self._epic_required_harnesses(session, item)
+                        if isinstance(item, Epic)
+                        else await self._card_required_harnesses(session, item)
+                    )
+                    if self.connections.dispatchable_runners(owner_id) and not self.connections.has_compatible_runner(
+                        owner_id, harnesses
+                    ):
+                        if isinstance(item, Epic):
+                            await self.dispatch_epic_job(session, item, inherit_slot=True)
+                        else:
+                            await self.trigger_column(session, item, inherit_slot=True, origin="manual")
+                        touched.add(item.project_id)
+                        continue
                     if isinstance(item, TaskCard) and item.status == CardStatus.QUEUED:
                         # A queued card waits for a machine of the owner; one online without the project's
                         # clone makes it wait for the clone instead, through the same dispatch (D1, RF-02).
-                        if self.connections.needs_clone(owner_id, item.project_id):
-                            await self.trigger_column(session, item, inherit_slot=True)
+                        if self.connections.needs_clone(owner_id, item.project_id, harnesses=harnesses):
+                            await self.trigger_column(session, item, inherit_slot=True, origin="manual")
                             continue
-                        if not self.connections.has_runner_for(owner_id, item.project_id):
+                        if not self.connections.has_runner_for(owner_id, item.project_id, harnesses=harnesses):
                             continue
-                    epic_job = isinstance(item, Epic)
-                    if self.connections.pick_runner(owner_id, item.project_id, any_machine=epic_job) is None:
+                    if (
+                        self.connections.pick_runner(
+                            owner_id, item.project_id, any_machine=epic_job, harnesses=harnesses
+                        )
+                        is None
+                    ):
                         continue
                     # The head of the queue takes the free slot: no "queue not empty" check.
                     if isinstance(item, Epic):
@@ -389,11 +425,11 @@ class Orchestrator:
                     touched.add(item.project_id)
                 # Every slot is busy: cards of this owner in a project with a serving machine online now
                 # wait for a slot, keeping their place (research R19). Others stay `queued`.
-                leftover = [
-                    card
-                    for card in await self._owner_cards(session, owner_id, (CardStatus.QUEUED,))
-                    if self.connections.has_runner_for(owner_id, card.project_id)
-                ]
+                leftover: list[TaskCard] = []
+                for card in await self._owner_cards(session, owner_id, (CardStatus.QUEUED,)):
+                    card_harnesses = await self._card_required_harnesses(session, card)
+                    if self.connections.has_runner_for(owner_id, card.project_id, harnesses=card_harnesses):
+                        leftover.append(card)
                 for card in leftover:
                     card.status = CardStatus.WAITING_SLOT
                     card.queued_at = card.queued_at or utcnow()
@@ -693,14 +729,27 @@ class Orchestrator:
             logger.info("Card %s has no requester; it waits as queued (AD-137, D17)", card.id)
             await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
             return
+        harnesses = required_harnesses(step_specs(steps, start_index))
         async with self._slot_lock(owner_id):
-            if self.connections.needs_clone(owner_id, card.project_id):
-                await self._wait_for_clone(session, card, owner_id, start_index)
+            if self.connections.dispatchable_runners(owner_id) and not self.connections.has_compatible_runner(
+                owner_id, harnesses
+            ):
+                missing = self.connections.missing_harnesses(owner_id, harnesses)
+                card.status = CardStatus.FAILED
+                card.last_error = missing_harness_error(missing)
+                card.current_job_id = None
+                card.resume_step_index = None
+                card.queued_at = None
+                await session.commit()
+                await self.broadcast_card(card)
                 return
-            if not self.connections.has_runner_for(owner_id, card.project_id):
+            if self.connections.needs_clone(owner_id, card.project_id, harnesses=harnesses):
+                await self._wait_for_clone(session, card, owner_id, start_index, required_harnesses=harnesses)
+                return
+            if not self.connections.has_runner_for(owner_id, card.project_id, harnesses=harnesses):
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
-            runner = self.connections.pick_runner(owner_id, card.project_id)
+            runner = self.connections.pick_runner(owner_id, card.project_id, harnesses=harnesses)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_card=card.id)
             ):
@@ -757,13 +806,21 @@ class Orchestrator:
         await self.broadcast_card(card)
 
     async def _wait_for_clone(
-        self, session: AsyncSession, card: TaskCard, owner_id: uuid.UUID, start_index: int
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        owner_id: uuid.UUID,
+        start_index: int,
+        *,
+        required_harnesses: Iterable[str] = (),
     ) -> None:
         """The requester has a machine online but none with the project's clone (D1): the card waits in
         `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project, opened
         here awaiting the confirmation when there is none (D4, RF-21). The requester's tabs show the modal (D9)."""
         await self._enqueue_card(session, card, CardStatus.WAITING_CLONE, start_index)
-        request, created = await clone_service.open_for_dispatch(session, owner_id, card.project_id, self.connections)
+        request, created = await clone_service.open_for_dispatch(
+            session, owner_id, card.project_id, self.connections, required_harnesses=required_harnesses
+        )
         if request is None:
             return
         logger.info(
@@ -771,7 +828,7 @@ class Orchestrator:
             card.id, request.id, "new" if created else request.status, card.project_id,
         )
         if request.status == CloneStatus.AWAITING_CONFIRMATION:
-            await clone_service.notify_request(owner_id, request.id)
+            await clone_service.notify_request(owner_id, request.id, required_harnesses=required_harnesses)
 
     async def resume_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
         """The clone the owner's items waited on is in place (RF-16): they go back to the queue, keeping their
@@ -1318,7 +1375,8 @@ class Orchestrator:
                 step_index=spec.step_index,
                 agent_id=spec.agent_id,
                 agent_snapshot=spec.model_dump(
-                    mode="json", include={"name", "model", "prompt", "skills", "command", "can_write", "version"}
+                    mode="json",
+                    include={"name", "model", "harness", "prompt", "skills", "command", "can_write", "version"},
                 ),
                 output="",
                 skills_called=[],
@@ -1657,23 +1715,6 @@ class Orchestrator:
             await session.refresh(epic)
             if epic.job_action is None or epic.job_id is not None or epic.archived_at is not None:
                 return
-            if self.connections.needs_clone(owner_id, epic.project_id):
-                # The approver has a machine online but none with the project's clone (D1): the job waits
-                # for the clone instead of running on a machine that cannot run it (D2, RF-02, RF-03).
-                await self._wait_epic_for_clone(session, epic, owner_id)
-                return
-            if not self.connections.has_runner_for(owner_id, epic.project_id, any_machine=True):
-                # Nobody who asked for it has a machine online: the job waits for one (D17).
-                await self.broadcast_epic(epic)
-                return
-            runner = self.connections.pick_runner(owner_id, epic.project_id, any_machine=True)
-            if runner is None or (
-                not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
-            ):
-                await self.broadcast_epic(epic)
-                await self.broadcast_slot_queue(epic.project_id)
-                return
-            job_id = uuid.uuid4()
             specs: list[StepSpec] = []
             if epic.job_action == epic_execution.GENERATE_CARDS:
                 try:
@@ -1685,6 +1726,33 @@ class Orchestrator:
                     await self.broadcast_epic(epic)
                     return
                 specs = step_specs([step])
+            harnesses = required_harnesses(specs)
+            if self.connections.dispatchable_runners(owner_id) and not self.connections.has_compatible_runner(
+                owner_id, harnesses
+            ):
+                missing = self.connections.missing_harnesses(owner_id, harnesses)
+                epic_execution.fail_queued_job(epic, missing_harness_error(missing))
+                await session.commit()
+                await self.broadcast_epic(epic)
+                return
+            if self.connections.needs_clone(owner_id, epic.project_id, harnesses=harnesses):
+                # The approver has a machine online but none with the project's clone (D1): the job waits
+                # for the clone instead of running on a machine that cannot run it (D2, RF-02, RF-03).
+                await self._wait_epic_for_clone(session, epic, owner_id, required_harnesses=harnesses)
+                return
+            if not self.connections.has_runner_for(owner_id, epic.project_id, any_machine=True, harnesses=harnesses):
+                # Nobody who asked for it has a machine online: the job waits for one (D17).
+                await self.broadcast_epic(epic)
+                return
+            runner = self.connections.pick_runner(owner_id, epic.project_id, any_machine=True, harnesses=harnesses)
+            if runner is None or (
+                not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
+            ):
+                await self.broadcast_epic(epic)
+                await self.broadcast_slot_queue(epic.project_id)
+                return
+            job_id = uuid.uuid4()
+            if epic.job_action == epic_execution.GENERATE_CARDS:
                 try:
                     await provider_profile_service.attach_agent_env(session, specs)
                 except ProviderProfileUnavailableError as exc:
@@ -1711,7 +1779,14 @@ class Orchestrator:
                 await session.commit()
         await self.broadcast_epic(epic)
 
-    async def _wait_epic_for_clone(self, session: AsyncSession, epic: Epic, owner_id: uuid.UUID) -> None:
+    async def _wait_epic_for_clone(
+        self,
+        session: AsyncSession,
+        epic: Epic,
+        owner_id: uuid.UUID,
+        *,
+        required_harnesses: Iterable[str] = (),
+    ) -> None:
         """The approver's machine online has no clone of the project (D1): the epic's job waits in
         `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project,
         opened here awaiting the confirmation when there is none (D4, RF-21). The owner's tabs show the
@@ -1719,7 +1794,9 @@ class Orchestrator:
         epic.waiting_clone_at = utcnow()
         await session.commit()
         await self.broadcast_epic(epic)
-        request, created = await clone_service.open_for_dispatch(session, owner_id, epic.project_id, self.connections)
+        request, created = await clone_service.open_for_dispatch(
+            session, owner_id, epic.project_id, self.connections, required_harnesses=required_harnesses
+        )
         if request is None:
             return
         logger.info(
@@ -1727,7 +1804,7 @@ class Orchestrator:
             epic.id, request.id, "new" if created else request.status, epic.project_id,
         )
         if request.status == CloneStatus.AWAITING_CONFIRMATION:
-            await clone_service.notify_request(owner_id, request.id)
+            await clone_service.notify_request(owner_id, request.id, required_harnesses=required_harnesses)
 
     async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
         """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
@@ -1827,11 +1904,33 @@ class Orchestrator:
         Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
         False is returned; the outcome is committed either way.
         """
+        step = StepSpec(
+            step_index=0,
+            agent_id=turn.agent_id or uuid.UUID(int=0),
+            chain_previous=False,
+            **{
+                k: v
+                for k, v in turn.agent_snapshot.items()
+                if k in StepSpec.model_fields and k != "agent_env" and not (k == "harness" and v is None)
+            },
+        )
+        harnesses = required_harnesses([step])
         owner_id = turn.requested_by_id
-        if owner_id is not None and self.connections.needs_clone(owner_id, idea.project_id):
-            await self._wait_discover_for_clone(session, idea, turn, owner_id)
+        if (
+            owner_id is not None
+            and self.connections.dispatchable_runners(owner_id)
+            and not self.connections.has_compatible_runner(owner_id, harnesses)
+        ):
+            missing = self.connections.missing_harnesses(owner_id, harnesses)
+            await self._fail_discover_job(session, turn.job_id, missing_harness_error(missing), broadcast=False)
+            await self._broadcast_idea_state(session, idea)
             return False
-        runner = self.connections.pick_runner(turn.requested_by_id, idea.project_id, slots=False, any_machine=True)
+        if owner_id is not None and self.connections.needs_clone(owner_id, idea.project_id, harnesses=harnesses):
+            await self._wait_discover_for_clone(session, idea, turn, owner_id, required_harnesses=harnesses)
+            return False
+        runner = self.connections.pick_runner(
+            turn.requested_by_id, idea.project_id, slots=False, any_machine=True, harnesses=harnesses
+        )
         project = await session.get(Project, idea.project_id)
         assert project is not None
         trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
@@ -1841,12 +1940,6 @@ class Orchestrator:
             for m in await discover_service.list_messages(session, idea.id)
             if trigger is None or m.seq < trigger.seq
         ]
-        step = StepSpec(
-            step_index=0,
-            agent_id=turn.agent_id or uuid.UUID(int=0),
-            chain_previous=False,
-            **{k: v for k, v in turn.agent_snapshot.items() if k in StepSpec.model_fields and k != "agent_env"},
-        )
         try:
             # The turn's snapshot has no token: the profile is resolved again on every send (D4).
             await provider_profile_service.attach_agent_env(session, [step])
@@ -1883,7 +1976,13 @@ class Orchestrator:
         return sent
 
     async def _wait_discover_for_clone(
-        self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn, owner_id: uuid.UUID
+        self,
+        session: AsyncSession,
+        idea: DiscoverIdea,
+        turn: DiscoverTurn,
+        owner_id: uuid.UUID,
+        *,
+        required_harnesses: Iterable[str] = (),
     ) -> None:
         """The requester's machines online have no clone of the project (D1): the turn stays persisted in
         `waiting_clone`, with no timeout (RF-03, RF-04), still the idea's active turn, and goes on once the
@@ -1892,7 +1991,9 @@ class Orchestrator:
         turn.status = DiscoverTurnStatus.WAITING_CLONE
         await session.commit()
         await self._broadcast_idea_state(session, idea)
-        request, created = await clone_service.open_for_dispatch(session, owner_id, idea.project_id, self.connections)
+        request, created = await clone_service.open_for_dispatch(
+            session, owner_id, idea.project_id, self.connections, required_harnesses=required_harnesses
+        )
         if request is None:
             return
         logger.info(
@@ -1900,7 +2001,7 @@ class Orchestrator:
             turn.id, request.id, "new" if created else request.status, idea.project_id,
         )
         if request.status == CloneStatus.AWAITING_CONFIRMATION:
-            await clone_service.notify_request(owner_id, request.id)
+            await clone_service.notify_request(owner_id, request.id, required_harnesses=required_harnesses)
 
     async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:
         """The PRD and decisions a technical turn works on (feature 029); empty for product ideas."""

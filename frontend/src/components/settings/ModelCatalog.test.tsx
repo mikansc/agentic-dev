@@ -4,9 +4,11 @@ import { ModelsPage } from '../../pages/ModelsPage';
 import { api } from '../../services/api';
 import { makeMe, makeModel, makeProviderProfile, renderWithProviders } from '../../test/utils';
 import type { CatalogModel } from '../../types/api';
+import { DEFAULT_HARNESSES } from './modelRules';
 
 function renderPage(models: CatalogModel[], permissions: 'admin' | 'member' = 'admin') {
   vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: permissions === 'admin' ? ['settings.manage'] : [] }));
+  vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
   vi.spyOn(api, 'listModels').mockResolvedValue(models);
   vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([makeProviderProfile()]);
   return renderWithProviders(<ModelsPage />);
@@ -22,7 +24,7 @@ describe('ModelsPage', () => {
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual([
       'Sonnet',
       'claude-sonnet-5',
-      'claude',
+      'CLI Claude + Plataforma',
       'auto',
       '—',
       '—',
@@ -118,7 +120,7 @@ describe('ModelsPage', () => {
     expect(within(row).getAllByRole('cell').slice(0, 7).map((c) => c.textContent)).toEqual([
       'GPT-5',
       'openai/gpt-5',
-      'claude',
+      'CLI Claude + Plataforma',
       'tools',
       'GLM',
       '1.25 / 10',
@@ -177,6 +179,13 @@ describe('ModelsPage', () => {
     renderPage([
       makeModel({ id: 'm1', title: 'Sem Perfil', provider_profile_id: null }),
       makeModel({
+        id: 'm-agy',
+        title: 'Gemini Agy',
+        identifier: 'gemini-4-neon',
+        harness: 'agy',
+        provider_profile_id: 'pp1',
+      }),
+      makeModel({
         id: 'm2',
         title: 'Gemini Flash',
         identifier: 'gemini-2.5-flash',
@@ -189,6 +198,8 @@ describe('ModelsPage', () => {
 
     const testBtn = await screen.findByRole('button', { name: 'Testar Gemini Flash' });
     expect(screen.queryByRole('button', { name: 'Testar Sem Perfil' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Testar Gemini Agy' })).not.toBeInTheDocument();
+    expect(screen.getByText('CLI Antigravity (agy)')).toBeInTheDocument();
 
     await userEvent.click(testBtn);
     expect(probe).toHaveBeenCalledWith('m2');

@@ -23,6 +23,7 @@ from app.models import (
     DiscoverTurn,
     IdeaKind,
     ModelCatalogEntry,
+    ModelHarness,
     PipelineScope,
     Project,
     TaskCard,
@@ -184,12 +185,9 @@ async def record_usage(
     if await session.scalar(existing) is not None:
         return None
 
-    state = UsageState(usage.state) if usage is not None else UsageState.NONE
+    reported_state = UsageState(usage.state) if usage is not None else UsageState.NONE
     cost = usage.cost_usd if usage is not None else None
-    # A complete run without a valid cost cannot be told apart from a partial one.
-    if state == UsageState.COMPLETE and cost is None:
-        state = UsageState.PARTIAL
-    if state != UsageState.COMPLETE:
+    if reported_state != UsageState.COMPLETE:
         cost = None
     version = snapshot.get("version")
     steps = usage.steps if usage is not None else None
@@ -206,7 +204,7 @@ async def record_usage(
         agent_version=version if isinstance(version, int) else None,
         run_status=run_status,
         occurred_at=started or utcnow(),
-        state=state,
+        state=reported_state,
         cost_usd=_decimal(cost),
         duration_ms=usage.duration_ms if usage is not None else None,
         num_turns=usage.num_turns if usage is not None else None,
@@ -224,7 +222,11 @@ async def record_usage(
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
-        prices = await _catalog_prices(session, {model.model for model in usage.models})
+        prices = await _catalog_prices(
+            session,
+            {model.model for model in usage.models},
+            harness=_snapshot_harness(snapshot),
+        )
         seen: set[str] = set()
         for model in usage.models:
             if model.model in seen:
@@ -236,7 +238,7 @@ async def record_usage(
                 line_cost: Decimal | None = calculate_cost(model.input_tokens, model.output_tokens, *price)
                 line_source = COST_CALCULATED
             else:
-                line_cost = _decimal(model.cost_usd) if state == UsageState.COMPLETE else None
+                line_cost = _decimal(model.cost_usd) if reported_state == UsageState.COMPLETE else None
                 line_source = COST_CLI
             record.models.append(
                 UsageRecordModel(
@@ -246,10 +248,16 @@ async def record_usage(
                     **{field: getattr(model, field) for field in TOKEN_FIELDS},
                 )
             )
-        if any(line.cost_source == COST_CALCULATED for line in record.models) and state == UsageState.COMPLETE:
+        if any(line.cost_source == COST_CALCULATED for line in record.models) and reported_state == UsageState.COMPLETE:
             # The record's own cost is only allowed when complete (`cost_only_when_complete`); then it is the lines' sum.
             record.cost_usd = sum((line.cost_usd or Decimal(0) for line in record.models), Decimal(0))
             record.cost_source = COST_CALCULATED
+    # A complete run without a valid cost (neither CLI-reported nor catalog-calculated) cannot be told apart from a partial one.
+    if record.state == UsageState.COMPLETE and record.cost_usd is None:
+        record.state = UsageState.PARTIAL
+        for line in record.models:
+            if line.cost_source != COST_CALCULATED:
+                line.cost_usd = None
     for position, step in enumerate(steps or [], start=1):
         # Numbered here: the runner's own numbers may be missing or repeat, and (call, position) is unique.
         session.add(
@@ -266,16 +274,57 @@ async def record_usage(
     return record
 
 
-async def _catalog_prices(session: AsyncSession, identifiers: set[str]) -> dict[str, tuple[Decimal, Decimal]]:
-    """Input and output price per million tokens of the catalog models that have both (0 is a valid price)."""
+def _snapshot_harness(snapshot: Any) -> str:
+    """Extracts the normalized execution harness from an `agent_snapshot`, defaulting legacy entries to `claude`."""
+    raw = snapshot.get("harness") if isinstance(snapshot, dict) else None
+    if isinstance(raw, ModelHarness):
+        return raw.value
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return ModelHarness.CLAUDE.value
+
+
+async def _catalog_prices(
+    session: AsyncSession,
+    identifiers: set[str],
+    *,
+    harness: str | None = None,
+) -> dict[str, tuple[Decimal, Decimal]]:
+    """Input and output price per million tokens of catalog models that have both (0 is a valid price).
+
+    Qualifies lookups by `(harness, identifier)` when `harness` is known, and falls back to a unique
+    `identifier` match only when unambiguous across harnesses.
+    """
     if not identifiers:
         return {}
-    rows = await session.execute(
-        select(
-            ModelCatalogEntry.identifier, ModelCatalogEntry.input_price_per_mtok, ModelCatalogEntry.output_price_per_mtok
-        ).where(ModelCatalogEntry.identifier.in_(identifiers))
-    )
-    return {ident: (pin, pout) for ident, pin, pout in rows if pin is not None and pout is not None}
+    rows = (
+        await session.execute(
+            select(
+                ModelCatalogEntry.harness,
+                ModelCatalogEntry.identifier,
+                ModelCatalogEntry.input_price_per_mtok,
+                ModelCatalogEntry.output_price_per_mtok,
+            ).where(ModelCatalogEntry.identifier.in_(identifiers))
+        )
+    ).all()
+
+    by_identifier: dict[str, list[tuple[str, Decimal | None, Decimal | None]]] = defaultdict(list)
+    for row_harness, ident, pin, pout in rows:
+        normalized_harness = row_harness.value if isinstance(row_harness, ModelHarness) else str(row_harness)
+        by_identifier[ident].append((normalized_harness, pin, pout))
+
+    prices: dict[str, tuple[Decimal, Decimal]] = {}
+    for ident, entries in by_identifier.items():
+        chosen: tuple[str, Decimal | None, Decimal | None] | None = None
+        if harness is not None:
+            chosen = next((entry for entry in entries if entry[0] == harness), None)
+        if chosen is None and len(entries) == 1:
+            chosen = entries[0]
+        if chosen is not None:
+            _, pin, pout = chosen
+            if pin is not None and pout is not None:
+                prices[ident] = (pin, pout)
+    return prices
 
 
 async def record_usage_safely(session: AsyncSession, **kwargs: object) -> None:

@@ -20,6 +20,7 @@ from app.models import (
     DiscoverTurn,
     DiscoverTurnKind,
     ModelCatalogEntry,
+    ModelHarness,
     UsageRecord,
 )
 from app.models.mixins import utcnow
@@ -240,6 +241,100 @@ def test_same_model_and_profile_keeps_resuming_the_session(client: TestClient) -
     dispatch = second_turn_dispatch(client, project, model, model)
 
     assert dispatch["session_id"] == "sess-1"
+
+
+def test_legacy_snapshot_without_harness_resumes_claude_session(client: TestClient) -> None:
+    project = make_project(client)
+    claude_model = make_model(with_profile=False, identifier="sonnet-shared")
+
+    async def set_agent_model(session: AsyncSession) -> None:
+        await session.execute(
+            update(Agent).where(Agent.project_id == uuid.UUID(project["id"])).values(model_id=claude_model)
+        )
+        await session.commit()
+
+    run_db(set_agent_model)
+    idea = make_idea(client, project["id"], "Exportar PDF", dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finish_discover_turn(client, idea, TEXT_REPLY, session_id="sess-legacy")
+
+    async def strip_harness_from_previous_snapshot(session: AsyncSession) -> str | None:
+        turn = await session.scalar(
+            select(DiscoverTurn).where(DiscoverTurn.idea_id == uuid.UUID(idea["id"])).limit(1)
+        )
+        assert turn is not None
+        legacy_snapshot = {k: v for k, v in turn.agent_snapshot.items() if k != "harness"}
+        turn.agent_snapshot = legacy_snapshot
+        await session.flush()
+
+        stored = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        step = await discover.discover_step(session, stored.project_id, stored.kind)
+        assert step is not None
+        return await discover.resumed_session_id(session, stored, step.agent.snapshot())
+
+    assert run_in_app(client, strip_harness_from_previous_snapshot) == "sess-legacy"
+
+
+def test_switching_harness_with_same_model_invalidates_session(client: TestClient) -> None:
+    project = make_project(client)
+
+    async def create_same_identifier_models(session: AsyncSession) -> tuple[uuid.UUID, uuid.UUID]:
+        claude_entry = ModelCatalogEntry(
+            title="Claude Shared",
+            identifier="shared-sonnet",
+            harness=ModelHarness.CLAUDE,
+        )
+        agy_entry = ModelCatalogEntry(
+            title="Agy Shared",
+            identifier="shared-sonnet",
+            harness=ModelHarness.AGY,
+        )
+        session.add_all([claude_entry, agy_entry])
+        await session.commit()
+        return claude_entry.id, agy_entry.id
+
+    claude_id, agy_id = run_db(create_same_identifier_models)
+
+    async def assign(session: AsyncSession, model_id: uuid.UUID) -> None:
+        await session.execute(
+            update(Agent).where(Agent.project_id == uuid.UUID(project["id"])).values(model_id=model_id)
+        )
+        await session.commit()
+
+    run_db(lambda s: assign(s, claude_id))
+    idea = make_idea(client, project["id"], "Exportar PDF", dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finish_discover_turn(client, idea, TEXT_REPLY, session_id="sess-claude")
+
+    # Switching claude -> agy with the exact same model identifier must invalidate resume.
+    run_db(lambda s: assign(s, agy_id))
+
+    async def start_followup(session: AsyncSession, body: str) -> str | None:
+        locked = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        message = await discover.add_message(
+            session, locked, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=body
+        )
+        turn = await discover.start_turn(session, locked, DiscoverTurnKind.CHAT, message)
+        return turn.resumed_session_id
+
+    assert run_in_app(client, lambda s: start_followup(s, "Agora em agy")) is None
+
+    # Finish turn under agy with a new session, then verify agy -> agy resumes and agy -> claude invalidates.
+    latest = get_idea(client, idea["id"])
+    finish_discover_turn(client, latest, TEXT_REPLY, session_id="sess-agy")
+
+    async def check_resume_for_model(session: AsyncSession, model_id: uuid.UUID) -> str | None:
+        await session.execute(
+            update(Agent).where(Agent.project_id == uuid.UUID(project["id"])).values(model_id=model_id)
+        )
+        await session.flush()
+        locked = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        step = await discover.discover_step(session, locked.project_id, locked.kind)
+        assert step is not None
+        return await discover.resumed_session_id(session, locked, step.agent.snapshot())
+
+    assert run_in_app(client, lambda s: check_resume_for_model(s, agy_id)) == "sess-agy"
+    assert run_in_app(client, lambda s: check_resume_for_model(s, claude_id)) is None
 
 
 def test_questions_reply_creates_a_pending_card(client: TestClient) -> None:

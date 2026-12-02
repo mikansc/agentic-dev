@@ -96,7 +96,20 @@ export type ProviderKind =
   | 'ollama'
   | 'openai_compatible';
 
-export type ModelHarness = 'claude' | 'litellm';
+export type ModelHarness = 'claude' | 'agy' | 'litellm';
+
+export type HarnessKind = 'cli' | 'api';
+export type HarnessProfilePolicy = 'none' | 'optional' | 'required';
+
+export interface HarnessInfo {
+  id: ModelHarness;
+  label: string;
+  description: string;
+  kind: HarnessKind;
+  profile_policy: HarnessProfilePolicy;
+  allowed_providers: ProviderKind[] | null;
+  supports_structured_output: boolean;
+}
 
 export type InstructorMode = 'auto' | 'tools' | 'json' | 'md_json';
 
@@ -105,6 +118,7 @@ export interface ModelRef {
   id: string;
   title: string;
   identifier: string;
+  harness?: ModelHarness;
 }
 
 /** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
@@ -820,6 +834,7 @@ export interface RunnerMachine {
   /** Card and epic jobs the machine runs at once, 1 to 8. */
   max_parallel: number;
   active_jobs: number;
+  harnesses?: string[];
 }
 
 export interface RunnersMe {

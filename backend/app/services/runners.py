@@ -16,7 +16,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.harnesses import cli_harnesses
 from app.models import Project, Runner, TokenScope
+from app.models.enums import ModelHarness
 from app.models.mixins import utcnow
 from app.schemas.runner import RunnerProject, RunnerRead
 from app.schemas.ws_messages import RunnerRegister
@@ -71,21 +73,57 @@ async def served_projects(session: AsyncSession, repos: Iterable[str]) -> frozen
     return frozenset(project_id for project_id, url in rows if repo_slug(url) in wanted)
 
 
-def _system_info(info: dict[str, Any], repos: Iterable[str], projects: Iterable[uuid.UUID]) -> dict[str, Any]:
-    return {**info, "repos": sorted(set(repos)), "projects": sorted(str(p) for p in projects)}
+def normalize_harnesses(raw: Iterable[str] | None, *, protocol_version: int) -> list[str]:
+    """Normalize reported CLI harnesses: v9 (or omitted) defaults to `['claude']`; v10+ filters to CLI harnesses."""
+    if protocol_version < 10 or raw is None:
+        return [ModelHarness.CLAUDE.value]
+    allowed = cli_harnesses()
+    return sorted({str(item) for item in raw if str(item) in allowed})
+
+
+def stored_harnesses(runner: Runner) -> list[str]:
+    """CLI harnesses reported by the machine (kept in `system_info`, defaulting legacy rows to `['claude']`)."""
+    if "harnesses" not in runner.system_info:
+        return [ModelHarness.CLAUDE.value]
+    raw = runner.system_info.get("harnesses")
+    if raw is None:
+        return [ModelHarness.CLAUDE.value]
+    allowed = cli_harnesses()
+    return sorted({str(item) for item in raw if str(item) in allowed})
+
+
+def _system_info(
+    info: dict[str, Any],
+    repos: Iterable[str],
+    projects: Iterable[uuid.UUID],
+    harnesses: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    updated = {**info, "repos": sorted(set(repos)), "projects": sorted(str(p) for p in projects)}
+    if harnesses is not None:
+        updated["harnesses"] = sorted(set(harnesses))
+    return updated
 
 
 async def register(
-    session: AsyncSession, auth: RunnerAuth, msg: RunnerRegister, projects: frozenset[uuid.UUID]
+    session: AsyncSession,
+    auth: RunnerAuth,
+    msg: RunnerRegister,
+    projects: frozenset[uuid.UUID],
+    harnesses: Iterable[str] | None = None,
 ) -> Runner:
     """Creates the machine's row on its first connection, or reuses it (keeping `max_parallel`); marks it online."""
     runner = await session.scalar(select(Runner).where(Runner.token_id == auth.token_id))
     if runner is None:
         runner = Runner(owner_id=auth.owner_id, token_id=auth.token_id, name=msg.runner_name)
         session.add(runner)
+    resolved_harnesses = (
+        list(harnesses)
+        if harnesses is not None
+        else normalize_harnesses(msg.harnesses, protocol_version=msg.protocol_version)
+    )
     runner.name = msg.runner_name
     runner.version = msg.version
-    runner.system_info = _system_info(msg.system_info, msg.repos, projects)
+    runner.system_info = _system_info(msg.system_info, msg.repos, projects, resolved_harnesses)
     runner.online = True
     runner.last_seen_at = utcnow()
     await session.commit()
@@ -93,13 +131,18 @@ async def register(
 
 
 async def set_repos(
-    session: AsyncSession, runner_id: uuid.UUID, repos: list[str], projects: frozenset[uuid.UUID]
+    session: AsyncSession,
+    runner_id: uuid.UUID,
+    repos: list[str],
+    projects: frozenset[uuid.UUID],
+    *,
+    harnesses: Iterable[str] | None = None,
 ) -> None:
-    """RUNNER_REPOS: keeps the reported repositories and served projects in `system_info`."""
+    """RUNNER_REPOS: keeps the reported repositories, served projects and optional harnesses in `system_info`."""
     runner = await session.get(Runner, runner_id)
     if runner is None:
         return
-    runner.system_info = _system_info(runner.system_info, repos, projects)
+    runner.system_info = _system_info(runner.system_info, repos, projects, harnesses)
     runner.last_seen_at = utcnow()
     await session.commit()
 
@@ -171,6 +214,7 @@ async def read_runners(
                 projects=projects,
                 max_parallel=conn.max_parallel if conn is not None else runner.max_parallel,
                 active_jobs=conn.slot_jobs if conn is not None else 0,
+                harnesses=sorted(conn.harnesses) if conn is not None else stored_harnesses(runner),
             )
         )
     return result

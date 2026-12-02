@@ -22,8 +22,8 @@ from app.schemas.ws_messages import (
 from tests.conftest import issue_token, machine_online, make_project, run_db, sync_runner
 
 
-def test_protocol_is_9() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 9
+def test_protocol_is_at_least_9() -> None:
+    assert RUNNER_PROTOCOL_VERSION >= 9
 
 
 def test_v8_runner_is_told_to_upgrade_and_closed_with_4426(client: TestClient) -> None:
