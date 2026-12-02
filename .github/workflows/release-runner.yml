@@ -1,0 +1,65 @@
+name: Release Runner
+
+on:
+  push:
+    tags:
+      - 'runner/v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and release agentic-runner
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: runner/uv.lock
+
+      - name: Verify tag matches runner/pyproject.toml version
+        run: |
+          tag_version="${GITHUB_REF_NAME#runner/v}"
+          pkg_version="$(uv version --short)"
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "Tag version ($tag_version) does not match runner/pyproject.toml ($pkg_version)"
+            exit 1
+          fi
+
+      - run: uv sync --locked
+      - run: uv run pytest
+      - run: uv run mypy agentic_runner
+
+      - name: Verify runtime CLI version matches tag
+        run: |
+          tag_version="${GITHUB_REF_NAME#runner/v}"
+          cli_version="$(uv run agentic-runner version | tr -d '[:space:]')"
+          if [ "$tag_version" != "$cli_version" ]; then
+            echo "CLI version ($cli_version) does not match tag version ($tag_version)"
+            exit 1
+          fi
+
+      - name: Build wheel and sdist
+        run: uv build
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          tag_version="${tag#runner/v}"
+          prerelease_flag=""
+          if [[ "$tag_version" =~ (a|b|rc|dev|-) ]]; then
+            prerelease_flag="--prerelease"
+          fi
+          gh release create "$tag" dist/* \
+            --title "agentic-runner v${tag_version}" \
+            --generate-notes \
+            ${prerelease_flag}

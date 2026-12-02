@@ -130,3 +130,27 @@ Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` 
 ```bash
 uv run pytest && uv run mypy agentic_runner
 ```
+
+## Versionamento e release
+
+A versão do runner tem fonte única em `runner/pyproject.toml` (`agentic_runner.__version__` lê os metadados
+do pacote instalado). Para publicar uma nova versão com tag `runner/vX.Y.Z`:
+
+```bash
+cd runner
+uv version --bump patch   # ou minor / major / 0.2.0 (atualiza pyproject.toml, uv.lock e o ambiente)
+uv run pytest && uv run mypy agentic_runner
+cd ..
+git add runner/pyproject.toml runner/uv.lock
+git commit -m "chore(runner): release v$(cd runner && uv version --short)"
+git tag -a "runner/v$(cd runner && uv version --short)" -m "agentic-runner $(cd runner && uv version --short)"
+git push origin HEAD --follow-tags
+```
+
+O push da tag `runner/v*` dispara o workflow [`.github/workflows/release-runner.yml`](../.github/workflows/release-runner.yml),
+que valida a correspondência entre a tag e `runner/pyproject.toml`, roda testes e `mypy`, gera o wheel/sdist
+(`uv build`) e publica o GitHub Release. Para instalar uma tag específica direto do GitHub:
+
+```bash
+uv tool install "git+https://github.com/mikansc/agentic-dev.git@runner/v0.2.0#subdirectory=runner"
+```
