@@ -25,7 +25,7 @@ def test_rescan_sends_runner_rescan_to_the_machine(client: TestClient) -> None:
         assert response.status_code == 202, response.text
         row = response.json()
         assert (row["runner_id"], row["cloned"]) == (runner_id, False)
-        assert sync_runner(runner) == [{"type": "RUNNER_RESCAN"}]
+        assert sync_runner(runner) == [{"type": "RUNNER_RESCAN", "projects": []}]
 
 
 def test_rescan_of_another_users_machine_is_refused(client: TestClient, login_as: Any) -> None:
@@ -53,7 +53,7 @@ def test_rescan_of_an_unknown_or_offline_machine_is_refused(client: TestClient) 
 def _cloned_by_hand(client: TestClient, project: dict[str, Any], runner: Any, runner_id: str) -> list[dict[str, Any]]:
     """"Verificar agora" after a clone made by hand: the runner answers RUNNER_RESCAN with the clone in RUNNER_REPOS."""
     assert _rescan(client, project, runner_id).status_code == 202
-    assert sync_runner(runner) == [{"type": "RUNNER_RESCAN"}]
+    assert sync_runner(runner) == [{"type": "RUNNER_RESCAN", "projects": []}]
     runner.send_json({"type": "RUNNER_REPOS", "repos": [repo_slug(project["repo_url"])]})
     return sync_runner(runner)
 
