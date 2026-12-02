@@ -1,4 +1,15 @@
-import { readRecent, readSidebarCollapsed, removeRecent, touchRecent, writeSidebarCollapsed } from './preferences';
+import {
+  panelSettingsKey,
+  readAgentCatalogView,
+  readPanelSettings,
+  readRecent,
+  readSidebarCollapsed,
+  removeRecent,
+  touchRecent,
+  writeAgentCatalogView,
+  writePanelSetting,
+  writeSidebarCollapsed,
+} from './preferences';
 
 describe('preferences', () => {
   beforeEach(() => localStorage.clear());
@@ -42,6 +53,8 @@ describe('preferences', () => {
     expect(() => touchRecent('alice', 'p1')).not.toThrow();
     expect(readSidebarCollapsed('alice')).toBeNull();
     expect(() => writeSidebarCollapsed('alice', true)).not.toThrow();
+    expect(readAgentCatalogView('alice')).toBeNull();
+    expect(() => writeAgentCatalogView('alice', 'grid')).not.toThrow();
   });
 
   it('stores the sidebar state', () => {
@@ -50,5 +63,41 @@ describe('preferences', () => {
     expect(readSidebarCollapsed('alice')).toBe(true);
     writeSidebarCollapsed('alice', false);
     expect(readSidebarCollapsed('alice')).toBe(false);
+  });
+
+  it('stores the agent catalog view under one panel-settings key', () => {
+    expect(readAgentCatalogView('alice')).toBeNull();
+    writeAgentCatalogView('alice', 'grid');
+    expect(readAgentCatalogView('alice')).toBe('grid');
+    expect(panelSettingsKey('alice')).toBe('agentic:v1:alice:panel-settings');
+    expect(JSON.parse(localStorage.getItem(panelSettingsKey('alice'))!)).toEqual({ agentCatalogView: 'grid' });
+  });
+
+  it('updates one panel setting without dropping the others', () => {
+    writeAgentCatalogView('alice', 'grid');
+    writePanelSetting('alice', 'sidebarDensity', 'compact');
+    expect(readPanelSettings('alice')).toEqual({ agentCatalogView: 'grid', sidebarDensity: 'compact' });
+
+    writeAgentCatalogView('alice', 'list');
+    expect(readPanelSettings('alice')).toEqual({ agentCatalogView: 'list', sidebarDensity: 'compact' });
+  });
+
+  it('keeps panel settings apart per user', () => {
+    writeAgentCatalogView('alice', 'grid');
+    expect(readAgentCatalogView('bob')).toBeNull();
+    expect(readPanelSettings('bob')).toEqual({});
+  });
+
+  it('ignores invalid panel settings', () => {
+    localStorage.setItem(panelSettingsKey('alice'), '{not json');
+    expect(readPanelSettings('alice')).toEqual({});
+    expect(readAgentCatalogView('alice')).toBeNull();
+
+    localStorage.setItem(panelSettingsKey('alice'), JSON.stringify(['grid']));
+    expect(readPanelSettings('alice')).toEqual({});
+
+    localStorage.setItem(panelSettingsKey('alice'), JSON.stringify({ agentCatalogView: 'table' }));
+    expect(readPanelSettings('alice')).toEqual({ agentCatalogView: 'table' });
+    expect(readAgentCatalogView('alice')).toBeNull();
   });
 });

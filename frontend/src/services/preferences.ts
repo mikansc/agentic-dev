@@ -61,3 +61,43 @@ export function readSidebarCollapsed(username: string): boolean | null {
 export function writeSidebarCollapsed(username: string, collapsed: boolean): void {
   write(key(username, 'sidebar-collapsed'), String(collapsed));
 }
+
+/** View mode of the agent catalog (feature 95bec8d8). */
+export type AgentCatalogView = 'list' | 'grid';
+
+/**
+ * Every panel preference lives in one JSON object per user, so new settings do not
+ * need another localStorage key. Unknown fields and invalid values are kept as read.
+ */
+export function panelSettingsKey(username: string): string {
+  return key(username, 'panel-settings');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function readPanelSettings(username: string): Record<string, unknown> {
+  const raw = read(panelSettingsKey(username));
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Stores one panel setting while keeping the others already saved under the same key. */
+export function writePanelSetting(username: string, name: string, value: unknown): void {
+  write(panelSettingsKey(username), JSON.stringify({ ...readPanelSettings(username), [name]: value }));
+}
+
+export function readAgentCatalogView(username: string): AgentCatalogView | null {
+  const value = readPanelSettings(username).agentCatalogView;
+  return value === 'list' || value === 'grid' ? value : null;
+}
+
+export function writeAgentCatalogView(username: string, view: AgentCatalogView): void {
+  writePanelSetting(username, 'agentCatalogView', view);
+}

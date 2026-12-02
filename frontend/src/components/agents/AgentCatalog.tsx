@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, LayoutGrid, Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
+import { useCurrentUsername } from '../../hooks/useCurrentUsername';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
+import { readAgentCatalogView, writeAgentCatalogView, type AgentCatalogView } from '../../services/preferences';
 import { Button, ErrorText, Input, Muted, Panel, Row } from '../../styles/ui';
 import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
 import { AgentForm } from './AgentForm';
 import { filterAgents } from './agentSearch';
 
-type ViewMode = 'list' | 'grid';
+type ViewMode = AgentCatalogView;
 
 /** What the form modal is open for: one state keeps the create, edit and duplicate flows from opening two modals (D13). */
 type FormTarget = { kind: 'new' } | { kind: 'edit'; agent: Agent } | { kind: 'duplicate'; agent: Agent };
@@ -136,10 +138,13 @@ function AgentItem({
 export function AgentCatalog({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
+  const { username } = useCurrentUsername();
   const [target, setTarget] = useState<FormTarget | null>(null);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<ViewMode>('list');
+  const [view, setView] = useState<ViewMode>(() => readAgentCatalogView(username) ?? 'list');
+
+  useEffect(() => setView(readAgentCatalogView(username) ?? 'list'), [username]);
   const filtered = useMemo(() => filterAgents(agents.data ?? [], query), [agents.data, query]);
 
   const remove = useMutation({
@@ -187,7 +192,13 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
               aria-pressed={view === 'grid'}
               aria-label="Visualizar agentes em grade"
               title="Alternar entre lista e grade (até 3 colunas)"
-              onClick={() => setView((v) => (v === 'grid' ? 'list' : 'grid'))}
+              onClick={() =>
+                setView((current) => {
+                  const next = current === 'grid' ? 'list' : 'grid';
+                  writeAgentCatalogView(username, next);
+                  return next;
+                })
+              }
             >
               <LayoutGrid size={14} /> Grade
             </Button>
