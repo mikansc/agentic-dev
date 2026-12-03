@@ -3,9 +3,10 @@
 CLONE_DELETE names the project and, when known, the clone's `repo_url`; each deletion is answered with one
 correlated CLONE_DELETE_RESULT. The rules, in order:
 
-1. Strict confinement: the clone is exactly `<root>/<repo>` and the worktrees are exactly
-   `<data_dir>/worktrees/<project_id>` — a path that escapes its parent (symlink included) fails before
-   anything is removed (RNF-02, RNF-03).
+1. Strict confinement: the project id is canonicalized to a lowercase UUID before any comparison or path is
+   built (an uppercase alias is the same inode on a case-insensitive filesystem); the clone is exactly
+   `<root>/<repo>` and the worktrees are exactly `<data_dir>/worktrees/<project_id>` — a path that escapes
+   its parent (symlink included) fails before anything is removed (RNF-02, RNF-03).
 2. Active jobs block the deletion, with or without `force`: card, epic and discover jobs of the project and a
    clone of it still in flight (RF-03). The result lists the jobs.
 3. Without `force`, pending git state blocks it too (RF-04): a dirty clone or worktree, a branch whose commits
@@ -19,6 +20,7 @@ correlated CLONE_DELETE_RESULT. The rules, in order:
 import asyncio
 import logging
 import shutil
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -39,11 +41,6 @@ ERROR = "error"
 # Folders of the project's worktrees inspected before the deletion: cards and epics have one folder per id,
 # discover is a single worktree.
 WORKTREE_FOLDERS = ("cards", "epics", "discover")
-
-
-def _valid_segment(value: str) -> bool:
-    """A single, safe path segment: never empty, never `.`/`..`, never a separator."""
-    return bool(value) and value not in (".", "..") and "/" not in value and "\\" not in value
 
 
 def _confined(path: Path, parent: Path) -> bool:
@@ -85,8 +82,13 @@ class CloneDeleter:
         }
         if not request_id or not project_id:
             return self._result(base, ERROR, message="CLONE_DELETE sem request_id ou project_id")
-        if not _valid_segment(project_id):
+        # The project id is a UUID: canonicalize it before any comparison or path is built, so an alias in
+        # another case (the same inode on a case-insensitive filesystem) cannot bypass the active-job checks.
+        try:
+            project_id = str(uuid.UUID(project_id))
+        except (ValueError, AttributeError):
             return self._result(base, ERROR, message=f"project_id inválido: {project_id!r}")
+        base["project_id"] = project_id
 
         repo_url = message.get("repo_url")
         clone, error = await self._resolve_clone(

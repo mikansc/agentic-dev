@@ -20,10 +20,12 @@ from agentic_runner.deleter import (
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.executor import Executor
 from agentic_runner.tools import git as git_tool
-from tests.conftest import PROJECT_ID, REMOTE, REPO_URL, Recorder, card_job
+from tests.conftest import REMOTE, REPO_URL, Recorder, card_job
 from tests.conftest import git as run_git
 
 REQUEST_ID = "req-1"
+# CLONE_DELETE carries project_id as a UUID, canonicalized by the deleter before any comparison or path.
+PROJECT_UUID = "d3f4e5a6-7b8c-4d9e-a0b1-c2d3e4f5a6b7"
 
 
 def push_main(repo: Path, tmp_path: Path) -> None:
@@ -36,7 +38,7 @@ def delete_msg(**extra: Any) -> dict[str, Any]:
     return {
         "type": "CLONE_DELETE",
         "request_id": REQUEST_ID,
-        "project_id": PROJECT_ID,
+        "project_id": PROJECT_UUID,
         "repo_url": REPO_URL,
         "force": False,
         **extra,
@@ -79,7 +81,7 @@ async def wait_for(predicate: Callable[[], object], timeout: float = 10.0) -> No
 async def add_worktrees(repo: Path, tmp_path: Path) -> Path:
     """The project's cards, epics and discover worktrees, as a job would leave them on disk."""
     data = tmp_path / "data"
-    root = data / "worktrees" / PROJECT_ID
+    root = data / "worktrees" / PROJECT_UUID
     (root / "cards").mkdir(parents=True)
     (root / "epics").mkdir(parents=True)
     await git_tool.worktree_add(repo, root / "cards" / "task-1", "card-1", new_branch=True, start="main")
@@ -99,7 +101,7 @@ async def test_clean_clone_and_every_worktree_are_removed(repo: Path, tmp_path: 
     result = await deleter.delete(delete_msg())
 
     assert result["type"] == "CLONE_DELETE_RESULT"
-    assert (result["request_id"], result["project_id"], result["status"]) == (REQUEST_ID, PROJECT_ID, DELETED)
+    assert (result["request_id"], result["project_id"], result["status"]) == (REQUEST_ID, PROJECT_UUID, DELETED)
     assert not repo.exists()
     assert not root.exists()
     # Nothing outside the clone and the project's worktrees is touched.
@@ -117,8 +119,8 @@ async def test_second_deletion_reports_not_found(repo: Path, tmp_path: Path) -> 
 async def test_active_job_blocks_even_with_force_and_is_listed(repo: Path, tmp_path: Path) -> None:
     push_main(repo, tmp_path)
     deleter, executor = make_deleter(repo, tmp_path)
-    executor.submit(card_job([{"name": "A", "command": "sleep 5"}]))
-    await wait_for(lambda: executor.active_jobs_of(PROJECT_ID))
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=PROJECT_UUID))
+    await wait_for(lambda: executor.active_jobs_of(PROJECT_UUID))
 
     result = await deleter.delete(delete_msg(force=True))
 
@@ -129,17 +131,39 @@ async def test_active_job_blocks_even_with_force_and_is_listed(repo: Path, tmp_p
     await executor.shutdown(cancel=False)
 
 
+async def test_uppercase_project_id_cannot_bypass_an_active_job(repo: Path, tmp_path: Path) -> None:
+    """An uppercase alias reaches the same folder on a case-insensitive filesystem; canonicalize it first."""
+    deleter, executor = make_deleter(repo, tmp_path)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=PROJECT_UUID))
+    await wait_for(lambda: executor.active_jobs_of(PROJECT_UUID))
+
+    result = await deleter.delete(delete_msg(project_id=PROJECT_UUID.upper(), force=True))
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS
+    assert result["project_id"] == PROJECT_UUID
+    assert repo.exists()
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+
+
+async def test_a_non_uuid_project_id_is_refused(repo: Path, tmp_path: Path) -> None:
+    deleter, _ = make_deleter(repo, tmp_path)
+    result = await deleter.delete(delete_msg(project_id="proj-1", force=True))
+    assert result["status"] == ERROR and "project_id inválido" in result["message"]
+    assert repo.exists()
+
+
 async def test_clone_in_flight_and_discover_turn_block_the_deletion(repo: Path, tmp_path: Path) -> None:
     push_main(repo, tmp_path)
-    deleter, executor = make_deleter(repo, tmp_path, is_cloning=lambda project_id: project_id == PROJECT_ID)
+    deleter, executor = make_deleter(repo, tmp_path, is_cloning=lambda project_id: project_id == PROJECT_UUID)
     cloning = await deleter.delete(delete_msg(force=True))
     assert cloning["status"] == BLOCKED_ACTIVE_JOBS and cloning["active_jobs"] == []
     assert repo.exists()
 
     deleter, executor = make_deleter(repo, tmp_path)
-    worktree = DiscoverWorktree(tmp_path / "data", repo, PROJECT_ID)
+    worktree = DiscoverWorktree(tmp_path / "data", repo, PROJECT_UUID)
     worktree.active = 1
-    executor._worktrees[PROJECT_ID] = worktree
+    executor._worktrees[PROJECT_UUID] = worktree
     discover = await deleter.delete(delete_msg(force=True))
     assert discover["status"] == BLOCKED_ACTIVE_JOBS and discover["active_jobs"] == []
     assert repo.exists()
@@ -238,7 +262,7 @@ async def test_a_worktrees_path_escaping_the_data_dir_is_refused(repo: Path, tmp
     outside = tmp_path / "outside-worktrees"
     outside.mkdir()
     (outside / "keep.txt").write_text("keep")
-    (data / "worktrees" / PROJECT_ID).symlink_to(outside)
+    (data / "worktrees" / PROJECT_UUID).symlink_to(outside)
     executor = Executor(repo.parent, Recorder(), data_dir=data)
     deleter = CloneDeleter(repo.parent, data, executor, lambda _: False, lambda _: asyncio.Lock())
 
@@ -260,7 +284,7 @@ async def test_an_origin_that_is_not_the_projects_is_refused(repo: Path, tmp_pat
 async def test_without_repo_url_the_clone_is_resolved_from_the_known_worktrees(repo: Path, tmp_path: Path) -> None:
     push_main(repo, tmp_path)
     deleter, executor = make_deleter(repo, tmp_path)
-    executor.worktrees_of(PROJECT_ID, repo)
+    executor.worktrees_of(PROJECT_UUID, repo)
 
     result = await deleter.delete(delete_msg(repo_url=None))
 
@@ -287,7 +311,7 @@ async def test_size_measurement_of_the_project_is_cancelled(repo: Path, tmp_path
     meter = Meter()
     deleter, _ = make_deleter(repo, tmp_path, sizes=meter)
     assert (await deleter.delete(delete_msg()))["status"] == DELETED
-    assert meter.cancelled == [PROJECT_ID]
+    assert meter.cancelled == [PROJECT_UUID]
 
 
 async def test_the_cloner_lock_keeps_a_clone_and_a_deletion_apart(repo: Path, tmp_path: Path) -> None:
