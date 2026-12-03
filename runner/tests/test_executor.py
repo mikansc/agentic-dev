@@ -480,6 +480,91 @@ async def test_epic_job_with_a_missing_clone_fails_before_any_git_call(tmp_path:
     assert finished["status"] == "failed" and finished["error"].startswith("Repositório não encontrado em")
 
 
+# ---------- external removal of the clone (v11, D1, D6) ----------
+
+
+class CloneMisses:
+    """Records `Executor.on_clone_missing` calls: (project_id, repo_url, reason, path)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str, Path | None]] = []
+
+    async def __call__(self, project_id: str, repo_url: str, reason: str, path: Path | None) -> None:
+        self.calls.append((project_id, repo_url, reason, path))
+
+
+def _reporting_executor(root: Path, rec: Recorder) -> tuple[Executor, CloneMisses]:
+    misses = CloneMisses()
+    executor = Executor(root, rec)
+    executor.on_clone_missing = misses
+    return executor, misses
+
+
+async def test_a_missing_clone_is_reported_and_ends_the_job_with_clone_missing(tmp_path: Path) -> None:
+    rec = Recorder()
+    executor, misses = _reporting_executor(tmp_path / "code", rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    finished = rec.of("JOB_FINISHED")[0]
+    assert (finished["status"], finished["error_code"]) == ("failed", "clone_missing")
+    assert misses.calls == [(PROJECT_ID, REPO_URL, "missing", tmp_path / "code" / "repo")]
+
+
+async def test_a_folder_without_a_usable_git_is_reported_as_invalid_git(tmp_path: Path) -> None:
+    path = tmp_path / "code" / "repo"
+    path.mkdir(parents=True)
+    rec = Recorder()
+    executor, misses = _reporting_executor(tmp_path / "code", rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert rec.of("JOB_FINISHED")[0]["error_code"] == "clone_missing"
+    assert [call[2] for call in misses.calls] == ["invalid_git"]
+
+
+async def test_a_clone_pointing_elsewhere_is_reported_as_origin_mismatch(repo: Path) -> None:
+    git(repo, "remote", "set-url", "origin", "git@github.com:acme/other.git")
+    rec = Recorder()
+    executor, misses = _reporting_executor(repo.parent, rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert rec.of("JOB_FINISHED")[0]["error_code"] == "clone_missing"
+    assert misses.calls == [(PROJECT_ID, REPO_URL, "origin_mismatch", repo)]
+
+
+async def test_a_clone_without_origin_is_reported_as_invalid_git(repo: Path) -> None:
+    git(repo, "remote", "remove", "origin")
+    rec = Recorder()
+    executor, misses = _reporting_executor(repo.parent, rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert [call[2] for call in misses.calls] == ["invalid_git"]
+
+
+@pytest.mark.parametrize("field,value", [("repo_url", "not a url"), ("project_id", None)])
+async def test_a_job_without_usable_project_data_is_not_a_clone_removal(
+    repo: Path, field: str, value: object
+) -> None:
+    rec = Recorder()
+    executor, misses = _reporting_executor(repo.parent, rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}], **{field: value}))
+    finished = rec.of("JOB_FINISHED")[0]
+    assert finished["status"] == "failed" and finished.get("error_code") is None
+    assert misses.calls == []
+
+
+async def test_an_epic_job_with_the_clone_gone_is_reported_too(tmp_path: Path) -> None:
+    rec = Recorder()
+    executor, misses = _reporting_executor(tmp_path / "code", rec)
+    await executor.run_epic_job(epic_job("check_pr"))
+    assert rec.of("EPIC_FINISHED")[0]["error_code"] == "clone_missing"
+    assert [call[2] for call in misses.calls] == ["missing"]
+
+
+async def test_a_discover_turn_with_the_clone_gone_is_reported_too(tmp_path: Path) -> None:
+    rec = Recorder()
+    executor, misses = _reporting_executor(tmp_path / "code", rec)
+    await executor.run_discover_job(discover_job())
+    assert rec.of("DISCOVER_FINISHED")[0]["error_code"] == "clone_missing"
+    assert misses.calls == [(PROJECT_ID, REPO_URL, "missing", tmp_path / "code" / "repo")]
+
+
+
 async def test_one_executor_serves_two_projects_from_their_own_clones(repo: Path, tmp_path: Path) -> None:
     """D5: jobs of two projects, each in a worktree of its own clone under the root."""
     api = tmp_path / "api"

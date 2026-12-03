@@ -120,7 +120,16 @@ class SessionNotFound(AgentFailed):
 
 
 class RepositoryError(RuntimeError):
-    """The job's project has no usable clone at `<root>/<repo>` (D10); the message tells how to fix it."""
+    """The job's project has no usable clone at `<root>/<repo>` (D10); the message tells how to fix it.
+
+    `reason` classifies a clone the platform should forget (v11, D6): `missing`, `invalid_git` or
+    `origin_mismatch`. None for a job whose own data is unusable (no project id, invalid URL): the cloud
+    keeps serving the project, since the clone itself was not the problem."""
+
+    def __init__(self, message: str, *, reason: str | None = None, path: Path | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.path = path
 
 
 class EpicJobError(RuntimeError):
@@ -133,6 +142,10 @@ class BuiltinActionError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+async def _ignore_clone_missing(_project_id: str, _repo_url: str, _reason: str, _path: Path | None) -> None:
+    """Default `Executor.on_clone_missing` for tests and embeddings without a client."""
 
 
 def agent_env(step: dict[str, Any]) -> dict[str, str]:
@@ -417,6 +430,9 @@ class Executor:
         # (project id, clone) of a job that reported its end: the client measures the clone's size in the
         # background (REPO_STATS, D13). Must not block: the next job waits for nothing.
         self.on_clone_used: Callable[[str, Path], None] = lambda _project_id, _clone: None
+        # A job found the project's clone gone or unusable (v11, D6): (project_id, repo_url, reason, path).
+        # The client sends RUNNER_REPOS and then CLONE_MISSING, outside the job slots.
+        self.on_clone_missing: Callable[[str, str, str, Path | None], Awaitable[None]] = _ignore_clone_missing
         # WORKTREE_RELEASE / WORKTREE_SYNC run in the background, apart from jobs: JOB_CANCEL never
         # targets them and a cancelled job releases nothing (R4). Cancelled on shutdown.
         self._maintenance: set[asyncio.Task[None]] = set()
@@ -435,12 +451,23 @@ class Executor:
             raise RepositoryError(f"URL de repositório inválida no job: {repo_url!r}")
         path = self.root_dir / name
         if not is_clone(path):
+            # D6: gone, or there but not a usable clone. The message is the same either way.
+            reason = "missing" if not path.exists() else "invalid_git"
             raise RepositoryError(
-                f"Repositório não encontrado em {path}. Clone o projeto nesse caminho: git clone {repo_url} {path}"
+                f"Repositório não encontrado em {path}. Clone o projeto nesse caminho: git clone {repo_url} {path}",
+                reason=reason,
+                path=path,
             )
         remote = await git.remote_url(path)
-        if remote is None or normalize_remote(remote) != expected:
-            raise RepositoryError(f"O clone em {path} aponta para {remote or 'nenhum origin'}, esperado {expected}")
+        if remote is None:
+            # A `.git` without an origin cannot fetch, push or prove it is the project's clone.
+            raise RepositoryError(
+                f"O clone em {path} aponta para nenhum origin, esperado {expected}", reason="invalid_git", path=path
+            )
+        if normalize_remote(remote) != expected:
+            raise RepositoryError(
+                f"O clone em {path} aponta para {remote}, esperado {expected}", reason="origin_mismatch", path=path
+            )
         return path
 
     @staticmethod
@@ -501,6 +528,14 @@ class Executor:
         """After the job's *_FINISHED went out (RNF-04): asks for its clone's size, if it was resolved."""
         if clone is not None:
             self.on_clone_used(self._project_id(job), clone)
+
+    async def _clone_missing(self, job: dict[str, Any], exc: RepositoryError) -> bool:
+        """D6: tells the cloud the clone vanished or is unusable; True when it was that, not the job's own data."""
+        project_id = job.get("project_id")
+        if exc.reason is None or not project_id:
+            return False
+        await self.on_clone_missing(str(project_id), str(job.get("repo_url") or ""), exc.reason, exc.path)
+        return True
 
     @property
     def active_jobs(self) -> list[str]:
@@ -1010,6 +1045,8 @@ class Executor:
             result.update(status="cancelled", summary="Job cancelled")
         except RepositoryError as exc:
             await log("stderr", f"✖ {exc}\n")
+            if await self._clone_missing(job, exc):
+                result["error_code"] = "clone_missing"
             result.update(status="failed", error=str(exc))
         except BuiltinActionError as exc:
             await log("stderr", f"✖ {exc}\n")
@@ -1097,6 +1134,8 @@ class Executor:
             result.update(status="cancelled", error="Job cancelled")
         except RepositoryError as exc:
             await log("stderr", f"✖ {exc}\n")
+            if await self._clone_missing(job, exc):
+                result["error_code"] = "clone_missing"
             result.update(status="failed", error=str(exc))
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
             logger.exception("Epic job %s (%s) failed", job_id, action)
@@ -1284,6 +1323,13 @@ class Executor:
             )
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Turn cancelled")
+        except RepositoryError as exc:
+            # D6: the turn's project clone is gone or unusable; the cloud reopens the clone confirmation.
+            if await self._clone_missing(job, exc):
+                result["error_code"] = "clone_missing"
+            error_text = redact_secrets(str(exc), secrets)
+            await log("stderr", f"✖ {error_text}\n")
+            result.update(status="failed", error=error_text)
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
             logger.exception("Discover job %s failed", job_id)
             if isinstance(exc, AgentFailed) and exc.parser is not None:
