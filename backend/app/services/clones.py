@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator, Iterable
 from datetime import datetime
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -290,6 +290,67 @@ async def record_stats(
     return stat
 
 
+async def mark_removed_externally(
+    session: AsyncSession,
+    runner_id: uuid.UUID,
+    project_id: uuid.UUID,
+    reason: str,
+    *,
+    overwrite_reason: bool = True,
+    connections: ConnectionManager = manager,
+) -> RunnerRepoStat | None:
+    """D6: the project's clone left the machine outside the platform (deleted, corrupt or with another origin).
+
+    Persists when and why, zeroes what was measured (nothing is there anymore) and drops the project from the
+    machine's served set, so the next dispatch waits for a new clone. `overwrite_reason=False` keeps the first
+    reason when a later RUNNER_REPOS reports the same absence; CLONE_MISSING, which classifies it, overwrites.
+    A deletion the UI started is not an external removal and is left alone. None when nothing was written
+    (unknown project, or a manual deletion in progress)."""
+    if connections.clone_deletion_in_progress(runner_id, project_id):
+        logger.info(
+            "Project %s left runner %s during a manual deletion; no external-removal warning", project_id, runner_id
+        )
+        return None
+    if await session.get(Project, project_id) is None:
+        return None
+    stat = await session.get(RunnerRepoStat, (runner_id, project_id))
+    if stat is None:
+        stat = RunnerRepoStat(runner_id=runner_id, project_id=project_id)
+        session.add(stat)
+    elif stat.removed_externally_at is not None and not overwrite_reason:
+        # RUNNER_REPOS only says it is gone; CLONE_MISSING already classified it (D6).
+        return stat
+    stat.removed_externally_at = utcnow()
+    stat.removal_reason = reason
+    stat.size_bytes = 0
+    stat.worktrees_size_bytes = 0
+    stat.dirty = False
+    stat.branch = None
+    runner = await session.get(Runner, runner_id)
+    if runner is not None:
+        info = dict(runner.system_info or {})
+        info["projects"] = [p for p in info.get("projects", []) if p != str(project_id)]
+        runner.system_info = info
+    await session.commit()
+    logger.warning("Project %s clone reported as %s on runner %s", project_id, reason, runner_id)
+    return stat
+
+
+async def clear_external_removals(
+    session: AsyncSession, runner_id: uuid.UUID, project_ids: Iterable[uuid.UUID]
+) -> None:
+    """D6: the clone is back (new clone, rescan or reconnect reporting it): the external-removal warning goes."""
+    ids = list(project_ids)
+    if not ids:
+        return
+    await session.execute(
+        update(RunnerRepoStat)
+        .where(RunnerRepoStat.runner_id == runner_id, RunnerRepoStat.project_id.in_(ids))
+        .values(removed_externally_at=None, removal_reason=None)
+    )
+    await session.commit()
+
+
 # ---------- the project settings (D11, D12) ----------
 
 
@@ -347,7 +408,10 @@ async def machine_state(
         cloned=cloned,
         clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
         size_bytes=stat.size_bytes if stat is not None else None,
+        worktrees_size_bytes=stat.worktrees_size_bytes if stat is not None else None,
         measured_at=stat.measured_at if stat is not None else None,
+        removed_externally_at=stat.removed_externally_at if stat is not None else None,
+        removal_reason=stat.removal_reason if stat is not None else None,
         dirty=stat.dirty if stat is not None else None,
         branch=stat.branch if stat is not None else None,
         off_default_branch=off_default_branch(stat, project),

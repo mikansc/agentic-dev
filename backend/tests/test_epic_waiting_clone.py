@@ -117,3 +117,30 @@ def test_a_definitive_clone_failure_fails_the_preparation(client: TestClient) ->
         "Não foi possível clonar o repositório: Autenticação ou permissão."
     )
     assert failed["job_state"] is None
+
+
+def test_an_epic_whose_clone_vanished_goes_back_to_waiting_for_it(client: TestClient) -> None:
+    """D6: the epic job ends with `clone_missing`; the preparation is not failed, it waits for a new clone."""
+    project = make_project(client)
+    epic = refined(client, project)
+    with runner_online(client, project) as runner:
+        assert approve(client, epic).status_code == 200
+        [dispatch] = [m for m in sync_runner(runner) if m["type"] == "EPIC_DISPATCH"]
+        runner.send_json({"type": "RUNNER_REPOS", "repos": []})
+        runner.send_json(
+            {
+                "type": "EPIC_FINISHED",
+                "epic_id": epic["id"],
+                "job_id": dispatch["job_id"],
+                "action": "prepare",
+                "status": "failed",
+                "error_code": "clone_missing",
+            }
+        )
+        sent = sync_runner(runner)
+        assert [m for m in sent if m["type"] == "EPIC_DISPATCH"] == []
+        body = epic_body(client, epic)
+        assert body["status"] == "preparing" and body["job_action"] == "prepare"
+        assert body["job_state"] == "waiting_clone" and body["prepare_error"] is None
+        [request] = clone_requests(project)
+        assert request.status == CloneStatus.AWAITING_CONFIRMATION
