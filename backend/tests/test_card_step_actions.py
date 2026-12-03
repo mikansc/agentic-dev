@@ -227,8 +227,8 @@ def test_queued_restart_resumes_when_the_runner_connects(client: TestClient) -> 
         assert [s["step_index"] for s in dispatch["steps"]] == [1, 2]
         assert dispatch["previous_output"] == "the plan"
         _sync(runner)
-    stored = _card(client, card["id"])
-    assert stored["resume_step_index"] is None and stored["current_job_id"] == dispatch["job_id"]
+        stored = _card(client, card["id"])
+        assert stored["resume_step_index"] is None and stored["current_job_id"] == dispatch["job_id"]
 
 
 def test_queued_restart_fails_when_the_chain_changed(client: TestClient) -> None:
