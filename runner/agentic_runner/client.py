@@ -80,7 +80,6 @@ class RunnerClient:
         *,
         root_dir: Path,
         markers_dir: Path | None = None,
-        repos_interval: float = repos.SCAN_INTERVAL_SECONDS,
         max_backoff: float = 30.0,
         buffer_size: int = 5000,
         on_status: Callable[[str], None] | None = None,
@@ -90,7 +89,6 @@ class RunnerClient:
         self.runner_name = runner_name
         # Folder holding the projects' clones (D10); the executor factory reads it from here.
         self.root_dir = root_dir
-        self.repos_interval = repos_interval
         # `owner/repo` of the clones last reported to the cloud (RUNNER_REGISTER / RUNNER_REPOS, D17).
         self.repos: list[str] = []
         # CLI harness IDs detected in PATH on registration or RUNNER_RESCAN (feature 035).
@@ -210,7 +208,6 @@ class RunnerClient:
             self.on_status("online")
             await self._flush_pending(ws)
             heartbeat = asyncio.create_task(self._heartbeat(ws, float(reply.get("heartbeat_interval_seconds", 10))))
-            watcher = asyncio.create_task(self._watch_repos(ws))
             stopper = asyncio.create_task(stop.wait())
             # Close promptly on shutdown instead of waiting for the next incoming frame.
             stopper.add_done_callback(lambda t: t.cancelled() or asyncio.ensure_future(ws.close()))
@@ -221,7 +218,6 @@ class RunnerClient:
                 self._ws = None
                 self.registered.clear()
                 heartbeat.cancel()
-                watcher.cancel()
                 stopper.cancel()
 
     async def drain(self) -> None:
@@ -252,24 +248,12 @@ class RunnerClient:
                 # The daemon records it in state.json, read by `status` (D11).
                 self.on_status(HEARTBEAT_STATUS)
 
-    async def _watch_repos(self, ws: ClientConnection) -> None:
-        """Scans the root every `repos_interval` seconds and sends RUNNER_REPOS when the clones changed (D17).
-
-        Sent on this socket only: after a reconnection RUNNER_REGISTER already carries a fresh list.
-        """
-        with contextlib.suppress(ConnectionClosed):
-            while True:
-                await asyncio.sleep(self.repos_interval)
-                current = await repos.scan(self.root_dir)
-                if current != self.repos:
-                    await ws.send(json.dumps({"type": "RUNNER_REPOS", "repos": current}))
-                    self.repos = current
-                    logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
-
     async def report_repos(self, *, always: bool = False) -> None:
-        """Scans the root now and sends RUNNER_REPOS when the clones changed, without waiting for the
-        periodic scan (RF-15); `always` sends it even when nothing changed and re-detects `harnesses`, as the
-        answer to RUNNER_RESCAN."""
+        """Scans the root now and sends RUNNER_REPOS when the clones changed (RF-15); `always` sends it even
+        when nothing changed and re-detects `harnesses`, as the answer to RUNNER_RESCAN.
+
+        There is no periodic scan (epic 2866c246, D5): this runs on registration-like moments only (a clone
+        finished, a deletion, RUNNER_RESCAN), so an idle runner does no disk I/O in the background."""
         current = await repos.scan(self.root_dir)
         if always or current != self.repos:
             self.repos = current
@@ -308,7 +292,8 @@ class RunnerClient:
             await self.report_repos()
             await self.send(result)
         elif kind == "RUNNER_RESCAN":
-            # "Verificar agora" (RF-26): a clone made by hand is reported without waiting for the periodic scan.
+            # "Verificar agora" (RF-26): the root is read on demand; a clone made by hand is reported here
+            # because there is no periodic scan (epic 2866c246, D5).
             self.on_status("rescan requested")
             await self.report_repos(always=True)
         elif kind == "JOB_CANCEL":
