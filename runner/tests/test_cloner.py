@@ -538,3 +538,32 @@ async def test_cleanup_leaves_a_clone_that_is_running_here(
     assert temp.is_dir() and marker_file(markers).exists()
     await cloner.shutdown()
     assert not temp.exists() and not marker_file(markers).exists()
+
+
+def test_destination_lock_is_shared_per_folder(tmp_path: Path) -> None:
+    cloner = Cloner(tmp_path, Recorder())
+    dest = tmp_path / "repo"
+    assert cloner.destination_lock(dest) is cloner.destination_lock(dest)
+    assert cloner.destination_lock(dest) is not cloner.destination_lock(tmp_path / "other")
+
+
+async def test_clone_in_flight_is_active_for_its_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloner = Cloner(tmp_path, Recorder())
+    gate = asyncio.Event()
+
+    async def hold(_request_id: str, _project_id: str, _repo_url: str) -> None:
+        await gate.wait()
+
+    monkeypatch.setattr(cloner, "_run", hold)
+    assert cloner.submit({"request_id": "req-1", "project_id": "proj-1", "repo_url": DEMO_URL}) is not None
+    await asyncio.sleep(0)
+    assert cloner.is_active("proj-1")
+    assert not cloner.is_active("proj-2")
+    gate.set()
+    for _ in range(100):
+        if not cloner.is_active("proj-1"):
+            break
+        await asyncio.sleep(0.01)
+    assert not cloner.is_active("proj-1")

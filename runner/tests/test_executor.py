@@ -1539,3 +1539,42 @@ async def test_complete_clone_logs_nothing_about_the_network(repo: Path) -> None
     rec = Recorder()
     await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
     assert "Clone parcial" not in rec.output()
+
+
+# ---------- jobs of a project for CLONE_DELETE (v11, D4) ----------
+
+
+async def test_active_jobs_of_lists_the_project_jobs_while_they_run(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}]))
+    await wait_for(lambda: rec.of("JOB_STARTED"))
+    assert executor.active_jobs_of(PROJECT_ID) == [
+        {"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}
+    ]
+    assert executor.active_jobs_of("other-project") == []
+    assert executor.cancel("job-1")
+    await wait_for(lambda: rec.of("JOB_FINISHED"))
+    assert executor.active_jobs_of(PROJECT_ID) == []
+
+
+async def test_discover_turn_active_follows_the_worktree_turn(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    worktree = await executor._discover_worktree(discover_job())
+    assert not executor.discover_turn_active(PROJECT_ID)
+    async with worktree.turn():
+        assert executor.discover_turn_active(PROJECT_ID)
+    assert not executor.discover_turn_active(PROJECT_ID)
+    assert executor.discover_turn_active("other-project") is False
+
+
+async def test_known_clone_and_forget_project_drop_the_caches(repo: Path, tmp_path: Path) -> None:
+    executor = Executor(repo.parent, Recorder(), data_dir=tmp_path / "data")
+    worktrees = executor.worktrees_of(PROJECT_ID, repo)
+    assert await executor.known_clone(PROJECT_ID) == repo
+    executor.forget_project(PROJECT_ID, repo)
+    assert await executor.known_clone(PROJECT_ID) is None
+    assert executor.worktrees_of(PROJECT_ID, repo) is not worktrees

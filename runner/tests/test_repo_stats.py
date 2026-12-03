@@ -68,6 +68,25 @@ async def test_failed_measurement_sends_nothing(tmp_path: Path) -> None:
     assert sent.of("REPO_STATS") == []
 
 
+async def test_cancel_drops_a_measurement_in_flight(tmp_path: Path) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def measure(_: Path) -> int:
+        started.set()
+        release.wait(5)
+        return 1
+
+    sent = Recorder()
+    meter = SizeMeter(sent, measure=measure)
+    meter.request("proj-1", tmp_path)
+    await asyncio.to_thread(started.wait, 5)
+    meter.cancel("proj-1")
+    release.set()
+    await asyncio.sleep(0.1)
+    # The clone is being deleted: nothing of its measurement reaches the cloud.
+    assert sent.of("REPO_STATS") == []
+
+
 async def test_projects_are_measured_independently(tmp_path: Path) -> None:
     sent = Recorder()
     meter = SizeMeter(sent, measure=lambda _: 1)
