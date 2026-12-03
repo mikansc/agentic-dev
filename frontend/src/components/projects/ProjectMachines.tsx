@@ -1,11 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, RefreshCw } from 'lucide-react';
-import { useId } from 'react';
+import { Download, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted } from '../../styles/ui';
-import type { MachineClone, Project } from '../../types/api';
+import type { CloneRemovalReason, MachineClone, Project } from '../../types/api';
+import { formatBytes } from '../../utils/formatBytes';
+import { DeleteCloneModal } from './DeleteCloneModal';
+
+export { formatBytes };
 
 const Section = styled.section`
   display: flex;
@@ -44,20 +48,6 @@ const Actions = styled.span`
 const Notice = styled.span`
   color: ${({ theme }) => theme.colors.warning};
 `;
-
-const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
-
-/** `1,2 GB` style size, in base 1024. */
-export function formatBytes(value: number): string {
-  let size = value;
-  let unit = 0;
-  while (size >= 1024 && unit < UNITS.length - 1) {
-    size /= 1024;
-    unit += 1;
-  }
-  const digits = unit === 0 || size >= 10 ? 0 : 1;
-  return `${size.toLocaleString('pt-BR', { maximumFractionDigits: digits })} ${UNITS[unit]}`;
-}
 
 function isActive(machine: MachineClone): boolean {
   return machine.clone?.status === 'pending' || machine.clone?.status === 'cloning';
@@ -114,8 +104,66 @@ export function checkoutWarnings(machine: MachineClone, defaultBranch: string): 
   return warnings;
 }
 
+const REMOVAL_REASONS: Record<CloneRemovalReason, string> = {
+  missing: 'a pasta não foi encontrada',
+  invalid_git: 'a pasta não é um repositório git válido',
+  origin_mismatch: 'o repositório da pasta não corresponde ao projeto',
+};
+
+/** The warning of a clone whose folder was removed or invalidated outside the platform (D6). */
+export function removalWarning(machine: MachineClone): string | null {
+  if (!machine.removed_externally_at) return null;
+  const when = new Date(machine.removed_externally_at).toLocaleString('pt-BR');
+  const reason = machine.removal_reason ? REMOVAL_REASONS[machine.removal_reason] : 'a pasta foi removida';
+  return (
+    `A pasta do clone foi removida ou invalidada externamente em ${when}: ${reason}. ` +
+    'O projeto não está mais clonado nesta máquina; a próxima ação que precise do código pedirá confirmação de clone.'
+  );
+}
+
+/** Total size of the clone and the worktrees measured on the machine (D5). */
+export function cloneSizeText(machine: MachineClone): string | null {
+  if (machine.size_bytes === null) return null;
+  const worktrees = machine.worktrees_size_bytes;
+  if (worktrees === null || worktrees === undefined || worktrees === 0) return `${formatBytes(machine.size_bytes)} em disco`;
+  return `${formatBytes(machine.size_bytes)} em disco (${formatBytes(worktrees)} em worktrees)`;
+}
+
+/** `<repo>` of `<root>/<repo>`; fallback for a backend that does not send `repo_name` yet (D12). */
+export function repoNameFromPath(path: string | null): string | null {
+  if (!path) return null;
+  const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1);
+  return name || null;
+}
+
+/** `<repo>` of the repository URL; fallback for a backend that does not send `repo_name` yet (D12). */
+export function repoNameFromUrl(repoUrl: string): string | null {
+  const name = repoUrl.trim().replace(/[\\/]+$/, '').split(/[\\/:]/).at(-1)?.replace(/\.git$/, '');
+  return name || null;
+}
+
+function expectedRepoName(project: Project, machine: MachineClone): string | null {
+  return machine.repo_name ?? repoNameFromPath(machine.path) ?? repoNameFromUrl(project.repo_url);
+}
+
+/** One "Verificar agora" per online machine when the screen opens (D5), never again for the same machine. */
+function useRescanOnOpen(projectId: string, machines: MachineClone[] | undefined): void {
+  const requested = useRef(new Set<string>());
+  useEffect(() => {
+    requested.current.clear();
+  }, [projectId]);
+  useEffect(() => {
+    for (const machine of machines ?? []) {
+      if (!machine.online || requested.current.has(machine.runner_id)) continue;
+      requested.current.add(machine.runner_id);
+      void api.rescanMachine(projectId, machine.runner_id).catch(() => undefined);
+    }
+  }, [projectId, machines]);
+}
+
 function MachineRow({ project, machine }: { project: Project; machine: MachineClone }) {
   const queryClient = useQueryClient();
+  const [deleting, setDeleting] = useState(false);
   const clone = useMutation({
     mutationFn: () => api.cloneProject(project.id, machine.runner_id),
     onSuccess: (row) => applyCloneState(queryClient, project.id, row),
@@ -125,6 +173,8 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
   const cloning = isActive(machine);
   const failed = !machine.cloned && !cloning && machine.clone?.status === 'failed' ? machine.clone.message : null;
   const warnings = checkoutWarnings(machine, project.default_branch);
+  const removal = removalWarning(machine);
+  const size = cloneSizeText(machine);
   return (
     <Machine aria-label={machine.runner_name}>
       <div>
@@ -136,12 +186,13 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
         {cloning && machine.clone?.percent !== null && machine.clone?.percent !== undefined && (
           <progress max={100} value={machine.clone.percent} aria-label={`Progresso do clone em ${machine.runner_name}`} />
         )}
-        {machine.cloned && machine.size_bytes !== null && (
+        {machine.cloned && size && (
           <Muted>
-            {formatBytes(machine.size_bytes)}
-            {machine.measured_at && ` em disco, medido em ${new Date(machine.measured_at).toLocaleString('pt-BR')}`}
+            {size}
+            {machine.measured_at && `, medido em ${new Date(machine.measured_at).toLocaleString('pt-BR')}`}
           </Muted>
         )}
+        {removal && <Notice role="note">{removal}</Notice>}
         {warnings.length > 0 && (
           <Notice role="note">
             {warnings.join(' ')} Os cards rodam normalmente, em worktrees próprias.
@@ -152,8 +203,11 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
         {clone.error && <ErrorText role="alert">{errorMessage(clone.error)}</ErrorText>}
         {rescan.isSuccess && !machine.cloned && <Muted role="status">{RESCAN_SENT_TEXT}</Muted>}
         {rescan.error && <ErrorText role="alert">{errorMessage(rescan.error)}</ErrorText>}
+        {machine.online && machine.cloned && !machine.can_delete && (
+          <Muted>Atualize o runner desta máquina para excluir o clone.</Muted>
+        )}
       </div>
-      {machine.online && !machine.cloned && !cloning && (
+      {machine.online && !cloning && (
         <Actions>
           {machine.can_clone && (
             <Button type="button" disabled={clone.isPending} onClick={() => clone.mutate()}>
@@ -163,17 +217,34 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
           <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
             <RefreshCw size={14} aria-hidden /> {RESCAN_LABEL}
           </Button>
+          {machine.can_delete && (
+            <Button type="button" $variant="danger" onClick={() => setDeleting(true)}>
+              <Trash2 size={14} aria-hidden /> Excluir clone
+            </Button>
+          )}
         </Actions>
+      )}
+      {deleting && (
+        <DeleteCloneModal
+          target={{
+            projectId: project.id,
+            runnerId: machine.runner_id,
+            runnerName: machine.runner_name,
+            repoName: expectedRepoName(project, machine),
+            path: machine.path,
+          }}
+          onClose={() => setDeleting(false)}
+        />
       )}
     </Machine>
   );
 }
 
 /**
- * One row per machine of the current user (epic 3a00a718, D12): `<root>/<repo>`, status, progress, size and the
- * checkout warnings.
+ * One row per machine of the current user (epic 3a00a718, D12): `<root>/<repo>`, status, progress, total size
+ * with worktrees and the checkout warnings. Opening the screen rescans every online machine (epic 2866c246, D5).
  * "Clonar" appears only on an online machine without the clone, never to reclone (RF-10, RF-11); "Verificar agora"
- * next to it recognizes a clone made by hand without waiting for the runner's 60 s scan (RF-26).
+ * works with or without a clone (D5), and "Excluir clone" only when the machine supports the deletion (D1, D7).
  */
 export function ProjectMachines({ project }: { project: Project }) {
   const headingId = useId();
@@ -181,6 +252,7 @@ export function ProjectMachines({ project }: { project: Project }) {
     queryKey: queryKeys.projectClones(project.id),
     queryFn: () => api.getProjectClones(project.id),
   });
+  useRescanOnOpen(project.id, machines.data);
   return (
     <Section aria-labelledby={headingId}>
       <h3 id={headingId}>Máquinas</h3>

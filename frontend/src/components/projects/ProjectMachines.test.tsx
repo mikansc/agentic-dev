@@ -9,13 +9,18 @@ import { makeProject, renderWithProviders } from '../../test/utils';
 import type { MachineClone } from '../../types/api';
 import {
   checkoutWarnings,
+  cloneSizeText,
   cloneStatusText,
   failureLabel,
   formatBytes,
   ProjectMachines,
+  removalWarning,
+  repoNameFromPath,
+  repoNameFromUrl,
   RESCAN_LABEL,
   RESCAN_SENT_TEXT,
 } from './ProjectMachines';
+import { DELETE_CLONE_TITLE } from './DeleteCloneModal';
 
 function machine(overrides: Partial<MachineClone> = {}): MachineClone {
   return {
@@ -62,6 +67,11 @@ function setup(machines: MachineClone[]) {
 }
 
 describe('ProjectMachines', () => {
+  beforeEach(() => {
+    // Opening the screen rescans every online machine (D5); tests may override the answer.
+    vi.spyOn(api, 'rescanMachine').mockResolvedValue(machine());
+  });
+
   afterEach(() => vi.restoreAllMocks());
 
   it('shows the path, the status and "Clonar" for an online machine without the clone', async () => {
@@ -74,7 +84,7 @@ describe('ProjectMachines', () => {
 
   // RF-26, RF-27: a clone made by hand is recognized right away, and the row follows CLONE_STATE.
   it('"Verificar agora" asks the machine to scan its root and the row follows the clone it finds', async () => {
-    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue(machine());
+    const rescan = vi.mocked(api.rescanMachine);
     const failed = machine({
       can_clone: true,
       clone: { ...cloning(null)!, status: 'failed', category: 'network', message: 'Rede.' },
@@ -91,11 +101,13 @@ describe('ProjectMachines', () => {
         machine: machine({ cloned: true, can_clone: false }),
       });
     });
-    expect(await screen.findByText('Pronto')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: RESCAN_LABEL })).not.toBeInTheDocument();
+    const row = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(await within(row).findByText('Pronto')).toBeInTheDocument();
+    // D5: the on-demand verification stays available for a cloned project.
+    expect(within(row).getByRole('button', { name: RESCAN_LABEL })).toBeEnabled();
   });
 
-  it('offers "Verificar agora" only on an online machine without the clone and not cloning', async () => {
+  it('offers "Verificar agora" on every online machine, cloned or not, but not while cloning (D5)', async () => {
     setup([
       machine({ runner_id: 'r1', runner_name: 'ready', cloned: true, can_clone: false }),
       machine({ runner_id: 'r2', runner_name: 'off', online: false, can_clone: false }),
@@ -104,10 +116,68 @@ describe('ProjectMachines', () => {
     ]);
     const waiting = await screen.findByRole('listitem', { name: 'waiting' });
     expect(within(waiting).getByRole('button', { name: RESCAN_LABEL })).toBeEnabled();
-    for (const name of ['ready', 'off', 'busy']) {
+    const ready = screen.getByRole('listitem', { name: 'ready' });
+    expect(within(ready).getByRole('button', { name: RESCAN_LABEL })).toBeEnabled();
+    for (const name of ['off', 'busy']) {
       const row = screen.getByRole('listitem', { name });
       expect(within(row).queryByRole('button', { name: RESCAN_LABEL })).not.toBeInTheDocument();
     }
+  });
+
+  it('rescans every online machine once when the screen opens (D5)', async () => {
+    const rescan = vi.mocked(api.rescanMachine);
+    setup([
+      machine({ runner_id: 'r1', online: true }),
+      machine({ runner_id: 'r2', runner_name: 'off', online: false, can_clone: false }),
+      machine({ runner_id: 'r3', runner_name: 'ready', cloned: true, can_clone: false }),
+    ]);
+    await waitFor(() => expect(rescan).toHaveBeenCalledWith('p1', 'r1'));
+    expect(rescan).toHaveBeenCalledWith('p1', 'r3');
+    expect(rescan).not.toHaveBeenCalledWith('p1', 'r2');
+    expect(rescan).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers "Excluir clone" only with can_delete and opens the shared modal', async () => {
+    setup([
+      machine({ cloned: true, can_clone: false, can_delete: true }),
+      machine({ runner_id: 'r2', runner_name: 'old', cloned: true, can_clone: false, can_delete: false }),
+    ]);
+    const deletable = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(deletable).getByRole('button', { name: 'Excluir clone' })).toBeEnabled();
+    const old = screen.getByRole('listitem', { name: 'old' });
+    expect(within(old).queryByRole('button', { name: 'Excluir clone' })).not.toBeInTheDocument();
+    expect(within(old).getByText('Atualize o runner desta máquina para excluir o clone.')).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(within(deletable).getByRole('button', { name: 'Excluir clone' }));
+    expect(await screen.findByRole('dialog', { name: DELETE_CLONE_TITLE })).toHaveTextContent('/home/dev/code/demo');
+  });
+
+  it('shows the total size with the worktrees share (D5)', async () => {
+    setup([
+      machine({
+        cloned: true,
+        can_clone: false,
+        size_bytes: 1288490189,
+        worktrees_size_bytes: 524288000,
+        measured_at: '2026-11-17T12:00:00Z',
+      }),
+    ]);
+    expect(await screen.findByText(/1,2 GB em disco \(500 MB em worktrees\), medido em/)).toBeInTheDocument();
+  });
+
+  it('warns that the folder was removed or invalidated outside the platform (D6)', async () => {
+    setup([
+      machine({
+        cloned: false,
+        can_clone: true,
+        removed_externally_at: '2026-12-02T12:00:00Z',
+        removal_reason: 'invalid_git',
+      }),
+    ]);
+    const row = await screen.findByRole('listitem', { name: 'laptop' });
+    expect(within(row).getByRole('note')).toHaveTextContent('a pasta não é um repositório git válido');
+    expect(within(row).getByRole('note')).toHaveTextContent('pedirá confirmação de clone');
   });
 
   it('clones on click and shows the request right away', async () => {
@@ -226,6 +296,34 @@ describe('clone helpers', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1536)).toBe('1,5 KB');
     expect(formatBytes(50 * 1024 * 1024)).toBe('50 MB');
+  });
+
+  it('describes the total size and the worktrees share (D5)', () => {
+    expect(cloneSizeText(machine({ size_bytes: null }))).toBeNull();
+    expect(cloneSizeText(machine({ size_bytes: 1024, worktrees_size_bytes: 0 }))).toBe('1 KB em disco');
+    expect(cloneSizeText(machine({ size_bytes: 2048, worktrees_size_bytes: 1024 }))).toBe(
+      '2 KB em disco (1 KB em worktrees)',
+    );
+  });
+
+  it('derives the repository name from the path or the URL when the backend omits it (D12)', () => {
+    expect(repoNameFromPath('/home/dev/code/demo')).toBe('demo');
+    expect(repoNameFromPath('/home/dev/code/demo/')).toBe('demo');
+    expect(repoNameFromPath(null)).toBeNull();
+    expect(repoNameFromUrl('https://github.com/acme/demo.git')).toBe('demo');
+    expect(repoNameFromUrl('git@github.com:acme/demo.git')).toBe('demo');
+  });
+
+  it('builds the external removal warning from its reason (D6)', () => {
+    expect(removalWarning(machine())).toBeNull();
+    expect(
+      removalWarning(
+        machine({
+          removed_externally_at: '2026-12-02T12:00:00Z',
+          removal_reason: 'origin_mismatch',
+        }),
+      ),
+    ).toContain('o repositório da pasta não corresponde ao projeto');
   });
 
   it('lists the checkout warnings of a cloned machine only', () => {
