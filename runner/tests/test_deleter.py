@@ -1,0 +1,321 @@
+"""Safe deletion of a project's clone and worktrees (protocol v11, epic 2866c246, D4)."""
+
+import asyncio
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentic_runner.cloner import Cloner
+from agentic_runner.deleter import (
+    BLOCKED_ACTIVE_JOBS,
+    BLOCKED_GIT_PENDING,
+    DELETED,
+    ERROR,
+    NOT_FOUND,
+    CloneDeleter,
+)
+from agentic_runner.discover_worktree import DiscoverWorktree
+from agentic_runner.executor import Executor
+from agentic_runner.tools import git as git_tool
+from tests.conftest import PROJECT_ID, REMOTE, REPO_URL, Recorder, card_job
+from tests.conftest import git as run_git
+
+REQUEST_ID = "req-1"
+
+
+def push_main(repo: Path, tmp_path: Path) -> None:
+    """A bare remote the fixture's origin resolves to, with `main` already on it: a clean clone."""
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / REMOTE)], check=True)
+    run_git(repo, "push", "--quiet", "--set-upstream", "origin", "main")
+
+
+def delete_msg(**extra: Any) -> dict[str, Any]:
+    return {
+        "type": "CLONE_DELETE",
+        "request_id": REQUEST_ID,
+        "project_id": PROJECT_ID,
+        "repo_url": REPO_URL,
+        "force": False,
+        **extra,
+    }
+
+
+def make_deleter(
+    repo: Path,
+    tmp_path: Path,
+    *,
+    is_cloning: Callable[[str], bool] | None = None,
+    sizes: Any = None,
+) -> tuple[CloneDeleter, Executor]:
+    data = tmp_path / "data"
+    executor = Executor(repo.parent, Recorder(), data_dir=data)
+    locks: dict[Path, asyncio.Lock] = {}
+
+    def lock_for(path: Path) -> asyncio.Lock:
+        return locks.setdefault(path, asyncio.Lock())
+
+    deleter = CloneDeleter(
+        repo.parent,
+        data,
+        executor,
+        is_cloning or (lambda _project_id: False),
+        lock_for,
+        sizes=sizes,
+    )
+    return deleter, executor
+
+
+async def wait_for(predicate: Callable[[], object], timeout: float = 10.0) -> None:
+    for _ in range(int(timeout / 0.05)):
+        if predicate():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+async def add_worktrees(repo: Path, tmp_path: Path) -> Path:
+    """The project's cards, epics and discover worktrees, as a job would leave them on disk."""
+    data = tmp_path / "data"
+    root = data / "worktrees" / PROJECT_ID
+    (root / "cards").mkdir(parents=True)
+    (root / "epics").mkdir(parents=True)
+    await git_tool.worktree_add(repo, root / "cards" / "task-1", "card-1", new_branch=True, start="main")
+    await git_tool.worktree_add(repo, root / "epics" / "e-1", "epic-1", new_branch=True, start="main")
+    subprocess.run(["git", "worktree", "add", "--detach", str(root / "discover"), "main"], cwd=repo, check=True)
+    return root
+
+
+async def test_clean_clone_and_every_worktree_are_removed(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    root = await add_worktrees(repo, tmp_path)
+    bystander = repo.parent / "other-project"
+    bystander.mkdir()
+    (bystander / "keep.txt").write_text("keep")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg())
+
+    assert result["type"] == "CLONE_DELETE_RESULT"
+    assert (result["request_id"], result["project_id"], result["status"]) == (REQUEST_ID, PROJECT_ID, DELETED)
+    assert not repo.exists()
+    assert not root.exists()
+    # Nothing outside the clone and the project's worktrees is touched.
+    assert (bystander / "keep.txt").read_text() == "keep"
+
+
+async def test_second_deletion_reports_not_found(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    deleter, _ = make_deleter(repo, tmp_path)
+    assert (await deleter.delete(delete_msg()))["status"] == DELETED
+    second = await deleter.delete(delete_msg())
+    assert second["status"] == NOT_FOUND and not repo.exists()
+
+
+async def test_active_job_blocks_even_with_force_and_is_listed(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    deleter, executor = make_deleter(repo, tmp_path)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}]))
+    await wait_for(lambda: executor.active_jobs_of(PROJECT_ID))
+
+    result = await deleter.delete(delete_msg(force=True))
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS
+    assert result["active_jobs"] == [{"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}]
+    assert repo.exists()
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+
+
+async def test_clone_in_flight_and_discover_turn_block_the_deletion(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    deleter, executor = make_deleter(repo, tmp_path, is_cloning=lambda project_id: project_id == PROJECT_ID)
+    cloning = await deleter.delete(delete_msg(force=True))
+    assert cloning["status"] == BLOCKED_ACTIVE_JOBS and cloning["active_jobs"] == []
+    assert repo.exists()
+
+    deleter, executor = make_deleter(repo, tmp_path)
+    worktree = DiscoverWorktree(tmp_path / "data", repo, PROJECT_ID)
+    worktree.active = 1
+    executor._worktrees[PROJECT_ID] = worktree
+    discover = await deleter.delete(delete_msg(force=True))
+    assert discover["status"] == BLOCKED_ACTIVE_JOBS and discover["active_jobs"] == []
+    assert repo.exists()
+
+
+async def test_dirty_clone_blocks_the_normal_deletion(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    (repo / "notes.txt").write_text("wip")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg())
+
+    assert result["status"] == BLOCKED_GIT_PENDING
+    [issue] = result["git_issues"]
+    assert (issue["path"], issue["scope"], issue["dirty"]) == (str(repo), "clone", True)
+    assert repo.exists()
+
+
+async def test_unpushed_branch_blocks_the_normal_deletion(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    run_git(repo, "commit", "--quiet", "--allow-empty", "-m", "local work")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg())
+
+    assert result["status"] == BLOCKED_GIT_PENDING
+    [issue] = result["git_issues"]
+    assert issue["unpushed_branches"] == ["main"] and issue["dirty"] is False
+
+
+async def test_stash_blocks_the_normal_deletion(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    (repo / "wip.txt").write_text("x")
+    run_git(repo, "stash", "push", "--quiet", "--include-untracked", "-m", "wip")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg())
+
+    assert result["status"] == BLOCKED_GIT_PENDING
+    [issue] = result["git_issues"]
+    assert (issue["stash_count"], issue["dirty"], issue["unpushed_branches"]) == (1, False, [])
+
+
+async def test_dirty_worktree_blocks_the_normal_deletion(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    root = await add_worktrees(repo, tmp_path)
+    card = root / "cards" / "task-1"
+    (card / "leftover.txt").write_text("wip")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg())
+
+    assert result["status"] == BLOCKED_GIT_PENDING
+    [issue] = result["git_issues"]
+    assert (issue["path"], issue["scope"], issue["dirty"]) == (str(card), "worktree", True)
+    assert repo.exists() and card.exists()
+
+
+async def test_force_ignores_only_git_pending(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    root = await add_worktrees(repo, tmp_path)
+    (repo / "notes.txt").write_text("wip")
+    (root / "cards" / "task-1" / "leftover.txt").write_text("wip")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    assert (await deleter.delete(delete_msg()))["status"] == BLOCKED_GIT_PENDING
+
+    result = await deleter.delete(delete_msg(force=True))
+    assert result["status"] == DELETED
+    assert not repo.exists() and not root.exists()
+
+
+async def test_a_path_escaping_the_root_is_refused_before_any_removal(repo: Path, tmp_path: Path) -> None:
+    deleter, _ = make_deleter(repo, tmp_path)
+    result = await deleter.delete(delete_msg(project_id="../outside"))
+    assert result["status"] == ERROR and repo.exists()
+
+    # A symlink at the clone's place is refused instead of followed.
+    root = tmp_path / "symlink-root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    (root / "repo").symlink_to(outside)
+    executor = Executor(root, Recorder(), data_dir=tmp_path / "symlink-data")
+    unsafe = CloneDeleter(root, tmp_path / "symlink-data", executor, lambda _: False, lambda _: asyncio.Lock())
+    result = await unsafe.delete(delete_msg())
+    assert result["status"] == ERROR
+    assert (outside / "keep.txt").read_text() == "keep" and (root / "repo").is_symlink()
+
+
+async def test_a_worktrees_path_escaping_the_data_dir_is_refused(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    data = tmp_path / "data"
+    (data / "worktrees").mkdir(parents=True)
+    outside = tmp_path / "outside-worktrees"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    (data / "worktrees" / PROJECT_ID).symlink_to(outside)
+    executor = Executor(repo.parent, Recorder(), data_dir=data)
+    deleter = CloneDeleter(repo.parent, data, executor, lambda _: False, lambda _: asyncio.Lock())
+
+    result = await deleter.delete(delete_msg(force=True))
+
+    assert result["status"] == ERROR
+    assert repo.exists() and (outside / "keep.txt").read_text() == "keep"
+
+
+async def test_an_origin_that_is_not_the_projects_is_refused(repo: Path, tmp_path: Path) -> None:
+    run_git(repo, "remote", "set-url", "origin", "https://github.com/acme/other.git")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg(force=True))
+
+    assert result["status"] == ERROR and repo.exists()
+
+
+async def test_without_repo_url_the_clone_is_resolved_from_the_known_worktrees(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    deleter, executor = make_deleter(repo, tmp_path)
+    executor.worktrees_of(PROJECT_ID, repo)
+
+    result = await deleter.delete(delete_msg(repo_url=None))
+
+    assert result["status"] == DELETED and not repo.exists()
+
+
+async def test_missing_ids_are_an_error() -> None:
+    executor = Executor(Path("."), Recorder())
+    deleter = CloneDeleter(Path("."), Path("."), executor, lambda _: False, lambda _: asyncio.Lock())
+    result = await deleter.delete({"type": "CLONE_DELETE", "request_id": "", "project_id": ""})
+    assert result["status"] == ERROR and "request_id" in result["message"]
+
+
+async def test_size_measurement_of_the_project_is_cancelled(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+
+    class Meter:
+        def __init__(self) -> None:
+            self.cancelled: list[str] = []
+
+        def cancel(self, project_id: str) -> None:
+            self.cancelled.append(project_id)
+
+    meter = Meter()
+    deleter, _ = make_deleter(repo, tmp_path, sizes=meter)
+    assert (await deleter.delete(delete_msg()))["status"] == DELETED
+    assert meter.cancelled == [PROJECT_ID]
+
+
+async def test_the_cloner_lock_keeps_a_clone_and_a_deletion_apart(repo: Path, tmp_path: Path) -> None:
+    push_main(repo, tmp_path)
+    data = tmp_path / "data"
+    executor = Executor(repo.parent, Recorder(), data_dir=data)
+    cloner = Cloner(repo.parent, Recorder())
+    deleter = CloneDeleter(repo.parent, data, executor, cloner.is_active, cloner.destination_lock)
+
+    async with cloner.destination_lock(repo):
+        task = asyncio.create_task(deleter.delete(delete_msg(force=True)))
+        await asyncio.sleep(0.1)
+        assert repo.exists()  # waiting for the destination lock
+    result = await task
+    assert result["status"] == DELETED and not repo.exists()
+
+
+@pytest.mark.parametrize("force", [False, True])
+async def test_discover_worktree_is_inspected_too(repo: Path, tmp_path: Path, force: bool) -> None:
+    push_main(repo, tmp_path)
+    root = await add_worktrees(repo, tmp_path)
+    (root / "discover" / "leftover.txt").write_text("wip")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg(force=force))
+
+    if force:
+        assert result["status"] == DELETED
+    else:
+        assert result["status"] == BLOCKED_GIT_PENDING
+        assert any(issue["path"] == str(root / "discover") for issue in result["git_issues"])

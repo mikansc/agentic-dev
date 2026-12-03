@@ -411,6 +411,8 @@ class Executor:
         self._targets: dict[str, str] = {}
         # Card (project id, task id) of each running card job: a new job of the same card supersedes the older ones.
         self._cards: dict[str, tuple[str, str]] = {}
+        # Project of each running job (v11): lets a CLONE_DELETE see the jobs that block it.
+        self._project_of: dict[str, str] = {}
         self.supersede_timeout = SUPERSEDE_TIMEOUT
         # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
         self.on_jobs_change: Callable[[], None] = lambda: None
@@ -510,6 +512,38 @@ class Executor:
     def described_jobs(self) -> list[dict[str, str]]:
         return [self._described[job_id] for job_id in self._tasks if job_id in self._described]
 
+    def active_jobs_of(self, project_id: str) -> list[dict[str, str]]:
+        """Running jobs of the project, as CLONE_DELETE_RESULT.active_jobs (v11, D4): job id, kind and label."""
+        jobs: list[dict[str, str]] = []
+        for job_id in self._tasks:
+            if self._project_of.get(job_id) != project_id:
+                continue
+            info = self._described.get(job_id)
+            if info is not None:
+                jobs.append({"job_id": job_id, "kind": info["kind"], "label": info["label"]})
+        return jobs
+
+    def discover_turn_active(self, project_id: str) -> bool:
+        """Whether a discover turn is reading the project's worktree (v11): it blocks the deletion too."""
+        worktree = self._worktrees.get(project_id)
+        return worktree is not None and worktree.active > 0
+
+    async def known_clone(self, project_id: str) -> Path | None:
+        """The project's clone known from a job or a worktree left on disk; None when nothing is known (D11)."""
+        if (worktrees := self._job_worktrees.get(project_id)) is not None:
+            return worktrees.origin
+        if (worktree := self._worktrees.get(project_id)) is not None:
+            return worktree.origin
+        known = await self._known_worktrees(project_id)
+        return None if known is None else known.origin
+
+    def forget_project(self, project_id: str, clone: Path | None = None) -> None:
+        """Drops the caches of a project whose clone was deleted (v11), so the next job starts clean."""
+        self._job_worktrees.pop(project_id, None)
+        self._worktrees.pop(project_id, None)
+        if clone is not None:
+            self._pruned.discard(clone)
+
     def submit(self, message: dict[str, Any]) -> None:
         job_id = str(message["job_id"])
         handlers = {
@@ -531,6 +565,8 @@ class Executor:
             self._cards[job_id] = card
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
+        if project_id := message.get("project_id"):
+            self._project_of[job_id] = str(project_id)
         self._described[job_id] = describe_job(message)
         self._targets[job_id] = target
         task.add_done_callback(lambda _: self._job_done(job_id))
@@ -540,6 +576,7 @@ class Executor:
         self._tasks.pop(job_id, None)
         self._described.pop(job_id, None)
         self._cards.pop(job_id, None)
+        self._project_of.pop(job_id, None)
         target = self._targets.pop(job_id, "?")
         logger.info("Job %s left the runner: %s (slots %d/%d)", job_id, target, self.slots.active, self.slots.limit)
         # Only running card and epic jobs hold slots: more taken slots than them means one leaked.

@@ -11,7 +11,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from agentic_runner import __version__, repos
 from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
-from tests.conftest import PROJECT_ID, REPO_URL, card_job, git
+from tests.conftest import PROJECT_ID, REMOTE, REPO_URL, card_job, git
 
 
 def test_runner_endpoint_normalization() -> None:
@@ -78,9 +78,9 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         await asyncio.wait_for(client.registered.wait(), 5)
         # The clone's size is measured after each job, by the client's meter (D13).
         assert client.executor.on_clone_used == client.sizes.request
-        # Protocol 10: one session per machine, with the clones under the root (D5, D17) and detected harnesses.
+        # Protocol 11: one session per machine, with the clones under the root (D5, D17) and detected harnesses.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 10
+        assert register["protocol_version"] == PROTOCOL_VERSION == 11
         assert isinstance(register["harnesses"], list)
         assert (register["version"], register["repos"]) == (__version__, ["acme/repo"])
         assert register["system_info"]["root_dir"] == str(repo.parent) and "repo_path" not in register["system_info"]
@@ -152,8 +152,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_10() -> None:
-    assert PROTOCOL_VERSION == 10
+def test_protocol_version_is_11() -> None:
+    assert PROTOCOL_VERSION == 11
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -457,6 +457,61 @@ async def test_clone_request_reports_repos_right_away_outside_the_slots(
         await asyncio.wait_for(task, 5)
 
 
+async def test_clone_delete_removes_the_clone_and_reports_repos_first(repo: Path) -> None:
+    """v11 (D1, D4): CLONE_DELETE_RESULT is correlated and comes after RUNNER_REPOS with the project gone."""
+    subprocess.run(["git", "init", "-q", "--bare", str(repo.parent / REMOTE)], check=True)
+    git(repo, "push", "--quiet", "--set-upstream", "origin", "main")
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await fake.connections[0].send(
+            json.dumps(
+                {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": PROJECT_ID,
+                 "repo_url": REPO_URL, "force": False}
+            )
+        )
+        await wait_until(lambda: fake.of("CLONE_DELETE_RESULT"))
+        kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_REPOS", "CLONE_DELETE_RESULT")]
+        assert kinds == ["RUNNER_REPOS", "CLONE_DELETE_RESULT"]
+        assert fake.of("RUNNER_REPOS")[0]["repos"] == []
+        result = fake.of("CLONE_DELETE_RESULT")[0]
+        assert (result["request_id"], result["project_id"], result["status"]) == ("req-1", PROJECT_ID, "deleted")
+        assert not repo.exists()
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_clone_delete_is_blocked_by_git_pending_unless_forced(repo: Path) -> None:
+    """v11 (D4): a dirty clone blocks the normal deletion; `force` then skips only the git check."""
+    (repo / "notes.txt").write_text("wip")
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        request = {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": PROJECT_ID, "repo_url": REPO_URL}
+        await fake.connections[0].send(json.dumps({**request, "force": False}))
+        await wait_until(lambda: fake.of("CLONE_DELETE_RESULT"))
+        blocked = fake.of("CLONE_DELETE_RESULT")[0]
+        assert blocked["status"] == "blocked_git_pending"
+        assert blocked["git_issues"][0]["dirty"] is True
+        assert repo.exists()
+        await fake.connections[0].send(json.dumps({**request, "force": True}))
+        await wait_until(lambda: len(fake.of("CLONE_DELETE_RESULT")) == 2)
+        assert fake.of("CLONE_DELETE_RESULT")[1]["status"] == "deleted"
+        assert not repo.exists()
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
 async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """T037/T040: RUNNER_REGISTER reports the CLI harnesses detected in PATH at connection time."""
     monkeypatch.setattr(
@@ -467,7 +522,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 10
+        assert register["protocol_version"] == 11
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()
