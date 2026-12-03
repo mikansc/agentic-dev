@@ -831,6 +831,28 @@ class Orchestrator:
         if request.status == CloneStatus.AWAITING_CONFIRMATION:
             await clone_service.notify_request(owner_id, request.id, required_harnesses=required_harnesses)
 
+    @staticmethod
+    def _forget_served(conn: RunnerConnection, project_id: uuid.UUID) -> None:
+        """D6: a job found the clone gone, even if its RUNNER_REPOS has not been processed yet. Forgetting it
+        here stops a dispatch loop on the same machine before the clone is back."""
+        conn.projects = conn.projects - {project_id}
+
+    async def _return_card_to_clone_wait(self, session: AsyncSession, card: TaskCard) -> None:
+        """A card job failed with `clone_missing` before any agent ran (D6): not a definitive failure. The card
+        waits for a clone again (or in the queue when another machine already has it), from step 0."""
+        card.current_job_id = None
+        card.last_error = None
+        card.queued_at = None
+        owner_id = card.requested_by_id
+        if owner_id is None:
+            await self._enqueue_card(session, card, CardStatus.QUEUED, 0)
+            return
+        harnesses = await self._card_required_harnesses(session, card)
+        if self.connections.needs_clone(owner_id, card.project_id, harnesses=harnesses):
+            await self._wait_for_clone(session, card, owner_id, 0, required_harnesses=harnesses)
+            return
+        await self._enqueue_card(session, card, CardStatus.QUEUED, 0)
+
     async def resume_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
         """The clone the owner's items waited on is in place (RF-16): they go back to the queue, keeping their
         arrival order and restart step, and leave it through the normal dispatch; discover turns waiting
@@ -1524,7 +1546,18 @@ class Orchestrator:
             await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
-            if card is None or not conn.serves(card.project_id):
+            if card is None:
+                return
+            if msg.status == "failed" and msg.error_code == "clone_missing":
+                # D6: the clone vanished between dispatch and the job's first step. The card is not failed:
+                # it goes back to waiting for a clone, as a dispatch would, once the machine stops serving it.
+                if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
+                    logger.info("Ignoring stale clone_missing JOB_FINISHED for card %s", card.id)
+                    return
+                self._forget_served(conn, card.project_id)
+                await self._return_card_to_clone_wait(session, card)
+                return
+            if not conn.serves(card.project_id):
                 return
             if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
                 logger.info("Ignoring stale JOB_FINISHED for card %s", card.id)
@@ -1809,6 +1842,22 @@ class Orchestrator:
         if request.status == CloneStatus.AWAITING_CONFIRMATION:
             await clone_service.notify_request(owner_id, request.id, required_harnesses=required_harnesses)
 
+    async def _return_epic_to_clone_wait(self, session: AsyncSession, epic: Epic) -> None:
+        """An epic job failed with `clone_missing` before reaching the agents (D6): the job ends, the epic
+        keeps its action and goes back to waiting for a clone (its place in the queue is restored)."""
+        epic.job_id = None
+        if epic.job_action in epic_execution.SLOT_ACTIONS:
+            epic.job_queued_at = utcnow()
+        owner_id = epic.requested_by_id
+        harnesses = await self._epic_required_harnesses(session, epic)
+        if owner_id is not None and self.connections.needs_clone(
+            owner_id, epic.project_id, harnesses=harnesses
+        ):
+            await self._wait_epic_for_clone(session, epic, owner_id, required_harnesses=harnesses)
+            return
+        await session.commit()
+        await self.broadcast_epic(epic)
+
     async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
         """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
         project = await session.get(Project, epic.project_id)
@@ -1864,7 +1913,14 @@ class Orchestrator:
         logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
         async with db.session() as session:
             epic = await session.get(Epic, msg.epic_id)
-            if epic is None or not conn.serves(epic.project_id) or epic.job_id != msg.job_id:
+            if epic is None or epic.job_id != msg.job_id:
+                logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
+            elif msg.status == "failed" and msg.error_code == "clone_missing":
+                # D6: the job never reached the agents because the clone is gone. Not a failure of the epic:
+                # it waits for a clone again, and the owner's tabs show the confirmation.
+                self._forget_served(conn, epic.project_id)
+                await self._return_epic_to_clone_wait(session, epic)
+            elif not conn.serves(epic.project_id):
                 logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
             else:
                 # The machine ran a job of this project: /runners/me shows it as the last activity (D7).
@@ -1900,16 +1956,10 @@ class Orchestrator:
             idea.project_id, idea.id, await discover_service.active_turn_status(session, idea)
         )
 
-    async def dispatch_discover_turn(self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn) -> bool:
-        """Sends a committed running turn to the project's runner and broadcasts DISCOVER_UPDATED.
-
-        The requester has a machine online but none with the project's clone: the turn waits in
-        `waiting_clone` instead of failing (epic 3a00a718, D1, D2), and goes on after the clone (RF-16).
-
-        Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
-        False is returned; the outcome is committed either way.
-        """
-        step = StepSpec(
+    @staticmethod
+    def _discover_step(turn: DiscoverTurn) -> StepSpec:
+        """The turn's single step, rebuilt from the snapshot it was dispatched with."""
+        return StepSpec(
             step_index=0,
             agent_id=turn.agent_id or uuid.UUID(int=0),
             chain_previous=False,
@@ -1919,6 +1969,17 @@ class Orchestrator:
                 if k in StepSpec.model_fields and k != "agent_env" and not (k == "harness" and v is None)
             },
         )
+
+    async def dispatch_discover_turn(self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn) -> bool:
+        """Sends a committed running turn to the project's runner and broadcasts DISCOVER_UPDATED.
+
+        The requester has a machine online but none with the project's clone: the turn waits in
+        `waiting_clone` instead of failing (epic 3a00a718, D1, D2), and goes on after the clone (RF-16).
+
+        Without a runner, or when sending fails, the turn is finished as failed (no queue, R7) and
+        False is returned; the outcome is committed either way.
+        """
+        step = self._discover_step(turn)
         harnesses = required_harnesses([step])
         owner_id = turn.requested_by_id
         if (
@@ -2008,6 +2069,22 @@ class Orchestrator:
         if request.status == CloneStatus.AWAITING_CONFIRMATION:
             await clone_service.notify_request(owner_id, request.id, required_harnesses=required_harnesses)
 
+    async def _return_discover_to_clone_wait(
+        self, session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn
+    ) -> None:
+        """A turn failed with `clone_missing` before it started (D6): it goes back to `waiting_clone`, with the
+        owner's request opened if none waits for it. Without a requester it fails as a dispatch would."""
+        owner_id = turn.requested_by_id
+        if owner_id is None:
+            await discover_service.finish_turn(
+                session, idea, turn, DiscoverTurnStatus.FAILED, error=discover_service.NO_RUNNER
+            )
+            await session.commit()
+            await self._broadcast_conversation(session, idea)
+            return
+        harnesses = required_harnesses([self._discover_step(turn)])
+        await self._wait_discover_for_clone(session, idea, turn, owner_id, required_harnesses=harnesses)
+
     async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:
         """The PRD and decisions a technical turn works on (feature 029); empty for product ideas."""
         if idea.kind != IdeaKind.TECHNICAL:
@@ -2065,11 +2142,17 @@ class Orchestrator:
                 logger.info("Ignoring DISCOVER_FINISHED of unknown job %s", msg.job_id)
                 return
             idea = await discover_service.lock_idea(session, turn.idea_id)
-            if not conn.serves(idea.project_id):
-                return
             await session.refresh(turn)
             if turn.status != DiscoverTurnStatus.RUNNING:
                 logger.info("Ignoring stale DISCOVER_FINISHED for idea %s", idea.id)
+                return
+            if msg.status == "failed" and msg.error_code == "clone_missing":
+                # D6: the turn never reached the agent because the clone is gone. It waits for a clone again
+                # and stays the idea's active turn, exactly as a dispatch without a clone would.
+                self._forget_served(conn, idea.project_id)
+                await self._return_discover_to_clone_wait(session, idea, turn)
+                return
+            if not conn.serves(idea.project_id):
                 return
             # The machine ran a turn of this project: /runners/me shows it as the last activity (D7).
             await runner_service.touch_last_used(session, conn.runner_id, idea.project_id)

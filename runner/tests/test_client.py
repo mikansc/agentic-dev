@@ -113,6 +113,30 @@ async def test_reconnects_after_connection_drop(repo: Path) -> None:
         await asyncio.wait_for(task, 5)
 
 
+async def test_a_job_finding_the_clone_gone_reports_it_before_the_result(repo: Path) -> None:
+    """D1/D6: the fresh RUNNER_REPOS and CLONE_MISSING go out before the job's failure."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        shutil.rmtree(repo)
+        await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo ok"}])))
+        await wait_until(lambda: fake.of("JOB_FINISHED"))
+        kinds = [m["type"] for m in fake.received]
+        missing = kinds.index("CLONE_MISSING")
+        assert kinds.index("RUNNER_REPOS") < missing < kinds.index("JOB_FINISHED")
+        assert (fake.received[missing]["project_id"], fake.received[missing]["reason"]) == (PROJECT_ID, "missing")
+        assert fake.received[missing]["path"] == str(repo)
+        assert [m for m in fake.of("RUNNER_REPOS") if m["repos"] == []]
+        assert fake.of("JOB_FINISHED")[0]["error_code"] == "clone_missing"
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
 async def test_cancel_message_stops_job(repo: Path) -> None:
     fake = FakeServer()
     async with serve(fake.handler, "127.0.0.1", 0) as server:

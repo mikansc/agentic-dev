@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CloneRequest, CloneStatus
-from tests.conftest import issue_token, machine_online, run_db, sync_runner
+from tests.conftest import issue_token, machine_online, run_db, runner_online, sync_runner
 from tests.test_dispatch_requester import _card, _dispatches, _move, _project
 from tests.test_websocket_protocol import wait_for
 
@@ -109,3 +109,50 @@ def test_cancelling_a_waiting_card_leaves_the_request(client: TestClient) -> Non
         assert request.status == CloneStatus.AWAITING_CONFIRMATION
     # The machine left before the confirmation: the request is cancelled (D8, D22).
     wait_for(lambda: clone_requests(project)[0].status == CloneStatus.CANCELLED)
+
+
+def test_a_card_whose_clone_vanished_goes_back_to_waiting_for_it(client: TestClient) -> None:
+    """D6: a job that found the clone gone is not a definitive failure: the card waits for a new clone."""
+    project = _project(client)
+    card = _card(client, project["id"])
+    with runner_online(client, project) as runner:
+        assert _move(client, card)["status"] == "running"
+        [dispatch] = _dispatches(sync_runner(runner))
+        # The runner reports the folder gone (RUNNER_REPOS) and the classified failure before the result.
+        runner.send_json({"type": "RUNNER_REPOS", "repos": []})
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": card["id"],
+                "job_id": dispatch["job_id"],
+                "status": "failed",
+                "error_code": "clone_missing",
+            }
+        )
+        # No re-dispatch to the same machine: it no longer serves the project.
+        assert _dispatches(sync_runner(runner)) == []
+        assert card_of(client, card)["status"] == "waiting_clone"
+        [request] = clone_requests(project)
+        assert request.status == CloneStatus.AWAITING_CONFIRMATION
+
+
+def test_a_clone_missing_result_before_runner_repos_also_forgets_the_machine(client: TestClient) -> None:
+    """D6: the orchestrator removes the project from `conn.projects` itself, so a missing RUNNER_REPOS
+    cannot leave the card in a dispatch loop on the machine without the clone."""
+    project = _project(client)
+    card = _card(client, project["id"])
+    with runner_online(client, project) as runner:
+        assert _move(client, card)["status"] == "running"
+        [dispatch] = _dispatches(sync_runner(runner))
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": card["id"],
+                "job_id": dispatch["job_id"],
+                "status": "failed",
+                "error_code": "clone_missing",
+            }
+        )
+        assert _dispatches(sync_runner(runner)) == []
+        assert card_of(client, card)["status"] == "waiting_clone"
+        assert clone_requests(project)[0].status == CloneStatus.AWAITING_CONFIRMATION

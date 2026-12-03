@@ -104,6 +104,8 @@ class RunnerClient:
         # worktrees add to the total (v11, epic 2866c246, D5).
         self.sizes = SizeMeter(self.send, data_dir=self.executor.data_dir)
         self.executor.on_clone_used = self.sizes.request
+        # A job found the clone gone or unusable (v11, D6): the cloud forgets the project and asks again.
+        self.executor.on_clone_missing = self._clone_missing
         # CLONE_DELETE (v11): removes the clone and the project's worktrees behind the Cloner's destination
         # lock, after the job checks (D4).
         self.deleter = CloneDeleter(
@@ -303,6 +305,20 @@ class RunnerClient:
         """A clone is in place: the cloud learns of it right away (RF-15), then of its size (D13)."""
         await self.report_repos()
         self.sizes.request(project_id, path)
+
+    async def _clone_missing(self, project_id: str, repo_url: str, reason: str, path: Path | None) -> None:
+        """A job found the project's clone gone or unusable (v11, D1, D6): the fresh RUNNER_REPOS goes first, so
+        the cloud forgets the served project, then CLONE_MISSING classifies why."""
+        await self.report_repos(always=True)
+        await self.send(
+            {
+                "type": "CLONE_MISSING",
+                "project_id": project_id,
+                "repo_url": repo_url or None,
+                "reason": reason,
+                "path": str(path) if path is not None else None,
+            }
+        )
 
     async def _handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")

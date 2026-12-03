@@ -32,7 +32,8 @@ def test_machine_without_the_clone_can_clone(client: TestClient) -> None:
         assert machine["runner_name"] == "laptop" and machine["online"] is True
         assert machine["path"] == "/home/dev/code/demo"
         assert (machine["cloned"], machine["clone"], machine["can_clone"]) == (False, None, True)
-        assert (machine["size_bytes"], machine["measured_at"]) == (None, None)
+        assert (machine["size_bytes"], machine["worktrees_size_bytes"], machine["measured_at"]) == (None, None, None)
+        assert (machine["removed_externally_at"], machine["removal_reason"]) == (None, None)
         assert (machine["dirty"], machine["branch"], machine["off_default_branch"]) == (None, None, False)
 
 
@@ -89,12 +90,19 @@ def test_progress_result_and_size_reach_the_row(client: TestClient) -> None:
             assert (done["cloned"], done["clone"]["status"], done["can_clone"]) == (True, "succeeded", False)
 
             runner.send_json(
-                {"type": "REPO_STATS", "project_id": project["id"], "size_bytes": 5000, "measured_at": "2026-11-17T12:00:00Z"}
+                {
+                    "type": "REPO_STATS",
+                    "project_id": project["id"],
+                    "size_bytes": 5000,
+                    "worktrees_size_bytes": 700,
+                    "measured_at": "2026-11-17T12:00:00Z",
+                }
             )
             sized = _next_of(browser, "CLONE_STATE")["machine"]
             assert sized["size_bytes"] == 5000 and sized["measured_at"].startswith("2026-11-17T12:00:00")
+            assert sized["worktrees_size_bytes"] == 700
         [machine] = _clones(client, project)
-        assert (machine["cloned"], machine["size_bytes"]) == (True, 5000)
+        assert (machine["cloned"], machine["size_bytes"], machine["worktrees_size_bytes"]) == (True, 5000, 700)
 
 
 def test_another_users_machine_is_forbidden_and_not_listed(client: TestClient, login_as: Any) -> None:
