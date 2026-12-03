@@ -15,6 +15,9 @@ from agentic_runner.executor import Executor
 from agentic_runner.repo_stats import directory_size
 from tests.conftest import PROJECT_ID, REMOTE, REPO_URL, card_job, git
 
+# CLONE_DELETE carries the project id as a UUID (the runner canonicalizes it, v11); these tests use a real one.
+DELETE_PROJECT_ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+
 
 def test_runner_endpoint_normalization() -> None:
     assert runner_endpoint("http://localhost:8000") == "ws://localhost:8000/ws/runners"
@@ -579,7 +582,7 @@ async def test_clone_delete_removes_the_clone_and_reports_repos_first(repo: Path
         await asyncio.wait_for(client.registered.wait(), 5)
         await fake.connections[0].send(
             json.dumps(
-                {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": PROJECT_ID,
+                {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": DELETE_PROJECT_ID,
                  "repo_url": REPO_URL, "force": False}
             )
         )
@@ -588,7 +591,7 @@ async def test_clone_delete_removes_the_clone_and_reports_repos_first(repo: Path
         assert kinds == ["RUNNER_REPOS", "CLONE_DELETE_RESULT"]
         assert fake.of("RUNNER_REPOS")[0]["repos"] == []
         result = fake.of("CLONE_DELETE_RESULT")[0]
-        assert (result["request_id"], result["project_id"], result["status"]) == ("req-1", PROJECT_ID, "deleted")
+        assert (result["request_id"], result["project_id"], result["status"]) == ("req-1", DELETE_PROJECT_ID, "deleted")
         assert not repo.exists()
         stop.set()
         await fake.connections[0].close()
@@ -605,7 +608,7 @@ async def test_clone_delete_is_blocked_by_git_pending_unless_forced(repo: Path) 
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        request = {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": PROJECT_ID, "repo_url": REPO_URL}
+        request = {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": DELETE_PROJECT_ID, "repo_url": REPO_URL}
         await fake.connections[0].send(json.dumps({**request, "force": False}))
         await wait_until(lambda: fake.of("CLONE_DELETE_RESULT"))
         blocked = fake.of("CLONE_DELETE_RESULT")[0]
