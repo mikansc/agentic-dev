@@ -71,6 +71,30 @@ async def is_clean(repo: Path) -> bool:
     return await _git(repo, "status", "--porcelain") == ""
 
 
+async def unpushed_branches(repo: Path) -> list[str]:
+    """Local branches with commits that no remote-tracking ref contains, sorted.
+
+    Both a branch ahead of its upstream and a branch without upstream are reported: deleting the clone would
+    lose those commits. A branch fully pushed (or merged into a remote) is left out. A repository without
+    remotes reports every branch with commits.
+    """
+    out = await _git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+    unpushed: list[str] = []
+    for branch in out.splitlines():
+        if not branch:
+            continue
+        code, count = await run_capture(["git", "rev-list", "--count", branch, "--not", "--remotes"], repo)
+        if code == 0 and int(count.strip() or "0") > 0:
+            unpushed.append(branch)
+    return unpushed
+
+
+async def stash_count(repo: Path) -> int:
+    """Number of stashes in the repository (`git stash list`)."""
+    out = await _git(repo, "stash", "list")
+    return len([line for line in out.splitlines() if line.strip()])
+
+
 async def detach(repo: Path) -> None:
     """Leaves the current branch for a detached HEAD on the same commit, freeing the branch for a worktree."""
     await _git(repo, "checkout", "--quiet", "--detach")
