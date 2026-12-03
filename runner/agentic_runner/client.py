@@ -100,8 +100,9 @@ class RunnerClient:
         # under the runner home let a restart remove a temporary folder a crashed clone left (D7).
         self.cloner = Cloner(root_dir, self.send, self._cloned, markers_dir=markers_dir)
         # Size of the clones on disk, measured in the background (REPO_STATS, D13): after a clone and after
-        # each job, turn or epic action that used the clone, outside the job slots (RNF-04).
-        self.sizes = SizeMeter(self.send)
+        # each job, turn or epic action that used the clone, outside the job slots (RNF-04). The project's
+        # worktrees add to the total (v11, epic 2866c246, D5).
+        self.sizes = SizeMeter(self.send, data_dir=self.executor.data_dir)
         self.executor.on_clone_used = self.sizes.request
         # CLONE_DELETE (v11): removes the clone and the project's worktrees behind the Cloner's destination
         # lock, after the job checks (D4).
@@ -265,6 +266,39 @@ class RunnerClient:
             await self.send(payload)
             logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
+    async def _measure_rescanned_projects(self, projects: Any) -> None:
+        """Measures each project the cloud asked for in RUNNER_RESCAN (v11, D5), in the background.
+
+        A project whose clone is missing, is not a clone or points to another repository gets CLONE_MISSING
+        instead, so the cloud can show it as unusable; a malformed entry is ignored without failing the
+        session, since the RUNNER_REPOS above already carried what the root has."""
+        if not isinstance(projects, list):
+            return
+        for project in projects:
+            if not isinstance(project, dict):
+                continue
+            project_id = str(project.get("project_id") or "")
+            repo_url = str(project.get("repo_url") or "")
+            if not project_id or not repo_url:
+                continue
+            location = await repos.locate_clone(self.root_dir, repo_url)
+            if location.usable:
+                assert location.path is not None  # a usable clone always has its folder
+                self.sizes.request(project_id, location.path)
+                continue
+            await self.send(
+                {
+                    "type": "CLONE_MISSING",
+                    "project_id": project_id,
+                    "repo_url": repo_url,
+                    "reason": location.reason,
+                    "path": str(location.path) if location.path is not None else None,
+                }
+            )
+            logger.warning(
+                "Clone of project %s unusable on %s: %s", project_id, self.root_dir, location.reason
+            )
+
     async def _cloned(self, project_id: str, path: Path) -> None:
         """A clone is in place: the cloud learns of it right away (RF-15), then of its size (D13)."""
         await self.report_repos()
@@ -293,9 +327,11 @@ class RunnerClient:
             await self.send(result)
         elif kind == "RUNNER_RESCAN":
             # "Verificar agora" (RF-26): the root is read on demand; a clone made by hand is reported here
-            # because there is no periodic scan (epic 2866c246, D5).
+            # because there is no periodic scan (epic 2866c246, D5). The projects in the message are measured
+            # in the background, and one whose clone is unusable is reported as CLONE_MISSING (v11).
             self.on_status("rescan requested")
             await self.report_repos(always=True)
+            await self._measure_rescanned_projects(message.get("projects"))
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")

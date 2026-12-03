@@ -2,6 +2,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from agentic_runner import __version__
 from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
+from agentic_runner.repo_stats import directory_size
 from tests.conftest import PROJECT_ID, REMOTE, REPO_URL, card_job, git
 
 
@@ -369,6 +371,93 @@ async def test_rescan_reports_a_clone_made_by_hand_right_away(repo: Path, tmp_pa
         assert client.repos == ["acme/api", "acme/repo"]
         stop.set()
         await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_measures_the_requested_projects_with_their_worktrees(repo: Path) -> None:
+    """v11 (D5): RUNNER_RESCAN answers RUNNER_REPOS and measures each requested clone plus its worktrees."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        worktrees = client.executor.data_dir / "worktrees" / PROJECT_ID
+        worktrees.mkdir(parents=True)
+        (worktrees / "work.bin").write_bytes(b"x" * 50_000)
+        await fake.connections[0].send(
+            json.dumps(
+                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID, "repo_url": REPO_URL}]}
+            )
+        )
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_REPOS", "REPO_STATS")]
+        assert kinds == ["RUNNER_REPOS", "REPO_STATS"]
+        stats = fake.of("REPO_STATS")[0]
+        assert stats["project_id"] == PROJECT_ID
+        assert stats["worktrees_size_bytes"] >= 50_000
+        assert stats["size_bytes"] == directory_size(repo) + stats["worktrees_size_bytes"]
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_reports_an_unusable_clone_as_clone_missing(repo: Path) -> None:
+    """v11 (D1): a requested project without a usable clone gets CLONE_MISSING instead of a measurement."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        await fake.connections[0].send(
+            json.dumps(
+                {
+                    "type": "RUNNER_RESCAN",
+                    "projects": [
+                        {"project_id": PROJECT_ID, "repo_url": "https://github.com/acme/absent"},
+                    ],
+                }
+            )
+        )
+        await wait_until(lambda: fake.of("CLONE_MISSING"))
+        missing = fake.of("CLONE_MISSING")[0]
+        assert (missing["project_id"], missing["reason"]) == (PROJECT_ID, "missing")
+        assert missing["path"] == str(repo.parent / "absent")
+        # The message loop and the session stay healthy; nothing is measured for the missing clone.
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
+        await wait_until(lambda: client.executor.slots.limit == 4)
+        await asyncio.sleep(0.2)
+        assert fake.of("REPO_STATS") == []
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_measures_off_the_message_loop(repo: Path) -> None:
+    """RF-31: walking the disk runs in a thread; RUNNER_REPOS and the heartbeat never wait for it."""
+    started, release = threading.Event(), threading.Event()
+
+    def slow(_: Path) -> int:
+        started.set()
+        release.wait(5)
+        return 1
+
+    fake = FakeServer(max_parallel=1)
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        client.sizes.measure = slow
+        ws = fake.connections[0]
+        await ws.send(
+            json.dumps(
+                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID, "repo_url": REPO_URL}]}
+            )
+        )
+        await asyncio.to_thread(started.wait, 5)
+        # The answer to the rescan is already out while the disk is being walked.
+        assert fake.of("RUNNER_REPOS")
+        assert client.registered.is_set()
+        await ws.send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
+        await wait_until(lambda: client.executor.slots.limit == 4)
+        release.set()
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        assert fake.of("REPO_STATS")[0]["size_bytes"] == 1
+        stop.set()
+        await ws.close()
         await asyncio.wait_for(task, 5)
 
 
