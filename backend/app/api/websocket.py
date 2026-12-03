@@ -23,6 +23,8 @@ from app.schemas.ws_messages import (
     MIN_RUNNER_PROTOCOL_VERSION,
     AgentRunFinished,
     AgentRunStarted,
+    CloneDeleteResult,
+    CloneMissing,
     CloneProgress,
     CloneResult,
     DiscoverFinished,
@@ -274,6 +276,21 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     await clone_result(conn, msg)
                 case RepoStats():
                     await repo_stats(conn, msg)
+                case CloneDeleteResult():
+                    # v11 (epic 2866c246, D1): the correlated answer to a CLONE_DELETE. A result nobody waits
+                    # for (already timed out, or from another machine) is dropped without failing the session.
+                    if not manager.resolve_clone_delete(conn, msg):
+                        logger.info("Discarding orphan CLONE_DELETE_RESULT %s", msg.request_id)
+                case CloneMissing():
+                    # v11 (D1): the clone is gone or unusable. The runner sends the updated RUNNER_REPOS first;
+                    # the business reaction (job error, UI state) belongs to the monitoring flow.
+                    logger.warning(
+                        "Runner %s reports project %s clone as %s (%s)",
+                        conn.name,
+                        msg.project_id,
+                        msg.reason,
+                        msg.path,
+                    )
                 case RunnerDraining():
                     # `agentic-runner stop` waits for the running jobs: new ones go elsewhere or stay queued (D9).
                     conn.draining = True

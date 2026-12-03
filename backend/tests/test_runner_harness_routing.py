@@ -135,7 +135,7 @@ def test_v10_registration_persists_cli_harnesses_and_rescan_updates_and_drains_q
         # Rescan reports agy gone -> GET /runners/me updates, browser gets RUNNER_STATUS,
         # and a new agy card fails fast instead of dispatching.
         assert client.post(f"/api/v1/projects/{project['id']}/clones/{reg['runner_id']}/rescan").status_code == 202
-        assert sync_runner(ws) == [{"type": "RUNNER_RESCAN"}]
+        assert sync_runner(ws) == [{"type": "RUNNER_RESCAN", "projects": []}]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["claude"]})
         sync_runner(ws)
         status_event = next_of(browser, "RUNNER_STATUS")
@@ -154,7 +154,7 @@ def test_v10_registration_persists_cli_harnesses_and_rescan_updates_and_drains_q
         # Wait: when a card is queued offline, and runner connects with only claude, drain_queue fails fast.
         # Here let's verify rescan restoring agy updates GET /runners/me and notifies browser!
         assert client.post(f"/api/v1/projects/{project['id']}/clones/{reg['runner_id']}/rescan").status_code == 202
-        assert sync_runner(ws) == [{"type": "RUNNER_RESCAN"}]
+        assert sync_runner(ws) == [{"type": "RUNNER_RESCAN", "projects": []}]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["agy", "claude"]})
         sync_runner(ws)
         assert next_of(browser, "RUNNER_STATUS")["online"] is True
@@ -214,7 +214,7 @@ def test_rescan_adding_harness_drains_queued_card_via_periodic_or_rescan_repos(c
 
         run_db(set_queued)
         assert client.post(f"/api/v1/projects/{project['id']}/clones/{reg['runner_id']}/rescan").status_code == 202
-        assert sync_runner(ws) == [{"type": "RUNNER_RESCAN"}]
+        assert sync_runner(ws) == [{"type": "RUNNER_RESCAN", "projects": []}]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["agy"]})
         dispatched = _dispatches(sync_runner(ws))
         assert [d["task_id"] for d in dispatched] == [card["id"]]
