@@ -6,7 +6,9 @@ import { queryKeys } from './useWebSocket';
 
 /** A machine silent for longer than this is offline, as the backend's heartbeat timeout (D14). */
 export const RUNNER_OFFLINE_AFTER_MS = 30_000;
-/** How often the list refetches, keeping `last_seen_at` fresh between RUNNER_STATUS events. */
+/** How often the machines list refetches, keeping `last_seen_at` fresh between RUNNER_STATUS events. This is the
+ * only polling of the screen: sizes and project details are refreshed on demand, after a rescan or a clone event
+ * (epic 2866c246, D5). */
 export const RUNNERS_REFETCH_MS = 10_000;
 /** How often the 30 s rule is checked again locally. */
 export const RUNNERS_TICK_MS = 5_000;

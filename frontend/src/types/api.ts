@@ -815,10 +815,39 @@ export function modelLabel(model: ModelRef | null): string {
   return model?.title ?? 'modelo padrão';
 }
 
-/** A project a runner machine serves: its repository is cloned under the runner's root folder. */
+/** Why the runner found no usable clone under its root folder (epic 2866c246, D6). */
+export type CloneRemovalReason = 'missing' | 'invalid_git' | 'origin_mismatch';
+
+/** A project a runner machine serves: its repository is cloned under the runner's root folder (D7). */
 export interface RunnerProject {
   id: string;
   name: string;
+  /** Repository folder name (`<repo>` of `<root>/<repo>`); null when the project's URL is unusable. */
+  repo_name: string | null;
+  /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
+  path: string | null;
+  /** Total of the clone and its job worktrees, measured on demand (D5). */
+  size_bytes: number | null;
+  /** Part of `size_bytes` taken by the project's job worktrees. */
+  worktrees_size_bytes: number | null;
+  measured_at: string | null;
+  /** Last job of the project that ran on the machine; the measurement when there was none. */
+  last_activity_at: string | null;
+  /** The clone's checkout at the last measurement; null when the runner did not report it. */
+  dirty: boolean | null;
+  branch: string | null;
+  off_default_branch: boolean;
+  /** Online and on protocol v11+: the deletion button is enabled (epic 2866c246, D1, D7). */
+  can_delete: boolean;
+}
+
+/** A project whose folder was removed or invalidated outside the platform (D6, D7). */
+export interface RunnerRemovedProject {
+  id: string;
+  name: string;
+  path: string | null;
+  removed_externally_at: string;
+  removal_reason: CloneRemovalReason;
 }
 
 /** One of the current user's runner machines (GET /runners/me, D12). */
@@ -828,9 +857,15 @@ export interface RunnerMachine {
   /** Connected and heard from within the heartbeat timeout (30 s). */
   online: boolean;
   version: string | null;
+  /** v11 is the first protocol that understands CLONE_DELETE (D1); null when never reported. */
+  protocol_version: number | null;
   /** Last message from the machine; the moment it went offline when it is offline. */
   last_seen_at: string | null;
   projects: RunnerProject[];
+  /** Clone plus worktrees of every project served by the machine. */
+  total_size_bytes: number;
+  /** Projects whose folder disappeared outside the platform, still warned about (D6, D7). */
+  removed_projects: RunnerRemovedProject[];
   /** Card and epic jobs the machine runs at once, 1 to 8. */
   max_parallel: number;
   active_jobs: number;
@@ -890,9 +925,14 @@ export interface MachineClone {
   online: boolean;
   /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
   path: string | null;
+  /** Repository folder name the user repeats to force a deletion (D3); null when the URL is unusable. */
+  repo_name: string | null;
   cloned: boolean;
   clone: CloneRequestInfo | null;
+  /** Clone plus job worktrees (D5). */
   size_bytes: number | null;
+  /** Part of `size_bytes` taken by the project's job worktrees. */
+  worktrees_size_bytes: number | null;
   measured_at: string | null;
   /** The clone's checkout at the last measurement; `dirty` null when the runner did not report it. */
   dirty: boolean | null;
@@ -902,6 +942,27 @@ export interface MachineClone {
   off_default_branch: boolean;
   /** Online, not cloned and no active request. */
   can_clone: boolean;
+  /** Cloned on an online machine on protocol v11+: "Excluir clone" is enabled (D1, D7). */
+  can_delete: boolean;
+  /** Set when the folder was removed or invalidated outside the platform (D6). */
+  removed_externally_at: string | null;
+  removal_reason: CloneRemovalReason | null;
+}
+
+/** A job of the project still running on the machine: it blocks the deletion even with force (D4). */
+export interface CloneActiveJob {
+  job_id: string;
+  kind: string;
+  label: string;
+}
+
+/** Uncommitted or unpushed state found before a deletion without `force` (D4). */
+export interface CloneGitIssue {
+  path: string;
+  scope: 'clone' | 'worktree';
+  dirty: boolean;
+  unpushed_branches: string[];
+  stash_count: number;
 }
 
 export interface ProjectClones {
