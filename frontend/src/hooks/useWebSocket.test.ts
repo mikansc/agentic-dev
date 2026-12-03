@@ -4,7 +4,31 @@ import { makeCard, makeRun } from '../test/utils';
 import type { Epic, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { discoverLogStore, MAX_DISCOVER_LOG_LINES } from './useDiscoverLog';
-import { applyServerEvent, queryKeys } from './useWebSocket';
+import { applyRunnerEvent, applyServerEvent, queryKeys } from './useWebSocket';
+import type { MachineClone } from '../types/api';
+
+function machine(overrides: Partial<MachineClone> = {}): MachineClone {
+  return {
+    runner_id: 'r1',
+    runner_name: 'laptop',
+    online: true,
+    path: '/code/demo',
+    repo_name: 'demo',
+    cloned: true,
+    clone: null,
+    size_bytes: 1024,
+    worktrees_size_bytes: 0,
+    measured_at: '2026-12-02T12:00:00Z',
+    dirty: false,
+    branch: 'main',
+    off_default_branch: false,
+    can_clone: false,
+    can_delete: true,
+    removed_externally_at: null,
+    removal_reason: null,
+    ...overrides,
+  };
+}
 
 describe('applyServerEvent', () => {
   it('moves updated cards on the board and drops archived ones', () => {
@@ -90,6 +114,31 @@ describe('applyServerEvent', () => {
     const client = new QueryClient();
     client.setQueryData(queryKeys.myRunners, []);
     applyServerEvent(client, 'p1', { type: 'RUNNER_STATUS', project_id: 'p1', online: true, runners: ['pc'] });
+    expect(client.getQueryState(queryKeys.myRunners)?.isInvalidated).toBe(true);
+  });
+
+  it('refetches the machines on CLONE_STATE and updates the project row (epic 2866c246, D5, D6)', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.myRunners, []);
+    client.setQueryData(queryKeys.projectClones('p1'), [machine({ cloned: false, can_delete: false, size_bytes: null })]);
+    applyServerEvent(client, 'p1', {
+      type: 'CLONE_STATE',
+      project_id: 'p1',
+      runner_id: 'r1',
+      machine: machine({ size_bytes: 2048, worktrees_size_bytes: 1024 }),
+    });
+    expect(client.getQueryState(queryKeys.myRunners)?.isInvalidated).toBe(true);
+    expect(client.getQueryData<MachineClone[]>(queryKeys.projectClones('p1'))?.[0]?.size_bytes).toBe(2048);
+  });
+
+  it('applies the runner-only socket events to the machines, including CLONE_STATE (D7)', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.myRunners, []);
+    applyRunnerEvent(client, { type: 'RUNNER_STATUS', project_id: null, online: true, runners: ['pc'] });
+    expect(client.getQueryState(queryKeys.myRunners)?.isInvalidated).toBe(true);
+
+    client.setQueryData(queryKeys.myRunners, []);
+    applyRunnerEvent(client, { type: 'CLONE_STATE', project_id: 'p1', runner_id: 'r1', machine: machine() });
     expect(client.getQueryState(queryKeys.myRunners)?.isInvalidated).toBe(true);
   });
 
