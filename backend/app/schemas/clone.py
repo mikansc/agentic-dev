@@ -35,8 +35,10 @@ class MachineCloneRead(BaseModel):
     # The machine reported the clone under its root folder (RUNNER_REPOS).
     cloned: bool
     clone: CloneRequestRead | None
-    # Last size measured (REPO_STATS, D13).
+    # Last size measured (REPO_STATS, D13); size_bytes is the total and worktrees_size_bytes the share of
+    # the project's worktrees on that machine (v11, epic 2866c246, D5).
     size_bytes: int | None
+    worktrees_size_bytes: int | None
     measured_at: datetime | None
     # The clone's checkout at the last measurement (RF-29): local changes and branch (None when detached or
     # unknown). Informative only: jobs run in their own worktrees.
