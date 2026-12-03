@@ -197,3 +197,20 @@ def test_0029_adds_the_epic_waiting_clone_timestamp(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(epics)")}
         assert "waiting_clone_at" not in columns
+
+
+def test_0033_adds_the_clone_lifecycle_columns_to_runner_repo_stats(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0033")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(runner_repo_stats)")}
+        # Every new value is nullable: older measurements keep working (D5, D6, D7).
+        for name in ("worktrees_size_bytes", "last_used_at", "removed_externally_at", "removal_reason"):
+            assert columns[name][3] == 0
+        assert columns["removal_reason"][2] == "VARCHAR(40)"
+
+    command.downgrade(cfg, "0032")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(runner_repo_stats)")}
+        assert not columns & {"worktrees_size_bytes", "last_used_at", "removed_externally_at", "removal_reason"}

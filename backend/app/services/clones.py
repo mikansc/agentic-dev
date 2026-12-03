@@ -274,9 +274,8 @@ async def record_stats(
     branch: str | None = None,
     worktrees_size_bytes: int | None = None,
 ) -> RunnerRepoStat | None:
-    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13) and its checkout
-    (local changes, branch; RF-29); None for an unknown project. `size_bytes` is the total and
-    `worktrees_size_bytes` the worktrees' share (v11, epic 2866c246, D5), None when not reported."""
+    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13), the worktrees
+    breakdown (v11, D5) and its checkout (local changes, branch; RF-29); None for an unknown project."""
     if await session.get(Project, project_id) is None:
         return None
     stat = await session.get(RunnerRepoStat, (runner_id, project_id))
