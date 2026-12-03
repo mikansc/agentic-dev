@@ -1,0 +1,255 @@
+"""Deletes a project's clone and worktrees safely when the cloud asks for it (protocol v11, epic 2866c246, D4).
+
+CLONE_DELETE names the project and, when known, the clone's `repo_url`; each deletion is answered with one
+correlated CLONE_DELETE_RESULT. The rules, in order:
+
+1. Strict confinement: the clone is exactly `<root>/<repo>` and the worktrees are exactly
+   `<data_dir>/worktrees/<project_id>` — a path that escapes its parent (symlink included) fails before
+   anything is removed (RNF-02, RNF-03).
+2. Active jobs block the deletion, with or without `force`: card, epic and discover jobs of the project and a
+   clone of it still in flight (RF-03). The result lists the jobs.
+3. Without `force`, pending git state blocks it too (RF-04): a dirty clone or worktree, a branch whose commits
+   are not on the remote, or a stash. `force` skips only this check (RF-05).
+4. The folders are removed in a thread (`asyncio.to_thread`), so heartbeats keep flowing (RNF-04). The
+   destination lock is the Cloner's, so a clone of the same folder never races the removal.
+
+`repo_url` may be absent (D11): the clone is then resolved from the project's worktrees left on disk.
+"""
+
+import asyncio
+import logging
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from agentic_runner.executor import Executor
+from agentic_runner.repos import normalize_remote, repo_name
+from agentic_runner.repo_stats import SizeMeter
+from agentic_runner.tools import git
+
+logger = logging.getLogger(__name__)
+
+# CLONE_DELETE_RESULT.status (v11, D1).
+DELETED = "deleted"
+NOT_FOUND = "not_found"
+BLOCKED_ACTIVE_JOBS = "blocked_active_jobs"
+BLOCKED_GIT_PENDING = "blocked_git_pending"
+ERROR = "error"
+# Folders of the project's worktrees inspected before the deletion: cards and epics have one folder per id,
+# discover is a single worktree.
+WORKTREE_FOLDERS = ("cards", "epics", "discover")
+
+
+def _valid_segment(value: str) -> bool:
+    """A single, safe path segment: never empty, never `.`/`..`, never a separator."""
+    return bool(value) and value not in (".", "..") and "/" not in value and "\\" not in value
+
+
+def _confined(path: Path, parent: Path) -> bool:
+    """Whether `path` resolves to a direct child of `parent`; a symlink escaping the parent is refused."""
+    try:
+        return path.resolve().parent == parent.resolve()
+    except OSError:
+        return False
+
+
+class CloneDeleter:
+    def __init__(
+        self,
+        root_dir: Path,
+        data_dir: Path,
+        executor: Executor,
+        is_cloning: Callable[[str], bool],
+        destination_lock: Callable[[Path], asyncio.Lock],
+        sizes: SizeMeter | None = None,
+    ) -> None:
+        self.root_dir = root_dir
+        self.data_dir = data_dir
+        self.executor = executor
+        # Whether a clone of the project is still in flight (Cloner.is_active, v11).
+        self.is_cloning = is_cloning
+        # The Cloner's lock per destination folder (RF-22): a removal waits for a clone of the same folder.
+        self.destination_lock = destination_lock
+        # A measurement of the clone is dropped before it is removed (v11, D4); None keeps the caller's.
+        self.sizes = sizes
+
+    async def delete(self, message: dict[str, Any]) -> dict[str, Any]:
+        """Carries out a CLONE_DELETE and returns its CLONE_DELETE_RESULT (sent by the client after RUNNER_REPOS)."""
+        request_id = str(message.get("request_id") or "")
+        project_id = str(message.get("project_id") or "")
+        base: dict[str, Any] = {
+            "type": "CLONE_DELETE_RESULT",
+            "request_id": request_id,
+            "project_id": project_id,
+        }
+        if not request_id or not project_id:
+            return self._result(base, ERROR, message="CLONE_DELETE sem request_id ou project_id")
+        if not _valid_segment(project_id):
+            return self._result(base, ERROR, message=f"project_id inválido: {project_id!r}")
+
+        repo_url = message.get("repo_url")
+        clone, error = await self._resolve_clone(
+            project_id, repo_url if isinstance(repo_url, str) and repo_url else None
+        )
+        if error is not None:
+            return self._result(base, ERROR, message=error)
+        worktrees = self._worktrees_path(project_id)
+        if worktrees is None:
+            return self._result(
+                base, ERROR, message=f"Worktrees fora de {self.data_dir / 'worktrees'}: {project_id!r} recusado"
+            )
+
+        jobs = self.executor.active_jobs_of(project_id)
+        if jobs or self.is_cloning(project_id) or self.executor.discover_turn_active(project_id):
+            return self._result(
+                base,
+                BLOCKED_ACTIVE_JOBS,
+                active_jobs=jobs,
+                message=self._busy_message(jobs, project_id),
+            )
+
+        if not message.get("force"):
+            issues = await self._git_issues(clone, worktrees)
+            if issues:
+                return self._result(
+                    base,
+                    BLOCKED_GIT_PENDING,
+                    git_issues=issues,
+                    message=(
+                        "Há alterações git não enviadas no clone ou nas worktrees: faça commit e push, "
+                        "remova o stash ou use Forçar para descartá-las."
+                    ),
+                )
+
+        # Nothing of the project should be measured while it is removed (v11): a late REPO_STATS would
+        # resurrect a size for a clone the cloud already considers deleted.
+        if self.sizes is not None:
+            self.sizes.cancel(project_id)
+        removed = await self._remove(clone, worktrees)
+        self.executor.forget_project(project_id, clone)
+        logger.info(
+            "Clone of project %s %s: clone=%s worktrees=%s",
+            project_id,
+            "deleted" if removed else "not found",
+            clone,
+            worktrees,
+        )
+        if removed:
+            return self._result(base, DELETED, message=None)
+        return self._result(base, NOT_FOUND, message="O clone e as worktrees do projeto não existem nesta máquina")
+
+    async def _resolve_clone(self, project_id: str, repo_url: str | None) -> tuple[Path | None, str | None]:
+        """The clone to delete, or the reason its path is refused (D10, D11). None when it is absent."""
+        if repo_url is not None:
+            expected, name = normalize_remote(repo_url), repo_name(repo_url)
+            if expected is None or name is None:
+                return None, f"URL de repositório inválida: {repo_url!r}"
+            path = self.root_dir / name
+            if not _confined(path, self.root_dir):
+                return None, f"Caminho fora da pasta raiz recusado: {path}"
+            if path.is_symlink():
+                return None, f"O caminho {path} é um link simbólico e não será removido"
+            if not path.exists():
+                return None, None
+            if not path.is_dir() or not (path / ".git").exists():
+                return None, f"{path} não é um clone do git; nada foi removido"
+            remote = await git.remote_url(path)
+            if normalize_remote(remote or "") != expected:
+                return None, f"O clone em {path} aponta para {remote or 'nenhum origin'}, esperado {expected}"
+            return path, None
+
+        # No repo_url (D11): fall back to the clone a previous job or a worktree left on disk.
+        known = await self.executor.known_clone(project_id)
+        if known is None:
+            return None, None
+        if not _confined(known, self.root_dir):
+            return None, f"Caminho fora da pasta raiz recusado: {known}"
+        if known.is_symlink():
+            return None, f"O caminho {known} é um link simbólico e não será removido"
+        return known, None
+
+    def _worktrees_path(self, project_id: str) -> Path | None:
+        """`<data_dir>/worktrees/<project_id>`, or None when it would resolve outside `<data_dir>/worktrees`."""
+        parent = self.data_dir / "worktrees"
+        path = parent / project_id
+        if not _confined(path, parent) or path.is_symlink():
+            return None
+        return path
+
+    def _busy_message(self, jobs: list[dict[str, str]], project_id: str) -> str:
+        if jobs:
+            return "Há jobs ativos neste projeto: " + "; ".join(job["label"] for job in jobs)
+        if self.is_cloning(project_id):
+            return "Um clone deste projeto está em andamento; aguarde o fim e tente de novo."
+        return "Um turno de discover está lendo a worktree deste projeto."
+
+    async def _git_issues(self, clone: Path | None, worktrees: Path) -> list[dict[str, Any]]:
+        """Pending git state of the clone and of every worktree, in the CLONE_GIT_ISSUE shape (RF-04)."""
+        issues: list[dict[str, Any]] = []
+        paths: list[tuple[Path, str]] = []
+        if clone is not None and clone.is_dir():
+            paths.append((clone, "clone"))
+        paths += [(path, "worktree") for path in self._worktree_paths(worktrees)]
+        for path, scope in paths:
+            issue = await self._git_issue(path, scope)
+            if issue is not None:
+                issues.append(issue)
+        return issues
+
+    @staticmethod
+    def _worktree_paths(worktrees: Path) -> list[Path]:
+        """The existing worktrees of cards, epics and discover; other leftovers are not git-checked."""
+        if not worktrees.is_dir():
+            return []
+        found: list[Path] = []
+        for folder in WORKTREE_FOLDERS:
+            base = worktrees / folder
+            if base.is_symlink():
+                continue
+            if folder == "discover":
+                if base.is_dir():
+                    found.append(base)
+                continue
+            if not base.is_dir():
+                continue
+            for entry in sorted(base.iterdir()):
+                if entry.is_dir() and not entry.is_symlink() and (entry / ".git").exists():
+                    found.append(entry)
+        return found
+
+    @staticmethod
+    async def _git_issue(path: Path, scope: str) -> dict[str, Any] | None:
+        """The pending state of one folder; None when there is nothing to lose or git cannot read it."""
+        try:
+            dirty = not await git.is_clean(path)
+            branches = await git.unpushed_branches(path)
+            stashes = await git.stash_count(path)
+        except (git.GitError, OSError) as exc:
+            logger.warning("Pending state of %s not read: %s", path, exc)
+            return None
+        if not (dirty or branches or stashes):
+            return None
+        return {
+            "path": str(path),
+            "scope": scope,
+            "dirty": dirty,
+            "unpushed_branches": branches,
+            "stash_count": stashes,
+        }
+
+    async def _remove(self, clone: Path | None, worktrees: Path) -> bool:
+        """Removes the clone and the project's worktrees, in a thread; returns whether anything was removed."""
+        removed = False
+        if clone is not None and clone.exists():
+            async with self.destination_lock(clone):
+                await asyncio.to_thread(shutil.rmtree, clone)
+            removed = True
+        if worktrees.exists():
+            await asyncio.to_thread(shutil.rmtree, worktrees)
+            removed = True
+        return removed
+
+    @staticmethod
+    def _result(base: dict[str, Any], status: str, **fields: Any) -> dict[str, Any]:
+        return {**base, "status": status, **fields}
