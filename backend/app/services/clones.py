@@ -269,16 +269,24 @@ async def record_stats(
 # ---------- the project settings (D11, D12) ----------
 
 
+def repo_name(project: Project) -> str | None:
+    """The repository folder name (`<repo>` of `<root>/<repo>`) the user repeats to force a deletion (D3)."""
+    try:
+        _, repo = parse_repo_url(project.repo_url)
+    except ValueError:
+        return None
+    return repo or None
+
+
 def clone_path(runner: Runner, project: Project) -> str | None:
     """`<root>/<repo>` on the machine, with the repository's case as `git clone` names the folder."""
     root = runner.system_info.get("root_dir")
     if not isinstance(root, str) or not root:
         return None
-    try:
-        _, repo = parse_repo_url(project.repo_url)
-    except ValueError:
+    name = repo_name(project)
+    if name is None:
         return None
-    return f"{root.rstrip('/')}/{repo}"
+    return f"{root.rstrip('/')}/{name}"
 
 
 def off_default_branch(stat: RunnerRepoStat | None, project: Project) -> bool:
@@ -311,6 +319,7 @@ async def machine_state(
         runner_name=runner.name,
         online=conn is not None,
         path=clone_path(runner, project),
+        repo_name=repo_name(project),
         cloned=cloned,
         clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
         size_bytes=stat.size_bytes if stat is not None else None,
@@ -319,6 +328,7 @@ async def machine_state(
         branch=stat.branch if stat is not None else None,
         off_default_branch=off_default_branch(stat, project),
         can_clone=conn is not None and not cloned and not in_flight,
+        can_delete=cloned and conn is not None and conn.supports_clone_delete,
     )
 
 
