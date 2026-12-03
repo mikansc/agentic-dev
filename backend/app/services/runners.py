@@ -194,7 +194,8 @@ async def touch_last_used(session: AsyncSession, runner_id: uuid.UUID, project_i
 
 def _repo_name(url: str) -> str | None:
     """`owner/repo` of the project's repository; None when the stored URL cannot be parsed."""
-    try:        owner, repo = parse_repo_url(url)
+    try:
+        owner, repo = parse_repo_url(url)
     except ValueError:
         return None
     return f"{owner}/{repo}"
