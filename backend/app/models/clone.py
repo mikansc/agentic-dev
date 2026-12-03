@@ -65,3 +65,11 @@ class RunnerRepoStat(Base):
     # `dirty` None: the runner did not report it (older runner, or git could not read the clone).
     dirty: Mapped[bool | None] = mapped_column(Boolean, default=None)
     branch: Mapped[str | None] = mapped_column(String(255), default=None)
+    # The clone was removed or invalidated outside the platform (D6): when it was noticed and why
+    # (`missing`, `invalid_git`, `origin_mismatch`). Cleared when a new clone is recognised.
+    removed_externally_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    removal_reason: Mapped[str | None] = mapped_column(String(40), default=None)
+    # Size of the project's job worktrees under the runner's data dir, measured with the clone (D5).
+    worktrees_size_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    # Last time a job used the clone (D7): set by the orchestrator when a job ends.
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
