@@ -90,6 +90,8 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
         projects = await runner_service.served_projects(session, msg.repos)
         harnesses = runner_service.normalize_harnesses(msg.harnesses, protocol_version=msg.protocol_version)
         runner = await runner_service.register(session, auth, msg, projects, harnesses)
+        # A machine that reconnects with the clone in place clears a warning left by an older session (D6).
+        await clone_service.clear_external_removals(session, runner.id, projects)
         conn = RunnerConnection(
             socket=websocket,
             runner_id=runner.id,
@@ -121,14 +123,27 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
         )
     async with db.session() as session:
         projects = await runner_service.served_projects(session, msg.repos)
+        added, removed = projects - conn.projects, conn.projects - projects
         await runner_service.set_repos(session, conn.runner_id, msg.repos, projects, harnesses=normalized_harnesses)
-    added, removed = projects - conn.projects, conn.projects - projects
+        # A project that vanished from the root folder without a manual deletion is an external removal (D6):
+        # RUNNER_REPOS can only say it is gone, so CLONE_MISSING, sent before the job result, refines the reason.
+        externally_removed: list[uuid.UUID] = []
+        for project_id in sorted(removed):
+            stat = await clone_service.mark_removed_externally(
+                session, conn.runner_id, project_id, "missing", overwrite_reason=False
+            )
+            if stat is not None:
+                externally_removed.append(project_id)
+        # A clone that reappeared (new clone, a clone made by hand, rescan) clears its warning (D6).
+        await clone_service.clear_external_removals(session, conn.runner_id, added)
     conn.projects = projects
     harnesses_changed = False
     if normalized_harnesses is not None:
         new_harnesses = frozenset(normalized_harnesses)
         harnesses_changed = new_harnesses != conn.harnesses
         conn.harnesses = new_harnesses
+    for project_id in externally_removed:
+        await clone_service.notify_state(conn.owner_id, project_id, conn.runner_id)
     await orchestrator.send_worktree_sync(conn, added)
     if added or removed or harnesses_changed:
         await orchestrator.notify_runner_status(conn.owner_id, added | removed)
@@ -201,6 +216,19 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
         await orchestrator.resume_waiting_clone(conn.owner_id, request.project_id)
     else:
         await orchestrator.fail_waiting_clone(conn.owner_id, request.project_id, clone_service.failure_error(request))
+
+
+async def clone_missing(conn: RunnerConnection, msg: CloneMissing) -> None:
+    """CLONE_MISSING (v11, D1, D6): the clone is gone or unusable, with the reason the RUNNER_REPOS sent first
+    could not carry. Persists the warning, drops the project from this session's served set and tells the
+    owner's browsers; jobs already running that report `clone_missing` are handled by the orchestrator."""
+    async with db.session() as session:
+        stat = await clone_service.mark_removed_externally(session, conn.runner_id, msg.project_id, msg.reason)
+    conn.projects = conn.projects - {msg.project_id}
+    if stat is None:
+        return
+    await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)
+    await orchestrator.notify_runner_status(conn.owner_id, {msg.project_id})
 
 
 async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
@@ -289,15 +317,9 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     if not manager.resolve_clone_delete(conn, msg):
                         logger.info("Discarding orphan CLONE_DELETE_RESULT %s", msg.request_id)
                 case CloneMissing():
-                    # v11 (D1): the clone is gone or unusable. The runner sends the updated RUNNER_REPOS first;
-                    # the business reaction (job error, UI state) belongs to the monitoring flow.
-                    logger.warning(
-                        "Runner %s reports project %s clone as %s (%s)",
-                        conn.name,
-                        msg.project_id,
-                        msg.reason,
-                        msg.path,
-                    )
+                    # v11 (D1, D6): RUNNER_REPOS already left the project out of the served set; this refines
+                    # the reason and leaves the warning the project settings show.
+                    await clone_missing(conn, msg)
                 case RunnerDraining():
                     # `agentic-runner stop` waits for the running jobs: new ones go elsewhere or stay queued (D9).
                     conn.draining = True
