@@ -110,8 +110,8 @@ def test_after_a_refusal_the_retry_goes_on_with_a_clone_by_hand(client: TestClie
     assert [r.status for r in clone_requests(project)] == [CloneStatus.REFUSED, CloneStatus.SUCCEEDED]
 
 
-def test_a_clone_reported_by_the_periodic_scan_also_ends_the_request(client: TestClient) -> None:
-    """CA-12: without any click, the periodic scan's RUNNER_REPOS does the same."""
+def test_a_clone_reported_by_a_rescan_also_ends_the_request(client: TestClient) -> None:
+    """CA-12: without any click, a RUNNER_REPOS sent by a rescan does the same."""
     project = _project(client)
     with machine_online(client, no_clone_machine(client), "laptop", sync=False) as runner:
         card = _card(client, project["id"])

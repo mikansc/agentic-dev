@@ -535,8 +535,9 @@ class RunnerRescanProject(BaseModel):
 
 class RunnerRescan(_Msg):
     """"Verificar agora" (v9, D5, RF-26): the runner scans its root now and answers with RUNNER_REPOS, so a clone
-    made by hand is recognized without waiting for the periodic scan. v11 adds `projects` to target the check
-    and the on-demand REPO_STATS (epic 2866c246, D1); absent, the runner keeps its former full scan."""
+    made by hand is recognized on demand (there is no periodic scan, epic 2866c246). v11 adds `projects` to
+    target the check and the on-demand REPO_STATS (epic 2866c246, D1); absent, the runner keeps its former
+    full scan."""
 
     type: Literal["RUNNER_RESCAN"] = "RUNNER_RESCAN"
     projects: list[RunnerRescanProject] = Field(default_factory=list)
