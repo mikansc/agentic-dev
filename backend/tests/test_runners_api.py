@@ -29,7 +29,8 @@ def test_an_online_machine_shows_its_name_projects_limit_and_jobs(client: TestCl
         [runner] = _mine(client)
     assert runner["name"] == "laptop da Ana"
     assert runner["online"] is True
-    assert runner["projects"] == [{"id": project["id"], "name": "Demo"}]
+    # `id` and `name` are the original contract; the consolidated fields are additive (D7).
+    assert [(p["id"], p["name"]) for p in runner["projects"]] == [(project["id"], "Demo")]
     assert runner["max_parallel"] == 2
     assert runner["active_jobs"] == 0
     assert runner["last_seen_at"] is not None
