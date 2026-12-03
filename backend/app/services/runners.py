@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -177,10 +178,23 @@ def stored_projects(runner: Runner) -> set[uuid.UUID]:
     return found
 
 
+async def touch_last_used(session: AsyncSession, runner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+    """Records that a job of the project finished on the machine (D7): the project's activity in
+    /runners/me. The row is created when the machine has no measurement of that clone yet; the upsert
+    keeps concurrent finishes of the same machine from racing on the composite primary key, and the
+    caller's transaction commits it with the outcome of the job."""
+    now = utcnow()
+    insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
+    await session.execute(
+        insert(RunnerRepoStat)
+        .values(runner_id=runner_id, project_id=project_id, last_used_at=now)
+        .on_conflict_do_update(index_elements=["runner_id", "project_id"], set_={"last_used_at": now})
+    )
+
+
 def _repo_name(url: str) -> str | None:
     """`owner/repo` of the project's repository; None when the stored URL cannot be parsed."""
-    try:
-        owner, repo = parse_repo_url(url)
+    try:        owner, repo = parse_repo_url(url)
     except ValueError:
         return None
     return f"{owner}/{repo}"
