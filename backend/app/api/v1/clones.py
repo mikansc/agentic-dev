@@ -52,10 +52,11 @@ async def rescan_machine(
     project_id: uuid.UUID, runner_id: uuid.UUID, user: CurrentUserDep, session: SessionDep
 ) -> MachineCloneRead:
     """"Verificar agora" (RF-26, D11): the machine scans its root now and answers with RUNNER_REPOS, which
-    resumes the items waiting for a clone made by hand (RF-27). Returns the row as it is: the change arrives
-    as CLONE_STATE. Another user's machine is refused with 403 (RNF-02), an offline one with 409."""
+    resumes the items waiting for a clone made by hand (RF-27). The project goes with the request, so v11
+    runners also verify and measure its clone (epic 2866c246, D1/D5). Returns the row as it is: the change
+    arrives as CLONE_STATE. Another user's machine is refused with 403 (RNF-02), an offline one with 409."""
     project = await project_service.get_project(session, project_id)
-    runner = await clone_service.rescan(session, user.id, runner_id)
+    runner = await clone_service.rescan(session, user.id, runner_id, project)
     return await clone_service.machine_state(session, project, runner)
 
 

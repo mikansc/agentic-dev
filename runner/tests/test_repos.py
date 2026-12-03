@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_runner.repos import is_clone, normalize_remote, repo_name, scan
+from agentic_runner.repos import is_clone, locate_clone, normalize_remote, repo_name, scan
 from tests.conftest import git
 
 
@@ -79,3 +79,33 @@ async def test_scan_skips_hidden_folders_and_clones_in_progress(tmp_path: Path) 
     make_clone(root, ".agentic-clone-api-req-1", "https://github.com/acme/api")
     make_clone(root, ".hidden", "https://github.com/acme/hidden")
     assert await scan(root) == ["acme/demo"]
+
+
+async def test_locate_clone_finds_the_clone_with_the_expected_origin(repo: Path) -> None:
+    """RUNNER_RESCAN (v11): the project's clone at `<root>/<repo>`, matched by `owner/repo`."""
+    location = await locate_clone(repo.parent, "https://github.com/acme/repo.git")
+    assert (location.path, location.reason, location.usable) == (repo, None, True)
+
+
+async def test_locate_clone_reports_a_missing_folder(tmp_path: Path) -> None:
+    location = await locate_clone(tmp_path, "https://github.com/acme/absent")
+    assert (location.path, location.reason) == (tmp_path / "absent", "missing")
+    assert not location.usable
+
+
+async def test_locate_clone_reports_a_folder_that_is_not_a_clone(tmp_path: Path) -> None:
+    (tmp_path / "plain").mkdir()
+    location = await locate_clone(tmp_path, "https://github.com/acme/plain")
+    assert (location.path, location.reason) == (tmp_path / "plain", "invalid_git")
+
+
+async def test_locate_clone_reports_an_origin_of_another_repository(tmp_path: Path) -> None:
+    root = tmp_path / "code"
+    clone = make_clone(root, "repo", "https://github.com/acme/another")
+    location = await locate_clone(root, "https://github.com/acme/repo")
+    assert (location.path, location.reason) == (clone, "origin_mismatch")
+
+
+async def test_locate_clone_of_an_unrecognizable_url_has_no_path(tmp_path: Path) -> None:
+    location = await locate_clone(tmp_path, "/srv/git/local.git")
+    assert (location.path, location.reason) == (None, "missing")

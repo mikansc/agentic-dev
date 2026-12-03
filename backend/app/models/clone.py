@@ -60,6 +60,9 @@ class RunnerRepoStat(Base):
     runner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runners.id", ondelete="CASCADE"), primary_key=True)
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    # Share of the total taken by the project's worktrees (v11, epic 2866c246, D5); None from older runners
+    # or when the runner could not read them.
+    worktrees_size_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
     measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # The clone's checkout at the last measurement (RF-29): local changes and branch (None when detached).
     # `dirty` None: the runner did not report it (older runner, or git could not read the clone).
@@ -69,7 +72,5 @@ class RunnerRepoStat(Base):
     # (`missing`, `invalid_git`, `origin_mismatch`). Cleared when a new clone is recognised.
     removed_externally_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     removal_reason: Mapped[str | None] = mapped_column(String(40), default=None)
-    # Size of the project's job worktrees under the runner's data dir, measured with the clone (D5).
-    worktrees_size_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
     # Last time a job used the clone (D7): set by the orchestrator when a job ends.
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

@@ -139,6 +139,43 @@ def test_the_machine_follows_the_new_limit_without_reconnecting_and_the_queue_dr
         assert response.json()["active_jobs"] == 2
 
 
+def test_the_owner_rescans_the_machine_and_it_verifies_the_served_projects(client: TestClient) -> None:
+    """D5 (epic 2866c246): "Verificar agora" on the machine sends the projects it serves, to measure them."""
+    project = make_project(client)
+    with runner_online(client, project) as ws:
+        [runner] = _mine(client)
+        response = client.post(f"/api/v1/runners/{runner['id']}/rescan")
+        assert response.status_code == 202, response.text
+        assert (response.json()["id"], response.json()["online"]) == (runner["id"], True)
+        assert sync_runner(ws) == [
+            {
+                "type": "RUNNER_RESCAN",
+                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+            }
+        ]
+
+
+def test_rescan_of_an_offline_or_unknown_machine_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    assert client.post(f"/api/v1/runners/{uuid.uuid4()}/rescan").status_code == 404
+    with runner_online(client, project):
+        [runner] = _mine(client)
+    response = client.post(f"/api/v1/runners/{runner['id']}/rescan")
+    assert response.status_code == 409 and response.json()["code"] == "runner_offline"
+
+
+def test_another_users_machine_cannot_be_rescanned(client: TestClient, login_as: Any) -> None:
+    """RNF-02: nothing reaches another user's machine."""
+    make_project(client)
+    other, _ = login_as()
+    token = issue_token(other)["token"]
+    with machine_online(other, token, "theirs", sync=False) as ws:
+        [theirs] = other.get("/api/v1/runners/me").json()["runners"]
+        response = client.post(f"/api/v1/runners/{theirs['id']}/rescan")
+        assert response.status_code == 403 and response.json()["code"] == "forbidden"
+        assert sync_runner(ws) == []
+
+
 # ---------- consolidated disk and activity view (D7) ----------
 
 

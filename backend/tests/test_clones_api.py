@@ -176,3 +176,17 @@ def test_clone_with_local_changes_or_off_the_default_branch_is_flagged(client: T
         _stats(runner, project)
         [unknown] = _clones(client, project)
         assert (unknown["dirty"], unknown["off_default_branch"]) == (None, False)
+
+
+def test_worktrees_size_is_exposed_and_optional(client: TestClient) -> None:
+    """v11 (epic 2866c246, D5): the worktrees share comes with the total; older runners leave it unknown."""
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"], "desktop")
+        _stats(runner, project, worktrees_size_bytes=300)
+        [machine] = _clones(client, project)
+        assert (machine["size_bytes"], machine["worktrees_size_bytes"]) == (5000, 300)
+
+        _stats(runner, project)
+        [older] = _clones(client, project)
+        assert older["worktrees_size_bytes"] is None
