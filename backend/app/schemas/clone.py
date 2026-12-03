@@ -32,12 +32,20 @@ class MachineCloneRead(BaseModel):
     online: bool
     # `<root>/<repo>` on that machine; None when the machine never reported its root folder.
     path: str | None
+    # The repository folder name (`<repo>` of `<root>/<repo>`), which the user types to confirm a forced
+    # deletion (epic 2866c246, D3); None when the project's URL is unusable.
+    repo_name: str | None
     # The machine reported the clone under its root folder (RUNNER_REPOS).
     cloned: bool
     clone: CloneRequestRead | None
-    # Last size measured (REPO_STATS, D13).
+    # Last size measured (REPO_STATS, D13), and the worktrees of the project's jobs (D5).
     size_bytes: int | None
+    worktrees_size_bytes: int | None
     measured_at: datetime | None
+    # The clone was removed or invalidated outside the platform (D6): when and why. None when it is in place
+    # or was never reported missing.
+    removed_externally_at: datetime | None = None
+    removal_reason: str | None = None
     # The clone's checkout at the last measurement (RF-29): local changes and branch (None when detached or
     # unknown). Informative only: jobs run in their own worktrees.
     dirty: bool | None
@@ -46,6 +54,9 @@ class MachineCloneRead(BaseModel):
     off_default_branch: bool
     # Online, not cloned and no active request: "Clonar" is enabled (RF-10, RF-11).
     can_clone: bool
+    # Cloned on an online machine that speaks protocol v11+: the deletion button is enabled (epic 2866c246,
+    # D1, D7).
+    can_delete: bool
 
 
 class ProjectClonesRead(BaseModel):
@@ -92,3 +103,11 @@ class CloneConfirmBody(BaseModel):
     """The machine chosen in the modal; None confirms on the pre-selected one."""
 
     runner_id: uuid.UUID | None = None
+
+
+class CloneDeleteBody(BaseModel):
+    """DELETE of a clone: `force` skips the git safety check, and only then must `confirm_name` repeat the
+    repository folder name (epic 2866c246, D2, D3)."""
+
+    force: bool = False
+    confirm_name: str | None = None

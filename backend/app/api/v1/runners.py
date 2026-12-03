@@ -2,13 +2,14 @@
 
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.schemas.runner import RunnerRead, RunnersMe, RunnerUpdate
 from app.schemas.ws_messages import RunnerConfig
+from app.services import clones as clone_service
 from app.services import runners as runner_service
 from app.services.connection_manager import manager
 from app.services.orchestrator import orchestrator
@@ -41,4 +42,13 @@ async def update_runner(
     await orchestrator.drain_queue(user.id)
     # The owner's other tabs on /runner refetch the machine on it.
     await orchestrator.notify_runner_status(user.id)
+    return next(r for r in await _read(session, user.id) if r.id == runner.id)
+
+
+@router.post("/{runner_id}/rescan", response_model=RunnerRead, status_code=status.HTTP_202_ACCEPTED)
+async def rescan_runner(runner_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> RunnerRead:
+    """"Verificar agora" on the machine (RF-26, epic 2866c246, D5): the runner scans its root, re-detects
+    harnesses and measures every project it serves, answering with RUNNER_REPOS and REPO_STATS. Another
+    user's machine is refused with 403 (RNF-02), an offline one with 409."""
+    runner = await clone_service.rescan(session, user.id, runner_id)
     return next(r for r in await _read(session, user.id) if r.id == runner.id)

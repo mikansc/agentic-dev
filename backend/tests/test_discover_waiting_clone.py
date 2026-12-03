@@ -7,10 +7,10 @@ from fastapi.testclient import TestClient
 
 from app.models import CloneStatus, DiscoverTurnStatus
 from app.services.orchestrator import orchestrator
-from tests.conftest import machine_online, make_project, sync_runner
+from tests.conftest import machine_online, make_project, runner_online, sync_runner
 from tests.test_clone_confirmation_api import confirm, pending, refuse
 from tests.test_clone_result_resume import _cloned
-from tests.test_discover_api import create, stored_turn
+from tests.test_discover_api import create, dispatches, stored_turn
 from tests.test_waiting_clone import clone_requests, no_clone_machine
 from tests.test_websocket_protocol import receive_until
 
@@ -136,3 +136,29 @@ def test_a_definitive_clone_failure_fails_the_turn_with_the_classified_message(c
     assert body["active_turn"] is None
     assert body["messages"][-1]["body"] == "Não foi possível clonar o repositório: Rede."
     assert stored_turn(idea["active_turn"]["id"]).status == DiscoverTurnStatus.FAILED
+
+
+def test_a_turn_whose_clone_vanished_goes_back_to_waiting_for_it(client: TestClient) -> None:
+    """D6: the turn never reached the agent; it waits for a clone again instead of failing."""
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project)
+        [dispatch] = dispatches(runner)
+        runner.send_json({"type": "RUNNER_REPOS", "repos": []})
+        runner.send_json(
+            {
+                "type": "DISCOVER_FINISHED",
+                "job_id": dispatch["job_id"],
+                "idea_id": idea["id"],
+                "turn_id": dispatch["turn_id"],
+                "status": "failed",
+                "error_code": "clone_missing",
+            }
+        )
+        sent = sync_runner(runner)
+        assert [m for m in sent if m["type"] == "DISCOVER_DISPATCH"] == []
+        body = idea_body(client, idea)
+        assert body["active_turn"]["status"] == "waiting_clone"
+        assert body["has_active_turn"] is True
+        [request] = clone_requests(project)
+        assert request.status == CloneStatus.AWAITING_CONFIRMATION

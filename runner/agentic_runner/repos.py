@@ -3,16 +3,23 @@
 The runner reports the `owner/repo` of every first-level clone (RUNNER_REGISTER `repos`, RUNNER_REPOS) and
 resolves a job's clone from its `repo_url`. Remote URLs are compared as `owner/repo` in lower case, so
 HTTPS and SSH forms, with or without `.git`, match.
+
+Nothing is scanned on a timer: the root is read on RUNNER_REGISTER and when the cloud asks for it
+(RUNNER_RESCAN, after a clone or deletion), so an idle runner keeps no disk I/O in the background
+(epic 2866c246, D5).
 """
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from agentic_runner.tools import git
 
-# Seconds between two scans of the root folder; a change is sent as RUNNER_REPOS.
-SCAN_INTERVAL_SECONDS: float = 60
+# Why a project's clone cannot be used (CLONE_MISSING, v11, D1/D5).
+CloneMissingReason = Literal["missing", "invalid_git", "origin_mismatch"]
+
 # `user@host:owner/repo` (scp-like SSH syntax, no scheme).
 _SCP_LIKE = re.compile(r"^[^@/\s]+@[^:/\s]+:(?P<path>.+)$")
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -52,6 +59,41 @@ def is_clone(path: Path) -> bool:
     """A folder with its own `.git` (directory or file): `git rev-parse` would also accept a folder inside
     another repository, e.g. a root that is itself in a clone."""
     return path.is_dir() and (path / ".git").exists()
+
+
+@dataclass(frozen=True)
+class CloneLocation:
+    """Where the project's clone should be and, when it cannot be used, why (CLONE_MISSING, v11)."""
+
+    path: Path | None
+    reason: CloneMissingReason | None = None
+
+    @property
+    def usable(self) -> bool:
+        return self.reason is None
+
+
+async def locate_clone(root: Path, repo_url: str) -> CloneLocation:
+    """The usable clone at `<root>/<repo>` or the reason it is not usable (RUNNER_RESCAN, v11, D1/D5).
+
+    `missing` when the folder is not there, `invalid_git` when it is not a clone or git cannot read it, and
+    `origin_mismatch` when its `origin` is another repository. A `repo_url` without `owner/repo` has no
+    expected folder: it is reported as missing, with no path.
+    """
+    expected, name = normalize_remote(repo_url), repo_name(repo_url)
+    if expected is None or name is None:
+        return CloneLocation(None, "missing")
+    path = root / name
+    if not path.exists():
+        return CloneLocation(path, "missing")
+    if not is_clone(path):
+        return CloneLocation(path, "invalid_git")
+    remote = await git.remote_url(path)
+    if remote is None:
+        return CloneLocation(path, "invalid_git")
+    if normalize_remote(remote) != expected:
+        return CloneLocation(path, "origin_mismatch")
+    return CloneLocation(path)
 
 
 async def scan(root: Path) -> list[str]:

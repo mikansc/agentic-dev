@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator, Iterable
 from datetime import datetime
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,15 +30,38 @@ from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
 from app.models.enums import ACTIVE_CLONE_STATUSES, IN_FLIGHT_CLONE_STATUSES
 from app.models.mixins import utcnow
 from app.schemas.clone import CloneConfirmationRead, CloneMachineOption, CloneRequestRead, MachineCloneRead
-from app.schemas.ws_messages import CloneRequestMsg, CloneRequestStateEvent, CloneStateEvent, RunnerRescan
+from app.schemas.ws_messages import (
+    CloneDelete,
+    CloneDeleteActiveJob,
+    CloneDeleteResult,
+    CloneRequestMsg,
+    CloneRequestStateEvent,
+    CloneStateEvent,
+    RunnerRescan,
+    RunnerRescanProject,
+)
 from app.services import runners as runner_service
-from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
+from app.services.connection_manager import (
+    CLONE_DELETE_TIMEOUT_SECONDS,
+    ConnectionManager,
+    RunnerConnection,
+    manager,
+)
 from app.services.errors import (
     AlreadyClonedError,
+    CloneActiveJobsError,
+    CloneConfirmNameMismatchError,
+    CloneDeleteFailedError,
+    CloneDeleteInProgressError,
+    CloneDeleteTimeoutError,
+    CloneGitPendingError,
+    CloneInProgressError,
+    CloneNotFoundError,
     ConflictError,
     NoRunnerError,
     NotFoundError,
     PermissionDeniedError,
+    RunnerOutdatedError,
 )
 from app.services.repo_access import parse_repo_url
 
@@ -249,9 +272,10 @@ async def record_stats(
     measured_at: datetime,
     dirty: bool | None = None,
     branch: str | None = None,
+    worktrees_size_bytes: int | None = None,
 ) -> RunnerRepoStat | None:
-    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13) and its checkout
-    (local changes, branch; RF-29); None for an unknown project."""
+    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13), the worktrees
+    breakdown (v11, D5) and its checkout (local changes, branch; RF-29); None for an unknown project."""
     if await session.get(Project, project_id) is None:
         return None
     stat = await session.get(RunnerRepoStat, (runner_id, project_id))
@@ -259,6 +283,7 @@ async def record_stats(
         stat = RunnerRepoStat(runner_id=runner_id, project_id=project_id)
         session.add(stat)
     stat.size_bytes = size_bytes
+    stat.worktrees_size_bytes = worktrees_size_bytes
     stat.measured_at = measured_at
     stat.dirty = dirty
     stat.branch = branch
@@ -266,7 +291,77 @@ async def record_stats(
     return stat
 
 
+async def mark_removed_externally(
+    session: AsyncSession,
+    runner_id: uuid.UUID,
+    project_id: uuid.UUID,
+    reason: str,
+    *,
+    overwrite_reason: bool = True,
+    connections: ConnectionManager = manager,
+) -> RunnerRepoStat | None:
+    """D6: the project's clone left the machine outside the platform (deleted, corrupt or with another origin).
+
+    Persists when and why, zeroes what was measured (nothing is there anymore) and drops the project from the
+    machine's served set, so the next dispatch waits for a new clone. `overwrite_reason=False` keeps the first
+    reason when a later RUNNER_REPOS reports the same absence; CLONE_MISSING, which classifies it, overwrites.
+    A deletion the UI started is not an external removal and is left alone. None when nothing was written
+    (unknown project, or a manual deletion in progress)."""
+    if connections.clone_deletion_in_progress(runner_id, project_id):
+        logger.info(
+            "Project %s left runner %s during a manual deletion; no external-removal warning", project_id, runner_id
+        )
+        return None
+    if await session.get(Project, project_id) is None:
+        return None
+    stat = await session.get(RunnerRepoStat, (runner_id, project_id))
+    if stat is None:
+        stat = RunnerRepoStat(runner_id=runner_id, project_id=project_id)
+        session.add(stat)
+    elif stat.removed_externally_at is not None and not overwrite_reason:
+        # RUNNER_REPOS only says it is gone; CLONE_MISSING already classified it (D6).
+        return stat
+    stat.removed_externally_at = utcnow()
+    stat.removal_reason = reason
+    stat.size_bytes = 0
+    stat.worktrees_size_bytes = 0
+    stat.dirty = False
+    stat.branch = None
+    runner = await session.get(Runner, runner_id)
+    if runner is not None:
+        info = dict(runner.system_info or {})
+        info["projects"] = [p for p in info.get("projects", []) if p != str(project_id)]
+        runner.system_info = info
+    await session.commit()
+    logger.warning("Project %s clone reported as %s on runner %s", project_id, reason, runner_id)
+    return stat
+
+
+async def clear_external_removals(
+    session: AsyncSession, runner_id: uuid.UUID, project_ids: Iterable[uuid.UUID]
+) -> None:
+    """D6: the clone is back (new clone, rescan or reconnect reporting it): the external-removal warning goes."""
+    ids = list(project_ids)
+    if not ids:
+        return
+    await session.execute(
+        update(RunnerRepoStat)
+        .where(RunnerRepoStat.runner_id == runner_id, RunnerRepoStat.project_id.in_(ids))
+        .values(removed_externally_at=None, removal_reason=None)
+    )
+    await session.commit()
+
+
 # ---------- the project settings (D11, D12) ----------
+
+
+def repo_name(project: Project) -> str | None:
+    """The repository folder name (`<repo>` of `<root>/<repo>`) the user repeats to force a deletion (D3)."""
+    try:
+        _, repo = parse_repo_url(project.repo_url)
+    except ValueError:
+        return None
+    return repo or None
 
 
 def clone_path(runner: Runner, project: Project) -> str | None:
@@ -274,11 +369,10 @@ def clone_path(runner: Runner, project: Project) -> str | None:
     root = runner.system_info.get("root_dir")
     if not isinstance(root, str) or not root:
         return None
-    try:
-        _, repo = parse_repo_url(project.repo_url)
-    except ValueError:
+    name = repo_name(project)
+    if name is None:
         return None
-    return f"{root.rstrip('/')}/{repo}"
+    return f"{root.rstrip('/')}/{name}"
 
 
 def off_default_branch(stat: RunnerRepoStat | None, project: Project) -> bool:
@@ -311,14 +405,19 @@ async def machine_state(
         runner_name=runner.name,
         online=conn is not None,
         path=clone_path(runner, project),
+        repo_name=repo_name(project),
         cloned=cloned,
         clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
         size_bytes=stat.size_bytes if stat is not None else None,
+        worktrees_size_bytes=stat.worktrees_size_bytes if stat is not None else None,
         measured_at=stat.measured_at if stat is not None else None,
+        removed_externally_at=stat.removed_externally_at if stat is not None else None,
+        removal_reason=stat.removal_reason if stat is not None else None,
         dirty=stat.dirty if stat is not None else None,
         branch=stat.branch if stat is not None else None,
         off_default_branch=off_default_branch(stat, project),
         can_clone=conn is not None and not cloned and not in_flight,
+        can_delete=cloned and conn is not None and conn.supports_clone_delete,
     )
 
 
@@ -388,16 +487,186 @@ async def request_clone(session: AsyncSession, user_id: uuid.UUID, project: Proj
     return request
 
 
-async def rescan(session: AsyncSession, user_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
+async def rescan(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    project: Project | None = None,
+) -> Runner:
     """"Verificar agora" (RF-26, D11): RUNNER_RESCAN to the user's machine, which answers with RUNNER_REPOS; a
-    clone made by hand then lets the items waiting on it go on (RF-27). Another user's machine is refused with
-    403 (RNF-02), an offline one with 409."""
+    clone made by hand then lets the items waiting on it go on (RF-27). `project` targets that project's clone;
+    without it the machine verifies and measures every project it serves (v11, epic 2866c246, D1/D5). Another
+    user's machine is refused with 403 (RNF-02), an offline one with 409."""
     runner = await owned_runner(session, user_id, runner_id)
     conn = manager.get_runner(runner.id)
-    if conn is None or not await manager.send_to_runner(conn, RunnerRescan()):
+    if conn is None:
         raise NoRunnerError("A máquina está offline")
-    logger.info("Rescan of the root folder requested on runner %s", conn.name)
+    targets = [project] if project is not None else await _served_projects(session, conn.projects)
+    message = RunnerRescan(
+        projects=[
+            RunnerRescanProject(project_id=target.id, repo_url=public_repo_url(target.repo_url))
+            for target in targets
+        ]
+    )
+    if not await manager.send_to_runner(conn, message):
+        raise NoRunnerError("A máquina está offline")
+    logger.info(
+        "Rescan requested on runner %s for %d project(s)", conn.name, len(message.projects)
+    )
     return runner
+
+
+async def _served_projects(session: AsyncSession, project_ids: frozenset[uuid.UUID]) -> list[Project]:
+    """The projects the machine serves, in name order, to verify and measure them (v11, D5)."""
+    if not project_ids:
+        return []
+    rows = await session.scalars(
+        select(Project).where(Project.id.in_(project_ids)).order_by(Project.name, Project.id)
+    )
+    return list(rows)
+
+
+# ---------- manual deletion of a clone (epic 2866c246, D2, D3, D4) ----------
+
+# What the settings show behind each job kind that keeps a clone from being deleted (D4).
+_ACTIVE_JOB_LABELS = {
+    "card": "Card em execução",
+    "epic": "Épico em execução",
+    "discover": "Conversa de descoberta em execução",
+}
+
+
+def _active_jobs_for(conn: RunnerConnection, project_id: uuid.UUID) -> list[CloneDeleteActiveJob]:
+    """Jobs of the project still running on the machine, the backend's pre-check before CLONE_DELETE (D2)."""
+    return [
+        CloneDeleteActiveJob(
+            job_id=job_id,
+            kind=job.kind.value,
+            label=_ACTIVE_JOB_LABELS.get(job.kind.value, job.kind.value),
+        )
+        for job_id, job in conn.active_jobs.items()
+        if job.project_id == project_id
+    ]
+
+
+async def _request_deletion(
+    project: Project,
+    conn: RunnerConnection,
+    connections: ConnectionManager,
+    *,
+    force: bool,
+) -> CloneDeleteResult:
+    """Sends CLONE_DELETE and waits for its correlated result, dropping the Future on timeout or disconnect
+    (D2). A result that arrives after the caller gave up resolves nobody and is discarded by the handler."""
+    request_id = uuid.uuid4()
+    future = connections.reserve_clone_delete(conn, project.id, request_id)
+    message = CloneDelete(
+        request_id=request_id,
+        project_id=project.id,
+        repo_url=public_repo_url(project.repo_url),
+        force=force,
+    )
+    if not await connections.send_to_runner(conn, message):
+        connections.forget_clone_delete(request_id)
+        raise NoRunnerError("A máquina desconectou antes de receber o pedido")
+    try:
+        return await asyncio.wait_for(future, CLONE_DELETE_TIMEOUT_SECONDS)
+    except TimeoutError:
+        connections.forget_clone_delete(request_id)
+        raise CloneDeleteTimeoutError("A máquina não respondeu à exclusão a tempo") from None
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            # The request itself was cancelled (e.g. server shutdown): let it propagate.
+            connections.forget_clone_delete(request_id)
+            raise
+        # The session went away and the manager cancelled the Future: nothing will answer it.
+        connections.forget_clone_delete(request_id)
+        raise NoRunnerError("A máquina desconectou durante a exclusão") from None
+
+
+async def _forget_deleted_clone(
+    session: AsyncSession, project: Project, runner: Runner, conn: RunnerConnection
+) -> None:
+    """The clone no longer exists (deleted or already gone): it leaves the live and stored state, and the
+    last measurement goes with it, so the settings show the project as not cloned (D2, D6)."""
+    conn.projects = conn.projects - {project.id}
+    stat = await session.get(RunnerRepoStat, (runner.id, project.id))
+    if stat is not None:
+        await session.delete(stat)
+    info = dict(runner.system_info or {})
+    slug = runner_service.repo_slug(project.repo_url)
+    info["projects"] = sorted(str(value) for value in info.get("projects", []) if str(value) != str(project.id))
+    repos = list(info.get("repos", []))
+    if slug is not None:
+        repos = [repo for repo in repos if runner_service.repo_slug(str(repo)) != slug]
+    info["repos"] = sorted(repos)
+    runner.system_info = info
+    await session.commit()
+
+
+async def delete_clone(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    project: Project,
+    runner_id: uuid.UUID,
+    *,
+    force: bool = False,
+    confirm_name: str | None = None,
+    connections: ConnectionManager = manager,
+) -> MachineCloneRead:
+    """DELETE of the project's clone on the user's machine (D2, D3, D4).
+
+    Ownership is strict (403 for another user's machine); the deletion then needs the machine online, on
+    protocol v11+, with the clone present, no clone in flight and no job of this project running here. The
+    runner re-checks jobs and git state authoritatively: active jobs block even `force`, while git pendings
+    only yield to `force` with `confirm_name` equal to the repository folder name. `deleted` and `not_found`
+    clean the stored state and return the row as it is now (200)."""
+    runner = await owned_runner(session, user_id, runner_id)
+    expected = repo_name(project)
+    if force and (expected is None or (confirm_name or "").strip() != expected):
+        raise CloneConfirmNameMismatchError("Para forçar a exclusão, confirme o nome do repositório")
+    conn = connections.get_runner(runner.id)
+    if conn is None:
+        raise NoRunnerError("A máquina está offline")
+    if not conn.supports_clone_delete:
+        raise RunnerOutdatedError("A máquina precisa do runner v11 ou superior para excluir clones")
+    if not conn.serves(project.id):
+        raise CloneNotFoundError("O projeto não está clonado nessa máquina")
+    active = await active_request(session, project.id, runner.id)
+    if active is not None and active.status in IN_FLIGHT_CLONE_STATUSES:
+        raise CloneInProgressError("Há um clone do projeto em andamento nessa máquina")
+    jobs = _active_jobs_for(conn, project.id)
+    if jobs:
+        raise CloneActiveJobsError(
+            "Há jobs ativos do projeto nessa máquina",
+            active_jobs=[job.model_dump(mode="json") for job in jobs],
+        )
+    if not connections.begin_clone_deletion(runner.id, project.id):
+        raise CloneDeleteInProgressError("Já existe uma exclusão do projeto em andamento nessa máquina")
+    try:
+        result = await _request_deletion(project, conn, connections, force=force)
+        if result.project_id != project.id:
+            raise CloneDeleteFailedError("A máquina respondeu por outro projeto")
+        if result.status in ("deleted", "not_found"):
+            await _forget_deleted_clone(session, project, runner, conn)
+            logger.info("Clone of project %s deleted on runner %s (%s)", project.id, conn.name, result.status)
+            await notify_state(runner.owner_id, project.id, runner.id)
+            await connections.send_runner_status(runner.owner_id, {project.id})
+            return await machine_state(session, project, runner, connections)
+        if result.status == "blocked_active_jobs":
+            raise CloneActiveJobsError(
+                "Há jobs ativos do projeto nessa máquina",
+                active_jobs=[job.model_dump(mode="json") for job in result.active_jobs],
+            )
+        if result.status == "blocked_git_pending":
+            raise CloneGitPendingError(
+                "Há alterações ou commits não enviados no clone",
+                git_issues=[issue.model_dump(mode="json") for issue in result.git_issues],
+            )
+        raise CloneDeleteFailedError(result.message or "A máquina não conseguiu excluir o clone")
+    finally:
+        connections.end_clone_deletion(runner.id, project.id)
 
 
 # ---------- the clone a dispatch asks for (RF-01, RF-06 to RF-09, D4, D9) ----------

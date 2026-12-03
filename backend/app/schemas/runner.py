@@ -21,10 +21,42 @@ class RunnerWhoami(BaseModel):
 
 
 class RunnerProject(BaseModel):
-    """A project the machine serves: its repository is cloned under the runner's root folder (D17)."""
+    """A project the machine serves: its repository is cloned under the runner's root folder (D17).
+
+    `id` and `name` are the original contract; the rest is the consolidated disk and activity view of
+    /runners/me (D7). Every new field has a default, so older consumers keep reading the response."""
 
     id: uuid.UUID
     name: str
+    # `owner/repo` of the project's repository; None when the stored URL cannot be parsed.
+    repo_name: str | None = None
+    # `<root>/<repo>` on the machine; None when the machine never reported its root folder.
+    path: str | None = None
+    # Last size measured of the clone (total, including worktrees when the runner reports it) and the
+    # worktrees breakdown (v11, D5).
+    size_bytes: int | None = None
+    worktrees_size_bytes: int | None = None
+    measured_at: datetime | None = None
+    # Last job of the project finished on the machine; falls back to the project's own activity and then
+    # to the last measurement (D7).
+    last_activity_at: datetime | None = None
+    # The clone's checkout at the last measurement (RF-29); None when the runner did not report it.
+    dirty: bool | None = None
+    branch: str | None = None
+    off_default_branch: bool = False
+    # Online, cloned and speaking protocol v11+: the clone may be deleted from the UI (D1, D7).
+    can_delete: bool = False
+
+
+class RunnerRemovedProject(BaseModel):
+    """A project whose clone disappeared or became unusable outside the platform (D6, D7)."""
+
+    id: uuid.UUID
+    name: str
+    path: str | None = None
+    removed_externally_at: datetime
+    # `missing`, `invalid_git` or `origin_mismatch` (D6); None on rows written before the classification.
+    removal_reason: str | None = None
 
 
 class RunnerRead(BaseModel):
@@ -42,6 +74,12 @@ class RunnerRead(BaseModel):
     # Card and epic jobs running there now, the ones `max_parallel` limits.
     active_jobs: int
     harnesses: list[str] = Field(default_factory=list)
+    # Space the clones of this machine occupy: the sum of `size_bytes` (already the clone total, D5).
+    total_size_bytes: int = 0
+    # Protocol of the live session; None while the machine is offline (only a connection knows it).
+    protocol_version: int | None = None
+    # Clones that went away outside the platform: shown apart from the cloned projects (D6, D7).
+    removed_projects: list[RunnerRemovedProject] = Field(default_factory=list)
 
 
 class RunnersMe(BaseModel):

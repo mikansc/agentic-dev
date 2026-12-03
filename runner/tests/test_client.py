@@ -2,16 +2,18 @@ import asyncio
 import json
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
-from agentic_runner import __version__, repos
+from agentic_runner import __version__
 from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
-from tests.conftest import PROJECT_ID, REPO_URL, card_job, git
+from agentic_runner.repo_stats import directory_size
+from tests.conftest import PROJECT_ID, REMOTE, REPO_URL, card_job, git
 
 
 def test_runner_endpoint_normalization() -> None:
@@ -78,9 +80,9 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         await asyncio.wait_for(client.registered.wait(), 5)
         # The clone's size is measured after each job, by the client's meter (D13).
         assert client.executor.on_clone_used == client.sizes.request
-        # Protocol 10: one session per machine, with the clones under the root (D5, D17) and detected harnesses.
+        # Protocol 11: one session per machine, with the clones under the root (D5, D17) and detected harnesses.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 10
+        assert register["protocol_version"] == PROTOCOL_VERSION == 11
         assert isinstance(register["harnesses"], list)
         assert (register["version"], register["repos"]) == (__version__, ["acme/repo"])
         assert register["system_info"]["root_dir"] == str(repo.parent) and "repo_path" not in register["system_info"]
@@ -108,6 +110,30 @@ async def test_reconnects_after_connection_drop(repo: Path) -> None:
         await wait_until(lambda: fake.registrations == 2)
         stop.set()
         await fake.connections[1].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_a_job_finding_the_clone_gone_reports_it_before_the_result(repo: Path) -> None:
+    """D1/D6: the fresh RUNNER_REPOS and CLONE_MISSING go out before the job's failure."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        shutil.rmtree(repo)
+        await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo ok"}])))
+        await wait_until(lambda: fake.of("JOB_FINISHED"))
+        kinds = [m["type"] for m in fake.received]
+        missing = kinds.index("CLONE_MISSING")
+        assert kinds.index("RUNNER_REPOS") < missing < kinds.index("JOB_FINISHED")
+        assert (fake.received[missing]["project_id"], fake.received[missing]["reason"]) == (PROJECT_ID, "missing")
+        assert fake.received[missing]["path"] == str(repo)
+        assert [m for m in fake.of("RUNNER_REPOS") if m["repos"] == []]
+        assert fake.of("JOB_FINISHED")[0]["error_code"] == "clone_missing"
+        stop.set()
+        await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
 
 
@@ -152,8 +178,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_10() -> None:
-    assert PROTOCOL_VERSION == 10
+def test_protocol_version_is_11() -> None:
+    assert PROTOCOL_VERSION == 11
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -321,22 +347,25 @@ async def test_a_crashed_clone_is_cleaned_before_the_first_registration(repo: Pa
         await asyncio.wait_for(task, 5)
 
 
-async def test_a_new_clone_is_reported_with_runner_repos(repo: Path, tmp_path: Path) -> None:
-    """D17: the root is scanned periodically; RUNNER_REPOS goes out only when the clones change."""
+async def test_a_new_clone_is_reported_only_on_demand(repo: Path, tmp_path: Path) -> None:
+    """D5 (epic 2866c246): the root is not scanned on a timer; RUNNER_RESCAN reports a clone made by hand."""
     fake = FakeServer()
     async with serve(fake.handler, "127.0.0.1", 0) as server:
-        client = make_client(server.sockets[0].getsockname()[1], "good", repo, repos_interval=0.1)
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo)
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        await asyncio.sleep(0.3)
-        assert fake.of("RUNNER_REPOS") == []  # nothing changed
         api = tmp_path / "api"
         subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
         git(api, "remote", "set-url", "origin", "https://github.com/Acme/API.git")
+        # No periodic scan: the clone stays unreported until the cloud asks for it.
+        await asyncio.sleep(0.3)
+        assert fake.of("RUNNER_REPOS") == []
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_RESCAN"}))
         await wait_until(lambda: fake.of("RUNNER_REPOS"))
         assert fake.of("RUNNER_REPOS")[0]["repos"] == ["acme/api", "acme/repo"]
         shutil.rmtree(api)
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_RESCAN"}))
         await wait_until(lambda: len(fake.of("RUNNER_REPOS")) == 2)
         assert fake.of("RUNNER_REPOS")[1]["repos"] == ["acme/repo"]
         await asyncio.sleep(0.3)
@@ -346,18 +375,11 @@ async def test_a_new_clone_is_reported_with_runner_repos(repo: Path, tmp_path: P
         await asyncio.wait_for(task, 5)
 
 
-def test_the_root_is_scanned_every_60_seconds_by_default(repo: Path) -> None:
-    """RF-25: without any click, a clone made by hand is recognized within 60 s."""
-    assert repos.SCAN_INTERVAL_SECONDS == 60
-    assert make_client(1, "good", repo).repos_interval == 60
-
-
 async def test_rescan_reports_a_clone_made_by_hand_right_away(repo: Path, tmp_path: Path) -> None:
     """RF-26: RUNNER_RESCAN scans the root now and answers with RUNNER_REPOS, even when nothing changed."""
     fake = FakeServer()
     async with serve(fake.handler, "127.0.0.1", 0) as server:
-        # A long periodic scan: only the rescan can send RUNNER_REPOS in this test.
-        client = make_client(server.sockets[0].getsockname()[1], "good", repo, repos_interval=3600)
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo)
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
@@ -373,6 +395,93 @@ async def test_rescan_reports_a_clone_made_by_hand_right_away(repo: Path, tmp_pa
         assert client.repos == ["acme/api", "acme/repo"]
         stop.set()
         await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_measures_the_requested_projects_with_their_worktrees(repo: Path) -> None:
+    """v11 (D5): RUNNER_RESCAN answers RUNNER_REPOS and measures each requested clone plus its worktrees."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        worktrees = client.executor.data_dir / "worktrees" / PROJECT_ID
+        worktrees.mkdir(parents=True)
+        (worktrees / "work.bin").write_bytes(b"x" * 50_000)
+        await fake.connections[0].send(
+            json.dumps(
+                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID, "repo_url": REPO_URL}]}
+            )
+        )
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_REPOS", "REPO_STATS")]
+        assert kinds == ["RUNNER_REPOS", "REPO_STATS"]
+        stats = fake.of("REPO_STATS")[0]
+        assert stats["project_id"] == PROJECT_ID
+        assert stats["worktrees_size_bytes"] >= 50_000
+        assert stats["size_bytes"] == directory_size(repo) + stats["worktrees_size_bytes"]
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_reports_an_unusable_clone_as_clone_missing(repo: Path) -> None:
+    """v11 (D1): a requested project without a usable clone gets CLONE_MISSING instead of a measurement."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        await fake.connections[0].send(
+            json.dumps(
+                {
+                    "type": "RUNNER_RESCAN",
+                    "projects": [
+                        {"project_id": PROJECT_ID, "repo_url": "https://github.com/acme/absent"},
+                    ],
+                }
+            )
+        )
+        await wait_until(lambda: fake.of("CLONE_MISSING"))
+        missing = fake.of("CLONE_MISSING")[0]
+        assert (missing["project_id"], missing["reason"]) == (PROJECT_ID, "missing")
+        assert missing["path"] == str(repo.parent / "absent")
+        # The message loop and the session stay healthy; nothing is measured for the missing clone.
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
+        await wait_until(lambda: client.executor.slots.limit == 4)
+        await asyncio.sleep(0.2)
+        assert fake.of("REPO_STATS") == []
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_measures_off_the_message_loop(repo: Path) -> None:
+    """RF-31: walking the disk runs in a thread; RUNNER_REPOS and the heartbeat never wait for it."""
+    started, release = threading.Event(), threading.Event()
+
+    def slow(_: Path) -> int:
+        started.set()
+        release.wait(5)
+        return 1
+
+    fake = FakeServer(max_parallel=1)
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        client.sizes.measure = slow
+        ws = fake.connections[0]
+        await ws.send(
+            json.dumps(
+                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID, "repo_url": REPO_URL}]}
+            )
+        )
+        await asyncio.to_thread(started.wait, 5)
+        # The answer to the rescan is already out while the disk is being walked.
+        assert fake.of("RUNNER_REPOS")
+        assert client.registered.is_set()
+        await ws.send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
+        await wait_until(lambda: client.executor.slots.limit == 4)
+        release.set()
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        assert fake.of("REPO_STATS")[0]["size_bytes"] == 1
+        stop.set()
+        await ws.close()
         await asyncio.wait_for(task, 5)
 
 
@@ -427,8 +536,8 @@ async def test_clone_request_reports_repos_right_away_outside_the_slots(
     fake = FakeServer(max_parallel=1)
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        # A long periodic scan: only the clone itself can send RUNNER_REPOS in this test (RF-15).
-        client = make_client(port, "good", repo, repos_interval=3600)
+        # No periodic scan: only the clone itself can send RUNNER_REPOS in this test (RF-15).
+        client = make_client(port, "good", repo)
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
@@ -457,6 +566,61 @@ async def test_clone_request_reports_repos_right_away_outside_the_slots(
         await asyncio.wait_for(task, 5)
 
 
+async def test_clone_delete_removes_the_clone_and_reports_repos_first(repo: Path) -> None:
+    """v11 (D1, D4): CLONE_DELETE_RESULT is correlated and comes after RUNNER_REPOS with the project gone."""
+    subprocess.run(["git", "init", "-q", "--bare", str(repo.parent / REMOTE)], check=True)
+    git(repo, "push", "--quiet", "--set-upstream", "origin", "main")
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await fake.connections[0].send(
+            json.dumps(
+                {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": PROJECT_ID,
+                 "repo_url": REPO_URL, "force": False}
+            )
+        )
+        await wait_until(lambda: fake.of("CLONE_DELETE_RESULT"))
+        kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_REPOS", "CLONE_DELETE_RESULT")]
+        assert kinds == ["RUNNER_REPOS", "CLONE_DELETE_RESULT"]
+        assert fake.of("RUNNER_REPOS")[0]["repos"] == []
+        result = fake.of("CLONE_DELETE_RESULT")[0]
+        assert (result["request_id"], result["project_id"], result["status"]) == ("req-1", PROJECT_ID, "deleted")
+        assert not repo.exists()
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_clone_delete_is_blocked_by_git_pending_unless_forced(repo: Path) -> None:
+    """v11 (D4): a dirty clone blocks the normal deletion; `force` then skips only the git check."""
+    (repo / "notes.txt").write_text("wip")
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        request = {"type": "CLONE_DELETE", "request_id": "req-1", "project_id": PROJECT_ID, "repo_url": REPO_URL}
+        await fake.connections[0].send(json.dumps({**request, "force": False}))
+        await wait_until(lambda: fake.of("CLONE_DELETE_RESULT"))
+        blocked = fake.of("CLONE_DELETE_RESULT")[0]
+        assert blocked["status"] == "blocked_git_pending"
+        assert blocked["git_issues"][0]["dirty"] is True
+        assert repo.exists()
+        await fake.connections[0].send(json.dumps({**request, "force": True}))
+        await wait_until(lambda: len(fake.of("CLONE_DELETE_RESULT")) == 2)
+        assert fake.of("CLONE_DELETE_RESULT")[1]["status"] == "deleted"
+        assert not repo.exists()
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
 async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """T037/T040: RUNNER_REGISTER reports the CLI harnesses detected in PATH at connection time."""
     monkeypatch.setattr(
@@ -467,7 +631,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 10
+        assert register["protocol_version"] == 11
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()
@@ -475,10 +639,10 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
         await asyncio.wait_for(task, 5)
 
 
-async def test_rescan_redetects_harnesses_and_watch_repos_does_not(
+async def test_rescan_redetects_harnesses_and_nothing_else_scans(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """T037/T040: RUNNER_RESCAN re-detects harnesses and includes them in RUNNER_REPOS; _watch_repos does not."""
+    """T037/T040 + D5 (epic 2866c246): only RUNNER_RESCAN re-detects harnesses; no background scan does."""
     from agentic_runner.harnesses import detect_available_harnesses as real_detect
 
     available = {"claude"}
@@ -497,28 +661,26 @@ async def test_rescan_redetects_harnesses_and_watch_repos_does_not(
 
     fake = FakeServer()
     async with serve(fake.handler, "127.0.0.1", 0) as server:
-        client = make_client(server.sockets[0].getsockname()[1], "good", repo, repos_interval=0.1)
+        client = make_client(server.sockets[0].getsockname()[1], "good", repo)
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
         assert fake.registers[0]["harnesses"] == ["claude"]
         assert detect_calls == 1
 
-        # Trigger periodic _watch_repos via a repo change; PATH must NOT be polled and harnesses omitted.
+        # A clone appearing is not scanned in the background, and PATH is not polled.
         api = tmp_path / "api"
         subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
         git(api, "remote", "set-url", "origin", "https://github.com/Acme/API.git")
-        await wait_until(lambda: len(fake.of("RUNNER_REPOS")) == 1)
-        watch_msg = fake.of("RUNNER_REPOS")[0]
-        assert watch_msg["repos"] == ["acme/api", "acme/repo"]
-        assert "harnesses" not in watch_msg
+        await asyncio.sleep(0.3)
+        assert fake.of("RUNNER_REPOS") == []
         assert detect_calls == 1
 
         # Now `agy` becomes available; RUNNER_RESCAN ("Verificar agora") re-detects and reports it.
         available.add("agy")
         await fake.connections[0].send(json.dumps({"type": "RUNNER_RESCAN"}))
-        await wait_until(lambda: len(fake.of("RUNNER_REPOS")) == 2)
-        rescan_msg = fake.of("RUNNER_REPOS")[1]
+        await wait_until(lambda: fake.of("RUNNER_REPOS"))
+        rescan_msg = fake.of("RUNNER_REPOS")[0]
         assert rescan_msg["repos"] == ["acme/api", "acme/repo"]
         assert rescan_msg["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]

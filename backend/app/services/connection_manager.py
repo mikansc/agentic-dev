@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel
 
 from app.models.enums import JobKind, ModelHarness
-from app.schemas.ws_messages import RunnerStatusEvent
+from app.schemas.ws_messages import CloneDeleteResult, RunnerStatusEvent
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,26 @@ class ActiveJob:
 
     kind: JobKind
     task_id: uuid.UUID | None = None  # only for kind == card
+    # The project whose clone the job works on (epic 2866c246, D2): lets the cloud check for active jobs
+    # before asking the machine to delete that clone. None on jobs recorded before v11 kept it.
+    project_id: uuid.UUID | None = None
     # Epic jobs that only talk to GitHub (finalize_pr, check_pr) run outside the limit (R7).
     takes_slot: bool = True
+
+
+# First protocol version that understands CLONE_DELETE (epic 2866c246, D1).
+CLONE_DELETE_PROTOCOL_VERSION = 11
+# How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
+CLONE_DELETE_TIMEOUT_SECONDS = 60.0
+
+
+@dataclass
+class _PendingCloneDelete:
+    """A CLONE_DELETE sent to one machine, still waiting for its correlated result (epic 2866c246, D2)."""
+
+    runner_id: uuid.UUID
+    project_id: uuid.UUID
+    future: asyncio.Future[CloneDeleteResult]
 
 
 # A runner session whose token was revoked or expired is closed with this code and reason (D3).
@@ -72,6 +90,11 @@ class RunnerConnection:
     def has_free_slot(self) -> bool:
         return self.slot_jobs < self.max_parallel
 
+    @property
+    def supports_clone_delete(self) -> bool:
+        """Whether the machine understands CLONE_DELETE (v11, D1): v9/v10 machines never receive it."""
+        return self.protocol_version >= CLONE_DELETE_PROTOCOL_VERSION
+
     def serves(self, project_id: uuid.UUID) -> bool:
         """Whether the machine has the project's clone under its root folder (D17)."""
         return project_id in self.projects
@@ -96,6 +119,10 @@ class ConnectionManager:
         self._clients: dict[uuid.UUID, set[JsonSocket]] = {}
         # Browser sockets of each signed-in user, with the project each one follows (None: no project).
         self._user_clients: dict[uuid.UUID, dict[JsonSocket, uuid.UUID | None]] = {}
+        # CLONE_DELETE sent and not yet answered, by `request_id` (epic 2866c246, D1, D2).
+        self._clone_deletes: dict[uuid.UUID, _PendingCloneDelete] = {}
+        # (runner, project) pairs with a manual deletion in progress (D2): at most one per machine and project.
+        self._clone_deletions: set[tuple[uuid.UUID, uuid.UUID]] = set()
         self._lock = asyncio.Lock()
 
     def clear(self) -> None:
@@ -103,6 +130,10 @@ class ConnectionManager:
         self._owners.clear()
         self._clients.clear()
         self._user_clients.clear()
+        for pending in self._clone_deletes.values():
+            pending.future.cancel()
+        self._clone_deletes.clear()
+        self._clone_deletions.clear()
 
     # ---------- runners ----------
 
@@ -111,6 +142,9 @@ class ConnectionManager:
         reconnect seen before the old socket died). The caller releases that one's jobs."""
         async with self._lock:
             previous = self._runners.get(conn.runner_id)
+            if previous is not None:
+                # The old socket is gone: whatever it was asked to delete will never be answered there.
+                self._drop_clone_deletes(conn.runner_id)
             self._runners[conn.runner_id] = conn
             self._owners.setdefault(conn.owner_id, set()).add(conn.runner_id)
             return previous
@@ -125,6 +159,8 @@ class ConnectionManager:
             machines.discard(conn.runner_id)
             if not machines:
                 self._owners.pop(conn.owner_id, None)
+            # Its pending deletions can no longer be answered; the caller's wait ends now (D2).
+            self._drop_clone_deletes(conn.runner_id)
             return True
 
     def get_runner(self, runner_id: uuid.UUID) -> RunnerConnection | None:
@@ -243,6 +279,65 @@ class ConnectionManager:
             if job_id in conn.active_jobs:
                 return conn
         return None
+
+    # ---------- clone deletion (epic 2866c246, D1, D2) ----------
+
+    def reserve_clone_delete(
+        self, conn: RunnerConnection, project_id: uuid.UUID, request_id: uuid.UUID
+    ) -> asyncio.Future[CloneDeleteResult]:
+        """Registers the Future a CLONE_DELETE waits on, by `request_id`, bound to the target machine: only a
+        result that machine sends for this id resolves it (ADR D2). The caller waits with a timeout."""
+        if request_id in self._clone_deletes:
+            raise ValueError(f"CLONE_DELETE {request_id} already reserved")
+        future: asyncio.Future[CloneDeleteResult] = asyncio.get_running_loop().create_future()
+        self._clone_deletes[request_id] = _PendingCloneDelete(conn.runner_id, project_id, future)
+        return future
+
+    def resolve_clone_delete(self, conn: RunnerConnection, msg: CloneDeleteResult) -> bool:
+        """Hands a CLONE_DELETE_RESULT to the Future reserved for its `request_id` and machine. Returns False,
+        without raising, for a result nobody waits for: an unknown id, another machine's request, or one that
+        already timed out (D1, D2)."""
+        pending = self._clone_deletes.get(msg.request_id)
+        if pending is None or pending.runner_id != conn.runner_id:
+            return False
+        del self._clone_deletes[msg.request_id]
+        if pending.future.done():
+            # The waiter timed out or was cancelled: its result arrives too late and is dropped.
+            return False
+        pending.future.set_result(msg)
+        return True
+
+    def forget_clone_delete(self, request_id: uuid.UUID) -> None:
+        """Gives up on a CLONE_DELETE (timeout or cancel): drops the reservation and cancels the Future, so a
+        late result is discarded as orphaned (D2)."""
+        pending = self._clone_deletes.pop(request_id, None)
+        if pending is not None:
+            pending.future.cancel()
+
+    def begin_clone_deletion(self, runner_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+        """Marks a manual deletion in progress on one machine and project (D2). Returns False when another
+        deletion of the same pair is already running, which the caller refuses."""
+        key = (runner_id, project_id)
+        if key in self._clone_deletions:
+            return False
+        self._clone_deletions.add(key)
+        return True
+
+    def end_clone_deletion(self, runner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """The deletion finished on that machine and project (whatever its result)."""
+        self._clone_deletions.discard((runner_id, project_id))
+
+    def clone_deletion_in_progress(self, runner_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+        return (runner_id, project_id) in self._clone_deletions
+
+    def _drop_clone_deletes(self, runner_id: uuid.UUID) -> None:
+        """Cleans, for a gone session, its pending results and in-progress deletion marks."""
+        for request_id, pending in list(self._clone_deletes.items()):
+            if pending.runner_id == runner_id:
+                del self._clone_deletes[request_id]
+                pending.future.cancel()
+        for key in [key for key in self._clone_deletions if key[0] == runner_id]:
+            self._clone_deletions.discard(key)
 
     def token_ids(self) -> set[uuid.UUID]:
         """Tokens of the sessions online, checked by the heartbeat monitor for expiry (D3)."""

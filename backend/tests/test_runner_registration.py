@@ -171,6 +171,9 @@ def test_runner_repos_updates_the_served_projects(client: TestClient) -> None:
         ws.send_json({"type": "RUNNER_REPOS", "repos": ["acme/api"]})
         [sync] = sync_runner(ws)
         assert (sync["type"], sync["project_id"]) == ("WORKTREE_SYNC", api["id"])
+        # The demo clone vanishing is an external removal (D6): CLONE_STATE comes before RUNNER_STATUS.
+        event = browser.receive_json()
+        assert (event["type"], event["project_id"]) == ("CLONE_STATE", demo["id"])
         status = browser.receive_json()
         assert (status["type"], status["online"], status["runners"]) == ("RUNNER_STATUS", True, ["laptop"])
         assert manager.has_runner(uuid.UUID(api["id"]))

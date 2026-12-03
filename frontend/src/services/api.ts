@@ -232,6 +232,8 @@ export const api = {
   /** The current user's runner machines (D12); never another user's. */
   getMyRunners: () => data<RunnersMe>(http.get('/runners/me')).then((r) => r.runners),
   updateRunner: (id: string, body: RunnerUpdate) => data<RunnerMachine>(http.patch(`/runners/${id}`, body)),
+  /** "Verificar agora" on the machine: it scans its root and measures every project on demand (D5). */
+  rescanRunner: (id: string) => data<RunnerMachine>(http.post(`/runners/${id}/rescan`)),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
@@ -247,6 +249,13 @@ export const api = {
   /** "Verificar agora": the machine scans its root now, so a clone made by hand is recognized (RF-26). */
   rescanMachine: (id: string, runnerId: string) =>
     data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}/rescan`)),
+  /** Deletes the project's clone on the machine; `force` is confirmed with the repository name (D2, D3). */
+  deleteClone: (projectId: string, runnerId: string, force = false, confirmName?: string) =>
+    data<MachineClone>(
+      http.delete(`/projects/${projectId}/clones/${runnerId}`, {
+        data: force ? { force: true, confirm_name: confirmName } : undefined,
+      }),
+    ),
   /** The clone a card asked for, waiting for the current user's confirmation; null when there is none (D9). */
   getPendingClone: (id: string) =>
     data<{ request: CloneConfirmation | null }>(http.get(`/projects/${id}/clone-requests/pending`)).then((r) => r.request),

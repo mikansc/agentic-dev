@@ -45,6 +45,67 @@ class AlreadyClonedError(ConflictError):
     code = "already_cloned"
 
 
+# ---------- manual clone deletion (epic 2866c246, D2, D3, D4) ----------
+
+
+class RunnerOutdatedError(ConflictError):
+    """The machine's protocol predates CLONE_DELETE: v11 is the first version that understands it (D1)."""
+
+    code = "runner_outdated"
+
+
+class CloneNotFoundError(ConflictError):
+    """The project is not cloned on that machine, so there is nothing to delete."""
+
+    code = "clone_not_found"
+
+
+class CloneInProgressError(ConflictError):
+    """A clone of the project is being created on that machine: deleting now would race with it."""
+
+    code = "clone_in_progress"
+
+
+class CloneDeleteInProgressError(ConflictError):
+    """Another manual deletion of the same project on the same machine is already running (D2)."""
+
+    code = "clone_delete_in_progress"
+
+
+class CloneActiveJobsError(ConflictError):
+    """Jobs of the project run on that machine; the deletion is blocked even with force (D4). `active_jobs`
+    carries what blocks it."""
+
+    code = "clone_active_jobs"
+
+
+class CloneGitPendingError(ConflictError):
+    """Uncommitted or unpushed state would be lost; the user repeats the repository name to force (D4).
+    `git_issues` carries what blocks it."""
+
+    code = "clone_git_pending"
+
+
+class CloneConfirmNameMismatchError(ValidationFailed):
+    """A forced deletion without `confirm_name` equal to the repository folder name (D3)."""
+
+    code = "confirm_name_mismatch"
+
+
+class CloneDeleteTimeoutError(DomainError):
+    """The machine did not answer CLONE_DELETE within the wait window (D2); a late result is orphaned."""
+
+    status_code = 504
+    code = "clone_delete_timeout"
+
+
+class CloneDeleteFailedError(DomainError):
+    """The machine reported an IO or path failure while deleting the clone (D2)."""
+
+    status_code = 502
+    code = "clone_delete_failed"
+
+
 class EpicArchivedError(ConflictError):
     """Any change to an archived (read-only) epic or its cards."""
 

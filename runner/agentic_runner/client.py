@@ -17,6 +17,7 @@ from websockets.exceptions import ConnectionClosed
 
 from agentic_runner import __version__, repos
 from agentic_runner.cloner import Cloner
+from agentic_runner.deleter import CloneDeleter
 from agentic_runner.executor import Executor
 from agentic_runner.harnesses import detect_available_harnesses
 from agentic_runner.repo_stats import SizeMeter
@@ -30,8 +31,9 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028; v7: epics, feature 029;
 # v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17;
 # v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT, RUNNER_RESCAN and REPO_STATS, epic 3a00a718, D5;
-# v10: CLI `harnesses` detected in PATH on RUNNER_REGISTER and RUNNER_RESCAN RUNNER_REPOS, feature 035).
-PROTOCOL_VERSION = 10
+# v10: CLI `harnesses` detected in PATH on RUNNER_REGISTER and RUNNER_RESCAN RUNNER_REPOS, feature 035;
+# v11: CLONE_DELETE / CLONE_DELETE_RESULT, with RUNNER_REPOS sent before the result, epic 2866c246, D1).
+PROTOCOL_VERSION = 11
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
@@ -78,7 +80,6 @@ class RunnerClient:
         *,
         root_dir: Path,
         markers_dir: Path | None = None,
-        repos_interval: float = repos.SCAN_INTERVAL_SECONDS,
         max_backoff: float = 30.0,
         buffer_size: int = 5000,
         on_status: Callable[[str], None] | None = None,
@@ -88,7 +89,6 @@ class RunnerClient:
         self.runner_name = runner_name
         # Folder holding the projects' clones (D10); the executor factory reads it from here.
         self.root_dir = root_dir
-        self.repos_interval = repos_interval
         # `owner/repo` of the clones last reported to the cloud (RUNNER_REGISTER / RUNNER_REPOS, D17).
         self.repos: list[str] = []
         # CLI harness IDs detected in PATH on registration or RUNNER_RESCAN (feature 035).
@@ -100,9 +100,22 @@ class RunnerClient:
         # under the runner home let a restart remove a temporary folder a crashed clone left (D7).
         self.cloner = Cloner(root_dir, self.send, self._cloned, markers_dir=markers_dir)
         # Size of the clones on disk, measured in the background (REPO_STATS, D13): after a clone and after
-        # each job, turn or epic action that used the clone, outside the job slots (RNF-04).
-        self.sizes = SizeMeter(self.send)
+        # each job, turn or epic action that used the clone, outside the job slots (RNF-04). The project's
+        # worktrees add to the total (v11, epic 2866c246, D5).
+        self.sizes = SizeMeter(self.send, data_dir=self.executor.data_dir)
         self.executor.on_clone_used = self.sizes.request
+        # A job found the clone gone or unusable (v11, D6): the cloud forgets the project and asks again.
+        self.executor.on_clone_missing = self._clone_missing
+        # CLONE_DELETE (v11): removes the clone and the project's worktrees behind the Cloner's destination
+        # lock, after the job checks (D4).
+        self.deleter = CloneDeleter(
+            root_dir,
+            self.executor.data_dir,
+            self.executor,
+            self.cloner.is_active,
+            self.cloner.destination_lock,
+            sizes=self.sizes,
+        )
         self._ws: ClientConnection | None = None
         # Messages produced while offline (logs, results) are delivered after reconnecting.
         self._pending: collections.deque[dict[str, Any]] = collections.deque(maxlen=buffer_size)
@@ -198,7 +211,6 @@ class RunnerClient:
             self.on_status("online")
             await self._flush_pending(ws)
             heartbeat = asyncio.create_task(self._heartbeat(ws, float(reply.get("heartbeat_interval_seconds", 10))))
-            watcher = asyncio.create_task(self._watch_repos(ws))
             stopper = asyncio.create_task(stop.wait())
             # Close promptly on shutdown instead of waiting for the next incoming frame.
             stopper.add_done_callback(lambda t: t.cancelled() or asyncio.ensure_future(ws.close()))
@@ -209,7 +221,6 @@ class RunnerClient:
                 self._ws = None
                 self.registered.clear()
                 heartbeat.cancel()
-                watcher.cancel()
                 stopper.cancel()
 
     async def drain(self) -> None:
@@ -240,24 +251,12 @@ class RunnerClient:
                 # The daemon records it in state.json, read by `status` (D11).
                 self.on_status(HEARTBEAT_STATUS)
 
-    async def _watch_repos(self, ws: ClientConnection) -> None:
-        """Scans the root every `repos_interval` seconds and sends RUNNER_REPOS when the clones changed (D17).
-
-        Sent on this socket only: after a reconnection RUNNER_REGISTER already carries a fresh list.
-        """
-        with contextlib.suppress(ConnectionClosed):
-            while True:
-                await asyncio.sleep(self.repos_interval)
-                current = await repos.scan(self.root_dir)
-                if current != self.repos:
-                    await ws.send(json.dumps({"type": "RUNNER_REPOS", "repos": current}))
-                    self.repos = current
-                    logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
-
     async def report_repos(self, *, always: bool = False) -> None:
-        """Scans the root now and sends RUNNER_REPOS when the clones changed, without waiting for the
-        periodic scan (RF-15); `always` sends it even when nothing changed and re-detects `harnesses`, as the
-        answer to RUNNER_RESCAN."""
+        """Scans the root now and sends RUNNER_REPOS when the clones changed (RF-15); `always` sends it even
+        when nothing changed and re-detects `harnesses`, as the answer to RUNNER_RESCAN.
+
+        There is no periodic scan (epic 2866c246, D5): this runs on registration-like moments only (a clone
+        finished, a deletion, RUNNER_RESCAN), so an idle runner does no disk I/O in the background."""
         current = await repos.scan(self.root_dir)
         if always or current != self.repos:
             self.repos = current
@@ -269,10 +268,57 @@ class RunnerClient:
             await self.send(payload)
             logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
+    async def _measure_rescanned_projects(self, projects: Any) -> None:
+        """Measures each project the cloud asked for in RUNNER_RESCAN (v11, D5), in the background.
+
+        A project whose clone is missing, is not a clone or points to another repository gets CLONE_MISSING
+        instead, so the cloud can show it as unusable; a malformed entry is ignored without failing the
+        session, since the RUNNER_REPOS above already carried what the root has."""
+        if not isinstance(projects, list):
+            return
+        for project in projects:
+            if not isinstance(project, dict):
+                continue
+            project_id = str(project.get("project_id") or "")
+            repo_url = str(project.get("repo_url") or "")
+            if not project_id or not repo_url:
+                continue
+            location = await repos.locate_clone(self.root_dir, repo_url)
+            if location.usable:
+                assert location.path is not None  # a usable clone always has its folder
+                self.sizes.request(project_id, location.path)
+                continue
+            await self.send(
+                {
+                    "type": "CLONE_MISSING",
+                    "project_id": project_id,
+                    "repo_url": repo_url,
+                    "reason": location.reason,
+                    "path": str(location.path) if location.path is not None else None,
+                }
+            )
+            logger.warning(
+                "Clone of project %s unusable on %s: %s", project_id, self.root_dir, location.reason
+            )
+
     async def _cloned(self, project_id: str, path: Path) -> None:
         """A clone is in place: the cloud learns of it right away (RF-15), then of its size (D13)."""
         await self.report_repos()
         self.sizes.request(project_id, path)
+
+    async def _clone_missing(self, project_id: str, repo_url: str, reason: str, path: Path | None) -> None:
+        """A job found the project's clone gone or unusable (v11, D1, D6): the fresh RUNNER_REPOS goes first, so
+        the cloud forgets the served project, then CLONE_MISSING classifies why."""
+        await self.report_repos(always=True)
+        await self.send(
+            {
+                "type": "CLONE_MISSING",
+                "project_id": project_id,
+                "repo_url": repo_url or None,
+                "reason": reason,
+                "path": str(path) if path is not None else None,
+            }
+        )
 
     async def _handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
@@ -288,10 +334,20 @@ class RunnerClient:
         elif kind == "CLONE_REQUEST":
             self.on_status(f"clone requested: project {message.get('project_id')}")
             self.cloner.submit(message)
+        elif kind == "CLONE_DELETE":
+            # v11 (D1, D4): the correlated answer goes after the fresh RUNNER_REPOS, so the cloud stops
+            # serving the project before it learns the deletion is done.
+            self.on_status(f"clone deletion requested: project {message.get('project_id')}")
+            result = await self.deleter.delete(message)
+            await self.report_repos()
+            await self.send(result)
         elif kind == "RUNNER_RESCAN":
-            # "Verificar agora" (RF-26): a clone made by hand is reported without waiting for the periodic scan.
+            # "Verificar agora" (RF-26): the root is read on demand; a clone made by hand is reported here
+            # because there is no periodic scan (epic 2866c246, D5). The projects in the message are measured
+            # in the background, and one whose clone is unusable is reported as CLONE_MISSING (v11).
             self.on_status("rescan requested")
             await self.report_repos(always=True)
+            await self._measure_rescanned_projects(message.get("projects"))
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")

@@ -183,12 +183,22 @@ class Cloner:
         # One clone at a time per destination folder (RF-22).
         self._locks: dict[Path, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        # Project of each clone in flight (v11): a CLONE_DELETE of it must wait for the clone to end.
+        self._project_of: dict[str, str] = {}
         # Startup and reconnections may clean at the same time: one cleanup at a time (D14).
         self._cleanup_lock = asyncio.Lock()
 
     @property
     def active(self) -> list[str]:
         return list(self._tasks)
+
+    def is_active(self, project_id: str) -> bool:
+        """Whether a clone of the project is in flight (v11): deleting the folder now would race it."""
+        return project_id in self._project_of.values()
+
+    def destination_lock(self, dest: Path) -> asyncio.Lock:
+        """The lock of a destination folder, shared with the CloneDeleter (RF-22)."""
+        return self._locks.setdefault(dest, asyncio.Lock())
 
     def submit(self, message: dict[str, Any]) -> asyncio.Task[None] | None:
         """Starts a CLONE_REQUEST in the background; None when malformed or already running."""
@@ -201,8 +211,13 @@ class Cloner:
             return None
         task = asyncio.create_task(self._run(request_id, project_id, str(message.get("repo_url") or "")), name=f"clone-{request_id}")
         self._tasks[request_id] = task
-        task.add_done_callback(lambda _: self._tasks.pop(request_id, None))
+        self._project_of[request_id] = project_id
+        task.add_done_callback(lambda _: self._finished(request_id))
         return task
+
+    def _finished(self, request_id: str) -> None:
+        self._tasks.pop(request_id, None)
+        self._project_of.pop(request_id, None)
 
     async def shutdown(self) -> None:
         tasks = list(self._tasks.values())
@@ -328,7 +343,7 @@ class Cloner:
             return
         dest = self.root_dir / name
         logger.info("Clone %s of project %s requested: %s -> %s", request_id, project_id, repo_url, dest)
-        async with self._locks.setdefault(dest, asyncio.Lock()):
+        async with self.destination_lock(dest):
             result = await self._clone(base, repo_url, expected, dest)
         if result["status"] == "success" and self.on_cloned is not None:
             try:

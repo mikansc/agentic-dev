@@ -4,6 +4,10 @@ Walking a large clone takes a while, so it runs in a thread, off the message loo
 project measured right now are coalesced: however many arrive meanwhile, one more measurement follows
 (RF-32). A failed measurement sends nothing, so the cloud keeps the last value (RF-33).
 
+The reported `size_bytes` is the total: the clone at `<root>/<repo>` plus the project's worktrees at
+`<data_dir>/worktrees/<project_id>` (v11, epic 2866c246, D13); `worktrees_size_bytes` carries their share.
+A missing worktrees folder counts as zero.
+
 Each measurement also reports the clone's checkout (`dirty`, `branch`; RF-29), which the project settings show as
 an informative warning. When git cannot read it, the fields are left out and the size still goes.
 """
@@ -55,11 +59,19 @@ async def clone_checkout(path: Path) -> dict[str, Any]:
 
 class SizeMeter:
     def __init__(
-        self, send: Send, measure: Callable[[Path], int] = directory_size, inspect: Inspect = clone_checkout
+        self,
+        send: Send,
+        measure: Callable[[Path], int] = directory_size,
+        inspect: Inspect = clone_checkout,
+        *,
+        data_dir: Path | None = None,
     ) -> None:
         self.send = send
         self.measure = measure
         self.inspect = inspect
+        # Folder holding the projects' worktrees (`<data_dir>/worktrees/<project_id>`); None measures the
+        # clone alone (unit tests and callers not tied to a data folder).
+        self.data_dir = data_dir
         self._running: dict[str, asyncio.Task[None]] = {}
         # The next measurement of a project requested while one runs (one slot: requests coalesce).
         self._pending: dict[str, Path] = {}
@@ -69,6 +81,13 @@ class SizeMeter:
             self._pending[project_id] = path
             return
         self._running[project_id] = asyncio.create_task(self._measure(project_id, path), name=f"size-{project_id}")
+
+    def cancel(self, project_id: str) -> None:
+        """Stops the measurement of a project whose clone is being deleted (v11): nothing more is sent for it."""
+        self._pending.pop(project_id, None)
+        task = self._running.pop(project_id, None)
+        if task is not None:
+            task.cancel()
 
     async def wait(self) -> None:
         """Until every requested measurement ended (tests, shutdown)."""
@@ -95,19 +114,34 @@ class SizeMeter:
 
     async def _measure_once(self, project_id: str, path: Path) -> None:
         try:
-            size = await asyncio.to_thread(self.measure, path)
+            clone_size = await asyncio.to_thread(self.measure, path)
+            worktrees_size = await asyncio.to_thread(self._worktrees_size, project_id)
         except OSError as exc:
             logger.warning("Size of %s (project %s) not measured, keeping the last one: %s", path, project_id, exc)
             return
         measured_at = datetime.now(UTC).isoformat()
         checkout = await self.inspect(path)
-        logger.info("Size of %s (project %s): %d bytes %s", path, project_id, size, checkout)
-        await self.send(
-            {
-                "type": "REPO_STATS",
-                "project_id": project_id,
-                "size_bytes": size,
-                "measured_at": measured_at,
-                **checkout,
-            }
+        size = clone_size + (worktrees_size or 0)
+        logger.info(
+            "Size of %s (project %s): %d bytes, worktrees %s %s", path, project_id, size, worktrees_size, checkout
         )
+        payload: dict[str, Any] = {
+            "type": "REPO_STATS",
+            "project_id": project_id,
+            "size_bytes": size,
+            "measured_at": measured_at,
+            **checkout,
+        }
+        if worktrees_size is not None:
+            payload["worktrees_size_bytes"] = worktrees_size
+        await self.send(payload)
+
+    def _worktrees_size(self, project_id: str) -> int | None:
+        """Bytes of `<data_dir>/worktrees/<project_id>`, zero when the folder does not exist yet; None when
+        this meter does not know a data folder."""
+        if self.data_dir is None:
+            return None
+        path = self.data_dir / "worktrees" / project_id
+        if not path.is_dir():
+            return 0
+        return self.measure(path)

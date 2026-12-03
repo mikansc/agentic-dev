@@ -34,6 +34,55 @@ async def test_sends_repo_stats(tmp_path: Path) -> None:
     [stats] = sent.of("REPO_STATS")
     assert (stats["project_id"], stats["size_bytes"]) == ("proj-1", 4096)
     assert stats["measured_at"].endswith("+00:00")
+    # Without a data folder the meter measures the clone alone: the worktrees share is left out (v11).
+    assert "worktrees_size_bytes" not in stats
+
+
+async def test_size_includes_the_project_worktrees(tmp_path: Path) -> None:
+    """v11 (epic 2866c246, D5): the total adds `<data_dir>/worktrees/<project_id>` to the clone."""
+    clone = tmp_path / "repo"
+    clone.mkdir()
+    (clone / "big.bin").write_bytes(b"x" * 100_000)
+    data = tmp_path / "data"
+    worktrees = data / "worktrees" / "proj-1" / "card-1"
+    worktrees.mkdir(parents=True)
+    (worktrees / "work.bin").write_bytes(b"y" * 50_000)
+
+    sent = Recorder()
+    meter = SizeMeter(sent, data_dir=data)
+    meter.request("proj-1", clone)
+    await meter.wait()
+
+    [stats] = sent.of("REPO_STATS")
+    assert stats["worktrees_size_bytes"] >= 50_000
+    assert stats["size_bytes"] == directory_size(clone) + stats["worktrees_size_bytes"]
+
+
+async def test_missing_worktrees_folder_counts_as_zero(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    sent = Recorder()
+    meter = SizeMeter(sent, data_dir=tmp_path / "data")
+    meter.request("proj-1", tmp_path / "repo")
+    await meter.wait()
+    [stats] = sent.of("REPO_STATS")
+    assert stats["worktrees_size_bytes"] == 0
+    assert stats["size_bytes"] == directory_size(tmp_path / "repo")
+
+
+async def test_failed_worktrees_measurement_sends_nothing(tmp_path: Path) -> None:
+    """The reported size is a total: when the worktrees cannot be read, the last value stays (RF-33)."""
+
+    def measure(path: Path) -> int:
+        if path.name == "proj-1":
+            raise PermissionError(path)
+        return 10
+
+    (tmp_path / "data" / "worktrees" / "proj-1").mkdir(parents=True)
+    sent = Recorder()
+    meter = SizeMeter(sent, measure=measure, data_dir=tmp_path / "data")
+    meter.request("proj-1", tmp_path / "repo")
+    await meter.wait()
+    assert sent.of("REPO_STATS") == []
 
 
 async def test_requests_during_a_measurement_coalesce_into_one_more(tmp_path: Path) -> None:
@@ -65,6 +114,25 @@ async def test_failed_measurement_sends_nothing(tmp_path: Path) -> None:
     meter = SizeMeter(sent)
     meter.request("proj-1", tmp_path / "gone")
     await meter.wait()
+    assert sent.of("REPO_STATS") == []
+
+
+async def test_cancel_drops_a_measurement_in_flight(tmp_path: Path) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def measure(_: Path) -> int:
+        started.set()
+        release.wait(5)
+        return 1
+
+    sent = Recorder()
+    meter = SizeMeter(sent, measure=measure)
+    meter.request("proj-1", tmp_path)
+    await asyncio.to_thread(started.wait, 5)
+    meter.cancel("proj-1")
+    release.set()
+    await asyncio.sleep(0.1)
+    # The clone is being deleted: nothing of its measurement reaches the cloud.
     assert sent.of("REPO_STATS") == []
 
 

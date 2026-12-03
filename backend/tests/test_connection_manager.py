@@ -1,9 +1,13 @@
 """ConnectionManager v8: one session per machine, indexed by runner and owner, serving many projects (D5, D17)."""
 
+import asyncio
 import uuid
 from typing import Any
 
+import pytest
+
 from app.models.enums import JobKind
+from app.schemas.ws_messages import CloneDeleteResult, CloneDeleteStatus
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection
 
 
@@ -179,6 +183,113 @@ async def test_discover_turns_ignore_the_slot_limit() -> None:
     await manager.add_runner(full)
     assert manager.pick_runner(owner, project) is None
     assert manager.pick_runner(owner, project, slots=False) is full
+
+
+def _result(request_id: uuid.UUID, project_id: uuid.UUID, status: CloneDeleteStatus = "deleted") -> CloneDeleteResult:
+    return CloneDeleteResult(
+        type="CLONE_DELETE_RESULT", request_id=request_id, project_id=project_id, status=status
+    )
+
+
+# ---------- CLONE_DELETE correlation and manual deletion mark (epic 2866c246, D1, D2) ----------
+
+
+def test_clone_delete_is_supported_from_protocol_11() -> None:
+    conn = _conn()
+    assert conn.protocol_version == 9
+    for version, supported in ((9, False), (10, False), (11, True), (12, True)):
+        conn.protocol_version = version
+        assert conn.supports_clone_delete is supported
+
+
+def test_active_job_records_its_project() -> None:
+    project = uuid.uuid4()
+    job = ActiveJob(JobKind.CARD, uuid.uuid4(), project_id=project)
+    assert job.project_id == project
+    assert ActiveJob(JobKind.EPIC).project_id is None
+
+
+async def test_clone_delete_result_resolves_the_reserved_future() -> None:
+    manager = ConnectionManager()
+    conn = _conn()
+    await manager.add_runner(conn)
+    project, request_id = uuid.uuid4(), uuid.uuid4()
+    future = manager.reserve_clone_delete(conn, project, request_id)
+    assert not future.done()
+    # One request id, one waiter: reserving it twice is a programming error, not an overwrite.
+    with pytest.raises(ValueError):
+        manager.reserve_clone_delete(conn, project, request_id)
+    result = _result(request_id, project)
+    assert manager.resolve_clone_delete(conn, result) is True
+    assert await future is result
+    # A second result for the same id is orphaned, not an error.
+    assert manager.resolve_clone_delete(conn, result) is False
+
+
+async def test_a_result_from_another_machine_or_an_unknown_id_is_discarded() -> None:
+    manager = ConnectionManager()
+    conn, other = _conn(), _conn()
+    for machine in (conn, other):
+        await manager.add_runner(machine)
+    project, request_id = uuid.uuid4(), uuid.uuid4()
+    future = manager.reserve_clone_delete(conn, project, request_id)
+    result = _result(request_id, project)
+    # Another machine cannot resolve (or steal) the request; the id alone is not enough (ADR D2).
+    assert manager.resolve_clone_delete(other, result) is False
+    assert not future.done()
+    assert manager.resolve_clone_delete(conn, _result(uuid.uuid4(), project)) is False
+    assert not future.done()
+    assert manager.resolve_clone_delete(conn, result) is True
+    assert await future is result
+
+
+async def test_a_result_after_the_timeout_is_discarded_without_error() -> None:
+    manager = ConnectionManager()
+    conn = _conn()
+    await manager.add_runner(conn)
+    project, request_id = uuid.uuid4(), uuid.uuid4()
+    future = manager.reserve_clone_delete(conn, project, request_id)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(future, 0.01)
+    # The late result is dropped: no error, no waiter to wake.
+    assert manager.resolve_clone_delete(conn, _result(request_id, project)) is False
+
+
+async def test_forgetting_a_request_cancels_its_future() -> None:
+    manager = ConnectionManager()
+    conn = _conn()
+    await manager.add_runner(conn)
+    project, request_id = uuid.uuid4(), uuid.uuid4()
+    future = manager.reserve_clone_delete(conn, project, request_id)
+    manager.forget_clone_delete(request_id)
+    assert future.cancelled()
+    assert manager.resolve_clone_delete(conn, _result(request_id, project)) is False
+
+
+async def test_one_manual_deletion_at_a_time_per_machine_and_project() -> None:
+    manager = ConnectionManager()
+    runner, project, other = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    assert manager.begin_clone_deletion(runner, project) is True
+    assert manager.begin_clone_deletion(runner, project) is False
+    # Another project of the same machine, or another machine, does not conflict.
+    assert manager.begin_clone_deletion(runner, other) is True
+    assert manager.begin_clone_deletion(uuid.uuid4(), project) is True
+    manager.end_clone_deletion(runner, project)
+    assert not manager.clone_deletion_in_progress(runner, project)
+    assert manager.begin_clone_deletion(runner, project) is True
+
+
+async def test_a_disconnect_drops_pending_deletions_and_marks() -> None:
+    manager = ConnectionManager()
+    conn = _conn()
+    await manager.add_runner(conn)
+    project, request_id = uuid.uuid4(), uuid.uuid4()
+    future = manager.reserve_clone_delete(conn, project, request_id)
+    manager.begin_clone_deletion(conn.runner_id, project)
+    assert await manager.remove_runner(conn) is True
+    assert future.cancelled()
+    assert not manager.clone_deletion_in_progress(conn.runner_id, project)
+    assert manager.resolve_clone_delete(conn, _result(request_id, project)) is False
 
 
 async def test_a_draining_machine_takes_no_new_job() -> None:
