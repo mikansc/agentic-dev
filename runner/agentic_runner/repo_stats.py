@@ -145,4 +145,3 @@ class SizeMeter:
         if not path.is_dir():
             return 0
         return self.measure(path)
-
