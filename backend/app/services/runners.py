@@ -9,21 +9,22 @@ import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.harnesses import cli_harnesses
-from app.models import Project, Runner, TokenScope
+from app.models import Project, Runner, RunnerRepoStat, TokenScope
 from app.models.enums import ModelHarness
 from app.models.mixins import utcnow
-from app.schemas.runner import RunnerProject, RunnerRead
+from app.schemas.runner import RunnerProject, RunnerRead, RunnerRemovedProject
 from app.schemas.ws_messages import RunnerRegister
 from app.services import personal_tokens
-from app.services.connection_manager import RunnerConnection
+from app.services.connection_manager import CLONE_DELETE_PROTOCOL_VERSION, RunnerConnection
 from app.services.errors import NotFoundError
 from app.services.repo_access import parse_repo_url
 
@@ -177,44 +178,143 @@ def stored_projects(runner: Runner) -> set[uuid.UUID]:
     return found
 
 
+async def touch_last_used(session: AsyncSession, runner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+    """Records that a job of the project finished on the machine (D7): the project's activity in
+    /runners/me. The row is created when the machine has no measurement of that clone yet; the upsert
+    keeps concurrent finishes of the same machine from racing on the composite primary key, and the
+    caller's transaction commits it with the outcome of the job."""
+    now = utcnow()
+    insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
+    await session.execute(
+        insert(RunnerRepoStat)
+        .values(runner_id=runner_id, project_id=project_id, last_used_at=now)
+        .on_conflict_do_update(index_elements=["runner_id", "project_id"], set_={"last_used_at": now})
+    )
+
+
+def _repo_name(url: str) -> str | None:
+    """`owner/repo` of the project's repository; None when the stored URL cannot be parsed."""
+    try:
+        owner, repo = parse_repo_url(url)
+    except ValueError:
+        return None
+    return f"{owner}/{repo}"
+
+
+def _last_activity(stat: RunnerRepoStat | None, project: Project) -> datetime:
+    """When the project was last used on the machine (D7): the last finished job, then the project's own
+    activity, then the last measurement."""
+    if stat is not None and stat.last_used_at is not None:
+        return stat.last_used_at
+    if project.updated_at is not None:
+        return project.updated_at
+    if stat is not None and stat.measured_at is not None:
+        return stat.measured_at
+    return project.created_at
+
+
 async def read_runners(
     session: AsyncSession, owner_id: uuid.UUID, live: dict[uuid.UUID, RunnerConnection]
 ) -> list[RunnerRead]:
     """The owner's machines by name, with `live` (their sessions online, by runner id) for what only the
     session knows: the last heartbeat, the projects served now and the jobs running there.
 
-    Online means a live session heard from within the heartbeat timeout (30 s by default, D14): the
+    The disk and activity view comes from `runner_repo_stats`, loaded for every machine in a single query
+    (D7). Online means a live session heard from within the heartbeat timeout (30 s by default, D14): the
     heartbeat monitor drops a silent one on its next tick, this keeps the answer right in between."""
+    # Deferred: clones imports this module for the served projects, so a top-level import would cycle.
+    from app.services.clones import clone_path, off_default_branch
+
     runners = list(
         (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
     )
     served = {r.id: live[r.id].projects if r.id in live else stored_projects(r) for r in runners}
-    wanted = set().union(*served.values()) if served else set()
-    names: dict[uuid.UUID, str] = {}
+    stats: dict[tuple[uuid.UUID, uuid.UUID], RunnerRepoStat] = {}
+    if runners:
+        stat_rows = await session.scalars(
+            select(RunnerRepoStat).where(RunnerRepoStat.runner_id.in_([r.id for r in runners]))
+        )
+        stats = {(row.runner_id, row.project_id): row for row in stat_rows}
+    removed = {
+        (runner_id, project_id)
+        for (runner_id, project_id), stat in stats.items()
+        if stat.removed_externally_at is not None
+    }
+    wanted = (set().union(*served.values()) if served else set()) | {project_id for _, project_id in removed}
+    projects_by_id: dict[uuid.UUID, Project] = {}
     if wanted:
-        rows = await session.execute(select(Project.id, Project.name).where(Project.id.in_(wanted)))
-        names = {project_id: name for project_id, name in rows}
+        project_rows = await session.scalars(select(Project).where(Project.id.in_(wanted)))
+        projects_by_id = {project.id: project for project in project_rows}
     timeout = get_settings().heartbeat_timeout_seconds
     now = time.monotonic()
     result = []
     for runner in runners:
         conn = live.get(runner.id)
         silent = now - conn.last_seen if conn is not None else None
+        online = silent is not None and silent <= timeout
+        protocol_version = conn.protocol_version if conn is not None else None
+        # A clone removed outside the platform is no longer cloned: it is listed apart (D6, D7).
+        removed_ids = {pid for rid, pid in removed if rid == runner.id}
+        cloned_ids = {pid for pid in served[runner.id] if pid in projects_by_id} - removed_ids
         projects = sorted(
-            (RunnerProject(id=pid, name=names[pid]) for pid in served[runner.id] if pid in names),
+            (
+                RunnerProject(
+                    id=pid,
+                    name=projects_by_id[pid].name,
+                    repo_name=_repo_name(projects_by_id[pid].repo_url),
+                    path=clone_path(runner, projects_by_id[pid]),
+                    size_bytes=stats[(runner.id, pid)].size_bytes if (runner.id, pid) in stats else None,
+                    worktrees_size_bytes=(
+                        stats[(runner.id, pid)].worktrees_size_bytes if (runner.id, pid) in stats else None
+                    ),
+                    measured_at=stats[(runner.id, pid)].measured_at if (runner.id, pid) in stats else None,
+                    last_activity_at=_last_activity(stats.get((runner.id, pid)), projects_by_id[pid]),
+                    dirty=stats[(runner.id, pid)].dirty if (runner.id, pid) in stats else None,
+                    branch=stats[(runner.id, pid)].branch if (runner.id, pid) in stats else None,
+                    off_default_branch=off_default_branch(stats.get((runner.id, pid)), projects_by_id[pid]),
+                    can_delete=(
+                        online
+                        and protocol_version is not None
+                        and protocol_version >= CLONE_DELETE_PROTOCOL_VERSION
+                    ),
+                )
+                for pid in cloned_ids
+            ),
             key=lambda p: (p.name.lower(), p.id),
+        )
+        removed_projects: list[RunnerRemovedProject] = []
+        for pid in removed_ids:
+            project = projects_by_id.get(pid)
+            stat = stats.get((runner.id, pid))
+            if project is None or stat is None or stat.removed_externally_at is None:
+                continue
+            removed_projects.append(
+                RunnerRemovedProject(
+                    id=pid,
+                    name=project.name,
+                    path=clone_path(runner, project),
+                    removed_externally_at=stat.removed_externally_at,
+                    removal_reason=stat.removal_reason,
+                )
+            )
+        removed_projects.sort(key=lambda p: (p.name.lower(), p.id))
+        total_size_bytes = sum(
+            stats[(runner.id, pid)].size_bytes or 0 for pid in cloned_ids if (runner.id, pid) in stats
         )
         result.append(
             RunnerRead(
                 id=runner.id,
                 name=runner.name,
-                online=silent is not None and silent <= timeout,
+                online=online,
                 version=runner.version,
                 last_seen_at=utcnow() - timedelta(seconds=silent) if silent is not None else runner.last_seen_at,
                 projects=projects,
                 max_parallel=conn.max_parallel if conn is not None else runner.max_parallel,
                 active_jobs=conn.slot_jobs if conn is not None else 0,
                 harnesses=sorted(conn.harnesses) if conn is not None else stored_harnesses(runner),
+                total_size_bytes=total_size_bytes,
+                protocol_version=protocol_version,
+                removed_projects=removed_projects,
             )
         )
     return result
