@@ -28,6 +28,7 @@ import {
   type Pipeline,
   type Project,
   type RunnerMachine,
+  type RunnerProject,
   type TaskCard,
 } from '../types/api';
 
@@ -311,6 +312,25 @@ export function makeModelUsage(overrides: Partial<CatalogModelUsage> = {}): Cata
   return { project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', ...overrides };
 }
 
+/** A project served by a machine, with its clone measured on demand (epic 2866c246, D7). */
+export function makeRunnerProject(overrides: Partial<RunnerProject> = {}): RunnerProject {
+  return {
+    id: 'p1',
+    name: 'Alpha',
+    repo_name: 'alpha',
+    path: '/code/alpha',
+    size_bytes: 1024,
+    worktrees_size_bytes: 0,
+    measured_at: '2026-12-02T12:00:00Z',
+    last_activity_at: null,
+    dirty: false,
+    branch: 'main',
+    off_default_branch: false,
+    can_delete: true,
+    ...overrides,
+  };
+}
+
 /** A machine of the current user, online and heard from just now unless overridden. */
 export function makeRunner(overrides: Partial<RunnerMachine> = {}): RunnerMachine {
   return {
@@ -318,8 +338,11 @@ export function makeRunner(overrides: Partial<RunnerMachine> = {}): RunnerMachin
     name: 'laptop',
     online: true,
     version: '0.1.0',
+    protocol_version: 11,
     last_seen_at: new Date().toISOString(),
-    projects: [{ id: 'p1', name: 'Alpha' }],
+    projects: [makeRunnerProject()],
+    total_size_bytes: 1024,
+    removed_projects: [],
     max_parallel: 2,
     active_jobs: 0,
     harnesses: ['claude'],

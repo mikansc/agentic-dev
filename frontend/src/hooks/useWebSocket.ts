@@ -111,6 +111,17 @@ export function applyCloneState(client: QueryClient, projectId: string, machine:
 }
 
 /**
+ * Cache updates shared by the project socket and the socket without a project (epic 2866c246, D5, D6):
+ * RUNNER_STATUS refreshes the machines, and CLONE_STATE refreshes them too, since deletion, rescan and an
+ * external removal change the projects, sizes and last activity each machine shows.
+ */
+export function applyRunnerEvent(client: QueryClient, event: ServerEvent): void {
+  if (event.type === 'RUNNER_STATUS' || event.type === 'CLONE_STATE') {
+    void client.invalidateQueries({ queryKey: queryKeys.myRunners });
+  }
+}
+
+/**
  * Opens or closes the clone confirmation of the event's project (D9): a request awaiting confirmation replaces the
  * cached one; any other status clears it, when it is the cached request. Every tab of the user gets the event.
  */
@@ -232,7 +243,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       break;
     case 'RUNNER_STATUS':
       // One of the user's own machines changed (D8): the runner page and the navbar status refetch.
-      void client.invalidateQueries({ queryKey: queryKeys.myRunners });
+      applyRunnerEvent(client, event);
       // A machine came online, went away or found a clone: the machine rows of the settings too.
       void client.invalidateQueries({ queryKey: ['projectClones'] });
       // The machines a pending clone may go to changed too.
@@ -240,6 +251,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       break;
     case 'CLONE_STATE':
       applyCloneState(client, event.project_id, event.machine);
+      // The machine's total size, activity and project list follow the clone (D5, D6).
+      applyRunnerEvent(client, event);
       break;
     case 'CLONE_REQUEST_STATE':
       applyCloneRequestState(client, event);
@@ -331,9 +344,8 @@ export function useRunnerSocket(enabled = true): { connected: boolean } {
     return openClientSocket('/ws/clients', {
       onConnected: setConnected,
       onOpen: () => void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners }),
-      onEvent: (event) => {
-        if (event.type === 'RUNNER_STATUS') void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
-      },
+      // Without a project, the socket still carries RUNNER_STATUS and CLONE_STATE of the user's machines.
+      onEvent: (event) => applyRunnerEvent(queryClient, event),
     });
   }, [enabled, queryClient]);
 

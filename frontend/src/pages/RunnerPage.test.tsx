@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { isRunnerOnline, RUNNER_OFFLINE_AFTER_MS } from '../hooks/useMyRunners';
 import { applyServerEvent } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeRunner, renderWithProviders } from '../test/utils';
+import { makeRunner, makeRunnerProject, renderWithProviders } from '../test/utils';
 import { RunnerPage } from './RunnerPage';
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
@@ -44,7 +44,15 @@ describe('RunnerPage', () => {
 
   it('online: shows the machine, its version and the projects it serves, without the steps', async () => {
     vi.spyOn(api, 'getMyRunners').mockResolvedValue([
-      makeRunner({ name: 'laptop da Ana', version: '1.4.0', projects: [{ id: 'p1', name: 'Alpha' }, { id: 'p2', name: 'Beta' }], active_jobs: 1 }),
+      makeRunner({
+        name: 'laptop da Ana',
+        version: '1.4.0',
+        projects: [
+          makeRunnerProject({ id: 'p1', name: 'Alpha' }),
+          makeRunnerProject({ id: 'p2', name: 'Beta', repo_name: 'beta', path: '/code/beta' }),
+        ],
+        active_jobs: 1,
+      }),
     ]);
     renderPage();
 
