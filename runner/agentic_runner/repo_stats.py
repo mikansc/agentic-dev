@@ -70,6 +70,13 @@ class SizeMeter:
             return
         self._running[project_id] = asyncio.create_task(self._measure(project_id, path), name=f"size-{project_id}")
 
+    def cancel(self, project_id: str) -> None:
+        """Stops the measurement of a project whose clone is being deleted (v11): nothing more is sent for it."""
+        self._pending.pop(project_id, None)
+        task = self._running.pop(project_id, None)
+        if task is not None:
+            task.cancel()
+
     async def wait(self) -> None:
         """Until every requested measurement ended (tests, shutdown)."""
         while self._running:

@@ -87,6 +87,7 @@ from app.services import epic_execution
 from app.services import handoffs as handoff_service
 from app.services import projects as project_service
 from app.services import provider_profiles as provider_profile_service
+from app.services import runners as runner_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
 from app.services.discover_envelope import render_transcript
@@ -1561,6 +1562,8 @@ class Orchestrator:
             if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
                 logger.info("Ignoring stale JOB_FINISHED for card %s", card.id)
                 return
+            # The machine ran a job of this project: /runners/me shows it as the project's last activity (D7).
+            await runner_service.touch_last_used(session, conn.runner_id, card.project_id)
             card.current_job_id = None
             card.commit_hash = msg.commit_hash or card.commit_hash
             card.last_summary = msg.summary
@@ -1920,6 +1923,8 @@ class Orchestrator:
             elif not conn.serves(epic.project_id):
                 logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
             else:
+                # The machine ran a job of this project: /runners/me shows it as the last activity (D7).
+                await runner_service.touch_last_used(session, conn.runner_id, epic.project_id)
                 cards = await epic_execution.on_epic_finished(session, epic, msg)
                 await session.commit()
                 await self.broadcast_epic(epic)
@@ -2149,6 +2154,8 @@ class Orchestrator:
                 return
             if not conn.serves(idea.project_id):
                 return
+            # The machine ran a turn of this project: /runners/me shows it as the last activity (D7).
+            await runner_service.touch_last_used(session, conn.runner_id, idea.project_id)
             status = {
                 "success": DiscoverTurnStatus.SUCCEEDED,
                 "failed": DiscoverTurnStatus.FAILED,

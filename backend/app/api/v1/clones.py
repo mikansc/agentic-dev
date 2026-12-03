@@ -8,7 +8,14 @@ from fastapi import APIRouter, status
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import CloneRequest, CloneStatus
-from app.schemas.clone import CloneConfirmBody, CloneRequestRead, MachineCloneRead, PendingCloneRead, ProjectClonesRead
+from app.schemas.clone import (
+    CloneConfirmBody,
+    CloneDeleteBody,
+    CloneRequestRead,
+    MachineCloneRead,
+    PendingCloneRead,
+    ProjectClonesRead,
+)
 from app.services import clones as clone_service
 from app.services import projects as project_service
 from app.services.orchestrator import orchestrator
@@ -50,6 +57,29 @@ async def rescan_machine(
     project = await project_service.get_project(session, project_id)
     runner = await clone_service.rescan(session, user.id, runner_id)
     return await clone_service.machine_state(session, project, runner)
+
+
+@router.delete("/{project_id}/clones/{runner_id}", response_model=MachineCloneRead)
+async def delete_clone(
+    project_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    user: CurrentUserDep,
+    session: SessionDep,
+    body: CloneDeleteBody | None = None,
+) -> MachineCloneRead:
+    """Deletes the project's clone on the user's machine (epic 2866c246, D2, D3, D4). The machine must be
+    online, speak protocol v11+, have the clone, no clone in flight and no job of this project running;
+    active jobs block even `force`, while git pendings need `force` plus `confirm_name` equal to the
+    repository name. Another user's machine is refused with 403 (RNF-02)."""
+    project = await project_service.get_project(session, project_id)
+    return await clone_service.delete_clone(
+        session,
+        user.id,
+        project,
+        runner_id,
+        force=body.force if body is not None else False,
+        confirm_name=body.confirm_name if body is not None else None,
+    )
 
 
 @router.get("/{project_id}/clone-requests/pending", response_model=PendingCloneRead)

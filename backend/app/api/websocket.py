@@ -232,7 +232,8 @@ async def clone_missing(conn: RunnerConnection, msg: CloneMissing) -> None:
 
 
 async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
-    """REPO_STATS (D13): the machine's last measured size of the project's clone and its checkout (RF-29)."""
+    """REPO_STATS (D13): the machine's last measured size of the project's clone, its worktrees and its
+    checkout (RF-29)."""
     async with db.session() as session:
         stat = await clone_service.record_stats(
             session,

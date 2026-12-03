@@ -1,9 +1,11 @@
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from agentic_runner.tools import git
+from tests.conftest import REMOTE
 from tests.conftest import git as run_git
 
 
@@ -34,6 +36,36 @@ async def test_is_clean(repo: Path) -> None:
     assert await git.is_clean(repo)
     (repo / "new.txt").write_text("x")
     assert not await git.is_clean(repo)
+
+
+async def test_unpushed_branches_lists_local_commits_outside_the_remotes(repo: Path, tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / REMOTE)], check=True)
+    run_git(repo, "push", "--quiet", "--set-upstream", "origin", "main")
+    assert await git.unpushed_branches(repo) == []
+
+    # A branch without upstream: its commit is not in any remote-tracking ref.
+    run_git(repo, "checkout", "--quiet", "-b", "local-only")
+    (repo / "a.txt").write_text("a")
+    run_git(repo, "add", "a.txt")
+    run_git(repo, "commit", "--quiet", "-m", "a")
+    assert await git.unpushed_branches(repo) == ["local-only"]
+
+    run_git(repo, "push", "--quiet", "--set-upstream", "origin", "local-only")
+    assert await git.unpushed_branches(repo) == []
+
+    # A branch ahead of its upstream is unpushed too.
+    (repo / "a.txt").write_text("b")
+    run_git(repo, "commit", "--quiet", "-am", "b")
+    assert await git.unpushed_branches(repo) == ["local-only"]
+
+
+async def test_stash_count(repo: Path) -> None:
+    assert await git.stash_count(repo) == 0
+    (repo / "wip.txt").write_text("x")
+    run_git(repo, "stash", "push", "--quiet", "--include-untracked", "-m", "wip")
+    assert await git.stash_count(repo) == 1
+    run_git(repo, "stash", "drop", "--quiet")
+    assert await git.stash_count(repo) == 0
 
 
 async def test_worktree_add_existing_and_new_branch(repo: Path, tmp_path: Path) -> None:

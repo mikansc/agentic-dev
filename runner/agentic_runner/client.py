@@ -17,6 +17,7 @@ from websockets.exceptions import ConnectionClosed
 
 from agentic_runner import __version__, repos
 from agentic_runner.cloner import Cloner
+from agentic_runner.deleter import CloneDeleter
 from agentic_runner.executor import Executor
 from agentic_runner.harnesses import detect_available_harnesses
 from agentic_runner.repo_stats import SizeMeter
@@ -30,8 +31,9 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v6: jobs in dedicated worktrees, `max_parallel` slot limit, WORKTREE_*, feature 028; v7: epics, feature 029;
 # v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17;
 # v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT, RUNNER_RESCAN and REPO_STATS, epic 3a00a718, D5;
-# v10: CLI `harnesses` detected in PATH on RUNNER_REGISTER and RUNNER_RESCAN RUNNER_REPOS, feature 035).
-PROTOCOL_VERSION = 10
+# v10: CLI `harnesses` detected in PATH on RUNNER_REGISTER and RUNNER_RESCAN RUNNER_REPOS, feature 035;
+# v11: CLONE_DELETE / CLONE_DELETE_RESULT, with RUNNER_REPOS sent before the result, epic 2866c246, D1).
+PROTOCOL_VERSION = 11
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
@@ -105,6 +107,16 @@ class RunnerClient:
         self.executor.on_clone_used = self.sizes.request
         # A job found the clone gone or unusable (v11, D6): the cloud forgets the project and asks again.
         self.executor.on_clone_missing = self._clone_missing
+        # CLONE_DELETE (v11): removes the clone and the project's worktrees behind the Cloner's destination
+        # lock, after the job checks (D4).
+        self.deleter = CloneDeleter(
+            root_dir,
+            self.executor.data_dir,
+            self.executor,
+            self.cloner.is_active,
+            self.cloner.destination_lock,
+            sizes=self.sizes,
+        )
         self._ws: ClientConnection | None = None
         # Messages produced while offline (logs, results) are delivered after reconnecting.
         self._pending: collections.deque[dict[str, Any]] = collections.deque(maxlen=buffer_size)
@@ -304,6 +316,13 @@ class RunnerClient:
         elif kind == "CLONE_REQUEST":
             self.on_status(f"clone requested: project {message.get('project_id')}")
             self.cloner.submit(message)
+        elif kind == "CLONE_DELETE":
+            # v11 (D1, D4): the correlated answer goes after the fresh RUNNER_REPOS, so the cloud stops
+            # serving the project before it learns the deletion is done.
+            self.on_status(f"clone deletion requested: project {message.get('project_id')}")
+            result = await self.deleter.delete(message)
+            await self.report_repos()
+            await self.send(result)
         elif kind == "RUNNER_RESCAN":
             # "Verificar agora" (RF-26): a clone made by hand is reported without waiting for the periodic scan.
             self.on_status("rescan requested")
