@@ -204,10 +204,18 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
 
 
 async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
-    """REPO_STATS (D13): the machine's last measured size of the project's clone and its checkout (RF-29)."""
+    """REPO_STATS (D13): the machine's last measured size of the project's clone, its worktrees and its
+    checkout (RF-29)."""
     async with db.session() as session:
         stat = await clone_service.record_stats(
-            session, conn.runner_id, msg.project_id, msg.size_bytes, msg.measured_at, msg.dirty, msg.branch
+            session,
+            conn.runner_id,
+            msg.project_id,
+            msg.size_bytes,
+            msg.measured_at,
+            msg.dirty,
+            msg.branch,
+            msg.worktrees_size_bytes,
         )
     if stat is not None:
         await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)

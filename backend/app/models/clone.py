@@ -65,3 +65,10 @@ class RunnerRepoStat(Base):
     # `dirty` None: the runner did not report it (older runner, or git could not read the clone).
     dirty: Mapped[bool | None] = mapped_column(Boolean, default=None)
     branch: Mapped[str | None] = mapped_column(String(255), default=None)
+    # Size of the project's job worktrees, measured with the clone (v11, D5). None when not measured.
+    worktrees_size_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    # Last job of this project finished on the machine (D7): the project's activity in /runners/me.
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # The clone disappeared or became unusable outside the platform (D6); None while it is intact.
+    removed_externally_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    removal_reason: Mapped[str | None] = mapped_column(String(40), default=None)

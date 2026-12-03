@@ -249,9 +249,10 @@ async def record_stats(
     measured_at: datetime,
     dirty: bool | None = None,
     branch: str | None = None,
+    worktrees_size_bytes: int | None = None,
 ) -> RunnerRepoStat | None:
-    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13) and its checkout
-    (local changes, branch; RF-29); None for an unknown project."""
+    """REPO_STATS: keeps the machine's last measured size of the project's clone (D13), the worktrees
+    breakdown (v11, D5) and its checkout (local changes, branch; RF-29); None for an unknown project."""
     if await session.get(Project, project_id) is None:
         return None
     stat = await session.get(RunnerRepoStat, (runner_id, project_id))
@@ -259,6 +260,7 @@ async def record_stats(
         stat = RunnerRepoStat(runner_id=runner_id, project_id=project_id)
         session.add(stat)
     stat.size_bytes = size_bytes
+    stat.worktrees_size_bytes = worktrees_size_bytes
     stat.measured_at = measured_at
     stat.dirty = dirty
     stat.branch = branch
