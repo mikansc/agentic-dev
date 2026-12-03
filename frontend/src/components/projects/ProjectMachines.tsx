@@ -5,7 +5,8 @@ import styled from 'styled-components';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted } from '../../styles/ui';
-import type { CloneRemovalReason, MachineClone, Project } from '../../types/api';
+import type { MachineClone, Project } from '../../types/api';
+import { removalReasonText } from '../../utils/clone';
 import { formatBytes } from '../../utils/formatBytes';
 import { DeleteCloneModal } from './DeleteCloneModal';
 
@@ -104,19 +105,12 @@ export function checkoutWarnings(machine: MachineClone, defaultBranch: string): 
   return warnings;
 }
 
-const REMOVAL_REASONS: Record<CloneRemovalReason, string> = {
-  missing: 'a pasta não foi encontrada',
-  invalid_git: 'a pasta não é um repositório git válido',
-  origin_mismatch: 'o repositório da pasta não corresponde ao projeto',
-};
-
 /** The warning of a clone whose folder was removed or invalidated outside the platform (D6). */
 export function removalWarning(machine: MachineClone): string | null {
   if (!machine.removed_externally_at) return null;
   const when = new Date(machine.removed_externally_at).toLocaleString('pt-BR');
-  const reason = machine.removal_reason ? REMOVAL_REASONS[machine.removal_reason] : 'a pasta foi removida';
   return (
-    `A pasta do clone foi removida ou invalidada externamente em ${when}: ${reason}. ` +
+    `A pasta do clone foi removida ou invalidada externamente em ${when}: ${removalReasonText(machine.removal_reason)}. ` +
     'O projeto não está mais clonado nesta máquina; a próxima ação que precise do código pedirá confirmação de clone.'
   );
 }

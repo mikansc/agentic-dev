@@ -1,9 +1,11 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { DELETE_CLONE_LABEL, DELETE_CLONE_TITLE } from '../components/projects/DeleteCloneModal';
 import { isRunnerOnline, RUNNER_OFFLINE_AFTER_MS } from '../hooks/useMyRunners';
 import { applyServerEvent } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { makeRunner, makeRunnerProject, renderWithProviders } from '../test/utils';
+import type { MachineClone } from '../types/api';
 import { RunnerPage } from './RunnerPage';
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
@@ -11,7 +13,34 @@ vi.mock('../hooks/useWebSocket', async (importOriginal) => {
   return { ...actual, useRunnerSocket: () => ({ connected: true }) };
 });
 
-const renderPage = () => renderWithProviders(<RunnerPage />, { route: '/runner' });
+function machine(overrides: Partial<MachineClone> = {}): MachineClone {
+  return {
+    runner_id: 'r1',
+    runner_name: 'laptop',
+    online: true,
+    path: '/home/dev/code/demo',
+    repo_name: 'demo',
+    cloned: false,
+    clone: null,
+    size_bytes: null,
+    worktrees_size_bytes: null,
+    measured_at: null,
+    dirty: null,
+    branch: null,
+    off_default_branch: false,
+    can_clone: true,
+    can_delete: false,
+    removed_externally_at: null,
+    removal_reason: null,
+    ...overrides,
+  };
+}
+
+const renderPage = () => {
+  // Opening the page rescans every online machine (D5); tests may assert the spy.
+  vi.spyOn(api, 'rescanRunner').mockResolvedValue(makeRunner());
+  return renderWithProviders(<RunnerPage />, { route: '/runner' });
+};
 
 describe('RunnerPage', () => {
   afterEach(() => {
@@ -62,7 +91,14 @@ describe('RunnerPage', () => {
     expect(within(machine).getByText('1.4.0')).toBeInTheDocument();
     expect(within(machine).getByText('1 de 2')).toBeInTheDocument();
     const projects = within(machine).getByRole('list', { name: 'Projetos atendidos por laptop da Ana' });
-    expect(within(projects).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Alpha', 'Beta']);
+    expect(within(projects).getAllByRole('listitem').map((li) => li.querySelector('strong')?.textContent)).toEqual([
+      'Alpha',
+      'Beta',
+    ]);
+    expect(within(projects).getByText('/code/alpha')).toBeInTheDocument();
+    expect(within(projects).getByText('/code/beta')).toBeInTheDocument();
+    expect(within(machine).getByText('Espaço em disco')).toBeInTheDocument();
+    expect(within(machine).getByText('1 KB')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Instalar o runner' })).not.toBeInTheDocument();
   });
 
@@ -150,6 +186,93 @@ describe('RunnerPage', () => {
 
     const harnesses = await within(machine).findByRole('list', { name: 'Harnesses CLI de pc' });
     expect(within(harnesses).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['agy', 'claude']);
+  });
+
+  it('rescans online machines when opened and from "Verificar agora" (D5)', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner({ id: 'r1' })]);
+    renderPage();
+    const rescan = vi.mocked(api.rescanRunner);
+    await waitFor(() => expect(rescan).toHaveBeenCalledWith('r1'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Verificar agora' }));
+    await waitFor(() => expect(rescan).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('A máquina está verificando a pasta raiz.')).toBeInTheDocument();
+  });
+
+  it('does not rescan an offline machine and hides the button', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner({ online: false, last_seen_at: null })]);
+    renderPage();
+    expect(await screen.findByRole('status', { name: 'Runner offline' })).toBeInTheDocument();
+    expect(vi.mocked(api.rescanRunner)).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Verificar agora' })).not.toBeInTheDocument();
+  });
+
+  it('shows path, size with worktrees, last activity and git state of each project (D5, D7)', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({
+        total_size_bytes: 2 * 1024 ** 3,
+        projects: [
+          makeRunnerProject({
+            path: '/srv/alpha',
+            size_bytes: 2 * 1024 ** 3,
+            worktrees_size_bytes: 512 * 1024 ** 2,
+            last_activity_at: '2026-12-01T10:00:00Z',
+            dirty: true,
+            branch: null,
+            off_default_branch: true,
+          }),
+        ],
+      }),
+    ]);
+    renderPage();
+    const list = await screen.findByRole('list', { name: 'Projetos atendidos por laptop' });
+    expect(within(list).getByText('/srv/alpha')).toBeInTheDocument();
+    expect(within(list).getByText('2 GB em disco (512 MB em worktrees)')).toBeInTheDocument();
+    expect(within(list).getByText(/Última atividade: /)).toBeInTheDocument();
+    expect(within(list).getByText('Git: HEAD desanexado · mudanças locais · fora do branch padrão')).toBeInTheDocument();
+  });
+
+  it('warns about a project removed outside the platform (D6, D7)', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({
+        projects: [],
+        removed_projects: [
+          {
+            id: 'p2',
+            name: 'Beta',
+            path: null,
+            removed_externally_at: '2026-12-02T12:00:00Z',
+            removal_reason: 'missing',
+          },
+        ],
+      }),
+    ]);
+    renderPage();
+    const note = await screen.findByRole('note', { name: 'Projetos removidos de laptop' });
+    expect(note).toHaveTextContent('Beta: a pasta não foi encontrada');
+    expect(note).toHaveTextContent('pedirá confirmação de clone');
+  });
+
+  it('deletes a project clone through the shared modal (D8)', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ projects: [makeRunnerProject({ can_delete: true })] }),
+    ]);
+    const remove = vi.spyOn(api, 'deleteClone').mockResolvedValue(machine());
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: DELETE_CLONE_LABEL }));
+    const dialog = await screen.findByRole('dialog', { name: DELETE_CLONE_TITLE });
+    expect(dialog).toHaveTextContent('/code/alpha');
+    await userEvent.click(within(dialog).getByRole('button', { name: DELETE_CLONE_LABEL }));
+    expect(remove).toHaveBeenCalledWith('p1', 'r1', false, undefined);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('points an online machine with an old protocol to the runner update (D1)', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ projects: [makeRunnerProject({ can_delete: false })] }),
+    ]);
+    renderPage();
+    expect(await screen.findByText('Atualize o runner desta máquina para excluir clones.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: DELETE_CLONE_LABEL })).not.toBeInTheDocument();
   });
 });
 
