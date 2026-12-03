@@ -19,6 +19,8 @@ from tests.conftest import (
     issue,
     issue_token,
     machine_online,
+    make_epic,
+    make_epic_cards,
     make_project,
     register_runner,
     repo_slug,
@@ -64,6 +66,24 @@ def _receive_delete(runner: Any) -> dict[str, Any]:
     message = runner.receive_json()
     assert message["type"] == "CLONE_DELETE", message
     return dict(message)
+
+
+def _register_protocol(ws: Any, token: str, project: dict[str, Any], version: int) -> str:
+    """A runner of an older protocol serving the project, with its WORKTREE_SYNC already consumed."""
+    ws.send_json(
+        {
+            "type": "RUNNER_REGISTER",
+            "token": token,
+            "runner_name": f"v{version}",
+            "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
+            "repos": [repo_slug(project["repo_url"])],
+            "protocol_version": version,
+        }
+    )
+    reply = ws.receive_json()
+    assert reply["type"] == "RUNNER_REGISTERED", reply
+    assert ws.receive_json()["type"] == "WORKTREE_SYNC"
+    return str(reply["runner_id"])
 
 
 def _result(sent: dict[str, Any], status: str, **extra: Any) -> dict[str, Any]:
@@ -243,28 +263,43 @@ def test_an_offline_machine_is_409(client: TestClient) -> None:
 
 def test_a_v10_machine_is_409_runner_outdated(client: TestClient) -> None:
     project = make_project(client)
-
-    def register_v10(ws: Any, token: str) -> str:
-        ws.send_json(
-            {
-                "type": "RUNNER_REGISTER",
-                "token": token,
-                "runner_name": "old",
-                "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
-                "repos": [repo_slug(project["repo_url"])],
-                "protocol_version": 10,
-            }
-        )
-        reply = ws.receive_json()
-        assert reply["type"] == "RUNNER_REGISTERED"
-        ws.receive_json()  # WORKTREE_SYNC of the served project
-        return str(reply["runner_id"])
-
     with client.websocket_connect("/ws/runners") as runner:
-        runner_id = register_v10(runner, project["runner_token"])
+        runner_id = _register_protocol(runner, project["runner_token"], project, 10)
         response = _delete(client, project, runner_id)
         assert response.status_code == 409 and response.json()["code"] == "runner_outdated"
         assert sync_runner(runner) == []
+
+
+def test_can_delete_requires_an_online_v11_machine(client: TestClient) -> None:
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        _register_protocol(runner, project["runner_token"], project, 10)
+        [old] = _clones(client, project)
+        assert (old["cloned"], old["online"], old["can_delete"], old["repo_name"]) == (
+            True,
+            True,
+            False,
+            "demo",
+        )
+    # Offline, the clone is still known from the stored state but cannot be deleted.
+    [offline] = _clones(client, project)
+    assert (offline["cloned"], offline["online"], offline["can_delete"]) == (True, False, False)
+
+
+def test_deleting_a_clone_keeps_the_epic_and_its_cards(client: TestClient) -> None:
+    """Acceptance: the deletion removes the clone, never history, cards or epics."""
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    [card] = make_epic_cards(client, project["id"], epic["id"], ["História"])
+    with machine_online(client, project["runner_token"], "laptop") as runner:
+        [machine] = _clones(client, project)
+        thread, holder = _delete_in_thread(client, project, machine["runner_id"])
+        runner.send_json(_result(_receive_delete(runner), "deleted"))
+        response = _join(thread, holder)
+
+    assert response.status_code == 200, response.text
+    assert client.get(f"/api/v1/projects/{project['id']}/epics/{epic['id']}").status_code == 200
+    assert client.get(f"/api/v1/cards/{card['id']}").status_code == 200
 
 
 def test_a_clone_in_flight_is_409(client: TestClient) -> None:
