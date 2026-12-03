@@ -30,7 +30,13 @@ from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
 from app.models.enums import ACTIVE_CLONE_STATUSES, IN_FLIGHT_CLONE_STATUSES
 from app.models.mixins import utcnow
 from app.schemas.clone import CloneConfirmationRead, CloneMachineOption, CloneRequestRead, MachineCloneRead
-from app.schemas.ws_messages import CloneRequestMsg, CloneRequestStateEvent, CloneStateEvent, RunnerRescan
+from app.schemas.ws_messages import (
+    CloneRequestMsg,
+    CloneRequestStateEvent,
+    CloneStateEvent,
+    RunnerRescan,
+    RunnerRescanProject,
+)
 from app.services import runners as runner_service
 from app.services.connection_manager import ConnectionManager, RunnerConnection, manager
 from app.services.errors import (
@@ -392,16 +398,43 @@ async def request_clone(session: AsyncSession, user_id: uuid.UUID, project: Proj
     return request
 
 
-async def rescan(session: AsyncSession, user_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
+async def rescan(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    project: Project | None = None,
+) -> Runner:
     """"Verificar agora" (RF-26, D11): RUNNER_RESCAN to the user's machine, which answers with RUNNER_REPOS; a
-    clone made by hand then lets the items waiting on it go on (RF-27). Another user's machine is refused with
-    403 (RNF-02), an offline one with 409."""
+    clone made by hand then lets the items waiting on it go on (RF-27). `project` targets that project's clone;
+    without it the machine verifies and measures every project it serves (v11, epic 2866c246, D1/D5). Another
+    user's machine is refused with 403 (RNF-02), an offline one with 409."""
     runner = await owned_runner(session, user_id, runner_id)
     conn = manager.get_runner(runner.id)
-    if conn is None or not await manager.send_to_runner(conn, RunnerRescan()):
+    if conn is None:
         raise NoRunnerError("A máquina está offline")
-    logger.info("Rescan of the root folder requested on runner %s", conn.name)
+    targets = [project] if project is not None else await _served_projects(session, conn.projects)
+    message = RunnerRescan(
+        projects=[
+            RunnerRescanProject(project_id=target.id, repo_url=public_repo_url(target.repo_url))
+            for target in targets
+        ]
+    )
+    if not await manager.send_to_runner(conn, message):
+        raise NoRunnerError("A máquina está offline")
+    logger.info(
+        "Rescan requested on runner %s for %d project(s)", conn.name, len(message.projects)
+    )
     return runner
+
+
+async def _served_projects(session: AsyncSession, project_ids: frozenset[uuid.UUID]) -> list[Project]:
+    """The projects the machine serves, in name order, to verify and measure them (v11, D5)."""
+    if not project_ids:
+        return []
+    rows = await session.scalars(
+        select(Project).where(Project.id.in_(project_ids)).order_by(Project.name, Project.id)
+    )
+    return list(rows)
 
 
 # ---------- the clone a dispatch asks for (RF-01, RF-06 to RF-09, D4, D9) ----------
