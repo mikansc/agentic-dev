@@ -19,6 +19,22 @@ def default_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+class _SilentSleepInhibitor:
+    """A no-op inhibitor: tests must never spawn `caffeinate`/`systemd-inhibit` nor log unsupported-platform warnings."""
+
+    def acquire(self) -> None:
+        pass
+
+    def release(self) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def no_sleep_inhibitor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Executors built without an explicit `sleep_inhibitor` get the no-op, not the real platform strategy."""
+    monkeypatch.setattr("agentic_runner.executor.create_sleep_inhibitor", lambda: _SilentSleepInhibitor())
+
+
 # The project of the test jobs: its clone is `repo`, at `<root>/repo` with the root being `tmp_path` (D10).
 PROJECT_ID = "proj-1"
 REPO_URL = "https://github.com/acme/repo"
