@@ -80,7 +80,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
         </Label>
         <Label>
           Descrição
-          <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={6} />
+          <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={20} />
         </Label>
         <Label>
           Épico
