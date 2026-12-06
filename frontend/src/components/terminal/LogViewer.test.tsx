@@ -55,6 +55,42 @@ describe('LogViewer', () => {
     expect(await screen.findByRole('button', { name: /interromper/i })).toBeInTheDocument();
   });
 
+  it('renders the card description as Markdown (GFM)', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(
+      <LogViewer
+        card={makeCard({
+          description: '# Título\n\nDescrição com **negrito** e [link](https://example.com)\n\n- um\n- dois',
+        })}
+        onClose={() => {}}
+      />,
+    );
+
+    const markdown = screen.getByTestId('markdown');
+    expect(within(markdown).getByRole('heading', { name: 'Título' })).toBeInTheDocument();
+    expect(within(markdown).getByText('negrito').tagName).toBe('STRONG');
+    expect(within(markdown).getByRole('link', { name: 'link' })).toHaveAttribute('href', 'https://example.com');
+    expect(within(markdown).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('does not render raw HTML from the card description', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(
+      <LogViewer
+        card={makeCard({ description: 'Texto <script>alert(1)</script> e <b>negrito</b>' })}
+        onClose={() => {}}
+      />,
+    );
+
+    const markdown = screen.getByTestId('markdown');
+    expect(markdown.querySelector('script')).toBeNull();
+    expect(markdown.querySelector('b')).toBeNull();
+    // The tags are skipped; their inner text stays as inert plain text.
+    expect(markdown).toHaveTextContent('Texto alert(1) e negrito');
+  });
+
   it('cancels the wait of a card waiting for the clone, and it cannot be edited meanwhile (RF-23)', async () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
