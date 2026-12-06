@@ -16,6 +16,7 @@ import {
   type PipelineStep,
   type TaskCard,
 } from '../../types/api';
+import { Markdown } from '../common/Markdown';
 import { Notice } from '../discover/DiscoverNotices';
 import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
@@ -166,7 +167,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         </Row>
       )}
       {card.merge_conflict_at && <Notice role="status">{MERGE_CONFLICT_TEXT}</Notice>}
-      {card.description && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{card.description}</p>}
+      {card.description && <Markdown>{card.description}</Markdown>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}
       <CardChain cardId={card.id} />
