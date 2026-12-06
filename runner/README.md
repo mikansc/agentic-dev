@@ -125,6 +125,39 @@ Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` 
 | `worktrees/` | worktrees dos jobs e do Discover |
 | `permissions.toml` | permissões extras dos agentes (opcional) |
 
+## Prevenção de sleep durante os jobs
+
+Enquanto houver job ativo, o runner impede que a máquina entre em sleep por inatividade. O inibidor é
+adquirido na transição de zero para um job ativo — o primeiro `JOB_DISPATCH`, `EPIC_DISPATCH` ou
+`DISCOVER_DISPATCH` aceito — e liberado quando o último job termina, por conclusão, falha ou cancelamento.
+O `shutdown` também libera o inibidor como garantia. Tarefas de manutenção (release/sync de worktree) e os
+serviços de clone, remoção e medição de tamanho não mantêm o inibidor.
+
+| Plataforma | Mecanismo | Observação |
+| --- | --- | --- |
+| macOS | `caffeinate -i -w <pid>` | impede o sleep por inatividade enquanto o runner estiver vivo |
+| Linux | `systemd-inhibit --what=sleep:idle … tail --pid=<pid> -f /dev/null` | mantém a inibição enquanto o runner estiver vivo |
+| outras | sem inibição (`NoopSleepInhibitor`) | a máquina pode dormir; aviso único no log |
+
+O processo auxiliar fica vinculado ao PID do runner: se o runner morrer sem chamar `release`, o
+`caffeinate`/`tail` termina sozinho e o kernel libera a inibição. No `release`, o grupo de processos recebe
+`SIGTERM`, o runner espera até 2 s e escala para `SIGKILL` se o processo não sair.
+
+A inibição é *best effort*. Se a plataforma não for suportada, o comando não estiver instalado ou o processo
+auxiliar morrer logo após ser criado, a inibição fica desabilitada pelo resto da sessão e um único `WARNING`
+aparece em `runner.log` (`Sleep inhibition disabled for this session: …`). Reiniciar o runner reabilita a
+tentativa. Não há flag de CLI nem campo em `config.toml` para controlar esse comportamento.
+
+Limitações conhecidas:
+
+- **macOS:** o `caffeinate -i` evita o sleep por inatividade, mas com a tampa do MacBook fechada e sem
+  monitor externo o sistema dorme mesmo assim. Mantenha a tampa aberta ou use um monitor externo.
+- **Linux:** depende de `systemd` e do comando `systemd-inhibit` no `PATH`. Em distribuições ou contêineres
+  sem systemd, cai no fallback sem inibição. O `systemd-inhibit` pode exigir autorização via polkit; sem
+  permissão, o processo auxiliar sai, a inibição é desabilitada com aviso e a máquina pode dormir.
+- A inibição cobre o sleep/suspend por inatividade; não impede desligamento, hibernação explícita nem o
+  sleep do display. No Windows o runner não é suportado.
+
 ## Testes
 
 ```bash
