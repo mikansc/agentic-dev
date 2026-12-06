@@ -1663,3 +1663,126 @@ async def test_known_clone_and_forget_project_drop_the_caches(repo: Path, tmp_pa
     executor.forget_project(PROJECT_ID, repo)
     assert await executor.known_clone(PROJECT_ID) is None
     assert executor.worktrees_of(PROJECT_ID, repo) is not worktrees
+
+
+# ---------- sleep inhibitor (epic 32e2969e, D4) ----------
+
+
+class RecordingSleepInhibitor:
+    """Counts acquisitions and releases without touching the system."""
+
+    def __init__(self) -> None:
+        self.acquired = 0
+        self.released = 0
+
+    def acquire(self) -> None:
+        self.acquired += 1
+
+    def release(self) -> None:
+        self.released += 1
+
+
+def test_executor_creates_the_platform_inhibitor_unless_one_is_injected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = RecordingSleepInhibitor()
+    monkeypatch.setattr("agentic_runner.executor.create_sleep_inhibitor", lambda: created)
+    assert Executor(tmp_path, Recorder()).sleep_inhibitor is created
+    explicit = RecordingSleepInhibitor()
+    assert Executor(tmp_path, Recorder(), sleep_inhibitor=explicit).sleep_inhibitor is explicit
+
+
+def test_ignored_message_does_not_acquire_the_inhibitor(tmp_path: Path) -> None:
+    inhibitor = RecordingSleepInhibitor()
+    executor = Executor(tmp_path, Recorder(), sleep_inhibitor=inhibitor)
+    executor.submit({"type": "UNKNOWN", "job_id": "job-ignored"})
+    assert (inhibitor.acquired, inhibitor.released) == (0, 0)
+    assert executor.active_jobs == []
+
+
+@pytest.mark.parametrize(
+    "job",
+    [pytest.param(card_job([{"name": "A"}]), id="card"), pytest.param(epic_job("check_pr"), id="epic"),
+     pytest.param(discover_job(), id="discover")],
+)
+async def test_each_dispatch_kind_acquires_on_the_first_job_and_releases_on_the_last(
+    tmp_path: Path, job: dict[str, Any]
+) -> None:
+    """The clone is missing, so every job ends quickly without an agent; the lifecycle is what matters."""
+    rec = Recorder()
+    inhibitor = RecordingSleepInhibitor()
+    executor = Executor(tmp_path / "code", rec, sleep_inhibitor=inhibitor)
+    executor.submit(job)
+    assert (inhibitor.acquired, inhibitor.released) == (1, 0)
+    await wait_for(lambda: executor.active_jobs == [])
+    assert (inhibitor.acquired, inhibitor.released) == (1, 1)
+
+
+async def test_inhibitor_follows_the_active_job_count_through_0_1_2_1_0(repo: Path) -> None:
+    rec = Recorder()
+    inhibitor = RecordingSleepInhibitor()
+    executor = Executor(repo.parent, rec, sleep_inhibitor=inhibitor)
+    await executor.slots.set_limit(2)
+    executor.submit(card_job([{"name": "One", "command": "echo one; sleep 30"}]))
+    await wait_for(lambda: "one" in rec.output())
+    assert (inhibitor.acquired, inhibitor.released) == (1, 0)  # 0 -> 1
+
+    executor.submit(
+        card_job([{"name": "Two", "command": "echo two; sleep 30"}], task_id="task-2", job_id="job-2",
+                 branch_name="feature/two")
+    )
+    await wait_for(lambda: "two" in rec.output())
+    assert (inhibitor.acquired, inhibitor.released) == (1, 0)  # 1 -> 2 keeps the same inhibitor
+
+    assert executor.cancel("job-1")
+    await wait_for(lambda: "job-1" not in executor.active_jobs)
+    assert (inhibitor.acquired, inhibitor.released) == (1, 0)  # 2 -> 1 still has an active job
+
+    assert executor.cancel("job-2")
+    await wait_for(lambda: executor.active_jobs == [])
+    assert (inhibitor.acquired, inhibitor.released) == (1, 1)  # 1 -> 0
+
+
+async def test_cancelled_job_releases_the_inhibitor(repo: Path) -> None:
+    rec = Recorder()
+    inhibitor = RecordingSleepInhibitor()
+    executor = Executor(repo.parent, rec, sleep_inhibitor=inhibitor)
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    assert (inhibitor.acquired, inhibitor.released) == (1, 0)
+    assert executor.cancel("job-1")
+    await wait_for(lambda: executor.active_jobs == [])
+    assert (inhibitor.acquired, inhibitor.released) == (1, 1)
+
+
+async def test_shutdown_releases_the_inhibitor_with_an_active_job(repo: Path) -> None:
+    rec = Recorder()
+    inhibitor = RecordingSleepInhibitor()
+    executor = Executor(repo.parent, rec, sleep_inhibitor=inhibitor)
+    executor.submit(card_job([{"name": "Slow", "command": "echo start; sleep 30"}]))
+    await wait_for(lambda: "start" in rec.output())
+    await asyncio.wait_for(executor.shutdown(), 15)
+    assert executor.active_jobs == []
+    assert inhibitor.released >= 1
+
+
+async def test_shutdown_releases_the_inhibitor_even_without_jobs(tmp_path: Path) -> None:
+    inhibitor = RecordingSleepInhibitor()
+    executor = Executor(tmp_path, Recorder(), sleep_inhibitor=inhibitor)
+    await executor.shutdown()
+    assert inhibitor.released == 1
+
+
+async def test_worktree_release_and_sync_do_not_touch_the_inhibitor(repo: Path) -> None:
+    """WORKTREE_RELEASE / WORKTREE_SYNC run outside the jobs and must not hold sleep inhibition (D4)."""
+    rec = Recorder()
+    inhibitor = RecordingSleepInhibitor()
+    executor = Executor(repo.parent, rec, sleep_inhibitor=inhibitor)
+    # run_card_job directly bypasses submit(): nothing was acquired, as in the maintenance path.
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert (inhibitor.acquired, inhibitor.released) == (0, 0)
+    task = executor.release_worktree(PROJECT_ID, "card", "task-1")
+    assert task is not None
+    await asyncio.wait_for(task, 10)
+    await asyncio.wait_for(executor.sync_worktrees(PROJECT_ID, [], []), 10)
+    assert (inhibitor.acquired, inhibitor.released) == (0, 0)
