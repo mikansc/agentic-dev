@@ -8,6 +8,13 @@ import { CardFormDialog } from './CardFormDialog';
 afterEach(() => vi.restoreAllMocks());
 
 describe('CardFormDialog (create)', () => {
+  it('gives the description a 20-row text area', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    expect(screen.getByLabelText(/descrição/i)).toHaveAttribute('rows', '20');
+  });
+
   it('starts on the title and skips the disabled save button when cycling with Tab', async () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
