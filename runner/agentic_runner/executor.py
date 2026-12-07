@@ -62,6 +62,7 @@ from agentic_runner.harnesses.claude import (
 from agentic_runner.harnesses.registry import get_adapter
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
 from agentic_runner.repos import is_clone, normalize_remote, repo_name
+from agentic_runner.sleep_inhibitor import SleepInhibitor, create_sleep_inhibitor
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
@@ -404,6 +405,7 @@ class Executor:
         data_dir: Path | None = None,
         discover_command: str = DISCOVER_AGENT_COMMAND,
         policy: CommandPolicy = DEFAULT_POLICY,
+        sleep_inhibitor: SleepInhibitor | None = None,
     ) -> None:
         # Folder holding the projects' clones, each at `<root>/<repo>` (D10).
         self.root_dir = root_dir
@@ -413,6 +415,8 @@ class Executor:
         self.discover_command = discover_command
         # Shell commands of each agent mode, with the operator's permissions file (ADR-0020).
         self.policy = policy
+        # Keeps the system awake while at least one job runs (epic 32e2969e, D4).
+        self.sleep_inhibitor = sleep_inhibitor if sleep_inhibitor is not None else create_sleep_inhibitor()
         # Card and epic worktrees of each project, by project id (D5).
         self._job_worktrees: dict[str, JobWorktrees] = {}
         # Clones already pruned in this run: stale worktree registrations go away on first use (FR-040).
@@ -592,6 +596,7 @@ class Executor:
             return
         target = job_target(message)
         logger.info("Job %s received: %s", job_id, target)
+        was_idle = not self._tasks
         if message.get("type") == "JOB_DISPATCH":
             # The card's older jobs, taken now: the new job cancels and waits for them before its slot (AD-160).
             card = (str(message.get("project_id")), str(message.get("task_id")))
@@ -605,10 +610,16 @@ class Executor:
         self._described[job_id] = describe_job(message)
         self._targets[job_id] = target
         task.add_done_callback(lambda _: self._job_done(job_id))
+        if was_idle:
+            # First active job: keep the system awake until the last one ends (RF-04, D4).
+            self.sleep_inhibitor.acquire()
         self.on_jobs_change()
 
     def _job_done(self, job_id: str) -> None:
         self._tasks.pop(job_id, None)
+        if not self._tasks:
+            # Back to zero active jobs: the system may sleep again (RF-05, D4).
+            self.sleep_inhibitor.release()
         self._described.pop(job_id, None)
         self._cards.pop(job_id, None)
         self._project_of.pop(job_id, None)
@@ -691,17 +702,21 @@ class Executor:
         `cancel` takes the JOB_CANCEL path: each job kills its agent's process group (tools/process.py) and
         reports `cancelled`. Without it, waits for every job to end on its own, including jobs submitted while
         waiting. Worktrees stay on disk: WORKTREE_RELEASE / WORKTREE_SYNC and the next prune remove them."""
-        if cancel:
-            for job_id in list(self._tasks):
-                self.cancel(job_id)
-        while self._tasks:
-            await asyncio.wait(list(self._tasks.values()))
-        maintenance = list(self._maintenance)
-        for task in maintenance:
-            task.cancel()
-        for task in maintenance:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        try:
+            if cancel:
+                for job_id in list(self._tasks):
+                    self.cancel(job_id)
+            while self._tasks:
+                await asyncio.wait(list(self._tasks.values()))
+            maintenance = list(self._maintenance)
+            for task in maintenance:
+                task.cancel()
+            for task in maintenance:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        finally:
+            # Safety net: shutdown always lets the system sleep again (D4), even if a job's callback was skipped.
+            self.sleep_inhibitor.release()
 
     # ---------- steps ----------
 
