@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import styled from 'styled-components';
+import { ErrorText, Muted, PaginationBar, Table, TableContainer, Td, Th } from '../../components/ui';
 import { useAuditEvents } from '../../hooks/useUsers';
 import { LOGIN_ERRORS } from '../../pages/LoginPage';
 import { errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { AuditEvent, AuditEventType, UserRef } from '../../types/api';
 import { formatDate } from '../tokens/TokenList';
 import { ROLE_LABELS } from './UserForm';
@@ -22,18 +21,6 @@ export const AUDIT_LABELS: Record<AuditEventType, string> = {
 };
 
 const PAGE_SIZE = 50;
-
-const Table = styled.table`
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  th, td {
-    text-align: left;
-    padding: 8px 10px;
-    border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-  }
-  th { color: ${({ theme }) => theme.colors.textMuted}; font-weight: 500; font-size: 12px; }
-`;
 
 function who(ref: UserRef | null): string {
   return ref ? (ref.github_login ?? ref.email) : '—';
@@ -59,42 +46,46 @@ export function AuditLog() {
   if (page.isPending) return <Muted>Carregando…</Muted>;
   if (page.error) return <ErrorText role="alert">{errorMessage(page.error)}</ErrorText>;
   if (page.data.items.length === 0) return <Muted>Nenhum evento registrado.</Muted>;
+  const pageIndex = Math.floor(offset / PAGE_SIZE);
+  // The audit endpoint is cursor-based and has no total: infer one extra page while next_offset exists.
+  const totalPages = page.data.next_offset === null ? pageIndex + 1 : pageIndex + 2;
+  const totalItems = offset + page.data.items.length;
   return (
     <>
-      <Table aria-label="Auditoria">
-        <thead>
-          <tr>
-            <th>Data</th>
-            <th>Evento</th>
-            <th>Quem</th>
-            <th>Usuário afetado</th>
-            <th>Detalhes</th>
-          </tr>
-        </thead>
-        <tbody>
-          {page.data.items.map((event) => (
-            <tr key={event.id}>
-              <td>{formatDate(event.created_at)}</td>
-              <td>{AUDIT_LABELS[event.type] ?? event.type}</td>
-              <td>{event.actor ? who(event.actor) : event.type === 'root_created' ? 'Sistema' : '—'}</td>
-              <td>{who(event.target)}</td>
-              <td>{detail(event)}</td>
+      <TableContainer>
+        <Table aria-label="Auditoria">
+          <thead>
+            <tr>
+              <Th>Data</Th>
+              <Th>Evento</Th>
+              <Th>Quem</Th>
+              <Th>Usuário afetado</Th>
+              <Th>Detalhes</Th>
             </tr>
-          ))}
-        </tbody>
-      </Table>
-      <Row $justify="flex-end">
-        <Button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
-          Mais recentes
-        </Button>
-        <Button
-          type="button"
-          disabled={page.data.next_offset === null}
-          onClick={() => page.data.next_offset !== null && setOffset(page.data.next_offset)}
-        >
-          Mais antigos
-        </Button>
-      </Row>
+          </thead>
+          <tbody>
+            {page.data.items.map((event) => (
+              <tr key={event.id}>
+                <Td>{formatDate(event.created_at)}</Td>
+                <Td>{AUDIT_LABELS[event.type] ?? event.type}</Td>
+                <Td>{event.actor ? who(event.actor) : event.type === 'root_created' ? 'Sistema' : '—'}</Td>
+                <Td>{who(event.target)}</Td>
+                <Td>{detail(event)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </TableContainer>
+      <PaginationBar
+        page={pageIndex}
+        totalPages={totalPages}
+        totalItems={totalItems}
+        itemLabel="eventos"
+        onPageChange={(nextPage) => {
+          if (nextPage > pageIndex && page.data.next_offset !== null) setOffset(page.data.next_offset);
+          else setOffset(Math.max(0, nextPage * PAGE_SIZE));
+        }}
+      />
     </>
   );
 }

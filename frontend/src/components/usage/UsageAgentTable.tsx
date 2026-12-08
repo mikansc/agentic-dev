@@ -1,35 +1,14 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Muted, Panel } from '../../styles/ui';
+import { Button, Muted, Panel, Table, TableContainer, Td, Th } from '../../components/ui';
 import type { UsageAgentRow } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
 import { agentLabel } from './labels';
 
-export const UsageTable = styled.table`
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  th, td {
-    text-align: right;
-    padding: 8px 10px;
-    border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-    vertical-align: middle;
-    white-space: nowrap;
-  }
-  th:first-child, td:first-child { text-align: left; white-space: normal; }
-  th { color: ${({ theme }) => theme.colors.textMuted}; font-weight: 500; font-size: 12px; }
-`;
-
-const Scroll = styled.div`
-  overflow-x: auto;
-`;
-
-const Versions = styled.td`
+const Versions = styled(Td)`
   background: ${({ theme }) => theme.colors.bg};
-  table { width: auto; margin-left: 28px; }
 `;
 
 export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
@@ -44,20 +23,20 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
 
   return (
     <Panel aria-label="Consumo por agente">
-      <Scroll>
-        <UsageTable>
+      <TableContainer>
+        <Table>
           <thead>
             <tr>
-              <th>Agente · Projeto</th>
-              <th>
+              <Th>Agente · Projeto</Th>
+              <Th>
                 Custo <EstimateHint />
-              </th>
-              <th>Tokens</th>
-              <th>Runs</th>
-              <th>Custo médio</th>
-              <th>Duração média</th>
-              <th>Turnos médios</th>
-              <th>Sem dados</th>
+              </Th>
+              <Th>Tokens</Th>
+              <Th>Runs</Th>
+              <Th>Custo médio</Th>
+              <Th>Duração média</Th>
+              <Th>Turnos médios</Th>
+              <Th>Sem dados</Th>
             </tr>
           </thead>
           <tbody>
@@ -67,7 +46,7 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
               return (
                 <Fragment key={agent.key}>
                   <tr>
-                    <td>
+                    <Td>
                       <Button
                         type="button"
                         $variant="ghost"
@@ -79,38 +58,42 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
                         {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
                       </Button>
                       {label}
-                    </td>
-                    <td>{formatUsd(agent.cost_usd)}</td>
-                    <td title={`input ${agent.tokens.input} · output ${agent.tokens.output} · cache read ${agent.tokens.cache_read} · cache write ${agent.tokens.cache_write}`}>
+                    </Td>
+                    <Td $align="right" $numeric>{formatUsd(agent.cost_usd)}</Td>
+                    <Td
+                      $align="right"
+                      $numeric
+                      title={`input ${agent.tokens.input} · output ${agent.tokens.output} · cache read ${agent.tokens.cache_read} · cache write ${agent.tokens.cache_write}`}
+                    >
                       {formatTokens(agent.tokens.total)}
-                    </td>
-                    <td>{agent.runs}</td>
-                    <td>{formatUsd(agent.avg_cost_per_run)}</td>
-                    <td>{formatDuration(agent.avg_duration_ms)}</td>
-                    <td>{agent.avg_num_turns ?? '—'}</td>
-                    <td>{agent.no_data_runs}</td>
+                    </Td>
+                    <Td $align="right" $numeric>{agent.runs}</Td>
+                    <Td $align="right" $numeric>{formatUsd(agent.avg_cost_per_run)}</Td>
+                    <Td $align="right" $numeric>{formatDuration(agent.avg_duration_ms)}</Td>
+                    <Td $align="right" $numeric>{agent.avg_num_turns ?? '—'}</Td>
+                    <Td $align="right" $numeric>{agent.no_data_runs}</Td>
                   </tr>
                   {expanded && (
                     <tr>
                       <Versions colSpan={8}>
-                        <UsageTable aria-label={`Versões de ${agent.name}`}>
+                        <Table aria-label={`Versões de ${agent.name}`} style={{ width: 'auto', marginLeft: 28 }}>
                           <thead>
                             <tr>
-                              <th>Versão</th>
-                              <th>Runs</th>
-                              <th>Custo médio</th>
+                              <Th>Versão</Th>
+                              <Th>Runs</Th>
+                              <Th>Custo médio</Th>
                             </tr>
                           </thead>
                           <tbody>
                             {agent.versions.map((v) => (
                               <tr key={v.version ?? 'none'}>
-                                <td>{v.version === null ? <Muted>sem versão</Muted> : `v${v.version}`}</td>
-                                <td>{v.runs}</td>
-                                <td>{formatUsd(v.avg_cost_per_run)}</td>
+                                <Td>{v.version === null ? <Muted>sem versão</Muted> : `v${v.version}`}</Td>
+                                <Td $align="right" $numeric>{v.runs}</Td>
+                                <Td $align="right" $numeric>{formatUsd(v.avg_cost_per_run)}</Td>
                               </tr>
                             ))}
                           </tbody>
-                        </UsageTable>
+                        </Table>
                       </Versions>
                     </tr>
                   )}
@@ -118,8 +101,8 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
               );
             })}
           </tbody>
-        </UsageTable>
-      </Scroll>
+        </Table>
+      </TableContainer>
     </Panel>
   );
 }
