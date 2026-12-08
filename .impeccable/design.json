@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-08T07:27:25-03:00",
+  "generatedAt": "2026-12-08T13:20:05-03:00",
   "title": "Design System: Agentic Dev",
   "extensions": {
     "colorMeta": {
@@ -242,11 +242,26 @@
       }
     ],
     "breakpoints": [
-      { "name": "narrow-navbar", "value": "520px" },
-      { "name": "form-stack", "value": "640px" },
-      { "name": "table-compact", "value": "760px" },
-      { "name": "compact-shell", "value": "900px" },
-      { "name": "catalog-grid", "value": "1100px" }
+      {
+        "name": "narrow-navbar",
+        "value": "520px"
+      },
+      {
+        "name": "form-stack",
+        "value": "640px"
+      },
+      {
+        "name": "table-compact",
+        "value": "760px"
+      },
+      {
+        "name": "compact-shell",
+        "value": "900px"
+      },
+      {
+        "name": "catalog-grid",
+        "value": "1100px"
+      }
     ]
   },
   "components": [
@@ -332,7 +347,7 @@
   ],
   "narrative": {
     "northStar": "The Spec-Driven Workbench",
-    "overview": "Agentic Dev behaves like a nocturnal drafting bench for software engineers orchestrating GitHub repositories, numbered PRDs, versioned ADRs, reactive Kanban boards, and live CLI agent streams. Its posture is technical, dense, calm, and instrumental: cool dark-slate planes step predictably in luminance, `1px` borders divide space with blueprint clarity, and color stays quiet until focus or live runner telemetry demands attention.\n\nThe system rejects \"AI glow\", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components (`frontend/src/styles/theme.ts`, `frontend/src/styles/GlobalStyles.ts`, `frontend/src/styles/ui.ts`), with all UI copy in direct Brazilian Portuguese (`pt-BR`).",
+    "overview": "Agentic Dev behaves like a nocturnal drafting bench for software engineers orchestrating GitHub repositories, numbered PRDs, versioned ADRs, reactive Kanban boards, and live CLI agent streams. Its posture is technical, dense, calm, and instrumental: cool dark-slate planes step predictably in luminance, `1px` borders divide space with blueprint clarity, and color stays quiet until focus or live runner telemetry demands attention.\\n\\nThe system rejects \"AI glow\", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components: tokens come from `frontend/src/styles/theme.ts` and `frontend/src/styles/GlobalStyles.ts`, while every UI primitive is exported by the canonical barrel `frontend/src/components/ui/` (`frontend/src/styles/ui.ts` remains a compatibility re-export). All UI copy is in direct Brazilian Portuguese (`pt-BR`).",
     "keyCharacteristics": [
       "Five-step dark slate luminance ladder (`Void Ink` to `Elevated Card`) framed by `1px` `Drafting Rule` borders.",
       "Tactile, high-signal controls with compact metrics and crisp `150ms` border-shift feedback.",
@@ -377,7 +392,8 @@
       "**Do** recess `<Input>` and `<TextArea>` (`Midnight Drafting`) inside `Workbench Panel` containers and raise interactive cards/buttons (`Elevated Card`) above them.",
       "**Do** use `JetBrains Mono` (`10px–13px`) for card keys, git branches, PR refs, prompt/Markdown editors, inline code, and terminal logs.",
       "**Do** signal hover, focus, and active states via `1px` `Blueprint Cobalt` borders and `Blueprint Cobalt Wash` tints while honoring `prefers-reduced-motion: reduce`.",
-      "**Do** write all UI labels, statuses, tooltips, empty states, and errors in direct, technical `pt-BR`."
+      "**Do** write all UI labels, statuses, tooltips, empty states, and errors in direct, technical `pt-BR`.",
+      "**Do** import primitives from the canonical barrel `frontend/src/components/ui/` (`frontend/src/styles/ui.ts` remains a compatibility re-export)."
     ],
     "donts": [
       "**Don't** use Tailwind CSS classes or utility stylesheets anywhere in `frontend/`.",
