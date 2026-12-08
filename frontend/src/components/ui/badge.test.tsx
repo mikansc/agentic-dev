@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { theme } from '../../styles/theme';
-import { StatusDotBadge, type StatusTone } from './badge';
+import { Badge, StatusDotBadge, type BadgeTone, type StatusTone } from './badge';
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -78,5 +79,118 @@ describe('StatusDotBadge', () => {
     expect(badge).not.toHaveAttribute('$tone');
     expect(badge).not.toHaveAttribute('$pulse');
     expect(badge).not.toHaveAttribute('$dotSize');
+  });
+});
+
+describe('Badge', () => {
+  it('uses pill radius with the neutral subtle tone and sm size by default', () => {
+    const css = cssOf(<Badge>etiqueta</Badge>);
+
+    expect(css).toContain('border-radius:999px');
+    expect(css).toContain('background:#1c222b');
+    expect(css).toContain('border:1px solid #272f3a');
+    expect(css).toContain('color:#8b95a5');
+    expect(css).toContain('font-size:11px');
+    expect(css).toContain('padding:2px 8px');
+  });
+
+  it.each<{ tone: BadgeTone; color: string; background: string }>([
+    { tone: 'neutral', color: '#8b95a5', background: '#1c222b' },
+    { tone: 'primary', color: '#6c8cff', background: 'rgba(108, 140, 255, 0.14)' },
+    { tone: 'info', color: '#4fb3d9', background: 'rgba(79, 179, 217, 0.14)' },
+    { tone: 'success', color: '#3fbf7f', background: 'rgba(63, 191, 127, 0.14)' },
+    { tone: 'warning', color: '#e3a940', background: 'rgba(227, 169, 64, 0.14)' },
+    { tone: 'danger', color: '#ef5f5f', background: 'rgba(239, 95, 95, 0.14)' },
+  ])('applies the $tone=$tone tint and text color', ({ tone, color, background }) => {
+    const css = cssOf(<Badge $tone={tone}>etiqueta</Badge>);
+
+    expect(css).toContain(`color:${color}`);
+    expect(css).toContain(`background:${background}`);
+  });
+
+  it('renders the outline variant with a transparent background and tonal border', () => {
+    const css = cssOf(
+      <Badge $tone="info" $variant="outline">
+        canal
+      </Badge>,
+    );
+
+    expect(css).toContain('background:transparent');
+    expect(css).toContain('border:1px solid #4fb3d9');
+    expect(css).toContain('color:#4fb3d9');
+  });
+
+  it('switches the typography to monospace with $mono', () => {
+    const css = cssOf(<Badge $mono>SPEC-7</Badge>);
+
+    expect(css).toContain("font-family:'JetBrains Mono','SF Mono',Menlo,monospace");
+  });
+
+  it('uses the md size scale on demand', () => {
+    const css = cssOf(<Badge $size="md">etiqueta</Badge>);
+
+    expect(css).toContain('font-size:12px');
+    expect(css).toContain('padding:3px 10px');
+  });
+
+  it('renders an accessible pt-BR remove button and reports the removal', async () => {
+    const user = userEvent.setup();
+    const onRemove = vi.fn();
+    render(themed(<Badge onRemove={onRemove}>filtro</Badge>));
+
+    const remove = screen.getByRole('button', { name: 'Remover' });
+    await user.click(remove);
+
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a custom remove label and does not render the button without onRemove', () => {
+    const first = render(
+      themed(
+        <Badge onRemove={() => {}} removeLabel="Remover filtro">
+          filtro
+        </Badge>,
+      ),
+    );
+    expect(screen.getByRole('button', { name: 'Remover filtro' })).toBeInTheDocument();
+    first.unmount();
+
+    const empty = render(themed(<Badge>filtro</Badge>));
+    expect(empty.container.querySelector('button')).toBeNull();
+  });
+
+  it('does not bubble the removal click to a clickable badge', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    const onRemove = vi.fn();
+    render(
+      themed(
+        <Badge onClick={onClick} onRemove={onRemove}>
+          filtro
+        </Badge>,
+      ),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Remover' }));
+
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('does not leak the style props or removal handler to the DOM', () => {
+    render(
+      themed(
+        <Badge data-testid="selo" $tone="danger" $variant="outline" $mono $size="md" onRemove={() => {}}>
+          filtro
+        </Badge>,
+      ),
+    );
+
+    const badge = screen.getByTestId('selo');
+    expect(badge).not.toHaveAttribute('$tone');
+    expect(badge).not.toHaveAttribute('$variant');
+    expect(badge).not.toHaveAttribute('$mono');
+    expect(badge).not.toHaveAttribute('$size');
+    expect(badge).not.toHaveAttribute('onRemove');
   });
 });

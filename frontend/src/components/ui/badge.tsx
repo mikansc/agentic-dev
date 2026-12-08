@@ -1,8 +1,18 @@
+import { X } from 'lucide-react';
 import type { HTMLAttributes } from 'react';
 import styled, { css, keyframes, type DefaultTheme } from 'styled-components';
 
 /** Tons semânticos compartilhados pelos selos de telemetria. */
 export type StatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+
+/** Tons de `Badge`: os semânticos mais `primary`, reservado a tags de marca. */
+export type BadgeTone = StatusTone | 'primary';
+
+/** Variantes visuais de `Badge`: fundo tingido (`subtle`) ou contorno (`outline`). */
+export type BadgeVariant = 'subtle' | 'outline';
+
+/** Tamanhos de `Badge`: `sm` (11px) e `md` (12px). */
+export type BadgeSize = 'sm' | 'md';
 
 /** Menor diâmetro permitido para o ponto de `StatusDotBadge`, em pixels. */
 const DOT_SIZE_MIN = 7;
@@ -10,14 +20,42 @@ const DOT_SIZE_MIN = 7;
 /** Maior diâmetro permitido para o ponto de `StatusDotBadge`, em pixels. */
 const DOT_SIZE_MAX = 8;
 
+/** Opacidade do fundo tingido das variantes `subtle`. */
+const SUBTLE_ALPHA = 0.14;
+
 const pulse = keyframes`
   50% { opacity: 0.35; }
 `;
 
 /** Resolve a cor de um tom semântico a partir dos tokens de `theme.colors`. */
-function toneColor(tone: StatusTone, theme: DefaultTheme): string {
+function toneColor(tone: StatusTone | 'primary', theme: DefaultTheme): string {
   if (tone === 'neutral') return theme.colors.textMuted;
   return theme.colors[tone];
+}
+
+/** Aplica transparência a um token hexadecimal de `theme.colors`. */
+function withAlpha(hex: string, alpha: number): string {
+  const value = hex.replace('#', '');
+  const red = Number.parseInt(value.slice(0, 2), 16);
+  const green = Number.parseInt(value.slice(2, 4), 16);
+  const blue = Number.parseInt(value.slice(4, 6), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+/** Fundo do selo: tingido em `subtle`, transparente em `outline`. */
+function badgeBackground(tone: BadgeTone, variant: BadgeVariant, theme: DefaultTheme): string {
+  if (variant === 'outline') return 'transparent';
+  if (tone === 'neutral') return theme.colors.surfaceRaised;
+  if (tone === 'primary') return theme.colors.primaryMuted;
+  return withAlpha(theme.colors[tone], SUBTLE_ALPHA);
+}
+
+/** Borda do selo: contorno tonal em `outline`, quase invisível em `subtle`. */
+function badgeBorder(tone: BadgeTone, variant: BadgeVariant, theme: DefaultTheme): string {
+  if (variant === 'outline' || tone === 'neutral') {
+    return tone === 'neutral' ? theme.colors.border : toneColor(tone, theme);
+  }
+  return 'transparent';
 }
 
 /** Mantém o ponto entre 7px e 8px, qualquer que seja o valor recebido. */
@@ -75,3 +113,112 @@ export const StatusDotBadge = styled.span<StatusDotBadgeProps>`
     }
   }
 `;
+
+export interface BadgeStyleProps {
+  /** Tom semântico do selo. Padrão: `neutral`. */
+  $tone?: BadgeTone;
+  /** Variante visual: fundo tingido (`subtle`, padrão) ou contorno (`outline`). */
+  $variant?: BadgeVariant;
+  /** Usa a família monoespaçada para chaves, slugs e identificadores. */
+  $mono?: boolean;
+  /** Tamanho do selo: `sm` (11px, padrão) ou `md` (12px). */
+  $size?: BadgeSize;
+}
+
+const BadgeRoot = styled.span<BadgeStyleProps>`
+  display: inline-flex;
+  align-items: center;
+  gap: ${({ $size = 'sm' }) => ($size === 'md' ? '6px' : '4px')};
+  padding: ${({ $size = 'sm' }) => ($size === 'md' ? '3px 10px' : '2px 8px')};
+  border-radius: ${({ theme }) => theme.radii.pill};
+  border: 1px solid ${({ $tone = 'neutral', $variant = 'subtle', theme }) => badgeBorder($tone, $variant, theme)};
+  background: ${({ $tone = 'neutral', $variant = 'subtle', theme }) => badgeBackground($tone, $variant, theme)};
+  color: ${({ $tone = 'neutral', theme }) => toneColor($tone, theme)};
+  font-size: ${({ $size = 'sm', theme }) => ($size === 'md' ? theme.fontSize.sm : theme.fontSize.xs)};
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  ${({ $mono, theme }) =>
+    $mono &&
+    css`
+      font-family: ${theme.font.mono};
+      letter-spacing: 0.01em;
+    `}
+`;
+
+const RemoveButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin: -2px -2px -2px 0;
+  padding: 0;
+  border: 0;
+  border-radius: ${({ theme }) => theme.radii.full};
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  &:hover {
+    opacity: 0.75;
+  }
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
+`;
+
+export interface BadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'onRemove'> {
+  /**
+   * Tom semântico: `neutral` (padrão), `primary`, `info`, `success`, `warning`
+   * ou `danger`. Tons operacionais representam estado, não decoração.
+   */
+  $tone?: BadgeTone;
+  /** Variante visual: fundo tingido (`subtle`, padrão) ou contorno (`outline`). */
+  $variant?: BadgeVariant;
+  /** Usa a família monoespaçada para chaves, slugs e identificadores. */
+  $mono?: boolean;
+  /** Tamanho do selo: `sm` (11px, padrão) ou `md` (12px). */
+  $size?: BadgeSize;
+  /** Quando informado, exibe um botão acessível de remoção com ícone de fechar. */
+  onRemove?: () => void;
+  /** Nome acessível do botão de remoção. Padrão: `Remover`. */
+  removeLabel?: string;
+}
+
+/**
+ * Selo em formato de pílula com tons, variantes, monoespaçada e remoção opcional.
+ *
+ * `subtle` tinge o fundo a partir dos tokens de `theme.colors`; `outline` deixa
+ * o fundo transparente e desenha apenas o contorno tonal. Quando `onRemove` é
+ * informado, o selo ganha um botão interno com `aria-label` em pt-BR (padrão
+ * `Remover`) que interrompe a propagação do clique para não acionar o contêiner
+ * clicável ao redor. Não usa `box-shadow`, mantendo o repouso achatado.
+ */
+export function Badge({
+  $tone = 'neutral',
+  $variant = 'subtle',
+  $mono = false,
+  $size = 'sm',
+  onRemove,
+  removeLabel = 'Remover',
+  children,
+  ...rest
+}: BadgeProps) {
+  return (
+    <BadgeRoot $tone={$tone} $variant={$variant} $mono={$mono} $size={$size} {...rest}>
+      {children}
+      {onRemove && (
+        <RemoveButton
+          type="button"
+          aria-label={removeLabel}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove();
+          }}
+        >
+          <X size={12} aria-hidden="true" />
+        </RemoveButton>
+      )}
+    </BadgeRoot>
+  );
+}
