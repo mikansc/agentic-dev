@@ -58,7 +58,7 @@ describe('RunnerPage', () => {
     expect(await screen.findByRole('status', { name: 'Runner offline' })).toBeInTheDocument();
     const setup = screen.getByRole('region', { name: 'Instalar o runner' });
     const steps = within(setup).getAllByRole('listitem');
-    expect(steps.map((s) => s.querySelector('code')?.textContent)).toEqual([
+    expect(steps.map((s) => s.querySelector('pre')?.textContent)).toEqual([
       'uv tool install ./runner',
       'agentic-runner setup',
       'agentic-runner start',
@@ -68,7 +68,7 @@ describe('RunnerPage', () => {
 
     await userEvent.click(within(setup).getByRole('button', { name: 'Copiar agentic-runner setup' }));
     expect(writeText).toHaveBeenCalledWith('agentic-runner setup');
-    expect(await within(setup).findByText('Copiado!')).toBeInTheDocument();
+    expect((await within(setup).findAllByText('Copiado!')).length).toBeGreaterThan(0);
   });
 
   it('online: shows the machine, its version and the projects it serves, without the steps', async () => {
@@ -247,9 +247,9 @@ describe('RunnerPage', () => {
       }),
     ]);
     renderPage();
-    const note = await screen.findByRole('note', { name: 'Projetos removidos de laptop' });
-    expect(note).toHaveTextContent('Beta: a pasta não foi encontrada');
-    expect(note).toHaveTextContent('pedirá confirmação de clone');
+    const notice = await screen.findByRole('status', { name: 'Projetos removidos de laptop' });
+    expect(notice).toHaveTextContent('Beta: a pasta não foi encontrada');
+    expect(notice).toHaveTextContent('pedirá confirmação de clone');
   });
 
   it('deletes a project clone through the shared modal (D8)', async () => {

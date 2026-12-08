@@ -2,9 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Row, TextArea } from '../../styles/ui';
+import { Button, ErrorText, Input, Label, Modal, Row, TextArea } from '../ui';
 import type { GitHubRepository, Project } from '../../types/api';
-import { Modal } from '../layout/Modal';
 import { RepoPicker } from './RepoPicker';
 
 const CREATE_ERRORS: Record<string, string> = {
@@ -56,11 +55,11 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
         </Label>
         <Label>
           Branch base
-          <Input value={branch} onChange={(e) => setBranch(e.target.value)} required />
+          <Input value={branch} $mono onChange={(e) => setBranch(e.target.value)} required />
         </Label>
         <Label>
           Descrição
-          <TextArea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+          <TextArea rows={3} $mono={false} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Label>
         {create.error && (
           <ErrorText role="alert">{CREATE_ERRORS[errorCode(create.error) ?? ''] ?? errorMessage(create.error)}</ErrorText>

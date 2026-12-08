@@ -176,8 +176,8 @@ describe('ProjectMachines', () => {
       }),
     ]);
     const row = await screen.findByRole('listitem', { name: 'laptop' });
-    expect(within(row).getByRole('note')).toHaveTextContent('a pasta não é um repositório git válido');
-    expect(within(row).getByRole('note')).toHaveTextContent('pedirá confirmação de clone');
+    expect(within(row).getByRole('status')).toHaveTextContent('a pasta não é um repositório git válido');
+    expect(within(row).getByRole('status')).toHaveTextContent('pedirá confirmação de clone');
   });
 
   it('clones on click and shows the request right away', async () => {
@@ -203,7 +203,10 @@ describe('ProjectMachines', () => {
       }),
     );
     expect(await screen.findByText('Clonando: Receiving objects 42%')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Progresso do clone em laptop' })).toHaveAttribute('value', '42');
+    expect(screen.getByRole('progressbar', { name: 'Progresso do clone em laptop' })).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    );
 
     act(() =>
       applyServerEvent(client, 'p1', {
@@ -239,10 +242,10 @@ describe('ProjectMachines', () => {
       machine({ runner_id: 'r2', runner_name: 'desktop', cloned: true, can_clone: false, dirty: false, branch: 'main' }),
     ]);
     const warned = await screen.findByRole('listitem', { name: 'laptop' });
-    expect(within(warned).getByRole('note')).toHaveTextContent(
+    expect(within(warned).getByRole('status')).toHaveTextContent(
       'O clone tem mudanças locais. O clone está no branch feature/x, fora do branch padrão (main). Os cards rodam normalmente, em worktrees próprias.',
     );
-    expect(within(screen.getByRole('listitem', { name: 'desktop' })).queryByRole('note')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('listitem', { name: 'desktop' })).queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('tells the user without machines how to get one', async () => {

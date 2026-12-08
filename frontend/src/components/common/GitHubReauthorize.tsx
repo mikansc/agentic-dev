@@ -1,5 +1,5 @@
 import { githubLoginUrl } from '../../services/api';
-import { Button, Muted, Row } from '../../styles/ui';
+import { Button, Muted, Row } from '../ui';
 
 /** Signs in with GitHub again and comes back to the current URL. */
 export function GitHubReauthorize({ message }: { message: string }) {

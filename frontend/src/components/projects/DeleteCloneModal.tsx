@@ -1,11 +1,19 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import styled from 'styled-components';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorField, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import type { CloneActiveJob, CloneGitIssue } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import {
+  Button,
+  ErrorText,
+  InlineCode,
+  Modal,
+  Muted,
+  Notice,
+  Row,
+  TypedConfirmDialog,
+} from '../ui';
 
 export const DELETE_CLONE_TITLE = 'Excluir o clone local?';
 export const DELETE_CLONE_LABEL = 'Excluir clone';
@@ -13,21 +21,8 @@ export const FORCE_DELETE_LABEL = 'Forçar exclusão';
 export const DATA_KEPT_TEXT =
   'Nada é apagado na nuvem: o repositório e os dados do projeto continuam disponíveis, e o clone pode ser feito de novo depois.';
 
-const Path = styled.code`
+const Path = styled(InlineCode)`
   word-break: break-all;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-const Block = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-  padding: ${({ theme }) => theme.space(2)};
-  border: 1px solid ${({ theme }) => theme.colors.warning};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  font-size: 13px;
-  ul { margin: 0; padding-left: 18px; }
-  li { word-break: break-word; }
 `;
 
 export interface DeleteCloneTarget {
@@ -51,7 +46,7 @@ export function gitIssueText(issue: CloneGitIssue): string {
 
 function jobsBlock(jobs: CloneActiveJob[]) {
   return (
-    <Block role="alert" aria-label="Jobs ativos">
+    <Notice $tone="warning" role="alert" aria-label="Jobs ativos">
       <strong>Há jobs ativos deste projeto nesta máquina.</strong>
       <span>Espere os jobs terminarem: a exclusão fica bloqueada mesmo no modo Forçar.</span>
       <ul>
@@ -61,13 +56,13 @@ function jobsBlock(jobs: CloneActiveJob[]) {
           </li>
         ))}
       </ul>
-    </Block>
+    </Notice>
   );
 }
 
 function gitBlock(issues: CloneGitIssue[]) {
   return (
-    <Block role="alert" aria-label="Pendências no git">
+    <Notice $tone="warning" role="alert" aria-label="Pendências no git">
       <strong>Há alterações ou commits não enviados no clone.</strong>
       <span>Forçar a exclusão descarta esse conteúdo local de forma permanente.</span>
       <ul>
@@ -77,7 +72,7 @@ function gitBlock(issues: CloneGitIssue[]) {
           </li>
         ))}
       </ul>
-    </Block>
+    </Notice>
   );
 }
 
@@ -86,32 +81,33 @@ interface Props {
   onClose: () => void;
 }
 
+interface RemoveVariables {
+  force: boolean;
+  typed?: string;
+}
+
 /**
  * Shared deletion flow of a project's clone on one machine (epic 2866c246, D2, D3, D8).
  *
  * The first confirmation deletes without `force`. A `clone_active_jobs` answer lists the jobs and never offers
- * Forçar; a `clone_git_pending` answer lists the git pendings and only enables Forçar after the user types the
+ * Forçar; a `clone_git_pending` answer opens `TypedConfirmDialog`, which only enables Forçar after the user types the
  * repository folder name exactly. Success closes the modal and refreshes the project row and the machines.
  */
 export function DeleteCloneModal({ target, onClose }: Props) {
   const queryClient = useQueryClient();
-  const inputId = useId();
   const [activeJobs, setActiveJobs] = useState<CloneActiveJob[] | null>(null);
   const [gitIssues, setGitIssues] = useState<CloneGitIssue[] | null>(null);
   const [otherError, setOtherError] = useState<string | null>(null);
-  const [confirmName, setConfirmName] = useState('');
 
   const remove = useMutation({
-    mutationFn: (force: boolean) =>
+    mutationFn: ({ force, typed }: RemoveVariables) =>
       api.deleteClone(
         target.projectId,
         target.runnerId,
         force,
-        force ? confirmName.trim() : undefined,
+        force ? typed?.trim() : undefined,
       ),
     onMutate: () => {
-      setActiveJobs(null);
-      setGitIssues(null);
       setOtherError(null);
     },
     onSuccess: (row) => {
@@ -135,9 +131,41 @@ export function DeleteCloneModal({ target, onClose }: Props) {
   });
 
   const repoName = target.repoName;
-  const forceReady = repoName !== null && confirmName.trim() === repoName;
-  const blocked = activeJobs !== null || gitIssues !== null;
   const path = target.path ?? 'a pasta do clone';
+
+  if (gitIssues !== null) {
+    return (
+      <TypedConfirmDialog
+        title={DELETE_CLONE_TITLE}
+        description={
+          <>
+            Excluir o clone de <strong>{repoName ?? 'repositório'}</strong> em{' '}
+            <strong>{target.runnerName}</strong>? Serão apagados <Path>{path}</Path> e as cópias de trabalho (worktrees)
+            dos jobs deste projeto nesta máquina.
+          </>
+        }
+        expectedText={repoName}
+        inputLabel={
+          <>
+            Digite <strong>{repoName}</strong> para confirmar a exclusão forçada
+          </>
+        }
+        confirmLabel={FORCE_DELETE_LABEL}
+        onConfirm={(typed) => remove.mutate({ force: true, typed })}
+        onCancel={onClose}
+        pending={remove.isPending}
+        error={otherError}
+        blockedMessage={
+          repoName === null
+            ? 'Não foi possível identificar o nome do repositório: resolva as pendências no git para excluir.'
+            : undefined
+        }
+      >
+        <Muted>{DATA_KEPT_TEXT}</Muted>
+        {gitBlock(gitIssues)}
+      </TypedConfirmDialog>
+    );
+  }
 
   return (
     <Modal title={DELETE_CLONE_TITLE} onClose={onClose}>
@@ -149,51 +177,30 @@ export function DeleteCloneModal({ target, onClose }: Props) {
       </Muted>
       <Muted style={{ fontSize: 13 }}>{DATA_KEPT_TEXT}</Muted>
       {activeJobs !== null && jobsBlock(activeJobs)}
-      {gitIssues !== null && (
-        <>
-          {gitBlock(gitIssues)}
-          {repoName === null ? (
-            <ErrorText role="status">
-              Não foi possível identificar o nome do repositório: resolva as pendências no git para excluir.
-            </ErrorText>
-          ) : (
-            <Label htmlFor={inputId}>
-              Digite <strong>{repoName}</strong> para confirmar a exclusão forçada
-              <Input
-                id={inputId}
-                value={confirmName}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => setConfirmName(event.target.value)}
-              />
-            </Label>
-          )}
-        </>
-      )}
       {otherError && <ErrorText role="alert">{otherError}</ErrorText>}
       <Row $justify="flex-end">
         <Button type="button" onClick={onClose} disabled={remove.isPending}>
           Cancelar
         </Button>
-        {!blocked && (
-          <Button type="button" $variant="danger" onClick={() => remove.mutate(false)} disabled={remove.isPending}>
+        {activeJobs === null && (
+          <Button
+            type="button"
+            $variant="danger"
+            onClick={() => remove.mutate({ force: false })}
+            disabled={remove.isPending}
+          >
             {DELETE_CLONE_LABEL}
           </Button>
         )}
         {activeJobs !== null && (
           // The jobs may have finished: the normal (non-forced) deletion can be retried; Forçar never appears.
-          <Button type="button" $variant="danger" onClick={() => remove.mutate(false)} disabled={remove.isPending}>
-            Tentar novamente
-          </Button>
-        )}
-        {gitIssues !== null && (
           <Button
             type="button"
             $variant="danger"
-            onClick={() => remove.mutate(true)}
-            disabled={remove.isPending || !forceReady}
+            onClick={() => remove.mutate({ force: false })}
+            disabled={remove.isPending}
           >
-            {FORCE_DELETE_LABEL}
+            Tentar novamente
           </Button>
         )}
       </Row>

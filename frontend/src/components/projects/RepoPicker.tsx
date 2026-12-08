@@ -3,9 +3,20 @@ import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { api, errorMessage, isGitHubAuthorizationRequired } from '../../services/api';
-import { Button, ErrorText, Input, Muted, Row } from '../../styles/ui';
 import type { GitHubRepository } from '../../types/api';
 import { GitHubReauthorize } from '../common/GitHubReauthorize';
+import {
+  Badge,
+  Button,
+  ChoiceCard,
+  EmptyState,
+  ErrorText,
+  LoadingState,
+  Muted,
+  Row,
+  SearchInput,
+  SmartLink,
+} from '../ui';
 
 const List = styled.ul`
   list-style: none;
@@ -17,37 +28,11 @@ const List = styled.ul`
   border-radius: ${({ theme }) => theme.radii.sm};
 `;
 
-const Option = styled.li<{ $selected: boolean }>`
-  button {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 10px;
-    border: none;
-    text-align: left;
-    font-size: 13px;
-    cursor: pointer;
-    color: ${({ theme }) => theme.colors.text};
-    background: ${({ $selected, theme }) => ($selected ? theme.colors.primaryMuted : 'transparent')};
-    &:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; }
-  }
-`;
-
-const Private = styled.span`
+const InstallLink = styled(SmartLink)`
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-const InstallLink = styled.a`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
+  font-size: ${({ theme }) => theme.fontSize.sm};
   color: ${({ theme }) => theme.colors.primary};
 `;
 
@@ -65,7 +50,7 @@ export function RepoPicker({ value, onChange }: Props) {
     return (repos.data?.repositories ?? []).filter((repo) => repo.full_name.toLowerCase().includes(needle));
   }, [repos.data, filter]);
 
-  if (repos.isPending) return <Muted>Carregando repositórios do GitHub…</Muted>;
+  if (repos.isPending) return <LoadingState label="Carregando repositórios do GitHub…" />;
   if (repos.error && isGitHubAuthorizationRequired(repos.error)) {
     return <GitHubReauthorize message="Para listar seus repositórios, reautorize o GitHub." />;
   }
@@ -83,42 +68,47 @@ export function RepoPicker({ value, onChange }: Props) {
   return (
     <>
       <Row>
-        <Input
+        <SearchInput
           aria-label="Buscar repositório"
           placeholder="Buscar por nome"
           value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          style={{ flex: 1, width: 'auto' }}
+          onValueChange={setFilter}
         />
         <Button type="button" title="Atualizar lista" aria-label="Atualizar lista" onClick={() => void repos.refetch()}>
           <RefreshCw size={14} aria-hidden />
         </Button>
       </Row>
       {visible.length === 0 ? (
-        <Muted>Nenhum repositório encontrado.</Muted>
+        <EmptyState title="Nenhum repositório encontrado." />
       ) : (
         <List role="listbox" aria-label="Repositórios">
-          {visible.map((repo) => (
-            <Option key={repo.full_name} $selected={value?.full_name === repo.full_name}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={value?.full_name === repo.full_name}
-                onClick={() => onChange(repo)}
-              >
-                {repo.full_name}
-                {repo.private && (
-                  <Private>
-                    <Lock size={11} aria-hidden /> privado
-                  </Private>
-                )}
-              </button>
-            </Option>
-          ))}
+          {visible.map((repo) => {
+            const selected = value?.full_name === repo.full_name;
+            return (
+              <li key={repo.full_name}>
+                <ChoiceCard
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  $selected={selected}
+                  onClick={() => onChange(repo)}
+                >
+                  <Row $wrap={false} $justify="space-between" style={{ width: '100%' }}>
+                    <span>{repo.full_name}</span>
+                    {repo.private && (
+                      <Badge $tone="neutral" $size="sm">
+                        <Lock size={11} aria-hidden /> privado
+                      </Badge>
+                    )}
+                  </Row>
+                </ChoiceCard>
+              </li>
+            );
+          })}
         </List>
       )}
       {repos.data.truncated && <Muted>Mostrando os primeiros 1.000 repositórios. Use a busca.</Muted>}
-      <InstallLink href={repos.data.install_url} target="_blank" rel="noreferrer">
+      <InstallLink href={repos.data.install_url}>
         Não encontrou? Instale ou configure o app no GitHub <ExternalLink size={12} aria-hidden />
       </InstallLink>
     </>

@@ -6,7 +6,18 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, type ApiErrorBody } from '../../services/api';
 import { repoWebUrl } from '../../services/repoUrl';
-import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../../styles/ui';
+import {
+  Button,
+  ErrorText,
+  Input,
+  Label,
+  Muted,
+  Panel,
+  Row,
+  SectionHeader,
+  SmartLink,
+  TextArea,
+} from '../ui';
 import type { Project, ProjectUpdate } from '../../types/api';
 import { ProjectMachines } from './ProjectMachines';
 
@@ -33,7 +44,6 @@ const Section = styled.section`
   gap: ${({ theme }) => theme.space(3)};
   padding-top: ${({ theme }) => theme.space(3)};
   border-top: 1px solid ${({ theme }) => theme.colors.border};
-  h3 { margin: 0; font-size: 14px; }
 `;
 
 const RepoRow = styled.div`
@@ -42,7 +52,7 @@ const RepoRow = styled.div`
   > input { flex: 1; min-width: 0; color: ${({ theme }) => theme.colors.textMuted}; }
 `;
 
-const LinkButton = styled.a`
+const LinkButton = styled(SmartLink)`
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -112,7 +122,6 @@ export function ProjectSettingsForm({ project }: Props) {
   const queryClient = useQueryClient();
   const errorId = useId();
   const repoId = useId();
-  const runnerHeadingId = useId();
   const setupHelpId = useId();
   const setupErrorId = useId();
   const adrHelpId = useId();
@@ -194,7 +203,7 @@ export function ProjectSettingsForm({ project }: Props) {
   return (
     <Panel>
       <Form onSubmit={submit} noValidate>
-        <h2 style={{ margin: 0, fontSize: 16 }}>Configurações do projeto</h2>
+        <SectionHeader title="Configurações do projeto" />
         <Field>
           <Label>
             Nome
@@ -216,6 +225,7 @@ export function ProjectSettingsForm({ project }: Props) {
           Descrição
           <TextArea
             rows={4}
+            $mono={false}
             value={description}
             onChange={(e) => {
               setDescription(e.target.value);
@@ -227,7 +237,7 @@ export function ProjectSettingsForm({ project }: Props) {
           <Label htmlFor={repoId}>Repositório</Label>
           <RepoRow>
             {/* readOnly, not disabled: the URL stays focusable and copyable. */}
-            <Input id={repoId} readOnly value={project.repo_url} />
+            <Input id={repoId} readOnly $mono value={project.repo_url} />
             <LinkButton
               href={repoWebUrl(project.repo_url)}
               target="_blank"
@@ -239,8 +249,8 @@ export function ProjectSettingsForm({ project }: Props) {
             </LinkButton>
           </RepoRow>
         </Field>
-        <Section aria-labelledby={runnerHeadingId}>
-          <h3 id={runnerHeadingId}>Execução no runner</h3>
+        <Section aria-label="Execução no runner">
+          <SectionHeader title="Execução no runner" level={3} />
           <Field>
             <Label>
               Comando de setup da cópia de trabalho
@@ -270,6 +280,7 @@ export function ProjectSettingsForm({ project }: Props) {
             Diretório de ADRs
             <Input
               value={adrDir}
+              $mono
               maxLength={200}
               spellCheck={false}
               aria-invalid={adrMessage ? true : undefined}

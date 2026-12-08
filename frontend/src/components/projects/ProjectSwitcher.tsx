@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, FolderGit2, List } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState } from 'react';
 import styled from 'styled-components';
 import { useOpenProject } from '../../hooks/useOpenProject';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { DropdownItem, DropdownMenu, DropdownSeparator } from '../ui';
 import { NAVBAR_NARROW_MAX, PROJECT_SWITCHER_WIDTH } from '../layout/navbarLayout';
 
 const Wrapper = styled.div`
@@ -28,6 +29,10 @@ const Trigger = styled.button`
   background: ${({ theme }) => theme.colors.surfaceRaised};
   cursor: pointer;
   &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.primary};
+    outline-offset: 2px;
+  }
   svg { flex-shrink: 0; }
   @media (max-width: ${NAVBAR_NARROW_MAX}px) { width: 100%; }
 `;
@@ -42,43 +47,7 @@ const Name = styled.span`
   font-weight: 600;
 `;
 
-const Menu = styled.div`
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
-  width: 280px;
-  max-width: calc(100vw - 32px);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  background: ${({ theme }) => theme.colors.surface};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  box-shadow: ${({ theme }) => theme.shadow};
-`;
-
-const Item = styled.button`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  border: none;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  &[aria-current='true'] { background: ${({ theme }) => theme.colors.primaryMuted}; }
-  &:hover, &:focus-visible { background: ${({ theme }) => theme.colors.surfaceRaised}; outline: none; }
-`;
-
-const Separator = styled.hr`
-  width: 100%;
-  margin: 4px 0;
-  border: none;
-  border-top: 1px solid ${({ theme }) => theme.colors.border};
-`;
+const MenuWidth = { width: 280, maxWidth: 'calc(100vw - 32px)' } as const;
 
 /** Navbar project selector: the five most recently opened projects plus "Visualizar todos". */
 export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
@@ -86,97 +55,62 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
   const openProject = useOpenProject();
   const { recent } = useRecentProjects(projects.data);
   const [open, setOpen] = useState(false);
-  const wrapper = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const items = useRef<(HTMLButtonElement | null)[]>([]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const { projectId: currentId, project: current } = useSelectedProject();
   // Recents can be empty when storage is unavailable; the current project is then the only entry.
   const listed = recent.length > 0 ? recent : current ? [current] : [];
 
-  useEffect(() => {
-    if (!open) return undefined;
-    items.current[0]?.focus();
-    const onMouseDown = (e: MouseEvent) => {
-      if (!wrapper.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [open]);
-
-  const close = (refocus: boolean) => {
-    setOpen(false);
-    if (refocus) trigger.current?.focus();
-  };
-
-  const onMenuKeyDown = (e: KeyboardEvent) => {
-    const all = items.current.filter((el): el is HTMLButtonElement => el !== null);
-    const index = all.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      all[(index + step + all.length) % all.length]?.focus();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close(true);
-    } else if (e.key === 'Tab') {
-      close(false);
-    }
-  };
-
   const select = (projectId: string) => {
-    close(false);
+    setOpen(false);
     openProject(projectId);
+  };
+
+  const viewAll = () => {
+    // The item leaves with the menu: the modal must remember the trigger as the one that opened it.
+    setOpen(false);
+    triggerRef.current?.focus();
+    onViewAll();
   };
 
   const label = current?.name ?? 'Nenhum projeto';
   return (
-    <Wrapper ref={wrapper}>
+    <Wrapper>
       <Trigger
-        ref={trigger}
+        ref={triggerRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Projeto atual: ${label}`}
         title={label}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen((value) => !value)}
       >
         <FolderGit2 size={15} />
         <Name>{label}</Name>
         <ChevronDown size={14} />
       </Trigger>
-      {open && (
-        <Menu role="menu" aria-label="Projetos recentes" onKeyDown={onMenuKeyDown}>
-          {listed.map((p, i) => (
-            <Item
-              key={p.id}
-              ref={(el) => {
-                items.current[i] = el;
-              }}
-              role="menuitem"
-              aria-current={p.id === currentId ? 'true' : undefined}
-              title={p.name}
-              onClick={() => select(p.id)}
-            >
-              <Name style={{ fontWeight: 400 }}>{p.name}</Name>
-            </Item>
-          ))}
-          {listed.length > 0 && <Separator />}
-          <Item
-            ref={(el) => {
-              items.current[listed.length] = el;
-            }}
-            role="menuitem"
-            onClick={() => {
-              // The item leaves with the menu: the modal must remember the trigger as the one that opened it.
-              close(true);
-              onViewAll();
-            }}
+      <DropdownMenu
+        open={open}
+        onDismiss={() => setOpen(false)}
+        triggerRef={triggerRef}
+        label="Projetos recentes"
+        style={MenuWidth}
+      >
+        {listed.map((project) => (
+          <DropdownItem
+            key={project.id}
+            aria-current={project.id === currentId ? 'true' : undefined}
+            title={project.name}
+            onClick={() => select(project.id)}
           >
-            <List size={14} /> Visualizar todos
-          </Item>
-        </Menu>
-      )}
+            <Name style={{ fontWeight: 400 }}>{project.name}</Name>
+          </DropdownItem>
+        ))}
+        {listed.length > 0 && <DropdownSeparator />}
+        <DropdownItem onClick={viewAll}>
+          <List size={14} /> Visualizar todos
+        </DropdownItem>
+      </DropdownMenu>
     </Wrapper>
   );
 }
