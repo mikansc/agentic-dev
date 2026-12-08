@@ -3,8 +3,9 @@ import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render } from '@testing-library/react';
 import { theme } from '../../styles/theme';
-import { ErrorText, Muted } from './typography';
+import { ErrorText, InlineCode, Muted, Text } from './typography';
 
+/** Renderiza no servidor e devolve as tags `<style data-styled>` emitidas. */
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
   try {
@@ -20,13 +21,88 @@ function renderWithTheme(ui: ReactElement) {
 }
 
 describe('typography primitives', () => {
-  it('Muted is a 12px span in the muted text color', () => {
+  it('emits CSS inside style[data-styled] tags', () => {
+    expect(cssOf(<Text>texto</Text>)).toContain('data-styled');
+  });
+
+  it('Text defaults to a 13px span in the primary ink color', () => {
+    const css = cssOf(<Text>texto</Text>);
+    expect(css).toContain('font-size:13px');
+    expect(css).toContain('color:#e6e9ef');
+
+    const { container } = renderWithTheme(<Text>texto</Text>);
+    expect(container.firstElementChild?.tagName).toBe('SPAN');
+  });
+
+  it('Text supports the xs, sm and md sizes', () => {
+    expect(cssOf(<Text $size="xs">texto</Text>)).toContain('font-size:11px');
+    expect(cssOf(<Text $size="sm">texto</Text>)).toContain('font-size:12px');
+    expect(cssOf(<Text $size="md">texto</Text>)).toContain('font-size:13px');
+  });
+
+  it.each([
+    ['default', '#e6e9ef'],
+    ['muted', '#8b95a5'],
+    ['primary', '#6c8cff'],
+    ['info', '#4fb3d9'],
+    ['success', '#3fbf7f'],
+    ['warning', '#e3a940'],
+    ['danger', '#ef5f5f'],
+  ] as const)('Text maps $tone="%s" to %s', (tone, color) => {
+    expect(cssOf(<Text $tone={tone}>texto</Text>)).toContain(`color:${color}`);
+  });
+
+  it('Text $mono uses the theme monospace family', () => {
+    const css = cssOf(<Text $mono>SPEC-7</Text>);
+    expect(css).toContain("font-family:'JetBrains Mono','SF Mono',Menlo,monospace");
+    expect(css).toContain('font-size:13px');
+  });
+
+  it('Text $clamp truncates at two lines by default and accepts an explicit count', () => {
+    const clamped = cssOf(<Text $clamp>descrição longa</Text>);
+    expect(clamped).toContain('display:-webkit-box');
+    expect(clamped).toContain('-webkit-box-orient:vertical');
+    expect(clamped).toContain('-webkit-line-clamp:2');
+    expect(clamped).toContain('overflow:hidden');
+
+    const threeLines = cssOf(<Text $clamp={3}>descrição longa</Text>);
+    expect(threeLines).toContain('-webkit-line-clamp:3');
+
+    const unclamped = cssOf(<Text>descrição longa</Text>);
+    expect(unclamped).not.toContain('-webkit-line-clamp');
+  });
+
+  it('Text forwards style props via CSS only, not DOM attributes', () => {
+    const { container } = renderWithTheme(
+      <Text $size="xs" $tone="danger" $mono $clamp>
+        falhou
+      </Text>,
+    );
+    const text = container.firstElementChild as HTMLElement;
+    expect(text).not.toHaveAttribute('$size');
+    expect(text).not.toHaveAttribute('$tone');
+    expect(text).not.toHaveAttribute('$mono');
+    expect(text).not.toHaveAttribute('$clamp');
+  });
+
+  it('Muted remains a 12px span in the muted text color', () => {
     const css = cssOf(<Muted>secundário</Muted>);
     expect(css).toContain('color:#8b95a5');
     expect(css).toContain('font-size:12px');
 
     const { container } = renderWithTheme(<Muted>secundário</Muted>);
     expect(container.firstElementChild?.tagName).toBe('SPAN');
+  });
+
+  it('InlineCode renders raised surface, small radius and monospace at 12px', () => {
+    const css = cssOf(<InlineCode>npm test</InlineCode>);
+    expect(css).toContain('background:#1c222b');
+    expect(css).toContain('border-radius:6px');
+    expect(css).toContain("font-family:'JetBrains Mono','SF Mono',Menlo,monospace");
+    expect(css).toContain('font-size:12px');
+
+    const { container } = renderWithTheme(<InlineCode>npm test</InlineCode>);
+    expect(container.firstElementChild?.tagName).toBe('CODE');
   });
 
   it('ErrorText is a 13px danger paragraph with no margin', () => {
