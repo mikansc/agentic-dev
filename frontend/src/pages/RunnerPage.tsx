@@ -10,7 +10,23 @@ import { useMyRunners } from '../hooks/useMyRunners';
 import { queryKeys, useRunnerSocket } from '../hooks/useWebSocket';
 import { RUNNER_LABEL } from '../routes/paths';
 import { errorMessage, api } from '../services/api';
-import { Button, ErrorText, Label, Muted, Panel, Row } from '../styles/ui';
+import {
+  Badge,
+  Button,
+  DescriptionList,
+  ErrorText,
+  InlineCode,
+  Label,
+  LoadingState,
+  Muted,
+  Notice,
+  PageHeader,
+  Panel,
+  Row,
+  SectionHeader,
+  Select,
+  StatusDotBadge,
+} from '../components/ui';
 import type { RunnerMachine, RunnerProject } from '../types/api';
 import { removalReasonText } from '../utils/clone';
 import { formatBytes } from '../utils/formatBytes';
@@ -18,45 +34,17 @@ import { formatBytes } from '../utils/formatBytes';
 /** The choices of a machine's `max_parallel` (D6). */
 export const MAX_PARALLEL_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 
-const Header = styled.header`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  h1 { margin: 0; font-size: 20px; }
-`;
-
-const Status = styled.span<{ $on: boolean }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+const ConnectionStatus = styled(StatusDotBadge)`
   padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: ${({ theme }) => theme.radii.pill};
   background: ${({ theme }) => theme.colors.surfaceRaised};
-  color: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.textMuted)};
-  &::before {
-    content: '';
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.warning)};
-  }
 `;
 
 const Machine = styled(Panel)`
   display: flex;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(3)};
-  header { display: flex; align-items: center; gap: ${({ theme }) => theme.space(2)}; }
-  h2 { margin: 0; font-size: 16px; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
-  dt { color: ${({ theme }) => theme.colors.textMuted}; }
-  dd { margin: 0; }
   ul { margin: 0; padding-left: 18px; }
-`;
-
-const Rescan = styled(Button)`
-  margin-left: auto;
 `;
 
 const ProjectItem = styled.li`
@@ -67,25 +55,6 @@ const ProjectItem = styled.li`
   border-top: 1px solid ${({ theme }) => theme.colors.border};
   &:first-child { border-top: none; }
   strong { font-size: 14px; }
-  code { word-break: break-all; color: ${({ theme }) => theme.colors.textMuted}; }
-`;
-
-const Notice = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(1)};
-  padding: ${({ theme }) => theme.space(2)};
-  border: 1px solid ${({ theme }) => theme.colors.warning};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  font-size: 13px;
-`;
-
-const Select = styled.select`
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
 `;
 
 const HarnessList = styled.ul`
@@ -97,18 +66,6 @@ const HarnessList = styled.ul`
   && {
     padding-left: 0;
   }
-`;
-
-const HarnessBadge = styled.li`
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.text};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  border: 1px solid ${({ theme }) => theme.colors.border};
 `;
 
 function lastContact(value: string | null): string {
@@ -160,16 +117,22 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
   const outdated = runner.online && runner.projects.some((project) => !project.can_delete);
   return (
     <Machine aria-label={runner.name}>
-      <header>
-        <h2>{runner.name}</h2>
-        <Status $on={runner.online}>{runner.online ? 'Online' : 'Offline'}</Status>
-        {runner.online && (
-          <Rescan type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
-            <RefreshCw size={14} aria-hidden /> {RESCAN_LABEL}
-          </Rescan>
-        )}
-      </header>
-      <dl>
+      <SectionHeader
+        title={runner.name}
+        actions={
+          <Row $wrap={false}>
+            <Badge $tone={runner.online ? 'success' : 'neutral'} $size="sm">
+              {runner.online ? 'Online' : 'Offline'}
+            </Badge>
+            {runner.online && (
+              <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
+                <RefreshCw size={14} aria-hidden /> {RESCAN_LABEL}
+              </Button>
+            )}
+          </Row>
+        }
+      />
+      <DescriptionList>
         <dt>Versão</dt>
         <dd>{runner.version ?? 'desconhecida'}</dd>
         <dt>Último contato</dt>
@@ -185,7 +148,11 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
           {harnesses.length > 0 ? (
             <HarnessList aria-label={`Harnesses CLI de ${runner.name}`}>
               {harnesses.map((harness) => (
-                <HarnessBadge key={harness}>{harness}</HarnessBadge>
+                <li key={harness}>
+                  <Badge $mono $size="sm">
+                    {harness}
+                  </Badge>
+                </li>
               ))}
             </HarnessList>
           ) : (
@@ -199,7 +166,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
               {runner.projects.map((project) => (
                 <ProjectItem key={project.id}>
                   <strong>{project.name}</strong>
-                  <code>{project.path ?? 'pasta raiz desconhecida'}</code>
+                  <InlineCode>{project.path ?? 'pasta raiz desconhecida'}</InlineCode>
                   <Muted>{projectSizeText(project)}</Muted>
                   <Muted>Última atividade: {lastContact(project.last_activity_at)}</Muted>
                   <Muted>Git: {gitStateText(project)}</Muted>
@@ -217,10 +184,10 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
             <Muted>Nenhum clone de projeto encontrado na pasta raiz.</Muted>
           )}
         </dd>
-      </dl>
+      </DescriptionList>
       {outdated && <Muted>Atualize o runner desta máquina para excluir clones.</Muted>}
       {runner.removed_projects.length > 0 && (
-        <Notice role="note" aria-label={`Projetos removidos de ${runner.name}`}>
+        <Notice $tone="warning" role="status" aria-label={`Projetos removidos de ${runner.name}`}>
           <strong>Pastas removidas ou invalidadas fora da plataforma</strong>
           <ul>
             {runner.removed_projects.map((project) => (
@@ -282,18 +249,22 @@ export function RunnerPage() {
 
   return (
     <>
-      <Header>
-        <h1>{RUNNER_LABEL}</h1>
-        <Muted>As máquinas que executam os seus agentes. Só você vê os seus runners.</Muted>
-      </Header>
-      {isPending && <Muted>Carregando…</Muted>}
+      <PageHeader
+        title={RUNNER_LABEL}
+        description="As máquinas que executam os seus agentes. Só você vê os seus runners."
+      />
+      {isPending && <LoadingState />}
       {error && <ErrorText role="alert">{errorMessage(error)}</ErrorText>}
       {runners && (
         <>
           <div>
-            <Status $on={anyOnline} role="status" aria-label={anyOnline ? 'Runner online' : 'Runner offline'}>
+            <ConnectionStatus
+              $tone={anyOnline ? 'success' : 'neutral'}
+              role="status"
+              aria-label={anyOnline ? 'Runner online' : 'Runner offline'}
+            >
               {anyOnline ? 'Runner online' : 'Runner offline'}
-            </Status>
+            </ConnectionStatus>
           </div>
           {runners.map((runner) => (
             <RunnerCard key={runner.id} runner={runner} />
