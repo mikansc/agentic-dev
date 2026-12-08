@@ -1,4 +1,12 @@
-import { useRef, useState, type ChangeEvent, type InputHTMLAttributes, type KeyboardEvent } from 'react';
+import {
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ChangeEvent,
+  type InputHTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Search, X } from 'lucide-react';
 import styled, { css } from 'styled-components';
 
@@ -225,4 +233,227 @@ export const Label = styled.label`
   gap: 4px;
   font-size: ${({ theme }) => theme.fontSize.sm};
   color: ${({ theme }) => theme.colors.textMuted};
+`;
+
+/**
+ * Agrupador semântico de campos com `<legend>` de 12px na cor secundária.
+ *
+ * Remove a moldura nativa do `<fieldset>`, preservando o agrupamento para
+ * leitores de tela e formulários longos.
+ */
+export const Fieldset = styled.fieldset`
+  display: flex;
+  flex-direction: column;
+  gap: ${({ theme }) => theme.space(3)};
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  & > legend {
+    padding: 0;
+    margin-bottom: ${({ theme }) => theme.space(1)};
+    font-size: ${({ theme }) => theme.fontSize.sm};
+    font-weight: 500;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+`;
+
+/** Número de colunas de `FormGrid`. */
+export type FormGridColumns = 2 | 3;
+
+/** Props de `FormGrid`. */
+export interface FormGridProps {
+  /** Colunas em telas largas. Padrão: `2`. */
+  $columns?: FormGridColumns;
+}
+
+/**
+ * Grade de formulário com duas ou três colunas que colapsa para uma única
+ * coluna em telas de até 640px.
+ */
+export const FormGrid = styled.div<FormGridProps>`
+  display: grid;
+  grid-template-columns: repeat(${({ $columns = 2 }) => $columns}, minmax(0, 1fr));
+  gap: ${({ theme }) => theme.space(3)};
+  @media (max-width: 640px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const FieldHint = styled.span`
+  display: block;
+  margin-top: 2px;
+  font-size: ${({ theme }) => theme.fontSize.sm};
+  color: ${({ theme }) => theme.colors.textMuted};
+`;
+
+const ChoiceFieldLabel = styled.label`
+  display: inline-flex;
+  align-items: flex-start;
+  gap: ${({ theme }) => theme.space(2)};
+  font-size: ${({ theme }) => theme.fontSize.md};
+  line-height: 1.4;
+  color: ${({ theme }) => theme.colors.text};
+  cursor: pointer;
+`;
+
+const CheckboxInput = styled.input.attrs({ type: 'checkbox' })`
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin: 1px 0 0;
+  accent-color: ${({ theme }) => theme.colors.primary};
+  cursor: pointer;
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.primary};
+    outline-offset: 2px;
+  }
+  &:disabled { cursor: not-allowed; }
+`;
+
+/** Props de `CheckboxField`. */
+export interface CheckboxFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  /** Texto principal exibido ao lado da caixa. */
+  label: ReactNode;
+  /** Ajuda opcional abaixo do rótulo, em 12px na cor secundária. */
+  description?: ReactNode;
+}
+
+/**
+ * Caixa de seleção nativa com rótulo clicável e dica opcional.
+ *
+ * Mantém `getByRole('checkbox')`, clique e `Space` nativos, além do foco
+ * visível em `Blueprint Cobalt`.
+ */
+export function CheckboxField({ label, description, ...rest }: CheckboxFieldProps) {
+  return (
+    <ChoiceFieldLabel>
+      <CheckboxInput {...rest} />
+      <span>
+        {label}
+        {description && <FieldHint>{description}</FieldHint>}
+      </span>
+    </ChoiceFieldLabel>
+  );
+}
+
+const SwitchInput = styled.input.attrs({ type: 'checkbox', role: 'switch' })`
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: ${({ theme }) => theme.radii.pill};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  background: ${({ theme }) => theme.colors.surfaceRaised};
+  cursor: pointer;
+  transition: border-color ${({ theme }) => theme.transition.fast}, background ${({ theme }) => theme.transition.fast};
+  &::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: ${({ theme }) => theme.radii.full};
+    background: ${({ theme }) => theme.colors.textMuted};
+    transition: transform ${({ theme }) => theme.transition.fast}, background ${({ theme }) => theme.transition.fast};
+  }
+  &:checked {
+    background: ${({ theme }) => theme.colors.primaryMuted};
+    border-color: ${({ theme }) => theme.colors.primary};
+  }
+  &:checked::before {
+    transform: translateX(14px);
+    background: ${({ theme }) => theme.colors.primary};
+  }
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.primary};
+    outline-offset: 2px;
+  }
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+`;
+
+/** Props de `SwitchField`. */
+export interface SwitchFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'role'> {
+  /** Texto principal exibido ao lado do trilho. */
+  label: ReactNode;
+  /** Ajuda opcional abaixo do rótulo, em 12px na cor secundária. */
+  description?: ReactNode;
+}
+
+/**
+ * Interruptor construído sobre `<input type="checkbox" role="switch">`.
+ *
+ * Trilho e knob são desenhados com `appearance: none`, sem perder o
+ * comportamento nativo: clique e `Space` alternam o estado, o foco visível usa
+ * `Blueprint Cobalt` e o estado desabilitado aplica opacidade 0.5.
+ */
+export function SwitchField({ label, description, ...rest }: SwitchFieldProps) {
+  return (
+    <ChoiceFieldLabel>
+      <SwitchInput {...rest} />
+      <span>
+        {label}
+        {description && <FieldHint>{description}</FieldHint>}
+      </span>
+    </ChoiceFieldLabel>
+  );
+}
+
+/** Tom semântico de `ChoiceCard`; `default` usa a borda neutra. */
+export type ChoiceCardTone = 'default' | 'primary' | 'info' | 'success' | 'warning' | 'danger';
+
+/** Props puramente de estilo de `ChoiceCard`. */
+export interface ChoiceCardStyleProps {
+  /** Destaca a escolha com fundo `primaryMuted` e borda `Blueprint Cobalt`. */
+  $selected?: boolean;
+  /** Cor da borda por tom semântico. Padrão: `default` (borda neutra). */
+  $tone?: ChoiceCardTone;
+}
+
+/** Props de `ChoiceCard`; aceita os atributos nativos de `<button>` e polimorfismo. */
+export type ChoiceCardProps = ButtonHTMLAttributes<HTMLButtonElement> & ChoiceCardStyleProps;
+
+/**
+ * Cartão de escolha clicável, com borda e fundo — nunca preenchimento sólido
+ * de CTA.
+ *
+ * `$tone` colore apenas a borda; `$selected` troca o fundo para `primaryMuted`
+ * e a borda para `Blueprint Cobalt`. Aceita `as` para renderizar como link,
+ * mantendo o comportamento de botão quando usado como padrão.
+ */
+export const ChoiceCard = styled.button<ChoiceCardStyleProps>`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: ${({ theme }) => theme.space(1)};
+  width: 100%;
+  padding: ${({ theme }) => theme.space(3)};
+  border-radius: ${({ theme }) => theme.radii.md};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  border-color: ${({ $tone = 'default', theme }) => ($tone === 'default' ? theme.colors.border : theme.colors[$tone])};
+  background: ${({ theme }) => theme.colors.surface};
+  color: ${({ theme }) => theme.colors.text};
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color ${({ theme }) => theme.transition.fast}, background ${({ theme }) => theme.transition.fast};
+  &:hover:not(:disabled) {
+    border-color: ${({ theme }) => theme.colors.primary};
+    background: ${({ theme }) => theme.colors.surfaceRaised};
+  }
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.primary};
+    outline-offset: 2px;
+  }
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+  ${({ $selected, theme }) =>
+    $selected &&
+    css`
+      border-color: ${theme.colors.primary};
+      background: ${theme.colors.primaryMuted};
+    `}
 `;
