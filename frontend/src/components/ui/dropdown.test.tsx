@@ -5,6 +5,7 @@ import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { theme } from '../../styles/theme';
+import { GlobalStyles } from '../../styles/GlobalStyles';
 import { DropdownItem, DropdownMenu, DropdownSeparator, Popover } from './dropdown';
 
 function cssOf(ui: ReactElement) {
@@ -179,5 +180,14 @@ describe('DropdownItem', () => {
   it('uses the danger token for destructive actions', () => {
     const css = cssOf(<DropdownItem $danger>Excluir</DropdownItem>);
     expect(css).toContain('color:#ef5f5f');
+  });
+
+  it('preserves the global Blueprint Cobalt :focus-visible outline', () => {
+    const itemCss = cssOf(<DropdownItem>Editar</DropdownItem>);
+    expect(itemCss).not.toContain('outline:none');
+    expect(itemCss).toContain(':focus-visible{background:#1c222b;}');
+
+    const globalCss = cssOf(<GlobalStyles />);
+    expect(globalCss).toContain(':focus-visible{outline:2px solid #6c8cff;outline-offset:2px;}');
   });
 });
