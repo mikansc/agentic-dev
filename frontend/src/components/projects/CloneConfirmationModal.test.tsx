@@ -76,12 +76,13 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
       }),
     );
     const dialog = await screen.findByRole('dialog', { name: CLONE_MODAL_TITLE });
-    const [busy, idle] = within(dialog).getAllByRole('radio');
-    expect(idle).toBeChecked();
-    expect(busy).not.toBeChecked();
+    const busy = within(dialog).getByRole('button', { name: /busy/ });
+    const idle = within(dialog).getByRole('button', { name: /idle/ });
+    expect(idle).toHaveAttribute('aria-pressed', 'true');
+    expect(busy).toHaveAttribute('aria-pressed', 'false');
     expect(dialog).toHaveTextContent('2 de 2 vagas ocupadas');
     expect(dialog).toHaveTextContent('/srv/demo');
-    await userEvent.click(busy!);
+    await userEvent.click(busy);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Clonar' }));
     expect(confirm).toHaveBeenCalledWith('p1', 'req-1', 'r1');
   });

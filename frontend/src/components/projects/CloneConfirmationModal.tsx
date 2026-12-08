@@ -3,36 +3,13 @@ import { useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { CloneConfirmation, CloneMachineOption } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import { Button, ChoiceCard, ErrorText, Fieldset, InlineCode, Modal, Muted, Row } from '../ui';
 
 export const CLONE_MODAL_TITLE = 'Clonar o repositório?';
 
-const Machines = styled.fieldset`
-  border: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-  legend { font-size: 13px; margin-bottom: ${({ theme }) => theme.space(2)}; }
-  label {
-    display: flex;
-    align-items: flex-start;
-    gap: ${({ theme }) => theme.space(2)};
-    padding: ${({ theme }) => theme.space(2)};
-    border: 1px solid ${({ theme }) => theme.colors.border};
-    border-radius: ${({ theme }) => theme.radii.sm};
-    font-size: 13px;
-    cursor: pointer;
-  }
-  label > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-`;
-
-const Path = styled.code`
+const Path = styled(InlineCode)`
   word-break: break-all;
-  color: ${({ theme }) => theme.colors.textMuted};
 `;
 
 /** "1 de 2 vagas ocupadas": the occupation the pre-selection is based on (RF-06). */
@@ -75,25 +52,22 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
       </Muted>
       {machines.length > 1 && (
         // More than one machine online: the user picks, the least busy pre-selected (RF-06).
-        <Machines>
+        <Fieldset>
           <legend>Escolha a máquina que vai clonar:</legend>
           {machines.map((machine) => (
-            <label key={machine.runner_id}>
-              <input
-                type="radio"
-                name="clone-machine"
-                value={machine.runner_id}
-                checked={selected === machine.runner_id}
-                onChange={() => setSelected(machine.runner_id)}
-              />
-              <span>
-                <strong>{machine.runner_name}</strong>
-                <Path>{pathOf(machine)}</Path>
-                <Muted>{occupationText(machine)}</Muted>
-              </span>
-            </label>
+            <ChoiceCard
+              key={machine.runner_id}
+              type="button"
+              aria-pressed={selected === machine.runner_id}
+              $selected={selected === machine.runner_id}
+              onClick={() => setSelected(machine.runner_id)}
+            >
+              <strong>{machine.runner_name}</strong>
+              <Path>{pathOf(machine)}</Path>
+              <Muted>{occupationText(machine)}</Muted>
+            </ChoiceCard>
           ))}
-        </Machines>
+        </Fieldset>
       )}
       {machines.length === 1 && only && (
         // A single machine: only the confirmation (RF-07).

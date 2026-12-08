@@ -6,49 +6,37 @@ import { useOpenProject } from '../../hooks/useOpenProject';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Muted, Row } from '../../styles/ui';
 import { normalize } from '../../utils/text';
-import { Modal } from '../layout/Modal';
+import {
+  Badge,
+  Button,
+  ErrorText,
+  LoadingState,
+  Row,
+  SearchInput,
+  Table,
+  TableContainer,
+  Td,
+  Text,
+  Th,
+} from '../ui';
+import { Modal } from '../ui';
 
-const Table = styled.table`
-  width: 100%;
-  border-collapse: collapse;
+/** Truncation and row affordance on top of the table primitives (RF: long names stay on one line). */
+const ProjectTable = styled(Table)`
   table-layout: fixed;
-  th, td {
-    padding: 8px 10px;
-    text-align: left;
-    border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  th { font-size: 12px; font-weight: 600; color: ${({ theme }) => theme.colors.textMuted}; }
-  th:nth-child(3), td:nth-child(3) { width: 110px; }
   tbody tr { cursor: pointer; }
   tbody tr:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; }
-  @media (max-width: 760px) { th:nth-child(2), td:nth-child(2) { display: none; } }
+  @media (max-width: 760px) {
+    th:nth-child(2), td:nth-child(2) { display: none; }
+  }
 `;
 
-const NameButton = styled.button`
-  max-width: 100%;
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-  font-weight: 600;
+const Ellipsis = styled(Text)`
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: middle;
-`;
-
-const Badge = styled.span`
-  margin-left: 8px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  background: ${({ theme }) => theme.colors.primaryMuted};
-  color: ${({ theme }) => theme.colors.primary};
 `;
 
 interface Props {
@@ -80,13 +68,12 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
 
   return (
     <Modal title="Todos os projetos" onClose={onClose}>
-      <Row style={{ flexWrap: 'nowrap' }}>
-        <Input
-          type="search"
+      <Row $wrap={false}>
+        <SearchInput
           aria-label="Buscar projeto por nome"
           placeholder="Buscar por nome…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onValueChange={setQuery}
           autoFocus
         />
         <Button type="button" onClick={onCreateProject} style={{ flexShrink: 0 }}>
@@ -95,38 +82,59 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
       </Row>
       {projects.error && <ErrorText>{errorMessage(projects.error)}</ErrorText>}
       {projects.isPending ? (
-        <Muted>Carregando…</Muted>
+        <LoadingState />
       ) : (
-        <Table>
-          <thead>
-            <tr>
-              <th scope="col">Nome</th>
-              <th scope="col">Repositório</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((p) => (
-              <tr key={p.id} aria-current={p.id === currentId ? 'true' : undefined} onClick={() => open(p.id)}>
-                <td>
-                  <NameButton type="button" title={p.name}>
-                    {p.name}
-                  </NameButton>
-                  {p.id === currentId && <Badge>Atual</Badge>}
-                </td>
-                <td title={p.repo_url}>
-                  <Muted>{p.repo_url}</Muted>
-                </td>
-              </tr>
-            ))}
-            {filtered.length === 0 && (
+        <TableContainer>
+          <ProjectTable>
+            <thead>
               <tr>
-                <td colSpan={2}>
-                  <Muted>Nenhum projeto corresponde à busca.</Muted>
-                </td>
+                <Th scope="col">Nome</Th>
+                <Th scope="col">Repositório</Th>
               </tr>
-            )}
-          </tbody>
-        </Table>
+            </thead>
+            <tbody>
+              {filtered.map((project) => (
+                <tr
+                  key={project.id}
+                  aria-current={project.id === currentId ? 'true' : undefined}
+                  onClick={() => open(project.id)}
+                >
+                  <Td>
+                    <Button
+                      type="button"
+                      $variant="ghost"
+                      $size="sm"
+                      title={project.name}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        open(project.id);
+                      }}
+                    >
+                      {project.name}
+                    </Button>
+                    {project.id === currentId && (
+                      <Badge $tone="primary" $size="sm">
+                        Atual
+                      </Badge>
+                    )}
+                  </Td>
+                  <Td title={project.repo_url}>
+                    <Ellipsis $mono $tone="muted">
+                      {project.repo_url}
+                    </Ellipsis>
+                  </Td>
+                </tr>
+              ))}
+              {filtered.length === 0 && (
+                <tr>
+                  <Td colSpan={2}>
+                    <Text $tone="muted">Nenhum projeto corresponde à busca.</Text>
+                  </Td>
+                </tr>
+              )}
+            </tbody>
+          </ProjectTable>
+        </TableContainer>
       )}
     </Modal>
   );
