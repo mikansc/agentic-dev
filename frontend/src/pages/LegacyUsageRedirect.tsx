@@ -5,7 +5,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { projectPath } from '../routes/paths';
 import { api } from '../services/api';
 import { readRecent } from '../services/preferences';
-import { Muted } from '../styles/ui';
+import { LoadingState } from '../components/ui';
 
 const KEPT_FILTERS = ['period', 'from', 'to', 'agent', 'source', 'status'];
 
@@ -20,7 +20,7 @@ export function LegacyUsageRedirect() {
   const [params] = useSearchParams();
 
   if (projects.error) return <Navigate replace to="/" />;
-  if (!projects.data || !ready) return <Muted>Carregando…</Muted>;
+  if (!projects.data || !ready) return <LoadingState />;
   const ids = new Set(projects.data.map((p) => p.id));
   const linked = params.get('project');
   const fromLink = linked !== null && ids.has(linked);

@@ -2,7 +2,7 @@ import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import styled, { css } from 'styled-components';
-import { Button } from '../../styles/ui';
+import { Button, Text } from '../ui';
 
 /** Action of a toast: a focusable link to the place it announces. */
 export interface ToastAction {
@@ -44,10 +44,6 @@ const Container = styled.div`
   box-shadow: ${({ theme }) => theme.shadow};
 `;
 
-const Message = styled.span`
-  font-size: 13px;
-`;
-
 const actionCss = css`
   color: ${({ theme }) => theme.colors.primary};
   font-size: 13px;
@@ -71,7 +67,7 @@ function ToastLink({ action }: { action: ToastAction }) {
 export function Toast({ toast, onClose }: { toast: ToastContent; onClose: () => void }) {
   return (
     <Container role="status" data-testid="toast">
-      <Message>{toast.message}</Message>
+      <Text>{toast.message}</Text>
       {toast.action && <ToastLink action={toast.action} />}
       <Button type="button" $variant="ghost" aria-label="Fechar toast" onClick={onClose}>
         <X size={14} />
