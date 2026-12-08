@@ -102,7 +102,8 @@ describe('ModelDeleteDialog', () => {
     expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
 
-    await userEvent.type(input, 'Sonnet{Enter}');
+    await userEvent.type(input, 'Sonnet');
+    await userEvent.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
     expect(remove).toHaveBeenLastCalledWith('m1', 'Sonnet');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
@@ -114,7 +115,8 @@ describe('ModelDeleteDialog', () => {
     );
     const { onClose } = renderDialog();
 
-    await userEvent.type(await screen.findByLabelText('Digite o título do modelo para confirmar'), 'Sonnet{Enter}');
+    await userEvent.type(await screen.findByLabelText('Digite o título do modelo para confirmar'), 'Sonnet');
+    await userEvent.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('não coincide com o título atual');
     expect(onClose).not.toHaveBeenCalled();
@@ -189,7 +191,8 @@ describe('ModelDeleteDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('passou a ser usado nas Configurações globais');
     expect(screen.getByText(/Sem modelo padrão/)).toBeInTheDocument();
 
-    await userEvent.type(input, 'Sonnet{Enter}');
+    await userEvent.type(input, 'Sonnet');
+    await userEvent.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
     expect(remove).toHaveBeenLastCalledWith('m1', 'Sonnet');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });

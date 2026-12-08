@@ -28,6 +28,35 @@ describe('UserMenu', () => {
     expect(screen.queryByRole('menuitem', { name: /Usuários/ })).not.toBeInTheDocument();
   });
 
+  it('navigates with ArrowUp, ArrowDown, Home and End, and closes with Escape and Tab', async () => {
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+    renderWithProviders(<UserMenu />, { route: '/' });
+    const trigger = await screen.findByRole('button', { name: /Conta de/ });
+    await userEvent.click(trigger);
+
+    const settings = screen.getByRole('menuitem', { name: 'Configurações' });
+    const signOut = screen.getByRole('menuitem', { name: 'Sair' });
+    expect(settings).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(signOut).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(settings).toHaveFocus();
+    await userEvent.keyboard('{ArrowUp}');
+    expect(signOut).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(settings).toHaveFocus();
+    await userEvent.keyboard('{End}');
+    expect(signOut).toHaveFocus();
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    await userEvent.click(trigger);
+    await userEvent.keyboard('{Tab}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
   it('closes the menu when opening the settings', async () => {
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     renderWithProviders(<UserMenu />, { route: '/' });

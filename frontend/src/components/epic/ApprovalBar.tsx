@@ -4,9 +4,8 @@ import { useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
+import { Button, ErrorText, Muted, Notice, Row } from '../ui';
 import type { Epic, EpicStatus, ReviewItem } from '../../types/api';
-import { Notice } from '../discover/DiscoverNotices';
 import { ApproveDialog } from './ApproveDialog';
 import { technicalError } from './TechnicalChat';
 
@@ -86,8 +85,16 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
           Aprovado por {epic.approved_by} em {new Date(epic.approved_at).toLocaleString('pt-BR')}
         </Muted>
       )}
-      {epic.approved_at && count > 0 && !blocked && <Notice role="status">{INVALIDATES_TEXT}</Notice>}
-      {blocked && <Notice role="status">{BLOCKED_IN_REVIEW_TEXT}</Notice>}
+      {epic.approved_at && count > 0 && !blocked && (
+        <Notice $tone="warning" role="status">
+          {INVALIDATES_TEXT}
+        </Notice>
+      )}
+      {blocked && (
+        <Notice $tone="warning" role="status">
+          {BLOCKED_IN_REVIEW_TEXT}
+        </Notice>
+      )}
       <Row>
         {count > 0 ? (
           <Button type="button" $variant="primary" onClick={() => review.mutate()} disabled={blocked || review.isPending}>
@@ -105,7 +112,7 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
         )}
       </Row>
       {stale ? (
-        <Notice role="alert">
+        <Notice $tone="warning" role="alert">
           {STALE_TEXT}{' '}
           <Button type="button" $variant="ghost" onClick={reload}>
             <RefreshCw size={12} aria-hidden /> Recarregar

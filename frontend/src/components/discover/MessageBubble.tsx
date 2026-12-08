@@ -1,50 +1,17 @@
 import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
-import styled, { css } from 'styled-components';
-import { Button, Muted } from '../../styles/ui';
+import styled from 'styled-components';
+import { Button, Muted, Notice } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { Markdown } from '../common/Markdown';
+import { ChatBubbleSurface } from './ChatBubbleSurface';
 import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
-
-const Bubble = styled.div<{ $mine: boolean }>`
-  max-width: min(720px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
-  border-radius: ${({ theme }) => theme.radii.md};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  ${({ $mine, theme }) =>
-    $mine
-      ? css`
-          align-self: flex-end;
-          background: ${theme.colors.primaryMuted};
-          border-color: transparent;
-        `
-      : css`
-          align-self: flex-start;
-          background: ${theme.colors.surface};
-        `}
-`;
 
 const Plain = styled.div`
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 14px;
-`;
-
-const Alert = styled.div`
-  align-self: stretch;
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.danger};
-  color: ${({ theme }) => theme.colors.danger};
-  font-size: 13px;
-  white-space: pre-wrap;
 `;
 
 const SystemLine = styled.div`
@@ -63,17 +30,11 @@ const Seal = styled.span<{ $tone: 'warning' | 'danger' }>`
   color: ${({ $tone, theme }) => theme.colors[$tone]};
 `;
 
-/** The system card opening a review round of the technical conversation (feature 029). */
-const ScopeCard = styled.div`
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px dashed ${({ theme }) => theme.colors.warning};
-  font-size: 13px;
-  ul { margin: 0; padding-left: 18px; color: ${({ theme }) => theme.colors.textMuted}; }
+/** Review items listed inside the scope notice (feature 029). */
+const ScopeList = styled.ul`
+  margin: 0;
+  padding-left: 18px;
+  color: ${({ theme }) => theme.colors.textMuted};
 `;
 
 const RestartButton = styled(Button)`
@@ -142,15 +103,21 @@ export function MessageBubble({
 
   if (kind === 'error') {
     return (
-      <Alert role="alert" data-testid="message-error">
-        <AlertTriangle size={14} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
-        <span style={{ flex: 1 }}>{body}</span>
-        {canRetryTurn && onRetryTurn && (
-          <Button type="button" $variant="ghost" onClick={onRetryTurn} disabled={retryingTurn}>
-            <RotateCcw size={12} aria-hidden /> Tentar novamente
-          </Button>
-        )}
-      </Alert>
+      <Notice
+        $tone="danger"
+        role="alert"
+        data-testid="message-error"
+        icon={<AlertTriangle size={14} aria-hidden style={{ marginTop: 2 }} />}
+        action={
+          canRetryTurn && onRetryTurn ? (
+            <Button type="button" $variant="ghost" onClick={onRetryTurn} disabled={retryingTurn}>
+              <RotateCcw size={12} aria-hidden /> Tentar novamente
+            </Button>
+          ) : undefined
+        }
+      >
+        <span style={{ whiteSpace: 'pre-wrap' }}>{body}</span>
+      </Notice>
     );
   }
 
@@ -174,10 +141,10 @@ export function MessageBubble({
   if (kind === 'review_scope') {
     const items = reviewScopeOf(message)?.items ?? [];
     return (
-      <ScopeCard data-testid="message-review-scope">
+      <Notice $tone="warning" $dashed data-testid="message-review-scope">
         <strong>Rodada de revisão: {items.map((item) => item.key).join(', ')}</strong>
         {items.some((item) => item.comment) && (
-          <ul>
+          <ScopeList>
             {items
               .filter((item) => item.comment)
               .map((item) => (
@@ -185,9 +152,9 @@ export function MessageBubble({
                   {item.key}: {item.comment}
                 </li>
               ))}
-          </ul>
+          </ScopeList>
         )}
-      </ScopeCard>
+      </Notice>
     );
   }
 
@@ -196,9 +163,9 @@ export function MessageBubble({
     return (
       <Wide data-testid="message-questions">
         {body?.trim() && (
-          <Bubble $mine={false}>
+          <ChatBubbleSurface $mine={false}>
             <Markdown>{body}</Markdown>
-          </Bubble>
+          </ChatBubbleSurface>
         )}
         {payload && (
           <QuestionCard
@@ -218,10 +185,10 @@ export function MessageBubble({
   const mine = author === 'user';
   return (
     <>
-      <Bubble $mine={mine} data-testid={`message-${kind}`} data-author={author}>
+      <ChatBubbleSurface $mine={mine} data-testid={`message-${kind}`} data-author={author}>
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
         {mine || author === 'system' ? <Plain>{body}</Plain> : <Markdown>{body ?? ''}</Markdown>}
-      </Bubble>
+      </ChatBubbleSurface>
       {restart}
       {mine && state === 'interrupted' && <Seal $tone="warning">interrompida</Seal>}
       {mine && state === 'failed' && (

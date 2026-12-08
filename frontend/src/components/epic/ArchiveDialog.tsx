@@ -1,11 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Archive } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Label, Muted, Row, TextArea } from '../../styles/ui';
 import type { EpicSummary } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import { ConfirmDialog, Label, Muted, TextArea } from '../ui';
 
 export const MAX_REASON = 1000;
 
@@ -40,35 +39,30 @@ export function ArchiveDialog({
       onClose();
     },
   });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (valid) archive.mutate();
-  };
 
   return (
-    <Modal title={`Arquivar "${epic.title}"`} onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <Muted>
+    <ConfirmDialog
+      title={`Arquivar "${epic.title}"`}
+      message={
+        <>
           O épico sai da lista e do quadro, vai para o Arquivo e fica somente leitura. Os dados são preservados.
           <strong> O arquivamento é permanente: não é possível desarquivar depois.</strong>
-        </Muted>
-        <Label>
-          Motivo do arquivamento
-          <TextArea rows={4} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-        </Label>
-        <Muted aria-live="polite">
-          {length}/{MAX_REASON}
-        </Muted>
-        {archive.error && <ErrorText role="alert">{actionError(archive.error)}</ErrorText>}
-        <Row $justify="flex-end">
-          <Button type="button" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button $variant="primary" type="submit" disabled={!valid || archive.isPending}>
-            <Archive size={14} /> Arquivar
-          </Button>
-        </Row>
-      </form>
-    </Modal>
+        </>
+      }
+      confirmLabel="Arquivar"
+      confirmIcon={<Archive size={14} aria-hidden />}
+      pending={!valid || archive.isPending}
+      error={archive.error ? actionError(archive.error) : null}
+      onConfirm={() => archive.mutate()}
+      onCancel={onClose}
+    >
+      <Label>
+        Motivo do arquivamento
+        <TextArea rows={4} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+      </Label>
+      <Muted aria-live="polite">
+        {length}/{MAX_REASON}
+      </Muted>
+    </ConfirmDialog>
   );
 }

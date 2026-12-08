@@ -7,7 +7,7 @@ import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useProjectStatusSync } from '../../hooks/useProjectStatusSync';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { ErrorText, Muted } from '../../styles/ui';
+import { ErrorText, LoadingState, Notice } from '../ui';
 import type { Project, TaskCard } from '../../types/api';
 import { ToastProvider } from '../common/Toast';
 import { CloneConfirmationModal } from '../projects/CloneConfirmationModal';
@@ -27,15 +27,6 @@ const ProjectDescription = styled.p`
   color: ${({ theme }) => theme.colors.textMuted};
   white-space: pre-line;
   overflow-wrap: anywhere;
-`;
-
-const AccessWarning = styled.p`
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.warning};
-  color: ${({ theme }) => theme.colors.warning};
-  font-size: 13px;
 `;
 
 export const ProjectContext = createContext<ProjectContextValue | null>(null);
@@ -76,7 +67,7 @@ export function ProjectLayout() {
 
   if (notFound) return <ProjectNotFound />;
   if (project.error) return <ErrorText>{errorMessage(project.error)}</ErrorText>;
-  if (!loaded) return <Muted>Carregando projeto…</Muted>;
+  if (!loaded) return <LoadingState label="Carregando projeto…" />;
 
   return (
     <ProjectContext.Provider
@@ -90,7 +81,9 @@ export function ProjectLayout() {
           )}
         </header>
         {repoAccess.data === 'denied' && (
-          <AccessWarning role="status">Você não tem acesso a este repositório no GitHub.</AccessWarning>
+          <Notice $tone="warning" role="status">
+            Você não tem acesso a este repositório no GitHub.
+          </Notice>
         )}
         <Outlet />
         {openCard && <LogViewer key={openCard.id} card={openCard} onClose={() => setOpenCard(null)} />}

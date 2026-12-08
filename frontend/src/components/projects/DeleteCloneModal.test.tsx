@@ -129,9 +129,11 @@ describe('DeleteCloneModal (epic 2866c246, D2, D3, D8)', () => {
     expect(block).toHaveTextContent('/home/dev/code/demo (clone): mudanças locais; branches não enviados: feature/x, fix/y; 2 stash(es)');
     expect(block).toHaveTextContent('/home/dev/code/demo/cards/DE-1 (worktree): mudanças locais');
 
-    const force = within(dialog).getByRole('button', { name: FORCE_DELETE_LABEL });
+    // The git pendings open the typed confirmation, replacing the first dialog.
+    const forceDialog = await screen.findByRole('dialog', { name: DELETE_CLONE_TITLE });
+    const force = within(forceDialog).getByRole('button', { name: FORCE_DELETE_LABEL });
     expect(force).toBeDisabled();
-    const input = within(dialog).getByLabelText(/Digite demo/);
+    const input = within(forceDialog).getByLabelText(/Digite demo/);
     await user.type(input, 'dem');
     expect(force).toBeDisabled();
     await user.type(input, 'o');
@@ -157,8 +159,9 @@ describe('DeleteCloneModal (epic 2866c246, D2, D3, D8)', () => {
     await user.click(within(dialog).getByRole('button', { name: DELETE_CLONE_LABEL }));
 
     expect(await screen.findByText(/Não foi possível identificar o nome do repositório/)).toBeInTheDocument();
-    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: FORCE_DELETE_LABEL })).toBeDisabled();
+    const blockedDialog = await screen.findByRole('dialog', { name: DELETE_CLONE_TITLE });
+    expect(within(blockedDialog).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(blockedDialog).getByRole('button', { name: FORCE_DELETE_LABEL })).toBeDisabled();
   });
 
   it('shows any other failure and keeps the modal open', async () => {

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Row, TextArea } from '../../styles/ui';
+import { Button, ErrorText, Input, Label, Row, Stack, TextArea } from '../../styles/ui';
 import type { CardInput, TaskCard } from '../../types/api';
 import { Modal } from '../layout/Modal';
 
@@ -73,7 +73,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
 
   return (
     <Modal title={card ? 'Editar card' : 'Novo card'} onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Stack as="form" $gap={3} onSubmit={submit}>
         <Label>
           Título
           <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={TITLE_MAX} required autoFocus />
@@ -102,7 +102,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
             Salvar
           </Button>
         </Row>
-      </form>
+      </Stack>
     </Modal>
   );
 }

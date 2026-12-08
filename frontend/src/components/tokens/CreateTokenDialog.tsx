@@ -1,10 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import styled from 'styled-components';
+import { Button, ErrorText, Fieldset, Input, Label, Modal, Muted, Row, Select, Stack } from '../../components/ui';
 import { useCreateToken } from '../../hooks/useTokens';
 import { errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import type { PersonalTokenCreate, PersonalTokenIssued, TokenScope } from '../../types/api';
-import { Modal } from '../layout/Modal';
 import { SCOPE_LABELS } from './TokenList';
 
 export const MAX_NAME = 100;
@@ -14,26 +12,6 @@ const EXPIRY_OPTIONS: { value: string; label: string; days: PersonalTokenCreate[
   { value: '90', label: '90 dias', days: 90 },
   { value: 'never', label: 'Sem expiração', days: null },
 ];
-
-const Fieldset = styled.fieldset`
-  border: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  legend { font-size: 12px; color: ${({ theme }) => theme.colors.textMuted}; margin-bottom: 4px; }
-  label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
-`;
-
-const Select = styled.select`
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
-`;
 
 function createError(error: unknown): string {
   return errorCode(error) === 'conflict' ? 'Já existe um token ativo com este nome.' : errorMessage(error);
@@ -62,8 +40,8 @@ export function CreateTokenDialog({
   };
 
   return (
-    <Modal title="Gerar token" onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <Modal title="Gerar token" onClose={onClose} $size="sm">
+      <Stack as="form" $gap={3} onSubmit={submit}>
         <Label>
           Nome
           <Input
@@ -78,25 +56,27 @@ export function CreateTokenDialog({
         {create.error && <ErrorText role="alert">{createError(create.error)}</ErrorText>}
         <Fieldset>
           <legend>Escopo</legend>
-          {(Object.keys(SCOPE_LABELS) as TokenScope[]).map((value) => (
-            <label key={value}>
-              <input
-                type="radio"
-                name="scope"
-                value={value}
-                checked={scope === value}
-                onChange={() => setScope(value)}
-              />
-              {SCOPE_LABELS[value]}
-            </label>
-          ))}
+          <Row $gap={3}>
+            {(Object.keys(SCOPE_LABELS) as TokenScope[]).map((value) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="scope"
+                  value={value}
+                  checked={scope === value}
+                  onChange={() => setScope(value)}
+                />
+                {SCOPE_LABELS[value]}
+              </label>
+            ))}
+          </Row>
         </Fieldset>
         {scope === 'runner' && (
           <Muted>Um token de runner só conecta um runner local: ele não acessa a API nem o servidor MCP.</Muted>
         )}
         <Label>
           Validade
-          <Select value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+          <Select $fullWidth value={expiry} onChange={(e) => setExpiry(e.target.value)}>
             {EXPIRY_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -113,7 +93,7 @@ export function CreateTokenDialog({
             Gerar
           </Button>
         </Row>
-      </form>
+      </Stack>
     </Modal>
   );
 }

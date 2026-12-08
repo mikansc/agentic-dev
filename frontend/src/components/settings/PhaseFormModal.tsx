@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
-import { PHASE_NOUN, type RowNoun } from './PhaseCardRow';
-import { Modal } from '../layout/Modal';
 import { HELP_CONSUMES, HELP_PRODUCES, HINT_INITIAL, HINT_NO_AGENTS } from '../boards/handoff';
+import { Button, CheckboxField, ErrorText, Input, Label, Modal, Muted, Row, Stack, TextArea } from '../ui';
+import { PHASE_NOUN, type RowNoun } from './PhaseCardRow';
 import { MAX_PHASE_DESCRIPTION, MAX_PHASE_NAME, normalizeDescription, validatePhaseForm } from './phaseRules';
 
 export interface PhaseFormValues {
@@ -90,76 +89,79 @@ export function PhaseFormModal({
 
   return (
     <Modal title={`${mode === 'add' ? 'Adicionar' : 'Editar'} ${noun.one}`} onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <Label>
-          Título
-          <Input
-            autoFocus
-            value={name}
-            maxLength={MAX_PHASE_NAME}
-            aria-invalid={nameError ? true : undefined}
-            aria-describedby={nameError ? 'phase-form-name-error' : undefined}
-            onBlur={() => setTouched(true)}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Label>
-        {nameError && <ErrorText id="phase-form-name-error">{nameError}</ErrorText>}
-        <Label>
-          Descrição
-          <TextArea
-            rows={2}
-            value={description}
-            aria-invalid={errors.description ? true : undefined}
-            aria-describedby="phase-form-description-count"
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </Label>
-        {errors.description ? (
-          <ErrorText id="phase-form-description-count">
-            {length}/{MAX_PHASE_DESCRIPTION} · {errors.description}
-          </ErrorText>
-        ) : (
-          <Muted id="phase-form-description-count">
-            {length}/{MAX_PHASE_DESCRIPTION}
-          </Muted>
-        )}
-        {withAutoAdvance && (
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <input type="checkbox" checked={autoAdvance} onChange={(e) => setAutoAdvance(e.target.checked)} />
-            Avançar automaticamente
-          </label>
-        )}
-        {withAutoAdvance && (
-          <Muted>Quando os agentes terminam com sucesso, o card vai para a próxima coluna do quadro.</Muted>
-        )}
-        {handoff && (
-          <>
-            <HandoffSwitch
-              id="phase-form-produces"
-              label="Produz handoff"
-              help={HELP_PRODUCES}
-              hint={producesHint}
-              checked={produces}
-              onChange={setProduces}
+      <form onSubmit={submit}>
+        <Stack $gap={3}>
+          <Label>
+            Título
+            <Input
+              autoFocus
+              value={name}
+              maxLength={MAX_PHASE_NAME}
+              aria-invalid={nameError ? true : undefined}
+              aria-describedby={nameError ? 'phase-form-name-error' : undefined}
+              onBlur={() => setTouched(true)}
+              onChange={(e) => setName(e.target.value)}
             />
-            <HandoffSwitch
-              id="phase-form-consumes"
-              label="Consome handoff"
-              help={HELP_CONSUMES}
-              hint={consumesHint}
-              checked={consumes}
-              onChange={setConsumes}
+          </Label>
+          {nameError && <ErrorText id="phase-form-name-error">{nameError}</ErrorText>}
+          <Label>
+            Descrição
+            <TextArea
+              rows={2}
+              value={description}
+              aria-invalid={errors.description ? true : undefined}
+              aria-describedby="phase-form-description-count"
+              onChange={(e) => setDescription(e.target.value)}
             />
-          </>
-        )}
-        <Row $justify="flex-end">
-          <Button type="button" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button $variant="primary" type="submit" disabled={invalid}>
-            {mode === 'add' ? 'Adicionar' : 'Salvar'}
-          </Button>
-        </Row>
+          </Label>
+          {errors.description ? (
+            <ErrorText id="phase-form-description-count">
+              {length}/{MAX_PHASE_DESCRIPTION} · {errors.description}
+            </ErrorText>
+          ) : (
+            <Muted id="phase-form-description-count">
+              {length}/{MAX_PHASE_DESCRIPTION}
+            </Muted>
+          )}
+          {withAutoAdvance && (
+            <>
+              <CheckboxField
+                label="Avançar automaticamente"
+                checked={autoAdvance}
+                onChange={(e) => setAutoAdvance(e.target.checked)}
+              />
+              <Muted>Quando os agentes terminam com sucesso, o card vai para a próxima coluna do quadro.</Muted>
+            </>
+          )}
+          {handoff && (
+            <>
+              <HandoffSwitch
+                id="phase-form-produces"
+                label="Produz handoff"
+                help={HELP_PRODUCES}
+                hint={producesHint}
+                checked={produces}
+                onChange={setProduces}
+              />
+              <HandoffSwitch
+                id="phase-form-consumes"
+                label="Consome handoff"
+                help={HELP_CONSUMES}
+                hint={consumesHint}
+                checked={consumes}
+                onChange={setConsumes}
+              />
+            </>
+          )}
+          <Row $justify="flex-end">
+            <Button type="button" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button $variant="primary" type="submit" disabled={invalid}>
+              {mode === 'add' ? 'Adicionar' : 'Salvar'}
+            </Button>
+          </Row>
+        </Stack>
       </form>
     </Modal>
   );
@@ -183,16 +185,14 @@ function HandoffSwitch({
 }) {
   return (
     <>
-      <label title={hint} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={hint !== undefined}
-          aria-describedby={hint ? `${id}-help ${id}-hint` : `${id}-help`}
-          onChange={(e) => onChange(e.target.checked)}
-        />
-        {label}
-      </label>
+      <CheckboxField
+        title={hint}
+        label={label}
+        checked={checked}
+        disabled={hint !== undefined}
+        aria-describedby={hint ? `${id}-help ${id}-hint` : `${id}-help`}
+        onChange={(e) => onChange(e.target.checked)}
+      />
       <Muted id={`${id}-help`}>{help}</Muted>
       {hint && <Muted id={`${id}-hint`}>{hint}</Muted>}
     </>

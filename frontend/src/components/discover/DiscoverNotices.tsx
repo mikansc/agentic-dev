@@ -1,27 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectSettingsPath } from '../../routes/paths';
 import { api, errorCode } from '../../services/api';
+import { Notice as UiNotice } from '../ui';
 import { AGENT_MISSING } from './ideaState';
-
-export const Notice = styled.p<{ $tone?: 'warning' | 'muted' }>`
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ $tone = 'warning', theme }) => ($tone === 'warning' ? theme.colors.warning : theme.colors.border)};
-  color: ${({ $tone = 'warning', theme }) => ($tone === 'warning' ? theme.colors.warning : theme.colors.textMuted)};
-  font-size: 13px;
-  a { color: inherit; font-weight: 600; }
-`;
 
 /** Shown when the project has no discover agent linked (409 discover_agent_missing or an empty pipeline step). */
 export function AgentMissingNotice({ projectId }: { projectId: string }) {
   return (
-    <Notice role="status">
+    <UiNotice $tone="warning" role="status">
       {AGENT_MISSING}. <Link to={projectSettingsPath(projectId, 'pipelines', 'discover')}>Configurar em Propriedades → Pipelines → Discover</Link>
-    </Notice>
+    </UiNotice>
   );
 }
 

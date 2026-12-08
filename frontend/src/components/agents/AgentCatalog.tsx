@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, LayoutGrid, Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { useCurrentUsername } from '../../hooks/useCurrentUsername';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView, type AgentCatalogView } from '../../services/preferences';
-import { Button, ErrorText, Input, Muted, Panel, Row } from '../../styles/ui';
 import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
+import { Badge, Button, ErrorText, Muted, Panel, Row, SearchInput, SectionHeader, SegmentedControl, Stack } from '../ui';
 import { AgentForm } from './AgentForm';
 import { filterAgents } from './agentSearch';
 
@@ -49,34 +49,20 @@ const Item = styled.li`
   > .actions { display: flex; gap: ${({ theme }) => theme.space(1)}; }
 `;
 
-export const WriteBadge = styled.span`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.warning};
-  border: 1px solid ${({ theme }) => theme.colors.warning};
-`;
-
-export const HarnessBadge = styled.span`
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.textMuted};
-  background: ${({ theme }) => theme.colors.surface};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-`;
-
 export function CanWriteBadge() {
   return (
-    <WriteBadge title="Este agente pode criar e alterar arquivos no repositório">
+    <Badge $tone="warning" $variant="outline" title="Este agente pode criar e alterar arquivos no repositório">
       <PenLine size={11} /> pode gravar
-    </WriteBadge>
+    </Badge>
+  );
+}
+
+/** The harness a model runs on, in the monospaced badge style shared by the catalog and the runs. */
+export function HarnessBadge({ children }: { children: ReactNode }) {
+  return (
+    <Badge $mono $size="sm">
+      {children}
+    </Badge>
   );
 }
 
@@ -162,69 +148,63 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   const list = agents.data ?? [];
 
   return (
-    <Panel style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <Row $justify="space-between">
-        <div>
-          <strong>Agentes do projeto</strong>
-          <br />
-          <Muted>Cadastre cada agente uma vez e selecione-o nos pipelines do projeto e nas colunas dos quadros.</Muted>
-        </div>
-        <Button $variant="primary" onClick={() => setTarget({ kind: 'new' })}>
-          <Plus size={14} /> Novo agente
-        </Button>
-      </Row>
-      {remove.error && !blocked && <ErrorText role="alert">{errorMessage(remove.error)}</ErrorText>}
-      {list.length > 0 && (
-        <>
-          <Input
-            type="search"
-            aria-label="Buscar agentes"
-            placeholder="Buscar por nome, descrição, modelo ou skill…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setQuery('');
-            }}
-          />
-          <Row $justify="flex-end">
-            <Button
-              $variant="ghost"
-              aria-pressed={view === 'grid'}
-              aria-label="Visualizar agentes em grade"
-              title="Alternar entre lista e grade (até 3 colunas)"
-              onClick={() =>
-                setView((current) => {
-                  const next = current === 'grid' ? 'list' : 'grid';
-                  writeAgentCatalogView(username, next);
-                  return next;
-                })
-              }
-            >
-              <LayoutGrid size={14} /> Grade
+    <Panel>
+      <Stack $gap={3}>
+        <SectionHeader
+          title="Agentes do projeto"
+          description="Cadastre cada agente uma vez e selecione-o nos pipelines do projeto e nas colunas dos quadros."
+          actions={
+            <Button $variant="primary" onClick={() => setTarget({ kind: 'new' })}>
+              <Plus size={14} /> Novo agente
             </Button>
-          </Row>
-        </>
-      )}
-      {list.length === 0 ? (
-        <Muted>Nenhum agente cadastrado ainda.</Muted>
-      ) : filtered.length === 0 ? (
-        <Muted role="status">Nenhum agente encontrado para "{query.trim()}"</Muted>
-      ) : (
-        <List role="list" $view={view}>
-          {filtered.map((agent) => (
-            <AgentItem
-              key={agent.id}
-              agent={agent}
-              onEdit={() => setTarget({ kind: 'edit', agent })}
-              onDuplicate={() => setTarget({ kind: 'duplicate', agent })}
-              onDelete={() => remove.mutate(agent)}
-              deleting={remove.isPending}
-              blockedBy={blocked?.id === agent.id ? blocked.usages : undefined}
-              view={view}
+          }
+        />
+        {remove.error && !blocked && <ErrorText role="alert">{errorMessage(remove.error)}</ErrorText>}
+        {list.length > 0 && (
+          <>
+            <SearchInput
+              aria-label="Buscar agentes"
+              placeholder="Buscar por nome, descrição, modelo ou skill…"
+              value={query}
+              onValueChange={setQuery}
             />
-          ))}
-        </List>
-      )}
+            <Row $justify="flex-end">
+              <SegmentedControl
+                aria-label="Visualizar agentes"
+                options={[
+                  { value: 'list', label: 'Lista' },
+                  { value: 'grid', label: <><LayoutGrid size={14} /> Grade</> },
+                ]}
+                value={view}
+                onChange={(next) => {
+                  setView(next as ViewMode);
+                  writeAgentCatalogView(username, next as ViewMode);
+                }}
+              />
+            </Row>
+          </>
+        )}
+        {list.length === 0 ? (
+          <Muted>Nenhum agente cadastrado ainda.</Muted>
+        ) : filtered.length === 0 ? (
+          <Muted role="status">Nenhum agente encontrado para "{query.trim()}"</Muted>
+        ) : (
+          <List role="list" $view={view}>
+            {filtered.map((agent) => (
+              <AgentItem
+                key={agent.id}
+                agent={agent}
+                onEdit={() => setTarget({ kind: 'edit', agent })}
+                onDuplicate={() => setTarget({ kind: 'duplicate', agent })}
+                onDelete={() => remove.mutate(agent)}
+                deleting={remove.isPending}
+                blockedBy={blocked?.id === agent.id ? blocked.usages : undefined}
+                view={view}
+              />
+            ))}
+          </List>
+        )}
+      </Stack>
       {target && (
         <AgentForm
           projectId={projectId}

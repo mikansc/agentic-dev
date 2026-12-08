@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ChevronRight, Link2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import styled, { keyframes, type DefaultTheme } from 'styled-components';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
@@ -10,6 +10,7 @@ import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge } from '../agents/AgentCatalog';
+import { Badge, CodeBlock, Notice, StatusDotBadge, type StatusTone } from '../ui';
 
 export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   pending: 'Na fila',
@@ -20,38 +21,25 @@ export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   skipped: 'Não executado',
 };
 
-function color(status: ChainStepStatus, theme: DefaultTheme): string {
+function statusTone(status: ChainStepStatus): StatusTone {
   switch (status) {
     case 'running':
-      return theme.colors.info;
+      return 'info';
     case 'success':
-      return theme.colors.success;
+      return 'success';
     case 'failed':
-      return theme.colors.danger;
+      return 'danger';
     case 'cancelled':
-      return theme.colors.warning;
+      return 'warning';
     default:
-      return theme.colors.textMuted;
+      return 'neutral';
   }
 }
 
-const pulse = keyframes`50% { opacity: 0.35; }`;
-
-export const Status = styled.span<{ $status: ChainStepStatus }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: ${({ $status, theme }) => color($status, theme)};
-  &::before {
-    content: '';
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-    animation: ${({ $status }) => ($status === 'running' ? pulse : 'none')} 1.2s ease-in-out infinite;
-  }
-`;
+/** Keeps the public `Status` export consumed by CardChain, now backed by the DS status dot. */
+export function Status({ $status, ...rest }: { $status: ChainStepStatus } & React.HTMLAttributes<HTMLSpanElement>) {
+  return <StatusDotBadge $tone={statusTone($status)} $pulse={$status === 'running'} {...rest} />;
+}
 
 const Jobs = styled.div`
   display: flex;
@@ -78,26 +66,12 @@ const Step = styled.li`
   gap: 6px;
 `;
 
-const Answer = styled.pre`
-  margin: 0;
-  padding: 8px 10px;
+/** Agent output keeps the Void Ink surface of `CodeBlock`, with wrapping for long answers. */
+const Answer = styled(CodeBlock)`
   max-height: 360px;
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.terminalBg};
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
-`;
-
-const Warning = styled.div`
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.warning};
-  svg { flex-shrink: 0; margin-top: 1px; }
 `;
 
 export const WARNING_TEXT: Record<string, string> = {
@@ -115,14 +89,6 @@ const UsageLine = styled.span`
   font-size: 12px;
   color: ${({ theme }) => theme.colors.textMuted};
   font-variant-numeric: tabular-nums;
-`;
-
-const UsageTag = styled.span`
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.warning};
 `;
 
 const USAGE_TAGS: Partial<Record<RunUsage['state'], string>> = { partial: 'consumo parcial', none: 'sem dados de uso' };
@@ -148,7 +114,7 @@ function RunUsageLine({ usage }: { usage: RunUsage }) {
         {usage.cost_usd !== null && `${formatUsd(usage.cost_usd)} · `}
         {usage.state !== 'none' && `${formatTokens(runTokens(usage))} tokens`}
       </UsageLine>
-      {tag && <UsageTag>{tag}</UsageTag>}
+      {tag && <Badge $tone="warning">{tag}</Badge>}
     </Row>
   );
 }
@@ -196,12 +162,9 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
         </Status>
       </Row>
       {run.warnings.map((w, i) => (
-        <Warning key={i} role="status">
-          <AlertTriangle size={13} />
-          <span>
-            {WARNING_TEXT[w.code] ?? w.code} {w.detail && <Muted>({w.detail})</Muted>}
-          </span>
-        </Warning>
+        <Notice key={i} $tone="warning" role="status" icon={<AlertTriangle size={13} />}>
+          {WARNING_TEXT[w.code] ?? w.code} {w.detail && <Muted>({w.detail})</Muted>}
+        </Notice>
       ))}
       {run.consumed_handoff && (
         <Muted data-testid="consumed-handoff">

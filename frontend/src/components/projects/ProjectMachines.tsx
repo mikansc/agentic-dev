@@ -1,10 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, RefreshCw, Trash2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted } from '../../styles/ui';
+import {
+  Button,
+  EmptyState,
+  ErrorText,
+  InlineCode,
+  Muted,
+  Notice,
+  ProgressBar,
+  SectionHeader,
+} from '../ui';
 import type { MachineClone, Project } from '../../types/api';
 import { removalReasonText } from '../../utils/clone';
 import { formatBytes } from '../../utils/formatBytes';
@@ -20,7 +29,6 @@ const Section = styled.section`
   margin-top: ${({ theme }) => theme.space(3)};
   border-top: 1px solid ${({ theme }) => theme.colors.border};
   max-width: 640px;
-  h3 { margin: 0; font-size: 14px; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: ${({ theme }) => theme.space(2)}; }
 `;
 
@@ -35,8 +43,6 @@ const Machine = styled.li`
   font-size: 13px;
   > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   strong { font-size: 14px; }
-  code { word-break: break-all; color: ${({ theme }) => theme.colors.textMuted}; }
-  progress { width: 160px; }
 `;
 
 const Actions = styled.span`
@@ -44,10 +50,6 @@ const Actions = styled.span`
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: ${({ theme }) => theme.space(1)};
-`;
-
-const Notice = styled.span`
-  color: ${({ theme }) => theme.colors.warning};
 `;
 
 function isActive(machine: MachineClone): boolean {
@@ -175,10 +177,10 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
         <strong>
           {machine.runner_name} {!machine.online && <Muted>(offline)</Muted>}
         </strong>
-        <code>{machine.path ?? 'pasta raiz desconhecida'}</code>
+        <InlineCode>{machine.path ?? 'pasta raiz desconhecida'}</InlineCode>
         <span>{cloneStatusText(machine)}</span>
         {cloning && machine.clone?.percent !== null && machine.clone?.percent !== undefined && (
-          <progress max={100} value={machine.clone.percent} aria-label={`Progresso do clone em ${machine.runner_name}`} />
+          <ProgressBar value={machine.clone.percent} label={`Progresso do clone em ${machine.runner_name}`} />
         )}
         {machine.cloned && size && (
           <Muted>
@@ -186,9 +188,13 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
             {machine.measured_at && `, medido em ${new Date(machine.measured_at).toLocaleString('pt-BR')}`}
           </Muted>
         )}
-        {removal && <Notice role="note">{removal}</Notice>}
+        {removal && (
+          <Notice $tone="warning" role="status">
+            {removal}
+          </Notice>
+        )}
         {warnings.length > 0 && (
-          <Notice role="note">
+          <Notice $tone="warning" role="status">
             {warnings.join(' ')} Os cards rodam normalmente, em worktrees próprias.
           </Notice>
         )}
@@ -241,18 +247,20 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
  * works with or without a clone (D5), and "Excluir clone" only when the machine supports the deletion (D1, D7).
  */
 export function ProjectMachines({ project }: { project: Project }) {
-  const headingId = useId();
   const machines = useQuery({
     queryKey: queryKeys.projectClones(project.id),
     queryFn: () => api.getProjectClones(project.id),
   });
   useRescanOnOpen(project.id, machines.data);
   return (
-    <Section aria-labelledby={headingId}>
-      <h3 id={headingId}>Máquinas</h3>
+    <Section aria-label="Máquinas">
+      <SectionHeader title="Máquinas" level={3} />
       {machines.error && <ErrorText role="alert">{errorMessage(machines.error)}</ErrorText>}
       {machines.data?.length === 0 && (
-        <Muted>Nenhuma máquina sua conectou ainda. Instale e inicie o runner para clonar o projeto.</Muted>
+        <EmptyState
+          title="Nenhuma máquina sua conectou ainda."
+          description="Instale e inicie o runner para clonar o projeto."
+        />
       )}
       {machines.data && machines.data.length > 0 && (
         <ul>

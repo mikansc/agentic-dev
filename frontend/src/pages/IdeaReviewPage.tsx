@@ -9,7 +9,18 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
-import { Button, ErrorText, Input, Label, Muted, Panel, Row, TextArea } from '../styles/ui';
+import {
+  Button,
+  ErrorText,
+  Input,
+  Label,
+  Muted,
+  Panel,
+  Row,
+  SectionHeader,
+  Tabs,
+  TextArea,
+} from '../components/ui';
 import type { Idea, IdeaDraft } from '../types/api';
 
 const Form = styled.form`
@@ -17,26 +28,6 @@ const Form = styled.form`
   flex-direction: column;
   gap: ${({ theme }) => theme.space(3)};
   max-width: 900px;
-`;
-
-const Tabs = styled.div`
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-`;
-
-const Tab = styled.button`
-  padding: 6px 12px;
-  margin-bottom: -1px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: ${({ theme }) => theme.colors.textMuted};
-  cursor: pointer;
-  &[aria-selected='true'] {
-    border-bottom-color: ${({ theme }) => theme.colors.primary};
-    color: ${({ theme }) => theme.colors.text};
-  }
 `;
 
 const Preview = styled.div`
@@ -82,7 +73,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
   return (
     <Panel>
       <Form onSubmit={submit} aria-label="Revisão do PRD">
-        <h2 style={{ margin: 0, fontSize: 18 }}>Revisar PRD</h2>
+        <SectionHeader title="Revisar PRD" />
         <Muted>Ajuste o título, o objetivo e o PRD. Ao criar o épico, o PRD fica aprovado por você.</Muted>
         <Label>
           Título
@@ -90,27 +81,30 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
         </Label>
         <Label>
           Objetivo
-          <TextArea rows={3} value={objective} onChange={(e) => setObjective(e.target.value)} />
+          <TextArea rows={3} $mono={false} value={objective} onChange={(e) => setObjective(e.target.value)} />
         </Label>
-        <div>
-          <Tabs role="tablist" aria-label="Modo do PRD">
-            <Tab type="button" role="tab" aria-selected={tab === 'edit'} onClick={() => setTab('edit')}>
-              Editar
-            </Tab>
-            <Tab type="button" role="tab" aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>
-              Visualizar
-            </Tab>
-          </Tabs>
-          <div role="tabpanel" style={{ marginTop: 8 }}>
-            {tab === 'edit' ? (
-              <TextArea aria-label="PRD" rows={22} value={prd} onChange={(e) => setPrd(e.target.value)} />
-            ) : (
-              <Preview>
-                <Markdown>{prd}</Markdown>
-              </Preview>
-            )}
-          </div>
-        </div>
+        <Tabs
+          label="Modo do PRD"
+          panelId="prd-panel"
+          active={tab}
+          onChange={(id) => setTab(id === 'preview' ? 'preview' : 'edit')}
+          tabs={[
+            {
+              id: 'edit',
+              label: 'Editar',
+              content: <TextArea aria-label="PRD" rows={22} value={prd} onChange={(e) => setPrd(e.target.value)} />,
+            },
+            {
+              id: 'preview',
+              label: 'Visualizar',
+              content: (
+                <Preview>
+                  <Markdown>{prd}</Markdown>
+                </Preview>
+              ),
+            },
+          ]}
+        />
         {confirm.error && <ErrorText role="alert">{(code && CONFIRM_ERRORS[code]) || errorMessage(confirm.error)}</ErrorText>}
         <Row $justify="space-between">
           <Button type="button" onClick={() => void navigate(chat)}>

@@ -2,9 +2,10 @@ import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../test/utils';
+import { COPY_ERROR_MESSAGE } from '../ui';
 import { COPY_FEEDBACK_MS, CopyMarkdownButton } from './CopyMarkdownButton';
 
-const ERROR = 'Não foi possível copiar. Copie o texto manualmente.';
+const ERROR = COPY_ERROR_MESSAGE;
 const RAW = '# Título\n\n- item  com espaços duplos\n- **negrito**\n\n';
 
 function mockClipboard(value: unknown) {

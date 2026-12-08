@@ -1,6 +1,7 @@
 import { ChevronDown, Tag } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
+import { CheckboxField, Popover, usePopoverDismiss } from '../ui';
 
 const Wrapper = styled.div`
   position: relative;
@@ -37,36 +38,9 @@ const Summary = styled.span`
   white-space: nowrap;
 `;
 
-const Menu = styled.div`
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
+const Menu = styled(Popover)`
   width: 280px;
   max-width: 100%;
-  max-height: 240px;
-  overflow-y: auto;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  background: ${({ theme }) => theme.colors.surface};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  box-shadow: ${({ theme }) => theme.shadow};
-`;
-
-const Option = styled.label`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  font-size: 13px;
-  color: ${({ theme }) => theme.colors.text};
-  overflow-wrap: anywhere;
-  cursor: pointer;
-  &:hover, &:focus-within { background: ${({ theme }) => theme.colors.surfaceRaised}; }
-  &:has(input:disabled) { cursor: default; color: ${({ theme }) => theme.colors.textMuted}; }
 `;
 
 export function labelsSummary(count: number): string {
@@ -85,48 +59,32 @@ interface LabelsDropdownProps {
 /** Multiple choice of labels: the trigger shows how many are selected, the menu lists them with checkboxes. */
 export function LabelsDropdown({ options, selected, onToggle, max }: LabelsDropdownProps) {
   const [open, setOpen] = useState(false);
-  const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const atLimit = selected.length >= max;
   const summary = labelsSummary(selected.length);
+  const close = useCallback(() => setOpen(false), []);
+  const dismiss = usePopoverDismiss({ open, onDismiss: close, popoverRef: menu, triggerRef: trigger });
 
   useEffect(() => {
-    if (!open) return undefined;
-    menu.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus();
-    const onMouseDown = (e: MouseEvent) => {
-      if (!wrapper.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
+    if (open) menu.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus();
   }, [open]);
 
-  const close = (refocus: boolean) => {
-    setOpen(false);
-    if (refocus) trigger.current?.focus();
-  };
-
   // Ticking keeps the menu open, so several labels are chosen in one go.
-  const onMenuKeyDown = (e: KeyboardEvent) => {
+  const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    dismiss.onKeyDown(e);
+    if (e.defaultPrevented) return;
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const boxes = [...(menu.current?.querySelectorAll<HTMLInputElement>('input:not(:disabled)') ?? [])];
     const index = boxes.indexOf(document.activeElement as HTMLInputElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      boxes[(index + step + boxes.length) % boxes.length]?.focus();
-    } else if (e.key === 'Escape') {
-      // The menu closes before the modal around it.
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-    } else if (e.key === 'Tab') {
-      close(false);
-    }
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    e.preventDefault();
+    boxes[(index + step + boxes.length) % boxes.length]?.focus();
   };
 
   return (
-    <Wrapper ref={wrapper}>
+    <Wrapper>
       <span aria-hidden>Labels</span>
       <Trigger
         ref={trigger}
@@ -143,19 +101,24 @@ export function LabelsDropdown({ options, selected, onToggle, max }: LabelsDropd
         <ChevronDown size={14} aria-hidden />
       </Trigger>
       {open && (
-        <Menu id={menuId} ref={menu} role="group" aria-label="Labels" onKeyDown={onMenuKeyDown}>
+        <Menu
+          id={menuId}
+          ref={menu}
+          role="group"
+          aria-label="Labels"
+          $maxHeight="240px"
+          onKeyDown={onMenuKeyDown}
+        >
           {options.map((name) => {
             const checked = selected.includes(name);
             return (
-              <Option key={name}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={atLimit && !checked}
-                  onChange={() => onToggle(name)}
-                />
-                {name}
-              </Option>
+              <CheckboxField
+                key={name}
+                label={name}
+                checked={checked}
+                disabled={atLimit && !checked}
+                onChange={() => onToggle(name)}
+              />
             );
           })}
         </Menu>

@@ -1,9 +1,8 @@
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
 import styled from 'styled-components';
-import { Button, Muted, Panel, Row } from '../../styles/ui';
+import { Button, Muted } from '../ui';
 import type { Agent } from '../../types/api';
 import { StepEditor, type StepDraft } from './StepEditor';
 
@@ -13,12 +12,6 @@ export const nextStepUid = () => `a${++uidCounter}`;
 /** The first step has no previous answer to chain from. */
 const normalize = (entries: StepDraft[]): StepDraft[] =>
   entries.map((e, i) => (i === 0 && e.chain_previous ? { ...e, chain_previous: false } : e));
-
-export const Grid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: ${({ theme }) => theme.space(3)};
-`;
 
 const Agents = styled.ol`
   margin: 8px 0;
@@ -82,34 +75,5 @@ export function StepList({
         </Button>
       </div>
     </>
-  );
-}
-
-/** A column's (or pipeline's) box: title, optional `extra` next to it, and its steps. */
-export function PipelineBox({
-  title,
-  entries,
-  agents,
-  onChange,
-  onOpenAgents,
-  extra,
-  disabled = false,
-}: {
-  title: string;
-  entries: StepDraft[];
-  agents: Agent[];
-  onChange: (entries: StepDraft[]) => void;
-  onOpenAgents: () => void;
-  extra?: ReactNode;
-  disabled?: boolean;
-}) {
-  return (
-    <Panel data-testid={`pipeline-${title}`} aria-disabled={disabled || undefined}>
-      <Row $justify="space-between">
-        <strong>{title}</strong>
-        {extra}
-      </Row>
-      <StepList entries={entries} agents={agents} onChange={onChange} onOpenAgents={onOpenAgents} disabled={disabled} />
-    </Panel>
   );
 }

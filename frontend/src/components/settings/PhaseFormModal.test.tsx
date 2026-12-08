@@ -151,7 +151,7 @@ describe('PhaseFormModal', () => {
       for (const box of [produces(), consumes()]) {
         expect(box).toBeDisabled();
         expect(box).toHaveAccessibleDescription(expect.stringContaining(HINT_INITIAL));
-        expect(box.closest('label')).toHaveAttribute('title', HINT_INITIAL);
+        expect(box).toHaveAttribute('title', HINT_INITIAL);
       }
       expect(screen.getAllByText(HINT_INITIAL)).toHaveLength(2);
     });

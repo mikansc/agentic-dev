@@ -1,24 +1,26 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import styled from 'styled-components';
+import {
+  Button,
+  DescriptionList,
+  ErrorText,
+  InlineCode,
+  Muted,
+  Panel,
+  Row,
+  Table,
+  TableContainer,
+  Td,
+  Th,
+} from '../../components/ui';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectSettingsPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
 import type { AgentCallDetail, AgentCallStep, TokenTotals } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
 import { callStateTag } from './UsageCallList';
-import { UsageTable } from './UsageAgentTable';
 import { callStatusLabel, ESTIMATE_LABEL, STATE_LABELS } from './labels';
-
-const Facts = styled.dl`
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: ${({ theme }) => theme.space(3)};
-  margin: 0;
-  dt { font-size: 12px; color: ${({ theme }) => theme.colors.textMuted}; }
-  dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
-`;
 
 const Steps = styled.ol`
   margin: 0;
@@ -47,7 +49,6 @@ const Tools = styled.ul`
   flex-wrap: wrap;
   gap: 6px;
   li { list-style: none; }
-  code { font-family: ${({ theme }) => theme.font.mono}; font-size: 12px; }
 `;
 
 const Notice = styled.p`
@@ -74,7 +75,7 @@ function StepItem({ step }: { step: AgentCallStep }) {
         <Tools aria-label="Ferramentas">
           {step.tools.map((tool, i) => (
             <li key={i}>
-              <code>{tool.target ? `${tool.name} ${tool.target}` : tool.name}</code>
+              <InlineCode>{tool.target ? `${tool.name} ${tool.target}` : tool.name}</InlineCode>
             </li>
           ))}
         </Tools>
@@ -97,7 +98,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
           </h2>
           {tag}
         </Row>
-        <Facts>
+        <DescriptionList $layout="grid">
           <div>
             <dt>Data e hora</dt>
             <dd>{new Date(call.occurred_at).toLocaleString('pt-BR')}</dd>
@@ -136,7 +137,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
             <dt>Ferramentas</dt>
             <dd>{call.tool_signature ?? '—'}</dd>
           </div>
-        </Facts>
+        </DescriptionList>
         {call.state === 'partial' && (
           <Notice role="status">
             Chamada interrompida antes do resultado final: os passos coletados estão abaixo e o custo não foi calculado.
@@ -146,30 +147,32 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
       </Panel>
       {call.models.length > 0 && (
         <Panel aria-label="Consumo por modelo">
-          <UsageTable>
-            <thead>
-              <tr>
-                <th>Modelo</th>
-                <th>Input</th>
-                <th>Output</th>
-                <th>Cache read</th>
-                <th>Cache write</th>
-                <th>Custo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {call.models.map((m) => (
-                <tr key={m.model}>
-                  <td>{m.model}</td>
-                  <td>{formatTokens(m.input_tokens)}</td>
-                  <td>{formatTokens(m.output_tokens)}</td>
-                  <td>{formatTokens(m.cache_read_tokens)}</td>
-                  <td>{formatTokens(m.cache_write_tokens)}</td>
-                  <td>{formatUsd(m.cost_usd)}</td>
+          <TableContainer>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Modelo</Th>
+                  <Th>Input</Th>
+                  <Th>Output</Th>
+                  <Th>Cache read</Th>
+                  <Th>Cache write</Th>
+                  <Th>Custo</Th>
                 </tr>
-              ))}
-            </tbody>
-          </UsageTable>
+              </thead>
+              <tbody>
+                {call.models.map((m) => (
+                  <tr key={m.model}>
+                    <Td><InlineCode>{m.model}</InlineCode></Td>
+                    <Td $align="right" $numeric>{formatTokens(m.input_tokens)}</Td>
+                    <Td $align="right" $numeric>{formatTokens(m.output_tokens)}</Td>
+                    <Td $align="right" $numeric>{formatTokens(m.cache_read_tokens)}</Td>
+                    <Td $align="right" $numeric>{formatTokens(m.cache_write_tokens)}</Td>
+                    <Td $align="right" $numeric>{formatUsd(m.cost_usd)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </TableContainer>
         </Panel>
       )}
       <Panel aria-label="Passos">

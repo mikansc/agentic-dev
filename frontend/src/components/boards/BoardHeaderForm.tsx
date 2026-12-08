@@ -1,20 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type KeyboardEvent } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
 import type { Board } from '../../types/api';
+import { Badge, ErrorText, Input, Label, Muted, Row, Stack, TextArea } from '../ui';
 import { BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX } from './NewBoardDialog';
-
-const PrefixChip = styled.span`
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
 
 type Field = 'name' | 'description';
 
@@ -65,7 +55,7 @@ export function BoardHeaderForm({ board }: { board: Board }) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <Stack $gap={2}>
       <Row $justify="space-between">
         <Label style={{ flex: 1 }}>
           Título
@@ -79,7 +69,9 @@ export function BoardHeaderForm({ board }: { board: Board }) {
         </Label>
         <Label>
           Prefixo
-          <PrefixChip aria-label={`Prefixo ${board.prefix}`}>{board.prefix}</PrefixChip>
+          <Badge $mono aria-label={`Prefixo ${board.prefix}`}>
+            {board.prefix}
+          </Badge>
         </Label>
       </Row>
       <Label>
@@ -95,6 +87,6 @@ export function BoardHeaderForm({ board }: { board: Board }) {
       </Label>
       <Muted aria-live="polite">{save.isPending ? 'Salvando…' : saved && !save.error ? 'Salvo' : ''}</Muted>
       {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
-    </div>
+    </Stack>
   );
 }

@@ -1,15 +1,14 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useContext } from 'react';
 import { Link } from 'react-router';
-import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
 import { useMyRunners } from '../../hooks/useMyRunners';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectSettingsPath, RUNNER_PATH } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText } from '../../styles/ui';
-import { ProjectContext } from '../layout/ProjectLayout';
 import type { TaskCard } from '../../types/api';
+import { ProjectContext } from '../layout/ProjectLayout';
+import { Button, ErrorText, Notice, Row } from '../ui';
 
 export const RUNNER_OFFLINE_TEXT = 'Seu runner está offline: estes cards não vão iniciar.';
 export const RUNNER_OFFLINE_LINK = 'Ver como iniciar o runner';
@@ -17,18 +16,6 @@ export const CLONE_MISSING_TEXT = 'O projeto não está clonado nas suas máquin
 export const CLONE_MISSING_LINK = 'Ver o clone nas propriedades';
 export const CLONE_REVIEW_LABEL = 'Revisar pedido de clone';
 export const CLONE_RESCAN_LABEL = 'Verificar agora';
-
-const Banner = styled.p`
-  margin: 0 0 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.warning};
-  color: ${({ theme }) => theme.colors.warning};
-  a { color: inherit; font-weight: 500; }
-`;
 
 /** Whether the current user has cards in `status` (`queued` by default): `waiting_slot` never counts (D13). */
 export function hasOwnQueuedCards(
@@ -77,26 +64,38 @@ export function RunnerOfflineBanner({ projectId, boardId, epicId }: Props) {
   if (anyOnline) {
     if (!hasOwnQueuedCards(board.data, currentUserId, 'waiting_clone')) return null;
     return (
-      <Banner role="status" data-testid="clone-missing-banner">
+      <Notice
+        $tone="warning"
+        role="status"
+        data-testid="clone-missing-banner"
+        action={
+          <Row $gap={2}>
+            {pendingClone.data && reviewClone && (
+              <Button type="button" onClick={reviewClone}>
+                {CLONE_REVIEW_LABEL}
+              </Button>
+            )}
+            <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
+              {CLONE_RESCAN_LABEL}
+            </Button>
+            <Link to={projectSettingsPath(projectId)}>{CLONE_MISSING_LINK}</Link>
+          </Row>
+        }
+      >
         {CLONE_MISSING_TEXT}
-        {pendingClone.data && reviewClone && (
-          <Button type="button" onClick={reviewClone}>
-            {CLONE_REVIEW_LABEL}
-          </Button>
-        )}
-        <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
-          {CLONE_RESCAN_LABEL}
-        </Button>
-        <Link to={projectSettingsPath(projectId)}>{CLONE_MISSING_LINK}</Link>
         {rescan.error && <ErrorText as="span" role="alert">{errorMessage(rescan.error)}</ErrorText>}
-      </Banner>
+      </Notice>
     );
   }
   if (!hasOwnQueuedCards(board.data, currentUserId)) return null;
   return (
-    <Banner role="status" data-testid="runner-offline-banner">
+    <Notice
+      $tone="warning"
+      role="status"
+      data-testid="runner-offline-banner"
+      action={<Link to={RUNNER_PATH}>{RUNNER_OFFLINE_LINK}</Link>}
+    >
       {RUNNER_OFFLINE_TEXT}
-      <Link to={RUNNER_PATH}>{RUNNER_OFFLINE_LINK}</Link>
-    </Banner>
+    </Notice>
   );
 }

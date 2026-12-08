@@ -1,5 +1,5 @@
-import styled from 'styled-components';
 import type { EpicStatus } from '../../types/api';
+import { Badge, type BadgeTone, type BadgeVariant } from '../ui';
 
 export const EPIC_STATUS_LABELS: Record<EpicStatus, string> = {
   planning: 'Planejamento',
@@ -10,30 +10,28 @@ export const EPIC_STATUS_LABELS: Record<EpicStatus, string> = {
   completed: 'Concluído',
 };
 
-const Badge = styled.span<{ $tone: 'neutral' | 'progress' | 'danger' | 'done' }>`
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  white-space: nowrap;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  color: ${({ $tone, theme }) =>
-    $tone === 'danger' ? theme.colors.danger : $tone === 'done' ? theme.colors.success : theme.colors.text};
-  background: ${({ $tone, theme }) => ($tone === 'progress' ? theme.colors.primaryMuted : 'transparent')};
-`;
-
-const TONES: Record<EpicStatus, 'neutral' | 'progress' | 'danger' | 'done'> = {
-  planning: 'neutral',
-  preparing: 'progress',
-  prepare_failed: 'danger',
-  executing: 'progress',
-  ready_for_merge: 'progress',
-  completed: 'done',
+const TONES: Record<EpicStatus, { $tone: BadgeTone; $variant: BadgeVariant }> = {
+  planning: { $tone: 'neutral', $variant: 'outline' },
+  preparing: { $tone: 'primary', $variant: 'subtle' },
+  prepare_failed: { $tone: 'danger', $variant: 'outline' },
+  executing: { $tone: 'primary', $variant: 'subtle' },
+  ready_for_merge: { $tone: 'primary', $variant: 'subtle' },
+  completed: { $tone: 'success', $variant: 'outline' },
 };
 
 /** The epic's state (feature 029); archived epics say so instead. */
 export function EpicStatusBadge({ status, archived = false }: { status: EpicStatus; archived?: boolean }) {
-  if (archived) return <Badge $tone="neutral">Arquivado</Badge>;
-  return <Badge $tone={TONES[status]}>{EPIC_STATUS_LABELS[status]}</Badge>;
+  if (archived) {
+    return (
+      <Badge $size="md" $tone="neutral" $variant="outline">
+        Arquivado
+      </Badge>
+    );
+  }
+  const tone = TONES[status];
+  return (
+    <Badge $size="md" $tone={tone.$tone} $variant={tone.$variant}>
+      {EPIC_STATUS_LABELS[status]}
+    </Badge>
+  );
 }

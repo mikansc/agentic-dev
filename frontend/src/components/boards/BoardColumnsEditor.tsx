@@ -1,11 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrainCircuit, Lock, Plus } from 'lucide-react';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { nextColumnTempId, useBoardColumnsAutosave } from '../../hooks/useBoardColumnsAutosave';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, ErrorText, Muted, Notice, Panel, Row, SectionHeader, Stack } from '../ui';
 import { COLUMN_NOUN, PhaseCardRow, RemoveDialog, type RowItem } from '../settings/PhaseCardRow';
 import { PhaseFormModal } from '../settings/PhaseFormModal';
 import { nextStepUid } from '../settings/PipelineBox';
@@ -13,23 +12,6 @@ import { PR_WRITER_NAME, PR_WRITER_OFFER, REVIEW_KEY } from './handoff';
 
 /** At most this many columns per board (backend MAX_COLUMNS). */
 export const MAX_COLUMNS = 12;
-
-const Notice = styled.p`
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.primaryMuted};
-`;
-
-const Offer = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.primaryMuted};
-`;
 
 type Editing = { mode: 'add' } | { mode: 'edit'; column: RowItem };
 
@@ -111,45 +93,52 @@ export function BoardColumnsEditor({
   };
 
   return (
-    <Panel aria-labelledby="column-list-title" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <Row $justify="space-between">
-        <div>
-          <strong id="column-list-title">Colunas</strong>
-          <div>
-            <Muted>
+    <Panel>
+      <Stack $gap={3}>
+        <SectionHeader
+          level={3}
+          title="Colunas"
+          description={
+            <>
               Adicione, renomeie, reordene ou remova colunas e escolha os agentes de cada uma. Mover um card para a
               coluna dispara os agentes dela. <Lock size={11} /> Backlog e a coluna final são fixas.
-            </Muted>
-          </div>
-        </div>
-        <Row>
-          <Muted aria-live="polite">{status === 'saving' ? 'Salvando…' : status === 'saved' ? 'Salvo' : ''}</Muted>
-          <Button
-            type="button"
-            $variant="primary"
-            disabled={full}
-            title={full ? `Máximo de ${MAX_COLUMNS} colunas` : undefined}
-            onClick={() => setEditing({ mode: 'add' })}
+            </>
+          }
+          actions={
+            <Row>
+              <Muted aria-live="polite">{status === 'saving' ? 'Salvando…' : status === 'saved' ? 'Salvo' : ''}</Muted>
+              <Button
+                type="button"
+                $variant="primary"
+                disabled={full}
+                title={full ? `Máximo de ${MAX_COLUMNS} colunas` : undefined}
+                onClick={() => setEditing({ mode: 'add' })}
+              >
+                <Plus size={14} /> Adicionar coluna
+              </Button>
+            </Row>
+          }
+        />
+        {full && <Muted>Máximo de {MAX_COLUMNS} colunas</Muted>}
+        {autosave.notice && <Notice role="status">{autosave.notice}</Notice>}
+        {offerFor && (
+          <Notice
+            $tone="info"
+            role="status"
+            action={
+              <Row>
+                <Button type="button" $variant="primary" disabled={adding} onClick={() => void addPrWriter(offerFor)}>
+                  Adicionar
+                </Button>
+                <Button type="button" $variant="ghost" disabled={adding} onClick={dismissOffer}>
+                  Agora não
+                </Button>
+              </Row>
+            }
           >
-            <Plus size={14} /> Adicionar coluna
-          </Button>
-        </Row>
-      </Row>
-      {full && <Muted>Máximo de {MAX_COLUMNS} colunas</Muted>}
-      {autosave.notice && <Notice role="status">{autosave.notice}</Notice>}
-      {offerFor && (
-        <Offer role="status">
-          <span>{PR_WRITER_OFFER}</span>
-          <Row>
-            <Button type="button" $variant="primary" disabled={adding} onClick={() => void addPrWriter(offerFor)}>
-              Adicionar
-            </Button>
-            <Button type="button" $variant="ghost" disabled={adding} onClick={dismissOffer}>
-              Agora não
-            </Button>
-          </Row>
-        </Offer>
-      )}
+            {PR_WRITER_OFFER}
+          </Notice>
+        )}
       {offerError && <ErrorText role="alert">{offerError}</ErrorText>}
       {(blocked ?? autosave.error) && <ErrorText role="alert">{blocked ?? autosave.error}</ErrorText>}
       {catalog.length === 0 && (
@@ -175,6 +164,7 @@ export function BoardColumnsEditor({
         onStepsChange={(columnKey, steps) => dispatch({ kind: 'setSteps', columnKey, steps })}
         onOpenAgents={onOpenAgents}
       />
+      </Stack>
 
       {editing && (
         <PhaseFormModal

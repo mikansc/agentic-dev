@@ -2,10 +2,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
 import type { Board } from '../../types/api';
 import { isValidPrefix, normalizePrefix, PREFIX_MAX, suggestPrefix } from '../../utils/boardPrefix';
-import { Modal } from '../layout/Modal';
+import { Button, ErrorText, Input, Label, Modal, Muted, Row, Stack, TextArea } from '../ui';
 
 export const BOARD_NAME_MAX = 60;
 export const BOARD_DESCRIPTION_MAX = 160;
@@ -65,7 +64,8 @@ export function NewBoardDialog({
 
   return (
     <Modal title="Novo quadro" onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <form onSubmit={submit}>
+        <Stack $gap={3}>
         <Label>
           Nome
           <Input autoFocus value={name} maxLength={BOARD_NAME_MAX} onChange={(e) => setName(e.target.value)} />
@@ -96,14 +96,15 @@ export function NewBoardDialog({
         </Muted>
         {fieldError('description') && <ErrorText role="alert">{fieldError('description')}</ErrorText>}
         {create.error && !field && <ErrorText role="alert">{errorMessage(create.error)}</ErrorText>}
-        <Row $justify="flex-end">
-          <Button type="button" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button $variant="primary" type="submit" disabled={invalid || create.isPending}>
-            Criar quadro
-          </Button>
-        </Row>
+          <Row $justify="flex-end">
+            <Button type="button" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button $variant="primary" type="submit" disabled={invalid || create.isPending}>
+              Criar quadro
+            </Button>
+          </Row>
+        </Stack>
       </form>
     </Modal>
   );

@@ -2,7 +2,7 @@ import { Bot, Plus } from 'lucide-react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
-import { Button } from '../../styles/ui';
+import { Button, StatusDotBadge } from '../ui';
 import { UserMenu } from '../auth/UserMenu';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
@@ -69,25 +69,11 @@ const NewLabel = styled.span`
   @media (max-width: ${NAVBAR_COMPACT_MAX}px) { display: none; }
 `;
 
-const Pill = styled.span<{ $on: boolean }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+const ConnectionStatus = styled(StatusDotBadge)`
   padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  white-space: nowrap;
+  border-radius: ${({ theme }) => theme.radii.pill};
   background: ${({ theme }) => theme.colors.surfaceRaised};
-  color: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.textMuted)};
   @media (max-width: ${NAVBAR_COMPACT_MAX}px) { .label { display: none; } }
-`;
-
-export const Dot = styled.span<{ $on: boolean }>`
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: ${({ $on, theme }) => ($on ? theme.colors.success : theme.colors.border)};
 `;
 
 interface Props {
@@ -113,9 +99,12 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
       </Center>
       <End data-testid="navbar-end">
         {status && (
-          <Pill $on={status.connected} title="Conexão em tempo real com o backend">
-            <Dot $on={status.connected} /> <span className="label">{status.connected ? 'Tempo real' : 'Reconectando…'}</span>
-          </Pill>
+          <ConnectionStatus
+            $tone={status.connected ? 'success' : 'neutral'}
+            title="Conexão em tempo real com o backend"
+          >
+            <span className="label">{status.connected ? 'Tempo real' : 'Reconectando…'}</span>
+          </ConnectionStatus>
         )}
         <UserMenu />
       </End>

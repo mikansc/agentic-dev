@@ -308,7 +308,7 @@ describe('GlobalSettingsForm', () => {
         new_project_auto_advance: SAVED.new_project_auto_advance,
         structured_output_model_id: 'm-flash',
       });
-      expect(await screen.findByRole('status')).toHaveTextContent('Alterações salvas');
+      expect(await screen.findByText('Alterações salvas')).toBeInTheDocument();
       expect(saveButton()).toBeDisabled();
 
       // Still enabled after saving!

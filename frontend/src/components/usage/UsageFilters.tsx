@@ -1,7 +1,7 @@
 import styled from 'styled-components';
+import { CheckboxField, Fieldset, Input, Label, Row, Select } from '../../components/ui';
 import type { UsageEpicOption } from '../../hooks/useUsageEpics';
 import type { UsageFilters as Filters, UsagePeriod } from '../../hooks/useUsageFilters';
-import { Input, Label } from '../../styles/ui';
 import type { UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
 import { agentLabel } from './labels';
 
@@ -21,25 +21,6 @@ const Bar = styled.div`
   align-items: flex-end;
   gap: ${({ theme }) => theme.space(3)};
   select, input { min-width: 0; }
-`;
-
-const Select = styled.select`
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
-`;
-
-const Statuses = styled.fieldset`
-  display: flex;
-  gap: ${({ theme }) => theme.space(3)};
-  border: none;
-  margin: 0;
-  padding: 0 0 8px;
-  font-size: 13px;
-  legend { font-size: 12px; color: ${({ theme }) => theme.colors.textMuted}; padding: 0; margin-bottom: 4px; }
-  label { display: inline-flex; align-items: center; gap: 4px; }
 `;
 
 interface Props {
@@ -133,15 +114,19 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
           ))}
         </Select>
       </Label>
-      <Statuses>
+      <Fieldset>
         <legend>Status</legend>
-        {(Object.keys(STATUS_LABELS) as UsageRunStatus[]).map((s) => (
-          <label key={s}>
-            <input type="checkbox" checked={filters.status.includes(s)} onChange={() => toggleStatus(s)} />
-            {STATUS_LABELS[s]}
-          </label>
-        ))}
-      </Statuses>
+        <Row $gap={3}>
+          {(Object.keys(STATUS_LABELS) as UsageRunStatus[]).map((s) => (
+            <CheckboxField
+              key={s}
+              label={STATUS_LABELS[s]}
+              checked={filters.status.includes(s)}
+              onChange={() => toggleStatus(s)}
+            />
+          ))}
+        </Row>
+      </Fieldset>
     </Bar>
   );
 }

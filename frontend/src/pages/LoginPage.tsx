@@ -3,9 +3,9 @@ import { Bot, LogIn } from 'lucide-react';
 import { useEffect } from 'react';
 import { Navigate, useSearchParams } from 'react-router';
 import styled from 'styled-components';
+import { Button, ErrorText, Muted } from '../components/ui';
 import { queryKeys } from '../hooks/useWebSocket';
 import { api, githubLoginUrl } from '../services/api';
-import { ErrorText, Muted } from '../styles/ui';
 
 /** Reasons of /login?error= sent by the backend callback (contracts/ui.md). */
 export const LOGIN_ERRORS: Record<string, string> = {
@@ -37,22 +37,19 @@ const Card = styled.section`
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.lg};
   text-align: center;
-  h1 { margin: 0; font-size: 20px; display: inline-flex; align-items: center; gap: 8px; }
+  h1 {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: ${({ theme }) => theme.fontSize['2xl']};
+  }
 `;
 
-const GitHubButton = styled.a`
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+const GitHubLogin = styled(Button)`
   width: 100%;
   padding: 10px 14px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.primary};
-  color: #0b0e14;
-  font-weight: 600;
-  text-decoration: none;
-  &:hover { filter: brightness(1.08); }
+  gap: 8px;
 `;
 
 function safeNext(raw: string | null): string {
@@ -79,9 +76,9 @@ export function LoginPage() {
         </h1>
         <Muted>Entre com a conta do GitHub cadastrada por um administrador.</Muted>
         {error && <ErrorText role="alert">{LOGIN_ERRORS[error] ?? LOGIN_ERRORS.state_invalid}</ErrorText>}
-        <GitHubButton href={githubLoginUrl(next)}>
+        <GitHubLogin as="a" href={githubLoginUrl(next)} $variant="primary">
           <LogIn size={16} aria-hidden /> Entrar com GitHub
-        </GitHubButton>
+        </GitHubLogin>
       </Card>
     </Page>
   );

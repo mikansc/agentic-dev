@@ -1,6 +1,6 @@
 import { Info } from 'lucide-react';
 import styled from 'styled-components';
-import { Muted } from '../../styles/ui';
+import { Muted } from '../../components/ui';
 import type { UsageTotals } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { ESTIMATE_HINT, ESTIMATE_LABEL, MIXED_TOTAL_NOTE } from './labels';
@@ -20,7 +20,11 @@ const Card = styled.section`
   flex-direction: column;
   gap: 6px;
   h2 { margin: 0; font-size: 12px; font-weight: 500; color: ${({ theme }) => theme.colors.textMuted}; display: flex; align-items: center; gap: 4px; }
-  strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+  strong {
+    font-size: ${({ theme }) => theme.fontSize['2xl']};
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
 `;
 
 const Hint = styled.span`

@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router';
 import styled from 'styled-components';
 import { ChatInput } from '../components/discover/ChatInput';
 import { ChatThread } from '../components/discover/ChatThread';
-import { AgentMissingNotice, isAgentMissing, Notice, useDiscoverAgentMissing } from '../components/discover/DiscoverNotices';
+import { AgentMissingNotice, isAgentMissing, useDiscoverAgentMissing } from '../components/discover/DiscoverNotices';
 import { IdeaHeader } from '../components/discover/IdeaHeader';
 import { IdeaSideCard } from '../components/discover/IdeaSideCard';
 import {
@@ -20,6 +20,7 @@ import { MessageBubble } from '../components/discover/MessageBubble';
 import { RestartDialog } from '../components/discover/RestartDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
 import { useProjectContext } from '../components/layout/ProjectLayout';
+import { Notice } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
@@ -209,7 +210,7 @@ export function IdeaChatPage() {
           {refining ? (
             <ChatInput onSend={(text) => send.mutateAsync(text)} blockedReason={blockedReason} pending={send.isPending} />
           ) : (
-            <Notice $tone="muted" role="status" data-testid="read-only-banner">
+            <Notice $tone="neutral" role="status" data-testid="read-only-banner">
               {current.status === 'closed'
                 ? 'Ideia fechada: a conversa fica disponível somente para leitura.'
                 : 'Ideia descartada: a conversa fica disponível somente para leitura.'}

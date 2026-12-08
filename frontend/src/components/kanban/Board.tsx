@@ -1,6 +1,7 @@
 import {
   DndContext,
   DragOverlay,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
@@ -14,8 +15,8 @@ import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { ErrorText } from '../../styles/ui';
 import type { ColumnKey, TaskCard } from '../../types/api';
+import { ConfirmDialog, ErrorText, LoadingState } from '../ui';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
 
@@ -36,21 +37,9 @@ interface Props {
   /** Deep link (D5): opens this card in the drawer once, when the board loads. */
   openCardId?: string;
   onOpenCard: (card: TaskCard) => void;
-  /** Asked before interrupting a running agent job; defaults to window.confirm. */
-  confirmInterrupt?: (card: TaskCard) => boolean;
 }
 
-const defaultConfirm = (card: TaskCard) =>
-  window.confirm(`Um agente está executando em "${card.title}". Interromper o job atual e mover o card?`);
-
-export function Board({
-  projectId,
-  boardId,
-  epicId,
-  openCardId,
-  onOpenCard,
-  confirmInterrupt = defaultConfirm,
-}: Props) {
+export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Props) {
   const queryClient = useQueryClient();
   const boardKey = queryKeys.board(projectId, boardId, epicId);
   const board = useQuery({ queryKey: boardKey, queryFn: () => api.getBoard(projectId, boardId, epicId) });
@@ -60,7 +49,12 @@ export function Board({
   const { positionOfCard } = useSlotQueue(projectId);
   const [active, setActive] = useState<TaskCard | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  /** A move refused because the card is running: the confirmation is rendered as a real, focus-trapped dialog. */
+  const [pendingInterrupt, setPendingInterrupt] = useState<{ card: TaskCard; column: ColumnKey } | null>(null);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor),
+  );
   /** Last card opened from the deep link: a refetch must not reopen the drawer the user already closed (D9). */
   const openedCardId = useRef<string | null>(null);
 
@@ -94,11 +88,11 @@ export function Board({
     },
     onError: (err, vars, context) => {
       queryClient.setQueryData(boardKey, context?.previous);
-      if (errorCode(err) === 'job_running' && !vars.force && confirmInterrupt(vars.card)) {
-        move.mutate({ ...vars, force: true });
+      if (errorCode(err) === 'job_running') {
+        if (!vars.force) setPendingInterrupt({ card: vars.card, column: vars.column });
         return;
       }
-      if (errorCode(err) !== 'job_running') setError(errorMessage(err));
+      setError(errorMessage(err));
     },
     onSuccess: (card) => {
       queryClient.setQueryData<TaskCard[]>(boardKey, (old) =>
@@ -119,12 +113,31 @@ export function Board({
     move.mutate({ card, column, force: false });
   };
 
-  if (board.isLoading || columns.isLoading) return <p>Carregando quadro…</p>;
+  const confirmForcedMove = () => {
+    if (!pendingInterrupt) return;
+    const target = pendingInterrupt;
+    setPendingInterrupt(null);
+    setError(null);
+    move.mutate({ card: target.card, column: target.column, force: true });
+  };
+
+  if (board.isLoading || columns.isLoading) return <LoadingState label="Carregando quadro…" />;
   if (board.error || columns.error) return <ErrorText>{errorMessage(board.error ?? columns.error)}</ErrorText>;
 
   return (
     <>
       {error && <ErrorText role="alert">{error}</ErrorText>}
+      {pendingInterrupt && (
+        <ConfirmDialog
+          title="Interromper execução"
+          message={`Um agente está executando em "${pendingInterrupt.card.title}". Deseja interromper o job atual e mover o card?`}
+          confirmLabel="Interromper e mover"
+          onConfirm={confirmForcedMove}
+          onCancel={() => setPendingInterrupt(null)}
+          pending={move.isPending}
+          danger
+        />
+      )}
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>
         <Columns>
           {(columns.data?.columns ?? []).map((column) => (
