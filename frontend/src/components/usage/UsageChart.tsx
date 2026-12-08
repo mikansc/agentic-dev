@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import styled, { useTheme } from 'styled-components';
-import { Button, Panel, Row } from '../../styles/ui';
+import { Panel, Row, SegmentedControl } from '../../components/ui';
 import type { UsageAgentRow, UsageGranularity, UsageSummary } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { OTHERS_KEY, OTHERS_LABEL, agentLabel } from './labels';
@@ -25,7 +25,7 @@ function bucketLabel(start: string, granularity: UsageGranularity): string {
 export default function UsageChart({ summary }: { summary: UsageSummary }) {
   const theme = useTheme();
   const [metric, setMetric] = useState<Metric>('cost_usd');
-  const palette = [theme.colors.primary, theme.colors.success, theme.colors.warning, theme.colors.info, theme.colors.danger];
+  const palette = theme.chart.series;
   const byKey = new Map<string, UsageAgentRow>(summary.agents.map((a) => [a.key, a]));
   const label = (key: string) => (key === OTHERS_KEY ? OTHERS_LABEL : byKey.has(key) ? agentLabel(byKey.get(key)!) : key);
   const data = summary.series.buckets.map((b) => ({
@@ -38,12 +38,15 @@ export default function UsageChart({ summary }: { summary: UsageSummary }) {
     <Panel aria-label="Consumo no período">
       <Header $gap={2}>
         <h2>{metric === 'cost_usd' ? 'Custo estimado' : 'Tokens'} por agente</h2>
-        <Button type="button" $variant={metric === 'cost_usd' ? 'primary' : undefined} aria-pressed={metric === 'cost_usd'} onClick={() => setMetric('cost_usd')}>
-          Custo
-        </Button>
-        <Button type="button" $variant={metric === 'tokens' ? 'primary' : undefined} aria-pressed={metric === 'tokens'} onClick={() => setMetric('tokens')}>
-          Tokens
-        </Button>
+        <SegmentedControl
+          aria-label="Métrica do gráfico"
+          value={metric}
+          onChange={(value) => setMetric(value as Metric)}
+          options={[
+            { value: 'cost_usd', label: 'Custo' },
+            { value: 'tokens', label: 'Tokens' },
+          ]}
+        />
       </Header>
       <div style={{ width: '100%', height: 280 }}>
         <ResponsiveContainer>
@@ -53,7 +56,12 @@ export default function UsageChart({ summary }: { summary: UsageSummary }) {
             <YAxis stroke={theme.colors.textMuted} fontSize={12} tickFormatter={format} width={80} />
             <Tooltip
               formatter={(value, name) => [format(Number(value)), label(String(name))]}
-              contentStyle={{ background: theme.colors.surfaceRaised, border: `1px solid ${theme.colors.border}` }}
+              contentStyle={{
+                background: theme.colors.surfaceRaised,
+                border: `1px solid ${theme.colors.border}`,
+                borderRadius: theme.radii.sm,
+                boxShadow: theme.shadow,
+              }}
               cursor={{ fill: theme.colors.primaryMuted }}
             />
             <Legend formatter={(value) => label(String(value))} />
@@ -62,7 +70,7 @@ export default function UsageChart({ summary }: { summary: UsageSummary }) {
                 key={key}
                 dataKey={key}
                 stackId="usage"
-                fill={key === OTHERS_KEY ? theme.colors.textMuted : palette[i % palette.length]}
+                fill={key === OTHERS_KEY ? theme.chart.other : palette[i % palette.length]}
               />
             ))}
           </BarChart>

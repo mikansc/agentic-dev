@@ -5,7 +5,7 @@ import { useUsageEpics } from '../../hooks/useUsageEpics';
 import { useUsageFilters } from '../../hooks/useUsageFilters';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, ErrorText, Muted, Panel, Row } from '../../components/ui';
 import { UsageAgentTable } from './UsageAgentTable';
 import { UsageCards } from './UsageCards';
 import { UsageFilters } from './UsageFilters';

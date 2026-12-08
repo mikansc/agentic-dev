@@ -37,8 +37,8 @@ describe('UsageChart', () => {
     expect(screen.getByTestId('legend')).toHaveTextContent('Implementer · Alpha|Outros');
     const points = () => JSON.parse(screen.getByTestId('chart').dataset.points ?? '[]');
     expect(points()).toEqual([{ label: '01/10', a1: 1.5, others: 0.5 }]);
-    await userEvent.click(screen.getByRole('button', { name: 'Tokens' }));
-    expect(screen.getByRole('button', { name: 'Tokens' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByRole('radio', { name: 'Tokens' }));
+    expect(screen.getByRole('radio', { name: 'Tokens' })).toHaveAttribute('aria-checked', 'true');
     expect(points()).toEqual([{ label: '01/10', a1: 100, others: 50 }]);
   });
 

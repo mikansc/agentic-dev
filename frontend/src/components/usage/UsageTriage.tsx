@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
+import { Button, ErrorText, Input, Label, Muted, Row, Select } from '../../components/ui';
 import { TRIAGE_NOTE_MAX, type AgentCallGroup, type TriageDecision, type TriageDecisionInput } from '../../types/api';
 
 export const TRIAGE_LABELS: Record<TriageDecision, string> = {
@@ -11,14 +11,6 @@ export const TRIAGE_LABELS: Record<TriageDecision, string> = {
   cache: 'Usar cache',
   keep: 'Manter como está',
 };
-
-const Select = styled.select`
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.surface};
-  color: ${({ theme }) => theme.colors.text};
-`;
 
 const Warning = styled.p`
   margin: 0;
