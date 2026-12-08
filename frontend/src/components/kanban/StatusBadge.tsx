@@ -1,5 +1,5 @@
-import styled, { keyframes, type DefaultTheme } from 'styled-components';
 import type { CardStatus, RequestedBy } from '../../types/api';
+import { StatusDotBadge, type StatusTone } from '../ui';
 
 const LABELS: Record<CardStatus, string> = {
   idle: 'Idle',
@@ -14,44 +14,26 @@ const LABELS: Record<CardStatus, string> = {
   cancelled: 'Cancelado',
 };
 
-function color(status: CardStatus, theme: DefaultTheme): string {
+/** Card statuses map onto the DS semantic tones; only `running` pulses. */
+function tone(status: CardStatus): StatusTone {
   switch (status) {
     case 'running':
-      return theme.colors.info;
+      return 'info';
     case 'success':
     case 'ready_for_review':
-      return theme.colors.success;
+      return 'success';
     case 'failed':
     case 'runner_disconnected':
-      return theme.colors.danger;
+      return 'danger';
     case 'queued':
     case 'waiting_slot':
     case 'waiting_clone':
     case 'cancelled':
-      return theme.colors.warning;
+      return 'warning';
     default:
-      return theme.colors.textMuted;
+      return 'neutral';
   }
 }
-
-const pulse = keyframes`50% { opacity: 0.35; }`;
-
-const Badge = styled.span<{ $status: CardStatus }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-weight: 500;
-  color: ${({ $status, theme }) => color($status, theme)};
-  &::before {
-    content: '';
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-    animation: ${({ $status }) => ($status === 'running' ? pulse : 'none')} 1.2s ease-in-out infinite;
-  }
-`;
 
 export const WAITING_SLOT_HINT =
   'Todas as vagas de execução do runner estão ocupadas. Começa sozinho quando uma vaga liberar.';
@@ -99,8 +81,13 @@ interface Props {
 
 export function StatusBadge({ status, queuePosition, requestedBy, currentUserId }: Props) {
   return (
-    <Badge $status={status} data-status={status} title={HINTS[status]}>
+    <StatusDotBadge
+      $tone={tone(status)}
+      $pulse={status === 'running'}
+      data-status={status}
+      title={HINTS[status]}
+    >
       {status === 'queued' ? queuedLabel(requestedBy, currentUserId) : statusLabel(status, queuePosition)}
-    </Badge>
+    </StatusDotBadge>
   );
 }

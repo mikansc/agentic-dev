@@ -2,6 +2,7 @@ import { Link, useInRouterContext } from 'react-router';
 import styled from 'styled-components';
 import { decisionPath } from '../../routes/paths';
 import type { TaskCard } from '../../types/api';
+import { Badge } from '../ui';
 
 const Refs = styled.div`
   display: flex;
@@ -11,11 +12,7 @@ const Refs = styled.div`
   font-size: 12px;
 `;
 
-const Chip = styled.span`
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid ${({ theme }) => theme.colors.border};
+const Chip = styled(Badge)`
   a { color: ${({ theme }) => theme.colors.primary}; }
 `;
 
@@ -41,11 +38,11 @@ export function CardRefs({ card }: { card: TaskCard }) {
     <Refs aria-label="Rastreabilidade">
       {requirements.length > 0 && <Label>Requisitos:</Label>}
       {requirements.map((ref) => (
-        <Chip key={ref}>{ref}</Chip>
+        <Chip key={ref} $variant="outline">{ref}</Chip>
       ))}
       {decisions.length > 0 && <Label>Decisões:</Label>}
       {decisions.map((key) => (
-        <Chip key={key}>
+        <Chip key={key} $variant="outline">
           <DecisionLink card={card} decision={key} />
         </Chip>
       ))}

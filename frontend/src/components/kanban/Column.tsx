@@ -27,7 +27,7 @@ const Header = styled.header`
 const Count = styled.span`
   font-size: 11px;
   padding: 0 7px;
-  border-radius: 999px;
+  border-radius: ${({ theme }) => theme.radii.pill};
   background: ${({ theme }) => theme.colors.surfaceRaised};
   color: ${({ theme }) => theme.colors.textMuted};
 `;

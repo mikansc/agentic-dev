@@ -1,12 +1,44 @@
+import type { DragEndEvent } from '@dnd-kit/core';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { AxiosError, AxiosHeaders } from 'axios';
+import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeBoard, makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
+
+// The drag itself needs layout APIs jsdom does not implement: capture the DndContext callback instead, so the
+// move flow that starts a drag can be driven from the test.
+const dnd = vi.hoisted(() => ({
+  onDragEnd: undefined as ((event: DragEndEvent) => void) | undefined,
+}));
+
+vi.mock('@dnd-kit/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@dnd-kit/core')>();
+  return {
+    ...actual,
+    DndContext: ({ children, onDragEnd }: { children: ReactNode; onDragEnd?: (event: DragEndEvent) => void }) => {
+      dnd.onDragEnd = onDragEnd;
+      return <>{children}</>;
+    },
+  };
+});
+
+/** A conflict error shaped like the API's `job_running` answer. */
+function jobRunning(): AxiosError {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('job running', 'ERR_BAD_REQUEST', config, null, {
+    status: 409,
+    statusText: 'Conflict',
+    headers: {},
+    config,
+    data: { detail: 'An agent job is running for this card', code: 'job_running' },
+  });
+}
 
 describe('Board', () => {
   /** Renders one board over a fake server state, so a refetch sees the post-commit data. */
@@ -182,6 +214,59 @@ describe('Board', () => {
 
     await waitFor(() => expect(getBoard).toHaveBeenCalledTimes(2));
     expect(onOpenCard).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks in a dialog before interrupting a running card and forces the move only after the confirmation (RF-02, D4)', async () => {
+    const card = makeCard({ id: 'card-1', title: 'Agente rodando', column: 'todo', status: 'running' });
+    vi.spyOn(api, 'getBoard').mockResolvedValue([card]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    const move = vi
+      .spyOn(api, 'moveCard')
+      .mockRejectedValueOnce(jobRunning())
+      .mockResolvedValue(makeCard({ ...card, column: 'doing' }));
+
+    renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
+    await screen.findByText('Agente rodando');
+
+    act(() =>
+      dnd.onDragEnd?.({
+        active: { data: { current: { card } } },
+        over: { id: 'doing' },
+      } as unknown as DragEndEvent),
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Interromper execução' });
+    expect(move).toHaveBeenCalledWith('card-1', 'doing', { force: false });
+    expect(within(dialog).getByText(/interromper o job atual/i)).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Interromper e mover' }));
+
+    await waitFor(() => expect(move).toHaveBeenLastCalledWith('card-1', 'doing', { force: true }));
+    expect(screen.queryByRole('dialog', { name: 'Interromper execução' })).not.toBeInTheDocument();
+  });
+
+  it('closes the interrupt dialog without moving when cancelled', async () => {
+    const card = makeCard({ id: 'card-1', title: 'Agente rodando', column: 'todo', status: 'running' });
+    vi.spyOn(api, 'getBoard').mockResolvedValue([card]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    const move = vi.spyOn(api, 'moveCard').mockRejectedValueOnce(jobRunning());
+
+    renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
+    await screen.findByText('Agente rodando');
+    act(() =>
+      dnd.onDragEnd?.({
+        active: { data: { current: { card } } },
+        over: { id: 'doing' },
+      } as unknown as DragEndEvent),
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Interromper execução' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.queryByRole('dialog', { name: 'Interromper execução' })).not.toBeInTheDocument();
+    expect(move).toHaveBeenCalledTimes(1);
   });
 
   it('moves a card to another board from its action and stays on the origin board (RF-01, D12)', async () => {

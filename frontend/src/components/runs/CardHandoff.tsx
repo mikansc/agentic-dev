@@ -4,8 +4,8 @@ import { useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
 import type { CardHandoff as Handoff, HandoffContent, TaskCard } from '../../types/api';
+import { Badge, Button, CodeBlock, ErrorText, Input, Label, Muted, Notice, Row, Select, TextArea } from '../ui';
 
 type ListField = 'decisions' | 'pending' | 'risks';
 
@@ -42,30 +42,10 @@ const Section = styled.section`
   }
 `;
 
-const Raw = styled.pre`
-  margin: 0;
-  padding: 8px;
-  overflow: auto;
+/** The raw handoff keeps the Void Ink surface of `CodeBlock`, scrollable inside the tab. */
+const Raw = styled(CodeBlock)`
   max-height: 320px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.bg};
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
-`;
-
-const Chip = styled.span`
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  background: ${({ theme }) => theme.colors.primaryMuted};
-`;
-
-const Select = styled.select`
-  padding: 4px 8px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: inherit;
+  overflow: auto;
 `;
 
 /** Who and when, e.g. "v3 · humano · Ana · 30/10 14:02". */
@@ -297,7 +277,7 @@ export function CardHandoff({ card }: { card: TaskCard }) {
               </option>
             ))}
           </Select>
-          <Chip>{versionLabel(shown)}</Chip>
+          <Badge $tone="primary">{versionLabel(shown)}</Badge>
         </Row>
         <Row>
           <Button type="button" $variant="ghost" aria-pressed={raw} onClick={() => setRaw((r) => !r)}>
@@ -312,12 +292,17 @@ export function CardHandoff({ card }: { card: TaskCard }) {
         </Row>
       </Row>
       {older && (
-        <Row>
-          <Muted role="status">Versão antiga (somente leitura).</Muted>
-          <Button type="button" $variant="ghost" onClick={() => setOlder(null)}>
-            Voltar à atual
-          </Button>
-        </Row>
+        <Notice
+          $tone="info"
+          role="status"
+          action={
+            <Button type="button" $variant="ghost" onClick={() => setOlder(null)}>
+              Voltar à atual
+            </Button>
+          }
+        >
+          Versão antiga (somente leitura).
+        </Notice>
       )}
       {raw ? <Raw data-testid="handoff-json">{JSON.stringify(shown.content, null, 2)}</Raw> : <Formatted content={shown.content} />}
       <div>

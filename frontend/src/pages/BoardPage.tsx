@@ -10,6 +10,7 @@ import { activeEpics } from '../components/kanban/epicFilter';
 import { EpicFilterSelect } from '../components/kanban/EpicFilterSelect';
 import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectLayout';
+import { Badge } from '../components/ui';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
@@ -26,16 +27,6 @@ const Notice = styled.p`
   gap: 8px;
   padding: 6px 10px;
   border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.primaryMuted};
-`;
-
-const Chip = styled.span`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 4px 2px 10px;
-  border-radius: 999px;
-  font-size: 12px;
   background: ${({ theme }) => theme.colors.primaryMuted};
 `;
 
@@ -115,21 +106,17 @@ export function BoardPage() {
             }}
           />
           {epicId ? (
-            <Chip>
+            <Badge
+              $tone="primary"
+              removeLabel="Remover filtro do épico"
+              onRemove={() => {
+                const next = new URLSearchParams(params);
+                next.delete('epic');
+                setParams(next);
+              }}
+            >
               Épico: {epic.data?.title ?? '…'}
-              <Button
-                type="button"
-                $variant="ghost"
-                aria-label="Remover filtro do épico"
-                onClick={() => {
-                  const next = new URLSearchParams(params);
-                  next.delete('epic');
-                  setParams(next);
-                }}
-              >
-                <X size={12} />
-              </Button>
-            </Chip>
+            </Badge>
           ) : (
             <Muted>{board.description ?? 'Mover um card dispara os agentes da coluna de destino.'}</Muted>
           )}
