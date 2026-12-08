@@ -10,7 +10,7 @@ describe('ToolUseWarning', () => {
         <ToolUseWarning />
       </ThemeProvider>,
     );
-    expect(screen.getByRole('note')).toHaveTextContent(TOOL_USE_WARNING);
+    expect(screen.getByRole('status')).toHaveTextContent(TOOL_USE_WARNING);
     expect(TOOL_USE_WARNING).toMatch(/tool use e MCP/);
   });
 });

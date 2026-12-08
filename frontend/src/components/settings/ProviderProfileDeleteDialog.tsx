@@ -3,9 +3,8 @@ import { Trash2 } from 'lucide-react';
 import styled from 'styled-components';
 import { invalidateProviderProfiles } from '../../hooks/useProviderProfiles';
 import { api } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { ProviderProfile, ProviderProfileModelRef } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import { TypedConfirmDialog } from '../ui';
 import { profileDeleteError, profileInUseModels } from './providerRules';
 
 const List = styled.ul`
@@ -29,9 +28,19 @@ export function ProviderProfileDeleteDialog({ profile, onClose }: { profile: Pro
   const blocked = models.length > 0;
 
   return (
-    <Modal title={`Excluir "${profile.name}"`} onClose={onClose}>
-      {!blocked && <Muted style={{ fontSize: 13 }}>O perfil e o token salvo serão removidos. Esta ação não pode ser desfeita.</Muted>}
-      {remove.error && <ErrorText role="alert">{profileDeleteError(remove.error)}</ErrorText>}
+    <TypedConfirmDialog
+      title={`Excluir "${profile.name}"`}
+      description="O perfil e o token salvo serão removidos. Esta ação não pode ser desfeita."
+      expectedText={blocked ? null : profile.name}
+      inputLabel="Digite o nome do perfil para confirmar"
+      confirmLabel="Excluir"
+      confirmIcon={<Trash2 size={14} />}
+      onConfirm={() => remove.mutate()}
+      onCancel={onClose}
+      pending={remove.isPending}
+      error={remove.error && !blocked ? profileDeleteError(remove.error) : null}
+      blockedMessage={blocked ? profileDeleteError(remove.error) : undefined}
+    >
       {blocked && (
         <List aria-label="Modelos que usam o perfil">
           {models.map((model) => (
@@ -41,16 +50,6 @@ export function ProviderProfileDeleteDialog({ profile, onClose }: { profile: Pro
           ))}
         </List>
       )}
-      <Row $justify="flex-end">
-        <Button type="button" onClick={onClose}>
-          {blocked ? 'Entendi' : 'Cancelar'}
-        </Button>
-        {!blocked && (
-          <Button type="button" $variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
-            <Trash2 size={14} /> Excluir
-          </Button>
-        )}
-      </Row>
-    </Modal>
+    </TypedConfirmDialog>
   );
 }

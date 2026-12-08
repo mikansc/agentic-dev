@@ -301,7 +301,7 @@ describe('ModelFormDialog', () => {
     it('shows the tool use / MCP warning, and it does not stop the save', async () => {
       const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
       const { onClose } = renderForm();
-      expect(screen.getByRole('note')).toHaveTextContent('tool use e MCP');
+      expect(screen.getByRole('status')).toHaveTextContent('tool use e MCP');
 
       await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
       await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');

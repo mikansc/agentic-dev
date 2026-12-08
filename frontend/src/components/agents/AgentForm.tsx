@@ -1,36 +1,27 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import styled from 'styled-components';
 import { useHarnesses, useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row, TextArea } from '../../styles/ui';
 import { modelLabel, type Agent, type AgentInput } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import {
+  Button,
+  ChoiceCard,
+  ErrorText,
+  FormGrid,
+  Input,
+  Label,
+  Modal,
+  Muted,
+  Row,
+  Select,
+  Stack,
+  TextArea,
+} from '../ui';
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
 import { duplicateName } from './agentDuplicate';
-
-const Fields = styled.form`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: ${({ theme }) => theme.space(3)};
-  > .wide { grid-column: 1 / -1; }
-  @media (max-width: 640px) { grid-template-columns: 1fr; }
-`;
-
-const WriteToggle = styled.label<{ $on: boolean }>`
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: ${({ theme }) => theme.space(3)};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ $on, theme }) => ($on ? theme.colors.warning : theme.colors.border)};
-  cursor: pointer;
-  font-size: 13px;
-  input { margin-top: 2px; }
-`;
 
 const empty: AgentInput = {
   name: '',
@@ -88,86 +79,87 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
 
   return (
     <Modal title={title} onClose={onClose}>
-      <Fields onSubmit={submit} aria-label="Formulário de agente">
-        <Label>
-          Nome
-          <Input value={form.name} onChange={(e) => set('name', e.target.value)} required maxLength={200} />
-        </Label>
-        <Label>
-          Modelo
-          <Input as="select" value={form.model_id ?? ''} onChange={(e) => set('model_id', e.target.value || null)}>
-            <option value="">{modelLabel(null)}</option>
-            {models.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.harness ? `${model.title} · ${model.harness}` : model.title}
-              </option>
-            ))}
-          </Input>
-        </Label>
-        <div className="wide">
+      <form onSubmit={submit} aria-label="Formulário de agente">
+        <Stack $gap={3}>
+          <FormGrid>
+            <Label>
+              Nome
+              <Input value={form.name} onChange={(e) => set('name', e.target.value)} required maxLength={200} />
+            </Label>
+            <Label>
+              Modelo
+              <Select $fullWidth value={form.model_id ?? ''} onChange={(e) => set('model_id', e.target.value || null)}>
+                <option value="">{modelLabel(null)}</option>
+                {models.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.harness ? `${model.title} · ${model.harness}` : model.title}
+                  </option>
+                ))}
+              </Select>
+            </Label>
+          </FormGrid>
           <ToolUseWarning />
-        </div>
-        <Label className="wide">
-          Descrição
-          <Input
-            value={form.description}
-            onChange={(e) => set('description', e.target.value)}
-            placeholder="O que este agente faz"
-          />
-        </Label>
-        <Label className="wide">
-          Prompt
-          <TextArea rows={8} value={form.prompt} onChange={(e) => set('prompt', e.target.value)} required />
-        </Label>
-        <Label className="wide">
-          Skills (separadas por vírgula)
-          <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />
-        </Label>
-        <WriteToggle className="wide" $on={form.can_write}>
-          <input
-            type="checkbox"
-            aria-label="Pode gravar no repositório"
-            checked={form.can_write}
-            onChange={(e) => set('can_write', e.target.checked)}
-          />
-          <span>
-            <strong>Pode gravar no repositório</strong>
-            <br />
+          <Label>
+            Descrição
+            <Input
+              value={form.description}
+              onChange={(e) => set('description', e.target.value)}
+              placeholder="O que este agente faz"
+            />
+          </Label>
+          <Label>
+            Prompt
+            <TextArea rows={8} value={form.prompt} onChange={(e) => set('prompt', e.target.value)} required />
+          </Label>
+          <Label>
+            Skills (separadas por vírgula)
+            <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />
+          </Label>
+          <ChoiceCard
+            as="label"
+            $selected={form.can_write}
+            $tone={form.can_write ? 'warning' : 'default'}
+          >
+            <span>
+              <input
+                type="checkbox"
+                aria-label="Pode gravar no repositório"
+                checked={form.can_write}
+                onChange={(e) => set('can_write', e.target.checked)}
+              />{' '}
+              <strong>Pode gravar no repositório</strong>
+            </span>
             <Muted>
               Desligado: o agente só lê o código e devolve a resposta ao app; qualquer arquivo que ele criar ou alterar
               é desfeito ao final. Ligue apenas para agentes que implementam código (ex.: coluna Doing).
             </Muted>
-          </span>
-        </WriteToggle>
-        <div className="wide">
-          <Button $variant="ghost" type="button" onClick={() => setAdvanced(!advanced)}>
-            {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Avançado
-          </Button>
-          {advanced && (
-            <Label style={{ marginTop: 8 }}>
-              Comando (opcional, substitui o agente LLM)
-              <Input
-                value={form.command ?? ''}
-                onChange={(e) => set('command', e.target.value || null)}
-                placeholder="make test"
-              />
-            </Label>
-          )}
-        </div>
-        {save.error && (
-          <ErrorText className="wide" role="alert">
-            {errorMessage(save.error)}
-          </ErrorText>
-        )}
-        <Row className="wide" $justify="flex-end">
-          <Button type="button" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button $variant="primary" type="submit" disabled={invalid || save.isPending}>
-            <Save size={14} /> Salvar agente
-          </Button>
-        </Row>
-      </Fields>
+          </ChoiceCard>
+          <div>
+            <Button $variant="ghost" type="button" onClick={() => setAdvanced(!advanced)}>
+              {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Avançado
+            </Button>
+            {advanced && (
+              <Label style={{ marginTop: 8 }}>
+                Comando (opcional, substitui o agente LLM)
+                <Input
+                  value={form.command ?? ''}
+                  onChange={(e) => set('command', e.target.value || null)}
+                  placeholder="make test"
+                />
+              </Label>
+            )}
+          </div>
+          {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
+          <Row $justify="flex-end">
+            <Button type="button" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button $variant="primary" type="submit" disabled={invalid || save.isPending}>
+              <Save size={14} /> Salvar agente
+            </Button>
+          </Row>
+        </Stack>
+      </form>
     </Modal>
   );
 }
