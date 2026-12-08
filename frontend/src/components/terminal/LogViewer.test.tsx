@@ -55,6 +55,21 @@ describe('LogViewer', () => {
     expect(await screen.findByRole('button', { name: /interromper/i })).toBeInTheDocument();
   });
 
+  it('moves between tabs with the arrow keys (WAI-ARIA), switching the panel', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard()} onClose={() => {}} />);
+
+    const answers = screen.getByRole('tab', { name: 'Respostas' });
+    answers.focus();
+    await userEvent.keyboard('{ArrowRight}');
+
+    expect(screen.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Logs' })).toHaveFocus();
+    expect(answers).toHaveAttribute('aria-selected', 'false');
+    expect(await screen.findByTestId('terminal')).toBeInTheDocument();
+  });
+
   it('renders the card description as Markdown (GFM)', () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);

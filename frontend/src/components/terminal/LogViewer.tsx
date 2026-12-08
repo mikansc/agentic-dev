@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArrowRightLeft, Pencil, Play, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import styled from 'styled-components';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
 import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
@@ -17,7 +16,6 @@ import {
   type TaskCard,
 } from '../../types/api';
 import { Markdown } from '../common/Markdown';
-import { Notice } from '../discover/DiscoverNotices';
 import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
 import { CardRefs } from '../kanban/CardRefs';
@@ -28,6 +26,7 @@ import { CardRuns } from '../runs/AgentRunList';
 import { CardChain } from '../runs/CardChain';
 import { CardHandoff } from '../runs/CardHandoff';
 import { Modal } from '../layout/Modal';
+import { CheckboxField, InlineCode, Notice, Tabs } from '../ui';
 import { Terminal } from './Terminal';
 
 // `waiting_slot` and `waiting_clone` stay out: the card starts on its own when a slot frees (feature 028) or the clone
@@ -47,27 +46,14 @@ export function canRunAgents(card: TaskCard, steps: PipelineStep[]): boolean {
   return !card.is_archived && card.status === 'idle' && !card.agentic_execution && steps.length > 0;
 }
 
-const Tabs = styled.div`
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-`;
-
-const Tab = styled.button<{ $active: boolean }>`
-  padding: 6px 10px;
-  border: none;
-  background: none;
-  cursor: pointer;
-  border-bottom: 2px solid ${({ $active, theme }) => ($active ? theme.colors.primary : 'transparent')};
-  color: ${({ $active, theme }) => ($active ? theme.colors.text : theme.colors.textMuted)};
-`;
+type View = 'answers' | 'logs' | 'handoff';
 
 /** Card details with persisted logs followed by the live stream for that card. */
 export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [card, setCard] = useState(initial);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<'answers' | 'logs' | 'handoff'>('answers');
+  const [view, setView] = useState<View>('answers');
   const [dialog, setDialog] = useState<'edit' | 'delete' | 'move' | null>(null);
   const key = taskLogKey(card.id);
 
@@ -148,47 +134,62 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
             {card.pr_merged_at ? 'Pull request (mergeado)' : 'Pull request'}
           </a>
         )}
-        {card.branch_name && <Muted>Branch: {card.branch_name}</Muted>}
-        {card.commit_hash && <Muted>Commit: {card.commit_hash}</Muted>}
+        {card.branch_name && (
+          <Muted>
+            Branch: <InlineCode>{card.branch_name}</InlineCode>
+          </Muted>
+        )}
+        {card.commit_hash && (
+          <Muted>
+            Commit: <InlineCode>{card.commit_hash}</InlineCode>
+          </Muted>
+        )}
         {card.is_archived && <Muted>Arquivado</Muted>}
       </Row>
       <CardRefs card={card} />
       {!card.is_archived && (
         <Row>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={card.agentic_execution}
-              disabled={agentic.isPending}
-              onChange={(e) => agentic.mutate(e.target.checked)}
-            />
-            Execução Agêntica
-          </label>
+          <CheckboxField
+            label="Execução Agêntica"
+            checked={card.agentic_execution}
+            disabled={agentic.isPending}
+            onChange={(e) => agentic.mutate(e.target.checked)}
+          />
         </Row>
       )}
-      {card.merge_conflict_at && <Notice role="status">{MERGE_CONFLICT_TEXT}</Notice>}
+      {card.merge_conflict_at && (
+        <Notice $tone="warning" role="status">
+          {MERGE_CONFLICT_TEXT}
+        </Notice>
+      )}
       {card.description && <Markdown>{card.description}</Markdown>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}
       <CardChain cardId={card.id} />
-      <Tabs role="tablist">
-        <Tab role="tab" aria-selected={view === 'answers'} $active={view === 'answers'} onClick={() => setView('answers')}>
-          Respostas
-        </Tab>
-        <Tab role="tab" aria-selected={view === 'logs'} $active={view === 'logs'} onClick={() => setView('logs')}>
-          Logs
-        </Tab>
-        <Tab role="tab" aria-selected={view === 'handoff'} $active={view === 'handoff'} onClick={() => setView('handoff')}>
-          Handoff
-        </Tab>
-      </Tabs>
-      {view === 'answers' ? (
-        <CardRuns cardId={card.id} projectId={card.project_id} />
-      ) : view === 'handoff' ? (
-        <CardHandoff card={card} />
-      ) : (
-        <Terminal lines={lines} emptyText={history.isLoading ? 'Carregando logs…' : 'Nenhum log para este card.'} />
-      )}
+      <Tabs
+        label="Detalhes do card"
+        panelId="card-detail"
+        active={view}
+        onChange={(id) => setView(id as View)}
+        tabs={[
+          {
+            id: 'answers',
+            label: 'Respostas',
+            content: <CardRuns cardId={card.id} projectId={card.project_id} />,
+          },
+          {
+            id: 'logs',
+            label: 'Logs',
+            content: (
+              <Terminal
+                lines={lines}
+                emptyText={history.isLoading ? 'Carregando logs…' : 'Nenhum log para este card.'}
+              />
+            ),
+          },
+          { id: 'handoff', label: 'Handoff', content: <CardHandoff card={card} /> },
+        ]}
+      />
       {error && <ErrorText role="alert">{error}</ErrorText>}
       <Row $justify="flex-end">
         {!card.is_archived && (

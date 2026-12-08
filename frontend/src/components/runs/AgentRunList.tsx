@@ -10,7 +10,7 @@ import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge } from '../agents/AgentCatalog';
-import { Badge, StatusDotBadge, type StatusTone } from '../ui';
+import { Badge, CodeBlock, Notice, StatusDotBadge, type StatusTone } from '../ui';
 
 export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   pending: 'Na fila',
@@ -66,26 +66,12 @@ const Step = styled.li`
   gap: 6px;
 `;
 
-const Answer = styled.pre`
-  margin: 0;
-  padding: 8px 10px;
+/** Agent output keeps the Void Ink surface of `CodeBlock`, with wrapping for long answers. */
+const Answer = styled(CodeBlock)`
   max-height: 360px;
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.terminalBg};
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
-`;
-
-const Warning = styled.div`
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.warning};
-  svg { flex-shrink: 0; margin-top: 1px; }
 `;
 
 export const WARNING_TEXT: Record<string, string> = {
@@ -176,12 +162,9 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
         </Status>
       </Row>
       {run.warnings.map((w, i) => (
-        <Warning key={i} role="status">
-          <AlertTriangle size={13} />
-          <span>
-            {WARNING_TEXT[w.code] ?? w.code} {w.detail && <Muted>({w.detail})</Muted>}
-          </span>
-        </Warning>
+        <Notice key={i} $tone="warning" role="status" icon={<AlertTriangle size={13} />}>
+          {WARNING_TEXT[w.code] ?? w.code} {w.detail && <Muted>({w.detail})</Muted>}
+        </Notice>
       ))}
       {run.consumed_handoff && (
         <Muted data-testid="consumed-handoff">
