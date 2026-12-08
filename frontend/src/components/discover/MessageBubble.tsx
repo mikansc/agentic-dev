@@ -1,32 +1,12 @@
 import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
-import styled, { css } from 'styled-components';
+import styled from 'styled-components';
 import { Button, Muted, Notice } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { Markdown } from '../common/Markdown';
+import { ChatBubbleSurface } from './ChatBubbleSurface';
 import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
-
-const Bubble = styled.div<{ $mine: boolean }>`
-  max-width: min(720px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
-  border-radius: ${({ theme }) => theme.radii.md};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  ${({ $mine, theme }) =>
-    $mine
-      ? css`
-          align-self: flex-end;
-          background: ${theme.colors.primaryMuted};
-          border-color: transparent;
-        `
-      : css`
-          align-self: flex-start;
-          background: ${theme.colors.surface};
-        `}
-`;
 
 const Plain = styled.div`
   white-space: pre-wrap;
@@ -183,9 +163,9 @@ export function MessageBubble({
     return (
       <Wide data-testid="message-questions">
         {body?.trim() && (
-          <Bubble $mine={false}>
+          <ChatBubbleSurface $mine={false}>
             <Markdown>{body}</Markdown>
-          </Bubble>
+          </ChatBubbleSurface>
         )}
         {payload && (
           <QuestionCard
@@ -205,10 +185,10 @@ export function MessageBubble({
   const mine = author === 'user';
   return (
     <>
-      <Bubble $mine={mine} data-testid={`message-${kind}`} data-author={author}>
+      <ChatBubbleSurface $mine={mine} data-testid={`message-${kind}`} data-author={author}>
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
         {mine || author === 'system' ? <Plain>{body}</Plain> : <Markdown>{body ?? ''}</Markdown>}
-      </Bubble>
+      </ChatBubbleSurface>
       {restart}
       {mine && state === 'interrupted' && <Seal $tone="warning">interrompida</Seal>}
       {mine && state === 'failed' && (

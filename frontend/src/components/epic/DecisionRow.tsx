@@ -4,7 +4,8 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { DecisionDraft } from '../../hooks/useApprovalDraft';
-import { ErrorText, Label, Muted, TextArea } from '../../styles/ui';
+import { ErrorText, Label, Muted, SegmentedControl, TextArea } from '../../styles/ui';
+import { Badge } from '../ui';
 import type { TechDecision, TechDecisionVersion, TechRound } from '../../types/api';
 import { Markdown } from '../common/Markdown';
 import { DecisionDiff } from './DecisionDiff';
@@ -40,13 +41,6 @@ const Chips = styled.span`
   gap: 4px;
 `;
 
-const Chip = styled.span`
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-`;
-
 const Versions = styled.ol`
   margin: 0;
   padding-left: 18px;
@@ -60,7 +54,15 @@ const Versions = styled.ol`
 export function RequirementChips({ version }: { version: TechDecisionVersion }) {
   return (
     <Chips aria-label="Requisitos">
-      {version.cross_cutting ? <Chip>Transversal</Chip> : version.requirement_refs.map((ref) => <Chip key={ref}>{ref}</Chip>)}
+      {version.cross_cutting ? (
+        <Badge $variant="outline">Transversal</Badge>
+      ) : (
+        version.requirement_refs.map((ref) => (
+          <Badge key={ref} $variant="outline">
+            {ref}
+          </Badge>
+        ))
+      )}
     </Chips>
   );
 }
@@ -86,32 +88,6 @@ function VersionHistory({ projectId, epicId, decision }: { projectId: string; ep
     </Versions>
   );
 }
-
-const Segmented = styled.div`
-  display: inline-flex;
-  margin-left: auto;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  overflow: hidden;
-`;
-
-const Segment = styled.button<{ $on: boolean; $tone: 'success' | 'warning' }>`
-  border: 0;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-  background: ${({ $on, $tone, theme }) => ($on ? theme.colors[$tone] : 'transparent')};
-  color: ${({ $on, theme }) => ($on ? theme.colors.bg : theme.colors.textMuted)};
-  & + & { border-left: 1px solid ${({ theme }) => theme.colors.border}; }
-`;
-
-const Badge = styled.span<{ $tone: 'warning' | 'primary' }>`
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  color: ${({ $tone, theme }) => theme.colors[$tone]};
-  border: 1px solid ${({ $tone, theme }) => theme.colors[$tone]};
-`;
 
 const LinkButton = styled.button`
   align-self: flex-start;
@@ -152,32 +128,21 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
         <Key>{decision.key}</Key>
         <strong>{current.title}</strong>
         <RequirementChips version={current} />
-        {changedOutside && <Badge $tone="warning">alterada nesta rodada</Badge>}
-        {!changedOutside && changedInLast && <Badge $tone="primary">revisada nesta rodada</Badge>}
-        {decision.review_state === 'review' && <Badge $tone="warning">em revisão</Badge>}
+        {changedOutside && <Badge $tone="warning" $variant="outline">alterada nesta rodada</Badge>}
+        {!changedOutside && changedInLast && <Badge $tone="primary" $variant="outline">revisada nesta rodada</Badge>}
+        {decision.review_state === 'review' && <Badge $tone="warning" $variant="outline">em revisão</Badge>}
         {onChange && (
-          <Segmented role="radiogroup" aria-label={`Escolha para ${decision.key}`}>
-            <Segment
-              type="button"
-              role="radio"
-              aria-checked={!reviewing}
-              $on={!reviewing}
-              $tone="success"
-              onClick={() => onChange({ state: 'approved' })}
-            >
-              Aprovado
-            </Segment>
-            <Segment
-              type="button"
-              role="radio"
-              aria-checked={reviewing}
-              $on={reviewing}
-              $tone="warning"
-              onClick={() => onChange({ state: 'review' })}
-            >
-              Revisar
-            </Segment>
-          </Segmented>
+          <SegmentedControl
+            role="radiogroup"
+            aria-label={`Escolha para ${decision.key}`}
+            options={[
+              { value: 'approved', label: 'Aprovado' },
+              { value: 'review', label: 'Revisar' },
+            ]}
+            value={reviewing ? 'review' : 'approved'}
+            onChange={(next) => onChange({ state: next === 'review' ? 'review' : 'approved' })}
+            style={{ marginLeft: 'auto' }}
+          />
         )}
       </Title>
       {decision.review_state === 'review' && decision.review_comment && (

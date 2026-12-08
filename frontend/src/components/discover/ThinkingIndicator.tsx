@@ -3,22 +3,11 @@ import styled, { keyframes } from 'styled-components';
 import { useDiscoverLog } from '../../hooks/useDiscoverLog';
 import { Button, Row } from '../../styles/ui';
 import type { IdeaTurn, IdeaTurnKind } from '../../types/api';
+import { ChatBubbleSurface } from './ChatBubbleSurface';
 
 const blink = keyframes`
   0%, 80%, 100% { opacity: 0.2; }
   40% { opacity: 1; }
-`;
-
-const Bubble = styled.div`
-  align-self: flex-start;
-  max-width: min(720px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
-  border-radius: ${({ theme }) => theme.radii.md};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.surface};
 `;
 
 const Thinking = styled.span`
@@ -68,7 +57,7 @@ export function ThinkingIndicator({ ideaId, turn, onCancel, cancelling = false }
   const lines = useDiscoverLog(ideaId, turn.id);
   const waiting = turn.status === 'waiting_clone';
   return (
-    <Bubble data-testid="thinking-indicator">
+    <ChatBubbleSurface data-testid="thinking-indicator">
       <Row $justify="space-between">
         <Thinking role="status" aria-label={waiting ? WAITING_CLONE : `${THINKING[turn.kind]}…`}>
           {waiting ? (
@@ -92,6 +81,6 @@ export function ThinkingIndicator({ ideaId, turn, onCancel, cancelling = false }
           <pre>{lines.map((l) => l.chunk).join('')}</pre>
         </Activity>
       )}
-    </Bubble>
+    </ChatBubbleSurface>
   );
 }
