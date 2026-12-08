@@ -1,0 +1,374 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-07T22:58:00-03:00",
+  "title": "Design System: Agentic Dev",
+  "extensions": {
+    "colorMeta": {
+      "blueprint-cobalt": {
+        "role": "primary",
+        "displayName": "Blueprint Cobalt",
+        "canonical": "oklch(66.5% 0.162 268)",
+        "tonalRamp": [
+          "oklch(22% 0.06 268)",
+          "oklch(32% 0.10 268)",
+          "oklch(44% 0.13 268)",
+          "oklch(56% 0.15 268)",
+          "oklch(66.5% 0.162 268)",
+          "oklch(76% 0.12 268)",
+          "oklch(86% 0.07 268)",
+          "oklch(94% 0.03 268)"
+        ]
+      },
+      "blueprint-cobalt-wash": {
+        "role": "primary",
+        "displayName": "Blueprint Cobalt Wash",
+        "canonical": "rgba(108, 140, 255, 0.14)",
+        "tonalRamp": [
+          "oklch(20% 0.03 268)",
+          "oklch(28% 0.05 268)",
+          "oklch(38% 0.07 268)",
+          "oklch(48% 0.09 268)",
+          "oklch(60% 0.10 268)",
+          "oklch(72% 0.08 268)",
+          "oklch(84% 0.05 268)",
+          "oklch(94% 0.02 268)"
+        ]
+      },
+      "stream-sky": {
+        "role": "secondary",
+        "displayName": "Stream Sky",
+        "canonical": "oklch(72.5% 0.112 224)",
+        "tonalRamp": [
+          "oklch(22% 0.05 224)",
+          "oklch(33% 0.08 224)",
+          "oklch(46% 0.10 224)",
+          "oklch(59% 0.11 224)",
+          "oklch(72.5% 0.112 224)",
+          "oklch(80% 0.09 224)",
+          "oklch(88% 0.05 224)",
+          "oklch(95% 0.02 224)"
+        ]
+      },
+      "verified-mint": {
+        "role": "secondary",
+        "displayName": "Verified Mint",
+        "canonical": "oklch(72.2% 0.145 156)",
+        "tonalRamp": [
+          "oklch(22% 0.05 156)",
+          "oklch(33% 0.09 156)",
+          "oklch(46% 0.12 156)",
+          "oklch(59% 0.14 156)",
+          "oklch(72.2% 0.145 156)",
+          "oklch(80% 0.11 156)",
+          "oklch(88% 0.06 156)",
+          "oklch(95% 0.03 156)"
+        ]
+      },
+      "caution-ochre": {
+        "role": "tertiary",
+        "displayName": "Caution Ochre",
+        "canonical": "oklch(77.5% 0.138 78)",
+        "tonalRamp": [
+          "oklch(24% 0.05 78)",
+          "oklch(36% 0.08 78)",
+          "oklch(50% 0.11 78)",
+          "oklch(64% 0.13 78)",
+          "oklch(77.5% 0.138 78)",
+          "oklch(84% 0.10 78)",
+          "oklch(90% 0.06 78)",
+          "oklch(96% 0.02 78)"
+        ]
+      },
+      "crimson-alert": {
+        "role": "tertiary",
+        "displayName": "Crimson Alert",
+        "canonical": "oklch(66.8% 0.184 23)",
+        "tonalRamp": [
+          "oklch(22% 0.07 23)",
+          "oklch(34% 0.11 23)",
+          "oklch(46% 0.15 23)",
+          "oklch(57% 0.17 23)",
+          "oklch(66.8% 0.184 23)",
+          "oklch(76% 0.13 23)",
+          "oklch(86% 0.07 23)",
+          "oklch(95% 0.03 23)"
+        ]
+      },
+      "void-ink": {
+        "role": "neutral",
+        "displayName": "Void Ink",
+        "canonical": "oklch(15.3% 0.012 258)",
+        "tonalRamp": [
+          "oklch(15.3% 0.012 258)",
+          "oklch(22% 0.014 258)",
+          "oklch(32% 0.016 258)",
+          "oklch(44% 0.016 258)",
+          "oklch(56% 0.015 258)",
+          "oklch(68% 0.013 258)",
+          "oklch(81% 0.009 258)",
+          "oklch(93% 0.005 258)"
+        ]
+      },
+      "midnight-drafting": {
+        "role": "neutral",
+        "displayName": "Midnight Drafting",
+        "canonical": "oklch(17.4% 0.014 258)",
+        "tonalRamp": [
+          "oklch(15% 0.012 258)",
+          "oklch(17.4% 0.014 258)",
+          "oklch(27% 0.017 258)",
+          "oklch(39% 0.018 258)",
+          "oklch(52% 0.016 258)",
+          "oklch(66% 0.014 258)",
+          "oklch(80% 0.010 258)",
+          "oklch(93% 0.005 258)"
+        ]
+      },
+      "workbench-panel": {
+        "role": "neutral",
+        "displayName": "Workbench Panel",
+        "canonical": "oklch(21.6% 0.017 256)",
+        "tonalRamp": [
+          "oklch(15% 0.012 256)",
+          "oklch(21.6% 0.017 256)",
+          "oklch(30% 0.019 256)",
+          "oklch(42% 0.019 256)",
+          "oklch(55% 0.017 256)",
+          "oklch(68% 0.014 256)",
+          "oklch(81% 0.010 256)",
+          "oklch(93% 0.005 256)"
+        ]
+      },
+      "elevated-card": {
+        "role": "neutral",
+        "displayName": "Elevated Card",
+        "canonical": "oklch(25.2% 0.020 256)",
+        "tonalRamp": [
+          "oklch(16% 0.014 256)",
+          "oklch(25.2% 0.020 256)",
+          "oklch(34% 0.021 256)",
+          "oklch(46% 0.020 256)",
+          "oklch(58% 0.018 256)",
+          "oklch(70% 0.014 256)",
+          "oklch(82% 0.010 256)",
+          "oklch(94% 0.005 256)"
+        ]
+      },
+      "drafting-rule": {
+        "role": "neutral",
+        "displayName": "Drafting Rule",
+        "canonical": "oklch(30.4% 0.023 255)",
+        "tonalRamp": [
+          "oklch(18% 0.015 255)",
+          "oklch(24% 0.019 255)",
+          "oklch(30.4% 0.023 255)",
+          "oklch(43% 0.022 255)",
+          "oklch(56% 0.019 255)",
+          "oklch(69% 0.015 255)",
+          "oklch(82% 0.010 255)",
+          "oklch(94% 0.005 255)"
+        ]
+      },
+      "parchment-ice": {
+        "role": "neutral",
+        "displayName": "Parchment Ice",
+        "canonical": "oklch(93.4% 0.008 264)",
+        "tonalRamp": [
+          "oklch(18% 0.010 264)",
+          "oklch(30% 0.011 264)",
+          "oklch(43% 0.012 264)",
+          "oklch(56% 0.011 264)",
+          "oklch(69% 0.010 264)",
+          "oklch(80% 0.009 264)",
+          "oklch(88% 0.008 264)",
+          "oklch(93.4% 0.008 264)"
+        ]
+      },
+      "slate-ash": {
+        "role": "neutral",
+        "displayName": "Slate Ash",
+        "canonical": "oklch(66.9% 0.023 257)",
+        "tonalRamp": [
+          "oklch(20% 0.016 257)",
+          "oklch(31% 0.020 257)",
+          "oklch(43% 0.022 257)",
+          "oklch(55% 0.023 257)",
+          "oklch(66.9% 0.023 257)",
+          "oklch(77% 0.018 257)",
+          "oklch(86% 0.012 257)",
+          "oklch(94% 0.006 257)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline (Page Title)",
+        "purpose": "Top-level h1 page headings (20px bold), acting as the typographic ceiling of the workbench."
+      },
+      "title": {
+        "displayName": "Title (Modal & Section Header)",
+        "purpose": "Modal headers, settings section titles (16px), and navbar instance brand / tab subheadings (15px)."
+      },
+      "body": {
+        "displayName": "Body (Operational Copy)",
+        "purpose": "Root 14px UI copy and dense 13px operational text across cards, tables, options, and dialogs."
+      },
+      "label": {
+        "displayName": "Label (Field Caption & Telemetry)",
+        "purpose": "12px form captions, table headers, and muted metadata, stepping down to 11px for status badges and counters."
+      },
+      "mono": {
+        "displayName": "Mono (Code, Refs & Terminal)",
+        "purpose": "JetBrains Mono across 13px prompt/PRD editors, 12px live terminal streams, 11px git branch/PR metadata, and 10px card keys (SPEC-7)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay-float",
+        "value": "0 8px 24px rgba(0, 0, 0, 0.35)",
+        "purpose": "Structural separation reserved exclusively for transient floating layers: modal dialogs, anchored dropdown menus, and persistent bottom-right toasts."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-border-shift",
+        "value": "150ms ease",
+        "purpose": "Crisp border-color, background, and collapsible sidebar width transitions (disabled under prefers-reduced-motion: reduce)."
+      },
+      {
+        "name": "active-run-pulse",
+        "value": "1.2s ease-in-out infinite",
+        "purpose": "Opacity pulse (1 -> 0.35 -> 1) on the 7px StatusBadge indicator dot exclusively while an agent run is executing."
+      }
+    ],
+    "breakpoints": [
+      { "name": "narrow-navbar", "value": "520px" },
+      { "name": "form-stack", "value": "640px" },
+      { "name": "table-compact", "value": "760px" },
+      { "name": "compact-shell", "value": "900px" },
+      { "name": "catalog-grid", "value": "1100px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-contrast Blueprint Cobalt CTA trigger with dark ink, reserved for the single primary action on a surface.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg><span>Novo card</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; border: 1px solid #6c8cff; background: #6c8cff; color: #0d1015; font-family: 'Inter', system-ui, -apple-system, sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: border-color 0.15s, background 0.15s, filter 0.15s; } .ds-btn-primary:hover { filter: brightness(1.06); } .ds-btn-primary:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Raised Secondary, Ghost & Danger Buttons",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "Tactile 1px-bordered secondary action, destructive variant, and quiet ghost trigger responding via border/ink shift.",
+      "html": "<div class=\"ds-btn-row\"><button type=\"button\" class=\"ds-btn-default\">Novo projeto</button><button type=\"button\" class=\"ds-btn-danger\">Arquivar épico</button><button type=\"button\" class=\"ds-btn-ghost\">Cancelar</button></div>",
+      "css": ".ds-btn-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: 'Inter', system-ui, -apple-system, sans-serif; } .ds-btn-default, .ds-btn-danger, .ds-btn-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; font-family: inherit; font-size: 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s, color 0.15s; } .ds-btn-default { background: #1c222b; border: 1px solid #272f3a; color: #e6e9ef; } .ds-btn-default:hover { border-color: #6c8cff; } .ds-btn-danger { background: #1c222b; border: 1px solid #272f3a; color: #ef5f5f; } .ds-btn-danger:hover { border-color: #ef5f5f; } .ds-btn-ghost { background: transparent; border: 1px solid transparent; color: #8b95a5; } .ds-btn-ghost:hover { color: #e6e9ef; } .ds-btn-default:focus-visible, .ds-btn-danger:focus-visible, .ds-btn-ghost:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Recessed Input & Monospace TextArea",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Sunken Midnight Drafting (#0d1015) form fields nested inside Workbench Panel (#151a21), using JetBrains Mono for technical prompts and PRDs.",
+      "html": "<div class=\"ds-field-panel\"><label class=\"ds-label\"><span>Título do agente</span><input class=\"ds-input\" type=\"text\" value=\"Arquiteto técnico\" /></label><label class=\"ds-label\"><span>Prompt do agente (Markdown)</span><textarea class=\"ds-textarea\" rows=\"2\">Analise os requisitos RF-01..RF-05 e proponha decisões D1..Dn com trade-offs.</textarea></label></div>",
+      "css": ".ds-field-panel { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: #151a21; border: 1px solid #272f3a; border-radius: 10px; font-family: 'Inter', system-ui, -apple-system, sans-serif; } .ds-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 500; color: #8b95a5; } .ds-input, .ds-textarea { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #272f3a; background: #0d1015; color: #e6e9ef; transition: border-color 0.15s; } .ds-input { font-family: inherit; font-size: 14px; } .ds-textarea { font-family: 'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size: 13px; line-height: 1.5; resize: vertical; } .ds-input:focus, .ds-textarea:focus, .ds-input:focus-visible, .ds-textarea:focus-visible { outline: none; border-color: #6c8cff; }"
+    },
+    {
+      "name": "Collapsible Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "sidebar-item",
+      "description": "220px project navigation rail on Workbench Panel (#151a21) with Blueprint Cobalt Wash active state and Elevated Card hover.",
+      "html": "<aside class=\"ds-sidebar\" aria-label=\"Seções do projeto\"><a href=\"#board\" class=\"ds-nav-item\" aria-current=\"page\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M8 7v7\"/><path d=\"M12 7v4\"/><path d=\"M16 7v9\"/></svg><span>Kanban</span></a><a href=\"#discover\" class=\"ds-nav-item\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5\"/><path d=\"M9 18h6\"/><path d=\"M10 22h4\"/></svg><span>Discover</span></a><a href=\"#epics\" class=\"ds-nav-item\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z\"/><path d=\"m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65\"/><path d=\"m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65\"/></svg><span>Épicos</span></a></aside>",
+      "css": ".ds-sidebar { width: 220px; background: #151a21; border: 1px solid #272f3a; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 2px; font-family: 'Inter', system-ui, -apple-system, sans-serif; font-size: 14px; } .ds-nav-item { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 11px; border-radius: 6px; color: #8b95a5; text-decoration: none; transition: background 0.15s, color 0.15s; } .ds-nav-item:hover { background: #1c222b; color: #e6e9ef; } .ds-nav-item[aria-current='page'] { background: rgba(108, 140, 255, 0.14); color: #e6e9ef; } .ds-nav-item:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Telemetry Status Badges & Epic Pills",
+      "kind": "chip",
+      "description": "Dot-led 11px live execution badges (pulsing only while running) paired with 999px capsule pills for epic lifecycle and WebSocket status.",
+      "html": "<div class=\"ds-badges\"><span class=\"ds-status ds-status-running\">Executando</span><span class=\"ds-status ds-status-done\">Concluído</span><span class=\"ds-status ds-status-wait\">Aguardando vaga (posição 1)</span><span class=\"ds-status ds-status-fail\">Falhou</span><span class=\"ds-epic-pill\">Em execução</span><span class=\"ds-ws-pill\"><span class=\"ds-ws-dot\"></span>Tempo real</span></div>",
+      "css": "@keyframes ds-pulse { 50% { opacity: 0.35; } } .ds-badges { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; background: #151a21; border: 1px solid #272f3a; border-radius: 10px; font-family: 'Inter', system-ui, -apple-system, sans-serif; } .ds-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; } .ds-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; } .ds-status-running { color: #4fb3d9; } .ds-status-running::before { animation: ds-pulse 1.2s ease-in-out infinite; } .ds-status-done { color: #3fbf7f; } .ds-status-wait { color: #e3a940; } .ds-status-fail { color: #ef5f5f; } .ds-epic-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid #272f3a; color: #e6e9ef; background: rgba(108, 140, 255, 0.14); } .ds-ws-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: #1c222b; color: #3fbf7f; } .ds-ws-dot { width: 8px; height: 8px; border-radius: 50%; background: #3fbf7f; }"
+    },
+    {
+      "name": "Reactive Kanban Task Card",
+      "kind": "card",
+      "refersTo": "kanban-card",
+      "description": "Draggable Elevated Card (#1c222b) combining a 10px monospace card key, compact 13px title, pulsing telemetry badge, and git branch/PR metadata.",
+      "html": "<article class=\"ds-kcard\" tabindex=\"0\"><span class=\"ds-kcard-key\">SPEC-35</span><div class=\"ds-kcard-head\"><h4 class=\"ds-kcard-title\">Detectar harnesses CLI disponíveis no Runner</h4><span class=\"ds-kcard-epic\" title=\"Épico: Múltiplos Harnesses CLI\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M16.5 9.4 7.55 4.24\"/><path d=\"M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z\"/><polyline points=\"3.29 7 12 12 20.71 7\"/><line x1=\"12\" x2=\"12\" y1=\"22\" y2=\"12\"/></svg></span></div><span class=\"ds-kcard-status\">Executando</span><div class=\"ds-kcard-meta\"><svg width=\"11\" height=\"11\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><line x1=\"6\" x2=\"6\" y1=\"3\" y2=\"15\"/><circle cx=\"18\" cy=\"6\" r=\"3\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><path d=\"M18 9a9 9 0 0 1-9 9\"/></svg><span>feature/spec-35-runner-harnesses</span></div></article>",
+      "css": "@keyframes ds-card-pulse { 50% { opacity: 0.35; } } .ds-kcard { width: 260px; background: #1c222b; border: 1px solid #272f3a; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 6px; color: #e6e9ef; font-family: 'Inter', system-ui, -apple-system, sans-serif; cursor: grab; transition: border-color 0.15s; } .ds-kcard:hover { border-color: #6c8cff; } .ds-kcard:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; } .ds-kcard-key { font-family: 'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size: 10px; letter-spacing: 0.02em; color: #8b95a5; } .ds-kcard-head { display: flex; align-items: flex-start; gap: 6px; } .ds-kcard-title { margin: 0; flex: 1; font-size: 13px; font-weight: 600; line-height: 1.35; } .ds-kcard-epic { color: #8b95a5; margin-top: 2px; display: inline-flex; } .ds-kcard-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: #4fb3d9; } .ds-kcard-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: ds-card-pulse 1.2s ease-in-out infinite; } .ds-kcard-meta { display: flex; align-items: center; gap: 4px; font-family: 'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size: 11px; color: #8b95a5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }"
+    },
+    {
+      "name": "Live Agent Terminal",
+      "kind": "custom",
+      "refersTo": "terminal-screen",
+      "description": "Recessed Void Ink (#0a0c10) preformatted log viewport in 12px JetBrains Mono with semantic stream coloring for system, stdout, and stderr.",
+      "html": "<pre class=\"ds-terminal\"><span class=\"ds-term-sys\">[worktree] ~/.agentic-runner/worktrees/agentic-dev/cards/SPEC-35\n</span><span class=\"ds-term-out\">$ uv run pytest tests/test_harnesses.py\n14 passed in 0.82s\n</span><span class=\"ds-term-err\">[warn] permission_denied: git push bloqueado (exige agente com escrita)</span></pre>",
+      "css": ".ds-terminal { margin: 0; padding: 12px; background: #0a0c10; border: 1px solid #272f3a; border-radius: 6px; font-family: 'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; color: #e6e9ef; } .ds-term-sys { color: #4fb3d9; } .ds-term-out { color: #e6e9ef; } .ds-term-err { color: #ef5f5f; }"
+    },
+    {
+      "name": "Structured Grilling Question Card",
+      "kind": "custom",
+      "refersTo": "panel",
+      "description": "Discover and Technical Refinement decision form pairing a Blueprint Cobalt Wash topic chip with 1px Cobalt-bordered selected options and Verified Mint recommendations.",
+      "html": "<div class=\"ds-qcard\"><div class=\"ds-qlegend\"><span class=\"ds-qchip\">Escopo</span>Qual estratégia de detecção de harnesses usar no Runner?</div><label class=\"ds-qopt ds-qopt-chosen\"><input type=\"radio\" name=\"ds-q\" checked /><span><strong>Detecção automática na conexão</strong><span class=\"ds-qrec\">Recomendada</span><br /><span class=\"ds-qmuted\">Inspeciona binários no PATH ao conectar e sob demanda, sem configuração manual.</span></span></label><label class=\"ds-qopt\"><input type=\"radio\" name=\"ds-q\" /><span><strong>Declaração manual em config.toml</strong><br /><span class=\"ds-qmuted\">Exige listar cada binário habilitado por máquina.</span></span></label></div>",
+      "css": ".ds-qcard { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: #151a21; border: 1px solid #272f3a; border-radius: 10px; color: #e6e9ef; font-family: 'Inter', system-ui, -apple-system, sans-serif; } .ds-qlegend { font-weight: 600; font-size: 14px; margin-bottom: 4px; } .ds-qchip { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; color: #6c8cff; background: rgba(108, 140, 255, 0.14); vertical-align: middle; } .ds-qopt { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 6px; border: 1px solid transparent; font-size: 13px; cursor: pointer; transition: background 0.15s, border-color 0.15s; } .ds-qopt:hover { background: #1c222b; } .ds-qopt-chosen { border-color: #6c8cff; } .ds-qrec { margin-left: 6px; font-size: 11px; color: #3fbf7f; } .ds-qmuted { font-size: 12px; color: #8b95a5; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Spec-Driven Workbench",
+    "overview": "Agentic Dev behaves like a nocturnal drafting bench for software engineers orchestrating GitHub repositories, numbered PRDs, versioned ADRs, reactive Kanban boards, and live CLI agent streams. Its posture is technical, dense, calm, and instrumental: cool dark-slate planes step predictably in luminance, `1px` borders divide space with blueprint clarity, and color stays quiet until focus or live runner telemetry demands attention.\n\nThe system rejects \"AI glow\", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components (`frontend/src/styles/theme.ts`, `frontend/src/styles/GlobalStyles.ts`, `frontend/src/styles/ui.ts`), with all UI copy in direct Brazilian Portuguese (`pt-BR`).",
+    "keyCharacteristics": [
+      "Five-step dark slate luminance ladder (`Void Ink` to `Elevated Card`) framed by `1px` `Drafting Rule` borders.",
+      "Tactile, high-signal controls with compact metrics and crisp `150ms` border-shift feedback.",
+      "Dual-voice typography pairing `Inter` (`12px–20px`) for UI chrome with `JetBrains Mono` (`10px–13px`) for keys, git refs, specs, and logs.",
+      "Strict color semantics: `Blueprint Cobalt` marks focus and primary action; four telemetry hues report live execution, queue, and stream state.",
+      "Flat-at-rest surfaces across the workspace, reserving one structural shadow exclusively for floating overlays."
+    ],
+    "rules": [
+      {
+        "name": "The Cobalt Focus Rule",
+        "body": "`Blueprint Cobalt` is reserved strictly for the single primary CTA on a surface, links, `:focus-visible` outlines, and active border highlights; resting containers never wear filled accent backgrounds.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Signal Rule",
+        "body": "Operational hues (`Stream Sky`, `Verified Mint`, `Caution Ochre`, `Crimson Alert`) encode live system state — execution, queues, connectivity, conflicts, and stream channels — never decorative tags.",
+        "section": "colors"
+      },
+      {
+        "name": "The 20px Ceiling Rule",
+        "body": "Page titles cap at `20px` bold (`h1`) and section/modal headers at `15px–16px`, preserving vertical room for boards, diffs, and streams.",
+        "section": "typography"
+      },
+      {
+        "name": "The Monospace Contract Rule",
+        "body": "Card keys (`SPEC-7`), git branches, PR refs, `<TextArea>` prompt/PRD editors, inline `<code>`, and `<Terminal>` logs always use `JetBrains Mono` (`10px–13px`).",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-At-Rest Rule",
+        "body": "Resting surfaces (`Navbar`, `Sidebar`, `Panel`, `Column`, `CardBox`, `QuestionCard`) carry zero `box-shadow`; depth comes strictly from the five dark luminance steps and `1px` `Drafting Rule` borders.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Structural Overlay Shadow Rule",
+        "body": "`Overlay Float` (`0 8px 24px rgba(0, 0, 0, 0.35)`) appears only on transient layers floating above document flow (modals, dropdowns, toasts).",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** author all styles via Styled Components consuming `frontend/src/styles/theme.ts` tokens.",
+      "**Do** recess `<Input>` and `<TextArea>` (`Midnight Drafting`) inside `Workbench Panel` containers and raise interactive cards/buttons (`Elevated Card`) above them.",
+      "**Do** use `JetBrains Mono` (`10px–13px`) for card keys, git branches, PR refs, prompt/Markdown editors, inline code, and terminal logs.",
+      "**Do** signal hover, focus, and active states via `1px` `Blueprint Cobalt` borders and `Blueprint Cobalt Wash` tints while honoring `prefers-reduced-motion: reduce`.",
+      "**Do** write all UI labels, statuses, tooltips, empty states, and errors in direct, technical `pt-BR`."
+    ],
+    "donts": [
+      "**Don't** use Tailwind CSS classes or utility stylesheets anywhere in `frontend/`.",
+      "**Don't** add `box-shadow`, `backdrop-filter` blur, or decorative gradients to resting panels, columns, cards, or buttons.",
+      "**Don't** use `Blueprint Cobalt` or semantic telemetry hues as decorative headers or non-status category tags.",
+      "**Don't** exceed the `20px` `Headline` ceiling or loosen the `4px`-grid workbench density into marketing layouts.",
+      "**Don't** animate resting surfaces; continuous motion belongs exclusively to active execution indicators."
+    ]
+  }
+}

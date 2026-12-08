@@ -87,3 +87,12 @@ postgres_data/
 /graphify-out/*
 !/graphify-out/graph.json
 !/graphify-out/manifest.json
+
+# Impeccable local/runtime state (keep shared .impeccable configs tracked)
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+.impeccable/hook.pending.json
+**/.impeccable/live/app-root.json
+**/.impeccable/live/roots.json
+**/.impeccable/live/inject-journal.json
+**/.impeccable/live/sessions/

@@ -48,7 +48,10 @@ jobs:
               - 'runner/**'
             frontend:
               - *workflow
-              - 'frontend/**'
+              # Exclude Impeccable config/context artifacts inside frontend/ via inline picomatch
+              # extglob (standalone '!...' entries in dorny/paths-filter are OR-combined by default).
+              - 'frontend/!(.impeccable|PRODUCT.md|DESIGN.md)'
+              - 'frontend/!(.impeccable|PRODUCT.md|DESIGN.md)/**'
 
   backend:
     name: Backend (pytest, mypy)
