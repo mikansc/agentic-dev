@@ -89,6 +89,8 @@ describe('ReportView', () => {
     const card = screen.getByRole('article', { name: 'Tarefa Tela de login' });
     expect(within(card).getByLabelText('Resposta de Analyst')).toHaveTextContent('Final scope');
     expect(within(card).getByText(/abcdef1/)).toBeInTheDocument();
+    expect(getComputedStyle(within(card).getByText('feature/login')).fontFamily).toContain('JetBrains Mono');
+    expect(getComputedStyle(within(card).getByText('abcdef1')).fontFamily).toContain('JetBrains Mono');
     expect(within(card).getByText('Atende: RF-01, D1')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Histórico de arquivamento' })).toBeInTheDocument();
   });

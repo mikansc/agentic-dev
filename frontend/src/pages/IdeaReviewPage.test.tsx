@@ -42,6 +42,20 @@ describe('IdeaReviewPage', () => {
     expect(screen.getByLabelText('PRD')).toHaveValue(draft.prd);
   });
 
+  it('navigates between the PRD tabs with the arrow keys', async () => {
+    renderPage(makeIdea({ draft }));
+    const edit = await screen.findByRole('tab', { name: 'Editar' });
+    edit.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Visualizar' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Visualizar' })).toHaveFocus();
+  });
+
+  it('shows the objective in the interface font', async () => {
+    renderPage(makeIdea({ draft }));
+    expect(getComputedStyle(await screen.findByLabelText('Objetivo')).fontFamily).toContain('Inter');
+  });
+
   it('goes back to the chat without calling the API', async () => {
     const confirm = vi.spyOn(api, 'confirmIdea');
     renderPage(makeIdea({ draft }));

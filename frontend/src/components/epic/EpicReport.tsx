@@ -4,7 +4,7 @@ import { useState } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, CodeBlock, DescriptionList, ErrorText, InlineCode, Muted, PageHeader, Panel, Row, Table, TableContainer, Td, Th } from '../ui';
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { Markdown } from '../common/Markdown';
@@ -27,6 +27,7 @@ const PrintStyles = createGlobalStyle`
     [data-print-root], [data-print-root] * { visibility: visible; }
     [data-print-root] { position: absolute; inset: 0 auto auto 0; width: 100%; border: none; background: #fff; }
     [data-print-root] pre { max-height: none !important; color: #000; background: #f4f4f4; }
+    [data-print-root] [data-table-scroll] { overflow: visible; }
     [data-no-print] { display: none !important; }
   }
 `;
@@ -39,34 +40,11 @@ const Section = styled.section`
   h4 { margin: 0; font-size: 13px; }
 `;
 
-const Facts = styled.dl`
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px 16px;
-  margin: 0;
-  dt { color: ${({ theme }) => theme.colors.textMuted}; font-size: 12px; }
-  dd { margin: 0; }
-`;
-
-const Pre = styled.pre<{ $collapsed: boolean }>`
-  margin: 0;
-  padding: 8px 10px;
+const Pre = styled(CodeBlock)<{ $collapsed: boolean }>`
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
-  background: ${({ theme }) => theme.colors.bg};
-  border-radius: ${({ theme }) => theme.radii.sm};
   max-height: ${({ $collapsed }) => ($collapsed ? '20em' : 'none')};
-  overflow: hidden;
-`;
-
-const Table = styled.table`
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid ${({ theme }) => theme.colors.border}; }
-  th { color: ${({ theme }) => theme.colors.textMuted}; font-weight: 500; font-size: 12px; }
+  overflow: ${({ $collapsed }) => ($collapsed ? 'hidden' : 'auto')};
 `;
 
 const Item = styled.article`
@@ -143,20 +121,20 @@ export function ReportView({ report }: { report: Report }) {
   return (
     <Panel data-print-root style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <PrintStyles />
-      <Row $justify="space-between" style={{ alignItems: 'flex-start' }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{epic.title}</h2>
-          {epic.objective && <Muted>{epic.objective}</Muted>}
-        </div>
-        <Row data-no-print>
-          <Button onClick={() => window.print()}>
-            <Printer size={14} /> Imprimir
-          </Button>
-          <EpicActions epic={epic} />
-        </Row>
-      </Row>
+      <PageHeader
+        title={epic.title}
+        description={epic.objective || undefined}
+        actions={
+          <Row data-no-print>
+            <Button onClick={() => window.print()}>
+              <Printer size={14} /> Imprimir
+            </Button>
+            <EpicActions epic={epic} />
+          </Row>
+        }
+      />
 
-      <Facts>
+      <DescriptionList>
         <dt>Projeto</dt>
         <dd>{report.project.name}</dd>
         <dt>Estado</dt>
@@ -169,7 +147,7 @@ export function ReportView({ report }: { report: Report }) {
         <dd>{authorLabel(epic.archived_by, epic.archived_by_legacy)}</dd>
         <dt>Motivo</dt>
         <dd>{epic.archive_reason ?? '—'}</dd>
-      </Facts>
+      </DescriptionList>
 
       <Section aria-labelledby="report-prd">
         <Row $justify="space-between">
@@ -200,32 +178,34 @@ export function ReportView({ report }: { report: Report }) {
         {report.run_summary.length === 0 ? (
           <Muted>Nenhuma execução.</Muted>
         ) : (
-          <Table aria-labelledby="report-summary">
-            <thead>
-              <tr>
-                <th>Coluna / job</th>
-                <th>Total</th>
-                <th>Sucesso</th>
-                <th>Falha</th>
-                <th>Canceladas</th>
-                <th>Não executadas</th>
-                <th>Duração</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.run_summary.map((item) => (
-                <tr key={`${item.scope}-${item.target}`}>
-                  <td>{targetLabel(item)}</td>
-                  <td>{item.total}</td>
-                  <td>{item.success}</td>
-                  <td>{item.failed}</td>
-                  <td>{item.cancelled}</td>
-                  <td>{item.skipped}</td>
-                  <td>{formatDuration(item.duration_seconds)}</td>
+          <TableContainer data-table-scroll>
+            <Table aria-labelledby="report-summary">
+              <thead>
+                <tr>
+                  <Th>Coluna / job</Th>
+                  <Th>Total</Th>
+                  <Th>Sucesso</Th>
+                  <Th>Falha</Th>
+                  <Th>Canceladas</Th>
+                  <Th>Não executadas</Th>
+                  <Th>Duração</Th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {report.run_summary.map((item) => (
+                  <tr key={`${item.scope}-${item.target}`}>
+                    <Td>{targetLabel(item)}</Td>
+                    <Td $numeric>{item.total}</Td>
+                    <Td $numeric>{item.success}</Td>
+                    <Td $numeric>{item.failed}</Td>
+                    <Td $numeric>{item.cancelled}</Td>
+                    <Td $numeric>{item.skipped}</Td>
+                    <Td $numeric>{formatDuration(item.duration_seconds)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </TableContainer>
         )}
       </Section>
 
@@ -244,7 +224,12 @@ export function ReportView({ report }: { report: Report }) {
             ) : null}
             {(card.branch_name || card.commit_hash) && (
               <Muted>
-                {card.branch_name} {card.commit_hash && `· ${card.commit_hash.slice(0, 7)}`}
+                {card.branch_name && <InlineCode>{card.branch_name}</InlineCode>}{' '}
+                {card.commit_hash && (
+                  <>
+                    · <InlineCode>{card.commit_hash.slice(0, 7)}</InlineCode>
+                  </>
+                )}
               </Muted>
             )}
             <RunResults runs={card.latest_runs} />
@@ -255,18 +240,20 @@ export function ReportView({ report }: { report: Report }) {
       {report.archive_history.length > 0 && (
         <Section aria-labelledby="report-history">
           <h3 id="report-history">Histórico de arquivamento</h3>
-          <Table aria-labelledby="report-history">
-            <tbody>
-              {report.archive_history.map((event, i) => (
-                <tr key={i}>
-                  <td>{ACTION_LABELS[event.action]}</td>
-                  <td>{formatDate(event.created_at)}</td>
-                  <td>{authorLabel(event.actor, event.actor_legacy)}</td>
-                  <td>{event.reason ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <TableContainer data-table-scroll>
+            <Table aria-labelledby="report-history">
+              <tbody>
+                {report.archive_history.map((event, i) => (
+                  <tr key={i}>
+                    <Td>{ACTION_LABELS[event.action]}</Td>
+                    <Td>{formatDate(event.created_at)}</Td>
+                    <Td>{authorLabel(event.actor, event.actor_legacy)}</Td>
+                    <Td>{event.reason ?? '—'}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </TableContainer>
         </Section>
       )}
     </Panel>

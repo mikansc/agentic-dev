@@ -7,17 +7,10 @@ import { useBoards } from '../../hooks/useBoards';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { epicBoardPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, ErrorText, Muted, Panel, Row, Table, TableContainer, Td, Th } from '../../styles/ui';
 import type { Epic, EpicJobAction } from '../../types/api';
 import { Terminal } from '../terminal/Terminal';
 import { EpicProgressBar } from './EpicsView';
-
-const Table = styled.table`
-  border-collapse: collapse;
-  font-size: 13px;
-  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid ${({ theme }) => theme.colors.border}; }
-  th { color: ${({ theme }) => theme.colors.textMuted}; font-weight: 500; font-size: 12px; }
-`;
 
 const BoardLink = styled(Link)`
   display: inline-flex;
@@ -161,24 +154,26 @@ export function TasksTab({ epic }: { epic: Epic }) {
         {data ? <EpicProgressBar done={data.done} total={data.total} /> : <Muted>Carregando…</Muted>}
       </Row>
       {data && data.by_column.length > 0 && (
-        <Table aria-label="Cards por coluna">
-          <thead>
-            <tr>
-              <th>Quadro</th>
-              <th>Coluna</th>
-              <th>Cards</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.by_column.map((item) => (
-              <tr key={`${item.board_id}-${item.column}`}>
-                <td>{item.board_name}</td>
-                <td>{item.column_name}</td>
-                <td>{item.count}</td>
+        <TableContainer>
+          <Table aria-label="Cards por coluna">
+            <thead>
+              <tr>
+                <Th>Quadro</Th>
+                <Th>Coluna</Th>
+                <Th>Cards</Th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
+            </thead>
+            <tbody>
+              {data.by_column.map((item) => (
+                <tr key={`${item.board_id}-${item.column}`}>
+                  <Td>{item.board_name}</Td>
+                  <Td>{item.column_name}</Td>
+                  <Td $numeric>{item.count}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </TableContainer>
       )}
       {data && data.total === 0 && (
         <Muted>Os cards deste épico aparecem aqui assim que forem criados no Kanban, vinculados ao épico.</Muted>

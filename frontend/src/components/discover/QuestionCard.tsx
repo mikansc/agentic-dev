@@ -1,7 +1,7 @@
 import { Send } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
-import { Button, Input, Muted } from '../../styles/ui';
+import { Badge, Button, Input, Muted } from '../../styles/ui';
 import type { DiscoverAnswer, DiscoverQuestion } from '../../types/api';
 
 const Card = styled.form`
@@ -22,18 +22,6 @@ const Question = styled.fieldset`
   flex-direction: column;
   gap: 6px;
   legend { padding: 0; margin-bottom: 6px; font-weight: 600; font-size: 14px; }
-`;
-
-const Chip = styled.span`
-  display: inline-block;
-  margin-right: 8px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 500;
-  color: ${({ theme }) => theme.colors.primary};
-  background: ${({ theme }) => theme.colors.primaryMuted};
-  vertical-align: middle;
 `;
 
 const Option = styled.label<{ $chosen?: boolean }>`
@@ -102,7 +90,7 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
           return (
             <div key={index}>
               <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
-                <Chip>{q.header}</Chip>
+                <Badge $tone="primary" style={{ marginRight: 8 }}>{q.header}</Badge>
                 {q.question}
               </div>
               {chosen.length > 0 ? (
@@ -140,7 +128,7 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
         return (
           <Question key={index}>
             <legend>
-              <Chip>{q.header}</Chip>
+              <Badge $tone="primary" style={{ marginRight: 8 }}>{q.header}</Badge>
               {q.question}
             </legend>
             {q.options.map((option) => {
