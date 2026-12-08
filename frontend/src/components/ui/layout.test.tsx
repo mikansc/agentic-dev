@@ -1,11 +1,11 @@
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { theme } from '../../styles/theme';
-import { Panel, Row } from './layout';
+import { PageHeader, Panel, Row, SectionHeader, Stack } from './layout';
 
-/** Renders the component server-side and returns the CSS rules styled-components emitted. */
+/** Renderiza no servidor e devolve as tags `<style data-styled>` emitidas. */
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
   try {
@@ -21,6 +21,42 @@ function renderWithTheme(ui: ReactElement) {
 }
 
 describe('layout primitives', () => {
+  it('emits CSS inside style[data-styled] tags', () => {
+    expect(cssOf(<Stack>conteúdo</Stack>)).toContain('data-styled');
+  });
+
+  it('Stack is a vertical flex column with a 12px default gap', () => {
+    const css = cssOf(<Stack>conteúdo</Stack>);
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('gap:12px');
+    expect(css).toContain('align-items:stretch');
+  });
+
+  it('Stack applies $gap, $align and $maxWidth as styles, not DOM attributes', () => {
+    const css = cssOf(
+      <Stack $gap={4} $align="flex-start" $maxWidth={640}>
+        conteúdo
+      </Stack>,
+    );
+    expect(css).toContain('gap:16px');
+    expect(css).toContain('align-items:flex-start');
+    expect(css).toContain('max-width:640px');
+
+    expect(cssOf(<Stack $maxWidth="900px">conteúdo</Stack>)).toContain('max-width:900px');
+
+    const { container } = renderWithTheme(
+      <Stack $gap={4} $align="center" $maxWidth={640}>
+        conteúdo
+      </Stack>,
+    );
+    const stack = container.firstElementChild as HTMLElement;
+    expect(stack.tagName).toBe('DIV');
+    expect(stack).not.toHaveAttribute('$gap');
+    expect(stack).not.toHaveAttribute('$align');
+    expect(stack).not.toHaveAttribute('$maxWidth');
+  });
+
   it('Row is a wrapping flex row with an 8px default gap', () => {
     const css = cssOf(<Row>conteúdo</Row>);
     expect(css).toContain('display:flex');
@@ -30,25 +66,125 @@ describe('layout primitives', () => {
     expect(css).toContain('flex-wrap:wrap');
   });
 
-  it('Row forwards $gap and $justify as styles, not DOM attributes', () => {
-    const css = cssOf(<Row $gap={3} $justify="space-between">conteúdo</Row>);
+  it('Row forwards $gap, $justify, $align and $wrap as styles, not DOM attributes', () => {
+    const css = cssOf(
+      <Row $gap={3} $justify="space-between" $align="flex-start" $wrap={false}>
+        conteúdo
+      </Row>,
+    );
     expect(css).toContain('gap:12px');
     expect(css).toContain('justify-content:space-between');
+    expect(css).toContain('align-items:flex-start');
+    expect(css).toContain('flex-wrap:nowrap');
 
-    const { container } = renderWithTheme(<Row $gap={3}>conteúdo</Row>);
+    const { container } = renderWithTheme(
+      <Row $gap={3} $align="flex-start">
+        conteúdo
+      </Row>,
+    );
     const row = container.firstElementChild as HTMLElement;
     expect(row.tagName).toBe('DIV');
     expect(row).not.toHaveAttribute('$gap');
+    expect(row).not.toHaveAttribute('$align');
   });
 
-  it('Panel renders a surface section with border and 16px padding', () => {
+  it('Panel keeps the surface defaults and renders a section', () => {
     const css = cssOf(<Panel>painel</Panel>);
     expect(css).toContain('background:#151a21');
     expect(css).toContain('border:1px solid #272f3a');
     expect(css).toContain('border-radius:10px');
     expect(css).toContain('padding:16px');
+    expect(css).not.toContain('display:flex');
 
     const { container } = renderWithTheme(<Panel>painel</Panel>);
     expect(container.firstElementChild?.tagName).toBe('SECTION');
+  });
+
+  it('Panel $gap turns it into a flex column with the requested spacing', () => {
+    const css = cssOf(<Panel $gap={3}>painel</Panel>);
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('gap:12px');
+
+    const { container } = renderWithTheme(<Panel $gap={3}>painel</Panel>);
+    expect(container.firstElementChild).not.toHaveAttribute('$gap');
+  });
+
+  it('PageHeader renders an h1 capped at 20px/700 with optional slots', () => {
+    const css = cssOf(
+      <PageHeader
+        title="Projetos"
+        description="Todos os projetos"
+        actions={<button type="button">Novo</button>}
+        backLink={<a href="/voltar">Voltar</a>}
+      />,
+    );
+    expect(css).toContain('font-size:20px');
+    expect(css).toContain('font-weight:700');
+    expect(css).toContain('line-height:1.3');
+
+    renderWithTheme(
+      <PageHeader
+        title="Projetos"
+        description="Todos os projetos"
+        actions={<button type="button">Novo</button>}
+        backLink={<a href="/voltar">Voltar</a>}
+      />,
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Projetos' })).toBeInTheDocument();
+    expect(screen.getByText('Todos os projetos')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Novo' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Voltar' })).toHaveAttribute('href', '/voltar');
+  });
+
+  it('PageHeader omits optional slots when they are not provided', () => {
+    const { container } = renderWithTheme(<PageHeader title="Projetos" />);
+    const header = container.firstElementChild as HTMLElement;
+    expect(header.tagName).toBe('HEADER');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(header.querySelector('p')).toBeNull();
+  });
+
+  it('SectionHeader defaults to a 16px h2 and honors level 3 as a 15px h3', () => {
+    const h2Css = cssOf(<SectionHeader title="Configurações" />);
+    expect(h2Css).toContain('font-size:16px');
+    expect(h2Css).toContain('font-weight:600');
+    expect(h2Css).not.toContain('border-bottom');
+
+    const { container: h2Container } = renderWithTheme(<SectionHeader title="Configurações" />);
+    expect(h2Container.firstElementChild?.tagName).toBe('HEADER');
+    expect(screen.getByRole('heading', { level: 2, name: 'Configurações' })).toBeInTheDocument();
+
+    const h3Css = cssOf(<SectionHeader title="Detalhes" level={3} />);
+    expect(h3Css).toContain('font-size:15px');
+
+    renderWithTheme(<SectionHeader title="Detalhes" level={3} />);
+    expect(screen.getByRole('heading', { level: 3, name: 'Detalhes' })).toBeInTheDocument();
+  });
+
+  it('SectionHeader supports description, actions and $bordered', () => {
+    const css = cssOf(
+      <SectionHeader
+        title="Configurações"
+        description="Ajustes do projeto"
+        actions={<button type="button">Editar</button>}
+        $bordered
+      />,
+    );
+    expect(css).toContain('border-bottom:1px solid #272f3a');
+    expect(css).toContain('padding-bottom:8px');
+
+    const { container } = renderWithTheme(
+      <SectionHeader
+        title="Configurações"
+        description="Ajustes do projeto"
+        actions={<button type="button">Editar</button>}
+        $bordered
+      />,
+    );
+    expect(screen.getByText('Ajustes do projeto')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editar' })).toBeInTheDocument();
+    expect(container.firstElementChild).not.toHaveAttribute('$bordered');
   });
 });
