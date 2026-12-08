@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { useUserMutations } from '../../hooks/useUsers';
 import { errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted } from '../../styles/ui';
+import { Button, ErrorText, Input, Label, Muted } from '../../components/ui';
 import type { UserRole } from '../../types/api';
 
 export const ROLE_LABELS: Record<UserRole, string> = { admin: 'Administrador', member: 'Membro' };
