@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ChevronRight, Link2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import styled, { keyframes, type DefaultTheme } from 'styled-components';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
@@ -10,6 +10,7 @@ import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge } from '../agents/AgentCatalog';
+import { Badge, StatusDotBadge, type StatusTone } from '../ui';
 
 export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   pending: 'Na fila',
@@ -20,38 +21,25 @@ export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   skipped: 'Não executado',
 };
 
-function color(status: ChainStepStatus, theme: DefaultTheme): string {
+function statusTone(status: ChainStepStatus): StatusTone {
   switch (status) {
     case 'running':
-      return theme.colors.info;
+      return 'info';
     case 'success':
-      return theme.colors.success;
+      return 'success';
     case 'failed':
-      return theme.colors.danger;
+      return 'danger';
     case 'cancelled':
-      return theme.colors.warning;
+      return 'warning';
     default:
-      return theme.colors.textMuted;
+      return 'neutral';
   }
 }
 
-const pulse = keyframes`50% { opacity: 0.35; }`;
-
-export const Status = styled.span<{ $status: ChainStepStatus }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: ${({ $status, theme }) => color($status, theme)};
-  &::before {
-    content: '';
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-    animation: ${({ $status }) => ($status === 'running' ? pulse : 'none')} 1.2s ease-in-out infinite;
-  }
-`;
+/** Keeps the public `Status` export consumed by CardChain, now backed by the DS status dot. */
+export function Status({ $status, ...rest }: { $status: ChainStepStatus } & React.HTMLAttributes<HTMLSpanElement>) {
+  return <StatusDotBadge $tone={statusTone($status)} $pulse={$status === 'running'} {...rest} />;
+}
 
 const Jobs = styled.div`
   display: flex;
@@ -117,14 +105,6 @@ const UsageLine = styled.span`
   font-variant-numeric: tabular-nums;
 `;
 
-const UsageTag = styled.span`
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.warning};
-`;
-
 const USAGE_TAGS: Partial<Record<RunUsage['state'], string>> = { partial: 'consumo parcial', none: 'sem dados de uso' };
 
 const runTokens = (u: RunUsage) => u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens;
@@ -148,7 +128,7 @@ function RunUsageLine({ usage }: { usage: RunUsage }) {
         {usage.cost_usd !== null && `${formatUsd(usage.cost_usd)} · `}
         {usage.state !== 'none' && `${formatTokens(runTokens(usage))} tokens`}
       </UsageLine>
-      {tag && <UsageTag>{tag}</UsageTag>}
+      {tag && <Badge $tone="warning">{tag}</Badge>}
     </Row>
   );
 }
