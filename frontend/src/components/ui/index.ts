@@ -6,3 +6,5 @@ export * from './segmented';
 export * from './tabs';
 export * from './dropdown';
 export * from './modal';
+export * from './badge';
+export * from './notice';
