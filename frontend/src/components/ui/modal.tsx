@@ -1,7 +1,10 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { Button } from './button';
+import { Input, Label } from './form';
+import { Row } from './layout';
+import { ErrorText, Muted } from './typography';
 
 /** Larguras de `Modal` em pixels, por chave de `$size`. */
 const MODAL_WIDTHS = { sm: '440px', md: '600px', lg: '960px' } as const;
@@ -171,5 +174,163 @@ export function Modal({ title, onClose, children, $size = 'lg' }: ModalProps) {
         <Body>{children}</Body>
       </Dialog>
     </Backdrop>
+  );
+}
+
+export interface ConfirmDialogProps {
+  /** Título do diálogo e nome acessível. */
+  title: string;
+  /** Mensagem principal, normalmente texto simples sobre a ação a confirmar. */
+  message: ReactNode;
+  /** Texto do botão de confirmação. */
+  confirmLabel: string;
+  /** Chamado ao confirmar a ação. */
+  onConfirm: () => void;
+  /** Chamado ao cancelar pelo botão, pelo backdrop ou por `Escape`. */
+  onCancel: () => void;
+  /** Desabilita a confirmação enquanto a ação está em andamento. */
+  pending?: boolean;
+  /** Usa a variante de perigo no botão de confirmação. */
+  danger?: boolean;
+  /** Erro da ação, anunciado em `role="alert"` abaixo da mensagem. */
+  error?: string | null;
+  /** Conteúdo adicional entre a mensagem e os botões. */
+  children?: ReactNode;
+  /** Ícone opcional exibido antes do texto de confirmação. */
+  confirmIcon?: ReactNode;
+}
+
+/**
+ * Confirmação simples de uma ação, com mensagem, erro e botões de ação.
+ *
+ * Mantém todas as props históricas de `components/common/ConfirmDialog` e usa
+ * `$size="sm"` (440px) para uma proporção mais ergonômica. `children` permite
+ * detalhar a mensagem e `confirmIcon` acompanha o rótulo do botão principal.
+ */
+export function ConfirmDialog({
+  title,
+  message,
+  confirmLabel,
+  onConfirm,
+  onCancel,
+  pending,
+  danger,
+  error,
+  children,
+  confirmIcon,
+}: ConfirmDialogProps) {
+  return (
+    <Modal title={title} onClose={onCancel} $size="sm">
+      <Muted style={{ fontSize: 13 }}>{message}</Muted>
+      {children}
+      {error && <ErrorText role="alert">{error}</ErrorText>}
+      <Row $justify="flex-end">
+        <Button type="button" onClick={onCancel}>
+          Cancelar
+        </Button>
+        <Button type="button" $variant={danger ? 'danger' : 'primary'} onClick={onConfirm} disabled={pending}>
+          {confirmIcon}
+          {confirmLabel}
+        </Button>
+      </Row>
+    </Modal>
+  );
+}
+
+export interface TypedConfirmDialogProps {
+  /** Título do diálogo e nome acessível. */
+  title: string;
+  /** Texto de apoio exibido antes do campo de confirmação. */
+  description?: ReactNode;
+  /** Conteúdo adicional exibido entre a descrição e o campo. */
+  children?: ReactNode;
+  /** Texto exato que libera a confirmação; `null` bloqueia a ação. */
+  expectedText: string | null;
+  /** Rótulo do campo de digitação. */
+  inputLabel: ReactNode;
+  /** Texto do botão de confirmação. */
+  confirmLabel: string;
+  /** Ícone opcional exibido antes do texto de confirmação. */
+  confirmIcon?: ReactNode;
+  /** Recebe o texto digitado quando a confirmação é acionada. */
+  onConfirm: (typed: string) => void;
+  /** Chamado ao cancelar pelo botão, pelo backdrop ou por `Escape`. */
+  onCancel: () => void;
+  /** Desabilita a confirmação e o campo enquanto a ação está em andamento. */
+  pending?: boolean;
+  /** Erro da ação, anunciado em `role="alert"`. */
+  error?: string | null;
+  /** Explica por que a ação está bloqueada; quando definido, exibe o aviso em `role="status"`. */
+  blockedMessage?: ReactNode;
+}
+
+/** Aviso exibido quando `expectedText` é `null` e nenhum `blockedMessage` foi informado. */
+export const TYPED_CONFIRM_BLOCKED_MESSAGE =
+  'Não foi possível identificar o texto de confirmação: a ação está bloqueada.';
+
+/**
+ * Confirmação destrutiva que exige digitar um texto exato para liberar a ação.
+ *
+ * O botão de confirmação só habilita quando `typed.trim()` é igual a
+ * `expectedText.trim()`. Quando `expectedText` é `null` ou `blockedMessage` está
+ * definido, o campo não é exibido e o motivo aparece em uma região
+ * `role="status"`, anunciada por leitores de tela. `onConfirm` recebe o texto
+ * digitado sem normalização.
+ */
+export function TypedConfirmDialog({
+  title,
+  description,
+  children,
+  expectedText,
+  inputLabel,
+  confirmLabel,
+  confirmIcon,
+  onConfirm,
+  onCancel,
+  pending,
+  error,
+  blockedMessage,
+}: TypedConfirmDialogProps) {
+  const inputId = useId();
+  const [typed, setTyped] = useState('');
+  const blocked = expectedText === null || blockedMessage !== undefined;
+  const matches = expectedText !== null && typed.trim() === expectedText.trim();
+
+  return (
+    <Modal title={title} onClose={onCancel} $size="sm">
+      {description && <Muted style={{ fontSize: 13 }}>{description}</Muted>}
+      {children}
+      {blocked ? (
+        <ErrorText role="status">{blockedMessage ?? TYPED_CONFIRM_BLOCKED_MESSAGE}</ErrorText>
+      ) : (
+        <Label htmlFor={inputId}>
+          {inputLabel}
+          <Input
+            id={inputId}
+            value={typed}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+            disabled={pending}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        </Label>
+      )}
+      {error && <ErrorText role="alert">{error}</ErrorText>}
+      <Row $justify="flex-end">
+        <Button type="button" onClick={onCancel}>
+          Cancelar
+        </Button>
+        <Button
+          type="button"
+          $variant="danger"
+          onClick={() => onConfirm(typed)}
+          disabled={blocked || !matches || pending}
+        >
+          {confirmIcon}
+          {confirmLabel}
+        </Button>
+      </Row>
+    </Modal>
   );
 }
