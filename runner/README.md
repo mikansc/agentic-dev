@@ -17,7 +17,36 @@ cd runner && uv sync
 ```
 
 Pré-requisitos: [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com push e merge nos
-repositórios, e o Claude Code (`claude`) no PATH.
+repositórios e, no `PATH`, o CLI do harness usado pelos modelos dos agentes (ver [Harnesses CLI](#harnesses-cli)).
+O `setup` não pergunta nada sobre harness.
+
+## Harnesses CLI
+
+O runner executa os agentes pelo CLI do harness escolhido no modelo do catálogo e não guarda credenciais
+dele: cada CLI usa o login local da máquina.
+
+| Harness | Executável | Autenticação | Observações |
+| --- | --- | --- | --- |
+| `claude` (Claude Code) | `claude` | login local do Claude Code; pode receber `ANTHROPIC_BASE_URL` e `ANTHROPIC_AUTH_TOKEN` do modelo/agente | padrão dos agentes sem modelo; único harness ao qual o `--agent-command` se aplica |
+| `agy` (Antigravity) | `agy` | login local do Antigravity; não recebe credenciais do servidor | roda com `--sandbox` (somente leitura) ou `--mode accept-edits` (escrita) |
+
+- Os harnesses disponíveis são detectados no `PATH` ao conectar/reconectar e de novo a cada
+  **Verificar agora**; a tela de Runners mostra a lista por máquina. Instalar ou remover um CLI não exige
+  rodar o `setup` de novo.
+- O harness de cada passo vem do modelo do agente. Agentes sem modelo continuam no `claude`
+  (retrocompatibilidade), e um passo com `command` próprio executa esse comando sem exigir o binário do
+  harness. Modelos exclusivos da plataforma (`litellm`) rodam no backend, não no runner.
+- Se o binário do harness não estiver no `PATH` na hora de executar, o job falha logo no início com a
+  mensagem `Harness '<id>' não encontrado nesta máquina (executável '<binário>' ausente no PATH)`, sem
+  iniciar o processo e sem derrubar o runner.
+- As permissões de leitura/escrita da política de comandos são traduzidas para os controles nativos de cada
+  CLI; em qualquer execução somente leitura, o runner continua revertendo ao final o que o agente tiver
+  alterado no repositório.
+- Os turnos de Discover e a recuperação de handoff retomam a sessão do próprio CLI (`--resume`). Ao trocar
+  o harness no meio de uma conversa, a sessão anterior é descartada e o turno começa com o histórico.
+
+Comando personalizado na inicialização (`--agent-command` / `AGENTIC_AGENT_COMMAND`) vale **somente** para o
+`claude`: passos de outros harnesses usam o adaptador do próprio CLI, sem o template do Claude.
 
 ## `setup`
 
@@ -66,7 +95,7 @@ a configuração do runner no ambiente.
 
 As opções `--token`, `--server-url` e `--root` (e as variáveis `AGENTIC_RUNNER_TOKEN` e
 `AGENTIC_SERVER_URL`) foram removidas: rode o `setup`. Continuam valendo, definidas antes do `start`,
-`AGENTIC_AGENT_COMMAND` (template do comando dos agentes), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
+`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
 permissões) e `AGENTIC_RUNNER_DATA_DIR` (pasta das worktrees, padrão: a pasta do runner).
 
 ## `status`
@@ -111,6 +140,17 @@ que envia `SIGKILL` ao runner e aos agentes (os jobs aparecem como runner descon
 
 O `setup`, ao reiniciar o runner com a nova configuração, cancela os jobs em andamento como no `--cancel`.
 
+## `version`
+
+```bash
+uv run agentic-runner version
+# 0.4.0
+```
+
+Mostra a versão instalada do runner, a mesma que aparece no `status` e no registro da máquina. A versão vem
+do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
+[Versionamento e release](#versionamento-e-release)).
+
 ## Pasta do runner
 
 Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` (padrão
@@ -123,7 +163,58 @@ Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` 
 | `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos (com a lista que o `stop` mostra), limite e modo de parada |
 | `runner.log` | log com data e hora, rotacionado a cada 5 MB (3 arquivos antigos); o token aparece só pelo prefixo |
 | `worktrees/` | worktrees dos jobs e do Discover |
+| `clones/` | marcadores JSON dos clones em andamento; ao iniciar, o runner remove só as pastas temporárias que esses marcadores apontam |
 | `permissions.toml` | permissões extras dos agentes (opcional) |
+
+## Clones: verificação, tamanho e exclusão
+
+### Falhas no clone
+
+O clone usa o `git` e o `gh` da máquina e, quando falha, classifica o erro com orientação: autenticação ou
+permissão (`gh auth login` ou chave SSH), repositório inexistente, falta de espaço em disco, rede, destino
+ocupado ou outro. Só a falha de rede ganha uma nova tentativa automática, após 2 s; as demais param na
+primeira. A pasta temporária do clone é removida sem tocar no destino nem em pastas que o clone não criou.
+
+### Verificação sob demanda
+
+Não há varredura periódica da pasta raiz. O runner a lê ao conectar/reconectar, depois de um clone ou de uma
+exclusão e quando a interface pede **Verificar agora** (`RUNNER_RESCAN`). Esse pedido também reavalia os
+harnesses do `PATH` e mede os projetos informados. Por isso, um clone feito à mão em `<raiz>/<repo>` só
+aparece na interface depois de **Verificar agora** (ou de reiniciar o runner); um runner ocioso não faz I/O
+de disco em segundo plano.
+
+### Tamanho em disco
+
+Depois de um clone e ao fim de cada job de card, ação de épico e turno de Discover, o runner mede em segundo
+plano o tamanho do clone e das worktrees do projeto e envia `REPO_STATS` com `size_bytes`,
+`worktrees_size_bytes`, `dirty` e `branch`. A medição não ocupa vaga do limite de jobs; se falhar, nada é
+enviado e a plataforma mantém o último valor.
+
+### Exclusão do clone
+
+O botão **Excluir clone** das propriedades do projeto (por máquina, protocolo 11 ou superior) remove
+`<raiz>/<repo>` e `<data_dir>/worktrees/<project_id>`. Nada é apagado na nuvem: o projeto pode ser clonado
+de novo depois.
+
+A exclusão é recusada quando:
+
+- há job ativo do projeto (card, ação de épico ou turno de Discover) ou um clone dele em andamento — nesse
+  caso nem o modo Forçar passa; espere os jobs terminarem;
+- sem Forçar, há pendências git no clone ou nas worktrees: mudanças não commitadas, branches com commits não
+  enviados ou stashes. O modo Forçar descarta esse conteúdo local de forma permanente (a interface pede o
+  nome da pasta do repositório para confirmar).
+
+Os caminhos são confinados a `<raiz>` e `<data_dir>/worktrees`: caminho que escape dessas pastas, link
+simbólico para fora ou pasta que não seja um clone do git é recusado antes de qualquer remoção, e só as duas
+pastas do projeto são apagadas. Ao terminar, o runner envia a lista de clones atualizada e cancela qualquer
+medição de tamanho pendente daquele projeto.
+
+### Clone sumiu ou ficou inválido
+
+Se na hora de executar um job o clone estiver ausente, não for um clone do git ou apontar para outro
+`origin`, o job falha com `clone_missing`; o runner envia `CLONE_MISSING` (motivo `missing`, `invalid_git`
+ou `origin_mismatch`) e a lista de clones atualizada, e a plataforma volta a pedir o clone. O runner não
+conserta nem clona sozinho nesse momento.
 
 ## Prevenção de sleep durante os jobs
 
