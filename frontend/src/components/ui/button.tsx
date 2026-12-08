@@ -1,6 +1,7 @@
-import type { AnchorHTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type AnchorHTMLAttributes } from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import styled, { css } from 'styled-components';
+import { ErrorText } from './typography';
 
 /** Variante visual de `Button`/`ButtonLink`. */
 export type ButtonVariant = 'primary' | 'ghost' | 'danger';
@@ -145,5 +146,145 @@ export function SmartLink({ to, href, external, children, ...rest }: SmartLinkPr
     <a {...rest} href={destination}>
       {children}
     </a>
+  );
+}
+
+/** Quanto tempo o feedback de cópia permanece antes de voltar ao estado inicial. */
+export const COPY_FEEDBACK_MS = 2000;
+
+/** Mensagem anunciada quando o clipboard está indisponível ou nega a escrita. */
+export const COPY_ERROR_MESSAGE = 'Não foi possível copiar. Copie manualmente.';
+
+const VisuallyHidden = styled.span`
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+`;
+
+export interface CopyButtonProps {
+  /** Conteúdo exato enviado ao clipboard. */
+  value: string;
+  /** Texto do botão no estado inicial. Padrão: `Copiar`. */
+  label?: string;
+  /** Texto do botão durante o feedback de sucesso. Padrão: `Copiado!`. */
+  copiedLabel?: string;
+  /** Nome acessível do botão; útil quando o texto visível não descreve o alvo. */
+  ariaLabel?: string;
+  /** Tamanho do botão. Padrão: `md`. */
+  size?: ButtonSize;
+  /** Variante visual do botão. Padrão: superfície elevada. */
+  variant?: ButtonVariant;
+}
+
+/**
+ * Botão que copia `value` para o clipboard e anuncia o resultado.
+ *
+ * Usa `navigator.clipboard.writeText` em `try/catch`, tolera a ausência da API
+ * e volta ao estado inicial após `COPY_FEEDBACK_MS`. O timer é limpo no unmount,
+ * e o resultado (sucesso ou erro) é anunciado em uma região `role="status"`.
+ */
+export function CopyButton({
+  value,
+  label = 'Copiar',
+  copiedLabel = 'Copiado!',
+  ariaLabel,
+  size = 'md',
+  variant,
+}: CopyButtonProps) {
+  const [state, setState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  async function copy() {
+    if (timer.current !== null) clearTimeout(timer.current);
+    let next: 'copied' | 'error' = 'error';
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(value);
+        next = 'copied';
+      } catch {
+        next = 'error';
+      }
+    }
+    setState(next);
+    timer.current = setTimeout(() => {
+      setState('idle');
+      timer.current = null;
+    }, COPY_FEEDBACK_MS);
+  }
+
+  return (
+    <>
+      <Button type="button" $size={size} $variant={variant} aria-label={ariaLabel} onClick={() => void copy()}>
+        {state === 'copied' ? copiedLabel : label}
+      </Button>
+      {state === 'copied' && <VisuallyHidden role="status">{copiedLabel}</VisuallyHidden>}
+      {state === 'error' && <ErrorText role="status">{COPY_ERROR_MESSAGE}</ErrorText>}
+    </>
+  );
+}
+
+const CopyableCodeRoot = styled.div`
+  display: flex;
+  align-items: flex-start;
+  gap: ${({ theme }) => theme.space(2)};
+  padding: ${({ theme }) => theme.space(2)};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  border-radius: ${({ theme }) => theme.radii.sm};
+  background: ${({ theme }) => theme.colors.surfaceRaised};
+`;
+
+const CodeBlock = styled.pre`
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: ${({ theme }) => theme.colors.text};
+  font-family: ${({ theme }) => theme.font.mono};
+  font-size: ${({ theme }) => theme.fontSize.sm};
+  line-height: 1.6;
+`;
+
+export interface CopyableCodeProps {
+  /** Conteúdo exibido no bloco monoespaçado e copiado pelo botão. */
+  value: string;
+  /** Texto do botão no estado inicial. Padrão: `Copiar`. */
+  label?: string;
+  /** Texto do botão durante o feedback de sucesso. Padrão: `Copiado!`. */
+  copiedLabel?: string;
+  /** Nome acessível do botão. Padrão: `Copiar código`. */
+  ariaLabel?: string;
+}
+
+/**
+ * Bloco monoespaçado com botão de cópia integrado.
+ *
+ * Exibe `value` como texto literal e copia exatamente o mesmo conteúdo, sem
+ * reformatação ou remoção de espaços.
+ */
+export function CopyableCode({ value, label, copiedLabel, ariaLabel }: CopyableCodeProps) {
+  return (
+    <CopyableCodeRoot>
+      <CodeBlock>{value}</CodeBlock>
+      <CopyButton
+        value={value}
+        label={label}
+        copiedLabel={copiedLabel}
+        ariaLabel={ariaLabel ?? 'Copiar código'}
+        size="sm"
+        variant="ghost"
+      />
+    </CopyableCodeRoot>
   );
 }
