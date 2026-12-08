@@ -148,7 +148,7 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
 export function TechnicalTab({ epic }: { epic: Epic }) {
   const conversationId = epic.technical_conversation_id;
   return (
-    <Panel style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <Panel $gap={5}>
       {epic.product_in_review && !epic.archived_at && <ProductReviewNotice epic={epic} />}
       {!conversationId ? (
         <StartRefinement epic={epic} />

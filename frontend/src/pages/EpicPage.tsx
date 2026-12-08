@@ -10,7 +10,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useEpic } from '../hooks/useEpic';
 import { EPIC_TAB_LABELS, epicPath, parseEpicTab, projectPath, SECTION_LABELS, type EpicTab } from '../routes/paths';
 import { errorMessage } from '../services/api';
-import { ErrorText, Muted } from '../styles/ui';
+import { ErrorText, Muted, Stack } from '../styles/ui';
 
 const PANEL = 'epic-panel';
 const TABS = Object.keys(EPIC_TAB_LABELS) as EpicTab[];
@@ -33,7 +33,7 @@ export function EpicPage() {
   if (data.archived_at !== null) return <EpicReport projectId={project.id} epicId={data.id} />;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <Stack $gap={4}>
       <EpicHeader epic={data} onDeleted={onDeleted} />
       <RouteTabs
         label="Épico"
@@ -46,6 +46,6 @@ export function EpicPage() {
         {tab === 'tecnico' && <TechnicalTab epic={data} />}
         {tab === 'tarefas' && <TasksTab epic={data} />}
       </TabPanel>
-    </div>
+    </Stack>
   );
 }

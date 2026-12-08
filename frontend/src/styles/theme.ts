@@ -31,7 +31,10 @@ export const theme = {
   zIndex: { navbar: 30, dropdown: 40, modal: 50, toast: 60 },
   transition: { fast: '150ms ease' },
   chart: {
-    series: ['#6c8cff', '#4fb3d9', '#3fbf7f', '#e3a940', '#c084fc', '#ef5f5f'],
+    // Rampa tonal de Blueprint Cobalt para séries categóricas: as cores
+    // operacionais (info/success/warning/danger) ficam reservadas a estados
+    // do sistema, conforme a Semantic Signal Rule.
+    series: ['#6c8cff', '#b8c6ff', '#4a5fbd', '#93a8ff', '#3a4a8f', '#d6ddff'],
     other: '#8b95a5',
   },
   font: {

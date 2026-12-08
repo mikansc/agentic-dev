@@ -7,7 +7,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { epicPath, type EpicsTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { authorLabel } from '../../services/authorship';
-import { Button, ErrorText, Input, Label, Muted, Panel, ProgressBar, Table, TableContainer, Td, TextArea, Th } from '../../styles/ui';
+import { Button, ErrorText, Input, Label, Muted, Panel, ProgressBar, Stack, Table, TableContainer, Td, TextArea, Th } from '../../styles/ui';
 import type { EpicSummary } from '../../types/api';
 import { EpicStatusBadge } from './EpicStatusBadge';
 
@@ -127,7 +127,7 @@ export function EpicsView({ projectId, tab }: Props) {
   const list: EpicSummary[] = query.data ?? [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <Stack $gap={4}>
       {tab === 'active' && <NewEpic projectId={projectId} />}
       {query.error && <ErrorText>{errorMessage(query.error)}</ErrorText>}
       {query.isLoading ? (
@@ -186,6 +186,6 @@ export function EpicsView({ projectId, tab }: Props) {
           </TableContainer>
         </Panel>
       )}
-    </div>
+    </Stack>
   );
 }

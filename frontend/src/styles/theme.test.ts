@@ -27,7 +27,7 @@ describe('theme tokens', () => {
     expect(theme.zIndex).toEqual({ navbar: 30, dropdown: 40, modal: 50, toast: 60 });
     expect(theme.transition).toEqual({ fast: '150ms ease' });
     expect(theme.chart.series).toHaveLength(6);
-    expect(theme.chart.series).toEqual(['#6c8cff', '#4fb3d9', '#3fbf7f', '#e3a940', '#c084fc', '#ef5f5f']);
+    expect(theme.chart.series).toEqual(['#6c8cff', '#b8c6ff', '#4a5fbd', '#93a8ff', '#3a4a8f', '#d6ddff']);
     expect(theme.chart.other).toBe('#8b95a5');
   });
 });

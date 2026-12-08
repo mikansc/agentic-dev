@@ -119,7 +119,7 @@ function RunResults({ runs }: { runs: RunResult[] }) {
 export function ReportView({ report }: { report: Report }) {
   const { epic } = report;
   return (
-    <Panel data-print-root style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <Panel data-print-root $gap={5}>
       <PrintStyles />
       <PageHeader
         title={epic.title}

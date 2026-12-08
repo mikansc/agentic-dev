@@ -12,7 +12,7 @@ import {
 } from '../../types/api';
 import { useToast } from '../common/Toast';
 import { Modal } from '../layout/Modal';
-import { Button, ErrorText, Label, Muted, Notice, Row, Select } from '../ui';
+import { Button, ErrorText, Label, Muted, Notice, Row, Select, Stack } from '../ui';
 
 /** Columns that can receive a card from another board: every active one but the final (D7). */
 export function targetColumns(columns: BoardColumn[]): BoardColumn[] {
@@ -92,7 +92,7 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
 
   return (
     <Modal title="Mover para outro quadro" onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Stack as="form" $gap={3} onSubmit={submit}>
         {boards.isLoading ? (
           <Muted>Carregando quadros…</Muted>
         ) : boards.error ? (
@@ -161,7 +161,7 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
             </Button>
           )}
         </Row>
-      </form>
+      </Stack>
     </Modal>
   );
 }
