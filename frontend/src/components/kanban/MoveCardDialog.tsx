@@ -4,7 +4,6 @@ import { useState, type FormEvent } from 'react';
 import { useBoardColumns, useBoards } from '../../hooks/useBoards';
 import { boardCardPath } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import {
   FINAL_COLUMN_KEY,
   INITIAL_COLUMN_KEY,
@@ -12,8 +11,8 @@ import {
   type TaskCard,
 } from '../../types/api';
 import { useToast } from '../common/Toast';
-import { Notice } from '../discover/DiscoverNotices';
 import { Modal } from '../layout/Modal';
+import { Button, ErrorText, Label, Muted, Notice, Row, Select } from '../ui';
 
 /** Columns that can receive a card from another board: every active one but the final (D7). */
 export function targetColumns(columns: BoardColumn[]): BoardColumn[] {
@@ -104,8 +103,8 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
           <>
             <Label>
               Quadro
-              <Input
-                as="select"
+              <Select
+                $fullWidth
                 value={boardId}
                 autoFocus
                 onChange={(event) => {
@@ -118,12 +117,12 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
                     {board.name}
                   </option>
                 ))}
-              </Input>
+              </Select>
             </Label>
             <Label>
               Coluna
-              <Input
-                as="select"
+              <Select
+                $fullWidth
                 value={column}
                 disabled={eligible.length === 0}
                 onChange={(event) => setChosenColumn(event.target.value)}
@@ -133,7 +132,7 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
                     {target.name}
                   </option>
                 ))}
-              </Input>
+              </Select>
             </Label>
             {confirming && (
               <Notice role="status">

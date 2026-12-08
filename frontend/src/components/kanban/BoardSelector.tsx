@@ -1,12 +1,10 @@
 import styled from 'styled-components';
 import type { Board } from '../../types/api';
+import { Select } from '../ui';
 
-const Select = styled.select`
-  padding: 6px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
+/** The native DS select keeps keyboard, mobile and screen-reader behavior while matching the epic filter. */
+const BoardSelect = styled(Select)`
+  min-width: 150px;
   font-weight: 600;
 `;
 
@@ -21,7 +19,7 @@ export function BoardSelector({
   onChange: (board: Board) => void;
 }) {
   return (
-    <Select
+    <BoardSelect
       aria-label="Quadro"
       value={value}
       onChange={(e) => {
@@ -35,6 +33,6 @@ export function BoardSelector({
           {board.is_default ? ' (padrão)' : ''}
         </option>
       ))}
-    </Select>
+    </BoardSelect>
   );
 }

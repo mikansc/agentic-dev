@@ -49,7 +49,7 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
   const { positionOfCard } = useSlotQueue(projectId);
   const [active, setActive] = useState<TaskCard | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** A move refused because the card is running: the confirmation is rendered as a real dialog, not window.confirm. */
+  /** A move refused because the card is running: the confirmation is rendered as a real, focus-trapped dialog. */
   const [pendingInterrupt, setPendingInterrupt] = useState<{ card: TaskCard; column: ColumnKey } | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -113,7 +113,7 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
     move.mutate({ card, column, force: false });
   };
 
-  const confirmInterrupt = () => {
+  const confirmForcedMove = () => {
     if (!pendingInterrupt) return;
     const target = pendingInterrupt;
     setPendingInterrupt(null);
@@ -132,7 +132,7 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
           title="Interromper execução"
           message={`Um agente está executando em "${pendingInterrupt.card.title}". Deseja interromper o job atual e mover o card?`}
           confirmLabel="Interromper e mover"
-          onConfirm={confirmInterrupt}
+          onConfirm={confirmForcedMove}
           onCancel={() => setPendingInterrupt(null)}
           pending={move.isPending}
           danger
