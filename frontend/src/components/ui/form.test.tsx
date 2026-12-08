@@ -33,6 +33,38 @@ describe('form primitives', () => {
     expect(css).toContain('resize:vertical');
   });
 
+  it('Input toggles between the interface and monospace families with $mono', () => {
+    const body = cssOf(<Input aria-label="nome" />);
+    expect(body).toContain("font-family:'Inter',system-ui");
+
+    const mono = cssOf(<Input aria-label="nome" $mono />);
+    expect(mono).toContain("font-family:'JetBrains Mono','SF Mono',Menlo,monospace");
+  });
+
+  it('TextArea opts out of monospace with $mono={false} while keeping 13px', () => {
+    const css = cssOf(<TextArea aria-label="prompt" $mono={false} />);
+    expect(css).toContain("font-family:'Inter',system-ui");
+    expect(css).not.toContain("font-family:'JetBrains Mono','SF Mono',Menlo,monospace");
+    expect(css).toContain('font-size:13px');
+  });
+
+  it('fields fade and block the cursor when disabled', () => {
+    expect(cssOf(<Input aria-label="nome" disabled />)).toContain('opacity:0.5');
+    expect(cssOf(<TextArea aria-label="prompt" disabled />)).toContain('opacity:0.5');
+    expect(cssOf(<TextArea aria-label="prompt" disabled />)).toContain('cursor:not-allowed');
+  });
+
+  it('does not forward $mono to the DOM', () => {
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <Input aria-label="nome" $mono />
+        <TextArea aria-label="prompt" $mono={false} />
+      </ThemeProvider>,
+    );
+    expect(container.querySelector('input')).not.toHaveAttribute('$mono');
+    expect(container.querySelector('textarea')).not.toHaveAttribute('$mono');
+  });
+
   it('Label is a 12px muted column', () => {
     const css = cssOf(<Label>Nome</Label>);
     expect(css).toContain('display:flex');
