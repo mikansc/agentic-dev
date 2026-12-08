@@ -1,7 +1,7 @@
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowRightLeft, GitBranch, GitPullRequest, Package } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
 import { Button } from '../../styles/ui';
@@ -157,6 +157,24 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
 export function Card({ card, onOpen, queuePosition }: ContentProps & { onOpen: (card: TaskCard) => void }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: card.id, data: { card } });
   const [moving, setMoving] = useState(false);
+
+  /**
+   * Enter/Space open the card, as a button does. The dnd-kit listeners are composed around this so a key on the
+   * inner "Mover para outro quadro" button keeps reaching only that button; holding Shift keeps the keyboard drag
+   * sensor available for moving the card between columns.
+   */
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('button')) return;
+    const opens = event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar';
+    if (opens && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpen(card);
+      return;
+    }
+    listeners?.onKeyDown?.(event);
+  };
+
   return (
     <>
       <CardBox
@@ -167,6 +185,7 @@ export function Card({ card, onOpen, queuePosition }: ContentProps & { onOpen: (
         data-testid={`card-${card.id}`}
         {...attributes}
         {...listeners}
+        onKeyDown={onKeyDown}
       >
         <CardContent card={card} queuePosition={queuePosition} onMove={() => setMoving(true)} />
       </CardBox>

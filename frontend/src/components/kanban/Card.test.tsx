@@ -109,16 +109,47 @@ describe('CardContent', () => {
 });
 
 describe('Card action', () => {
-  it('opens the move dialog without opening the card', async () => {
+  function mockMoveDialog() {
     vi.spyOn(api, 'listBoards').mockResolvedValue([
       makeBoard({ id: 'b1' }),
       makeBoard({ id: 'b2', prefix: 'SP', name: 'Spec', is_default: false }),
     ]);
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+  }
+
+  it('opens the move dialog without opening the card', async () => {
+    mockMoveDialog();
     const onOpen = vi.fn();
     renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={onOpen} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Mover para outro quadro' }));
+
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();
+  });
+
+  it('opens the card with Enter and Space (US-01)', async () => {
+    const onOpen = vi.fn();
+    renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={onOpen} />);
+    const card = screen.getByTestId('card-card-1');
+    card.focus();
+
+    await userEvent.keyboard('{Enter}');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+
+    await userEvent.keyboard(' ');
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'card-1' }));
+  });
+
+  it('keeps the keyboard activation of "Mover para outro quadro" from opening the card', async () => {
+    mockMoveDialog();
+    const onOpen = vi.fn();
+    renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={onOpen} />);
+    const move = screen.getByRole('button', { name: 'Mover para outro quadro' });
+    move.focus();
+
+    await userEvent.keyboard('{Enter}');
 
     expect(onOpen).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();
