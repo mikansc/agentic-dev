@@ -2,7 +2,7 @@ import { MessagesSquare } from 'lucide-react';
 import { Link } from 'react-router';
 import { ideaPath } from '../../routes/paths';
 import type { Epic } from '../../types/api';
-import { Notice } from '../discover/DiscoverNotices';
+import { Notice } from '../ui';
 
 export const PRODUCT_REVIEW_TEXT =
   'Produto em revisão: a conversa de produto foi reaberta. O refinamento técnico e a aprovação ficam bloqueados até o PRD novo ser confirmado.';
@@ -11,7 +11,7 @@ export const PRODUCT_REVIEW_TEXT =
  * D6/D11), with the way back to the product conversation. */
 export function ProductReviewNotice({ epic }: { epic: Epic }) {
   return (
-    <Notice role="status" data-testid="product-review-notice">
+    <Notice $tone="warning" role="status" data-testid="product-review-notice">
       {PRODUCT_REVIEW_TEXT}
       {epic.source_idea_id && (
         <>

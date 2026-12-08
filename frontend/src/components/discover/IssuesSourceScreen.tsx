@@ -8,7 +8,7 @@ import { api, isGitHubAuthorizationRequired } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import type { GitHubIssue, GitHubIssueOrder } from '../../types/api';
 import { GitHubReauthorize } from '../common/GitHubReauthorize';
-import { Notice } from './DiscoverNotices';
+import { Notice } from '../ui';
 import { formatIssueIdea } from './formatIssueIdea';
 import type { IdeaSourceScreenProps } from './ideaSources';
 import { issuesErrorMessage } from './issuesErrorMessage';
@@ -166,7 +166,9 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
       {atLabelLimit && <Muted>Selecione até {MAX_FILTER_LABELS} labels por busca.</Muted>}
       {labels.data?.truncated && <Muted>Este repositório tem mais labels do que os listados aqui.</Muted>}
       {pages.some((p) => p.truncated) && (
-        <Notice role="status">O GitHub limita esta busca: nem todas as issues abertas aparecem na lista.</Notice>
+        <Notice $tone="warning" role="status">
+          O GitHub limita esta busca: nem todas as issues abertas aparecem na lista.
+        </Notice>
       )}
       {(labels.isPending || issues.isLoading) && <Muted>Carregando issues…</Muted>}
       {ready && issues.isSuccess && items.length === 0 && (

@@ -1,7 +1,7 @@
 import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import styled, { css } from 'styled-components';
-import { Button, Muted } from '../../styles/ui';
+import { Button, Muted, Notice } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { Markdown } from '../common/Markdown';
 import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
@@ -34,19 +34,6 @@ const Plain = styled.div`
   font-size: 14px;
 `;
 
-const Alert = styled.div`
-  align-self: stretch;
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.danger};
-  color: ${({ theme }) => theme.colors.danger};
-  font-size: 13px;
-  white-space: pre-wrap;
-`;
-
 const SystemLine = styled.div`
   align-self: center;
   display: inline-flex;
@@ -63,17 +50,11 @@ const Seal = styled.span<{ $tone: 'warning' | 'danger' }>`
   color: ${({ $tone, theme }) => theme.colors[$tone]};
 `;
 
-/** The system card opening a review round of the technical conversation (feature 029). */
-const ScopeCard = styled.div`
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px dashed ${({ theme }) => theme.colors.warning};
-  font-size: 13px;
-  ul { margin: 0; padding-left: 18px; color: ${({ theme }) => theme.colors.textMuted}; }
+/** Review items listed inside the scope notice (feature 029). */
+const ScopeList = styled.ul`
+  margin: 0;
+  padding-left: 18px;
+  color: ${({ theme }) => theme.colors.textMuted};
 `;
 
 const RestartButton = styled(Button)`
@@ -142,15 +123,21 @@ export function MessageBubble({
 
   if (kind === 'error') {
     return (
-      <Alert role="alert" data-testid="message-error">
-        <AlertTriangle size={14} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
-        <span style={{ flex: 1 }}>{body}</span>
-        {canRetryTurn && onRetryTurn && (
-          <Button type="button" $variant="ghost" onClick={onRetryTurn} disabled={retryingTurn}>
-            <RotateCcw size={12} aria-hidden /> Tentar novamente
-          </Button>
-        )}
-      </Alert>
+      <Notice
+        $tone="danger"
+        role="alert"
+        data-testid="message-error"
+        icon={<AlertTriangle size={14} aria-hidden style={{ marginTop: 2 }} />}
+        action={
+          canRetryTurn && onRetryTurn ? (
+            <Button type="button" $variant="ghost" onClick={onRetryTurn} disabled={retryingTurn}>
+              <RotateCcw size={12} aria-hidden /> Tentar novamente
+            </Button>
+          ) : undefined
+        }
+      >
+        <span style={{ whiteSpace: 'pre-wrap' }}>{body}</span>
+      </Notice>
     );
   }
 
@@ -174,10 +161,10 @@ export function MessageBubble({
   if (kind === 'review_scope') {
     const items = reviewScopeOf(message)?.items ?? [];
     return (
-      <ScopeCard data-testid="message-review-scope">
+      <Notice $tone="warning" $dashed data-testid="message-review-scope">
         <strong>Rodada de revisão: {items.map((item) => item.key).join(', ')}</strong>
         {items.some((item) => item.comment) && (
-          <ul>
+          <ScopeList>
             {items
               .filter((item) => item.comment)
               .map((item) => (
@@ -185,9 +172,9 @@ export function MessageBubble({
                   {item.key}: {item.comment}
                 </li>
               ))}
-          </ul>
+          </ScopeList>
         )}
-      </ScopeCard>
+      </Notice>
     );
   }
 
