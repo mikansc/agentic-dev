@@ -1,31 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrainCircuit, Save } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import type { PipelinesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Label, Muted, Panel, Row } from '../../styles/ui';
+import { Button, EmptyState, ErrorText, Label, Muted, Panel, Row, SectionHeader, Select, Stack } from '../ui';
 import type { Agent } from '../../types/api';
 import { tabElementId, TabPanel } from '../layout/RouteTabs';
 
 /** Discover agents only read the repository and run the platform's own command (feature 019, R10). */
 export const isDiscoverCompatible = (agent: Agent) => !agent.can_write && !agent.command;
-
-const Select = styled.select`
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
-`;
-
-const EmptyState = styled.div`
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: ${({ theme }) => theme.space(3)};
-`;
 
 export const PIPELINES_PANEL = 'pipelines-panel';
 
@@ -98,18 +82,21 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
   const catalog = agents.data ?? [];
   if (catalog.length === 0) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <Stack $gap={4}>
         {tabs}
         <Panel>
-          <EmptyState>
-            <strong>Nenhum agente cadastrado</strong>
-            <Muted>Os pipelines são montados escolhendo agentes do catálogo do projeto. Cadastre o primeiro agente para começar.</Muted>
-            <Button $variant="primary" onClick={onOpenAgents}>
-              <BrainCircuit size={14} /> Cadastrar agente
-            </Button>
-          </EmptyState>
+          <EmptyState
+            icon={<BrainCircuit size={20} />}
+            title="Nenhum agente cadastrado"
+            description="Os pipelines são montados escolhendo agentes do catálogo do projeto. Cadastre o primeiro agente para começar."
+            action={
+              <Button $variant="primary" onClick={onOpenAgents}>
+                <BrainCircuit size={14} /> Cadastrar agente
+              </Button>
+            }
+          />
         </Panel>
-      </div>
+      </Stack>
     );
   }
 
@@ -122,7 +109,7 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
   const linked = catalog.find((a) => a.id === value);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <Stack $gap={4}>
       <Row $justify="space-between">
         <Muted>Escolha o agente de cada pipeline do projeto.</Muted>
         <Button $variant="primary" onClick={() => save.mutate()} disabled={!dirty || invalid || save.isPending}>
@@ -134,37 +121,39 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
 
       {tabs}
       <TabPanel id={PIPELINES_PANEL} aria-labelledby={tabElementId(PIPELINES_PANEL, tab)}>
-        <Panel data-testid={`pipeline-${tab}`} style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 560 }}>
-          <strong>{config.title}</strong>
-          <Muted>{config.help}</Muted>
-          <Label>
-            Agente
-            <Select
-              aria-label={config.title}
-              value={value}
-              onChange={(e) => {
-                setSelected({ ...selected, [tab]: e.target.value });
-                setDirty(true);
-              }}
-            >
-              <option value="">Nenhum</option>
-              {options.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-              {linked && !compatible(linked) && <option value={linked.id}>{linked.name} (incompatível)</option>}
-            </Select>
-          </Label>
-          {linked && !compatible(linked) && (
-            <ErrorText>O agente vinculado pode gravar ou tem comando próprio: escolha outro agente.</ErrorText>
-          )}
-          {value === '' && <Muted>{config.empty}</Muted>}
-          {config.chat && options.length === 0 && (
-            <Muted>Nenhum agente compatível: cadastre um agente sem permissão de escrita e sem comando.</Muted>
-          )}
+        <Panel data-testid={`pipeline-${tab}`}>
+          <Stack $gap={2} $maxWidth={560}>
+            <SectionHeader level={3} title={config.title} description={config.help} />
+            <Label>
+              Agente
+              <Select
+                $fullWidth
+                aria-label={config.title}
+                value={value}
+                onChange={(e) => {
+                  setSelected({ ...selected, [tab]: e.target.value });
+                  setDirty(true);
+                }}
+              >
+                <option value="">Nenhum</option>
+                {options.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+                {linked && !compatible(linked) && <option value={linked.id}>{linked.name} (incompatível)</option>}
+              </Select>
+            </Label>
+            {linked && !compatible(linked) && (
+              <ErrorText>O agente vinculado pode gravar ou tem comando próprio: escolha outro agente.</ErrorText>
+            )}
+            {value === '' && <Muted>{config.empty}</Muted>}
+            {config.chat && options.length === 0 && (
+              <Muted>Nenhum agente compatível: cadastre um agente sem permissão de escrita e sem comando.</Muted>
+            )}
+          </Stack>
         </Panel>
       </TabPanel>
-    </div>
+    </Stack>
   );
 }

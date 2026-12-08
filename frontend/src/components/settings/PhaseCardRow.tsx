@@ -11,11 +11,10 @@ import {
 } from '@dnd-kit/core';
 import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
 import { FastForward, FileInput, FileOutput, GripVertical, Lock, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Muted, Row } from '../../styles/ui';
 import type { Agent } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import { Button, ConfirmDialog, DropdownItem, DropdownMenu, Muted } from '../ui';
 import { StepList } from './PipelineBox';
 import type { StepDraft } from './StepEditor';
 
@@ -86,19 +85,6 @@ const LockIcon = styled.span`
   color: ${({ theme }) => theme.colors.textMuted};
 `;
 
-const Menu = styled.div`
-  position: absolute;
-  top: 36px;
-  right: 8px;
-  z-index: 5;
-  min-width: 120px;
-  padding: 4px;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surface};
-  box-shadow: ${({ theme }) => theme.shadow};
-`;
-
 /** An item of the row: a board column (feature 026). The row was first written for the delivery phases,
  * removed by feature 029, hence the "phase" names below. */
 export interface RowItem {
@@ -149,22 +135,21 @@ export function RemoveDialog({
   onClose: () => void;
 }) {
   return (
-    <Modal title={`Remover a ${noun.one} "${phase.name}"`} onClose={onClose}>
-      <Muted>
-        {phase.agent_count === 0
+    <ConfirmDialog
+      title={`Remover a ${noun.one} "${phase.name}"`}
+      message={
+        phase.agent_count === 0
           ? `${noun.this} não tem agentes configurados.`
-          : `${noun.this} tem ${phase.agent_count} ${phase.agent_count === 1 ? 'agente configurado' : 'agentes configurados'}; essa configuração será perdida. Os agentes continuam no catálogo.`}
-      </Muted>
+          : `${noun.this} tem ${phase.agent_count} ${phase.agent_count === 1 ? 'agente configurado' : 'agentes configurados'}; essa configuração será perdida. Os agentes continuam no catálogo.`
+      }
+      confirmLabel="Remover"
+      confirmIcon={<Trash2 size={14} />}
+      danger
+      onConfirm={onConfirm}
+      onCancel={onClose}
+    >
       <Muted>{noun.removeNote}</Muted>
-      <Row $justify="flex-end">
-        <Button type="button" onClick={onClose}>
-          Cancelar
-        </Button>
-        <Button $variant="danger" type="button" onClick={onConfirm}>
-          <Trash2 size={14} /> Remover
-        </Button>
-      </Row>
-    </Modal>
+    </ConfirmDialog>
   );
 }
 
@@ -227,22 +212,9 @@ function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, di
 
 function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boolean; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, [open]);
   return (
-    <div ref={ref}>
+    <div style={{ position: 'relative' }}>
       <Button
         ref={trigger}
         type="button"
@@ -255,24 +227,25 @@ function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boo
       >
         <MoreHorizontal size={14} />
       </Button>
-      {open && (
-        <Menu role="menu" aria-label={`Ações de ${phase.name}`}>
-          <Button
-            type="button"
-            $variant="ghost"
-            role="menuitem"
-            autoFocus
-            onClick={() => {
-              // The item leaves with the menu: the modal must remember the trigger as the one that opened it.
-              trigger.current?.focus();
-              setOpen(false);
-              onRemove();
-            }}
-          >
-            <Trash2 size={14} /> Remover
-          </Button>
-        </Menu>
-      )}
+      <DropdownMenu
+        open={open}
+        onDismiss={() => setOpen(false)}
+        triggerRef={trigger}
+        label={`Ações de ${phase.name}`}
+        align="right"
+      >
+        <DropdownItem
+          $danger
+          onClick={() => {
+            // The item leaves with the menu: the modal must remember the trigger as the one that opened it.
+            trigger.current?.focus();
+            setOpen(false);
+            onRemove();
+          }}
+        >
+          <Trash2 size={14} /> Remover
+        </DropdownItem>
+      </DropdownMenu>
     </div>
   );
 }

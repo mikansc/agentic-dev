@@ -4,14 +4,13 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { BoardColumnsEditor } from '../components/boards/BoardColumnsEditor';
 import { BoardHeaderForm } from '../components/boards/BoardHeaderForm';
-import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { useProjectContext } from '../components/layout/ProjectLayout';
+import { Button, CheckboxField, ConfirmDialog, ErrorText, Muted, Panel, Row, Stack } from '../components/ui';
 import { boardByPrefix, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, projectSettingsPath, PROPERTIES_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../styles/ui';
 import type { Board } from '../types/api';
 import type { BoardsLocationState } from './BoardsSettingsPage';
 
@@ -58,35 +57,36 @@ export function BoardEditPage() {
   const blocked = deleteBlockedReason(board);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <Stack $gap={4}>
       <Link to={listPath} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
         <ArrowLeft size={14} /> {PROPERTIES_LABELS.boards}
       </Link>
-      <Panel style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <BoardHeaderForm key={board.id} board={board} />
-        <Row $justify="space-between">
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={board.is_default}
-              disabled={board.is_default || makeDefault.isPending}
-              onChange={() => setConfirm('default')}
-            />
-            Tornar padrão
-            {board.is_default && <Muted>· Este é o quadro padrão</Muted>}
-          </label>
-          <Row>
-            <Link to={boardPath(project.id, board.is_default ? null : board.prefix)}>
-              Abrir no Kanban
-            </Link>
-            <span title={blocked ?? undefined}>
-              <Button $variant="danger" type="button" disabled={!!blocked} onClick={() => setConfirm('delete')}>
-                <Trash2 size={14} /> Excluir quadro
-              </Button>
-            </span>
+      <Panel>
+        <Stack $gap={3}>
+          <BoardHeaderForm key={board.id} board={board} />
+          <Row $justify="space-between">
+            <Row $gap={2}>
+              <CheckboxField
+                label="Tornar padrão"
+                checked={board.is_default}
+                disabled={board.is_default || makeDefault.isPending}
+                onChange={() => setConfirm('default')}
+              />
+              {board.is_default && <Muted>· Este é o quadro padrão</Muted>}
+            </Row>
+            <Row>
+              <Link to={boardPath(project.id, board.is_default ? null : board.prefix)}>
+                Abrir no Kanban
+              </Link>
+              <span title={blocked ?? undefined}>
+                <Button $variant="danger" type="button" disabled={!!blocked} onClick={() => setConfirm('delete')}>
+                  <Trash2 size={14} /> Excluir quadro
+                </Button>
+              </span>
+            </Row>
           </Row>
-        </Row>
-        {blocked && !board.is_default && <Muted>{blocked}.</Muted>}
+          {blocked && !board.is_default && <Muted>{blocked}.</Muted>}
+        </Stack>
       </Panel>
       <BoardColumnsEditor
         key={board.id}
@@ -118,6 +118,6 @@ export function BoardEditPage() {
           onCancel={() => setConfirm(null)}
         />
       )}
-    </div>
+    </Stack>
   );
 }
