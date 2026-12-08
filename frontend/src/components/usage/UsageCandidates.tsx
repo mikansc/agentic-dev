@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import { browserTimeZone, type UsageFilters } from '../../hooks/useUsageFilters';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, DescriptionList, ErrorText, InlineCode, Muted, Panel, Row } from '../../components/ui';
 import type { AgentCallGroup } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
@@ -18,18 +18,7 @@ const Group = styled.article`
   padding: ${({ theme }) => theme.space(3)};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.bg};
-`;
-
-const Metrics = styled.dl`
-  display: flex;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(4)};
-  margin: 0;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  dt { font-size: 11px; color: ${({ theme }) => theme.colors.textMuted}; }
-  dd { margin: 0; }
+  background: ${({ theme }) => theme.colors.surfaceRaised};
 `;
 
 const Signals = styled.ul`
@@ -40,11 +29,6 @@ const Signals = styled.ul`
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
-`;
-
-const Signature = styled.code`
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
 `;
 
 /** The agent key the call list filters by: its id, or project + name once the agent was deleted. */
@@ -70,7 +54,7 @@ function GroupCard({ group, projectId }: { group: AgentCallGroup; projectId: str
         </strong>
         <Link to={{ search: `?${next}` }}>Ver chamadas</Link>
       </Row>
-      <Metrics>
+      <DescriptionList $layout="inline">
         <div>
           <dt>Chamadas</dt>
           <dd>{group.calls}</dd>
@@ -97,13 +81,13 @@ function GroupCard({ group, projectId }: { group: AgentCallGroup; projectId: str
             </dd>
           </div>
         )}
-      </Metrics>
+      </DescriptionList>
       {group.top_signatures.length > 0 && (
         <Row $gap={2}>
           <Muted>Assinaturas mais comuns:</Muted>
           {group.top_signatures.map((s) => (
             <span key={s.tool_signature}>
-              <Signature>{s.tool_signature}</Signature>
+              <InlineCode>{s.tool_signature}</InlineCode>
               <Muted> ×{s.calls}</Muted>
             </span>
           ))}
