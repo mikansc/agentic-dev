@@ -5,10 +5,9 @@ import styled from 'styled-components';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, isGitHubAuthorizationRequired } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
+import { Badge, Button, ErrorText, Label, Muted, Notice, Row, SearchInput, Select } from '../ui';
 import type { GitHubIssue, GitHubIssueOrder } from '../../types/api';
 import { GitHubReauthorize } from '../common/GitHubReauthorize';
-import { Notice } from '../ui';
 import { formatIssueIdea } from './formatIssueIdea';
 import type { IdeaSourceScreenProps } from './ideaSources';
 import { issuesErrorMessage } from './issuesErrorMessage';
@@ -25,14 +24,6 @@ const Filters = styled.div`
   display: grid;
   grid-template-columns: 1fr auto;
   gap: ${({ theme }) => theme.space(2)};
-`;
-
-const Select = styled.select`
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
 `;
 
 const List = styled.ul`
@@ -56,14 +47,6 @@ const Item = styled.li`
 const Title = styled.span`
   font-weight: 600;
   overflow-wrap: anywhere;
-`;
-
-const LabelBadge = styled.span`
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  background: ${({ theme }) => theme.colors.primaryMuted};
-  color: ${({ theme }) => theme.colors.primary};
 `;
 
 const Meta = styled(Muted)`
@@ -140,11 +123,10 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
       <Filters>
         <Label>
           Buscar por palavras do título
-          <Input
-            type="search"
+          <SearchInput
             maxLength={MAX_TERM_LENGTH}
             value={search.term}
-            onChange={(event) => setSearch({ ...search, term: event.target.value })}
+            onValueChange={(term) => setSearch({ ...search, term })}
           />
         </Label>
         <Label>
@@ -186,7 +168,7 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
               {issue.labels.length > 0 && (
                 <Row $gap={1}>
                   {issue.labels.map((label) => (
-                    <LabelBadge key={label}>{label}</LabelBadge>
+                    <Badge key={label}>{label}</Badge>
                   ))}
                 </Row>
               )}
