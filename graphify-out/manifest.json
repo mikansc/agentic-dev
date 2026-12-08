@@ -6744,9 +6744,9 @@
     "semantic_hash": ""
   },
   ".impeccable/design.json": {
-    "mtime": 1796695907.191864,
-    "seen": 1796695934.851936,
-    "ast_hash": "a5642770d6a7e23e73f1914c37dd5e3a",
+    "mtime": 1796725788.1159115,
+    "seen": 1796725887.222516,
+    "ast_hash": "b5aeae07def7b1992298a2d0ff16b2e6",
     "semantic_hash": ""
   },
   "frontend/.impeccable/live/config.json": {
@@ -7068,15 +7068,33 @@
     "semantic_hash": ""
   },
   "DESIGN.md": {
-    "mtime": 1796695907.1921034,
-    "seen": 1796695934.8635662,
-    "ast_hash": "a396df4a16e0bc0b33e93898d5e3f83a",
+    "mtime": 1796725695.912457,
+    "seen": 1796725887.223104,
+    "ast_hash": "4b83e65dfb30d57522e600c0e0136aad",
     "semantic_hash": ""
   },
   "PRODUCT.md": {
     "mtime": 1796695907.1924243,
     "seen": 1796695934.8635788,
     "ast_hash": "0b4dfad101c3d3f0d447fee985291f72",
+    "semantic_hash": ""
+  },
+  ".agents/skills/impeccable/scripts/data/font-index.json": {
+    "mtime": 1796695907.183297,
+    "seen": 1796725887.222502,
+    "ast_hash": "4a4426c85ec12df1d9a487a39d656ff4",
+    "semantic_hash": ""
+  },
+  ".impeccable/design-full.md": {
+    "mtime": 1796725695.911914,
+    "seen": 1796725887.223097,
+    "ast_hash": "a396df4a16e0bc0b33e93898d5e3f83a",
+    "semantic_hash": ""
+  },
+  "relatorio-ui.md": {
+    "mtime": 1796720802.8883288,
+    "seen": 1796725887.2231529,
+    "ast_hash": "efd36681d0cf4ddf7dd31de4be10e4ef",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
