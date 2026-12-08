@@ -17,7 +17,36 @@ cd runner && uv sync
 ```
 
 Pré-requisitos: [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com push e merge nos
-repositórios, e o Claude Code (`claude`) no PATH.
+repositórios e, no `PATH`, o CLI do harness usado pelos modelos dos agentes (ver [Harnesses CLI](#harnesses-cli)).
+O `setup` não pergunta nada sobre harness.
+
+## Harnesses CLI
+
+O runner executa os agentes pelo CLI do harness escolhido no modelo do catálogo e não guarda credenciais
+dele: cada CLI usa o login local da máquina.
+
+| Harness | Executável | Autenticação | Observações |
+| --- | --- | --- | --- |
+| `claude` (Claude Code) | `claude` | login local do Claude Code; pode receber `ANTHROPIC_BASE_URL` e `ANTHROPIC_AUTH_TOKEN` do modelo/agente | padrão dos agentes sem modelo; único harness ao qual o `--agent-command` se aplica |
+| `agy` (Antigravity) | `agy` | login local do Antigravity; não recebe credenciais do servidor | roda com `--sandbox` (somente leitura) ou `--mode accept-edits` (escrita) |
+
+- Os harnesses disponíveis são detectados no `PATH` ao conectar/reconectar e de novo a cada
+  **Verificar agora**; a tela de Runners mostra a lista por máquina. Instalar ou remover um CLI não exige
+  rodar o `setup` de novo.
+- O harness de cada passo vem do modelo do agente. Agentes sem modelo continuam no `claude`
+  (retrocompatibilidade), e um passo com `command` próprio executa esse comando sem exigir o binário do
+  harness. Modelos exclusivos da plataforma (`litellm`) rodam no backend, não no runner.
+- Se o binário do harness não estiver no `PATH` na hora de executar, o job falha logo no início com a
+  mensagem `Harness '<id>' não encontrado nesta máquina (executável '<binário>' ausente no PATH)`, sem
+  iniciar o processo e sem derrubar o runner.
+- As permissões de leitura/escrita da política de comandos são traduzidas para os controles nativos de cada
+  CLI; em qualquer execução somente leitura, o runner continua revertendo ao final o que o agente tiver
+  alterado no repositório.
+- Os turnos de Discover e a recuperação de handoff retomam a sessão do próprio CLI (`--resume`). Ao trocar
+  o harness no meio de uma conversa, a sessão anterior é descartada e o turno começa com o histórico.
+
+Comando personalizado na inicialização (`--agent-command` / `AGENTIC_AGENT_COMMAND`) vale **somente** para o
+`claude`: passos de outros harnesses usam o adaptador do próprio CLI, sem o template do Claude.
 
 ## `setup`
 
@@ -66,7 +95,7 @@ a configuração do runner no ambiente.
 
 As opções `--token`, `--server-url` e `--root` (e as variáveis `AGENTIC_RUNNER_TOKEN` e
 `AGENTIC_SERVER_URL`) foram removidas: rode o `setup`. Continuam valendo, definidas antes do `start`,
-`AGENTIC_AGENT_COMMAND` (template do comando dos agentes), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
+`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
 permissões) e `AGENTIC_RUNNER_DATA_DIR` (pasta das worktrees, padrão: a pasta do runner).
 
 ## `status`
