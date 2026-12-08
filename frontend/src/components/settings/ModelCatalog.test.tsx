@@ -143,7 +143,7 @@ describe('ModelsPage', () => {
     renderPage([]);
     await userEvent.click(await screen.findByRole('button', { name: /Novo modelo/ }));
     const dialog = screen.getByRole('dialog', { name: 'Novo modelo' });
-    expect(within(dialog).getByRole('note')).toBeInTheDocument();
+    expect(within(dialog).getByRole('status')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Título'), 'GPT-5');
     await userEvent.type(within(dialog).getByLabelText('Identificador do modelo'), 'openai/gpt-5');
     await userEvent.selectOptions(within(dialog).getByLabelText('Perfil de provedor'), await within(dialog).findByRole('option', { name: 'GLM' }));

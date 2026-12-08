@@ -54,7 +54,9 @@ describe('ProviderProfileList', () => {
     const { client } = renderWithProviders(<ProviderProfileList profiles={[makeProviderProfile()]} />);
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     await userEvent.click(screen.getByRole('button', { name: 'Excluir GLM' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Excluir' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Digite o nome do perfil para confirmar'), 'GLM');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Excluir' }));
     expect(remove).toHaveBeenCalledWith('pp1');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['providerProfiles'] });
@@ -73,13 +75,15 @@ describe('ProviderProfileList', () => {
     renderWithProviders(<ProviderProfileList profiles={[makeProviderProfile()]} />);
     await userEvent.click(screen.getByRole('button', { name: 'Excluir GLM' }));
     const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Digite o nome do perfil para confirmar'), 'GLM');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Excluir' }));
 
     const models = await within(dialog).findByRole('list', { name: 'Modelos que usam o perfil' });
     expect(within(models).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['GLM 4.6 (glm-4.6)', 'GLM Air (glm-air)']);
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('Este perfil é usado por modelos do catálogo');
-    expect(within(dialog).queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Entendi' }));
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Este perfil é usado por modelos do catálogo');
+    expect(within(dialog).getByRole('button', { name: 'Excluir' })).toBeDisabled();
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
     expect(screen.getByText('https://api.z.ai/api/anthropic')).toBeInTheDocument();
   });
 });

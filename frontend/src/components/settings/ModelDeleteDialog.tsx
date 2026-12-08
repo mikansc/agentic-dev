@@ -1,12 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { invalidateModelQueries } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row } from '../../styles/ui';
 import type { CatalogModel, CatalogModelUsage } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import { Button, ConfirmDialog, ErrorText, Muted, Modal, Row, TypedConfirmDialog } from '../ui';
 import { modelDeleteError, usageSummary } from './modelRules';
 import { ModelUsageList } from './ModelUsageList';
 
@@ -16,7 +15,6 @@ import { ModelUsageList } from './ModelUsageList';
  */
 export function ModelDeleteDialog({ model, onClose }: { model: CatalogModel; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const [typed, setTyped] = useState('');
   const [usedInSettings, setUsedInSettings] = useState(Boolean(model.used_in_settings));
   const usageKey = queryKeys.modelUsage(model.id);
   // Never from a cache or `usage_count`: each opening reads what is true now.
@@ -24,7 +22,6 @@ export function ModelDeleteDialog({ model, onClose }: { model: CatalogModel; onC
   const usages = usage.data;
   const hasAgentUsages = Boolean(usages && usages.length > 0);
   const inUse = usages !== undefined && (hasAgentUsages || usedInSettings);
-  const matches = typed.trim() === model.title;
 
   const remove = useMutation({
     mutationFn: (confirmTitle: string | undefined) => api.deleteModel(model.id, confirmTitle),
@@ -40,68 +37,66 @@ export function ModelDeleteDialog({ model, onClose }: { model: CatalogModel; onC
       if (settingsUse !== undefined) setUsedInSettings(settingsUse);
     },
   });
-  const failure = remove.error && <ErrorText role="alert">{modelDeleteError(remove.error)}</ErrorText>;
+  const failure = remove.error ? modelDeleteError(remove.error) : null;
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (matches && !remove.isPending) remove.mutate(typed);
-  };
+  if (usage.isPending || usage.error || usages === undefined) {
+    return (
+      <Modal title={`Excluir "${model.title}"`} onClose={onClose} $size="sm">
+        {usage.isPending && <Muted>Carregando…</Muted>}
+        {usage.error && (
+          <ErrorText role="alert">Não foi possível consultar os agentes afetados: {errorMessage(usage.error)}</ErrorText>
+        )}
+        <Row $justify="flex-end">
+          <Button type="button" onClick={onClose}>
+            Cancelar
+          </Button>
+        </Row>
+      </Modal>
+    );
+  }
+
+  if (!inUse) {
+    return (
+      <ConfirmDialog
+        title={`Excluir "${model.title}"`}
+        message="Nenhum agente usa este modelo. Ele será removido do catálogo."
+        confirmLabel="Excluir"
+        danger
+        pending={remove.isPending}
+        error={failure}
+        confirmIcon={<Trash2 size={14} />}
+        onConfirm={() => remove.mutate(undefined)}
+        onCancel={onClose}
+      />
+    );
+  }
 
   return (
-    <Modal title={`Excluir "${model.title}"`} onClose={onClose}>
-      {usage.isPending && <Muted>Carregando…</Muted>}
-      {usage.error && (
-        <ErrorText role="alert">Não foi possível consultar os agentes afetados: {errorMessage(usage.error)}</ErrorText>
-      )}
-      {usages?.length === 0 && !usedInSettings && (
-        <Muted style={{ fontSize: 13 }}>Nenhum agente usa este modelo. Ele será removido do catálogo.</Muted>
-      )}
-      {inUse ? (
-        <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {usages && usages.length > 0 && (
-            <>
-              <ErrorText as="p">
-                A exclusão afeta {usageSummary(usages)}: eles voltam ao modelo padrão e têm a versão incrementada.
-              </ErrorText>
-              <ModelUsageList usages={usages} />
-            </>
-          )}
-          {usedInSettings && (
-            <ErrorText as="p">
-              Este modelo está selecionado como modelo padrão nas Configurações da instância e essa seleção voltará
-              para &quot;Sem modelo padrão&quot;.
-            </ErrorText>
-          )}
-          <Label>
-            Digite o título do modelo para confirmar
-            <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={model.title} autoFocus />
-          </Label>
-          <Muted>{model.title}</Muted>
-          {failure}
-          <Row $justify="flex-end">
-            <Button type="button" onClick={onClose}>
-              Cancelar
-            </Button>
-            <Button $variant="danger" type="submit" disabled={!matches || remove.isPending}>
-              <Trash2 size={14} /> Excluir definitivamente
-            </Button>
-          </Row>
-        </form>
-      ) : (
+    <TypedConfirmDialog
+      title={`Excluir "${model.title}"`}
+      expectedText={model.title}
+      inputLabel="Digite o título do modelo para confirmar"
+      confirmLabel="Excluir definitivamente"
+      confirmIcon={<Trash2 size={14} />}
+      onConfirm={(typed) => remove.mutate(typed)}
+      onCancel={onClose}
+      pending={remove.isPending}
+      error={failure}
+    >
+      {hasAgentUsages && usages && (
         <>
-          {failure}
-          <Row $justify="flex-end">
-            <Button type="button" onClick={onClose}>
-              Cancelar
-            </Button>
-            {usages && (
-              <Button type="button" $variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(undefined)}>
-                <Trash2 size={14} /> Excluir
-              </Button>
-            )}
-          </Row>
+          <ErrorText as="p">
+            A exclusão afeta {usageSummary(usages)}: eles voltam ao modelo padrão e têm a versão incrementada.
+          </ErrorText>
+          <ModelUsageList usages={usages} />
         </>
       )}
-    </Modal>
+      {usedInSettings && (
+        <ErrorText as="p">
+          Este modelo está selecionado como modelo padrão nas Configurações da instância e essa seleção voltará para
+          &quot;Sem modelo padrão&quot;.
+        </ErrorText>
+      )}
+    </TypedConfirmDialog>
   );
 }

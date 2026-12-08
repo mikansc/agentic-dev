@@ -7,9 +7,22 @@ import { useHarnesses, useModels } from '../../hooks/useModels';
 import { usePermissions } from '../../hooks/usePermissions';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, type ApiErrorBody } from '../../services/api';
-import { Modal } from '../layout/Modal';
-import { Button, ErrorText, Input, Label, Muted, Panel, Row } from '../../styles/ui';
 import { DEFAULT_COLUMN_LABELS, type AdvanceableColumn, type AppSettings } from '../../types/api';
+import {
+  Button,
+  ConfirmDialog,
+  ErrorText,
+  Input,
+  Label,
+  Muted,
+  Notice,
+  Panel,
+  Row,
+  SectionHeader,
+  Select,
+  Stack,
+  SwitchField,
+} from '../ui';
 import { formatStructuredOutputProbe, supportsStructuredOutput } from './modelRules';
 
 const NAME_MAX = 60;
@@ -24,55 +37,11 @@ const Form = styled.form`
   max-width: 640px;
 `;
 
-const Section = styled.section`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-  h2 { margin: 0; font-size: 16px; }
-`;
-
-const Switches = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(3)};
-`;
-
-const Switch = styled.label`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-`;
-
 const SelectRow = styled.div`
   display: flex;
   align-items: center;
   gap: ${({ theme }) => theme.space(2)};
   flex-wrap: wrap;
-`;
-
-const Select = styled.select`
-  flex: 1;
-  min-width: 240px;
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
-  &:focus {
-    outline: none;
-    border-color: ${({ theme }) => theme.colors.primary};
-  }
-  &:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-`;
-
-const ProbeSuccess = styled.p`
-  margin: 0;
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.success};
 `;
 
 const Footer = styled(Row)`
@@ -114,9 +83,6 @@ export function GlobalSettingsForm({ settings }: Props) {
   const canEdit = usePermissions().can('settings.manage');
   const modelsQuery = useModels();
   const harnesses = useHarnesses().data;
-  const instanceHeadingId = useId();
-  const projectsHeadingId = useId();
-  const structuredHeadingId = useId();
   const structuredSelectId = useId();
   const structuredErrorId = useId();
   const helpId = useId();
@@ -214,8 +180,8 @@ export function GlobalSettingsForm({ settings }: Props) {
     <Panel>
       <Form onSubmit={submit} noValidate>
         {!canEdit && <Muted>Somente administradores podem alterar as configurações globais.</Muted>}
-        <Section aria-labelledby={instanceHeadingId}>
-          <h2 id={instanceHeadingId}>Instância</h2>
+        <Stack $gap={2}>
+          <SectionHeader title="Instância" />
           <Label>
             Nome da instância
             <Input
@@ -234,33 +200,30 @@ export function GlobalSettingsForm({ settings }: Props) {
           </Label>
           <Muted id={helpId}>Exibido na barra superior e no título das abas.</Muted>
           {nameMessage && <ErrorText id={nameErrorId}>{nameMessage}</ErrorText>}
-        </Section>
-        <Section aria-labelledby={projectsHeadingId}>
-          <h2 id={projectsHeadingId}>Novos projetos</h2>
+        </Stack>
+        <Stack $gap={2}>
+          <SectionHeader title="Novos projetos" />
           <Muted>
             Avanço automático padrão das colunas. Vale só para projetos criados depois; projetos existentes não mudam.
           </Muted>
-          <Switches aria-describedby={columnsMessage ? columnsErrorId : undefined}>
+          <Row $gap={3} $align="flex-start" aria-describedby={columnsMessage ? columnsErrorId : undefined}>
             {ADVANCEABLE_COLUMNS.map((column) => (
-              <Switch key={column}>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={autoAdvance[column]}
-                  disabled={!canEdit}
-                  onChange={(e) => {
-                    setAutoAdvance((current) => ({ ...current, [column]: e.target.checked }));
-                    edited();
-                  }}
-                />
-                {DEFAULT_COLUMN_LABELS[column]}
-              </Switch>
+              <SwitchField
+                key={column}
+                label={DEFAULT_COLUMN_LABELS[column]}
+                checked={autoAdvance[column]}
+                disabled={!canEdit}
+                onChange={(e) => {
+                  setAutoAdvance((current) => ({ ...current, [column]: e.target.checked }));
+                  edited();
+                }}
+              />
             ))}
-          </Switches>
+          </Row>
           {columnsMessage && <ErrorText id={columnsErrorId}>{columnsMessage}</ErrorText>}
-        </Section>
-        <Section aria-labelledby={structuredHeadingId}>
-          <h2 id={structuredHeadingId}>Saídas estruturadas</h2>
+        </Stack>
+        <Stack $gap={2}>
+          <SectionHeader title="Saídas estruturadas" />
           <Muted>
             Modelo usado pela plataforma para recuperar handoffs e envelopes malformados. Sem modelo padrão, a
             plataforma usa o modelo do próprio agente quando ele possuir perfil de provedor.
@@ -269,6 +232,7 @@ export function GlobalSettingsForm({ settings }: Props) {
           <SelectRow>
             <Select
               id={structuredSelectId}
+              $fullWidth
               value={structuredModelId}
               disabled={!canEdit}
               aria-invalid={structuredMessage ? true : undefined}
@@ -303,18 +267,20 @@ export function GlobalSettingsForm({ settings }: Props) {
           </SelectRow>
           {testProbe.isPending && <Muted>Testando extração estruturada…</Muted>}
           {!testProbe.isPending && testProbe.data?.ok && (
-            <ProbeSuccess data-testid="structured-output-test-result">
+            <Notice $tone="success" role="status" data-testid="structured-output-test-result">
               {formatStructuredOutputProbe(testProbe.data)}
-            </ProbeSuccess>
+            </Notice>
           )}
           {!testProbe.isPending && testProbe.data && !testProbe.data.ok && (
-            <ErrorText role="alert">{formatStructuredOutputProbe(testProbe.data)}</ErrorText>
+            <Notice $tone="danger" role="alert">
+              {formatStructuredOutputProbe(testProbe.data)}
+            </Notice>
           )}
           {!testProbe.isPending && testProbe.error && (
             <ErrorText role="alert">✖ {errorMessage(testProbe.error)}</ErrorText>
           )}
           {structuredMessage && <ErrorText id={structuredErrorId}>{structuredMessage}</ErrorText>}
-        </Section>
+        </Stack>
         {canEdit && (
           <Footer>
             <Button type="button" disabled={busy} onClick={() => setConfirmingReset(true)}>
@@ -334,28 +300,17 @@ export function GlobalSettingsForm({ settings }: Props) {
         {generalError && <ErrorText role="alert">{generalError}</ErrorText>}
       </Form>
       {confirmingReset && (
-        <Modal title="Restaurar padrões" onClose={() => setConfirmingReset(false)}>
-          <Muted>
-            O nome da instância volta a seguir a variável AGENTIC_APP_NAME, o avanço automático padrão de todas as
-            colunas é desligado e o modelo padrão de normalização é limpo. Projetos existentes não mudam.
-          </Muted>
-          <Row $justify="flex-end">
-            <Button type="button" onClick={() => setConfirmingReset(false)}>
-              Cancelar
-            </Button>
-            <Button
-              type="button"
-              $variant="primary"
-              onClick={() => {
-                setConfirmingReset(false);
-                edited();
-                restore.mutate();
-              }}
-            >
-              Confirmar
-            </Button>
-          </Row>
-        </Modal>
+        <ConfirmDialog
+          title="Restaurar padrões"
+          message="O nome da instância volta a seguir a variável AGENTIC_APP_NAME, o avanço automático padrão de todas as colunas é desligado e o modelo padrão de normalização é limpo. Projetos existentes não mudam."
+          confirmLabel="Confirmar"
+          onConfirm={() => {
+            setConfirmingReset(false);
+            edited();
+            restore.mutate();
+          }}
+          onCancel={() => setConfirmingReset(false)}
+        />
       )}
     </Panel>
   );
