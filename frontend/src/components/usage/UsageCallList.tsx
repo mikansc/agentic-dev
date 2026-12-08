@@ -2,14 +2,31 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
+import {
+  Badge,
+  Button,
+  CheckboxField,
+  ErrorText,
+  Fieldset,
+  InlineCode,
+  Label,
+  Muted,
+  PaginationBar,
+  Panel,
+  Row,
+  Select,
+  SortableTh,
+  Table,
+  TableContainer,
+  Td,
+  Th,
+} from '../../components/ui';
 import { CALLS_PAGE_SIZE, type UsageFilters } from '../../hooks/useUsageFilters';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Label, Muted, Panel, Row } from '../../styles/ui';
 import type { AgentCall, AgentCallSort, AgentCallStageOption, UsageState } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
-import { UsageTable } from './UsageAgentTable';
 import { EstimateHint } from './UsageCards';
 import { callStatusLabel, STATE_LABELS } from './labels';
 
@@ -20,52 +37,9 @@ const Bar = styled.div`
   gap: ${({ theme }) => theme.space(3)};
 `;
 
-const Select = styled.select`
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.text};
-`;
-
-const States = styled.fieldset`
-  display: flex;
-  gap: ${({ theme }) => theme.space(3)};
-  border: none;
-  margin: 0;
-  padding: 0 0 8px;
-  font-size: 13px;
-  legend { font-size: 12px; color: ${({ theme }) => theme.colors.textMuted}; padding: 0; margin-bottom: 4px; }
-  label { display: inline-flex; align-items: center; gap: 4px; }
-`;
-
-const Scroll = styled.div`
-  overflow-x: auto;
-`;
-
 const Breakdown = styled.div`
   font-size: 11px;
   color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-const Tag = styled.span`
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: ${({ theme }) => theme.colors.bg};
-  color: ${({ theme }) => theme.colors.warning};
-`;
-
-const SortButton = styled.button`
-  all: unset;
-  cursor: pointer;
-  color: inherit;
-  &:focus-visible { outline: 2px solid ${({ theme }) => theme.colors.info}; }
-`;
-
-const Signature = styled.code`
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
 `;
 
 export const stageValue = (stage: Pick<AgentCallStageOption, 'stage_kind' | 'stage_key'>) =>
@@ -76,34 +50,40 @@ function formatDay(iso: string): string {
 }
 
 export function callStateTag(state: UsageState) {
-  return state === 'complete' ? null : <Tag>{`consumo ${STATE_LABELS[state]}`}</Tag>;
+  return state === 'complete' ? null : <Badge $tone="warning">{`consumo ${STATE_LABELS[state]}`}</Badge>;
 }
 
 export function CallRow({ call, projectId }: { call: AgentCall; projectId: string }) {
   const { tokens } = call;
   return (
     <tr data-testid="call-row">
-      <td>
+      <Td>
         <Link to={usageCallPath(projectId, call.id)}>{new Date(call.occurred_at).toLocaleString('pt-BR')}</Link>
-      </td>
-      <td>{call.stage_label ?? '—'}</td>
-      <td>
+      </Td>
+      <Td>{call.stage_label ?? '—'}</Td>
+      <Td>
         {call.agent_name}
         {call.agent_version !== null && <Muted> v{call.agent_version}</Muted>}
-      </td>
-      <td>{callStatusLabel(call.run_status)}</td>
-      <td>{STATE_LABELS[call.state]}</td>
-      <td>
+      </Td>
+      <Td>{callStatusLabel(call.run_status)}</Td>
+      <Td>{STATE_LABELS[call.state]}</Td>
+      <Td $align="right" $numeric>
         {formatTokens(tokens.total)}
         <Breakdown>
           in {formatTokens(tokens.input)} · out {formatTokens(tokens.output)} · cache r {formatTokens(tokens.cache_read)} ·
           cache w {formatTokens(tokens.cache_write)}
         </Breakdown>
-      </td>
-      <td>{formatUsd(call.cost_usd)}</td>
-      <td>{formatDuration(call.duration_ms)}</td>
-      <td>{call.steps_reported ? (call.steps_count ?? 0) : <Muted>sem detalhe por passo</Muted>}</td>
-      <td>{call.tool_signature ? <Signature>{call.tool_signature}</Signature> : '—'}</td>
+      </Td>
+      <Td $align="right" $numeric>
+        {formatUsd(call.cost_usd)}
+      </Td>
+      <Td $align="right" $numeric>
+        {formatDuration(call.duration_ms)}
+      </Td>
+      <Td $align="right" $numeric>
+        {call.steps_reported ? (call.steps_count ?? 0) : <Muted>sem detalhe por passo</Muted>}
+      </Td>
+      <Td>{call.tool_signature ? <InlineCode>{call.tool_signature}</InlineCode> : '—'}</Td>
     </tr>
   );
 }
@@ -138,15 +118,13 @@ export function UsageCallList({ projectId, filters, query, onChange }: Props) {
   const sortBy = (sort: AgentCallSort) =>
     onChange(filters.sort === sort ? { order: filters.order === 'desc' ? 'asc' : 'desc' } : { sort, order: 'desc' });
   const ariaSort = (sort: AgentCallSort) =>
-    filters.sort === sort ? (filters.order === 'desc' ? 'descending' : 'ascending') : undefined;
+    filters.sort === sort ? (filters.order === 'desc' ? 'descending' : 'ascending') : 'none';
 
   const header = (sort: AgentCallSort, label: string, hint?: ReactNode) => (
-    <th aria-sort={ariaSort(sort)}>
-      <SortButton type="button" onClick={() => sortBy(sort)}>
-        {label}
-      </SortButton>
+    <SortableTh sort={ariaSort(sort)} onSort={() => sortBy(sort)}>
+      {label}
       {hint && <> {hint}</>}
-    </th>
+    </SortableTh>
   );
 
   return (
@@ -164,15 +142,19 @@ export function UsageCallList({ projectId, filters, query, onChange }: Props) {
             ))}
           </Select>
         </Label>
-        <States>
+        <Fieldset>
           <legend>Estado do consumo</legend>
-          {(Object.keys(STATE_LABELS) as UsageState[]).map((s) => (
-            <label key={s}>
-              <input type="checkbox" checked={filters.state.includes(s)} onChange={() => toggleState(s)} />
-              {STATE_LABELS[s][0]!.toUpperCase() + STATE_LABELS[s].slice(1)}
-            </label>
-          ))}
-        </States>
+          <Row $gap={3}>
+            {(Object.keys(STATE_LABELS) as UsageState[]).map((s) => (
+              <CheckboxField
+                key={s}
+                label={STATE_LABELS[s][0]!.toUpperCase() + STATE_LABELS[s].slice(1)}
+                checked={filters.state.includes(s)}
+                onChange={() => toggleState(s)}
+              />
+            ))}
+          </Row>
+        </Fieldset>
       </Bar>
       {data && (
         <Muted>
@@ -193,20 +175,20 @@ export function UsageCallList({ projectId, filters, query, onChange }: Props) {
       {data && data.items.length === 0 && <Muted>Nenhuma chamada com esses filtros.</Muted>}
       {data && data.items.length > 0 && (
         <>
-          <Scroll>
-            <UsageTable>
+          <TableContainer>
+            <Table>
               <thead>
                 <tr>
                   {header('date', 'Data e hora')}
-                  <th>Etapa</th>
-                  <th>Agente</th>
-                  <th>Status</th>
-                  <th>Consumo</th>
+                  <Th>Etapa</Th>
+                  <Th>Agente</Th>
+                  <Th>Status</Th>
+                  <Th>Consumo</Th>
                   {header('tokens', 'Tokens')}
                   {header('cost', 'Custo', <EstimateHint />)}
-                  <th>Duração</th>
+                  <Th>Duração</Th>
                   {header('steps', 'Passos')}
-                  <th>Ferramentas</th>
+                  <Th>Ferramentas</Th>
                 </tr>
               </thead>
               <tbody>
@@ -214,19 +196,15 @@ export function UsageCallList({ projectId, filters, query, onChange }: Props) {
                   <CallRow key={call.id} call={call} projectId={projectId} />
                 ))}
               </tbody>
-            </UsageTable>
-          </Scroll>
-          <Row $gap={2}>
-            <Button type="button" disabled={filters.page === 0} onClick={() => onChange({ page: filters.page - 1 })}>
-              Anterior
-            </Button>
-            <Muted>
-              Página {filters.page + 1} de {pages} · {data.total} chamadas
-            </Muted>
-            <Button type="button" disabled={filters.page + 1 >= pages} onClick={() => onChange({ page: filters.page + 1 })}>
-              Próxima
-            </Button>
-          </Row>
+            </Table>
+          </TableContainer>
+          <PaginationBar
+            page={filters.page}
+            totalPages={pages}
+            totalItems={data.total}
+            itemLabel="chamadas"
+            onPageChange={(page) => onChange({ page })}
+          />
         </>
       )}
     </Panel>
