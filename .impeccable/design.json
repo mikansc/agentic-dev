@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-07T22:58:00-03:00",
+  "generatedAt": "2026-12-08T07:27:25-03:00",
   "title": "Design System: Agentic Dev",
   "extensions": {
     "colorMeta": {
@@ -259,12 +259,28 @@
       "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; border: 1px solid #6c8cff; background: #6c8cff; color: #0d1015; font-family: 'Inter', system-ui, -apple-system, sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: border-color 0.15s, background 0.15s, filter 0.15s; } .ds-btn-primary:hover { filter: brightness(1.06); } .ds-btn-primary:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
     },
     {
-      "name": "Raised Secondary, Ghost & Danger Buttons",
+      "name": "Default Button",
       "kind": "button",
       "refersTo": "button-default",
-      "description": "Tactile 1px-bordered secondary action, destructive variant, and quiet ghost trigger responding via border/ink shift.",
-      "html": "<div class=\"ds-btn-row\"><button type=\"button\" class=\"ds-btn-default\">Novo projeto</button><button type=\"button\" class=\"ds-btn-danger\">Arquivar épico</button><button type=\"button\" class=\"ds-btn-ghost\">Cancelar</button></div>",
-      "css": ".ds-btn-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: 'Inter', system-ui, -apple-system, sans-serif; } .ds-btn-default, .ds-btn-danger, .ds-btn-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; font-family: inherit; font-size: 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s, color 0.15s; } .ds-btn-default { background: #1c222b; border: 1px solid #272f3a; color: #e6e9ef; } .ds-btn-default:hover { border-color: #6c8cff; } .ds-btn-danger { background: #1c222b; border: 1px solid #272f3a; color: #ef5f5f; } .ds-btn-danger:hover { border-color: #ef5f5f; } .ds-btn-ghost { background: transparent; border: 1px solid transparent; color: #8b95a5; } .ds-btn-ghost:hover { color: #e6e9ef; } .ds-btn-default:focus-visible, .ds-btn-danger:focus-visible, .ds-btn-ghost:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
+      "description": "Raised Elevated Card (#1c222b) secondary control with 1px Drafting Rule border shifting to Blueprint Cobalt on hover.",
+      "html": "<button type=\"button\" class=\"ds-btn-default\">Novo projeto</button>",
+      "css": ".ds-btn-default { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; background: #1c222b; border: 1px solid #272f3a; color: #e6e9ef; font-family: 'Inter', system-ui, -apple-system, sans-serif; font-size: 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s; } .ds-btn-default:hover { border-color: #6c8cff; } .ds-btn-default:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Quiet transparent action in Slate Ash (#8b95a5) brightening to Parchment Ice (#e6e9ef) on hover.",
+      "html": "<button type=\"button\" class=\"ds-btn-ghost\">Cancelar</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; background: transparent; border: 1px solid transparent; color: #8b95a5; font-family: 'Inter', system-ui, -apple-system, sans-serif; font-size: 14px; cursor: pointer; transition: color 0.15s, border-color 0.15s; } .ds-btn-ghost:hover { color: #e6e9ef; } .ds-btn-ghost:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive trigger on Elevated Card (#1c222b) with Crimson Alert (#ef5f5f) ink and hover contour.",
+      "html": "<button type=\"button\" class=\"ds-btn-danger\">Arquivar épico</button>",
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; background: #1c222b; border: 1px solid #272f3a; color: #ef5f5f; font-family: 'Inter', system-ui, -apple-system, sans-serif; font-size: 14px; cursor: pointer; transition: border-color 0.15s, background 0.15s; } .ds-btn-danger:hover { border-color: #ef5f5f; } .ds-btn-danger:focus-visible { outline: 2px solid #6c8cff; outline-offset: 2px; }"
     },
     {
       "name": "Recessed Input & Monospace TextArea",
