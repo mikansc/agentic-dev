@@ -136,10 +136,10 @@ describe('AgentCatalog', () => {
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
       await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
-      expect(screen.getByRole('note')).toHaveTextContent(TOOL_USE_WARNING);
+      expect(screen.getByRole('status')).toHaveTextContent(TOOL_USE_WARNING);
       await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
       await userEvent.click(screen.getByRole('button', { name: 'Editar Reviewer' }));
-      expect(screen.getByRole('note')).toHaveTextContent(TOOL_USE_WARNING);
+      expect(screen.getByRole('status')).toHaveTextContent(TOOL_USE_WARNING);
     });
 
     it('does not block choosing a model or saving the agent', async () => {
@@ -153,7 +153,7 @@ describe('AgentCatalog', () => {
       await userEvent.type(screen.getByLabelText('Prompt'), 'x');
       await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
       await userEvent.selectOptions(screen.getByLabelText('Modelo'), 'sonnet');
-      expect(screen.getByRole('note')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /salvar agente/i })).toBeEnabled();
       await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -465,23 +465,25 @@ describe('AgentCatalog', () => {
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
       const item = await screen.findByTestId('agent-Dev');
-      const toggle = screen.getByRole('button', { name: /visualizar agentes em grade/i });
       expect(item).toHaveAttribute('data-view', 'list');
-      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByRole('radiogroup', { name: 'Visualizar agentes' })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: 'Lista' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: /grade/i })).not.toBeChecked();
 
-      await userEvent.click(toggle);
+      await userEvent.click(screen.getByRole('radio', { name: /grade/i }));
       expect(screen.getByTestId('agent-Dev')).toHaveAttribute('data-view', 'grid');
-      expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('radio', { name: /grade/i })).toBeChecked();
 
-      await userEvent.click(toggle);
+      await userEvent.click(screen.getByRole('radio', { name: 'Lista' }));
       expect(screen.getByTestId('agent-Dev')).toHaveAttribute('data-view', 'list');
+      expect(screen.getByRole('radio', { name: 'Lista' })).toBeChecked();
     });
 
     it('hides the toggle when there are no agents', async () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([]);
       renderWithProviders(<AgentCatalog projectId="p1" />);
       await screen.findByText(/nenhum agente cadastrado/i);
-      expect(screen.queryByRole('button', { name: /visualizar agentes em grade/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radiogroup', { name: 'Visualizar agentes' })).not.toBeInTheDocument();
     });
 
     it('restores the saved view', async () => {
@@ -490,21 +492,17 @@ describe('AgentCatalog', () => {
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
       expect(await screen.findByTestId('agent-Dev')).toHaveAttribute('data-view', 'grid');
-      expect(screen.getByRole('button', { name: /visualizar agentes em grade/i })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
+      expect(screen.getByRole('radio', { name: /grade/i })).toBeChecked();
     });
 
     it('saves the chosen view for the current user', async () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
-      const toggle = await screen.findByRole('button', { name: /visualizar agentes em grade/i });
-      await userEvent.click(toggle);
+      await userEvent.click(await screen.findByRole('radio', { name: /grade/i }));
       expect(readAgentCatalogView('anonymous')).toBe('grid');
 
-      await userEvent.click(toggle);
+      await userEvent.click(screen.getByRole('radio', { name: 'Lista' }));
       expect(readAgentCatalogView('anonymous')).toBe('list');
     });
 
