@@ -179,14 +179,14 @@ describe('TokensPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
 
     const reveal = await screen.findByRole('dialog', { name: 'Token gerado' });
-    expect(within(reveal).getByDisplayValue('agd_pat_SECRETvalue123')).toHaveAttribute('readonly');
+    expect(within(reveal).getByText('agd_pat_SECRETvalue123')).toBeInTheDocument();
     expect(within(reveal).getByText('Copie agora: este valor não será exibido de novo.')).toBeInTheDocument();
     expect(within(reveal).getByRole('button', { name: /copiar/i })).toBeInTheDocument();
     const callsBefore = list.mock.calls.length;
 
     await userEvent.click(within(reveal).getByRole('button', { name: 'Fechar' }));
     expect(screen.queryByRole('dialog', { name: 'Token gerado' })).not.toBeInTheDocument();
-    expect(screen.queryByDisplayValue('agd_pat_SECRETvalue123')).not.toBeInTheDocument();
+    expect(screen.queryByText('agd_pat_SECRETvalue123')).not.toBeInTheDocument();
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 
