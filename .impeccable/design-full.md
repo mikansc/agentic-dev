@@ -121,7 +121,7 @@ components:
 
 Agentic Dev behaves like a nocturnal drafting bench for software engineers orchestrating GitHub repositories, numbered PRDs, versioned ADRs, reactive Kanban boards, and live CLI agent streams. Its posture is technical, dense, calm, and instrumental: cool dark-slate planes step predictably in luminance, `1px` borders divide space with blueprint clarity, and color stays quiet until focus or live runner telemetry demands attention.
 
-The system rejects "AI glow", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components (`frontend/src/styles/theme.ts`, `frontend/src/styles/GlobalStyles.ts`, `frontend/src/styles/ui.ts`), with all UI copy in direct Brazilian Portuguese (`pt-BR`).
+The system rejects "AI glow", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components: tokens come from `frontend/src/styles/theme.ts` and `frontend/src/styles/GlobalStyles.ts`, while every UI primitive is exported by the canonical barrel `frontend/src/components/ui/` (`frontend/src/styles/ui.ts` remains a compatibility re-export). All UI copy is in direct Brazilian Portuguese (`pt-BR`).
 
 **Key Characteristics:**
 - Five-step dark slate luminance ladder (`Void Ink` to `Elevated Card`) framed by `1px` `Drafting Rule` borders.
@@ -154,6 +154,9 @@ A dark blueprint palette defined in `frontend/src/styles/theme.ts` where charcoa
 - **Drafting Rule** (`{colors.drafting-rule}`): `1px solid` hairline dividing panels, headers, columns, cards, fields, and buttons, plus offline dots.
 - **Parchment Ice** (`{colors.parchment-ice}`): Primary reading ink for headings, body copy, active nav links, tables, and `stdout`.
 - **Slate Ash** (`{colors.slate-ash}`): Secondary ink for `<Label>`, `<th>`, inactive nav links, ghost buttons, `Idle` badges, and git metadata.
+
+### Chart Series
+- **Chart Cobalt Ramp** (`theme.chart.series`): Six tonal steps of `Blueprint Cobalt` (`#6c8cff`, `#b8c6ff`, `#4a5fbd`, `#93a8ff`, `#3a4a8f`, `#d6ddff`) encode stacked chart categories by agent; **Slate Ash** (`theme.chart.other`) marks `Outros`. Chart categories are data encodings, so the operational hues stay reserved for live state under **The Semantic Signal Rule**.
 
 ### Named Rules
 **The Cobalt Focus Rule.** `Blueprint Cobalt` is reserved strictly for the single primary CTA on a surface, links, `:focus-visible` outlines, and active border highlights; resting containers never wear filled accent backgrounds.
@@ -212,7 +215,7 @@ Depth is stratified and flat at rest across five dark planes: `Void Ink` termina
 
 ## Components
 
-**Tactile, high-signal controls** — firm `1px` contours, compact height, recessed fields, and crisp `0.15s` transitions.
+**Tactile, high-signal controls** — firm `1px` contours, compact height, recessed fields, and crisp `0.15s` transitions. Pages and domains compose these primitives from the canonical barrel `frontend/src/components/ui/` instead of redeclaring local styled components.
 
 ### Buttons
 - **Shape:** Compact rectangle (`6px` radius, `padding: 6px 12px`, `gap: 6px`, `0.5` disabled opacity in `frontend/src/styles/ui.ts`).

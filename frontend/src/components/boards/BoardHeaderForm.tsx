@@ -3,7 +3,7 @@ import { useEffect, useState, type KeyboardEvent } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { Board } from '../../types/api';
-import { Badge, ErrorText, Input, Label, Muted, Row, TextArea } from '../ui';
+import { Badge, ErrorText, Input, Label, Muted, Row, Stack, TextArea } from '../ui';
 import { BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX } from './NewBoardDialog';
 
 type Field = 'name' | 'description';
@@ -55,7 +55,7 @@ export function BoardHeaderForm({ board }: { board: Board }) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <Stack $gap={2}>
       <Row $justify="space-between">
         <Label style={{ flex: 1 }}>
           Título
@@ -87,6 +87,6 @@ export function BoardHeaderForm({ board }: { board: Board }) {
       </Label>
       <Muted aria-live="polite">{save.isPending ? 'Salvando…' : saved && !save.error ? 'Salvo' : ''}</Muted>
       {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
-    </div>
+    </Stack>
   );
 }

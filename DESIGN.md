@@ -139,6 +139,7 @@ Don't:
 Map: frontend/src/styles/theme.ts
 Map: frontend/src/styles/GlobalStyles.ts
 Map: frontend/src/styles/ui.ts
+Map: frontend/src/components/ui/
 Map: frontend/src/components/layout/AppShell.tsx
 Map: frontend/src/components/kanban/Card.tsx
 Map: frontend/src/components/terminal/Terminal.tsx

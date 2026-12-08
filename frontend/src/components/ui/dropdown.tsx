@@ -54,9 +54,10 @@ export interface DropdownItemProps {
  *
  * Já nasce com `role="menuitem"`, que é o que a navegação por setas do
  * `DropdownMenu` consulta. Aceita polimorfismo: `as="a"` e `as={Link}` mantêm
- * o mesmo estilo e removem o sublinhado global. O item habilitado recebe foco
- * visível por `surfaceRaised`; `$danger` usa o token de erro; `disabled` reduz
- * a opacidade e o remove da navegação por setas.
+ * o mesmo estilo e removem o sublinhado global. O item habilitado combina o
+ * fundo `surfaceRaised` com o contorno `Blueprint Cobalt` global de
+ * `:focus-visible`; `$danger` usa o token de erro; `disabled` reduz a opacidade
+ * e o remove da navegação por setas.
  */
 export const DropdownItem = styled.button.attrs({ role: 'menuitem' })<DropdownItemProps>`
   display: flex;
@@ -72,7 +73,7 @@ export const DropdownItem = styled.button.attrs({ role: 'menuitem' })<DropdownIt
   text-align: left;
   text-decoration: none;
   cursor: pointer;
-  &:hover:not(:disabled), &:focus-visible { background: ${({ theme }) => theme.colors.surfaceRaised}; outline: none; }
+  &:hover:not(:disabled), &:focus-visible { background: ${({ theme }) => theme.colors.surfaceRaised}; }
   &:disabled { opacity: 0.5; cursor: not-allowed; }
 `;
 

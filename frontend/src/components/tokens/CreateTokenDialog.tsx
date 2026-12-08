@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Button, ErrorText, Fieldset, Input, Label, Modal, Muted, Row, Select } from '../../components/ui';
+import { Button, ErrorText, Fieldset, Input, Label, Modal, Muted, Row, Select, Stack } from '../../components/ui';
 import { useCreateToken } from '../../hooks/useTokens';
 import { errorCode, errorMessage } from '../../services/api';
 import type { PersonalTokenCreate, PersonalTokenIssued, TokenScope } from '../../types/api';
@@ -41,7 +41,7 @@ export function CreateTokenDialog({
 
   return (
     <Modal title="Gerar token" onClose={onClose} $size="sm">
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Stack as="form" $gap={3} onSubmit={submit}>
         <Label>
           Nome
           <Input
@@ -93,7 +93,7 @@ export function CreateTokenDialog({
             Gerar
           </Button>
         </Row>
-      </form>
+      </Stack>
     </Modal>
   );
 }

@@ -29,7 +29,7 @@ export function ProductTab({ epic }: { epic: Epic }) {
   });
 
   return (
-    <Panel style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <Panel $gap={3}>
       {epic.product_in_review && !epic.archived_at && <ProductReviewNotice epic={epic} />}
       <Row $justify="space-between">
         <Muted>

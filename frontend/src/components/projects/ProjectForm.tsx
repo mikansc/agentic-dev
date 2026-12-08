@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Modal, Row, TextArea } from '../ui';
+import { Button, ErrorText, Input, Label, Modal, Row, Stack, TextArea } from '../ui';
 import type { GitHubRepository, Project } from '../../types/api';
 import { RepoPicker } from './RepoPicker';
 
@@ -38,7 +38,7 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
 
   return (
     <Modal title="Novo projeto" onClose={onClose}>
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Stack as="form" $gap={3} onSubmit={submit}>
         <Label>
           Nome
           <Input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -72,7 +72,7 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
             Criar projeto
           </Button>
         </Row>
-      </form>
+      </Stack>
     </Modal>
   );
 }

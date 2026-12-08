@@ -147,7 +147,7 @@ export function TasksTab({ epic }: { epic: Epic }) {
   if (progress.error) return <ErrorText>{errorMessage(progress.error)}</ErrorText>;
   const data = progress.data;
   return (
-    <Panel style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <Panel $gap={4}>
       <Preparation epic={epic} />
       <Row>
         <strong>Progresso</strong>
