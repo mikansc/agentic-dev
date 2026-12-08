@@ -4,7 +4,7 @@ import { useState } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, ErrorText, InlineCode, Muted, PageHeader, Panel, Row } from '../ui';
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { Markdown } from '../common/Markdown';
@@ -143,18 +143,18 @@ export function ReportView({ report }: { report: Report }) {
   return (
     <Panel data-print-root style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <PrintStyles />
-      <Row $justify="space-between" style={{ alignItems: 'flex-start' }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{epic.title}</h2>
-          {epic.objective && <Muted>{epic.objective}</Muted>}
-        </div>
-        <Row data-no-print>
-          <Button onClick={() => window.print()}>
-            <Printer size={14} /> Imprimir
-          </Button>
-          <EpicActions epic={epic} />
-        </Row>
-      </Row>
+      <PageHeader
+        title={epic.title}
+        description={epic.objective || undefined}
+        actions={
+          <Row data-no-print>
+            <Button onClick={() => window.print()}>
+              <Printer size={14} /> Imprimir
+            </Button>
+            <EpicActions epic={epic} />
+          </Row>
+        }
+      />
 
       <Facts>
         <dt>Projeto</dt>
@@ -244,7 +244,12 @@ export function ReportView({ report }: { report: Report }) {
             ) : null}
             {(card.branch_name || card.commit_hash) && (
               <Muted>
-                {card.branch_name} {card.commit_hash && `· ${card.commit_hash.slice(0, 7)}`}
+                {card.branch_name && <InlineCode>{card.branch_name}</InlineCode>}{' '}
+                {card.commit_hash && (
+                  <>
+                    · <InlineCode>{card.commit_hash.slice(0, 7)}</InlineCode>
+                  </>
+                )}
               </Muted>
             )}
             <RunResults runs={card.latest_runs} />

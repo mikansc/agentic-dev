@@ -5,7 +5,7 @@ import styled from 'styled-components';
 import { useEpicUsage } from '../../hooks/useEpicUsage';
 import { ideaPath } from '../../routes/paths';
 import { repoWebUrl } from '../../services/repoUrl';
-import { Muted, Row } from '../../styles/ui';
+import { Muted, PageHeader, Row, InlineCode, Stack } from '../ui';
 import type { Epic, EpicUsage, FeaturePrState } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { ProjectContext } from '../layout/ProjectLayout';
@@ -49,47 +49,49 @@ export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => 
   // An archived epic shows only its report, so it does not ask for the consumption.
   const usage = useEpicUsage(epic.project_id, epic.id, epic.archived_at === null).data;
   return (
-    <Row $justify="space-between" style={{ alignItems: 'flex-start' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <Row>
-          <h2 style={{ margin: 0 }}>{epic.title}</h2>
-          <EpicStatusBadge status={epic.status} archived={epic.archived_at !== null} />
-          {epic.product_in_review && !epic.archived_at && (
-            <Warning role="status" title={PRODUCT_REVIEW_TEXT} data-testid="product-review-badge">
-              Produto em revisão
-            </Warning>
-          )}
-        </Row>
-        {epic.objective && <Muted>{epic.objective}</Muted>}
-        {usage && <EpicUsageLine usage={usage} />}
-        <Links>
-          {epic.source_idea_id && (
-            <Link to={ideaPath(epic.project_id, epic.source_idea_id)}>
-              <MessagesSquare size={13} aria-hidden /> Ver conversa de origem
-            </Link>
-          )}
-          {epic.feature_branch &&
-            (repoUrl ? (
-              <a href={`${repoWebUrl(repoUrl)}/tree/${epic.feature_branch}`} target="_blank" rel="noreferrer">
-                <GitBranch size={13} aria-hidden /> {epic.feature_branch}
-              </a>
-            ) : (
-              <Muted>
-                <GitBranch size={13} aria-hidden /> {epic.feature_branch}
-              </Muted>
-            ))}
-          {epic.feature_pr_url && (
-            <a href={epic.feature_pr_url} target="_blank" rel="noreferrer">
-              <ExternalLink size={13} aria-hidden />{' '}
-              {epic.feature_pr_state === 'closed' ? <Warning>{featurePrLabel(epic)}</Warning> : featurePrLabel(epic)}
+    <Stack $gap={2}>
+      <PageHeader
+        title={epic.title}
+        description={epic.objective || undefined}
+        actions={
+          <>
+            <EpicStatusBadge status={epic.status} archived={epic.archived_at !== null} />
+            {epic.product_in_review && !epic.archived_at && (
+              <Warning role="status" title={PRODUCT_REVIEW_TEXT} data-testid="product-review-badge">
+                Produto em revisão
+              </Warning>
+            )}
+            <EpicActions epic={epic} onDeleted={onDeleted} />
+          </>
+        }
+      />
+      {usage && <EpicUsageLine usage={usage} />}
+      <Links>
+        {epic.source_idea_id && (
+          <Link to={ideaPath(epic.project_id, epic.source_idea_id)}>
+            <MessagesSquare size={13} aria-hidden /> Ver conversa de origem
+          </Link>
+        )}
+        {epic.feature_branch &&
+          (repoUrl ? (
+            <a href={`${repoWebUrl(repoUrl)}/tree/${epic.feature_branch}`} target="_blank" rel="noreferrer">
+              <GitBranch size={13} aria-hidden /> <InlineCode>{epic.feature_branch}</InlineCode>
             </a>
-          )}
-          {epic.status === 'completed' && epic.completed_at && (
-            <Muted>Concluído em {new Date(epic.completed_at).toLocaleString('pt-BR')}</Muted>
-          )}
-        </Links>
-      </div>
-      <EpicActions epic={epic} onDeleted={onDeleted} />
-    </Row>
+          ) : (
+            <Muted>
+              <GitBranch size={13} aria-hidden /> <InlineCode>{epic.feature_branch}</InlineCode>
+            </Muted>
+          ))}
+        {epic.feature_pr_url && (
+          <a href={epic.feature_pr_url} target="_blank" rel="noreferrer">
+            <ExternalLink size={13} aria-hidden />{' '}
+            {epic.feature_pr_state === 'closed' ? <Warning>{featurePrLabel(epic)}</Warning> : featurePrLabel(epic)}
+          </a>
+        )}
+        {epic.status === 'completed' && epic.completed_at && (
+          <Muted>Concluído em {new Date(epic.completed_at).toLocaleString('pt-BR')}</Muted>
+        )}
+      </Links>
+    </Stack>
   );
 }
