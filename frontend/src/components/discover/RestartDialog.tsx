@@ -2,9 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { History } from 'lucide-react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { Idea } from '../../types/api';
-import { Modal } from '../layout/Modal';
+import { ConfirmDialog, Muted, Stack } from '../ui';
 
 export function archivedText(count: number): string {
   return count === 1 ? '1 mensagem será arquivada' : `${count} mensagens serão arquivadas`;
@@ -52,53 +51,42 @@ export function RestartDialog({
     },
   });
   const impact = preview.data;
+  const error = preview.error ?? restart.error;
 
   return (
-    <Modal title="Recomeçar daqui" onClose={onClose}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <Muted>
-          Esta resposta e tudo o que veio depois saem da conversa e ficam arquivados. O agente responde de novo à
-          mensagem anterior.
-        </Muted>
-        {preview.isLoading && <Muted>Calculando o impacto…</Muted>}
-        {impact && (
-          <div data-testid="restart-impact">
-            <strong>{archivedText(impact.messages_count)}.</strong>
-            {impact.draft_discarded && (
-              <p style={{ margin: '6px 0 0' }} data-testid="restart-draft-warning">
-                O rascunho do PRD gerado nesta parte da conversa será descartado.
-              </p>
-            )}
-            {impact.rounds_reverted.length > 0 && (
-              <p style={{ margin: '6px 0 0' }} data-testid="restart-reverts-warning">
-                {revertedText(impact.rounds_reverted, impact.decisions_reverted)} A rodada da resposta volta a ficar
-                aberta, as decisões criadas depois deixam de valer e a aprovação técnica é retirada.
-              </p>
-            )}
-            {impact.reopens_product && (
-              <p style={{ margin: '6px 0 0' }} data-testid="restart-reopens-warning">
-                A ideia volta para refinamento e o épico fica com o produto em revisão: o refinamento técnico e a
-                aprovação ficam bloqueados até você confirmar o PRD novo. O PRD aprovado continua no épico até lá.
-              </p>
-            )}
-          </div>
-        )}
-        {preview.error && <ErrorText role="alert">{errorMessage(preview.error)}</ErrorText>}
-        {restart.error && <ErrorText role="alert">{errorMessage(restart.error)}</ErrorText>}
-        <Row $justify="flex-end">
-          <Button type="button" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            $variant="primary"
-            type="button"
-            onClick={() => restart.mutate()}
-            disabled={!impact || restart.isPending}
-          >
-            <History size={14} /> Recomeçar
-          </Button>
-        </Row>
-      </div>
-    </Modal>
+    <ConfirmDialog
+      title="Recomeçar daqui"
+      message="Esta resposta e tudo o que veio depois saem da conversa e ficam arquivados. O agente responde de novo à mensagem anterior."
+      confirmLabel="Recomeçar"
+      confirmIcon={<History size={14} aria-hidden />}
+      pending={!impact || restart.isPending}
+      error={error ? errorMessage(error) : null}
+      onConfirm={() => restart.mutate()}
+      onCancel={onClose}
+    >
+      {preview.isLoading && <Muted>Calculando o impacto…</Muted>}
+      {impact && (
+        <Stack $gap={1} data-testid="restart-impact">
+          <strong>{archivedText(impact.messages_count)}.</strong>
+          {impact.draft_discarded && (
+            <p style={{ margin: 0 }} data-testid="restart-draft-warning">
+              O rascunho do PRD gerado nesta parte da conversa será descartado.
+            </p>
+          )}
+          {impact.rounds_reverted.length > 0 && (
+            <p style={{ margin: 0 }} data-testid="restart-reverts-warning">
+              {revertedText(impact.rounds_reverted, impact.decisions_reverted)} A rodada da resposta volta a ficar
+              aberta, as decisões criadas depois deixam de valer e a aprovação técnica é retirada.
+            </p>
+          )}
+          {impact.reopens_product && (
+            <p style={{ margin: 0 }} data-testid="restart-reopens-warning">
+              A ideia volta para refinamento e o épico fica com o produto em revisão: o refinamento técnico e a
+              aprovação ficam bloqueados até você confirmar o PRD novo. O PRD aprovado continua no épico até lá.
+            </p>
+          )}
+        </Stack>
+      )}
+    </ConfirmDialog>
   );
 }
