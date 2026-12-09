@@ -12,11 +12,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
+import { useCardSelection } from '../../hooks/useCardSelection';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { ColumnKey, TaskCard } from '../../types/api';
-import { ConfirmDialog, ErrorText, LoadingState } from '../ui';
+import { Button, ConfirmDialog, ErrorText, LoadingState } from '../ui';
+import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
 
@@ -25,7 +27,14 @@ const Columns = styled.div`
   gap: ${({ theme }) => theme.space(3)};
   overflow-x: auto;
   padding-bottom: ${({ theme }) => theme.space(2)};
-  min-height: 60vh;
+  /* Compact enough that an idle board reads as healthy, not as a wall of empty columns (feature 037, F6). */
+  min-height: 320px;
+`;
+
+const SelectionBar = styled.div`
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: ${({ theme }) => theme.space(2)};
 `;
 
 interface Props {
@@ -49,6 +58,12 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
   const { positionOfCard } = useSlotQueue(projectId);
   const [active, setActive] = useState<TaskCard | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [batchPending, setBatchPending] = useState(false);
+  const selection = useCardSelection(`${boardId}:${epicId ?? ''}`);
+  const selectedCards = useMemo(
+    () => (board.data ?? []).filter((card) => selection.selectedIds.has(card.id)),
+    [board.data, selection.selectedIds],
+  );
   /** A move refused because the card is running: the confirmation is rendered as a real, focus-trapped dialog. */
   const [pendingInterrupt, setPendingInterrupt] = useState<{ card: TaskCard; column: ColumnKey } | null>(null);
   const sensors = useSensors(
@@ -121,6 +136,24 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
     move.mutate({ card: target.card, column: target.column, force: true });
   };
 
+  /** Runs one action over every selected card, then clears the selection and refreshes the board (FR-016). */
+  const runBatch = async (action: (id: string) => Promise<TaskCard>) => {
+    setBatchPending(true);
+    setError(null);
+    try {
+      await Promise.all(selectedCards.map((card) => action(card.id)));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBatchPending(false);
+      selection.stop();
+      void queryClient.invalidateQueries({ queryKey: boardKey });
+    }
+  };
+
+  const moveSelected = (columnKey: string) =>
+    void runBatch((id) => api.moveCard(id, columnKey as ColumnKey, { force: false }));
+
   if (board.isLoading || columns.isLoading) return <LoadingState label="Carregando quadro…" />;
   if (board.error || columns.error) return <ErrorText>{errorMessage(board.error ?? columns.error)}</ErrorText>;
 
@@ -138,6 +171,22 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
           danger
         />
       )}
+      <SelectionBar>
+        <Button $variant="ghost" $size="sm" onClick={() => (selection.active ? selection.stop() : selection.start())}>
+          {selection.active ? 'Cancelar seleção' : 'Selecionar cards'}
+        </Button>
+      </SelectionBar>
+      {selection.active && (
+        <BatchActionBar
+          count={selection.count}
+          columns={columns.data?.columns ?? []}
+          pending={batchPending}
+          onConfirmMove={moveSelected}
+          onRun={() => void runBatch(api.runCard)}
+          onCancel={() => void runBatch(api.cancelCard)}
+          onClear={selection.clear}
+        />
+      )}
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>
         <Columns>
           {(columns.data?.columns ?? []).map((column) => (
@@ -148,6 +197,7 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
               steps={pipeline.data?.columns[column.key] ?? []}
               onOpenCard={onOpenCard}
               queuePositionOf={positionOfCard}
+              selection={selection.active ? { isSelected: selection.isSelected, onToggle: selection.toggle } : undefined}
             />
           ))}
         </Columns>

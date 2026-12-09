@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { LogOut, Settings } from 'lucide-react';
+import { HelpCircle, LogOut, Settings } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
@@ -80,6 +80,9 @@ export function UserMenu() {
         <DropdownSeparator />
         <DropdownItem as={Link} to={SETTINGS_PATH} onClick={() => setOpen(false)}>
           <Settings size={14} aria-hidden /> {SETTINGS_LABEL}
+        </DropdownItem>
+        <DropdownItem as="a" href="/docs" target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>
+          <HelpCircle size={14} aria-hidden /> Ajuda
         </DropdownItem>
         <DropdownItem type="button" onClick={() => void signOut()}>
           <LogOut size={14} aria-hidden /> Sair

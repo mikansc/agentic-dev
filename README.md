@@ -329,10 +329,13 @@ tinha. Decisão registrada em
 
 ## Navegação e URLs
 
-A navbar traz o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por nome),
-o botão **Novo projeto** e o status do runner, que leva à configuração dele. A sidebar lista as seções
-do projeto e pode ser recolhida; **Propriedades** abre uma sidebar própria (Voltar ao dashboard, Geral, Consumo,
-Agentes, Pipelines e Quadros Kanban). Cada página tem endereço próprio:
+A navbar traz a marca, o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por
+nome), o botão **Novo projeto** e o status do runner, que leva à configuração dele. Logo abaixo, uma **faixa
+operacional** mostra em tempo real os jobs em execução, na fila e com falha, os tokens gastos hoje e o estado da
+conexão. **Cmd/Ctrl-K** abre a paleta de comandos, que salta para um projeto, o Runner ou as Configurações ao
+digitar. A sidebar lista as seções do projeto e pode ser recolhida; **Propriedades** abre uma sidebar própria
+(Voltar ao dashboard, Geral, Consumo, Agentes, Pipelines e Quadros Kanban). O menu do avatar leva às
+configurações da conta, à **Ajuda** e a sair. Cada página tem endereço próprio:
 
 | Endereço | Página |
 |----------|--------|
@@ -348,8 +351,8 @@ Agentes, Pipelines e Quadros Kanban). Cada página tem endereço próprio:
 
 As configurações da conta ficam numa área própria, aberta por **Configurações** no menu do avatar. Ela tem
 sidebar própria, cujo primeiro item, **Voltar ao dashboard**, volta ao Kanban do projeto selecionado. A navbar
-continua mostrando o último projeto usado, com o status do runner e da conexão em tempo real; trocar de
-projeto ali não sai das configurações.
+continua mostrando o último projeto usado e o status do runner (o estado da conexão fica na faixa operacional);
+trocar de projeto ali não sai das configurações.
 
 | Endereço | Página |
 |----------|--------|
@@ -358,10 +361,13 @@ projeto ali não sai das configurações.
 | `/settings/tokens` | Tokens de acesso pessoais (servidor MCP e runner) |
 | `/settings/users` | Usuários e auditoria (administradores) |
 
-`/` abre o projeto usado por último. Os projetos recentes e o estado da sidebar ficam no navegador, por
-usuário. Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o
-`index.html`, então recarregar ou abrir um link direto funciona; arquivos e rotas da API que não existem
-continuam respondendo 404.
+`/` abre a **página inicial** (Início): o resumo operacional da instância, a lista de projetos e a atividade
+recente, com o botão **Continuar em …** para reabrir o projeto usado por último. Os projetos recentes e o
+estado da sidebar ficam no navegador, por usuário. A faixa operacional e a atividade recente vêm de
+`GET /api/v1/operations/summary` (contagens de jobs em execução/na fila/com falha, tokens de hoje e a lista de
+atividade; aceita `project_id` opcional e `tz`). Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`),
+qualquer endereço de página devolve o `index.html`, então recarregar ou abrir um link direto funciona; arquivos e
+rotas da API que não existem continuam respondendo 404.
 
 ## Arquivo e exclusão de épicos
 

@@ -101,3 +101,31 @@ export function readAgentCatalogView(username: string): AgentCatalogView | null 
 export function writeAgentCatalogView(username: string, view: AgentCatalogView): void {
   writePanelSetting(username, 'agentCatalogView', view);
 }
+
+/** In-progress form drafts, scoped per form (feature 037, FR-021). Local work, not tied to the user key. */
+export function draftKey(scope: string): string {
+  return `agentic:v1:draft:${scope}`;
+}
+
+export function readDraft<T>(scope: string): T | null {
+  const raw = read(draftKey(scope));
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeDraft(scope: string, value: unknown): void {
+  write(draftKey(scope), JSON.stringify(value));
+}
+
+export function clearDraft(scope: string): void {
+  try {
+    localStorage.removeItem(draftKey(scope));
+  } catch {
+    /* storage unavailable: nothing to clear */
+  }
+}

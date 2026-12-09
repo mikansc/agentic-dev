@@ -10,9 +10,14 @@ export interface ProjectStatus {
 export interface ShellValue {
   setProjectStatus: (status: ProjectStatus | null) => void;
   openAllProjects: () => void;
+  openCreateProject: () => void;
 }
 
-export const ShellContext = createContext<ShellValue>({ setProjectStatus: () => {}, openAllProjects: () => {} });
+export const ShellContext = createContext<ShellValue>({
+  setProjectStatus: () => {},
+  openAllProjects: () => {},
+  openCreateProject: () => {},
+});
 
 export function useShell(): ShellValue {
   return useContext(ShellContext);

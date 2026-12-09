@@ -20,8 +20,9 @@ vi.mock('../../hooks/useRecentProjects', () => ({
 async function renderLayout(project: Project, route = '/projects/p1/kanban') {
   vi.spyOn(api, 'getProject').mockResolvedValue(project);
   const result = renderWithProviders(<ProjectLayout />, { route, path: '/projects/:projectId/*' });
-  const heading = await screen.findByRole('heading', { level: 1, name: project.name });
-  return { ...result, heading, header: screen.getByRole('banner') };
+  const nav = await screen.findByRole('navigation', { name: 'Localização' });
+  const heading = within(nav).getByRole('heading', { level: 1 });
+  return { ...result, nav, heading, header: screen.getByRole('banner') };
 }
 
 function ToastProbe() {
@@ -55,13 +56,13 @@ describe('ProjectLayout toast', () => {
 describe('ProjectLayout header', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('does not show the repository link or URL (H1)', async () => {
-    const { header } = await renderLayout(makeProject({ repo_url: 'https://github.com/acme/demo' }));
-    expect(within(header).queryByRole('link')).not.toBeInTheDocument();
+  it('shows the location bar with the project name once, not the repository URL (H1)', async () => {
+    const { header, nav } = await renderLayout(makeProject({ repo_url: 'https://github.com/acme/demo' }));
+    expect(within(nav).getByRole('link', { name: 'Demo' })).toHaveAttribute('href', '/projects/p1/board');
     expect(within(header).queryByText(/github\.com\/acme\/demo/)).not.toBeInTheDocument();
   });
 
-  it('shows the description below the project name (H2)', async () => {
+  it('shows the description below the location bar (H2)', async () => {
     const { header, heading } = await renderLayout(makeProject({ description: 'Plataforma de orquestração de agentes' }));
     const description = within(header).getByTestId('project-description');
     expect(description).toHaveTextContent('Plataforma de orquestração de agentes');
@@ -90,10 +91,10 @@ describe('ProjectLayout header', () => {
     },
   );
 
-  it.each([null, '', '   \n '])('shows only the name when the description is %j (H3)', async (description) => {
-    const { header, heading } = await renderLayout(makeProject({ description }));
+  it.each([null, '', '   \n '])('shows only the location bar when the description is %j (H3)', async (description) => {
+    const { header } = await renderLayout(makeProject({ description }));
     expect(within(header).queryByTestId('project-description')).not.toBeInTheDocument();
-    expect([...header.children]).toEqual([heading]);
+    expect(header.children).toHaveLength(1);
   });
 
   it('hides the description once it is cleared', async () => {

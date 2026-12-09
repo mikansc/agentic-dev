@@ -1,12 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { Button, ErrorText, Input, Label, Row, Stack, TextArea } from '../../styles/ui';
 import type { CardInput, TaskCard } from '../../types/api';
 import { Modal } from '../layout/Modal';
 
 const TITLE_MAX = 300;
+
+interface CardDraft {
+  title: string;
+  description: string;
+  epic_id: string;
+}
 
 /** Replaces the card in every cached board list of the project that shows it, and drops it from the others. */
 export function upsertBoardCard(client: ReturnType<typeof useQueryClient>, card: TaskCard): void {
@@ -43,9 +50,15 @@ interface Props {
  */
 export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const queryClient = useQueryClient();
-  const [title, setTitle] = useState(card?.title ?? '');
-  const [description, setDescription] = useState(card?.description ?? '');
-  const [epicId, setEpicId] = useState(card?.epic_id ?? '');
+  // New cards keep a draft; editing an existing card starts from it and never drafts (FR-021).
+  const draftScope = card ? null : `card-form:${projectId}:${boardId ?? 'none'}`;
+  const draft = draftScope ? readDraft<CardDraft>(draftScope) : null;
+  const [title, setTitle] = useState(card?.title ?? draft?.title ?? '');
+  const [description, setDescription] = useState(card?.description ?? draft?.description ?? '');
+  const [epicId, setEpicId] = useState(card?.epic_id ?? draft?.epic_id ?? '');
+  useEffect(() => {
+    if (draftScope) writeDraft(draftScope, { title, description, epic_id: epicId });
+  }, [draftScope, title, description, epicId]);
   const epics = useQuery({ queryKey: queryKeys.epics(projectId), queryFn: () => api.listEpics(projectId) });
   const input: CardInput = {
     title: title.trim(),
@@ -61,6 +74,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
       return Object.keys(diff).length ? api.updateCard(card.id, diff) : Promise.resolve(card);
     },
     onSuccess: (saved) => {
+      if (draftScope) clearDraft(draftScope);
       upsertBoardCard(queryClient, saved);
       onClose();
     },

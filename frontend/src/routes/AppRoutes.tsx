@@ -11,7 +11,7 @@ import { DiscoverPage } from '../pages/DiscoverPage';
 import { EpicPage } from '../pages/EpicPage';
 import { EpicsPage } from '../pages/EpicsPage';
 import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
-import { HomeRedirect } from '../pages/HomeRedirect';
+import { HomePage } from '../pages/HomePage';
 import { IdeaChatPage } from '../pages/IdeaChatPage';
 import { IdeaReviewPage } from '../pages/IdeaReviewPage';
 import { UsageCallPage } from '../pages/UsageCallPage';
@@ -48,7 +48,7 @@ export function AppRoutes() {
           </RequireAuth>
         }
       >
-        <Route index element={<HomeRedirect />} />
+        <Route index element={<HomePage />} />
         <Route path="projects/:projectId" element={<ProjectLayoutKeyed />}>
           <Route index element={<ToBoard />} />
           <Route path="board" element={<BoardPage />} />

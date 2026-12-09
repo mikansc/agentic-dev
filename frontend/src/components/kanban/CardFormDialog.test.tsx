@@ -5,7 +5,10 @@ import { api } from '../../services/api';
 import { makeCard, makeEpicSummary, renderWithProviders } from '../../test/utils';
 import { CardFormDialog } from './CardFormDialog';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
 
 describe('CardFormDialog (create)', () => {
   it('gives the description a 20-row text area', async () => {
@@ -48,6 +51,15 @@ describe('CardFormDialog (create)', () => {
 
     expect(create).toHaveBeenCalledWith('p1', { title: 'Fix typo', description: 'README', epic_id: null });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('restores an in-progress new-card draft when reopened (FR-021)', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const first = renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+    await userEvent.type(screen.getByLabelText(/título/i), 'Rascunho');
+    first.unmount();
+    renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+    expect(screen.getByLabelText(/título/i)).toHaveValue('Rascunho');
   });
 
   it('keeps what was typed when the server refuses', async () => {

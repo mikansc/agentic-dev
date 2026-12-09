@@ -6,6 +6,7 @@ import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useProjectStatusSync } from '../../hooks/useProjectStatusSync';
 import { queryKeys } from '../../hooks/useWebSocket';
+import { parseProjectPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { ErrorText, LoadingState, Notice } from '../ui';
 import type { Project, TaskCard } from '../../types/api';
@@ -13,6 +14,7 @@ import { ToastProvider } from '../common/Toast';
 import { CloneConfirmationModal } from '../projects/CloneConfirmationModal';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
 import { LogViewer } from '../terminal/LogViewer';
+import { LocationBar } from './LocationBar';
 
 export interface ProjectContextValue {
   project: Project;
@@ -75,7 +77,7 @@ export function ProjectLayout() {
     >
       <ToastProvider>
         <header>
-          <h1 style={{ margin: 0, fontSize: 20 }}>{loaded.name}</h1>
+          <LocationBar project={loaded} section={parseProjectPath(pathname)?.section ?? 'board'} />
           {loaded.description?.trim() && (
             <ProjectDescription data-testid="project-description">{loaded.description}</ProjectDescription>
           )}

@@ -72,6 +72,7 @@ import type {
   UsageAgentOption,
   UsageQuery,
   UsageSummary,
+  OperationsSummary,
   User,
   UserCreate,
   UserUpdate,
@@ -377,6 +378,11 @@ export const api = {
     data<UsageSummary>(http.get('/usage/summary', { params: query, paramsSerializer: { indexes: null } })),
   getUsageAgents: (projectId?: string) =>
     data<UsageAgentOption[]>(http.get('/usage/agents', { params: projectId ? { project_id: projectId } : {} })),
+  // Shell operating picture (feature 037): job counts, tokens today, recent activity.
+  getOperationsSummary: (projectId?: string, tz?: string) =>
+    data<OperationsSummary>(
+      http.get('/operations/summary', { params: { ...(projectId ? { project_id: projectId } : {}), ...(tz ? { tz } : {}) } }),
+    ),
   // Agent calls of a project (registro de chamadas, D7).
   getAgentCalls: (projectId: string, query: AgentCallQuery) =>
     data<AgentCallPage>(

@@ -16,6 +16,7 @@ import {
   makeBoardColumns,
   makeCard,
   makeMe,
+  makeOperationsSummary,
   makeProject,
 } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
@@ -83,18 +84,21 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
     vi.spyOn(api, 'getMyRunners').mockResolvedValue([]);
+    vi.spyOn(api, 'getOperationsSummary').mockResolvedValue(makeOperationsSummary());
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('opens the most recent project from /', async () => {
+  it('shows the home surface at / without silently redirecting', async () => {
     touchRecent('alice', 'p2');
     renderApp('/');
-    await waitFor(() => expect(location()).toBe('/projects/p2/board'));
+    expect(await screen.findByRole('heading', { name: 'Início' })).toBeInTheDocument();
+    expect(location()).toBe('/');
   });
 
-  it('opens the first project from / without history', async () => {
+  it('shows the home and a continue action for the last project at /', async () => {
     renderApp('/');
-    await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+    expect(await screen.findByRole('heading', { name: 'Início' })).toBeInTheDocument();
+    expect(location()).toBe('/');
   });
 
   it('sends unknown sections to the board', async () => {
@@ -253,7 +257,7 @@ describe('AppRoutes', () => {
 
     it('sends unknown pages under /usage to the home page', async () => {
       renderApp('/usage/qualquer');
-      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+      await waitFor(() => expect(location()).toBe('/'));
     });
   });
 
@@ -348,7 +352,7 @@ describe('AppRoutes', () => {
     it('goes back to the home page without a selected project', async () => {
       renderApp('/settings/tokens');
       await userEvent.click(await screen.findByRole('link', { name: 'Voltar ao dashboard' }));
-      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+      await waitFor(() => expect(location()).toBe('/'));
     });
 
     it('switches project in place, and goes back to the new one', async () => {
@@ -366,7 +370,7 @@ describe('AppRoutes', () => {
 
     it.each(['/tokens', '/settings/foo'])('sends the unknown %s to the home page', async (route) => {
       renderApp(route);
-      await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+      await waitFor(() => expect(location()).toBe('/'));
     });
   });
 
@@ -407,12 +411,12 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(document.title).toBe('Runner · Agentic Dev'));
   });
 
-  it('keeps the sections of the most recent project on the runner page, with Runner marked', async () => {
+  it('keeps the sections of the most recent project on the runner page, without a Runner section (F5)', async () => {
     touchRecent('alice', 'p2');
     renderApp('/runner');
     const sections = await screen.findByRole('navigation', { name: 'Seções do projeto' });
-    expect(within(sections).getByRole('link', { name: 'Runner' })).toHaveAttribute('aria-current', 'page');
     expect(within(sections).getByRole('link', { name: 'Kanban' })).toHaveAttribute('href', '/projects/p2/board');
+    expect(within(sections).queryByRole('link', { name: 'Runner' })).not.toBeInTheDocument();
     expect(screen.getByTestId('runner-status')).toHaveAttribute('href', '/runner');
   });
 

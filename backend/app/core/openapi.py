@@ -56,6 +56,7 @@ TAGS: list[dict[str, str]] = [
     {"name": "provider-profiles", "description": "Provider credentials of the model catalog."},
     {"name": "github", "description": "Repositories and issues seen through the GitHub App."},
     {"name": "usage", "description": "Claude usage of agent calls."},
+    {"name": "operations", "description": "Operating picture of the shell: job counts, tokens today, recent activity."},
     {"name": "runner", "description": "Called by the Local Runner with its runner token."},
     {"name": "runners", "description": "Machines running the Local Runner."},
     {"name": "clones", "description": "Clones of a project on each machine."},

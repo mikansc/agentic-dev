@@ -17,10 +17,16 @@ const Wrapper = styled.div<{ $over: boolean }>`
 
 const Header = styled.header`
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding: ${({ theme }) => theme.space(3)};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
+`;
+
+const HeaderTop = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 600;
 `;
 
@@ -32,11 +38,20 @@ const Count = styled.span`
   color: ${({ theme }) => theme.colors.textMuted};
 `;
 
-const Icons = styled.span`
-  margin-left: auto;
+/** The column's behavior, shown inline (no hover needed): its agent chain and auto-advance. */
+const Meta = styled.div`
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ theme }) => theme.fontSize['2xs']};
+`;
+
+const MetaItem = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  svg { flex: none; }
 `;
 
 const List = styled.div`
@@ -49,6 +64,14 @@ const List = styled.div`
   overflow-y: auto;
 `;
 
+const Empty = styled.p`
+  margin: auto;
+  padding: ${({ theme }) => theme.space(4)};
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ theme }) => theme.fontSize.sm};
+  text-align: center;
+`;
+
 interface Props {
   column: BoardColumn;
   cards: TaskCard[];
@@ -56,32 +79,49 @@ interface Props {
   onOpenCard: (card: TaskCard) => void;
   /** Project-wide slot queue position of a card (feature 028); null when it is not waiting. */
   queuePositionOf?: (cardId: string) => number | null;
+  /** Batch selection (feature 037); omitted outside selection mode. */
+  selection?: { isSelected: (id: string) => boolean; onToggle: (id: string) => void };
 }
 
-export function Column({ column, cards, steps, onOpenCard, queuePositionOf }: Props) {
+export function Column({ column, cards, steps, onOpenCard, queuePositionOf, selection }: Props) {
   const { setNodeRef, isOver } = useDroppable({ id: column.key });
+  const chain = steps.map((s) => s.agent?.name ?? '?').join(' → ');
   return (
     <Wrapper ref={setNodeRef} $over={isOver} data-testid={`column-${column.key}`}>
       <Header title={column.description ?? undefined}>
-        {column.name}
-        <Count>{cards.length}</Count>
-        <Icons>
-          {steps.length > 0 && (
-            <span title={`Agentes: ${steps.map((s) => s.agent?.name ?? '?').join(' → ')}`}>
-              <Bot size={14} />
-            </span>
-          )}
-          {column.auto_advance && (
-            <span title="Auto-advance ativo">
-              <FastForward size={14} />
-            </span>
-          )}
-        </Icons>
+        <HeaderTop>
+          {column.name}
+          <Count>{cards.length}</Count>
+        </HeaderTop>
+        {(steps.length > 0 || column.auto_advance) && (
+          <Meta>
+            {steps.length > 0 && (
+              <MetaItem data-testid="pipeline-agents" title={`Agentes: ${chain}`}>
+                <Bot size={12} aria-hidden /> {chain}
+              </MetaItem>
+            )}
+            {column.auto_advance && (
+              <MetaItem data-testid="pipeline-auto-advance">
+                <FastForward size={12} aria-hidden /> Auto-avanço
+              </MetaItem>
+            )}
+          </Meta>
+        )}
       </Header>
       <List>
-        {cards.map((card) => (
-          <Card key={card.id} card={card} onOpen={onOpenCard} queuePosition={queuePositionOf?.(card.id)} />
-        ))}
+        {cards.length === 0 ? (
+          <Empty>Sem cards</Empty>
+        ) : (
+          cards.map((card) => (
+            <Card
+              key={card.id}
+              card={card}
+              onOpen={onOpenCard}
+              queuePosition={queuePositionOf?.(card.id)}
+              selection={selection ? { selected: selection.isSelected(card.id), onToggle: selection.onToggle } : undefined}
+            />
+          ))
+        )}
       </List>
     </Wrapper>
   );
