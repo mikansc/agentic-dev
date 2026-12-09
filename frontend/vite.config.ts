@@ -9,6 +9,7 @@ export default defineConfig({
     // The backend on :8000 answers /api and /ws, keeping the session cookie on this origin (feature 012).
     proxy: {
       '/api': 'http://localhost:8000',
+      '/_mock': 'http://localhost:8000',
       '/ws': { target: 'ws://localhost:8000', ws: true },
       // API docs on this origin too: "Try it out" with the session cookie passes the Origin check (#154).
       '/docs': 'http://localhost:8000',

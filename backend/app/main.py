@@ -64,6 +64,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def _control_plane() -> AsyncIterator[None]:
     # Before anything else, so a brand-new instance always has someone who can sign in (FR-005).
     await ensure_root_admin(db.session)
+    if not get_settings().mock_github:
+        from app.services.mock_github import clear_mock_github_links
+
+        cleared = await clear_mock_github_links(db.session)
+        if cleared:
+            logger.info("Cleared temporary mock GitHub link from %d user(s)", cleared)
     await orchestrator.recover_after_restart()
     filled = await backfill_report_snapshots(db.session)
     if filled:
@@ -90,16 +96,23 @@ REMOVED_SETTINGS = (
 )
 
 
-GITHUB_CALLBACK_PATH = "/api/v1/auth/github/callback"
+REDACTED_OAUTH_PATHS = (
+    "/api/v1/auth/github/callback",
+    "/_mock/github/login/oauth/authorize",
+)
 
 
 class RedactOAuthCallback(logging.Filter):
-    """Keeps the one-time `code` and `state` of the GitHub callback out of uvicorn's access log."""
+    """Keeps the one-time `code`, `state` and PKCE parameters of OAuth redirects out of uvicorn's access log."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) >= 3 and str(args[2]).startswith(GITHUB_CALLBACK_PATH + "?"):
-            record.args = (*args[:2], GITHUB_CALLBACK_PATH + "?[redacted]", *args[3:])
+        if isinstance(args, tuple) and len(args) >= 3:
+            target = str(args[2])
+            for path in REDACTED_OAUTH_PATHS:
+                if target.startswith(path + "?"):
+                    record.args = (*args[:2], path + "?[redacted]", *args[3:])
+                    break
         return True
 
 
@@ -192,6 +205,14 @@ def create_app() -> FastAPI:
     if mcp is not None:
         for path in ("/mcp", "/mcp/"):
             app.router.routes.append(Route(path, endpoint=mcp, methods=["POST"]))
+    if settings.mock_github:
+        from app.services.mock_github import MOCK_MOUNT_PATH, get_mock_github_app
+
+        logger.warning(
+            "Local GitHub mock is ENABLED at %s (for local development/AI automation only)",
+            MOCK_MOUNT_PATH,
+        )
+        app.mount(MOCK_MOUNT_PATH, get_mock_github_app(), name="mock-github")
     if settings.static_dir:
         # Mounted last so API and WebSocket routes take precedence.
         app.mount("/", SpaStaticFiles(directory=settings.static_dir, html=True), name="frontend")

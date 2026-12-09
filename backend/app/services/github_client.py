@@ -102,7 +102,8 @@ def authorize_url(state: str, code_challenge: str) -> str:
             "code_challenge_method": "S256",
         }
     )
-    return f"{OAUTH_BASE}/authorize?{query}"
+    base = f"{settings.public_url}/_mock/github/login/oauth" if settings.mock_github else OAUTH_BASE
+    return f"{base}/authorize?{query}"
 
 
 def install_url() -> str:
@@ -165,13 +166,23 @@ def _tokens(body: dict[str, Any]) -> GitHubTokens:
 
 
 class GitHubClient:
+    @staticmethod
+    def _http_target() -> tuple[httpx.AsyncClient, str, str]:
+        if get_settings().mock_github:
+            from app.services.mock_github import MOCK_API_BASE, MOCK_OAUTH_BASE, get_mock_github_app
+
+            transport = httpx.ASGITransport(app=get_mock_github_app())
+            return httpx.AsyncClient(timeout=TIMEOUT, transport=transport), MOCK_OAUTH_BASE, MOCK_API_BASE
+        return httpx.AsyncClient(timeout=TIMEOUT), OAUTH_BASE, API_BASE
+
     async def _oauth(self, data: dict[str, str]) -> GitHubTokens:
         settings = get_settings()
         form = {"client_id": settings.github_client_id, "client_secret": settings.github_client_secret, **data}
+        client, oauth_base, _ = self._http_target()
         try:
-            async with httpx.AsyncClient(timeout=TIMEOUT) as http:
+            async with client as http:
                 response = await http.post(
-                    f"{OAUTH_BASE}/access_token", data=form, headers={"Accept": "application/json"}
+                    f"{oauth_base}/access_token", data=form, headers={"Accept": "application/json"}
                 )
         except httpx.HTTPError as exc:
             raise GitHubUnavailableError("GitHub is unavailable") from exc
@@ -192,10 +203,11 @@ class GitHubClient:
         return await self._oauth({"grant_type": "refresh_token", "refresh_token": refresh_token})
 
     async def _get(self, token: str, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
+        client, _, api_base = self._http_target()
         try:
-            async with httpx.AsyncClient(timeout=TIMEOUT) as http:
+            async with client as http:
                 response = await http.get(
-                    f"{API_BASE}{path}", params=params, headers={**API_HEADERS, "Authorization": f"Bearer {token}"}
+                    f"{api_base}{path}", params=params, headers={**API_HEADERS, "Authorization": f"Bearer {token}"}
                 )
         except httpx.HTTPError as exc:
             raise GitHubUnavailableError("GitHub is unavailable") from exc
