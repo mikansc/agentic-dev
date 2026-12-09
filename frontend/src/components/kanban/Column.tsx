@@ -44,7 +44,8 @@ const Meta = styled.div`
   flex-wrap: wrap;
   gap: 4px 10px;
   color: ${({ theme }) => theme.colors.textMuted};
-  font-size: ${({ theme }) => theme.fontSize['2xs']};
+  /* 11px floor: functional micro-text must stay readable (feature 038, FR-014). */
+  font-size: ${({ theme }) => theme.fontSize.xs};
 `;
 
 const MetaItem = styled.span`

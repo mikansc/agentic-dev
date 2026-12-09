@@ -57,27 +57,39 @@ interface Props {
  * without flooding on every poll. Tones are semantic only (never decoration).
  */
 export function OperationsStrip({ projectId, connected, panel = false }: Props) {
-  const { data } = useOperationsSummary(projectId);
+  const summary = useOperationsSummary(projectId);
+  const { data } = summary;
   const counts = data?.counts ?? { running: 0, queued: 0, failed: 0 };
   const tokens = data?.tokens_today?.total ?? 0;
+  // On surfaces without a project socket (the home), derive the connection from the summary poll itself
+  // (research R15), so no surface shows a connection state while another omits it.
+  const connection = connected ?? (summary.isError ? false : data !== undefined ? true : undefined);
+  // Reduce non-actionable content: an all-zero board reads as one quiet line, not three loud zeros (FR-015).
+  const idle = counts.running === 0 && counts.queued === 0 && counts.failed === 0;
 
   return (
-    <Strip $panel={panel} role="status" aria-live="polite" aria-label="Estado operacional">
-      <StatusDotBadge $tone={counts.running > 0 ? 'info' : 'neutral'} $pulse={counts.running > 0}>
-        <Value>{counts.running}</Value>&nbsp;em execução
-      </StatusDotBadge>
-      <StatusDotBadge $tone={counts.queued > 0 ? 'warning' : 'neutral'}>
-        <Value>{counts.queued}</Value>&nbsp;na fila
-      </StatusDotBadge>
-      <StatusDotBadge $tone={counts.failed > 0 ? 'danger' : 'neutral'}>
-        <Value>{counts.failed}</Value>&nbsp;com falha
-      </StatusDotBadge>
+    <Strip $panel={panel} role="status" aria-live="polite" aria-atomic="false" aria-label="Estado operacional">
+      {idle ? (
+        <StatusDotBadge $tone="neutral">Sem atividade</StatusDotBadge>
+      ) : (
+        <>
+          <StatusDotBadge $tone={counts.running > 0 ? 'info' : 'neutral'} $pulse={counts.running > 0}>
+            <Value>{counts.running}</Value>&nbsp;em execução
+          </StatusDotBadge>
+          <StatusDotBadge $tone={counts.queued > 0 ? 'warning' : 'neutral'}>
+            <Value>{counts.queued}</Value>&nbsp;na fila
+          </StatusDotBadge>
+          <StatusDotBadge $tone={counts.failed > 0 ? 'danger' : 'neutral'}>
+            <Value>{counts.failed}</Value>&nbsp;com falha
+          </StatusDotBadge>
+        </>
+      )}
       <Tokens>
         <Value>{formatTokens(tokens)}</Value> tokens hoje
       </Tokens>
-      {connected !== undefined && (
-        <StatusDotBadge $tone={connected ? 'success' : 'warning'}>
-          {connected ? 'Tempo real' : 'Reconectando…'}
+      {connection !== undefined && (
+        <StatusDotBadge $tone={connection ? 'success' : 'warning'}>
+          {connection ? 'Ao vivo' : 'Reconectando…'}
         </StatusDotBadge>
       )}
     </Strip>

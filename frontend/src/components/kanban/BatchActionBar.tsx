@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import styled from 'styled-components';
 import type { BoardColumn } from '../../types/api';
 import { Button, ConfirmDialog, Select } from '../ui';
@@ -29,13 +29,17 @@ interface Props {
   onRun: () => void;
   onCancel: () => void;
   onClear: () => void;
+  /** Select every visible card (feature 038, FR-017). */
+  onSelectAll?: () => void;
+  /** Lets the command palette focus the target-column chooser for a selection move (feature 038). */
+  targetSelectRef?: RefObject<HTMLSelectElement | null>;
 }
 
 /**
  * Batch actions for the selected cards (feature 037, FR-016). A batch **move** asks for confirmation
  * naming the agent dispatch (Constitution II) and preserves the target column's `auto_advance`.
  */
-export function BatchActionBar({ count, columns, pending, onConfirmMove, onRun, onCancel, onClear }: Props) {
+export function BatchActionBar({ count, columns, pending, onConfirmMove, onRun, onCancel, onClear, onSelectAll, targetSelectRef }: Props) {
   const [target, setTarget] = useState('');
   const [confirming, setConfirming] = useState(false);
   if (count === 0) return null;
@@ -43,7 +47,13 @@ export function BatchActionBar({ count, columns, pending, onConfirmMove, onRun, 
   return (
     <Bar role="toolbar" aria-label="Ações em lote">
       <Count>{count} selecionado(s)</Count>
+      {onSelectAll && (
+        <Button $variant="ghost" onClick={onSelectAll}>
+          Selecionar todos
+        </Button>
+      )}
       <Select
+        ref={targetSelectRef}
         aria-label="Coluna de destino"
         value={target}
         onChange={(event) => setTarget(event.target.value)}

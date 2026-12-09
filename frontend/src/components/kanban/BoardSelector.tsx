@@ -1,38 +1,42 @@
-import styled from 'styled-components';
 import type { Board } from '../../types/api';
-import { Select } from '../ui';
+import { SelectMenu } from '../ui';
 
-/** The native DS select keeps keyboard, mobile and screen-reader behavior while matching the epic filter. */
-const BoardSelect = styled(Select)`
-  min-width: 150px;
-  font-weight: 600;
-`;
+/**
+ * The board name without the project name the location bar already shows (feature 038, FR-008 /
+ * SC-005): a default board is stored as "Kanban - <projeto>", so its distinguishing part is extracted.
+ */
+export function boardLabel(name: string, projectName?: string): string {
+  if (!projectName) return name;
+  const stripped = name.replace(projectName, '').replace(/[\s\-–—·|]+/g, ' ').trim();
+  return stripped || name;
+}
 
-/** Which board the Kanban shows (feature 026); the default board is marked. */
+/** Which board the Kanban shows (feature 026); the default board is marked with a separate "padrão" chip. */
 export function BoardSelector({
   boards,
   value,
   onChange,
+  projectName,
 }: {
   boards: Board[];
   value: string;
   onChange: (board: Board) => void;
+  projectName?: string;
 }) {
   return (
-    <BoardSelect
-      aria-label="Quadro"
+    <SelectMenu
+      ariaLabel="Quadro"
       value={value}
-      onChange={(e) => {
-        const board = boards.find((b) => b.id === e.target.value);
+      width={200}
+      options={boards.map((board) => ({
+        value: board.id,
+        label: boardLabel(board.name, projectName),
+        description: board.is_default ? 'padrão' : null,
+      }))}
+      onChange={(id) => {
+        const board = boards.find((b) => b.id === id);
         if (board) onChange(board);
       }}
-    >
-      {boards.map((board) => (
-        <option key={board.id} value={board.id}>
-          {board.name}
-          {board.is_default ? ' (padrão)' : ''}
-        </option>
-      ))}
-    </BoardSelect>
+    />
   );
 }

@@ -23,6 +23,8 @@ describe('Column', () => {
     renderColumn({ steps: [step('Planner'), step('Coder')] });
     expect(screen.getByTestId('pipeline-agents')).toHaveTextContent('Planner → Coder');
     expect(screen.getByTestId('pipeline-auto-advance')).toHaveTextContent('Auto-avanço');
+    // Functional micro-text stays at the 11px floor (FR-014).
+    expect(getComputedStyle(screen.getByTestId('pipeline-agents')).fontSize).toBe('11px');
   });
 
   it('shows an intentional empty state with no cards', () => {

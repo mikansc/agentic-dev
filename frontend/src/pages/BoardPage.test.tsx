@@ -82,12 +82,11 @@ describe('BoardPage', () => {
   it('shows the default board without a query, and offers a new card even when empty', async () => {
     vi.spyOn(api, 'getBoard').mockResolvedValue([]);
     render();
-    const selector = await screen.findByRole('combobox', { name: 'Quadro' });
-    expect(selector).toHaveValue('b1');
-    expect(within(selector).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Kanban - Demo (padrão)',
-      'Speckit',
-    ]);
+    const selector = await screen.findByRole('button', { name: 'Quadro' });
+    await userEvent.click(selector);
+    const list = screen.getByRole('listbox', { name: 'Quadro' });
+    expect(within(list).getByRole('option', { name: /Speckit/ })).toBeInTheDocument();
+    expect(within(list).getByText('padrão')).toBeInTheDocument();
     expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', undefined);
     await userEvent.click(screen.getByRole('button', { name: /novo card/i }));
     expect(screen.getByRole('heading', { name: 'Novo card' })).toBeInTheDocument();
@@ -97,7 +96,7 @@ describe('BoardPage', () => {
     render('/projects/p1/board?board=spec');
     expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
     expect(screen.getByText('SPEC-1')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Quadro' })).toHaveValue('b2');
+    expect(await screen.findByRole('button', { name: 'Quadro' })).toHaveTextContent('Speckit');
     expect(screen.queryByText(BOARD_NOT_FOUND)).not.toBeInTheDocument();
   });
 
@@ -137,11 +136,12 @@ describe('BoardPage', () => {
 
   it('switches boards with a history entry; the default board drops the query', async () => {
     render();
-    const selector = await screen.findByRole('combobox', { name: 'Quadro' });
-    await userEvent.selectOptions(selector, 'b2');
+    await userEvent.click(await screen.findByRole('button', { name: 'Quadro' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Speckit/ }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
     expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Quadro' }), 'b1');
+    await userEvent.click(screen.getByRole('button', { name: 'Quadro' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Kanban/ }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
   });
 
@@ -245,7 +245,8 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render('/projects/p1/board?epic=e1');
     await screen.findByRole('button', { name: `Épico: ${auth.title}` });
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Quadro' }), 'b2');
+    await userEvent.click(screen.getByRole('button', { name: 'Quadro' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Speckit/ }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC&epic=e1'));
     expect(screen.getByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
   });

@@ -2,7 +2,7 @@ import type { CardStatus, RequestedBy } from '../../types/api';
 import { StatusDotBadge, type StatusTone } from '../ui';
 
 const LABELS: Record<CardStatus, string> = {
-  idle: 'Idle',
+  idle: 'Ocioso',
   queued: 'Aguardando runner',
   waiting_slot: 'Aguardando vaga',
   waiting_clone: 'Aguardando clone',

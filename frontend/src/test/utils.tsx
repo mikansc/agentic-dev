@@ -356,6 +356,7 @@ export function makeOperationsSummary(overrides: Partial<OperationsSummary> = {}
     counts: { running: 0, queued: 0, failed: 0 },
     tokens_today: { total: 0, cost_usd: 0 },
     recent: [],
+    projects: [],
     ...overrides,
   };
 }

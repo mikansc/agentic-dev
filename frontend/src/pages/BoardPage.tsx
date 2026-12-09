@@ -10,13 +10,14 @@ import { activeEpics } from '../components/kanban/epicFilter';
 import { EpicFilterSelect } from '../components/kanban/EpicFilterSelect';
 import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useShell } from '../components/layout/ShellContext';
 import { Badge } from '../components/ui';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
-import { Button, ErrorText, Muted } from '../styles/ui';
+import { Button, ErrorText, Muted } from '../components/ui';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
 
@@ -88,6 +89,15 @@ export function BoardPage() {
   const board = fromQuery ?? defaultBoard(boards.data);
   const unknown = !!requested && !!boards.data && !fromQuery;
 
+  // Contribute a "Novo card" command to the command palette while a board is shown (feature 038, FR-005).
+  const { registerCommands } = useShell();
+  useEffect(() => {
+    if (!board) return;
+    return registerCommands('board-page', [
+      { id: 'board-page:new-card', label: 'Novo card', hint: board.name, run: () => setCreating(true) },
+    ]);
+  }, [registerCommands, board?.id]);
+
   useEffect(() => {
     if (!unknown) return;
     setNotFound(true);
@@ -112,6 +122,7 @@ export function BoardPage() {
         <BoardSelector
           boards={boards.data ?? []}
           value={board.id}
+          projectName={project.name}
           onChange={(next) => {
             setNotFound(false);
             // A new history entry per switch; the default board keeps the canonical URL, without the query.
@@ -149,7 +160,7 @@ export function BoardPage() {
             Épico: {epic.data?.title ?? '…'}
           </Badge>
         ) : (
-          <Muted>{board.description ?? 'Mover um card dispara os agentes da coluna de destino.'}</Muted>
+          board.description && <Muted>{board.description}</Muted>
         )}
       </FilterRow>
       <RunnerOfflineBanner projectId={project.id} boardId={board.id} epicId={epicId} />

@@ -45,4 +45,11 @@ describe('BatchActionBar', () => {
     render({ count: 0 });
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
   });
+
+  it('offers a select-all affordance (FR-017)', async () => {
+    const onSelectAll = vi.fn();
+    render({ onSelectAll });
+    await userEvent.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+    expect(onSelectAll).toHaveBeenCalled();
+  });
 });

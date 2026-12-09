@@ -23,4 +23,18 @@ describe('ProjectCard', () => {
     renderWithProviders(<ProjectCard project={makeProject()} />, { route: '/' });
     expect(screen.queryByText('Recente')).not.toBeInTheDocument();
   });
+
+  it('shows the project live status when provided', () => {
+    renderWithProviders(
+      <ProjectCard project={makeProject()} status={{ project_id: 'p1', running: 2, queued: 0, failed: 1 }} />,
+      { route: '/' },
+    );
+    expect(screen.getByText('2 em execução')).toBeInTheDocument();
+    expect(screen.getByText('1 com falha')).toBeInTheDocument();
+  });
+
+  it('omits the status chip when the status is unknown', () => {
+    renderWithProviders(<ProjectCard project={makeProject()} />, { route: '/' });
+    expect(screen.queryByText(/em execução/)).not.toBeInTheDocument();
+  });
 });
