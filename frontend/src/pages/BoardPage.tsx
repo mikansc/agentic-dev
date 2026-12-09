@@ -16,7 +16,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
-import { Button, ErrorText, Muted, Row } from '../styles/ui';
+import { Button, ErrorText, Muted } from '../styles/ui';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
 
@@ -28,6 +28,33 @@ const Notice = styled.p`
   padding: 6px 10px;
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.primaryMuted};
+`;
+
+/** One row, one primary action: the board selector on the left, "Novo card" as the single focal action (F7). */
+const HeaderRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: ${({ theme }) => theme.space(3)};
+  margin-bottom: ${({ theme }) => theme.space(2)};
+  /* On phones, pin the primary action to the bottom of the viewport so it sits in the thumb zone (F17). */
+  @media (max-width: 640px) {
+    position: sticky;
+    bottom: 0;
+    z-index: ${({ theme }) => theme.zIndex.navbar};
+    padding: ${({ theme }) => theme.space(2)} 0;
+    background: ${({ theme }) => theme.colors.bg};
+  }
+`;
+
+/** The epic filter and its status get their own row instead of sharing a slot that changes meaning (F18). */
+const FilterRow = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: ${({ theme }) => theme.space(3)};
+  margin-bottom: ${({ theme }) => theme.space(3)};
 `;
 
 /**
@@ -81,50 +108,50 @@ export function BoardPage() {
           </Button>
         </Notice>
       )}
-      <Row $justify="space-between" style={{ marginBottom: 12 }}>
-        <Row>
-          <BoardSelector
-            boards={boards.data ?? []}
-            value={board.id}
-            onChange={(next) => {
-              setNotFound(false);
-              // A new history entry per switch; the default board keeps the canonical URL, without the query.
-              const prefix = next.is_default ? null : next.prefix;
-              void navigate(epicId ? epicBoardPath(project.id, epicId, prefix) : boardPath(project.id, prefix));
-            }}
-          />
-          <EpicFilterSelect
-            epics={listed}
-            epicId={epicId}
-            title={epicTitle}
-            onSelect={(nextEpicId) => {
-              // The URL stays the source of truth (D3); setParams without replace records a history entry.
-              const next = new URLSearchParams(params);
-              if (nextEpicId) next.set('epic', nextEpicId);
-              else next.delete('epic');
-              setParams(next);
-            }}
-          />
-          {epicId ? (
-            <Badge
-              $tone="primary"
-              removeLabel="Remover filtro do épico"
-              onRemove={() => {
-                const next = new URLSearchParams(params);
-                next.delete('epic');
-                setParams(next);
-              }}
-            >
-              Épico: {epic.data?.title ?? '…'}
-            </Badge>
-          ) : (
-            <Muted>{board.description ?? 'Mover um card dispara os agentes da coluna de destino.'}</Muted>
-          )}
-        </Row>
+      <HeaderRow>
+        <BoardSelector
+          boards={boards.data ?? []}
+          value={board.id}
+          onChange={(next) => {
+            setNotFound(false);
+            // A new history entry per switch; the default board keeps the canonical URL, without the query.
+            const prefix = next.is_default ? null : next.prefix;
+            void navigate(epicId ? epicBoardPath(project.id, epicId, prefix) : boardPath(project.id, prefix));
+          }}
+        />
         <Button $variant="primary" onClick={() => setCreating(true)}>
           <Plus size={14} /> Novo card
         </Button>
-      </Row>
+      </HeaderRow>
+      <FilterRow>
+        <EpicFilterSelect
+          epics={listed}
+          epicId={epicId}
+          title={epicTitle}
+          onSelect={(nextEpicId) => {
+            // The URL stays the source of truth (D3); setParams without replace records a history entry.
+            const next = new URLSearchParams(params);
+            if (nextEpicId) next.set('epic', nextEpicId);
+            else next.delete('epic');
+            setParams(next);
+          }}
+        />
+        {epicId ? (
+          <Badge
+            $tone="primary"
+            removeLabel="Remover filtro do épico"
+            onRemove={() => {
+              const next = new URLSearchParams(params);
+              next.delete('epic');
+              setParams(next);
+            }}
+          >
+            Épico: {epic.data?.title ?? '…'}
+          </Badge>
+        ) : (
+          <Muted>{board.description ?? 'Mover um card dispara os agentes da coluna de destino.'}</Muted>
+        )}
+      </FilterRow>
       <RunnerOfflineBanner projectId={project.id} boardId={board.id} epicId={epicId} />
       <Board
         key={board.id}

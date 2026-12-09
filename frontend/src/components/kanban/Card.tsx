@@ -55,6 +55,13 @@ const MoveButton = styled(Button)`
   padding: 2px;
 `;
 
+/** Batch-selection checkbox, shown only in selection mode (feature 037). */
+const SelectCheck = styled.input`
+  align-self: flex-start;
+  margin: 0 0 2px;
+  accent-color: ${({ theme }) => theme.colors.primary};
+`;
+
 /** Linked cards show which epic they belong to; standalone cards show nothing (FR-012). */
 function EpicBadge({ card }: { card: TaskCard }) {
   if (card.epic_id === null) return null;
@@ -154,7 +161,16 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
   );
 }
 
-export function Card({ card, onOpen, queuePosition }: ContentProps & { onOpen: (card: TaskCard) => void }) {
+export function Card({
+  card,
+  onOpen,
+  queuePosition,
+  selection,
+}: ContentProps & {
+  onOpen: (card: TaskCard) => void;
+  /** When provided, the card participates in batch selection instead of opening on click (feature 037). */
+  selection?: { selected: boolean; onToggle: (id: string) => void };
+}) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: card.id, data: { card } });
   const [moving, setMoving] = useState(false);
 
@@ -181,12 +197,23 @@ export function Card({ card, onOpen, queuePosition }: ContentProps & { onOpen: (
         ref={setNodeRef}
         $dragging={isDragging}
         style={{ transform: CSS.Translate.toString(transform) }}
-        onClick={() => onOpen(card)}
+        onClick={() => (selection ? selection.onToggle(card.id) : onOpen(card))}
         data-testid={`card-${card.id}`}
         {...attributes}
         {...listeners}
         onKeyDown={onKeyDown}
       >
+        {selection && (
+          <SelectCheck
+            type="checkbox"
+            checked={selection.selected}
+            aria-label={`Selecionar ${card.title}`}
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onChange={() => selection.onToggle(card.id)}
+          />
+        )}
         <CardContent card={card} queuePosition={queuePosition} onMove={() => setMoving(true)} />
       </CardBox>
       {moving && <MoveCardDialog card={card} onClose={() => setMoving(false)} />}

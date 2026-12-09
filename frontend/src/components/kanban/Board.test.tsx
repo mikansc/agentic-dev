@@ -103,7 +103,7 @@ describe('Board', () => {
     expect(within(doing).getByText('Endpoint')).toBeInTheDocument();
     expect(within(doing).getByText('Executando')).toBeInTheDocument();
     expect(within(doing).getByText('tests failed')).toBeInTheDocument();
-    expect(within(doing).getByTitle('Auto-advance ativo')).toBeInTheDocument();
+    expect(within(doing).getByText('Auto-avanço')).toBeInTheDocument();
     expect(within(screen.getByTestId('column-backlog')).queryByText('Endpoint')).not.toBeInTheDocument();
   });
 

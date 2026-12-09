@@ -5,18 +5,30 @@ import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
+import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { isRunnerPath, isSettingsPath, parseProjectPath, RUNNER_PATH } from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
+import { OperationsStrip } from '../operations/OperationsStrip';
+import { CommandPalette } from './CommandPalette';
 import { Navbar } from './Navbar';
 import { ShellContext, type ProjectStatus } from './ShellContext';
 import { ProjectSettingsSidebar, ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 const Shell = styled.div`
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   height: 100%;
+  min-width: 0;
+`;
+
+const OpsBar = styled.div`
+  display: flex;
+  align-items: center;
+  padding: ${({ theme }) => theme.space(2)} ${({ theme }) => theme.space(4)};
+  border-bottom: 1px solid ${({ theme }) => theme.colors.border};
+  background: ${({ theme }) => theme.colors.surface};
   min-width: 0;
 `;
 
@@ -43,8 +55,16 @@ export function AppShell() {
   const [creating, setCreating] = useState(false);
   const [viewingAll, setViewingAll] = useState(false);
   const [status, setProjectStatus] = useState<ProjectStatus | null>(null);
-  const shell = useMemo(() => ({ setProjectStatus, openAllProjects: () => setViewingAll(true) }), []);
+  const shell = useMemo(
+    () => ({
+      setProjectStatus,
+      openAllProjects: () => setViewingAll(true),
+      openCreateProject: () => setCreating(true),
+    }),
+    [],
+  );
   const [collapsed, toggleSidebar] = useSidebarCollapsed();
+  const palette = useCommandPalette();
   const { pathname } = useLocation();
   const current = parseProjectPath(pathname);
   const currentId = current?.projectId;
@@ -55,7 +75,10 @@ export function AppShell() {
   return (
     <ShellContext.Provider value={shell}>
       <Shell>
-        <Navbar status={status} onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
+        <Navbar onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
+        <OpsBar>
+          <OperationsStrip connected={status?.connected} />
+        </OpsBar>
         <Body>
           {currentId && current?.section === 'settings' ? (
             <ProjectSettingsSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
@@ -93,6 +116,7 @@ export function AppShell() {
             }}
           />
         )}
+        <CommandPalette open={palette.open} onClose={() => palette.setOpen(false)} />
       </Shell>
     </ShellContext.Provider>
   );

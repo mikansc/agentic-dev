@@ -2,12 +2,11 @@ import { Bot, Plus } from 'lucide-react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
-import { Button, StatusDotBadge } from '../ui';
+import { Button } from '../ui';
 import { UserMenu } from '../auth/UserMenu';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
 import { NAVBAR_COMPACT_MAX, NAVBAR_NARROW_MAX } from './navbarLayout';
-import type { ProjectStatus } from './ShellContext';
 
 // Equal side columns keep the center column exactly centered whatever the sides hold (specs/017 R1).
 // Below NAVBAR_NARROW_MAX that no longer fits, so the group centers in the free space instead (R4).
@@ -65,30 +64,38 @@ const Brand = styled(Link)`
   @media (max-width: ${NAVBAR_COMPACT_MAX}px) { span { display: none; } }
 `;
 
+/** The product's brand mark: a small cobalt-tinted tile around the bot glyph (feature 037, FR-023). */
+const Mark = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: ${({ theme }) => theme.radii.sm};
+  background: ${({ theme }) => theme.colors.primaryMuted};
+  color: ${({ theme }) => theme.colors.primary};
+`;
+
 const NewLabel = styled.span`
   @media (max-width: ${NAVBAR_COMPACT_MAX}px) { display: none; }
 `;
 
-const ConnectionStatus = styled(StatusDotBadge)`
-  padding: 3px 10px;
-  border-radius: ${({ theme }) => theme.radii.pill};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  @media (max-width: ${NAVBAR_COMPACT_MAX}px) { .label { display: none; } }
-`;
-
 interface Props {
-  status: ProjectStatus | null;
   onCreateProject: () => void;
   onViewAll: () => void;
 }
 
-export function Navbar({ status, onCreateProject, onViewAll }: Props) {
+export function Navbar({ onCreateProject, onViewAll }: Props) {
   // No placeholder text while loading: the icon alone avoids flashing a name that then changes.
   const instanceName = useAppSettings().data?.instance_name;
   return (
     <Bar>
       <Brand to="/">
-        <Bot size={18} /> {instanceName && <span>{instanceName}</span>}
+        <Mark aria-hidden>
+          <Bot size={15} />
+        </Mark>{' '}
+        {instanceName && <span>{instanceName}</span>}
       </Brand>
       <Center data-testid="navbar-center">
         <ProjectSwitcher onViewAll={onViewAll} />
@@ -98,14 +105,6 @@ export function Navbar({ status, onCreateProject, onViewAll }: Props) {
         <RunnerStatusButton />
       </Center>
       <End data-testid="navbar-end">
-        {status && (
-          <ConnectionStatus
-            $tone={status.connected ? 'success' : 'neutral'}
-            title="Conexão em tempo real com o backend"
-          >
-            <span className="label">{status.connected ? 'Tempo real' : 'Reconectando…'}</span>
-          </ConnectionStatus>
-        )}
         <UserMenu />
       </End>
     </Bar>

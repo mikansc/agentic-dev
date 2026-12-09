@@ -1494,3 +1494,33 @@ export interface AgentCallGroup extends AgentCallStageOption {
 export interface AgentCallGroupList {
   items: AgentCallGroup[];
 }
+
+/** Shell operating picture (feature 037): job counts, tokens today and a short recent-activity feed. */
+export interface OperationsCounts {
+  running: number;
+  queued: number;
+  failed: number;
+}
+
+export interface TokensToday {
+  total: number;
+  cost_usd: number;
+}
+
+export type ActivityState = 'running' | 'queued' | 'failed' | 'ready_for_review' | 'success' | 'cancelled';
+
+export interface ActivityItem {
+  id: string;
+  project_id: string;
+  project_name: string;
+  kind: 'card' | 'epic';
+  state: ActivityState;
+  title: string;
+  updated_at: string;
+}
+
+export interface OperationsSummary {
+  counts: OperationsCounts;
+  tokens_today: TokensToday;
+  recent: ActivityItem[];
+}

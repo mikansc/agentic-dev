@@ -24,6 +24,8 @@ export const queryKeys = {
   tokens: ['tokens'] as const,
   /** The current user's runner machines (/runner, D12). */
   myRunners: ['myRunners'] as const,
+  /** Shell operating picture (feature 037): job counts, tokens today, recent activity. */
+  operationsSummary: (projectId?: string) => ['operations', 'summary', projectId ?? 'all'] as const,
   users: ['users'] as const,
   auditEvents: (offset: number) => ['auditEvents', offset] as const,
   projects: ['projects'] as const,

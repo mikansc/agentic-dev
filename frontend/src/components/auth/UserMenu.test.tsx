@@ -23,7 +23,7 @@ describe('UserMenu', () => {
     renderWithProviders(<UserMenu />, { route: '/' });
     await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
     const items = screen.getAllByRole('menuitem');
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Configurações', 'Sair']);
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['Configurações', 'Ajuda', 'Sair']);
     expect(screen.getByRole('menuitem', { name: 'Configurações' })).toHaveAttribute('href', '/settings');
     expect(screen.queryByRole('menuitem', { name: /Usuários/ })).not.toBeInTheDocument();
   });
@@ -35,8 +35,11 @@ describe('UserMenu', () => {
     await userEvent.click(trigger);
 
     const settings = screen.getByRole('menuitem', { name: 'Configurações' });
+    const help = screen.getByRole('menuitem', { name: 'Ajuda' });
     const signOut = screen.getByRole('menuitem', { name: 'Sair' });
     expect(settings).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(help).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
     expect(signOut).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');

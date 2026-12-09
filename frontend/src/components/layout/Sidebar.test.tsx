@@ -28,26 +28,13 @@ describe('ProjectSidebar', () => {
     vi.unstubAllGlobals();
   });
 
-  it('lists the project sections and the runner page, and marks the current page', () => {
+  it('lists the project sections only, without the app-level runner (F5)', () => {
     renderAt('/projects/p1/epics/archive');
     const links = screen.getAllByRole('link');
-    // Pipelines moved into the project properties (feature 026).
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Runner', 'Propriedades']);
+    // Pipelines moved into the project properties (feature 026); Runner is app-level now (feature 037).
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Épicos' })).toHaveAttribute('aria-current', 'page');
-  });
-
-  it('links the runner item to the app-level runner page, not to a project page', async () => {
-    renderAt('/projects/p1/board');
-    const runner = screen.getByRole('link', { name: 'Runner' });
-    expect(runner).toHaveAttribute('href', '/runner');
-    await userEvent.click(runner);
-    expect(screen.getByTestId('location')).toHaveTextContent('/runner');
-  });
-
-  it('marks the runner item on the runner page', () => {
-    renderWithProviders(<Harness />, { route: '/runner', path: '/runner' });
-    expect(screen.getByRole('link', { name: 'Runner' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Kanban' })).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('link', { name: 'Runner' })).not.toBeInTheDocument();
   });
 
   it('ends with the project properties page, marked when open and named by its tooltip when collapsed', async () => {

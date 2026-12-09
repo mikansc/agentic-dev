@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
+import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { Button, ErrorText, Input, Label, Modal, Row, Stack, TextArea } from '../ui';
 import type { GitHubRepository, Project } from '../../types/api';
 import { RepoPicker } from './RepoPicker';
@@ -12,12 +13,26 @@ const CREATE_ERRORS: Record<string, string> = {
   github_authorization_required: 'Reautorize o GitHub para criar o projeto.',
 };
 
+const DRAFT_SCOPE = 'project-form';
+
+interface ProjectDraft {
+  name: string;
+  repo: GitHubRepository | null;
+  branch: string;
+  description: string;
+}
+
 export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCreated: (p: Project) => void }) {
   const queryClient = useQueryClient();
-  const [name, setName] = useState('');
-  const [repo, setRepo] = useState<GitHubRepository | null>(null);
-  const [branch, setBranch] = useState('main');
-  const [description, setDescription] = useState('');
+  const draft = readDraft<ProjectDraft>(DRAFT_SCOPE);
+  const [name, setName] = useState(draft?.name ?? '');
+  const [repo, setRepo] = useState<GitHubRepository | null>(draft?.repo ?? null);
+  const [branch, setBranch] = useState(draft?.branch ?? 'main');
+  const [description, setDescription] = useState(draft?.description ?? '');
+  // Keep the in-progress input across navigation and restore it on return (FR-021).
+  useEffect(() => {
+    writeDraft(DRAFT_SCOPE, { name, repo, branch, description });
+  }, [name, repo, branch, description]);
   const create = useMutation({
     mutationFn: () =>
       api.createProject({
@@ -27,6 +42,7 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
         description: description || undefined,
       }),
     onSuccess: (project) => {
+      clearDraft(DRAFT_SCOPE);
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
       onCreated(project);
     },

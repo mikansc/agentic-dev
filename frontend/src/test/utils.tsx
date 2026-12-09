@@ -27,6 +27,7 @@ import {
   type Me,
   type Pipeline,
   type Project,
+  type OperationsSummary,
   type RunnerMachine,
   type RunnerProject,
   type TaskCard,
@@ -346,6 +347,15 @@ export function makeRunner(overrides: Partial<RunnerMachine> = {}): RunnerMachin
     max_parallel: 2,
     active_jobs: 0,
     harnesses: ['claude'],
+    ...overrides,
+  };
+}
+
+export function makeOperationsSummary(overrides: Partial<OperationsSummary> = {}): OperationsSummary {
+  return {
+    counts: { running: 0, queued: 0, failed: 0 },
+    tokens_today: { total: 0, cost_usd: 0 },
+    recent: [],
     ...overrides,
   };
 }
