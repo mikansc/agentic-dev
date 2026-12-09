@@ -36,8 +36,8 @@
     "semantic_hash": ""
   },
   ".specify/feature.json": {
-    "mtime": 1796772648.7740147,
-    "seen": 1796776117.655308,
+    "mtime": 1796825246.0264797,
+    "seen": 1796825257.787424,
     "ast_hash": "45296792837f9c43d0f65372289e141c",
     "semantic_hash": ""
   },
@@ -474,8 +474,8 @@
     "semantic_hash": ""
   },
   "backend/app/core/config.py": {
-    "mtime": 1796775609.4237683,
-    "seen": 1796776117.656616,
+    "mtime": 1796825246.0277343,
+    "seen": 1796825257.7886689,
     "ast_hash": "e358449a6cc1a8f7371b99fba825f7fa",
     "semantic_hash": ""
   },
@@ -540,8 +540,8 @@
     "semantic_hash": ""
   },
   "backend/app/main.py": {
-    "mtime": 1796776029.4965258,
-    "seen": 1796776117.656779,
+    "mtime": 1796825246.0279765,
+    "seen": 1796825257.78883,
     "ast_hash": "14b3ddfe0a262ab3b9bef1fb1ec0daf5",
     "semantic_hash": ""
   },
@@ -1008,8 +1008,8 @@
     "semantic_hash": ""
   },
   "backend/app/services/github_client.py": {
-    "mtime": 1796775609.4320545,
-    "seen": 1796776117.658031,
+    "mtime": 1796825246.0282886,
+    "seen": 1796825257.790071,
     "ast_hash": "16a906b0f881b277b18b1d44e5fe282f",
     "semantic_hash": ""
   },
@@ -3504,8 +3504,8 @@
     "semantic_hash": ""
   },
   "frontend/vite.config.ts": {
-    "mtime": 1796775558.1557775,
-    "seen": 1796776117.6660821,
+    "mtime": 1796825246.0290864,
+    "seen": 1796825257.7979362,
     "ast_hash": "7458bd9561a353978c84e91f4dd6696e",
     "semantic_hash": ""
   },
@@ -4236,8 +4236,8 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1796776070.2207432,
-    "seen": 1796776117.6693828,
+    "mtime": 1796825246.0271437,
+    "seen": 1796825257.8008902,
     "ast_hash": "6ecf0bb789ad42b1207d7cd5e5c5f421",
     "semantic_hash": ""
   },
@@ -7359,78 +7359,6 @@
     "mtime": 1796720802.8883288,
     "seen": 1796754185.920597,
     "ast_hash": "efd36681d0cf4ddf7dd31de4be10e4ef",
-    "semantic_hash": ""
-  },
-  "backend/app/services/mock_github.py": {
-    "mtime": 1796776029.4811401,
-    "seen": 1796776117.6580648,
-    "ast_hash": "e51ff8ad14763dfaa3918cb15b90c2c9",
-    "semantic_hash": ""
-  },
-  "backend/tests/test_mock_github.py": {
-    "mtime": 1796775980.186871,
-    "seen": 1796776117.659478,
-    "ast_hash": "edd9376942f9bced2638350183c69922",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/adr-0023-local-github-mock.md": {
-    "mtime": 1796773005.1447253,
-    "seen": 1796776117.675563,
-    "ast_hash": "1aa5fc91a5e79ea1bec9ff11ae8c64ef",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/checklists/requirements.md": {
-    "mtime": 1796772676.9556415,
-    "seen": 1796776117.675564,
-    "ast_hash": "d2724755d2e10199fa4b4855b61707e0",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/contracts/configuration.md": {
-    "mtime": 1796773005.1325886,
-    "seen": 1796776117.675565,
-    "ast_hash": "9f7d7e7516fc2fe6fda3811165cbfaee",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/contracts/mock-github-http.md": {
-    "mtime": 1796775443.193341,
-    "seen": 1796776117.6755662,
-    "ast_hash": "ab02cf8b00d8700811d163feb480481b",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/data-model.md": {
-    "mtime": 1796775443.1848824,
-    "seen": 1796776117.6755672,
-    "ast_hash": "e20827c073819a1b689b9153e12b1e12",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/plan.md": {
-    "mtime": 1796773036.5643783,
-    "seen": 1796776117.675568,
-    "ast_hash": "10af23640fef5130d61162d12c2e9fd3",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/quickstart.md": {
-    "mtime": 1796773005.1380677,
-    "seen": 1796776117.6755688,
-    "ast_hash": "5ae50cc3efb73beed8b09d8fa4a1f9c0",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/research.md": {
-    "mtime": 1796775443.1750128,
-    "seen": 1796776117.6755688,
-    "ast_hash": "3aaf8c5fc6f35b8b32379f4d48c594ed",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/spec.md": {
-    "mtime": 1796772648.7635736,
-    "seen": 1796776117.67557,
-    "ast_hash": "1c2d0ad6fda4bf1ca0d106bf7aa26e56",
-    "semantic_hash": ""
-  },
-  "specs/036-local-github-mock/tasks.md": {
-    "mtime": 1796776070.2458339,
-    "seen": 1796776117.675571,
-    "ast_hash": "2a2023582fba2c45608873a7fed44c8b",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
