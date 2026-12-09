@@ -1,9 +1,12 @@
 from functools import lru_cache
+from typing import Self
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from cryptography.fernet import Fernet
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 # libpq query parameters asyncpg does not accept as keyword arguments.
 _LIBPQ_ONLY_PARAMS = {"channel_binding", "options", "target_session_attrs"}
@@ -60,6 +63,10 @@ class Settings(BaseSettings):
     openapi_enabled: bool = True
     # The API docs ask for the session or a token, like /api/v1 (e.g. in production); open by default.
     openapi_requires_login: bool = False
+    # Local-only GitHub OAuth & API simulator at /_mock/github (feature 036, ADR-0023); refused outside loopback.
+    mock_github: bool = False
+    mock_github_email: str | None = None
+    mock_github_fixture: str | None = None
 
     @field_validator("database_url")
     @classmethod
@@ -94,6 +101,41 @@ class Settings(BaseSettings):
                 '(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")'
             ) from exc
         return value
+
+    @field_validator("mock_github_email", mode="before")
+    @classmethod
+    def _normalize_mock_email(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if not cleaned:
+                return None
+            if "@" not in cleaned:
+                raise ValueError("mock_github_email must be an email address")
+            return cleaned
+        return value
+
+    @field_validator("mock_github_fixture", mode="before")
+    @classmethod
+    def _normalize_mock_fixture(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+    @model_validator(mode="after")
+    def _check_mock_github(self) -> Self:
+        if not self.mock_github:
+            return self
+        host = urlsplit(self.public_url).hostname
+        if host not in _LOOPBACK_HOSTS:
+            raise ValueError("mock_github can only be enabled when public_url points to localhost, 127.0.0.1 or ::1")
+        if self.mock_github_fixture is not None:
+            from app.services.mock_github import parse_mock_fixture_file
+
+            parse_mock_fixture_file(self.mock_github_fixture)
+        return self
 
     @property
     def public_origin(self) -> str:

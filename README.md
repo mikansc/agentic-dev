@@ -420,6 +420,15 @@ Variáveis obrigatórias (o backend não sobe sem elas):
 Como criar os Apps (um de produção, outro de desenvolvimento local) e validar tudo:
 [`specs/012-github-login/quickstart.md`](specs/012-github-login/quickstart.md).
 
+**Simulador local do GitHub (automação por IA / dev offline)**: em execução estritamente local
+(`AGENTIC_PUBLIC_URL` em `localhost`, `127.0.0.1` ou `::1`), defina `AGENTIC_MOCK_GITHUB=true` no `backend/.env`
+para montar um simulador embutido em `/_mock/github` (o Vite repassa `/_mock` ao backend). Ao clicar em **Entrar com
+GitHub** em `/login`, o login conclui em 1 clique sem acessar `github.com`, espelhando o administrador raiz (ou o
+usuário indicado em `AGENTIC_MOCK_GITHUB_EMAIL`) e aprovando repositórios/issues localmente (com dados extras opcionais
+via `AGENTIC_MOCK_GITHUB_FIXTURE`). Fora de loopback o backend recusa subir. Detalhes em
+[`specs/036-local-github-mock/quickstart.md`](specs/036-local-github-mock/quickstart.md) e
+[`specs/036-local-github-mock/adr-0023-local-github-mock.md`](specs/036-local-github-mock/adr-0023-local-github-mock.md).
+
 ## Configurações globais
 
 **Configurações globais** fica em `/settings/globals` (menu do avatar → **Configurações**). Todos veem os valores;
