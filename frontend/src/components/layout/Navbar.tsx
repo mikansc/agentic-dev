@@ -1,5 +1,5 @@
 import { Bot, Plus } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
 import { Button } from '../ui';
@@ -89,6 +89,8 @@ interface Props {
 export function Navbar({ onCreateProject, onViewAll }: Props) {
   // No placeholder text while loading: the icon alone avoids flashing a name that then changes.
   const instanceName = useAppSettings().data?.instance_name;
+  // The home owns its single primary action; the navbar's "Novo projeto" is hidden there (FR-002).
+  const onHome = useLocation().pathname === '/';
   return (
     <Bar>
       <Brand to="/">
@@ -99,9 +101,11 @@ export function Navbar({ onCreateProject, onViewAll }: Props) {
       </Brand>
       <Center data-testid="navbar-center">
         <ProjectSwitcher onViewAll={onViewAll} />
-        <Button type="button" aria-label="Novo projeto" title="Novo projeto" onClick={onCreateProject}>
-          <Plus size={14} /> <NewLabel>Novo projeto</NewLabel>
-        </Button>
+        {!onHome && (
+          <Button type="button" aria-label="Novo projeto" title="Novo projeto" onClick={onCreateProject}>
+            <Plus size={14} /> <NewLabel>Novo projeto</NewLabel>
+          </Button>
+        )}
         <RunnerStatusButton />
       </Center>
       <End data-testid="navbar-end">

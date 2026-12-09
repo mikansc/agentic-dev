@@ -4,38 +4,16 @@ import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import styled from 'styled-components';
 import { RecentActivity } from '../components/home/RecentActivity';
-import { OperationsStrip } from '../components/operations/OperationsStrip';
-import { ProjectCard } from '../components/projects/ProjectCard';
 import { useShell } from '../components/layout/ShellContext';
-import { Button, EmptyState, LoadingState, Muted, Notice, SectionHeader } from '../components/ui';
+import { ProjectCard } from '../components/projects/ProjectCard';
+import { Button, EmptyState, LoadingState, Muted, Notice, Row, SectionHeader, Stack } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useOperationsSummary } from '../hooks/useOperationsSummary';
 import { useRecentProjects } from '../hooks/useRecentProjects';
 import { queryKeys } from '../hooks/useWebSocket';
 import { projectPath } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
-import type { Project } from '../types/api';
-
-const Stack = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(6)};
-  max-width: 1100px;
-`;
-
-const Header = styled.header`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(1)};
-  h1 { margin: 0; font-size: 20px; font-weight: 700; }
-`;
-
-const Actions = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(2)};
-`;
+import type { Project, ProjectOperations } from '../types/api';
 
 const Grid = styled.div`
   display: grid;
@@ -48,7 +26,11 @@ function orderedProjects(projects: Project[], recent: Project[]): Project[] {
   return [...recent, ...projects.filter((p) => !recentIds.has(p.id))];
 }
 
-/** The home surface (feature 037): the portfolio, the operating picture and recent activity. */
+/**
+ * The home launcher (features 037 & 038): the project portfolio with each project's live status and
+ * recent activity — a lean landing, not a second dashboard. The instance operational telemetry lives
+ * only in the shell's ops bar (FR-001); the page owns a single primary action (FR-002).
+ */
 export function HomePage() {
   useDocumentTitle('Início');
   const navigate = useNavigate();
@@ -58,18 +40,22 @@ export function HomePage() {
   const summary = useOperationsSummary();
 
   const ordered = useMemo(() => orderedProjects(projects.data ?? [], recent), [projects.data, recent]);
+  const recentIds = useMemo(() => new Set(recent.map((p) => p.id)), [recent]);
+  const statusByProject = useMemo(() => {
+    const map = new Map<string, ProjectOperations>();
+    for (const entry of summary.data?.projects ?? []) map.set(entry.project_id, entry);
+    return map;
+  }, [summary.data]);
   const lastUsed = recent[0];
 
   return (
-    <Stack>
-      <Header>
-        <h1>Início</h1>
+    <Stack $gap={6} $maxWidth="1100px">
+      <Stack $gap={1}>
+        <h1 style={{ margin: 0, fontSize: 20 }}>Início</h1>
         <Muted>Seus projetos e a frota de agentes em um só lugar.</Muted>
-      </Header>
+      </Stack>
 
-      <OperationsStrip panel />
-
-      <Actions>
+      <Row $gap={2} $wrap>
         <Button $variant="primary" onClick={openCreateProject}>
           <Plus size={14} aria-hidden /> Novo projeto
         </Button>
@@ -78,7 +64,7 @@ export function HomePage() {
             Continuar em {lastUsed.name}
           </Button>
         )}
-      </Actions>
+      </Row>
 
       {projects.isPending ? (
         <LoadingState label="Carregando projetos…" />
@@ -112,7 +98,8 @@ export function HomePage() {
               <ProjectCard
                 key={project.id}
                 project={project}
-                recent={recent.some((p) => p.id === project.id)}
+                recent={recentIds.has(project.id)}
+                status={statusByProject.get(project.id)}
               />
             ))}
           </Grid>

@@ -5,13 +5,15 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectPath, RUNNER_PATH, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
+import { useShell } from './ShellContext';
 
 interface PaletteItem {
   id: string;
-  kind: 'project' | 'navigation';
+  kind: 'project' | 'navigation' | 'action';
   label: string;
   hint: string | null;
-  to: string;
+  to?: string;
+  run?: () => void;
 }
 
 const Overlay = styled.div`
@@ -73,6 +75,11 @@ const Hint = styled.span`
   white-space: nowrap;
 `;
 
+const Kind = styled.span`
+  font-size: ${({ theme }) => theme.fontSize.xs};
+  color: ${({ theme }) => theme.colors.textMuted};
+`;
+
 const Empty = styled.li`
   padding: ${({ theme }) => theme.space(3)};
   color: ${({ theme }) => theme.colors.textMuted};
@@ -90,13 +97,21 @@ const NAV_ITEMS: PaletteItem[] = [
   { id: 'nav-settings', kind: 'navigation', label: 'Configurações', hint: null, to: SETTINGS_PATH },
 ];
 
+const LIST_ID = 'command-palette-list';
+const optionId = (index: number) => `command-palette-option-${index}`;
+
 function normalize(value: string): string {
   return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
-/** Cmd/Ctrl-K command palette: jump to a project or an app-level page by typing (feature 037, FR-015). */
+/**
+ * Cmd/Ctrl-K command palette (features 037 & 038): jump to a project or an app-level page, or run a
+ * contributed command (novo projeto, novo card, batch actions). Focus is trapped while open and the
+ * active option is announced via `aria-activedescendant` (FR-007).
+ */
 export function CommandPalette({ open, onClose }: Props) {
   const navigate = useNavigate();
+  const { commands } = useShell();
   const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects, enabled: open });
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -118,13 +133,22 @@ export function CommandPalette({ open, onClose }: Props) {
       hint: p.repo_url,
       to: projectPath(p.id),
     }));
-    return [...projectItems, ...NAV_ITEMS];
-  }, [projects.data]);
+    const actionItems: PaletteItem[] = commands.map((command) => ({
+      id: `action-${command.id}`,
+      kind: 'action',
+      label: command.label,
+      hint: command.hint ?? null,
+      run: command.run,
+    }));
+    return [...actionItems, ...projectItems, ...NAV_ITEMS];
+  }, [projects.data, commands]);
 
   const filtered = useMemo(() => {
     const needle = normalize(query.trim());
     if (!needle) return items;
-    return items.filter((item) => normalize(item.label).includes(needle) || normalize(item.hint ?? '').includes(needle));
+    return items.filter(
+      (item) => normalize(item.label).includes(needle) || normalize(item.hint ?? '').includes(needle),
+    );
   }, [items, query]);
 
   if (!open) return null;
@@ -132,10 +156,17 @@ export function CommandPalette({ open, onClose }: Props) {
   const choose = (item: PaletteItem | undefined) => {
     if (!item) return;
     onClose();
-    void navigate(item.to);
+    if (item.run) item.run();
+    else if (item.to) void navigate(item.to);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Tab') {
+      // Only the search input is focusable: keep focus inside the palette while it is open (FR-007).
+      event.preventDefault();
+      inputRef.current?.focus();
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActive((i) => Math.min(filtered.length - 1, i + 1));
@@ -150,25 +181,35 @@ export function CommandPalette({ open, onClose }: Props) {
 
   return (
     <Overlay onMouseDown={onClose}>
-      <Panel role="dialog" aria-modal="true" aria-label="Paleta de comandos" onMouseDown={(e) => e.stopPropagation()}>
+      <Panel
+        role="dialog"
+        aria-modal="true"
+        aria-label="Paleta de comandos"
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={onKeyDown}
+      >
         <Search
           ref={inputRef}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={LIST_ID}
+          aria-activedescendant={filtered.length > 0 ? optionId(active) : undefined}
           value={query}
-          placeholder="Ir para um projeto, Runner ou Configurações…"
-          aria-label="Buscar"
+          placeholder="Ir para um projeto ou rodar um comando…"
+          aria-label="Buscar e executar comandos"
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);
           }}
-          onKeyDown={onKeyDown}
         />
-        <List role="listbox" aria-label="Resultados">
+        <List id={LIST_ID} role="listbox" aria-label="Resultados">
           {filtered.length === 0 ? (
             <Empty>Nada encontrado</Empty>
           ) : (
             filtered.map((item, index) => (
               <Item
                 key={item.id}
+                id={optionId(index)}
                 role="option"
                 aria-selected={index === active}
                 $active={index === active}
@@ -180,6 +221,7 @@ export function CommandPalette({ open, onClose }: Props) {
               >
                 <span>{item.label}</span>
                 {item.kind === 'project' && <Hint>{item.hint}</Hint>}
+                {item.kind === 'action' && <Kind>comando</Kind>}
               </Item>
             ))
           )}

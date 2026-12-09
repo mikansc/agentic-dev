@@ -4,7 +4,7 @@ import { ArrowRightLeft, GitBranch, GitPullRequest, Package } from 'lucide-react
 import { useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
-import { Button } from '../../styles/ui';
+import { Button } from '../ui';
 import type { TaskCard } from '../../types/api';
 import { MoveCardDialog } from './MoveCardDialog';
 import { StatusBadge } from './StatusBadge';
@@ -55,11 +55,17 @@ const MoveButton = styled(Button)`
   padding: 2px;
 `;
 
-/** Batch-selection checkbox, shown only in selection mode (feature 037). */
+/** Batch-selection checkbox, shown only in selection mode (feature 037); enlarged on touch screens (FR-016). */
 const SelectCheck = styled.input`
   align-self: flex-start;
   margin: 0 0 2px;
+  width: 18px;
+  height: 18px;
   accent-color: ${({ theme }) => theme.colors.primary};
+  @media (max-width: 640px) {
+    width: 24px;
+    height: 24px;
+  }
 `;
 
 /** Linked cards show which epic they belong to; standalone cards show nothing (FR-012). */

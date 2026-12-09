@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
@@ -13,7 +13,7 @@ import { ProjectForm } from '../projects/ProjectForm';
 import { OperationsStrip } from '../operations/OperationsStrip';
 import { CommandPalette } from './CommandPalette';
 import { Navbar } from './Navbar';
-import { ShellContext, type ProjectStatus } from './ShellContext';
+import { ShellContext, type CommandAction, type ProjectStatus } from './ShellContext';
 import { ProjectSettingsSidebar, ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 const Shell = styled.div`
@@ -55,16 +55,37 @@ export function AppShell() {
   const [creating, setCreating] = useState(false);
   const [viewingAll, setViewingAll] = useState(false);
   const [status, setProjectStatus] = useState<ProjectStatus | null>(null);
+  const [collapsed, toggleSidebar] = useSidebarCollapsed();
+  const palette = useCommandPalette();
+  // Palette command registry: the shell contributes its own, pages register theirs (feature 038).
+  const [registries, setRegistries] = useState<Record<string, CommandAction[]>>({});
+  const registerCommands = useCallback((ownerId: string, actions: CommandAction[]) => {
+    setRegistries((prev) => ({ ...prev, [ownerId]: actions }));
+    return () =>
+      setRegistries((prev) => {
+        if (!(ownerId in prev)) return prev;
+        const next = { ...prev };
+        delete next[ownerId];
+        return next;
+      });
+  }, []);
+  const commands = useMemo<CommandAction[]>(
+    () => [
+      { id: 'shell:new-project', label: 'Novo projeto', run: () => setCreating(true) },
+      ...Object.values(registries).flat(),
+    ],
+    [registries],
+  );
   const shell = useMemo(
     () => ({
       setProjectStatus,
       openAllProjects: () => setViewingAll(true),
       openCreateProject: () => setCreating(true),
+      commands,
+      registerCommands,
     }),
-    [],
+    [commands, registerCommands],
   );
-  const [collapsed, toggleSidebar] = useSidebarCollapsed();
-  const palette = useCommandPalette();
   const { pathname } = useLocation();
   const current = parseProjectPath(pathname);
   const currentId = current?.projectId;

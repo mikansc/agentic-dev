@@ -18,6 +18,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { ColumnKey, TaskCard } from '../../types/api';
 import { Button, ConfirmDialog, ErrorText, LoadingState } from '../ui';
+import { useShell, type CommandAction } from '../layout/ShellContext';
 import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
@@ -64,6 +65,8 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
     () => (board.data ?? []).filter((card) => selection.selectedIds.has(card.id)),
     [board.data, selection.selectedIds],
   );
+  const { registerCommands } = useShell();
+  const targetColumnRef = useRef<HTMLSelectElement>(null);
   /** A move refused because the card is running: the confirmation is rendered as a real, focus-trapped dialog. */
   const [pendingInterrupt, setPendingInterrupt] = useState<{ card: TaskCard; column: ColumnKey } | null>(null);
   const sensors = useSensors(
@@ -154,6 +157,21 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
   const moveSelected = (columnKey: string) =>
     void runBatch((id) => api.moveCard(id, columnKey as ColumnKey, { force: false }));
 
+  // Selection-aware palette commands (feature 038, FR-005). A ref keeps the latest handler so the effect
+  // only re-registers when the selection count changes (never on every render).
+  const runBatchRef = useRef(runBatch);
+  runBatchRef.current = runBatch;
+  useEffect(() => {
+    if (selection.count === 0) return;
+    const hint = `${selection.count} card(s)`;
+    const actions: CommandAction[] = [
+      { id: 'selection:run', label: 'Executar seleção', hint, run: () => void runBatchRef.current(api.runCard) },
+      { id: 'selection:cancel', label: 'Cancelar seleção', hint, run: () => void runBatchRef.current(api.cancelCard) },
+      { id: 'selection:move', label: 'Mover seleção…', hint, run: () => targetColumnRef.current?.focus() },
+    ];
+    return registerCommands('board', actions);
+  }, [registerCommands, selection.count]);
+
   if (board.isLoading || columns.isLoading) return <LoadingState label="Carregando quadro…" />;
   if (board.error || columns.error) return <ErrorText>{errorMessage(board.error ?? columns.error)}</ErrorText>;
 
@@ -172,7 +190,7 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
         />
       )}
       <SelectionBar>
-        <Button $variant="ghost" $size="sm" onClick={() => (selection.active ? selection.stop() : selection.start())}>
+        <Button $variant="ghost" onClick={() => (selection.active ? selection.stop() : selection.start())}>
           {selection.active ? 'Cancelar seleção' : 'Selecionar cards'}
         </Button>
       </SelectionBar>
@@ -185,6 +203,8 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
           onRun={() => void runBatch(api.runCard)}
           onCancel={() => void runBatch(api.cancelCard)}
           onClear={selection.clear}
+          onSelectAll={() => selection.selectAll((board.data ?? []).map((card) => card.id))}
+          targetSelectRef={targetColumnRef}
         />
       )}
       <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>

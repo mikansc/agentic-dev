@@ -2,8 +2,9 @@ import { FolderGit2 } from 'lucide-react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { projectPath } from '../../routes/paths';
-import type { Project } from '../../types/api';
+import type { Project, ProjectOperations } from '../../types/api';
 import { Badge, Muted } from '../ui';
+import { ProjectStatusChip } from './ProjectStatusChip';
 
 const Card = styled(Link)`
   display: flex;
@@ -52,10 +53,12 @@ interface Props {
   project: Project;
   /** Marks a project the user opened recently. */
   recent?: boolean;
+  /** Live per-project status (feature 038); omitted when unknown. */
+  status?: ProjectOperations;
 }
 
-/** One project of the home portfolio: a link to its board with its repository and a recency tag. */
-export function ProjectCard({ project, recent = false }: Props) {
+/** One project of the home portfolio: a link to its board with its repository, live status and a recency tag. */
+export function ProjectCard({ project, recent = false, status }: Props) {
   return (
     <Card to={projectPath(project.id)}>
       <Head>
@@ -63,10 +66,14 @@ export function ProjectCard({ project, recent = false }: Props) {
           <FolderGit2 size={16} aria-hidden />
           <span>{project.name}</span>
         </Name>
-        {recent && <Badge $tone="primary">Recente</Badge>}
+        {/* Neutral, not cobalt: "recency" is a category, not system state (Cobalt Focus Rule). */}
+        {recent && <Badge $tone="neutral">Recente</Badge>}
       </Head>
       <Muted $mono>{project.repo_url}</Muted>
       {project.description?.trim() && <Description>{project.description}</Description>}
+      {status && (
+        <ProjectStatusChip running={status.running} queued={status.queued} failed={status.failed} />
+      )}
     </Card>
   );
 }

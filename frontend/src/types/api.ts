@@ -1507,6 +1507,14 @@ export interface TokensToday {
   cost_usd: number;
 }
 
+/** Per-project job counts for the home cards (feature 038). */
+export interface ProjectOperations {
+  project_id: string;
+  running: number;
+  queued: number;
+  failed: number;
+}
+
 export type ActivityState = 'running' | 'queued' | 'failed' | 'ready_for_review' | 'success' | 'cancelled';
 
 export interface ActivityItem {
@@ -1523,4 +1531,5 @@ export interface OperationsSummary {
   counts: OperationsCounts;
   tokens_today: TokensToday;
   recent: ActivityItem[];
+  projects: ProjectOperations[];
 }

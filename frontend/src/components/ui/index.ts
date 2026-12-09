@@ -17,6 +17,7 @@ export * from './form';
 export * from './segmented';
 export * from './tabs';
 export * from './dropdown';
+export * from './select-menu';
 export * from './modal';
 export * from './badge';
 export * from './notice';

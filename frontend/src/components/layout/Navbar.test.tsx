@@ -36,13 +36,22 @@ describe('Navbar', () => {
     expect(selector.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps the selector, "Novo projeto" and the runner status in the center without a project', () => {
+  it('keeps the selector and the runner status in the center without a project', () => {
     renderNavbar('/');
     const center = screen.getByTestId('navbar-center');
     expect(within(center).getByRole('button', { name: /Projeto atual/ })).toBeInTheDocument();
-    expect(within(center).getByRole('button', { name: 'Novo projeto' })).toBeInTheDocument();
     // The runner status is the user's, not the project's (D12): it shows on every page.
     expect(within(center).getByTestId('runner-status')).toHaveAttribute('href', '/runner');
+  });
+
+  it('hides "Novo projeto" on the home, where the page owns the primary action (FR-002)', () => {
+    renderNavbar('/');
+    expect(screen.queryByRole('button', { name: 'Novo projeto' })).not.toBeInTheDocument();
+  });
+
+  it('shows "Novo projeto" outside the home', () => {
+    renderNavbar('/projects/p1/board');
+    expect(screen.getByRole('button', { name: 'Novo projeto' })).toBeInTheDocument();
   });
 
   it('keeps the user menu on the right, outside the center', async () => {

@@ -40,6 +40,7 @@ def test_empty_instance_reports_zeros(client: TestClient) -> None:
     body = summary(client)
     assert body["counts"] == {"running": 0, "queued": 0, "failed": 0}
     assert body["recent"] == []
+    assert body["projects"] == []
     assert body["tokens_today"] == {"total": 0, "cost_usd": 0.0}
 
 
@@ -98,3 +99,45 @@ def test_unknown_project_is_not_found(client: TestClient) -> None:
 
 def test_invalid_project_id_is_rejected(client: TestClient) -> None:
     assert client.get("/api/v1/operations/summary", params={"project_id": "not-a-uuid"}).status_code == 422
+
+
+def test_projects_breakdown_and_sum_invariant(client: TestClient) -> None:
+    first = make_project(client, name="First", repo_url="https://github.com/acme/first")
+    second = make_project(client, name="Second", repo_url="https://github.com/acme/second")
+    add_card(first["id"], default_board(client, first["id"])["id"], 1, "running")
+    add_card(second["id"], default_board(client, second["id"])["id"], 1, "failed")
+    add_card(second["id"], default_board(client, second["id"])["id"], 2, "queued")
+
+    body = summary(client)
+    by_project = {entry["project_id"]: entry for entry in body["projects"]}
+    assert set(by_project) == {first["id"], second["id"]}
+    assert by_project[first["id"]] == {"project_id": first["id"], "running": 1, "queued": 0, "failed": 0}
+    assert by_project[second["id"]]["running"] == 0
+    assert by_project[second["id"]]["queued"] == 1
+    assert by_project[second["id"]]["failed"] == 1
+    # The instance counts are the sum of the per-project counts (feature 038).
+    assert sum(p["running"] for p in body["projects"]) == body["counts"]["running"]
+    assert sum(p["queued"] for p in body["projects"]) == body["counts"]["queued"]
+    assert sum(p["failed"] for p in body["projects"]) == body["counts"]["failed"]
+
+
+def test_projects_include_a_zero_activity_entry(client: TestClient) -> None:
+    project = make_project(client)
+    body = summary(client)
+    assert body["projects"] == [{"project_id": project["id"], "running": 0, "queued": 0, "failed": 0}]
+
+
+def test_projects_are_narrowed_by_project_id(client: TestClient) -> None:
+    first = make_project(client, name="First", repo_url="https://github.com/acme/first")
+    make_project(client, name="Second", repo_url="https://github.com/acme/second")
+    add_card(first["id"], default_board(client, first["id"])["id"], 1, "running")
+
+    body = summary(client, project_id=first["id"])
+    assert body["projects"] == [{"project_id": first["id"], "running": 1, "queued": 0, "failed": 0}]
+
+
+def test_member_sees_the_instance_projects(client: TestClient, login_as) -> None:
+    project = make_project(client)
+    member, _ = login_as()
+    body = summary(member)
+    assert {entry["project_id"] for entry in body["projects"]} == {project["id"]}

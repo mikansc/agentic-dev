@@ -320,7 +320,7 @@ describe('AppRoutes', () => {
       touchRecent('alice', 'p2');
       renderApp('/settings/tokens');
       expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
-      expect(await screen.findByText('Tempo real')).toBeInTheDocument();
+      expect(await screen.findByText('Ao vivo')).toBeInTheDocument();
     });
 
     it('keeps the project shown when coming from it', async () => {
@@ -332,11 +332,12 @@ describe('AppRoutes', () => {
       expect(screen.getByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
     });
 
-    it('shows no project or live status without a recent project', async () => {
+    it('shows no project but keeps the live connection status (FR-004)', async () => {
       renderApp('/settings/globals');
       await screen.findByRole('heading', { level: 1, name: 'Configurações globais' });
       expect(await screen.findByRole('button', { name: 'Projeto atual: Nenhum projeto' })).toBeInTheDocument();
-      expect(screen.queryByText('Tempo real')).not.toBeInTheDocument();
+      // The ops bar derives the connection from the summary poll on surfaces without a project socket.
+      expect(await screen.findByText('Ao vivo')).toBeInTheDocument();
     });
 
     it('goes back to the board of the selected project', async () => {

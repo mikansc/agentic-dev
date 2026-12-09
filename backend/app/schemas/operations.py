@@ -12,6 +12,15 @@ class OperationsCounts(BaseModel):
     failed: int = 0
 
 
+class ProjectOperations(BaseModel):
+    """Per-project job counts for the home cards (feature 038); a subset of the instance counts."""
+
+    project_id: str
+    running: int = 0
+    queued: int = 0
+    failed: int = 0
+
+
 class TokensToday(BaseModel):
     total: int = 0
     cost_usd: float = 0.0
@@ -34,3 +43,4 @@ class OperationsSummaryRead(BaseModel):
     counts: OperationsCounts
     tokens_today: TokensToday
     recent: list[ActivityItem]
+    projects: list[ProjectOperations] = []

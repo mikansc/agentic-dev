@@ -332,10 +332,11 @@ tinha. Decisão registrada em
 A navbar traz a marca, o seletor de projeto (os 5 últimos acessados e **Visualizar todos**, com busca por
 nome), o botão **Novo projeto** e o status do runner, que leva à configuração dele. Logo abaixo, uma **faixa
 operacional** mostra em tempo real os jobs em execução, na fila e com falha, os tokens gastos hoje e o estado da
-conexão. **Cmd/Ctrl-K** abre a paleta de comandos, que salta para um projeto, o Runner ou as Configurações ao
-digitar. A sidebar lista as seções do projeto e pode ser recolhida; **Propriedades** abre uma sidebar própria
-(Voltar ao dashboard, Geral, Consumo, Agentes, Pipelines e Quadros Kanban). O menu do avatar leva às
-configurações da conta, à **Ajuda** e a sair. Cada página tem endereço próprio:
+conexão (reduzida a "Sem atividade" quando não há nada rodando). **Cmd/Ctrl-K** abre a paleta de comandos, que
+salta para um projeto, o Runner ou as Configurações e também executa comandos (novo projeto, novo card e as ações
+da seleção em lote) ao digitar. A sidebar lista as seções do projeto e pode ser recolhida; **Propriedades** abre
+uma sidebar própria (Voltar ao dashboard, Geral, Consumo, Agentes, Pipelines e Quadros Kanban). O menu do avatar
+leva às configurações da conta, à **Ajuda** e a sair. Cada página tem endereço próprio:
 
 | Endereço | Página |
 |----------|--------|
@@ -361,13 +362,14 @@ trocar de projeto ali não sai das configurações.
 | `/settings/tokens` | Tokens de acesso pessoais (servidor MCP e runner) |
 | `/settings/users` | Usuários e auditoria (administradores) |
 
-`/` abre a **página inicial** (Início): o resumo operacional da instância, a lista de projetos e a atividade
-recente, com o botão **Continuar em …** para reabrir o projeto usado por último. Os projetos recentes e o
-estado da sidebar ficam no navegador, por usuário. A faixa operacional e a atividade recente vêm de
-`GET /api/v1/operations/summary` (contagens de jobs em execução/na fila/com falha, tokens de hoje e a lista de
-atividade; aceita `project_id` opcional e `tz`). Quando o backend serve o frontend (`AGENTIC_STATIC_DIR`),
-qualquer endereço de página devolve o `index.html`, então recarregar ou abrir um link direto funciona; arquivos e
-rotas da API que não existem continuam respondendo 404.
+`/` abre a **página inicial** (Início): a lista de projetos (cada um com o seu estado ao vivo — jobs em execução,
+na fila ou com falha) e a atividade recente, com o botão **Continuar em …** para reabrir o projeto usado por
+último. A telemetria da instância fica só na faixa operacional do shell; a página é um lançador enxuto. Os
+projetos recentes e o estado da sidebar ficam no navegador, por usuário. A faixa operacional, a atividade recente
+e o estado por projeto vêm de `GET /api/v1/operations/summary` (contagens de jobs em execução/na fila/com falha,
+tokens de hoje, a lista de atividade e o detalhamento por projeto; aceita `project_id` opcional e `tz`). Quando o
+backend serve o frontend (`AGENTIC_STATIC_DIR`), qualquer endereço de página devolve o `index.html`, então
+recarregar ou abrir um link direto funciona; arquivos e rotas da API que não existem continuam respondendo 404.
 
 ## Arquivo e exclusão de épicos
 

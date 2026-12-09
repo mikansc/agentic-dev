@@ -1,9 +1,25 @@
-import { screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { ThemeProvider } from 'styled-components';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { api } from '../../services/api';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { theme } from '../../styles/theme';
+import { makeProject } from '../../test/utils';
 import { CommandPalette } from './CommandPalette';
+import { ShellContext, type ShellValue } from './ShellContext';
+
+function makeShell(overrides: Partial<ShellValue> = {}): ShellValue {
+  return {
+    setProjectStatus: () => {},
+    openAllProjects: () => {},
+    openCreateProject: () => {},
+    commands: [],
+    registerCommands: () => () => {},
+    ...overrides,
+  };
+}
 
 function Harness() {
   const { open, setOpen } = useCommandPalette();
@@ -18,38 +34,54 @@ function Harness() {
   );
 }
 
+function renderPalette(shell: ShellValue = makeShell()) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ThemeProvider theme={theme}>
+        <ShellContext.Provider value={shell}>
+          <MemoryRouter initialEntries={['/']}>
+            <Harness />
+          </MemoryRouter>
+        </ShellContext.Provider>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+
 describe('CommandPalette', () => {
   beforeEach(() => {
     vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p1', name: 'Alpha' })]);
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('opens with Cmd/Ctrl-K and navigates to the chosen project', async () => {
-    renderWithProviders(<Harness />, { route: '/' });
+  it('opens with Cmd/Ctrl-K and shows projects and contributed commands', async () => {
+    renderPalette(makeShell({ commands: [{ id: 'x', label: 'Novo card', run: () => {} }] }));
     await userEvent.keyboard('{Meta>}k{/Meta}');
     const dialog = await screen.findByRole('dialog', { name: 'Paleta de comandos' });
     expect(within(dialog).getByRole('option', { name: /Alpha/ })).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('option', { name: /Alpha/ }));
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/board');
+    expect(within(dialog).getByRole('option', { name: /Novo card/ })).toBeInTheDocument();
   });
 
-  it('filters by typing and navigates with Enter', async () => {
-    renderWithProviders(<Harness />, { route: '/' });
-    await userEvent.click(screen.getByRole('button', { name: 'abrir' }));
-    await userEvent.type(screen.getByLabelText('Buscar'), 'runner');
+  it('runs a contributed command on Enter', async () => {
+    const run = vi.fn();
+    renderPalette(makeShell({ commands: [{ id: 'x', label: 'Executar seleção', run }] }));
+    await userEvent.keyboard('{Meta>}k{/Meta}');
+    await userEvent.type(await screen.findByLabelText('Buscar e executar comandos'), 'executar');
     await userEvent.keyboard('{Enter}');
-    expect(screen.getByTestId('location')).toHaveTextContent('/runner');
+    expect(run).toHaveBeenCalled();
   });
 
-  it('stays closed while a bare key is typed into a text field', async () => {
-    renderWithProviders(<Harness />, { route: '/' });
-    await userEvent.click(screen.getByLabelText('texto'));
-    await userEvent.keyboard('k');
-    expect(screen.queryByRole('dialog', { name: 'Paleta de comandos' })).not.toBeInTheDocument();
+  it('traps focus and announces the active option', async () => {
+    renderPalette();
+    await userEvent.keyboard('{Meta>}k{/Meta}');
+    const input = await screen.findByLabelText('Buscar e executar comandos');
+    expect(input).toHaveAttribute('aria-activedescendant');
+    await userEvent.tab();
+    expect(input).toHaveFocus();
   });
 
   it('closes on Escape', async () => {
-    renderWithProviders(<Harness />, { route: '/' });
+    renderPalette();
     await userEvent.click(screen.getByRole('button', { name: 'abrir' }));
     await screen.findByRole('dialog', { name: 'Paleta de comandos' });
     await userEvent.keyboard('{Escape}');
