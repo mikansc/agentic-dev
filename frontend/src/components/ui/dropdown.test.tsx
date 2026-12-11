@@ -3,10 +3,10 @@ import { renderToString } from 'react-dom/server';
 import { Link, MemoryRouter } from 'react-router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { theme } from '../../styles/theme';
 import { GlobalStyles } from '../../styles/GlobalStyles';
 import { DropdownItem, DropdownMenu, DropdownSeparator, Popover } from './dropdown';
+import { setupUser } from '../../test/utils';
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -41,7 +41,7 @@ function MenuHarness({ onAncestorKeyDown }: { onAncestorKeyDown?: () => void }) 
   );
 }
 
-async function openMenu(user: ReturnType<typeof userEvent.setup>) {
+async function openMenu(user: ReturnType<typeof setupUser>) {
   await user.click(screen.getByRole('button', { name: 'Ações' }));
   return screen.getByRole('menu', { name: 'Ações do card' });
 }
@@ -68,7 +68,7 @@ describe('Popover', () => {
 
 describe('DropdownMenu', () => {
   it('renders a labelled menu and focuses the first enabled item on open', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<MenuHarness />);
 
     const menu = await openMenu(user);
@@ -80,7 +80,7 @@ describe('DropdownMenu', () => {
   });
 
   it('cycles through enabled items with ArrowDown and ArrowUp', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<MenuHarness />);
     await openMenu(user);
 
@@ -99,7 +99,7 @@ describe('DropdownMenu', () => {
   });
 
   it('jumps to the first and last enabled items with Home and End', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<MenuHarness />);
     await openMenu(user);
 
@@ -113,7 +113,7 @@ describe('DropdownMenu', () => {
   });
 
   it('closes on an outside click', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<MenuHarness />);
     await openMenu(user);
 
@@ -123,7 +123,7 @@ describe('DropdownMenu', () => {
   });
 
   it('closes on Escape without propagating to ancestors and restores focus to the trigger', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onAncestorKeyDown = vi.fn();
     render(<MenuHarness onAncestorKeyDown={onAncestorKeyDown} />);
     await openMenu(user);
@@ -136,7 +136,7 @@ describe('DropdownMenu', () => {
   });
 
   it('closes on Tab', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<MenuHarness />);
     await openMenu(user);
 
@@ -146,7 +146,7 @@ describe('DropdownMenu', () => {
   });
 
   it('renders items as links when polymorphic', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(
       <MemoryRouter>
         <ThemeProvider theme={theme}>

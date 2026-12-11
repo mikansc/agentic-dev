@@ -1,7 +1,6 @@
 import { act, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { COPY_FEEDBACK_MS } from '../../components/ui';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { PersonalTokenIssued } from '../../types/api';
 import { TokenRevealDialog } from './TokenRevealDialog';
 
@@ -28,8 +27,8 @@ describe('TokenRevealDialog', () => {
   const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
   // user-event installs its own clipboard stub on setup, so the mock goes in afterwards.
-  function setupUser(options?: Parameters<typeof userEvent.setup>[0]) {
-    const user = userEvent.setup(options);
+  function setupClipboardUser(options?: Parameters<typeof setupUser>[0]) {
+    const user = setupUser(options);
     mockClipboard(clipboard);
     return user;
   }
@@ -47,7 +46,7 @@ describe('TokenRevealDialog', () => {
   });
 
   it('shows the token once in monospace and copies the exact value', async () => {
-    const user = setupUser();
+    const user = setupClipboardUser();
     renderWithProviders(<TokenRevealDialog token={TOKEN} onClose={vi.fn()} />);
 
     expect(screen.getByRole('dialog', { name: 'Token gerado' })).toHaveTextContent('laptop');
@@ -61,7 +60,7 @@ describe('TokenRevealDialog', () => {
 
   it('resets the copy feedback after 2000ms', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<TokenRevealDialog token={TOKEN} onClose={vi.fn()} />);
     const copy = screen.getByRole('button', { name: 'Copiar valor do token' });
 

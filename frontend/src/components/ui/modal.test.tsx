@@ -1,5 +1,4 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { type ReactElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
@@ -13,6 +12,7 @@ import {
   TypedConfirmDialog,
   type TypedConfirmDialogProps,
 } from './modal';
+import { setupUser } from '../../test/utils';
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -114,7 +114,7 @@ describe('ConfirmDialog', () => {
   });
 
   it('confirms, cancels and disables the confirmation while pending', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     const { rerender } = render(
@@ -176,7 +176,7 @@ describe('TypedConfirmDialog', () => {
   });
 
   it('only enables the confirmation when the typed text matches exactly after trim', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onConfirm = vi.fn();
     render(themed(<TypedHarness onConfirm={onConfirm} />));
 
@@ -201,7 +201,7 @@ describe('TypedConfirmDialog', () => {
   });
 
   it('also trims the expected text', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(themed(<TypedHarness expectedText="  excluir  " onConfirm={noop} />));
 
     const confirm = screen.getByRole('button', { name: 'Excluir' });
@@ -245,7 +245,7 @@ describe('TypedConfirmDialog', () => {
   });
 
   it('cancels through the button', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onCancel = vi.fn();
     render(themed(<TypedHarness onConfirm={noop} onCancel={onCancel} />));
 
