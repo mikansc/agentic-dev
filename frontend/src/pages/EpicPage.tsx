@@ -4,7 +4,7 @@ import { EpicReport } from '../components/epic/EpicReport';
 import { ProductTab } from '../components/epic/ProductTab';
 import { TasksTab } from '../components/epic/TasksTab';
 import { TechnicalTab } from '../components/epic/TechnicalTab';
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { RouteTabs, TabPanel, tabElementId } from '../components/layout/RouteTabs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useEpic } from '../hooks/useEpic';

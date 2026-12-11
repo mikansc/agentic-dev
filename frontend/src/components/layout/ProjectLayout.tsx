@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router';
 import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
@@ -9,20 +9,13 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { parseProjectPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { ErrorText, LoadingState, Notice } from '../ui';
-import type { Project, TaskCard } from '../../types/api';
+import type { TaskCard } from '../../types/api';
 import { ToastProvider } from '../common/Toast';
 import { CloneConfirmationModal } from '../projects/CloneConfirmationModal';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
 import { LogViewer } from '../terminal/LogViewer';
 import { LocationBar } from './LocationBar';
-
-export interface ProjectContextValue {
-  project: Project;
-  connected: boolean;
-  openCard: (card: TaskCard) => void;
-  /** Opens again the clone confirmation this tab closed without answering (epic 3a00a718, D12). */
-  reviewClone?: () => void;
-}
+import { ProjectContext } from './ProjectContext';
 
 const ProjectDescription = styled.p`
   margin: 0;
@@ -30,14 +23,6 @@ const ProjectDescription = styled.p`
   white-space: pre-line;
   overflow-wrap: anywhere;
 `;
-
-export const ProjectContext = createContext<ProjectContextValue | null>(null);
-
-export function useProjectContext(): ProjectContextValue {
-  const value = useContext(ProjectContext);
-  if (!value) throw new Error('useProjectContext must be used inside ProjectLayout');
-  return value;
-}
 
 /** Loads the project in the URL, keeps its WebSocket open and hosts the log viewer for every page. */
 export function ProjectLayout() {

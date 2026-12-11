@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import styled from 'styled-components';
 import { Markdown } from '../components/common/Markdown';
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaPath, SECTION_LABELS } from '../routes/paths';

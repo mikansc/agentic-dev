@@ -14,7 +14,7 @@ import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { TaskCard } from '../types/api';
-import { ProjectContext } from '../components/layout/ProjectLayout';
+import { ProjectContext } from '../components/layout/ProjectContext';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 let user: ReturnType<typeof setupUser>;

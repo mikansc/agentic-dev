@@ -7,7 +7,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { projectSettingsPath, RUNNER_PATH } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import type { TaskCard } from '../../types/api';
-import { ProjectContext } from '../layout/ProjectLayout';
+import { ProjectContext } from '../layout/ProjectContext';
 import { Button, ErrorText, Notice, Row } from '../ui';
 
 export const RUNNER_OFFLINE_TEXT = 'Seu runner está offline: estes cards não vão iniciar.';

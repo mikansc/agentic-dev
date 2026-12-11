@@ -3,6 +3,7 @@ import { AxiosError, type AxiosResponse } from 'axios';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { ThemeProvider } from 'styled-components';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
@@ -22,6 +23,59 @@ vi.mock('../hooks/useWebSocket', async (importOriginal) => {
   return { ...actual, useWebSocket: () => ({ connected: true }), useRunnerSocket: () => ({ connected: true }) };
 });
 vi.mock('../components/usage/UsageChart', () => ({ default: () => <div data-testid="usage-chart" /> }));
+
+// These tests exercise routing, not drag-and-drop or Markdown rendering: stub the heavy client graph so
+// importing the app does not pull dnd-kit, react-markdown and the remark pipeline into every run.
+vi.mock('@dnd-kit/core', () => {
+  const mock = {
+    DndContext: ({ children }: { children?: ReactNode }) => <>{children}</>,
+    DragOverlay: () => null,
+    KeyboardSensor: class {},
+    PointerSensor: class {},
+    useSensor: () => ({}),
+    useSensors: () => [],
+    closestCenter: () => [],
+    useDraggable: () => ({ attributes: {}, listeners: {}, setNodeRef: () => {}, transform: null, isDragging: false }),
+    useDroppable: () => ({ setNodeRef: () => {}, isOver: false }),
+  };
+  // Pre-bundled CJS modules are imported through their default export.
+  return { ...mock, default: mock };
+});
+
+vi.mock('@dnd-kit/sortable', () => {
+  const mock = {
+    SortableContext: ({ children }: { children?: ReactNode }) => <>{children}</>,
+    useSortable: () => ({
+      attributes: {},
+      listeners: {},
+      setNodeRef: () => {},
+      transform: null,
+      transition: undefined,
+      isDragging: false,
+    }),
+    arrayMove: (array: unknown[], from: number, to: number) => {
+      const next = array.slice();
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
+      return next;
+    },
+    horizontalListSortingStrategy: () => null,
+    verticalListSortingStrategy: () => null,
+    sortableKeyboardCoordinates: () => undefined,
+  };
+  return { ...mock, default: mock };
+});
+
+vi.mock('@dnd-kit/utilities', () => {
+  const mock = { CSS: { Transform: { toString: () => undefined }, Translate: { toString: () => undefined } } };
+  return { ...mock, default: mock };
+});
+
+vi.mock('react-markdown', () => ({
+  default: ({ children }: { children?: ReactNode }) => <>{children}</>,
+}));
+
+vi.mock('remark-gfm', () => ({ default: () => undefined }));
 
 const projects = [makeProject({ id: 'p1', name: 'Alpha' }), makeProject({ id: 'p2', name: 'Beta' })];
 

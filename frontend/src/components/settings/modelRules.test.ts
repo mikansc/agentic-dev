@@ -1,5 +1,5 @@
 import { AxiosError, AxiosHeaders } from 'axios';
-import { makeModel, makeModelUsage, makeProviderProfile } from '../../test/utils';
+import { makeModel, makeModelUsage, makeProviderProfile } from '../../test/factories';
 import type { HarnessInfo } from '../../types/api';
 import {
   DEFAULT_HARNESSES,

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { authorLabel } from './authorship';
 
 describe('authorLabel', () => {

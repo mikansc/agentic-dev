@@ -24,12 +24,16 @@ const dnd = vi.hoisted(() => ({
 
 vi.mock('@dnd-kit/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@dnd-kit/core')>();
+  // The pre-bundled CJS build exposes the real exports under `default`.
+  const mod = (actual as { default?: typeof actual }).default ?? actual;
+  const DndContext = ({ children, onDragEnd }: { children: ReactNode; onDragEnd?: (event: DragEndEvent) => void }) => {
+    dnd.onDragEnd = onDragEnd;
+    return <>{children}</>;
+  };
   return {
-    ...actual,
-    DndContext: ({ children, onDragEnd }: { children: ReactNode; onDragEnd?: (event: DragEndEvent) => void }) => {
-      dnd.onDragEnd = onDragEnd;
-      return <>{children}</>;
-    },
+    ...mod,
+    DndContext,
+    default: { ...mod, DndContext },
   };
 });
 

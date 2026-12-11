@@ -11,22 +11,26 @@ beforeEach(() => {
 });
 
 // jsdom has no layout: render Recharts' pieces as plain markup that exposes what the chart receives.
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  BarChart: ({ children, data }: { children: ReactNode; data: unknown[] }) => (
-    <div data-testid="chart" data-points={JSON.stringify(data)}>
-      {children}
-    </div>
-  ),
-  Bar: ({ dataKey }: { dataKey: string }) => <span data-testid="bar">{dataKey}</span>,
-  Legend: ({ formatter }: { formatter: (v: string) => string }) => (
-    <span data-testid="legend">{['a1', 'others'].map((k) => formatter(k)).join('|')}</span>
-  ),
-  CartesianGrid: () => null,
-  XAxis: () => null,
-  YAxis: () => null,
-  Tooltip: () => null,
-}));
+vi.mock('recharts', () => {
+  const mock = {
+    ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    BarChart: ({ children, data }: { children: ReactNode; data: unknown[] }) => (
+      <div data-testid="chart" data-points={JSON.stringify(data)}>
+        {children}
+      </div>
+    ),
+    Bar: ({ dataKey }: { dataKey: string }) => <span data-testid="bar">{dataKey}</span>,
+    Legend: ({ formatter }: { formatter: (v: string) => string }) => (
+      <span data-testid="legend">{['a1', 'others'].map((k) => formatter(k)).join('|')}</span>
+    ),
+    CartesianGrid: () => null,
+    XAxis: () => null,
+    YAxis: () => null,
+    Tooltip: () => null,
+  };
+  // The pre-bundled CJS build is imported through its default export.
+  return { ...mock, default: mock };
+});
 
 describe('UsageChart', () => {
   it('stacks the top agents plus others and switches between cost and tokens', async () => {

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { BoardColumnsEditor } from '../components/boards/BoardColumnsEditor';
 import { BoardHeaderForm } from '../components/boards/BoardHeaderForm';
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { Button, CheckboxField, ConfirmDialog, ErrorText, Muted, Panel, Row, Stack } from '../components/ui';
 import { boardByPrefix, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';

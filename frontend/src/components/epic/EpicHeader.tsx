@@ -8,7 +8,7 @@ import { repoWebUrl } from '../../services/repoUrl';
 import { Muted, PageHeader, Row, InlineCode, Stack } from '../ui';
 import type { Epic, EpicUsage, FeaturePrState } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
-import { ProjectContext } from '../layout/ProjectLayout';
+import { ProjectContext } from '../layout/ProjectContext';
 import { EpicActions } from './EpicActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
 import { PRODUCT_REVIEW_TEXT } from './ProductReviewNotice';

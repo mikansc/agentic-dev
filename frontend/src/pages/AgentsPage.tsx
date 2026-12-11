@@ -1,5 +1,5 @@
 import { AgentCatalog } from '../components/agents/AgentCatalog';
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { PROPERTIES_LABELS } from '../routes/paths';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeAgent, makeModel } from '../../test/utils';
+import { makeAgent, makeModel } from '../../test/factories';
 import { filterAgents } from './agentSearch';
 
 const opus = makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' });
