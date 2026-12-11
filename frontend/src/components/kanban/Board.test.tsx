@@ -1,15 +1,20 @@
 import type { DragEndEvent } from '@dnd-kit/core';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 // The drag itself needs layout APIs jsdom does not implement: capture the DndContext callback instead, so the
 // move flow that starts a drag can be driven from the test.
@@ -240,7 +245,7 @@ describe('Board', () => {
     expect(move).toHaveBeenCalledWith('card-1', 'doing', { force: false });
     expect(within(dialog).getByText(/interromper o job atual/i)).toBeInTheDocument();
 
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Interromper e mover' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Interromper e mover' }));
 
     await waitFor(() => expect(move).toHaveBeenLastCalledWith('card-1', 'doing', { force: true }));
     expect(screen.queryByRole('dialog', { name: 'Interromper execução' })).not.toBeInTheDocument();
@@ -263,7 +268,7 @@ describe('Board', () => {
     );
 
     const dialog = await screen.findByRole('dialog', { name: 'Interromper execução' });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
 
     expect(screen.queryByRole('dialog', { name: 'Interromper execução' })).not.toBeInTheDocument();
     expect(move).toHaveBeenCalledTimes(1);
@@ -286,13 +291,13 @@ describe('Board', () => {
     renderWithProviders(<Board projectId="p1" boardId="b1" onOpenCard={onOpenCard} />);
 
     const card = await screen.findByTestId('card-card-1');
-    await userEvent.click(within(card).getByRole('button', { name: 'Mover para outro quadro' }));
+    await user.click(within(card).getByRole('button', { name: 'Mover para outro quadro' }));
     expect(onOpenCard).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole('dialog', { name: 'Mover para outro quadro' });
     await within(dialog).findByRole('option', { name: 'Spec' });
     await waitFor(() => expect(within(dialog).getByLabelText('Coluna')).toHaveValue('doing'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Mover' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Mover' }));
 
     expect(move).toHaveBeenCalledWith('card-1', 'doing', { boardId: 'b2', force: false });
     // The dialog closes and the origin board is still what is on screen.

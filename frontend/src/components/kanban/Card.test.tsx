@@ -1,11 +1,16 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard, makeMe, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeMe, renderWithProviders, setupUser } from '../../test/utils';
 import { Card, CardContent } from './Card';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -122,7 +127,7 @@ describe('Card action', () => {
     const onOpen = vi.fn();
     renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={onOpen} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Mover para outro quadro' }));
+    await user.click(screen.getByRole('button', { name: 'Mover para outro quadro' }));
 
     expect(onOpen).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();
@@ -134,10 +139,10 @@ describe('Card action', () => {
     const card = screen.getByTestId('card-card-1');
     card.focus();
 
-    await userEvent.keyboard('{Enter}');
+    await user.keyboard('{Enter}');
     expect(onOpen).toHaveBeenCalledTimes(1);
 
-    await userEvent.keyboard(' ');
+    await user.keyboard(' ');
     expect(onOpen).toHaveBeenCalledTimes(2);
     expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'card-1' }));
   });
@@ -149,7 +154,7 @@ describe('Card action', () => {
     const move = screen.getByRole('button', { name: 'Mover para outro quadro' });
     move.focus();
 
-    await userEvent.keyboard('{Enter}');
+    await user.keyboard('{Enter}');
 
     expect(onOpen).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();

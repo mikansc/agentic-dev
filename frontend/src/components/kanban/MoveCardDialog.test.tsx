@@ -1,11 +1,16 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, renderWithProviders, setupUser } from '../../test/utils';
 import type { Board, BoardColumn, BoardColumns, TaskCard } from '../../types/api';
 import { MoveCardDialog, preselectColumn, targetColumns } from './MoveCardDialog';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -21,6 +26,13 @@ function makeColumn(overrides: Partial<BoardColumn> = {}): BoardColumn {
     active_cards: 0,
     ...overrides,
   };
+}
+
+/** The move button is disabled until the destination boards and columns load. */
+async function clickMove() {
+  const button = await screen.findByRole('button', { name: 'Mover' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
 }
 
 /** A conflict error shaped like the API's `job_running` answer. */
@@ -101,7 +113,7 @@ describe('MoveCardDialog', () => {
     const columnSelect = screen.getByLabelText('Coluna');
     await waitFor(() => expect(columnSelect).toHaveValue('doing'));
 
-    await userEvent.selectOptions(boardSelect, 'b3');
+    await user.selectOptions(boardSelect, 'b3');
     await waitFor(() => expect(columnSelect).toHaveValue('backlog'));
   });
 
@@ -109,9 +121,9 @@ describe('MoveCardDialog', () => {
     const move = vi.spyOn(api, 'moveCard').mockResolvedValue(makeCard({ board_id: 'b2' }));
     const { onClose } = setup({ column: 'backlog' });
 
-    await userEvent.selectOptions(await screen.findByLabelText('Quadro'), 'b3');
+    await user.selectOptions(await screen.findByLabelText('Quadro'), 'b3');
     await waitFor(() => expect(screen.getByLabelText('Coluna')).toHaveValue('backlog'));
-    await userEvent.click(screen.getByRole('button', { name: 'Mover' }));
+    await user.click(screen.getByRole('button', { name: 'Mover' }));
 
     expect(move).toHaveBeenCalledWith('card-1', 'backlog', { boardId: 'b3', force: false });
     expect(onClose).toHaveBeenCalled();
@@ -123,9 +135,9 @@ describe('MoveCardDialog', () => {
     );
     setup({ column: 'backlog', key: 'OLD-1' });
 
-    await userEvent.selectOptions(await screen.findByLabelText('Quadro'), 'b3');
+    await user.selectOptions(await screen.findByLabelText('Quadro'), 'b3');
     await waitFor(() => expect(screen.getByLabelText('Coluna')).toHaveValue('backlog'));
-    await userEvent.click(screen.getByRole('button', { name: 'Mover' }));
+    await user.click(screen.getByRole('button', { name: 'Mover' }));
 
     const toast = await screen.findByTestId('toast');
     expect(toast).toHaveTextContent('Card DEV-3 movido para o quadro Docs.');
@@ -141,8 +153,8 @@ describe('MoveCardDialog', () => {
     vi.spyOn(api, 'moveCard').mockResolvedValue(makeCard({ id: 'card-1', key: 'DEV-3', board_id: 'b2' }));
     setup({ column: 'backlog' });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
-    await userEvent.click(within(await screen.findByTestId('toast')).getByRole('button', { name: 'Fechar toast' }));
+    await clickMove();
+    await user.click(within(await screen.findByTestId('toast')).getByRole('button', { name: 'Fechar toast' }));
 
     expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
   });
@@ -154,7 +166,7 @@ describe('MoveCardDialog', () => {
     );
     setup({ board_id: 'b2', column: 'backlog' }, { boards: [makeBoard({ id: 'b1' }), spec] });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
+    await clickMove();
 
     const toast = await screen.findByTestId('toast');
     expect(within(toast).getByRole('link', { name: 'Abrir card no destino' })).toHaveAttribute(
@@ -169,7 +181,7 @@ describe('MoveCardDialog', () => {
     );
     setup({ column: 'backlog' });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
+    await clickMove();
 
     const toast = await screen.findByTestId('toast');
     expect(toast).toHaveTextContent('Card DEV-3 movido para outro quadro.');
@@ -181,13 +193,13 @@ describe('MoveCardDialog', () => {
     const { onClose } = setup({ column: 'doing', status: 'running' });
 
     await waitFor(() => expect(screen.getByLabelText('Coluna')).toHaveValue('doing'));
-    await userEvent.click(screen.getByRole('button', { name: 'Mover' }));
+    await user.click(screen.getByRole('button', { name: 'Mover' }));
 
     expect(move).not.toHaveBeenCalled();
     expect(screen.getByRole('status')).toHaveTextContent(/interrompe o job atual/i);
     expect(onClose).not.toHaveBeenCalled();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Mover mesmo assim' }));
+    await user.click(screen.getByRole('button', { name: 'Mover mesmo assim' }));
     expect(move).toHaveBeenCalledWith('card-1', 'doing', { boardId: 'b2', force: true });
     expect(onClose).toHaveBeenCalled();
   });
@@ -199,12 +211,12 @@ describe('MoveCardDialog', () => {
       .mockResolvedValue(makeCard({ board_id: 'b2' }));
     setup({ column: 'backlog', status: 'idle' });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
+    await clickMove();
 
     expect(await screen.findByRole('status')).toHaveTextContent(/interrompe o job atual/i);
     expect(move).toHaveBeenCalledWith('card-1', 'backlog', { boardId: 'b2', force: false });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Mover mesmo assim' }));
+    await user.click(screen.getByRole('button', { name: 'Mover mesmo assim' }));
     expect(move).toHaveBeenLastCalledWith('card-1', 'backlog', { boardId: 'b2', force: true });
   });
 
@@ -212,7 +224,7 @@ describe('MoveCardDialog', () => {
     vi.spyOn(api, 'moveCard').mockRejectedValue(new Error('Quadro não encontrado'));
     const { onClose } = setup({ column: 'backlog' });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Mover' }));
+    await clickMove();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Quadro não encontrado');
     expect(onClose).not.toHaveBeenCalled();

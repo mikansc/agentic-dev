@@ -1,9 +1,14 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeCard, makeEpicSummary, renderWithProviders } from '../../test/utils';
+import { makeCard, makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
 import { CardFormDialog } from './CardFormDialog';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -25,7 +30,7 @@ describe('CardFormDialog (create)', () => {
     expect(screen.getByLabelText(/título/i)).toHaveFocus();
     expect(screen.getByRole('button', { name: /salvar/i })).toBeDisabled();
     screen.getByRole('button', { name: 'Cancelar' }).focus();
-    await userEvent.tab();
+    await user.tab();
     expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus();
   });
 
@@ -35,7 +40,7 @@ describe('CardFormDialog (create)', () => {
 
     const save = screen.getByRole('button', { name: /salvar/i });
     expect(save).toBeDisabled();
-    await userEvent.type(screen.getByLabelText(/título/i), '   ');
+    await user.type(screen.getByLabelText(/título/i), '   ');
     expect(save).toBeDisabled();
   });
 
@@ -45,9 +50,9 @@ describe('CardFormDialog (create)', () => {
     const onClose = vi.fn();
     renderWithProviders(<CardFormDialog projectId="p1" onClose={onClose} />);
 
-    await userEvent.type(screen.getByLabelText(/título/i), '  Fix typo  ');
-    await userEvent.type(screen.getByLabelText(/descrição/i), 'README');
-    await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.type(screen.getByLabelText(/título/i), '  Fix typo  ');
+    await user.type(screen.getByLabelText(/descrição/i), 'README');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
 
     expect(create).toHaveBeenCalledWith('p1', { title: 'Fix typo', description: 'README', epic_id: null });
     expect(onClose).toHaveBeenCalled();
@@ -56,7 +61,7 @@ describe('CardFormDialog (create)', () => {
   it('restores an in-progress new-card draft when reopened (FR-021)', async () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     const first = renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
-    await userEvent.type(screen.getByLabelText(/título/i), 'Rascunho');
+    await user.type(screen.getByLabelText(/título/i), 'Rascunho');
     first.unmount();
     renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
     expect(screen.getByLabelText(/título/i)).toHaveValue('Rascunho');
@@ -68,8 +73,8 @@ describe('CardFormDialog (create)', () => {
     const onClose = vi.fn();
     renderWithProviders(<CardFormDialog projectId="p1" onClose={onClose} />);
 
-    await userEvent.type(screen.getByLabelText(/título/i), 'Fix typo');
-    await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.type(screen.getByLabelText(/título/i), 'Fix typo');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Epic is archived and read-only');
     expect(screen.getByLabelText(/título/i)).toHaveValue('Fix typo');
@@ -86,9 +91,9 @@ describe('CardFormDialog (create)', () => {
     expect(await screen.findByRole('option', { name: 'Billing' })).toBeInTheDocument();
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Auth', 'Billing']);
 
-    await userEvent.type(screen.getByLabelText(/título/i), 'Fix');
-    await userEvent.selectOptions(select, 'd2');
-    await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.type(screen.getByLabelText(/título/i), 'Fix');
+    await user.selectOptions(select, 'd2');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(create).toHaveBeenCalledWith('p1', { title: 'Fix', description: '', epic_id: 'd2' });
   });
 });
@@ -108,9 +113,9 @@ describe('CardFormDialog (edit)', () => {
     await screen.findByRole('option', { name: 'Auth' });
     expect(screen.getByLabelText(/épico/i)).toHaveValue('d1');
 
-    await userEvent.clear(screen.getByLabelText(/título/i));
-    await userEvent.type(screen.getByLabelText(/título/i), 'Renamed');
-    await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.clear(screen.getByLabelText(/título/i));
+    await user.type(screen.getByLabelText(/título/i), 'Renamed');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(update).toHaveBeenCalledWith('card-1', { title: 'Renamed' });
     expect(onClose).toHaveBeenCalled();
   });
@@ -121,8 +126,8 @@ describe('CardFormDialog (edit)', () => {
     renderWithProviders(<CardFormDialog projectId="p1" card={makeCard({ epic_id: 'd1' })} onClose={() => {}} />);
 
     await screen.findByRole('option', { name: 'Auth' });
-    await userEvent.selectOptions(screen.getByLabelText(/épico/i), '');
-    await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.selectOptions(screen.getByLabelText(/épico/i), '');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(update).toHaveBeenCalledWith('card-1', { epic_id: null });
   });
 
@@ -131,8 +136,8 @@ describe('CardFormDialog (edit)', () => {
     vi.spyOn(api, 'updateCard').mockRejectedValue(new Error('Only cards in Backlog can be edited or deleted'));
     renderWithProviders(<CardFormDialog projectId="p1" card={makeCard({ epic_id: null })} onClose={() => {}} />);
 
-    await userEvent.type(screen.getByLabelText(/título/i), '!');
-    await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.type(screen.getByLabelText(/título/i), '!');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Only cards in Backlog');
   });
 });
