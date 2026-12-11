@@ -1,5 +1,4 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
@@ -13,6 +12,7 @@ import {
   Th,
   type SortDirection,
 } from './table';
+import { setupUser } from '../../test/utils';
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -149,7 +149,7 @@ describe('SortableTh', () => {
   });
 
   it('activates onSort by click and by keyboard on the inner button', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onSort = vi.fn();
     render(
       themed(
@@ -200,7 +200,7 @@ describe('PaginationBar', () => {
   });
 
   it('navigates to the previous and next pages', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onPageChange = vi.fn();
     render(themed(<PaginationBar page={1} totalPages={3} totalItems={42} onPageChange={onPageChange} />));
 

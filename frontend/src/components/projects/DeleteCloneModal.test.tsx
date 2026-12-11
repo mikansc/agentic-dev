@@ -1,9 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { MachineClone } from '../../types/api';
 import {
   DATA_KEPT_TEXT,
@@ -56,7 +55,7 @@ function httpError(status: number, data: Record<string, unknown>): AxiosError {
 function renderModal(target: DeleteCloneTarget = TARGET) {
   const onClose = vi.fn();
   renderWithProviders(<DeleteCloneModal target={target} onClose={onClose} />);
-  return { onClose, user: userEvent.setup(), dialog: screen.getByRole('dialog', { name: DELETE_CLONE_TITLE }) };
+  return { onClose, user: setupUser(), dialog: screen.getByRole('dialog', { name: DELETE_CLONE_TITLE }) };
 }
 
 describe('DeleteCloneModal (epic 2866c246, D2, D3, D8)', () => {

@@ -3,7 +3,6 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter, useLocation } from 'react-router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { theme } from '../../styles/theme';
 import * as legacyTabs from '../layout/RouteTabs';
 import {
@@ -14,6 +13,7 @@ import {
   type RouteTab,
   type TabItem,
 } from './tabs';
+import { setupUser } from '../../test/utils';
 
 const TABS: readonly TabItem[] = [
   { id: 'produto', label: 'Produto', content: <p>Conteúdo do produto</p> },
@@ -116,7 +116,7 @@ describe('tabs', () => {
   });
 
   it('selects a tab on click and reports it through onChange', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<TabsHarness onChange={onChange} />);
 
@@ -130,7 +130,7 @@ describe('tabs', () => {
   });
 
   it('navigates with ArrowRight and ArrowLeft, wrapping around', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<TabsHarness />);
     const produto = screen.getByRole('tab', { name: 'Produto' });
     const tecnico = screen.getByRole('tab', { name: 'Técnico' });
@@ -154,7 +154,7 @@ describe('tabs', () => {
   });
 
   it('jumps to the first and last tabs with Home and End', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<TabsHarness />);
     const produto = screen.getByRole('tab', { name: 'Produto' });
     const tarefas = screen.getByRole('tab', { name: 'Tarefas' });
@@ -170,7 +170,7 @@ describe('tabs', () => {
   });
 
   it('supports controlled selection', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<ControlledTabsHarness />);
 
     await user.click(screen.getByRole('tab', { name: 'Tarefas' }));
@@ -180,7 +180,7 @@ describe('tabs', () => {
   });
 
   it('keeps RouteTabs selection in the URL and roving tabIndex', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     renderRouteTabs();
 
     const a = screen.getByRole('tab', { name: 'A' });
@@ -200,7 +200,7 @@ describe('tabs', () => {
   });
 
   it('navigates RouteTabs with arrows, Home and End', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     renderRouteTabs();
 
     screen.getByRole('tab', { name: 'A' }).focus();

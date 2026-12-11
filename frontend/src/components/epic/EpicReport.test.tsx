@@ -1,9 +1,14 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeEpicSummary, renderWithProviders } from '../../test/utils';
+import { makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
 import type { EpicReport, RunResult } from '../../types/api';
 import { COLLAPSE_LINES, ReportView } from './EpicReport';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function makeResult(overrides: Partial<RunResult> = {}): RunResult {
   return {
@@ -113,7 +118,7 @@ describe('ReportView', () => {
     const pre = screen.getByLabelText('Resposta de Analyst');
     expect(output.split('\n').length).toBeGreaterThan(COLLAPSE_LINES);
     expect(pre).toHaveStyle({ maxHeight: '20em' });
-    await userEvent.click(screen.getByRole('button', { name: 'Mostrar tudo' }));
+    await user.click(screen.getByRole('button', { name: 'Mostrar tudo' }));
     expect(pre).toHaveStyle({ maxHeight: 'none' });
     expect(screen.queryByRole('button', { name: 'Mostrar tudo' })).not.toBeInTheDocument();
   });
@@ -127,7 +132,7 @@ describe('ReportView', () => {
     });
 
     it('copies the exact PRD from the PRD section and stays out of print', async () => {
-      const user = userEvent.setup();
+      const user = setupUser();
       // user-event installs its own clipboard stub on setup, so the mock goes in afterwards.
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

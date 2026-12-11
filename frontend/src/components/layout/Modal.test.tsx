@@ -1,10 +1,16 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { StrictMode, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ThemeProvider } from 'styled-components';
 import { theme } from '../../styles/theme';
 import { Modal } from './Modal';
+import { setupUser } from '../../test/utils';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const themed = (ui: ReactNode) => <ThemeProvider theme={theme}>{ui}</ThemeProvider>;
 
@@ -32,7 +38,7 @@ function Page({ children, onClose }: { children?: ReactNode; onClose?: () => voi
 
 async function openPage(ui: ReactNode = <Page />) {
   render(themed(ui));
-  await userEvent.click(screen.getByRole('button', { name: 'Abrir' }));
+  await user.click(screen.getByRole('button', { name: 'Abrir' }));
 }
 
 const dialog = (name = 'Teste') => screen.getByRole('dialog', { name });
@@ -69,7 +75,7 @@ describe('Modal', () => {
       );
     }
     render(themed(<Typing />));
-    await userEvent.keyboard('abc');
+    await user.keyboard('abc');
     const input = screen.getByRole('textbox', { name: 'Nome' });
     expect(input).toHaveValue('abc');
     expect(input).toHaveFocus();
@@ -86,35 +92,35 @@ describe('Modal', () => {
     it('goes from the last focusable back to the first', async () => {
       await openPage(fields);
       screen.getByRole('button', { name: 'Último' }).focus();
-      await userEvent.tab();
+      await user.tab();
       expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus();
     });
 
     it('goes from the first focusable to the last with Shift', async () => {
       await openPage(fields);
       screen.getByRole('button', { name: 'Fechar' }).focus();
-      await userEvent.tab({ shift: true });
+      await user.tab({ shift: true });
       expect(screen.getByRole('button', { name: 'Último' })).toHaveFocus();
     });
 
     it('goes to the last focusable with Shift from the dialog itself', async () => {
       await openPage(fields);
       expect(dialog()).toHaveFocus();
-      await userEvent.tab({ shift: true });
+      await user.tab({ shift: true });
       expect(screen.getByRole('button', { name: 'Último' })).toHaveFocus();
     });
 
     it('leaves the middle of the dialog to the browser', async () => {
       await openPage(fields);
       screen.getByRole('button', { name: 'Fechar' }).focus();
-      await userEvent.tab();
+      await user.tab();
       expect(screen.getByRole('textbox', { name: 'Primeiro' })).toHaveFocus();
     });
 
     it('brings back a focus that escaped the dialog', async () => {
       await openPage(fields);
       screen.getByRole('button', { name: 'Depois' }).focus();
-      await userEvent.tab();
+      await user.tab();
       expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus();
     });
 
@@ -136,13 +142,13 @@ describe('Modal', () => {
       );
       const release = screen.getByRole('button', { name: 'Liberar' });
       release.focus();
-      await userEvent.tab();
+      await user.tab();
       expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus();
 
-      await userEvent.click(release);
-      await userEvent.tab();
+      await user.click(release);
+      await user.tab();
       expect(screen.getByRole('button', { name: 'Salvar' })).toHaveFocus();
-      await userEvent.tab();
+      await user.tab();
       expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus();
     });
   });
@@ -150,14 +156,14 @@ describe('Modal', () => {
   describe('closing', () => {
     it('closes on Escape and returns the focus to the opener', async () => {
       await openPage();
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(opener()).toHaveFocus();
     });
 
     it('closes on a backdrop click and returns the focus to the opener', async () => {
       await openPage();
-      await userEvent.click(dialog().parentElement!);
+      await user.click(dialog().parentElement!);
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(opener()).toHaveFocus();
     });
@@ -165,13 +171,13 @@ describe('Modal', () => {
     it('stays open on a click inside the dialog', async () => {
       const onClose = vi.fn();
       await openPage(<Page onClose={onClose} />);
-      await userEvent.click(dialog());
+      await user.click(dialog());
       expect(onClose).not.toHaveBeenCalled();
     });
 
     it('closes on the close button and returns the focus to the opener', async () => {
       await openPage();
-      await userEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+      await user.click(screen.getByRole('button', { name: 'Fechar' }));
       expect(opener()).toHaveFocus();
     });
 
@@ -181,7 +187,7 @@ describe('Modal', () => {
           <input aria-label="Nome" autoFocus />
         </Page>,
       );
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(opener()).toHaveFocus();
     });
 
@@ -208,7 +214,7 @@ describe('Modal', () => {
         );
       }
       await openPage(<Redirecting />);
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(screen.getByRole('button', { name: 'Destino' })).toHaveFocus();
     });
 
@@ -228,8 +234,8 @@ describe('Modal', () => {
         );
       }
       await openPage(<Vanishing />);
-      await userEvent.click(screen.getByRole('button', { name: 'Remover' }));
-      await userEvent.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: 'Remover' }));
+      await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(document.body).toHaveFocus();
     });
@@ -241,9 +247,9 @@ describe('Modal', () => {
         </StrictMode>,
       );
       expect(dialog()).toHaveFocus();
-      await userEvent.tab({ shift: true });
+      await user.tab({ shift: true });
       expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus();
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(opener()).toHaveFocus();
     });
   });
@@ -271,24 +277,24 @@ describe('Modal', () => {
 
     async function openNested(ui: ReactNode = <Nested />) {
       await openPage(ui);
-      await userEvent.click(screen.getByRole('button', { name: 'Abrir dentro' }));
+      await user.click(screen.getByRole('button', { name: 'Abrir dentro' }));
     }
 
     it('keeps Tab inside the top modal', async () => {
       await openNested();
       expect(dialog('Dentro')).toHaveFocus();
       screen.getByRole('button', { name: 'Fechar tudo' }).focus();
-      await userEvent.tab();
+      await user.tab();
       expect(dialog('Dentro')).toContainElement(document.activeElement as HTMLElement);
     });
 
     it('closes only the top modal on Escape, returning the focus inside the one below', async () => {
       await openNested();
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog', { name: 'Dentro' })).not.toBeInTheDocument();
       expect(dialog('Fora')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Abrir dentro' })).toHaveFocus();
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(opener()).toHaveFocus();
     });
@@ -326,7 +332,7 @@ describe('Modal', () => {
       async ({ outerListener }) => {
         const onOuterClose = vi.fn();
         render(themed(<Outer onClose={onOuterClose} />));
-        await userEvent.click(screen.getByRole('button', { name: 'Abrir dentro' }));
+        await user.click(screen.getByRole('button', { name: 'Abrir dentro' }));
         // A new onClose moves the outer listener behind the inner one.
         if (outerListener === 'last') fireEvent.click(screen.getByRole('button', { name: 'Renderizar' }));
         fireEvent.keyDown(window, { key: 'Escape' });
@@ -337,13 +343,13 @@ describe('Modal', () => {
 
     it('falls back to the modal below when the opener inside it is gone', async () => {
       await openNested(<Nested removeOpener />);
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(dialog('Fora')).toHaveFocus();
     });
 
     it('returns the focus to the first opener when both close at once', async () => {
       await openNested();
-      await userEvent.click(screen.getByRole('button', { name: 'Fechar tudo' }));
+      await user.click(screen.getByRole('button', { name: 'Fechar tudo' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(opener()).toHaveFocus();
     });
@@ -379,9 +385,9 @@ describe('Modal', () => {
         );
       }
       await openPage(<Swap />);
-      await userEvent.click(screen.getByRole('button', { name: 'Avançar' }));
+      await user.click(screen.getByRole('button', { name: 'Avançar' }));
       expect(screen.getByRole('textbox', { name: 'Nome' })).toHaveFocus();
-      await userEvent.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(opener()).toHaveFocus();
     },

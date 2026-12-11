@@ -1,10 +1,9 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
 import type { Project } from '../../types/api';
 import { ProjectSettingsForm } from './ProjectSettingsForm';
 
@@ -13,7 +12,7 @@ function setup(project: Project = makeProject({ description: 'Descrição antiga
   client.setQueryData(queryKeys.project(project.id), project);
   client.setQueryData(queryKeys.projects, [project, makeProject({ id: 'p2', name: 'Outro' })]);
   renderWithProviders(<ProjectSettingsForm project={project} />, client);
-  return { client, user: userEvent.setup() };
+  return { client, user: setupUser() };
 }
 
 const nameInput = () => screen.getByRole('textbox', { name: 'Nome' });

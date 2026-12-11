@@ -1,9 +1,14 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
 import { readRecent, touchRecent } from '../../services/preferences';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectSwitcher } from './ProjectSwitcher';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const projects = Array.from({ length: 7 }, (_, i) =>
   makeProject({ id: `p${i + 1}`, name: i === 0 ? 'Projeto com um nome muito longo que não cabe no seletor' : `Projeto ${i + 1}` }),
@@ -37,7 +42,7 @@ describe('ProjectSwitcher', () => {
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
     expect(trigger).toHaveAttribute('title', projects[0]!.name);
 
-    await userEvent.click(trigger);
+    await user.click(trigger);
     const items = within(screen.getByRole('menu', { name: 'Projetos recentes' })).getAllByRole('menuitem');
     expect(items.map((i) => i.textContent?.trim())).toEqual(['Projeto 6', 'Projeto 5', 'Projeto 4', 'Projeto 3', 'Projeto 2', 'Visualizar todos']);
   });
@@ -57,8 +62,8 @@ describe('ProjectSwitcher', () => {
   it('switches project keeping the section and tab', async () => {
     touchAll(recentOrder);
     renderSwitcher();
-    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Projeto 4' }));
+    await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'Projeto 4' }));
     expect(location()).toBe('/projects/p4/epics/archive');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
@@ -67,8 +72,8 @@ describe('ProjectSwitcher', () => {
     touchAll(recentOrder);
     renderSwitcher();
     const trigger = await screen.findByRole('button', { name: /Projeto atual/ });
-    await userEvent.click(trigger);
-    await userEvent.keyboard('{Escape}');
+    await user.click(trigger);
+    await user.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
     expect(location()).toBe('/projects/p1/epics/archive');
@@ -76,37 +81,37 @@ describe('ProjectSwitcher', () => {
 
   it('closes on a click outside', async () => {
     renderSwitcher();
-    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
-    await userEvent.click(document.body);
+    await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await user.click(document.body);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('moves focus with the arrow keys', async () => {
     touchAll(['p3', 'p2']);
     renderSwitcher();
-    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
     expect(screen.getByRole('menuitem', { name: 'Projeto 2' })).toHaveFocus();
-    await userEvent.keyboard('{ArrowDown}');
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: 'Projeto 3' })).toHaveFocus();
-    await userEvent.keyboard('{ArrowDown}');
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: 'Visualizar todos' })).toHaveFocus();
-    await userEvent.keyboard('{ArrowDown}');
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: 'Projeto 2' })).toHaveFocus();
-    await userEvent.keyboard('{ArrowUp}');
+    await user.keyboard('{ArrowUp}');
     expect(screen.getByRole('menuitem', { name: 'Visualizar todos' })).toHaveFocus();
   });
 
   it('lists only the projects accessed so far', async () => {
     touchAll(['p3', 'p2']);
     renderSwitcher();
-    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
     expect(screen.getAllByRole('menuitem')).toHaveLength(3);
   });
 
   it('opens the full list from "Visualizar todos"', async () => {
     const onViewAll = renderSwitcher();
-    await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+    await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
     await waitFor(() => expect(onViewAll).toHaveBeenCalled());
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
@@ -115,8 +120,8 @@ describe('ProjectSwitcher', () => {
     let focused: Element | null = null;
     renderSwitcher(vi.fn(() => (focused = document.activeElement)));
     const trigger = await screen.findByRole('button', { name: /Projeto atual/ });
-    await userEvent.click(trigger);
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
     expect(focused).toBe(trigger);
   });
 
@@ -127,7 +132,7 @@ describe('ProjectSwitcher', () => {
       touchAll(['p2', 'p3']);
       renderInSettings();
       const trigger = await screen.findByRole('button', { name: 'Projeto atual: Projeto 3' });
-      await userEvent.click(trigger);
+      await user.click(trigger);
       expect(screen.getByRole('menuitem', { name: 'Projeto 3' })).toHaveAttribute('aria-current', 'true');
       expect(screen.getByRole('menuitem', { name: 'Projeto 2' })).not.toHaveAttribute('aria-current');
     });
@@ -147,8 +152,8 @@ describe('ProjectSwitcher', () => {
     it('switches the selected project without leaving the settings', async () => {
       touchAll(['p2', 'p3']);
       renderInSettings();
-      await userEvent.click(await screen.findByRole('button', { name: 'Projeto atual: Projeto 3' }));
-      await userEvent.click(screen.getByRole('menuitem', { name: 'Projeto 2' }));
+      await user.click(await screen.findByRole('button', { name: 'Projeto atual: Projeto 3' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Projeto 2' }));
       expect(location()).toBe('/settings/tokens');
       expect(readRecent('anonymous')[0]).toBe('p2');
       expect(await screen.findByRole('button', { name: 'Projeto atual: Projeto 2' })).toBeInTheDocument();

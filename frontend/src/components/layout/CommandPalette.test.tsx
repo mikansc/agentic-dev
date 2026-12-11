@@ -1,14 +1,19 @@
 import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
-import { makeProject } from '../../test/utils';
+import { makeProject, setupUser } from '../../test/utils';
 import { CommandPalette } from './CommandPalette';
 import { ShellContext, type ShellValue } from './ShellContext';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function makeShell(overrides: Partial<ShellValue> = {}): ShellValue {
   return {
@@ -56,7 +61,7 @@ describe('CommandPalette', () => {
 
   it('opens with Cmd/Ctrl-K and shows projects and contributed commands', async () => {
     renderPalette(makeShell({ commands: [{ id: 'x', label: 'Novo card', run: () => {} }] }));
-    await userEvent.keyboard('{Meta>}k{/Meta}');
+    await user.keyboard('{Meta>}k{/Meta}');
     const dialog = await screen.findByRole('dialog', { name: 'Paleta de comandos' });
     expect(within(dialog).getByRole('option', { name: /Alpha/ })).toBeInTheDocument();
     expect(within(dialog).getByRole('option', { name: /Novo card/ })).toBeInTheDocument();
@@ -65,26 +70,26 @@ describe('CommandPalette', () => {
   it('runs a contributed command on Enter', async () => {
     const run = vi.fn();
     renderPalette(makeShell({ commands: [{ id: 'x', label: 'Executar seleção', run }] }));
-    await userEvent.keyboard('{Meta>}k{/Meta}');
-    await userEvent.type(await screen.findByLabelText('Buscar e executar comandos'), 'executar');
-    await userEvent.keyboard('{Enter}');
+    await user.keyboard('{Meta>}k{/Meta}');
+    await user.type(await screen.findByLabelText('Buscar e executar comandos'), 'executar');
+    await user.keyboard('{Enter}');
     expect(run).toHaveBeenCalled();
   });
 
   it('traps focus and announces the active option', async () => {
     renderPalette();
-    await userEvent.keyboard('{Meta>}k{/Meta}');
+    await user.keyboard('{Meta>}k{/Meta}');
     const input = await screen.findByLabelText('Buscar e executar comandos');
     expect(input).toHaveAttribute('aria-activedescendant');
-    await userEvent.tab();
+    await user.tab();
     expect(input).toHaveFocus();
   });
 
   it('closes on Escape', async () => {
     renderPalette();
-    await userEvent.click(screen.getByRole('button', { name: 'abrir' }));
+    await user.click(screen.getByRole('button', { name: 'abrir' }));
     await screen.findByRole('dialog', { name: 'Paleta de comandos' });
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Paleta de comandos' })).not.toBeInTheDocument();
   });
 });

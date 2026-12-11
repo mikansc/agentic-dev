@@ -1,7 +1,12 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { makeBoardColumns, renderWithProviders } from '../../test/utils';
+import { makeBoardColumns, renderWithProviders, setupUser } from '../../test/utils';
 import { BatchActionBar } from './BatchActionBar';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const columns = makeBoardColumns().columns;
 
@@ -25,7 +30,7 @@ describe('BatchActionBar', () => {
     render({ onRun });
     const bar = screen.getByRole('toolbar', { name: 'Ações em lote' });
     expect(bar).toHaveTextContent('2 selecionado');
-    await userEvent.click(screen.getByRole('button', { name: 'Executar' }));
+    await user.click(screen.getByRole('button', { name: 'Executar' }));
     expect(onRun).toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -33,11 +38,11 @@ describe('BatchActionBar', () => {
   it('asks for confirmation naming the dispatch before a batch move', async () => {
     const onConfirmMove = vi.fn();
     render({ count: 3, onConfirmMove });
-    await userEvent.selectOptions(screen.getByLabelText('Coluna de destino'), 'doing');
-    await userEvent.click(screen.getByRole('button', { name: 'Mover' }));
+    await user.selectOptions(screen.getByLabelText('Coluna de destino'), 'doing');
+    await user.click(screen.getByRole('button', { name: 'Mover' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/dispara os agentes/)).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Mover e disparar' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Mover e disparar' }));
     expect(onConfirmMove).toHaveBeenCalledWith('doing');
   });
 
@@ -49,7 +54,7 @@ describe('BatchActionBar', () => {
   it('offers a select-all affordance (FR-017)', async () => {
     const onSelectAll = vi.fn();
     render({ onSelectAll });
-    await userEvent.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+    await user.click(screen.getByRole('button', { name: 'Selecionar todos' }));
     expect(onSelectAll).toHaveBeenCalled();
   });
 });

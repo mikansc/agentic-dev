@@ -1,11 +1,16 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeModel, makeModelUsage, makeProviderProfile, renderWithProviders } from '../../test/utils';
+import { makeModel, makeModelUsage, makeProviderProfile, renderWithProviders, setupUser } from '../../test/utils';
 import type { CatalogModel, CatalogModelUsage } from '../../types/api';
 import { DEFAULT_HARNESSES } from './modelRules';
 import { ModelFormDialog } from './ModelFormDialog';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function apiError(status: number, body: object): AxiosError {
   const headers = new AxiosHeaders();
@@ -25,11 +30,11 @@ function renderForm(model: CatalogModel | null = null) {
 
 async function retype(label: string, value: string) {
   const input = screen.getByLabelText(label);
-  await userEvent.clear(input);
-  await userEvent.type(input, value);
+  await user.clear(input);
+  await user.type(input, value);
 }
 
-const save = () => userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+const save = () => user.click(screen.getByRole('button', { name: 'Salvar' }));
 
 describe('ModelFormDialog', () => {
   beforeEach(() => {
@@ -73,8 +78,8 @@ describe('ModelFormDialog', () => {
     const { client, onClose } = renderForm();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 
-    await userEvent.type(screen.getByLabelText('Título'), ' Sonnet ');
-    await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5 ');
+    await user.type(screen.getByLabelText('Título'), ' Sonnet ');
+    await user.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5 ');
     await save();
 
     expect(create).toHaveBeenCalledWith({
@@ -92,7 +97,7 @@ describe('ModelFormDialog', () => {
   it('points out the invalid fields instead of sending them', async () => {
     const create = vi.spyOn(api, 'createModel');
     renderForm();
-    await userEvent.type(screen.getByLabelText('Identificador do modelo'), '-x');
+    await user.type(screen.getByLabelText('Identificador do modelo'), '-x');
     await save();
 
     expect(create).not.toHaveBeenCalled();
@@ -141,7 +146,7 @@ describe('ModelFormDialog', () => {
     expect(screen.getByLabelText('Título')).toHaveAttribute('aria-invalid', 'true');
     expect(onClose).not.toHaveBeenCalled();
 
-    await userEvent.type(screen.getByLabelText('Título'), '2');
+    await user.type(screen.getByLabelText('Título'), '2');
     expect(screen.queryByText('Já existe um modelo com este título.')).not.toBeInTheDocument();
   });
 
@@ -150,8 +155,8 @@ describe('ModelFormDialog', () => {
       apiError(409, { detail: 'Model identifier already in use', code: 'conflict' }),
     );
     renderForm();
-    await userEvent.type(screen.getByLabelText('Título'), 'Sonnet');
-    await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5');
+    await user.type(screen.getByLabelText('Título'), 'Sonnet');
+    await user.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5');
     await save();
     expect(await screen.findByText('Já existe um modelo com este identificador.')).toBeInTheDocument();
   });
@@ -199,7 +204,7 @@ describe('ModelFormDialog', () => {
       expect(dialog.queryByRole('textbox')).not.toBeInTheDocument();
       expect(update).not.toHaveBeenCalled();
 
-      await userEvent.click(dialog.getByRole('button', { name: 'Confirmar alteração' }));
+      await user.click(dialog.getByRole('button', { name: 'Confirmar alteração' }));
       expect(update).toHaveBeenCalledTimes(1);
       expect(update).toHaveBeenCalledWith('m1', { title: 'Rápido', identifier: 'claude-opus-5' });
       await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -237,7 +242,7 @@ describe('ModelFormDialog', () => {
 
       await retype('Identificador do modelo', 'claude-opus-5');
       await save();
-      await userEvent.click(within(await impactDialog()).getByRole('button', { name: 'Cancelar' }));
+      await user.click(within(await impactDialog()).getByRole('button', { name: 'Cancelar' }));
 
       expect(screen.getAllByRole('dialog')).toHaveLength(1);
       expect(screen.getByLabelText('Identificador do modelo')).toHaveValue('claude-opus-5');
@@ -254,7 +259,7 @@ describe('ModelFormDialog', () => {
 
       await retype('Identificador do modelo', 'claude-opus-5');
       await save();
-      await userEvent.click(within(await impactDialog()).getByRole('button', { name: 'Confirmar alteração' }));
+      await user.click(within(await impactDialog()).getByRole('button', { name: 'Confirmar alteração' }));
 
       expect(await screen.findByText('Já existe um modelo com este identificador.')).toBeInTheDocument();
       expect(screen.getAllByRole('dialog')).toHaveLength(1);
@@ -282,7 +287,7 @@ describe('ModelFormDialog', () => {
       await retype('Identificador do modelo', 'claude-opus-5');
       await save();
       expect(screen.getByRole('button', { name: 'Salvar' })).toBeDisabled();
-      await userEvent.type(screen.getByLabelText('Identificador do modelo'), '{Enter}');
+      await user.type(screen.getByLabelText('Identificador do modelo'), '{Enter}');
       expect(usage).toHaveBeenCalledTimes(1);
 
       answer(USAGES);
@@ -303,8 +308,8 @@ describe('ModelFormDialog', () => {
       const { onClose } = renderForm();
       expect(screen.getByRole('status')).toHaveTextContent('tool use e MCP');
 
-      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
-      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await user.type(screen.getByLabelText('Título'), 'GPT-5');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
       await save();
 
       expect(create).toHaveBeenCalled();
@@ -314,11 +319,11 @@ describe('ModelFormDialog', () => {
     it('registers openai/gpt-5 with a profile and both prices', async () => {
       const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
       renderForm();
-      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
-      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
-      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), await screen.findByRole('option', { name: 'OpenRouter' }));
-      await userEvent.type(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'), '1.25');
-      await userEvent.type(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'), '10');
+      await user.type(screen.getByLabelText('Título'), 'GPT-5');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await user.selectOptions(screen.getByLabelText('Perfil de provedor'), await screen.findByRole('option', { name: 'OpenRouter' }));
+      await user.type(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'), '1.25');
+      await user.type(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'), '10');
       await save();
 
       expect(create).toHaveBeenCalledWith({
@@ -335,13 +340,13 @@ describe('ModelFormDialog', () => {
     it('refuses a single price or a negative one without calling the API', async () => {
       const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
       renderForm();
-      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
-      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
-      await userEvent.type(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'), '1');
+      await user.type(screen.getByLabelText('Título'), 'GPT-5');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await user.type(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'), '1');
       await save();
       expect(await screen.findByText('Informe os dois preços ou nenhum.')).toBeInTheDocument();
 
-      await userEvent.type(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'), '-2');
+      await user.type(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'), '-2');
       expect(await screen.findByText('Os preços não podem ser negativos.')).toBeInTheDocument();
       await save();
       expect(create).not.toHaveBeenCalled();
@@ -359,12 +364,12 @@ describe('ModelFormDialog', () => {
       vi.spyOn(api, 'getModelUsage').mockResolvedValue([makeModelUsage()]);
       const update = vi.spyOn(api, 'updateModel').mockResolvedValue(makeModel());
       renderForm(priced);
-      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), '');
-      await userEvent.clear(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'));
-      await userEvent.clear(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'));
+      await user.selectOptions(screen.getByLabelText('Perfil de provedor'), '');
+      await user.clear(screen.getByLabelText('Preço de entrada (USD por 1M de tokens)'));
+      await user.clear(screen.getByLabelText('Preço de saída (USD por 1M de tokens)'));
       await save();
 
-      await userEvent.click(await screen.findByRole('button', { name: 'Confirmar alteração' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirmar alteração' }));
       expect(update).toHaveBeenCalledWith('m1', {
         provider_profile_id: null,
         input_price_per_mtok: null,
@@ -389,9 +394,9 @@ describe('ModelFormDialog', () => {
         apiError(422, { detail: 'Provider profile not found', errors: [{ loc: ['body', 'provider_profile_id'], msg: 'provider profile not found' }] }),
       );
       renderForm();
-      await userEvent.type(screen.getByLabelText('Título'), 'GPT-5');
-      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
-      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), await screen.findByRole('option', { name: 'GLM' }));
+      await user.type(screen.getByLabelText('Título'), 'GPT-5');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await user.selectOptions(screen.getByLabelText('Perfil de provedor'), await screen.findByRole('option', { name: 'GLM' }));
       await save();
       expect(await screen.findByText('O perfil de provedor não existe mais. Escolha outro.')).toBeInTheDocument();
     });
@@ -404,18 +409,18 @@ describe('ModelFormDialog', () => {
       expect(screen.getByRole('option', { name: 'Nenhum (login do próprio CLI)' })).toBeInTheDocument();
       expect(screen.queryByRole('option', { name: 'Gemini Cloud' })).not.toBeInTheDocument();
 
-      await userEvent.selectOptions(screen.getByLabelText('Tipo de execução'), 'litellm');
+      await user.selectOptions(screen.getByLabelText('Tipo de execução'), 'litellm');
       expect(screen.queryByRole('option', { name: 'Nenhum (login do próprio CLI)' })).not.toBeInTheDocument();
       expect(screen.getByRole('option', { name: 'Gemini Cloud' })).toBeInTheDocument();
 
-      await userEvent.type(screen.getByLabelText('Título'), 'Gemini Flash');
-      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'gemini-2.5-flash');
+      await user.type(screen.getByLabelText('Título'), 'Gemini Flash');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'gemini-2.5-flash');
       await save();
       expect(create).not.toHaveBeenCalled();
       expect(screen.getByText('Selecione um perfil de provedor.')).toBeInTheDocument();
 
-      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), 'pp3');
-      await userEvent.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'json');
+      await user.selectOptions(screen.getByLabelText('Perfil de provedor'), 'pp3');
+      await user.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'json');
       await save();
 
       expect(create).toHaveBeenCalledWith({
@@ -437,14 +442,14 @@ describe('ModelFormDialog', () => {
         );
       const { unmount } = renderForm(priced);
 
-      await userEvent.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'md_json');
+      await user.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'md_json');
       await save();
       expect(usage).not.toHaveBeenCalled();
       expect(update).toHaveBeenCalledWith('m1', { instructor_mode: 'md_json' });
       unmount();
 
       renderForm(priced);
-      await userEvent.selectOptions(screen.getByLabelText('Perfil de provedor'), '');
+      await user.selectOptions(screen.getByLabelText('Perfil de provedor'), '');
       await save();
       expect(
         await screen.findByText(
@@ -457,20 +462,20 @@ describe('ModelFormDialog', () => {
       const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel({ harness: 'agy' }));
       const { onClose } = renderForm();
 
-      await userEvent.selectOptions(
+      await user.selectOptions(
         screen.getByLabelText('Perfil de provedor'),
         await screen.findByRole('option', { name: 'OpenRouter' }),
       );
-      await userEvent.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'json');
+      await user.selectOptions(screen.getByLabelText('Modo de extração estruturada'), 'json');
 
-      await userEvent.selectOptions(screen.getByLabelText('Tipo de execução'), 'agy');
+      await user.selectOptions(screen.getByLabelText('Tipo de execução'), 'agy');
       expect(screen.getByText(DEFAULT_HARNESSES[1]!.description)).toBeInTheDocument();
       expect(screen.queryByLabelText('Perfil de provedor')).not.toBeInTheDocument();
       expect(screen.getByText('Este harness usa exclusivamente o login local da CLI.')).toBeInTheDocument();
       expect(screen.queryByLabelText('Modo de extração estruturada')).not.toBeInTheDocument();
 
-      await userEvent.type(screen.getByLabelText('Título'), 'Gemini 4 Neon');
-      await userEvent.type(screen.getByLabelText('Identificador do modelo'), 'gemini-4-neon');
+      await user.type(screen.getByLabelText('Título'), 'Gemini 4 Neon');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'gemini-4-neon');
       await save();
 
       expect(create).toHaveBeenCalledWith({
@@ -497,7 +502,7 @@ describe('ModelFormDialog', () => {
       await screen.findByRole('option', { name: 'Antigravity Dinâmico' });
       expect(select.options[0]!.text).toBe('Antigravity Dinâmico');
 
-      await userEvent.selectOptions(select, 'agy');
+      await user.selectOptions(select, 'agy');
       expect(screen.getByText('Descrição dinâmica vinda da API.')).toBeInTheDocument();
     });
   });

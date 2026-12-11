@@ -1,10 +1,15 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeBoard, makeEpic, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeEpic, renderWithProviders, setupUser } from '../../test/utils';
 import { ApprovalBar, canDecide } from './ApprovalBar';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -30,11 +35,11 @@ describe('ApprovalBar (feature 029, US3)', () => {
     const onSent = vi.fn();
     renderWithProviders(<ApprovalBar epic={refined} inReview={[]} onSent={onSent} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Aprovar épico' }));
+    await user.click(screen.getByRole('button', { name: 'Aprovar épico' }));
     const select = await screen.findByLabelText('Quadro dos cards');
     await waitFor(() => expect(select).toHaveValue('b1'));
-    await userEvent.selectOptions(select, 'b2');
-    await userEvent.click(screen.getAllByRole('button', { name: /aprovar épico/i }).at(-1)!);
+    await user.selectOptions(select, 'b2');
+    await user.click(screen.getAllByRole('button', { name: /aprovar épico/i }).at(-1)!);
     expect(approve).toHaveBeenCalledWith('p1', 'e1', 2, 'b2');
     await waitFor(() => expect(onSent).toHaveBeenCalled());
   });
@@ -48,7 +53,7 @@ describe('ApprovalBar (feature 029, US3)', () => {
     ];
     renderWithProviders(<ApprovalBar epic={refined} inReview={items} onSent={onSent} />);
     expect(screen.queryByRole('button', { name: 'Aprovar épico' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Enviar 2 para revisão' }));
+    await user.click(screen.getByRole('button', { name: 'Enviar 2 para revisão' }));
     expect(review).toHaveBeenCalledWith('p1', 'e1', 2, items);
     await waitFor(() => expect(onSent).toHaveBeenCalled());
   });
@@ -74,9 +79,9 @@ describe('ApprovalBar (feature 029, US3)', () => {
     vi.spyOn(api, 'reviewTechnical').mockRejectedValue(conflict('technical_changed'));
     const { client } = renderWithProviders(<ApprovalBar epic={refined} inReview={[{ key: 'D1' }]} onSent={() => {}} />);
     client.setQueryData(['epic', 'p1', 'e1'], refined);
-    await userEvent.click(screen.getByRole('button', { name: 'Enviar 1 para revisão' }));
+    await user.click(screen.getByRole('button', { name: 'Enviar 1 para revisão' }));
     expect(await screen.findByText(/O épico técnico mudou; recarregue/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Recarregar/ }));
+    await user.click(screen.getByRole('button', { name: /Recarregar/ }));
     // The page's epic query (useEpic) refetches.
     expect(client.getQueryState(['epic', 'p1', 'e1'])?.isInvalidated).toBe(true);
     expect(screen.queryByText(/O épico técnico mudou/)).not.toBeInTheDocument();

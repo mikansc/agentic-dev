@@ -2,9 +2,9 @@ import { useState, type ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { theme } from '../../styles/theme';
 import { SegmentedControl, type SegmentedOption } from './segmented';
+import { setupUser } from '../../test/utils';
 
 const OPTIONS: readonly SegmentedOption[] = [
   { value: 'custo', label: 'Custo' },
@@ -59,7 +59,7 @@ describe('SegmentedControl', () => {
   });
 
   it('exposes a radiogroup with radios and roving tabIndex', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<Harness />);
 
     expect(screen.getByRole('radiogroup', { name: 'Métrica' })).toBeInTheDocument();
@@ -81,7 +81,7 @@ describe('SegmentedControl', () => {
   });
 
   it('navigates with ArrowRight and ArrowLeft, wrapping around', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<Harness />);
     const custo = screen.getByRole('radio', { name: 'Custo' });
     const tokens = screen.getByRole('radio', { name: 'Tokens' });
@@ -105,7 +105,7 @@ describe('SegmentedControl', () => {
   });
 
   it('reports clicks through onChange', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
 
@@ -115,7 +115,7 @@ describe('SegmentedControl', () => {
   });
 
   it('skips disabled options during keyboard navigation', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const options: readonly SegmentedOption[] = [
       { value: 'a', label: 'A' },
       { value: 'b', label: 'B', disabled: true },

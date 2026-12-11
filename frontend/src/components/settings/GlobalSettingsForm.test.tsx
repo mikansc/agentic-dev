@@ -1,10 +1,9 @@
 import { QueryClient } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeAppSettings, makeMe, makeModel, renderWithProviders } from '../../test/utils';
+import { makeAppSettings, makeMe, makeModel, renderWithProviders, setupUser } from '../../test/utils';
 import type { AppSettings, CatalogModel, Permission } from '../../types/api';
 import { DEFAULT_HARNESSES } from './modelRules';
 import { GlobalSettingsForm } from './GlobalSettingsForm';
@@ -22,7 +21,7 @@ function setup(
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(queryKeys.appSettings, settings);
   renderWithProviders(<GlobalSettingsForm settings={settings} />, client);
-  return { client, user: userEvent.setup() };
+  return { client, user: setupUser() };
 }
 
 /** Waits for /me, after which an admin can edit. */

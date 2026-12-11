@@ -1,10 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
-import { makeMe, renderWithProviders } from '../test/utils';
+import { makeMe, renderWithProviders, setupUser } from '../test/utils';
 import type { AuditEvent, User } from '../types/api';
 import { UsersPage } from './UsersPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function makeUser(overrides: Partial<User> = {}): User {
   return {
@@ -61,9 +66,9 @@ describe('UsersPage', () => {
   it('registers a user by email and role', async () => {
     const create = vi.spyOn(api, 'createUser').mockResolvedValue(PENDING);
     renderWithProviders(<UsersPage />, { route: '/settings/users' });
-    await userEvent.type(await screen.findByLabelText('Email do GitHub'), 'new@example.com');
-    await userEvent.selectOptions(screen.getByLabelText('Papel'), 'admin');
-    await userEvent.click(screen.getByRole('button', { name: /Cadastrar$/ }));
+    await user.type(await screen.findByLabelText('Email do GitHub'), 'new@example.com');
+    await user.selectOptions(screen.getByLabelText('Papel'), 'admin');
+    await user.click(screen.getByRole('button', { name: /Cadastrar$/ }));
     expect(create).toHaveBeenCalledWith({ email: 'new@example.com', role: 'admin' });
     expect(screen.getByText(/O sistema não envia email/)).toBeInTheDocument();
   });
@@ -71,8 +76,8 @@ describe('UsersPage', () => {
   it('explains a duplicate email', async () => {
     vi.spyOn(api, 'createUser').mockRejectedValue(conflict());
     renderWithProviders(<UsersPage />, { route: '/settings/users' });
-    await userEvent.type(await screen.findByLabelText('Email do GitHub'), 'dev@example.com');
-    await userEvent.click(screen.getByRole('button', { name: /Cadastrar$/ }));
+    await user.type(await screen.findByLabelText('Email do GitHub'), 'dev@example.com');
+    await user.click(screen.getByRole('button', { name: /Cadastrar$/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Já existe um usuário com este email.');
   });
 
@@ -89,18 +94,18 @@ describe('UsersPage', () => {
     const update = vi.spyOn(api, 'updateUser').mockResolvedValue(PENDING);
     renderWithProviders(<UsersPage />, { route: '/settings/users' });
     expect((await row('dev@example.com')).queryByRole('button', { name: /Corrigir email/ })).not.toBeInTheDocument();
-    await userEvent.click((await row('new@example.com')).getByRole('button', { name: /Corrigir email/ }));
+    await user.click((await row('new@example.com')).getByRole('button', { name: /Corrigir email/ }));
     const input = screen.getByLabelText('Novo email');
-    await userEvent.clear(input);
-    await userEvent.type(input, 'fixed@example.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.clear(input);
+    await user.type(input, 'fixed@example.com');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(update).toHaveBeenCalledWith('u3', { email: 'fixed@example.com' });
   });
 
   it('changes roles', async () => {
     const update = vi.spyOn(api, 'updateUser').mockResolvedValue(makeUser({ role: 'admin' }));
     renderWithProviders(<UsersPage />, { route: '/settings/users' });
-    await userEvent.selectOptions((await row('dev@example.com')).getByRole('combobox'), 'admin');
+    await user.selectOptions((await row('dev@example.com')).getByRole('combobox'), 'admin');
     expect(update).toHaveBeenCalledWith('u2', { role: 'admin' });
   });
 
@@ -108,12 +113,12 @@ describe('UsersPage', () => {
     const deactivate = vi.spyOn(api, 'deactivateUser').mockResolvedValue(makeUser({ status: 'disabled' }));
     const reactivate = vi.spyOn(api, 'reactivateUser').mockResolvedValue(makeUser());
     renderWithProviders(<UsersPage />, { route: '/settings/users' });
-    await userEvent.click((await row('dev@example.com')).getByRole('button', { name: 'Desativar' }));
+    await user.click((await row('dev@example.com')).getByRole('button', { name: 'Desativar' }));
     expect(screen.getByText(/tokens de acesso dela são revogados/)).toBeInTheDocument();
     const dialog = screen.getByText('Desativar usuário').closest('div')!.parentElement!;
-    await userEvent.click(within(dialog).getAllByRole('button', { name: 'Desativar' }).at(-1)!);
+    await user.click(within(dialog).getAllByRole('button', { name: 'Desativar' }).at(-1)!);
     await waitFor(() => expect(deactivate).toHaveBeenCalled());
-    await userEvent.click((await row('gone@example.com')).getByRole('button', { name: 'Reativar' }));
+    await user.click((await row('gone@example.com')).getByRole('button', { name: 'Reativar' }));
     expect(reactivate).toHaveBeenCalled();
   });
 
@@ -142,7 +147,7 @@ describe('UsersPage', () => {
     ];
     vi.spyOn(api, 'listAuditEvents').mockResolvedValue({ items: events, next_offset: null });
     renderWithProviders(<UsersPage />, { route: '/settings/users' });
-    await userEvent.click(await screen.findByRole('tab', { name: 'Auditoria' }));
+    await user.click(await screen.findByRole('tab', { name: 'Auditoria' }));
     const table = within(await screen.findByRole('table', { name: 'Auditoria' }));
     expect(table.getByText('Login recusado')).toBeInTheDocument();
     expect(table.getByText(/@stranger — Seu email do GitHub não está autorizado/)).toBeInTheDocument();

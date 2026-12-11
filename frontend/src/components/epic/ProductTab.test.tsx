@@ -1,7 +1,6 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeEpic, renderWithProviders } from '../../test/utils';
+import { makeEpic, renderWithProviders, setupUser } from '../../test/utils';
 import type { EpicStatus } from '../../types/api';
 import { ProductTab } from './ProductTab';
 
@@ -14,8 +13,8 @@ describe('ProductTab', () => {
   const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
   // user-event installs its own clipboard stub on setup, so the mock goes in afterwards.
-  function setupUser() {
-    const user = userEvent.setup();
+  function setupClipboardUser() {
+    const user = setupUser();
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     return user;
   }
@@ -35,7 +34,7 @@ describe('ProductTab', () => {
   });
 
   it('copies the exact PRD and shows the feedback', async () => {
-    const user = setupUser();
+    const user = setupClipboardUser();
     renderWithProviders(<ProductTab epic={makeEpic({ status: 'executing', prd: PRD, archived_at: null })} />);
     await user.click(screen.getByRole('button', { name: COPY }));
     expect(writeText).toHaveBeenCalledWith(PRD);
@@ -49,7 +48,7 @@ describe('ProductTab', () => {
   });
 
   it('hides the copy button while the PRD is being edited', async () => {
-    const user = setupUser();
+    const user = setupClipboardUser();
     renderWithProviders(<ProductTab epic={makeEpic({ status: 'planning', prd: PRD, archived_at: null })} />);
     await user.click(screen.getByRole('button', { name: /editar prd/i }));
     expect(screen.getByRole('textbox', { name: 'PRD' })).toBeInTheDocument();

@@ -1,20 +1,16 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import {
-  makeEpic,
-  makeIdea,
-  makeIdeaMessage,
-  makeBoard,
-  makeIdeaTurn,
-  makeProject,
-  renderWithProviders,
-  withProject,
-} from '../../test/utils';
+import { makeEpic, makeIdea, makeIdeaMessage, makeBoard, makeIdeaTurn, makeProject, renderWithProviders, withProject, setupUser } from '../../test/utils';
 import type { Epic, TechDecision, TechRound } from '../../types/api';
 import { TechnicalTab } from './TechnicalTab';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -69,7 +65,7 @@ describe('TechnicalTab (feature 029)', () => {
       .spyOn(api, 'startTechnical')
       .mockResolvedValue(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
     const { client } = render(makeEpic());
-    await userEvent.click(screen.getByRole('button', { name: 'Iniciar refinamento técnico' }));
+    await user.click(screen.getByRole('button', { name: 'Iniciar refinamento técnico' }));
     expect(start).toHaveBeenCalledWith('p1', 'e1');
     // The page re-renders from the cached epic (useEpic).
     await waitFor(() =>
@@ -99,7 +95,7 @@ describe('TechnicalTab (feature 029)', () => {
     render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
 
     await screen.findByText('Refinamento técnico do épico «Auth».');
-    await userEvent.type(screen.getByRole('textbox'), 'Use OAuth{Enter}');
+    await user.type(screen.getByRole('textbox'), 'Use OAuth{Enter}');
     expect(send).toHaveBeenCalledWith('tc1', 'Use OAuth');
     // A turn is running: closing waits for it.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Fechar refinamento' })).toBeDisabled());
@@ -111,7 +107,7 @@ describe('TechnicalTab (feature 029)', () => {
     const close = vi.spyOn(api, 'closeTechnical').mockResolvedValue(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
     render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
     await screen.findByText('Refinamento técnico do épico «Auth».');
-    await userEvent.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
+    await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
     expect(close).toHaveBeenCalledWith('p1', 'e1');
   });
 
@@ -128,7 +124,7 @@ describe('TechnicalTab (feature 029)', () => {
       .spyOn(api, 'retryIdeaTurn')
       .mockResolvedValue({ ...conversation, active_turn: makeIdeaTurn({ id: 't2' }) });
     render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
-    await userEvent.click(await screen.findByRole('button', { name: /tentar novamente/i }));
+    await user.click(await screen.findByRole('button', { name: /tentar novamente/i }));
     expect(retryTurn).toHaveBeenCalledWith('tc1', 't1');
   });
 
@@ -160,7 +156,7 @@ describe('TechnicalTab (feature 029)', () => {
     expect(screen.getByRole('listitem', { name: 'Decisão D1' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Fechar refinamento' })).not.toBeInTheDocument();
     expect(getIdea).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Ver conversa' }));
+    await user.click(screen.getByRole('button', { name: 'Ver conversa' }));
     expect(await screen.findByText('Refinamento técnico do épico «Auth».')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
@@ -180,9 +176,9 @@ describe('TechnicalTab approval (feature 029, US3)', () => {
     render(refined);
     expect(screen.getByRole('button', { name: 'Aprovar épico' })).toBeInTheDocument();
     const row = screen.getByRole('listitem', { name: 'Decisão D2' });
-    await userEvent.click(within(row).getByRole('radio', { name: 'Revisar' }));
-    await userEvent.type(within(row).getByLabelText('O que te incomoda? (opcional)'), 'Use JWT');
-    await userEvent.click(screen.getByRole('button', { name: 'Enviar 1 para revisão' }));
+    await user.click(within(row).getByRole('radio', { name: 'Revisar' }));
+    await user.type(within(row).getByLabelText('O que te incomoda? (opcional)'), 'Use JWT');
+    await user.click(screen.getByRole('button', { name: 'Enviar 1 para revisão' }));
     expect(review).toHaveBeenCalledWith('p1', 'e1', 1, [{ key: 'D2', comment: 'Use JWT' }]);
     // Sent: the draft is discarded and every decision is Aprovado again.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Aprovar épico' })).toBeInTheDocument());
@@ -192,10 +188,10 @@ describe('TechnicalTab approval (feature 029, US3)', () => {
     vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
     const approve = vi.spyOn(api, 'approveEpic').mockResolvedValue(makeEpic({ ...refined, status: 'preparing' }));
     render(refined);
-    await userEvent.click(screen.getByRole('button', { name: 'Aprovar épico' }));
+    await user.click(screen.getByRole('button', { name: 'Aprovar épico' }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByLabelText('Quadro dos cards')).toHaveValue('b1'));
-    await userEvent.click(within(dialog).getByRole('button', { name: /Aprovar épico/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Aprovar épico/ }));
     expect(approve).toHaveBeenCalledWith('p1', 'e1', 1, 'b1');
   });
 
@@ -285,13 +281,13 @@ describe('TechnicalTab restart (recomeçar conversas, D9)', () => {
       .mockResolvedValue({ ...conversation, epic_id: 'e1', project_id: 'p1', active_turn: makeIdeaTurn({ id: 't2' }) });
     const { client } = render(refined);
     const invalidate = vi.spyOn(client, 'invalidateQueries');
-    await userEvent.click(screen.getByRole('button', { name: 'Ver conversa' }));
-    await userEvent.click(await screen.findByTestId('restart-from'));
+    await user.click(screen.getByRole('button', { name: 'Ver conversa' }));
+    await user.click(await screen.findByTestId('restart-from'));
     expect(preview).toHaveBeenCalledWith('tc1', 'a1');
     expect(await screen.findByTestId('restart-reverts-warning')).toHaveTextContent(
       'A rodada 1 é revertida e a decisão D1 volta ao estado anterior.',
     );
-    await userEvent.click(screen.getByRole('button', { name: /^recomeçar$/i }));
+    await user.click(screen.getByRole('button', { name: /^recomeçar$/i }));
     expect(restart).toHaveBeenCalledWith('tc1', 'a1');
     // The reverted epic is fetched again.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.epic('p1', 'e1') });
@@ -310,7 +306,7 @@ describe('TechnicalTab restart (recomeçar conversas, D9)', () => {
   it('does not offer the restart outside planning (RF-13)', async () => {
     vi.spyOn(api, 'getIdea').mockResolvedValue(replied);
     render({ ...refined, status: 'executing' });
-    await userEvent.click(screen.getByRole('button', { name: 'Ver conversa' }));
+    await user.click(screen.getByRole('button', { name: 'Ver conversa' }));
     expect(await screen.findByText('Use OAuth.')).toBeInTheDocument();
     expect(screen.queryByTestId('restart-from')).not.toBeInTheDocument();
   });

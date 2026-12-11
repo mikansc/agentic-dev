@@ -1,10 +1,15 @@
 import { act, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { RUNNER_OFFLINE_AFTER_MS } from '../../hooks/useMyRunners';
 import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeRunner, renderWithProviders } from '../../test/utils';
+import { makeRunner, renderWithProviders, setupUser } from '../../test/utils';
 import { RunnerStatusButton, runnerStatusText } from './RunnerStatusButton';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const renderButton = () => renderWithProviders(<RunnerStatusButton />, { route: '/projects/p1/board' });
 
@@ -36,7 +41,7 @@ describe('RunnerStatusButton', () => {
     const link = screen.getByTestId('runner-status');
     expect(await screen.findByText('Runner offline')).toBeInTheDocument();
     expect(link).toHaveAttribute('href', '/runner');
-    await userEvent.click(link);
+    await user.click(link);
     expect(screen.getByTestId('location')).toHaveTextContent('/runner');
   });
 

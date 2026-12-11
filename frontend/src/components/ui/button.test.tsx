@@ -3,7 +3,6 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { act, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { theme } from '../../styles/theme';
 import {
@@ -15,6 +14,13 @@ import {
   CopyableCode,
   SmartLink,
 } from './button';
+import { setupUser } from '../../test/utils';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -118,7 +124,7 @@ describe('Button', () => {
     const button = screen.getByRole('button', { name: 'Salvar' });
     expect(button).not.toHaveAttribute('$variant');
     expect(button).not.toHaveAttribute('$size');
-    await userEvent.click(button);
+    await user.click(button);
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
@@ -250,8 +256,8 @@ describe('clipboard primitives', () => {
   const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
   // user-event installs its own clipboard stub on setup, so the mock goes in afterwards.
-  function setupUser(options?: Parameters<typeof userEvent.setup>[0]) {
-    const user = userEvent.setup(options);
+  function setupClipboardUser(options?: Parameters<typeof setupUser>[0]) {
+    const user = setupUser(options);
     mockClipboard(clipboard);
     return user;
   }
@@ -270,7 +276,7 @@ describe('clipboard primitives', () => {
 
   describe('CopyButton', () => {
     it('copies the exact value once and announces success', async () => {
-      const user = setupUser();
+      const user = setupClipboardUser();
       renderUi(<CopyButton value="npm run build" />);
       const button = screen.getByRole('button', { name: 'Copiar' });
 
@@ -283,7 +289,7 @@ describe('clipboard primitives', () => {
     });
 
     it('accepts custom labels and an accessible name', async () => {
-      const user = setupUser();
+      const user = setupClipboardUser();
       renderUi(
         <CopyButton
           value="agentic-runner start"
@@ -301,7 +307,7 @@ describe('clipboard primitives', () => {
 
     it('returns to the initial state after COPY_FEEDBACK_MS', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+      const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
       renderUi(<CopyButton value="x" />);
       const button = screen.getByRole('button');
 
@@ -318,7 +324,7 @@ describe('clipboard primitives', () => {
 
     it('announces an error when writeText rejects', async () => {
       writeText.mockRejectedValue(new Error('denied'));
-      const user = setupUser();
+      const user = setupClipboardUser();
       renderUi(<CopyButton value="x" />);
       const button = screen.getByRole('button');
 
@@ -331,7 +337,7 @@ describe('clipboard primitives', () => {
 
     it('announces an error without throwing when the clipboard API is missing', async () => {
       clipboard = undefined;
-      const user = setupUser();
+      const user = setupClipboardUser();
       renderUi(<CopyButton value="x" />);
 
       await user.click(screen.getByRole('button'));
@@ -342,7 +348,7 @@ describe('clipboard primitives', () => {
     it('clears the error after COPY_FEEDBACK_MS', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       writeText.mockRejectedValue(new Error('denied'));
-      const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+      const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
       renderUi(<CopyButton value="x" />);
 
       await user.click(screen.getByRole('button'));
@@ -358,7 +364,7 @@ describe('clipboard primitives', () => {
     it('clears the feedback timer on unmount', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
-      const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+      const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
       const { unmount } = renderUi(<CopyButton value="x" />);
 
       await user.click(screen.getByRole('button'));
@@ -372,7 +378,7 @@ describe('clipboard primitives', () => {
   describe('CopyableCode', () => {
     it('renders the value in a monospace block and copies the same content', async () => {
       const value = 'npm run dev\nnpm test';
-      const user = setupUser();
+      const user = setupClipboardUser();
       renderUi(<CopyableCode value={value} />);
 
       const block = screen.getByText(/npm run dev/);
@@ -386,7 +392,7 @@ describe('clipboard primitives', () => {
     });
 
     it('forwards custom labels to the integrated CopyButton', async () => {
-      const user = setupUser();
+      const user = setupClipboardUser();
       renderUi(<CopyableCode value="x" label="Copiar trecho" copiedLabel="Trecho copiado" ariaLabel="Copiar o trecho" />);
       const button = screen.getByRole('button', { name: 'Copiar o trecho' });
 

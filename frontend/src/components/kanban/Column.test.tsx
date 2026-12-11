@@ -1,9 +1,14 @@
 import { DndContext } from '@dnd-kit/core';
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
+import { makeBoardColumns, makeCard, renderWithProviders, setupUser } from '../../test/utils';
 import type { PipelineStep } from '../../types/api';
 import { Column } from './Column';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function step(name: string): PipelineStep {
   return { agent_id: name, chain_previous: false, agent: { name, model: null, skills: [], can_write: false } };
@@ -29,7 +34,7 @@ describe('Column', () => {
 
   it('reveals the names in a custom tooltip on hover', async () => {
     renderColumn({ steps: [step('Planner'), step('Coder')] });
-    await userEvent.hover(screen.getByTestId('pipeline-agents'));
+    await user.hover(screen.getByTestId('pipeline-agents'));
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Agentes: Planner → Coder');
   });
 

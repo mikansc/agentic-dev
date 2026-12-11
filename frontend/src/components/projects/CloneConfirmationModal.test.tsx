@@ -1,13 +1,18 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CloneConfirmation, CloneMachineOption, CloneRequestInfo } from '../../types/api';
 import { CLONE_MODAL_TITLE, CloneConfirmationModal, occupationText } from './CloneConfirmationModal';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function machine(overrides: Partial<CloneMachineOption> = {}): CloneMachineOption {
   return { runner_id: 'r1', runner_name: 'laptop', path: '/code/demo', slot_jobs: 0, max_parallel: 2, ...overrides };
@@ -59,7 +64,7 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
     expect(dialog).toHaveTextContent('acme/demo');
     expect(within(dialog).getByTestId('clone-single-machine')).toHaveTextContent('laptop, em /code/demo');
     expect(within(dialog).queryByRole('radio')).not.toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Clonar' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Clonar' }));
     expect(confirm).toHaveBeenCalledWith('p1', 'req-1', 'r1');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
@@ -82,8 +87,8 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
     expect(busy).toHaveAttribute('aria-pressed', 'false');
     expect(dialog).toHaveTextContent('2 de 2 vagas ocupadas');
     expect(dialog).toHaveTextContent('/srv/demo');
-    await userEvent.click(busy);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Clonar' }));
+    await user.click(busy);
+    await user.click(within(dialog).getByRole('button', { name: 'Clonar' }));
     expect(confirm).toHaveBeenCalledWith('p1', 'req-1', 'r1');
   });
 
@@ -91,7 +96,7 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
     const refuse = vi.spyOn(api, 'refuseClone').mockResolvedValue({ ...request, status: 'refused' });
     const confirm = vi.spyOn(api, 'confirmClone');
     renderModal(confirmation());
-    await userEvent.click(await screen.findByRole('button', { name: 'Recusar' }));
+    await user.click(await screen.findByRole('button', { name: 'Recusar' }));
     expect(refuse).toHaveBeenCalledWith('p1', 'req-1');
     expect(confirm).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -100,7 +105,7 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
   it('shows the error of a confirmation the backend refused', async () => {
     vi.spyOn(api, 'confirmClone').mockRejectedValue(new Error('A máquina está offline'));
     renderModal(confirmation());
-    await userEvent.click(await screen.findByRole('button', { name: 'Clonar' }));
+    await user.click(await screen.findByRole('button', { name: 'Clonar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('A máquina está offline');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
@@ -167,9 +172,9 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
 
   it('closed without an answer, stays closed until reopened', async () => {
     renderModal(confirmation());
-    await userEvent.click(await screen.findByRole('button', { name: 'Fechar' }));
+    await user.click(await screen.findByRole('button', { name: 'Fechar' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'reabrir' }));
+    await user.click(screen.getByRole('button', { name: 'reabrir' }));
     expect(await screen.findByRole('dialog', { name: CLONE_MODAL_TITLE })).toBeInTheDocument();
   });
 

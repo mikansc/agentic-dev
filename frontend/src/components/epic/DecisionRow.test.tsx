@@ -1,10 +1,15 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TechDecision, TechDecisionVersion, TechRound } from '../../types/api';
 import { DecisionRow } from './DecisionRow';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -48,7 +53,7 @@ describe('DecisionRow (feature 029)', () => {
     expect(screen.getByText('US-02')).toBeInTheDocument();
     expect(screen.queryByText('Ver ADR')).not.toBeInTheDocument();
     expect(screen.queryByText(/Histórico/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByText('Trade-offs e impactos'));
+    await user.click(screen.getByText('Trade-offs e impactos'));
     expect(screen.getByText('Acoplamento ao Discover')).toBeVisible();
   });
 
@@ -76,7 +81,7 @@ describe('DecisionRow (feature 029)', () => {
       />,
     );
     expect(versions).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByText('Histórico (2 versões)'));
+    await user.click(screen.getByText('Histórico (2 versões)'));
     const list = await screen.findByRole('list', { name: 'Versões de D1' });
     expect(versions).toHaveBeenCalledWith('p1', 'e1', 'D1');
     expect([...list.querySelectorAll('li > strong')].map((s) => s.textContent)).toEqual([
@@ -104,7 +109,7 @@ describe('DecisionRow approval choice (feature 029, US3)', () => {
     );
     expect(screen.getByRole('radio', { name: 'Aprovado' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByLabelText('O que te incomoda? (opcional)')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('radio', { name: 'Revisar' }));
+    await user.click(screen.getByRole('radio', { name: 'Revisar' }));
     expect(onChange).toHaveBeenLastCalledWith({ state: 'review' });
 
     unmount();
@@ -112,7 +117,7 @@ describe('DecisionRow approval choice (feature 029, US3)', () => {
       <DecisionRow projectId="p1" epicId="e1" decision={decision()} choice={{ state: 'review', comment: '' }} onChange={onChange} />,
     );
     expect(screen.getByRole('radio', { name: 'Revisar' })).toHaveAttribute('aria-checked', 'true');
-    await userEvent.type(screen.getByLabelText('O que te incomoda? (opcional)'), 'x');
+    await user.type(screen.getByLabelText('O que te incomoda? (opcional)'), 'x');
     expect(onChange).toHaveBeenLastCalledWith({ comment: 'x' });
   });
 
@@ -130,7 +135,7 @@ describe('DecisionRow approval choice (feature 029, US3)', () => {
     });
     renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={changed} lastRound={lastRound} />);
     expect(screen.getByText('alterada nesta rodada')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Ver diferenças' }));
+    await user.click(screen.getByRole('button', { name: 'Ver diferenças' }));
     const diff = screen.getByLabelText('Diferenças entre v1 e v2');
     expect(diff.querySelector('[data-diff="del"]')?.textContent).toContain('Uma ideia technical por épico.');
     expect(diff.querySelector('[data-diff="add"]')?.textContent).toContain('Uma conversa técnica por épico.');

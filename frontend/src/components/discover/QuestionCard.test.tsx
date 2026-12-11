@@ -1,9 +1,14 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { DiscoverQuestion } from '../../types/api';
 import { QuestionCard } from './QuestionCard';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const questions: DiscoverQuestion[] = [
   {
@@ -48,13 +53,13 @@ describe('QuestionCard', () => {
     renderWithProviders(<QuestionCard questions={questions} onSubmit={onSubmit} />);
     expect(submit()).toBeDisabled();
 
-    await userEvent.click(screen.getByRole('radio', { name: 'PDF' }));
+    await user.click(screen.getByRole('radio', { name: 'PDF' }));
     expect(submit()).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('Outro — Público'), '  Convidados ');
+    await user.type(screen.getByLabelText('Outro — Público'), '  Convidados ');
     expect(submit()).toBeEnabled();
 
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Admins' }));
-    await userEvent.click(submit());
+    await user.click(screen.getByRole('checkbox', { name: 'Admins' }));
+    await user.click(submit());
     expect(onSubmit).toHaveBeenCalledWith([
       { index: 0, selected: ['PDF'], other: null },
       { index: 1, selected: ['Admins'], other: 'Convidados' },
@@ -64,15 +69,15 @@ describe('QuestionCard', () => {
   it('keeps a single answer on single-choice questions', async () => {
     const onSubmit = vi.fn();
     renderWithProviders(<QuestionCard questions={[questions[0]!]} onSubmit={onSubmit} />);
-    await userEvent.click(screen.getByRole('radio', { name: 'PDF' }));
-    await userEvent.click(screen.getByRole('radio', { name: 'CSV' }));
-    await userEvent.click(submit());
+    await user.click(screen.getByRole('radio', { name: 'PDF' }));
+    await user.click(screen.getByRole('radio', { name: 'CSV' }));
+    await user.click(submit());
     expect(onSubmit).toHaveBeenCalledWith([{ index: 0, selected: ['CSV'], other: null }]);
   });
 
   it('does not count blank "Outro" as an answer', async () => {
     renderWithProviders(<QuestionCard questions={[questions[0]!]} onSubmit={vi.fn()} />);
-    await userEvent.type(screen.getByLabelText('Outro — Formato'), '   ');
+    await user.type(screen.getByLabelText('Outro — Formato'), '   ');
     expect(submit()).toBeDisabled();
   });
 

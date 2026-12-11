@@ -1,7 +1,6 @@
 import { act, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { COPY_ERROR_MESSAGE } from '../ui';
 import { COPY_FEEDBACK_MS, CopyMarkdownButton } from './CopyMarkdownButton';
 
@@ -18,8 +17,8 @@ describe('CopyMarkdownButton', () => {
   const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
   // user-event installs its own clipboard stub on setup, so the mock goes in afterwards.
-  function setupUser(options?: Parameters<typeof userEvent.setup>[0]) {
-    const user = userEvent.setup(options);
+  function setupClipboardUser(options?: Parameters<typeof setupUser>[0]) {
+    const user = setupUser(options);
     mockClipboard(clipboard);
     return user;
   }
@@ -45,7 +44,7 @@ describe('CopyMarkdownButton', () => {
   });
 
   it('copies the exact text once and shows the success feedback', async () => {
-    const user = setupUser();
+    const user = setupClipboardUser();
     renderWithProviders(<CopyMarkdownButton text={RAW} />);
     await user.click(screen.getByRole('button', { name: 'Copiar markdown do PRD' }));
 
@@ -56,7 +55,7 @@ describe('CopyMarkdownButton', () => {
 
   it('returns to the idle state after the feedback delay', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<CopyMarkdownButton text={RAW} />);
     await user.click(screen.getByRole('button'));
     expect(await screen.findByText('Copiado!', { selector: 'button' })).toBeInTheDocument();
@@ -70,7 +69,7 @@ describe('CopyMarkdownButton', () => {
 
   it('shows an error when writeText rejects', async () => {
     writeText.mockRejectedValue(new Error('denied'));
-    const user = setupUser();
+    const user = setupClipboardUser();
     renderWithProviders(<CopyMarkdownButton text={RAW} />);
     await user.click(screen.getByRole('button'));
     expect(await screen.findByText(ERROR)).toBeInTheDocument();
@@ -79,7 +78,7 @@ describe('CopyMarkdownButton', () => {
 
   it('shows an error without throwing when the clipboard API is missing', async () => {
     clipboard = undefined;
-    const user = setupUser();
+    const user = setupClipboardUser();
     renderWithProviders(<CopyMarkdownButton text={RAW} />);
     await user.click(screen.getByRole('button'));
     expect(await screen.findByText(ERROR)).toBeInTheDocument();
@@ -88,7 +87,7 @@ describe('CopyMarkdownButton', () => {
   it('clears the error after the feedback delay', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     writeText.mockRejectedValue(new Error('denied'));
-    const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<CopyMarkdownButton text={RAW} />);
     await user.click(screen.getByRole('button'));
     expect(await screen.findByText(ERROR)).toBeInTheDocument();
@@ -101,7 +100,7 @@ describe('CopyMarkdownButton', () => {
 
   it('keeps a single notice and restarts the delay on a second click', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<CopyMarkdownButton text={RAW} />);
     const button = screen.getByRole('button');
     await user.click(button);
@@ -122,7 +121,7 @@ describe('CopyMarkdownButton', () => {
   });
 
   it('copies with the keyboard', async () => {
-    const user = setupUser();
+    const user = setupClipboardUser();
     renderWithProviders(<CopyMarkdownButton text={RAW} />);
     await user.tab();
     expect(screen.getByRole('button')).toHaveFocus();
@@ -134,7 +133,7 @@ describe('CopyMarkdownButton', () => {
   it('clears the pending timer on unmount', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
     const { unmount } = renderWithProviders(<CopyMarkdownButton text={RAW} />);
     await user.click(screen.getByRole('button'));
     await screen.findByRole('status');

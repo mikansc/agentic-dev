@@ -1,9 +1,14 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
-import { makeEpicSummary, renderWithProviders } from '../../test/utils';
+import { makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
 import { makeUsageSummary } from '../../test/usage';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 vi.mock('./UsageChart', () => ({ default: () => <div data-testid="usage-chart" /> }));
 
@@ -55,15 +60,15 @@ describe('ProjectUsagePanel', () => {
     render('/projects/p1/settings/usage?source=discover&status=failed');
     await screen.findByRole('region', { name: 'Runs' });
     expect(lastQuery()).toMatchObject({ project_id: 'p1', source: 'discover', status: ['failed'] });
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Período' }), 'custom');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Período' }), 'custom');
     // jsdom's date inputs ignore typing: set the value as the picker would.
     fireEvent.change(screen.getByLabelText('De'), { target: { value: '2026-09-01' } });
     await waitFor(() => expect(lastQuery()).toMatchObject({ from: '2026-09-01', project_id: 'p1' }));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Sucesso' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Sucesso' }));
     await waitFor(() => expect(lastQuery()?.status).toEqual(['failed', 'success']));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Origem' }), 'card');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Origem' }), 'card');
     await waitFor(() => expect(lastQuery()).toMatchObject({ source: 'card', project_id: 'p1' }));
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agente' }), 'a1');
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Agente' }), 'a1');
     await waitFor(() => expect(lastQuery()).toMatchObject({ agent: 'a1', project_id: 'p1' }));
   });
 
@@ -72,7 +77,7 @@ describe('ProjectUsagePanel', () => {
     await screen.findByRole('region', { name: 'Runs' });
     const sourceSelect = screen.getByRole('combobox', { name: 'Origem' });
     expect(within(sourceSelect).getByRole('option', { name: 'Plataforma' })).toHaveValue('backend');
-    await userEvent.selectOptions(sourceSelect, 'backend');
+    await user.selectOptions(sourceSelect, 'backend');
     await waitFor(() => expect(lastQuery()).toMatchObject({ source: 'backend', project_id: 'p1' }));
   });
 
@@ -87,11 +92,11 @@ describe('ProjectUsagePanel', () => {
       'Legado (arquivado)',
     ]);
     expect(lastQuery()).not.toHaveProperty('epic_id');
-    await userEvent.selectOptions(epic, EPIC_A);
+    await user.selectOptions(epic, EPIC_A);
     await waitFor(() => expect(lastQuery()).toMatchObject({ epic_id: EPIC_A, project_id: 'p1' }));
-    await userEvent.selectOptions(epic, 'none');
+    await user.selectOptions(epic, 'none');
     await waitFor(() => expect(lastQuery()?.epic_id).toBe('none'));
-    await userEvent.selectOptions(epic, '');
+    await user.selectOptions(epic, '');
     await waitFor(() => expect(lastQuery()).not.toHaveProperty('epic_id'));
   });
 
@@ -154,7 +159,7 @@ describe('ProjectUsagePanel', () => {
     vi.mocked(api.getUsageSummary).mockRejectedValueOnce(new Error('boom'));
     render();
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
-    await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await user.click(screen.getByRole('button', { name: 'Tentar de novo' }));
     expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
   });
 

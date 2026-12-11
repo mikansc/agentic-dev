@@ -1,10 +1,15 @@
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { api } from '../../services/api';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '../../services/preferences';
-import { makeMe, makeProject, renderWithProviders } from '../../test/utils';
+import { makeMe, makeProject, renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectSettingsSidebar, ProjectSidebar, SettingsSidebar } from './Sidebar';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function Harness() {
   const [collapsed, toggle] = useSidebarCollapsed();
@@ -44,7 +49,7 @@ describe('ProjectSidebar', () => {
     expect(settings).toHaveAttribute('href', '/projects/p1/settings');
     expect(settings).toHaveAttribute('aria-current', 'page');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
+    await user.click(screen.getByRole('button', { name: 'Recolher menu' }));
     expect(screen.getByRole('link', { name: 'Propriedades' })).toHaveAttribute('title', 'Propriedades');
   });
 
@@ -61,7 +66,7 @@ describe('ProjectSidebar', () => {
 
   it('navigates to a section', async () => {
     renderAt('/projects/p1/board');
-    await userEvent.click(screen.getByRole('link', { name: 'Épicos' }));
+    await user.click(screen.getByRole('link', { name: 'Épicos' }));
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/epics');
   });
 
@@ -69,7 +74,7 @@ describe('ProjectSidebar', () => {
     renderAt('/projects/p1/board');
     const toggle = screen.getByRole('button', { name: 'Recolher menu' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await userEvent.click(toggle);
+    await user.click(toggle);
 
     expect(screen.getByRole('button', { name: 'Expandir menu' })).toHaveAttribute('aria-expanded', 'false');
     const kanban = screen.getByRole('link', { name: 'Kanban' });
@@ -146,7 +151,7 @@ describe('SettingsSidebar', () => {
   it('shares the collapsed preference with the project sidebar', async () => {
     vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
     renderSettings('/settings/globals');
-    await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
+    await user.click(screen.getByRole('button', { name: 'Recolher menu' }));
     expect(screen.getByRole('link', { name: 'Tokens de acesso' })).toHaveAttribute('title', 'Tokens de acesso');
     expect(readSidebarCollapsed('anonymous')).toBe(true);
   });
@@ -193,7 +198,7 @@ describe('ProjectSettingsSidebar (feature 026)', () => {
 
   it('goes back to the dashboard', async () => {
     renderProperties('/projects/p1/settings/usage');
-    await userEvent.click(screen.getByRole('link', { name: 'Voltar ao dashboard' }));
+    await user.click(screen.getByRole('link', { name: 'Voltar ao dashboard' }));
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/board');
   });
 });

@@ -1,14 +1,19 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
-import { makeAgent, makeMe, makeModel, renderWithProviders } from '../../test/utils';
+import { makeAgent, makeMe, makeModel, renderWithProviders, setupUser } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function apiError(status: number, data: object): AxiosError {
   const config = { headers: new AxiosHeaders() };
@@ -69,12 +74,12 @@ describe('AgentCatalog', () => {
     const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
     renderWithProviders(<AgentCatalog projectId="p1" />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
+    await user.click(await screen.findByRole('button', { name: /novo agente/i }));
     expect(screen.getByLabelText('Pode gravar no repositório')).not.toBeChecked();
-    await userEvent.type(screen.getByLabelText('Nome'), 'Analyst');
-    await userEvent.type(screen.getByLabelText('Prompt'), 'Gather requirements');
-    await userEvent.type(screen.getByLabelText(/skills/i), 'docs, search');
-    await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+    await user.type(screen.getByLabelText('Nome'), 'Analyst');
+    await user.type(screen.getByLabelText('Prompt'), 'Gather requirements');
+    await user.type(screen.getByLabelText(/skills/i), 'docs, search');
+    await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
     expect(create).toHaveBeenCalledWith('p1', {
       name: 'Analyst',
@@ -96,7 +101,7 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([agent]);
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
       renderWithProviders(<AgentCatalog projectId="p1" />);
-      await userEvent.click(await screen.findByRole('button', { name: `Editar ${agent.name}` }));
+      await user.click(await screen.findByRole('button', { name: `Editar ${agent.name}` }));
       return update;
     }
 
@@ -107,7 +112,7 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([]);
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
-      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
+      await user.click(await screen.findByRole('button', { name: /novo agente/i }));
       await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
       expect(options()).toEqual(['modelo padrão', 'Opus Principal · claude', 'Sonnet Rápido · claude']);
       expect(screen.getByLabelText('Modelo')).toHaveValue('');
@@ -119,12 +124,12 @@ describe('AgentCatalog', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
-      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
-      await userEvent.type(screen.getByLabelText('Nome'), 'Analyst');
-      await userEvent.type(screen.getByLabelText('Prompt'), 'x');
+      await user.click(await screen.findByRole('button', { name: /novo agente/i }));
+      await user.type(screen.getByLabelText('Nome'), 'Analyst');
+      await user.type(screen.getByLabelText('Prompt'), 'x');
       await screen.findByRole('option', { name: 'Opus Principal · claude' });
-      await userEvent.selectOptions(screen.getByLabelText('Modelo'), 'opus');
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'opus');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'opus' });
       expect(create.mock.calls[0]![1]).not.toHaveProperty('model');
@@ -135,10 +140,10 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ name: 'Reviewer', model: sonnet })]);
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
-      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
+      await user.click(await screen.findByRole('button', { name: /novo agente/i }));
       expect(screen.getByRole('status')).toHaveTextContent(TOOL_USE_WARNING);
-      await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
-      await userEvent.click(screen.getByRole('button', { name: 'Editar Reviewer' }));
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+      await user.click(screen.getByRole('button', { name: 'Editar Reviewer' }));
       expect(screen.getByRole('status')).toHaveTextContent(TOOL_USE_WARNING);
     });
 
@@ -148,14 +153,14 @@ describe('AgentCatalog', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
-      await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
-      await userEvent.type(screen.getByLabelText('Nome'), 'Analyst');
-      await userEvent.type(screen.getByLabelText('Prompt'), 'x');
+      await user.click(await screen.findByRole('button', { name: /novo agente/i }));
+      await user.type(screen.getByLabelText('Nome'), 'Analyst');
+      await user.type(screen.getByLabelText('Prompt'), 'x');
       await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
-      await userEvent.selectOptions(screen.getByLabelText('Modelo'), 'sonnet');
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'sonnet');
       expect(screen.getByRole('status')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /salvar agente/i })).toBeEnabled();
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       await waitFor(() => expect(create).toHaveBeenCalled());
       expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'sonnet' });
@@ -167,8 +172,8 @@ describe('AgentCatalog', () => {
 
       await screen.findByRole('option', { name: 'Opus Principal · claude' });
       expect(screen.getByLabelText('Modelo')).toHaveValue('sonnet');
-      await userEvent.selectOptions(screen.getByLabelText('Modelo'), '');
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.selectOptions(screen.getByLabelText('Modelo'), '');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update.mock.calls[0]![2]).toMatchObject({ model_id: null });
       expect(update.mock.calls[0]![2]).not.toHaveProperty('model');
@@ -187,7 +192,7 @@ describe('AgentCatalog', () => {
       const update = await openEdit();
 
       expect(options()).toEqual(['modelo padrão', 'Sonnet Rápido · claude']);
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
       expect(update.mock.calls[0]![2]).toMatchObject({ model_id: 'sonnet' });
     });
 
@@ -197,7 +202,7 @@ describe('AgentCatalog', () => {
 
       await waitFor(() => expect(list).toHaveBeenCalled());
       expect(screen.getByLabelText('Modelo')).toHaveValue('sonnet');
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
       expect(update.mock.calls[0]![2]).toMatchObject({ model_id: 'sonnet' });
     });
   });
@@ -218,7 +223,7 @@ describe('AgentCatalog', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       renderWithProviders(<AgentCatalog projectId="p1" />);
-      await userEvent.click(await screen.findByRole('button', { name: 'Duplicar [downstream] Desenvolvedor' }));
+      await user.click(await screen.findByRole('button', { name: 'Duplicar [downstream] Desenvolvedor' }));
       return { create, update };
     }
 
@@ -245,7 +250,7 @@ describe('AgentCatalog', () => {
     it('creates a new agent on save instead of changing the original', async () => {
       const { create, update } = await openDuplicate();
 
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).not.toHaveBeenCalled();
       expect(create).toHaveBeenCalledWith('p1', {
@@ -267,8 +272,8 @@ describe('AgentCatalog', () => {
       );
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
-      await userEvent.click(await screen.findByRole('button', { name: 'Duplicar [downstream] Desenvolvedor' }));
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.click(await screen.findByRole('button', { name: 'Duplicar [downstream] Desenvolvedor' }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Agent name already in use');
     });
@@ -279,10 +284,10 @@ describe('AgentCatalog', () => {
     vi.spyOn(api, 'createAgent').mockRejectedValue(apiError(409, { detail: 'Agent name already in use', code: 'conflict' }));
     renderWithProviders(<AgentCatalog projectId="p1" />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /novo agente/i }));
-    await userEvent.type(screen.getByLabelText('Nome'), 'Reviewer');
-    await userEvent.type(screen.getByLabelText('Prompt'), 'x');
-    await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+    await user.click(await screen.findByRole('button', { name: /novo agente/i }));
+    await user.type(screen.getByLabelText('Nome'), 'Reviewer');
+    await user.type(screen.getByLabelText('Prompt'), 'x');
+    await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
     expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Agent name already in use');
   });
@@ -302,7 +307,7 @@ describe('AgentCatalog', () => {
     );
     renderWithProviders(<AgentCatalog projectId="p1" />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Excluir Reviewer' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir Reviewer' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('usado em Refinamento técnico, Speckit · Review #2');
   });
 
@@ -333,45 +338,45 @@ describe('AgentCatalog', () => {
 
     it('filters by name as the user types', async () => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, 'revisor');
+      await user.type(search, 'revisor');
       expect(visible()).toEqual(['Revisor']);
-      await userEvent.clear(search);
-      await userEvent.type(search, 'rev');
+      await user.clear(search);
+      await user.type(search, 'rev');
       expect(visible()).toEqual(['Revisor', 'Revisão']);
     });
 
     it('ignores case', async () => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, 'REVISOR');
+      await user.type(search, 'REVISOR');
       expect(visible()).toEqual(['Revisor']);
     });
 
     it('ignores accents', async () => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, 'revisao');
+      await user.type(search, 'revisao');
       expect(visible()).toEqual(['Revisão']);
     });
 
     it('restores the list when the term is cleared or Esc is pressed', async () => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, 'rev');
-      await userEvent.clear(search);
+      await user.type(search, 'rev');
+      await user.clear(search);
       expect(visible()).toEqual(allNames);
 
-      await userEvent.type(search, 'rev{Escape}');
+      await user.type(search, 'rev{Escape}');
       expect(search).toHaveValue('');
       expect(visible()).toEqual(allNames);
     });
 
     it('filters in memory without new requests', async () => {
       const { list, search } = await renderCatalog();
-      await userEvent.type(search, 'rev');
+      await user.type(search, 'rev');
       expect(list).toHaveBeenCalledTimes(1);
     });
 
     it('shows every agent when the term is only spaces', async () => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, '   ');
+      await user.type(search, '   ');
       expect(visible()).toEqual(allNames);
     });
 
@@ -381,17 +386,17 @@ describe('AgentCatalog', () => {
       ['rapido', 'Implementador'],
     ])('matches skills, description and model title (%s)', async (term, name) => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, term);
+      await user.type(search, term);
       expect(visible()).toEqual([name]);
     });
 
     it('explains when nothing matches', async () => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, '  xyz123  ');
+      await user.type(search, '  xyz123  ');
       expect(screen.getByRole('status')).toHaveTextContent(/^Nenhum agente encontrado para "xyz123"$/);
       expect(visible()).toEqual([]);
 
-      await userEvent.clear(search);
+      await user.clear(search);
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       expect(visible()).toEqual(allNames);
     });
@@ -412,8 +417,8 @@ describe('AgentCatalog', () => {
         }),
       );
       const { search } = await renderCatalog();
-      await userEvent.type(search, 'revisor');
-      await userEvent.click(screen.getByRole('button', { name: 'Excluir Revisor' }));
+      await user.type(search, 'revisor');
+      await user.click(screen.getByRole('button', { name: 'Excluir Revisor' }));
       const alert = await screen.findByRole('alert');
       expect(screen.getByTestId('agent-Revisor')).toContainElement(alert);
     });
@@ -423,12 +428,12 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Auditor' }), usages: [] });
       list.mockResolvedValue([makeAgent({ id: 'a', name: 'Auditor', skills: [] }), ...agents().slice(1)]);
 
-      await userEvent.type(search, 'revisor');
-      await userEvent.click(screen.getByRole('button', { name: 'Editar Revisor' }));
+      await user.type(search, 'revisor');
+      await user.click(screen.getByRole('button', { name: 'Editar Revisor' }));
       const name = screen.getByLabelText('Nome');
-      await userEvent.clear(name);
-      await userEvent.type(name, 'Auditor');
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.clear(name);
+      await user.type(name, 'Auditor');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(await screen.findByRole('status')).toHaveTextContent('Nenhum agente encontrado para "revisor"');
       expect(screen.getByRole('searchbox', { name: 'Buscar agentes' })).toHaveValue('revisor');
@@ -446,15 +451,15 @@ describe('AgentCatalog', () => {
         );
       }
       renderWithProviders(<Harness />);
-      await userEvent.type(await screen.findByRole('searchbox', { name: 'Buscar agentes' }), 'rev');
-      await userEvent.click(screen.getByRole('button', { name: 'trocar' }));
+      await user.type(await screen.findByRole('searchbox', { name: 'Buscar agentes' }), 'rev');
+      await user.click(screen.getByRole('button', { name: 'trocar' }));
       expect(await screen.findByRole('searchbox', { name: 'Buscar agentes' })).toHaveValue('');
     });
 
     it('still opens the new-agent form while filtering', async () => {
       const { search } = await renderCatalog();
-      await userEvent.type(search, 'xyz');
-      await userEvent.click(screen.getByRole('button', { name: /novo agente/i }));
+      await user.type(search, 'xyz');
+      await user.click(screen.getByRole('button', { name: /novo agente/i }));
       expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
   });
@@ -470,11 +475,11 @@ describe('AgentCatalog', () => {
       expect(screen.getByRole('radio', { name: 'Lista' })).toBeChecked();
       expect(screen.getByRole('radio', { name: /grade/i })).not.toBeChecked();
 
-      await userEvent.click(screen.getByRole('radio', { name: /grade/i }));
+      await user.click(screen.getByRole('radio', { name: /grade/i }));
       expect(screen.getByTestId('agent-Dev')).toHaveAttribute('data-view', 'grid');
       expect(screen.getByRole('radio', { name: /grade/i })).toBeChecked();
 
-      await userEvent.click(screen.getByRole('radio', { name: 'Lista' }));
+      await user.click(screen.getByRole('radio', { name: 'Lista' }));
       expect(screen.getByTestId('agent-Dev')).toHaveAttribute('data-view', 'list');
       expect(screen.getByRole('radio', { name: 'Lista' })).toBeChecked();
     });
@@ -499,10 +504,10 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
-      await userEvent.click(await screen.findByRole('radio', { name: /grade/i }));
+      await user.click(await screen.findByRole('radio', { name: /grade/i }));
       expect(readAgentCatalogView('anonymous')).toBe('grid');
 
-      await userEvent.click(screen.getByRole('radio', { name: 'Lista' }));
+      await user.click(screen.getByRole('radio', { name: 'Lista' }));
       expect(readAgentCatalogView('anonymous')).toBe('list');
     });
 

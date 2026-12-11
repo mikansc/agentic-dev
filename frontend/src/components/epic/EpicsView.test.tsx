@@ -1,9 +1,14 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeEpic, makeEpicSummary, renderWithProviders } from '../../test/utils';
+import { makeEpic, makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
 import { EpicsView } from './EpicsView';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const ROUTE = { route: '/projects/p1/epics', path: '/projects/:projectId/epics' };
 
@@ -30,10 +35,10 @@ describe('EpicsView', () => {
     const create = vi.spyOn(api, 'createEpic').mockResolvedValue(makeEpic({ id: 'e9' }));
     renderWithProviders(<EpicsView projectId="p1" tab="active" />, ROUTE);
 
-    await userEvent.click(await screen.findByRole('button', { name: /novo épico/i }));
-    await userEvent.type(screen.getByLabelText('Título do épico'), 'Exportar PDF');
-    await userEvent.type(screen.getByLabelText('PRD (Markdown)'), '# PRD');
-    await userEvent.click(screen.getByRole('button', { name: /criar épico/i }));
+    await user.click(await screen.findByRole('button', { name: /novo épico/i }));
+    await user.type(screen.getByLabelText('Título do épico'), 'Exportar PDF');
+    await user.type(screen.getByLabelText('PRD (Markdown)'), '# PRD');
+    await user.click(screen.getByRole('button', { name: /criar épico/i }));
     expect(create).toHaveBeenCalledWith('p1', { title: 'Exportar PDF', objective: '', prd: '# PRD' });
     expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/epics/e9');
   });

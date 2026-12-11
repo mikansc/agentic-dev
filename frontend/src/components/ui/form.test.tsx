@@ -2,7 +2,6 @@ import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { theme } from '../../styles/theme';
 import {
   CheckboxField,
@@ -16,6 +15,13 @@ import {
   SwitchField,
   TextArea,
 } from './form';
+import { setupUser } from '../../test/utils';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -102,8 +108,8 @@ describe('form primitives', () => {
         </Label>
       </ThemeProvider>,
     );
-    await userEvent.type(screen.getByRole('textbox', { name: 'Nome' }), 'Ana');
-    await userEvent.type(screen.getByRole('textbox', { name: 'Prompt' }), 'texto');
+    await user.type(screen.getByRole('textbox', { name: 'Nome' }), 'Ana');
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'texto');
     expect(screen.getByRole('textbox', { name: 'Nome' })).toHaveValue('Ana');
     expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('texto');
   });
@@ -153,7 +159,7 @@ describe('SearchInput', () => {
   });
 
   it('clears the value with Escape without submitting the form', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
     render(
       <ThemeProvider theme={theme}>
@@ -174,7 +180,7 @@ describe('SearchInput', () => {
   });
 
   it('exposes an accessible clear button that clears and restores focus', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onValueChange = vi.fn();
     const onClear = vi.fn();
     render(
@@ -200,7 +206,7 @@ describe('SearchInput', () => {
   });
 
   it('supports the controlled mode and reports the cleared value', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onValueChange = vi.fn();
     render(
       <ThemeProvider theme={theme}>
@@ -275,7 +281,7 @@ describe('FormGrid', () => {
 
 describe('CheckboxField', () => {
   it('toggles with a click and with Space through the native checkbox', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(
       <ThemeProvider theme={theme}>
         <CheckboxField label="Notificar" description="Envia um e-mail ao concluir" />
@@ -294,7 +300,7 @@ describe('CheckboxField', () => {
 
 describe('SwitchField', () => {
   it('renders a native switch for click and Space', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(
       <ThemeProvider theme={theme}>
         <SwitchField label="Avanço automático" />
@@ -331,7 +337,7 @@ describe('ChoiceCard', () => {
   });
 
   it('fires clicks and does not forward the style props to the DOM', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onClick = vi.fn();
     render(
       <ThemeProvider theme={theme}>

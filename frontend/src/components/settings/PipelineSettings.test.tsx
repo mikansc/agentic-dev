@@ -1,10 +1,15 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { PipelinesPage } from '../../pages/PipelinesPage';
-import { emptyPipeline, makeAgent, renderWithProviders, withProject } from '../../test/utils';
+import { emptyPipeline, makeAgent, renderWithProviders, withProject, setupUser } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const dev = makeAgent({ id: 'dev', name: 'Backend Dev', can_write: true, skills: ['git'] });
 const reviewer = makeAgent({ id: 'rev', name: 'Reviewer' });
@@ -28,7 +33,7 @@ describe('PipelineSettings', () => {
     mockApi(emptyPipeline(), []);
     renderPage();
 
-    await userEvent.click(await screen.findByRole('button', { name: /cadastrar agente/i }));
+    await user.click(await screen.findByRole('button', { name: /cadastrar agente/i }));
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/agents');
   });
 
@@ -56,13 +61,13 @@ describe('PipelineSettings', () => {
     renderPage('/projects/p1/settings/pipelines/technical');
     const technical = await screen.findByLabelText('Agente de refinamento técnico');
     expect(within(technical).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Reviewer']);
-    await userEvent.selectOptions(technical, 'rev');
-    await userEvent.click(screen.getByRole('tab', { name: 'Geração de cards' }));
+    await user.selectOptions(technical, 'rev');
+    await user.click(screen.getByRole('tab', { name: 'Geração de cards' }));
     // Any agent can generate cards.
     const generation = await screen.findByLabelText('Agente de geração de cards');
     expect(within(generation).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Backend Dev', 'Reviewer']);
-    await userEvent.selectOptions(generation, 'dev');
-    await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+    await user.selectOptions(generation, 'dev');
+    await user.click(screen.getByRole('button', { name: /salvar pipeline/i }));
     expect(save.mock.calls[0]![1]).toEqual({
       discover: [],
       technical: [{ agent_id: 'rev' }],
@@ -73,7 +78,7 @@ describe('PipelineSettings', () => {
   describe('Discover tab', () => {
     const discoverAgent = makeAgent({ id: 'disc', name: 'Discover' });
     const scripted = makeAgent({ id: 'cmd', name: 'Scripted', command: 'make docs' });
-    const showDiscover = () => userEvent.click(screen.getByRole('tab', { name: 'Discover' }));
+    const showDiscover = () => user.click(screen.getByRole('tab', { name: 'Discover' }));
 
     it('lists only read-only agents without a command, plus "Nenhum"', async () => {
       mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent, scripted]);
@@ -89,8 +94,8 @@ describe('PipelineSettings', () => {
     it('saves the chosen agent in discover', async () => {
       const save = mockApi({ ...emptyPipeline(), discover: [] }, [dev, reviewer, discoverAgent]);
       renderPage('/projects/p1/settings/pipelines/discover');
-      await userEvent.selectOptions(await screen.findByLabelText('Agente de Discover'), 'disc');
-      await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+      await user.selectOptions(await screen.findByLabelText('Agente de Discover'), 'disc');
+      await user.click(screen.getByRole('button', { name: /salvar pipeline/i }));
       expect(save.mock.calls[0]![1]).toMatchObject({ discover: [{ agent_id: 'disc' }] });
     });
 
@@ -99,8 +104,8 @@ describe('PipelineSettings', () => {
       renderPage('/projects/p1/settings/pipelines/discover');
       const select = await screen.findByLabelText('Agente de Discover');
       expect(select).toHaveValue('disc');
-      await userEvent.selectOptions(select, '');
-      await userEvent.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+      await user.selectOptions(select, '');
+      await user.click(screen.getByRole('button', { name: /salvar pipeline/i }));
       expect(save.mock.calls[0]![1].discover).toEqual([]);
     });
   });

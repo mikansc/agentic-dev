@@ -1,9 +1,14 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { LabelsDropdown, labelsSummary } from './LabelsDropdown';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function Harness({ initial = [], max = 10, onToggle = vi.fn() }: { initial?: string[]; max?: number; onToggle?: (name: string) => void }) {
   const [selected, setSelected] = useState(initial);
@@ -44,7 +49,7 @@ describe('LabelsDropdown', () => {
 
   it('lists the labels with the selected ones ticked', async () => {
     renderWithProviders(<Harness initial={['melhoria']} />);
-    await userEvent.click(trigger());
+    await user.click(trigger());
     expect(trigger()).toHaveAttribute('aria-expanded', 'true');
     const group = within(menu()!);
     expect(group.getAllByRole('checkbox').map((box) => box.parentElement?.textContent)).toEqual(['bug', 'melhoria', 'ui']);
@@ -56,24 +61,24 @@ describe('LabelsDropdown', () => {
   it('stays open while labels are ticked and updates the count', async () => {
     const onToggle = vi.fn();
     renderWithProviders(<Harness onToggle={onToggle} />);
-    await userEvent.click(trigger());
-    await userEvent.click(screen.getByRole('checkbox', { name: 'bug' }));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'ui' }));
+    await user.click(trigger());
+    await user.click(screen.getByRole('checkbox', { name: 'bug' }));
+    await user.click(screen.getByRole('checkbox', { name: 'ui' }));
     expect(onToggle.mock.calls).toEqual([['bug'], ['ui']]);
     expect(menu()).toBeInTheDocument();
     expect(trigger()).toHaveTextContent('2 labels selecionadas');
-    await userEvent.click(screen.getByRole('checkbox', { name: 'bug' }));
+    await user.click(screen.getByRole('checkbox', { name: 'bug' }));
     expect(trigger()).toHaveTextContent('1 label selecionada');
   });
 
   it('moves between the options with the arrows and ticks with space', async () => {
     renderWithProviders(<Harness />);
-    await userEvent.click(trigger());
-    await userEvent.keyboard('{ArrowDown}');
+    await user.click(trigger());
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('checkbox', { name: 'melhoria' })).toHaveFocus();
-    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+    await user.keyboard('{ArrowUp}{ArrowUp}');
     expect(screen.getByRole('checkbox', { name: 'ui' })).toHaveFocus();
-    await userEvent.keyboard(' ');
+    await user.keyboard(' ');
     expect(screen.getByRole('checkbox', { name: 'ui' })).toBeChecked();
   });
 
@@ -81,8 +86,8 @@ describe('LabelsDropdown', () => {
     const onWindowKey = vi.fn();
     window.addEventListener('keydown', onWindowKey);
     renderWithProviders(<Harness />);
-    await userEvent.click(trigger());
-    await userEvent.keyboard('{Escape}');
+    await user.click(trigger());
+    await user.keyboard('{Escape}');
     window.removeEventListener('keydown', onWindowKey);
     expect(menu()).not.toBeInTheDocument();
     expect(trigger()).toHaveFocus();
@@ -91,27 +96,27 @@ describe('LabelsDropdown', () => {
 
   it('closes with a click outside or with Tab', async () => {
     renderWithProviders(<Harness />);
-    await userEvent.click(trigger());
-    await userEvent.click(screen.getByRole('button', { name: 'Fora' }));
+    await user.click(trigger());
+    await user.click(screen.getByRole('button', { name: 'Fora' }));
     expect(menu()).not.toBeInTheDocument();
-    await userEvent.click(trigger());
-    await userEvent.tab();
+    await user.click(trigger());
+    await user.tab();
     expect(menu()).not.toBeInTheDocument();
   });
 
   it('closes when the trigger is clicked again', async () => {
     renderWithProviders(<Harness />);
-    await userEvent.click(trigger());
-    await userEvent.click(trigger());
+    await user.click(trigger());
+    await user.click(trigger());
     expect(menu()).not.toBeInTheDocument();
   });
 
   it('disables the labels not selected once the limit is reached', async () => {
     renderWithProviders(<Harness initial={['bug', 'ui']} max={2} />);
-    await userEvent.click(trigger());
+    await user.click(trigger());
     expect(screen.getByRole('checkbox', { name: 'melhoria' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'bug' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'bug' }));
+    await user.click(screen.getByRole('checkbox', { name: 'bug' }));
     expect(screen.getByRole('checkbox', { name: 'melhoria' })).toBeEnabled();
   });
 });

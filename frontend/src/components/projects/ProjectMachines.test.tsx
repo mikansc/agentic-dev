@@ -1,11 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { act } from 'react';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
 import type { MachineClone } from '../../types/api';
 import {
   checkoutWarnings,
@@ -63,7 +62,7 @@ function setup(machines: MachineClone[]) {
   vi.spyOn(api, 'getProjectClones').mockResolvedValue(machines);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithProviders(<ProjectMachines project={makeProject()} />, client);
-  return { client, user: userEvent.setup() };
+  return { client, user: setupUser() };
 }
 
 describe('ProjectMachines', () => {
@@ -148,7 +147,7 @@ describe('ProjectMachines', () => {
     expect(within(old).queryByRole('button', { name: 'Excluir clone' })).not.toBeInTheDocument();
     expect(within(old).getByText('Atualize o runner desta máquina para excluir o clone.')).toBeInTheDocument();
 
-    const user = userEvent.setup();
+    const user = setupUser();
     await user.click(within(deletable).getByRole('button', { name: 'Excluir clone' }));
     expect(await screen.findByRole('dialog', { name: DELETE_CLONE_TITLE })).toHaveTextContent('/home/dev/code/demo');
   });

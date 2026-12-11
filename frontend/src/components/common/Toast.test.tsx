@@ -1,8 +1,13 @@
 import { act, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { Toast, ToastProvider, useToast, type ToastContent } from './Toast';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const content: ToastContent = {
   message: 'Card DEV-3 movido para o quadro Spec.',
@@ -29,7 +34,7 @@ describe('Toast', () => {
       { route: '/projects/p1/board' },
     );
 
-    await userEvent.click(screen.getByRole('button', { name: 'Mostrar toast' }));
+    await user.click(screen.getByRole('button', { name: 'Mostrar toast' }));
 
     const toast = screen.getByTestId('toast');
     expect(toast).toHaveTextContent('Card DEV-3 movido para o quadro Spec.');
@@ -53,7 +58,7 @@ describe('Toast', () => {
     expect(screen.getByTestId('toast')).toBeInTheDocument();
 
     vi.useRealTimers();
-    await userEvent.click(screen.getByRole('button', { name: 'Fechar toast' }));
+    await user.click(screen.getByRole('button', { name: 'Fechar toast' }));
     expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
   });
 

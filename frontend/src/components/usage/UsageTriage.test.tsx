@@ -1,8 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
 import { makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { AgentCallTriage } from '../../types/api';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
@@ -38,7 +37,7 @@ describe('UsageTriage', () => {
     groups.mockResolvedValue({
       items: [makeAgentCallGroup({ triage: triage({ decision: 'script', note: 'vira script', decided_by: { id: 'u2', email: 'bia@x.dev', github_login: null } }) })],
     });
-    const user = userEvent.setup();
+    const user = setupUser();
     await user.selectOptions(screen.getByLabelText('Decisão'), 'script');
     const note = screen.getByLabelText('Nota');
     await user.clear(note);
@@ -71,7 +70,7 @@ describe('UsageTriage', () => {
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [makeAgentCallGroup({ triage: triage() })] });
     const save = vi.spyOn(api, 'saveAgentCallTriage').mockResolvedValue(null);
     render();
-    const user = userEvent.setup();
+    const user = setupUser();
     await user.selectOptions(await screen.findByLabelText('Decisão'), 'none');
     await user.click(screen.getByRole('button', { name: 'Salvar triagem' }));
     expect(save).toHaveBeenCalledWith('p1', expect.objectContaining({ decision: 'none', note: null }));
@@ -95,7 +94,7 @@ describe('UsageTriage', () => {
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [makeAgentCallGroup()] });
     vi.spyOn(api, 'saveAgentCallTriage').mockRejectedValue(new Error('falhou'));
     render();
-    const user = userEvent.setup();
+    const user = setupUser();
     await user.selectOptions(await screen.findByLabelText('Decisão'), 'keep');
     await user.click(screen.getByRole('button', { name: 'Salvar triagem' }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();

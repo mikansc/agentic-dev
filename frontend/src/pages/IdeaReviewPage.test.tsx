@@ -1,10 +1,15 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeIdea, makeProject, renderWithProviders, withProject } from '../test/utils';
+import { makeIdea, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { Idea } from '../types/api';
 import { IdeaReviewPage } from './IdeaReviewPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const draft = {
   title: 'Exportar relatórios',
@@ -35,10 +40,10 @@ describe('IdeaReviewPage', () => {
 
   it('switches between editing and previewing the PRD', async () => {
     renderPage(makeIdea({ draft }));
-    await userEvent.click(await screen.findByRole('tab', { name: 'Visualizar' }));
+    await user.click(await screen.findByRole('tab', { name: 'Visualizar' }));
     expect(screen.getByRole('heading', { name: 'Problema' })).toBeInTheDocument();
     expect(screen.queryByLabelText('PRD')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Editar' }));
+    await user.click(screen.getByRole('tab', { name: 'Editar' }));
     expect(screen.getByLabelText('PRD')).toHaveValue(draft.prd);
   });
 
@@ -46,7 +51,7 @@ describe('IdeaReviewPage', () => {
     renderPage(makeIdea({ draft }));
     const edit = await screen.findByRole('tab', { name: 'Editar' });
     edit.focus();
-    await userEvent.keyboard('{ArrowRight}');
+    await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Visualizar' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Visualizar' })).toHaveFocus();
   });
@@ -59,7 +64,7 @@ describe('IdeaReviewPage', () => {
   it('goes back to the chat without calling the API', async () => {
     const confirm = vi.spyOn(api, 'confirmIdea');
     renderPage(makeIdea({ draft }));
-    await userEvent.click(await screen.findByRole('button', { name: /voltar ao chat/i }));
+    await user.click(await screen.findByRole('button', { name: /voltar ao chat/i }));
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/i1');
     expect(confirm).not.toHaveBeenCalled();
   });
@@ -70,10 +75,10 @@ describe('IdeaReviewPage', () => {
       .mockResolvedValue({ idea: makeIdea({ status: 'closed', epic_id: 'd9', draft }), epic_id: 'd9' });
     renderPage(makeIdea({ draft }));
     const title = await screen.findByLabelText('Título');
-    await userEvent.clear(title);
-    await userEvent.type(title, 'Exportar PDF');
-    await userEvent.type(screen.getByLabelText('PRD'), '\nLinha nova');
-    await userEvent.click(screen.getByRole('button', { name: /criar épico/i }));
+    await user.clear(title);
+    await user.type(title, 'Exportar PDF');
+    await user.type(screen.getByLabelText('PRD'), '\nLinha nova');
+    await user.click(screen.getByRole('button', { name: /criar épico/i }));
     expect(confirm).toHaveBeenCalledWith('i1', {
       title: 'Exportar PDF',
       objective: draft.objective,
@@ -84,7 +89,7 @@ describe('IdeaReviewPage', () => {
 
   it('blocks creating without a title', async () => {
     renderPage(makeIdea({ draft }));
-    await userEvent.clear(await screen.findByLabelText('Título'));
+    await user.clear(await screen.findByLabelText('Título'));
     expect(screen.getByRole('button', { name: /criar épico/i })).toBeDisabled();
   });
 

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
+import userEvent, { type Options } from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -32,6 +33,15 @@ import {
   type RunnerProject,
   type TaskCard,
 } from '../types/api';
+
+/**
+ * `userEvent.setup` with the inter-event delay removed: the default delay schedules a `setTimeout` per
+ * event, which turns typing and clicking into real wall-clock time. Tests that depend on component
+ * timers pass `advanceTimers` (e.g. `vi.advanceTimersByTime`) alongside fake timers.
+ */
+export function setupUser(options: Options = {}) {
+  return userEvent.setup({ delay: null, ...options });
+}
 
 interface RenderOptions {
   client?: QueryClient;

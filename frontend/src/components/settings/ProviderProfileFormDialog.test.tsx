@@ -1,10 +1,15 @@
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeProviderProfile, renderWithProviders } from '../../test/utils';
+import { makeProviderProfile, renderWithProviders, setupUser } from '../../test/utils';
 import type { ProviderProfile } from '../../types/api';
 import { ProviderProfileFormDialog } from './ProviderProfileFormDialog';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function renderDialog(profile: ProviderProfile | null = null) {
   const onClose = vi.fn();
@@ -33,10 +38,10 @@ describe('ProviderProfileFormDialog', () => {
       'OpenAI Compatível (Custom)',
     ]);
 
-    await userEvent.type(field('Nome'), 'GLM');
-    await userEvent.type(field('URL base (opcional)'), 'https://api.z.ai/api/anthropic');
-    await userEvent.type(field('Token'), 'sk-secret');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(field('Nome'), 'GLM');
+    await user.type(field('URL base (opcional)'), 'https://api.z.ai/api/anthropic');
+    await user.type(field('Token'), 'sk-secret');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(create).toHaveBeenCalledWith({
       name: 'GLM',
       provider: 'anthropic',
@@ -52,11 +57,11 @@ describe('ProviderProfileFormDialog', () => {
       makeProviderProfile({ name: 'Gemini Cloud', provider: 'gemini', base_url: null }),
     );
     const { onClose } = renderDialog();
-    await userEvent.type(field('Nome'), 'Gemini Cloud');
-    await userEvent.selectOptions(screen.getByLabelText('Provedor'), 'gemini');
+    await user.type(field('Nome'), 'Gemini Cloud');
+    await user.selectOptions(screen.getByLabelText('Provedor'), 'gemini');
     expect(screen.getByText(/endereço oficial do provedor/i)).toBeInTheDocument();
-    await userEvent.type(field('Token'), 'AIza-secret');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(field('Token'), 'AIza-secret');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(create).toHaveBeenCalledWith({
       name: 'Gemini Cloud',
       provider: 'gemini',
@@ -69,12 +74,12 @@ describe('ProviderProfileFormDialog', () => {
   it('requires URL base with localhost placeholder for Ollama and refuses blank URL', async () => {
     const create = vi.spyOn(api, 'createProviderProfile');
     renderDialog();
-    await userEvent.type(field('Nome'), 'Local Ollama');
-    await userEvent.selectOptions(screen.getByLabelText('Provedor'), 'ollama');
+    await user.type(field('Nome'), 'Local Ollama');
+    await user.selectOptions(screen.getByLabelText('Provedor'), 'ollama');
     const urlInput = field('URL base');
     expect(urlInput).toHaveAttribute('placeholder', 'http://localhost:11434');
-    await userEvent.type(field('Token'), 'ollama');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(field('Token'), 'ollama');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(screen.getByText('Informe a URL base.')).toBeInTheDocument();
     expect(urlInput).toHaveAttribute('aria-invalid', 'true');
     expect(create).not.toHaveBeenCalled();
@@ -83,9 +88,9 @@ describe('ProviderProfileFormDialog', () => {
   it('refuses an invalid URL and a missing token without calling the API', async () => {
     const create = vi.spyOn(api, 'createProviderProfile');
     renderDialog();
-    await userEvent.type(field('Nome'), 'GLM');
-    await userEvent.type(field(/^URL base/), 'api.z.ai');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(field('Nome'), 'GLM');
+    await user.type(field(/^URL base/), 'api.z.ai');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(screen.getByText('Comece com http:// ou https://.')).toBeInTheDocument();
     expect(screen.getByText('Informe o token.')).toBeInTheDocument();
     expect(field(/^URL base/)).toHaveAttribute('aria-invalid', 'true');
@@ -94,8 +99,8 @@ describe('ProviderProfileFormDialog', () => {
 
   it('refuses a URL with credentials', async () => {
     renderDialog();
-    await userEvent.type(field(/^URL base/), 'https://user:pw@a.io');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(field(/^URL base/), 'https://user:pw@a.io');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(screen.getByText('Não inclua credenciais na URL.')).toBeInTheDocument();
   });
 
@@ -114,11 +119,11 @@ describe('ProviderProfileFormDialog', () => {
   it('edits name and URL without sending a token', async () => {
     const update = vi.spyOn(api, 'updateProviderProfile').mockResolvedValue(makeProviderProfile());
     const { onClose } = renderDialog(makeProviderProfile());
-    await userEvent.clear(field('Nome'));
-    await userEvent.type(field('Nome'), 'GLM 2');
-    await userEvent.clear(field(/^URL base/));
-    await userEvent.type(field(/^URL base/), 'https://b.io');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.clear(field('Nome'));
+    await user.type(field('Nome'), 'GLM 2');
+    await user.clear(field(/^URL base/));
+    await user.type(field(/^URL base/), 'https://b.io');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith('pp1', { name: 'GLM 2', base_url: 'https://b.io' });
     expect(update.mock.calls[0]?.[1]).not.toHaveProperty('token');
@@ -128,8 +133,8 @@ describe('ProviderProfileFormDialog', () => {
   it('sends the new token once the field is filled', async () => {
     const update = vi.spyOn(api, 'updateProviderProfile').mockResolvedValue(makeProviderProfile());
     renderDialog(makeProviderProfile());
-    await userEvent.type(field('Token'), 'sk-new');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(field('Token'), 'sk-new');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(update).toHaveBeenCalledWith('pp1', { token: 'sk-new' });
   });
 
@@ -145,9 +150,9 @@ describe('ProviderProfileFormDialog', () => {
       }),
     );
     renderDialog(makeProviderProfile());
-    await userEvent.clear(field('Nome'));
-    await userEvent.type(field('Nome'), 'Outro');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.clear(field('Nome'));
+    await user.type(field('Nome'), 'Outro');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(await screen.findByText('Já existe um perfil com este nome.')).toBeInTheDocument();
   });
 
@@ -167,8 +172,8 @@ describe('ProviderProfileFormDialog', () => {
       }),
     );
     renderDialog(makeProviderProfile({ provider: 'anthropic', base_url: null }));
-    await userEvent.selectOptions(screen.getByLabelText('Provedor'), 'openai');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.selectOptions(screen.getByLabelText('Provedor'), 'openai');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Sonnet (claude-sonnet-5)');
     expect(alert).toHaveTextContent('Anthropic');

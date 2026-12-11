@@ -1,10 +1,10 @@
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { theme } from '../../styles/theme';
 import { Badge, StatusDotBadge, type BadgeTone, type StatusTone } from './badge';
+import { setupUser } from '../../test/utils';
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -134,7 +134,7 @@ describe('Badge', () => {
   });
 
   it('renders an accessible pt-BR remove button and reports the removal', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onRemove = vi.fn();
     render(themed(<Badge onRemove={onRemove}>filtro</Badge>));
 
@@ -160,7 +160,7 @@ describe('Badge', () => {
   });
 
   it('does not bubble the removal click to a clickable badge', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onClick = vi.fn();
     const onRemove = vi.fn();
     render(
