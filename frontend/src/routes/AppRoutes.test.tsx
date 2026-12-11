@@ -5,12 +5,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ThemeProvider } from 'styled-components';
+import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
 import { emptyPipeline, LocationProbe, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeMe, makeOperationsSummary, makeProject, setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
 import { AppRoutes } from './AppRoutes';
+import { parseProjectPath } from './paths';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -96,8 +98,29 @@ function HistoryBack() {
   );
 }
 
-export function renderApp(route: string | { pathname: string; state: unknown }) {
+/**
+ * Loads the queries the shell gates its render on before mounting: with the cache warm, RequireAuth and
+ * ProjectLayout render their children (and the route redirects) on the first commit instead of depending
+ * on a chain of async responses racing the default 1 s `waitFor` timeout under load.
+ */
+async function preload(client: QueryClient, route: string | { pathname: string; state: unknown }): Promise<void> {
+  const pathname = typeof route === 'string' ? route.replace(/\?.*$/, '') : route.pathname;
+  const projectId = parseProjectPath(pathname)?.projectId;
+  const pending = [
+    client.prefetchQuery({ queryKey: queryKeys.me, queryFn: api.getMe, staleTime: Infinity }),
+    client.prefetchQuery({ queryKey: queryKeys.appSettings, queryFn: api.getSettings, staleTime: Infinity }),
+    client.prefetchQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects }),
+  ];
+  if (projectId) {
+    pending.push(client.prefetchQuery({ queryKey: queryKeys.project(projectId), queryFn: () => api.getProject(projectId) }));
+  }
+  // prefetchQuery does not reject: a missing project leaves its error cached for ProjectLayout to render.
+  await Promise.all(pending);
+}
+
+export async function renderApp(route: string | { pathname: string; state: unknown }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await preload(client, route);
   render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -120,6 +143,10 @@ describe('AppRoutes', () => {
     localStorage.clear();
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
+    // The project layout and the board fire these on every render; left live they would hit the network
+    // from jsdom and make the test depend on how fast that I/O settles.
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+    vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
     vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
     vi.spyOn(api, 'getProject').mockImplementation(async (id) => {
       const found = projects.find((p) => p.id === id);
@@ -139,24 +166,24 @@ describe('AppRoutes', () => {
 
   it('shows the home surface at / without silently redirecting', async () => {
     touchRecent('alice', 'p2');
-    renderApp('/');
+    await renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Início' })).toBeInTheDocument();
     expect(location()).toBe('/');
   });
 
   it('shows the home and a continue action for the last project at /', async () => {
-    renderApp('/');
+    await renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Início' })).toBeInTheDocument();
     expect(location()).toBe('/');
   });
 
   it('sends unknown sections to the board', async () => {
-    renderApp('/projects/p1/xyz');
+    await renderApp('/projects/p1/xyz');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
   });
 
   it('sends the bare project path to the board', async () => {
-    renderApp('/projects/p1');
+    await renderApp('/projects/p1');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
   });
 
@@ -181,27 +208,27 @@ describe('AppRoutes', () => {
       steps: [],
     });
 
-    renderApp('/projects/p1/board?board=SPEC&card=s1');
+    await renderApp('/projects/p1/board?board=SPEC&card=s1');
 
     expect(await screen.findByRole('dialog', { name: 'SPEC-1 · Escrever spec' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p1/board');
   });
 
   it('records the opened project as recent', async () => {
-    renderApp('/projects/p2/settings/agents');
+    await renderApp('/projects/p2/settings/agents');
     await waitFor(() => expect(readRecent('alice')).toEqual(['p2']));
     await waitFor(() => expect(document.title).toBe('Agentes · Beta · Agentic Dev'));
   });
 
   it('shows a not-found page for a missing project and drops it from recents', async () => {
     touchRecent('alice', 'gone');
-    renderApp('/projects/gone/board');
+    await renderApp('/projects/gone/board');
     expect(await screen.findByText('Projeto não encontrado')).toBeInTheDocument();
     await waitFor(() => expect(readRecent('alice')).toEqual([]));
   });
 
   it('opens the project properties by URL, with their own sidebar instead of the project sections', async () => {
-    renderApp('/projects/p2/settings');
+    await renderApp('/projects/p2/settings');
     expect(await screen.findByRole('heading', { name: 'Configurações do projeto' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p2/settings');
     await waitFor(() => expect(document.title).toBe('Geral · Beta · Agentic Dev'));
@@ -215,7 +242,7 @@ describe('AppRoutes', () => {
   });
 
   it('opens Quadros Kanban and a board by its prefix (feature 026)', async () => {
-    renderApp('/projects/p1/settings/boards');
+    await renderApp('/projects/p1/settings/boards');
     expect(await screen.findByRole('heading', { name: 'Quadros Kanban' })).toBeInTheDocument();
     await user.click(await screen.findByRole('link', { name: /Kanban - Demo/ }));
     expect(location()).toBe('/projects/p1/settings/boards/DE');
@@ -223,7 +250,7 @@ describe('AppRoutes', () => {
   });
 
   it('sends a board edit page with an unknown prefix back to the list', async () => {
-    renderApp('/projects/p1/settings/boards/NOPE');
+    await renderApp('/projects/p1/settings/boards/NOPE');
     await waitFor(() => expect(location()).toBe('/projects/p1/settings/boards'));
     expect(await screen.findByText('Quadro não encontrado.')).toBeInTheDocument();
   });
@@ -238,7 +265,7 @@ describe('AppRoutes', () => {
     const lastQuery = () => vi.mocked(api.getUsageSummary).mock.lastCall?.[0];
 
     it('opens the usage tab of the properties inside the project layout', async () => {
-      renderApp('/projects/p1/settings/usage');
+      await renderApp('/projects/p1/settings/usage');
       expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
       const properties = screen.getByRole('navigation', { name: 'Propriedades' });
       expect(within(properties).getByRole('link', { name: 'Consumo' })).toHaveAttribute('aria-current', 'page');
@@ -248,7 +275,7 @@ describe('AppRoutes', () => {
 
     it('opens the detail of a call inside the usage page of the properties', async () => {
       vi.spyOn(api, 'getAgentCall').mockResolvedValue(makeAgentCallDetail());
-      renderApp('/projects/p1/settings/usage/calls/c1');
+      await renderApp('/projects/p1/settings/usage/calls/c1');
       expect(await screen.findByRole('region', { name: 'Passos' })).toBeInTheDocument();
       expect(api.getAgentCall).toHaveBeenCalledWith('p1', 'c1');
       const properties = screen.getByRole('navigation', { name: 'Propriedades' });
@@ -256,12 +283,12 @@ describe('AppRoutes', () => {
     });
 
     it('sends an unknown properties page to the board, like any unknown address', async () => {
-      renderApp('/projects/p1/settings/xyz');
+      await renderApp('/projects/p1/settings/xyz');
       await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     });
 
     it('goes back to the general page with the browser back button', async () => {
-      renderApp('/projects/p1/settings');
+      await renderApp('/projects/p1/settings');
       const properties = await screen.findByRole('navigation', { name: 'Propriedades' });
       await user.click(within(properties).getByRole('link', { name: 'Consumo' }));
       expect(location()).toBe('/projects/p1/settings/usage');
@@ -272,7 +299,7 @@ describe('AppRoutes', () => {
     });
 
     it('opens a custom period from the URL, and changes filters without adding history entries', async () => {
-      renderApp('/projects/p1/settings/usage?period=custom&from=2026-10-01&to=2026-10-15');
+      await renderApp('/projects/p1/settings/usage?period=custom&from=2026-10-01&to=2026-10-15');
       await screen.findByRole('region', { name: 'Runs' });
       expect(screen.getByRole('combobox', { name: 'Período' })).toHaveValue('custom');
       expect(lastQuery()).toMatchObject({ from: '2026-10-01', to: '2026-10-15', project_id: 'p1' });
@@ -285,7 +312,7 @@ describe('AppRoutes', () => {
     });
 
     it('keeps the usage tab when switching project from the navbar, dropping the filters', async () => {
-      renderApp('/projects/p1/settings/usage?period=7d');
+      await renderApp('/projects/p1/settings/usage?period=7d');
       await screen.findByRole('region', { name: 'Runs' });
       await user.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
       await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
@@ -297,7 +324,7 @@ describe('AppRoutes', () => {
     });
 
     it('redirects the old usage page to the usage tab of the linked project, keeping the filters', async () => {
-      renderApp('/usage?project=p2&period=7d');
+      await renderApp('/usage?project=p2&period=7d');
       await waitFor(() => expect(location()).toBe('/projects/p2/settings/usage'));
       expect(search()).toBe('?period=7d');
       const properties = await screen.findByRole('navigation', { name: 'Propriedades' });
@@ -305,7 +332,7 @@ describe('AppRoutes', () => {
     });
 
     it('sends unknown pages under /usage to the home page', async () => {
-      renderApp('/usage/qualquer');
+      await renderApp('/usage/qualquer');
       await waitFor(() => expect(location()).toBe('/'));
     });
   });
@@ -316,7 +343,7 @@ describe('AppRoutes', () => {
     });
 
     it('opens the global settings from /settings, with the settings sidebar instead of the project one', async () => {
-      renderApp('/settings');
+      await renderApp('/settings');
       expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
       expect(location()).toBe('/settings/globals');
       expect(screen.getByRole('navigation', { name: 'Configurações' })).toBeInTheDocument();
@@ -325,7 +352,7 @@ describe('AppRoutes', () => {
     });
 
     it('opens from the avatar menu, and going back skips the /settings redirect', async () => {
-      renderApp('/projects/p1/board');
+      await renderApp('/projects/p1/board');
       await user.click(await screen.findByRole('button', { name: /Conta de/ }));
       await user.click(screen.getByRole('menuitem', { name: 'Configurações' }));
       expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
@@ -335,7 +362,7 @@ describe('AppRoutes', () => {
     });
 
     it('moves between pages through the sidebar', async () => {
-      renderApp('/settings/globals');
+      await renderApp('/settings/globals');
       await user.click(await screen.findByRole('link', { name: 'Tokens de acesso' }));
       expect(location()).toBe('/settings/tokens');
       expect(await screen.findByRole('heading', { level: 1, name: 'Tokens de acesso' })).toBeInTheDocument();
@@ -344,14 +371,14 @@ describe('AppRoutes', () => {
     it('opens user management for admins', async () => {
       vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['users.manage'] }));
       vi.spyOn(api, 'listUsers').mockResolvedValue([]);
-      renderApp('/settings/globals');
+      await renderApp('/settings/globals');
       await user.click(await screen.findByRole('link', { name: 'Usuários' }));
       expect(location()).toBe('/settings/users');
       expect(await screen.findByRole('heading', { level: 1, name: 'Usuários' })).toBeInTheDocument();
     });
 
     it('keeps telling members they cannot manage users when they open the page by URL', async () => {
-      renderApp('/settings/users');
+      await renderApp('/settings/users');
       expect(await screen.findByRole('alert')).toHaveTextContent('Apenas administradores podem gerenciar usuários.');
       expect(location()).toBe('/settings/users');
       expect(screen.queryByRole('link', { name: 'Usuários' })).not.toBeInTheDocument();
@@ -359,7 +386,7 @@ describe('AppRoutes', () => {
 
     it('no longer links to user management from the global settings', async () => {
       vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['users.manage'] }));
-      renderApp('/settings/globals');
+      await renderApp('/settings/globals');
       const main = await screen.findByRole('main');
       await within(main).findByRole('heading', { level: 1, name: 'Configurações globais' });
       expect(within(main).queryByRole('link', { name: /quem pode entrar/ })).not.toBeInTheDocument();
@@ -367,13 +394,13 @@ describe('AppRoutes', () => {
 
     it('keeps the most recent project in the navbar, with its live status', async () => {
       touchRecent('alice', 'p2');
-      renderApp('/settings/tokens');
+      await renderApp('/settings/tokens');
       expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
       expect(await screen.findByText('Ao vivo')).toBeInTheDocument();
     });
 
     it('keeps the project shown when coming from it', async () => {
-      renderApp('/projects/p2/board');
+      await renderApp('/projects/p2/board');
       await screen.findByRole('button', { name: 'Projeto atual: Beta' });
       await user.click(await screen.findByRole('button', { name: /Conta de/ }));
       await user.click(screen.getByRole('menuitem', { name: 'Configurações' }));
@@ -382,7 +409,7 @@ describe('AppRoutes', () => {
     });
 
     it('shows no project but keeps the live connection status (FR-004)', async () => {
-      renderApp('/settings/globals');
+      await renderApp('/settings/globals');
       await screen.findByRole('heading', { level: 1, name: 'Configurações globais' });
       expect(await screen.findByRole('button', { name: 'Projeto atual: Nenhum projeto' })).toBeInTheDocument();
       // The ops bar derives the connection from the summary poll on surfaces without a project socket.
@@ -391,7 +418,7 @@ describe('AppRoutes', () => {
 
     it('goes back to the board of the selected project', async () => {
       touchRecent('alice', 'p2');
-      renderApp('/settings/tokens');
+      await renderApp('/settings/tokens');
       const back = await screen.findByRole('link', { name: 'Voltar ao dashboard' });
       await waitFor(() => expect(back).toHaveAttribute('href', '/projects/p2/board'));
       await user.click(back);
@@ -400,14 +427,14 @@ describe('AppRoutes', () => {
     });
 
     it('goes back to the home page without a selected project', async () => {
-      renderApp('/settings/tokens');
+      await renderApp('/settings/tokens');
       await user.click(await screen.findByRole('link', { name: 'Voltar ao dashboard' }));
       await waitFor(() => expect(location()).toBe('/'));
     });
 
     it('switches project in place, and goes back to the new one', async () => {
       touchRecent('alice', 'p1');
-      renderApp('/settings/tokens');
+      await renderApp('/settings/tokens');
       await user.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
       await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
       const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
@@ -419,13 +446,13 @@ describe('AppRoutes', () => {
     });
 
     it.each(['/tokens', '/settings/foo'])('sends the unknown %s to the home page', async (route) => {
-      renderApp(route);
+      await renderApp(route);
       await waitFor(() => expect(location()).toBe('/'));
     });
   });
 
   it('opens the agents page of the properties by URL, with the properties sidebar', async () => {
-    renderApp('/projects/p2/settings/agents');
+    await renderApp('/projects/p2/settings/agents');
     expect(await screen.findByText('Agentes do projeto')).toBeInTheDocument();
     const properties = screen.getByRole('navigation', { name: 'Propriedades' });
     expect(within(properties).getByRole('link', { name: 'Agentes' })).toHaveAttribute('aria-current', 'page');
@@ -435,7 +462,7 @@ describe('AppRoutes', () => {
   });
 
   it('opens a deep link to a pipelines tab of the properties', async () => {
-    renderApp('/projects/p1/settings/pipelines/discover');
+    await renderApp('/projects/p1/settings/pipelines/discover');
     expect(await screen.findByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true');
     expect(location()).toBe('/projects/p1/settings/pipelines/discover');
   });
@@ -443,18 +470,18 @@ describe('AppRoutes', () => {
   it.each(['/projects/p1/pipelines', '/projects/p1/pipelines/columns'])(
     'does not redirect the old pipelines address %s (FR-033): it falls back to the board',
     async (route) => {
-      renderApp(route);
+      await renderApp(route);
       await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     },
   )
 
   it('does not redirect the old agents address: it falls back to the board', async () => {
-    renderApp('/projects/p1/agents');
+    await renderApp('/projects/p1/agents');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
   });
 
   it('opens the runner page at the app level', async () => {
-    renderApp('/runner');
+    await renderApp('/runner');
     expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
     expect(await screen.findByText('Conectar um runner')).toBeInTheDocument();
     expect(location()).toBe('/runner');
@@ -463,7 +490,7 @@ describe('AppRoutes', () => {
 
   it('keeps the sections of the most recent project on the runner page, without a Runner section (F5)', async () => {
     touchRecent('alice', 'p2');
-    renderApp('/runner');
+    await renderApp('/runner');
     const sections = await screen.findByRole('navigation', { name: 'Seções do projeto' });
     expect(within(sections).getByRole('link', { name: 'Kanban' })).toHaveAttribute('href', '/projects/p2/board');
     expect(within(sections).queryByRole('link', { name: 'Runner' })).not.toBeInTheDocument();
@@ -471,7 +498,7 @@ describe('AppRoutes', () => {
   });
 
   it('no longer has a project runner page: the old address opens the board without a notice', async () => {
-    renderApp('/projects/p1/runner');
+    await renderApp('/projects/p1/runner');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     expect(screen.queryByText('Conectar um runner')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -504,7 +531,7 @@ describe('AppRoutes', () => {
     });
 
     it('from the navbar opens the runner page', async () => {
-      renderApp('/projects/p1/board');
+      await renderApp('/projects/p1/board');
       await user.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
       expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
@@ -514,7 +541,7 @@ describe('AppRoutes', () => {
 
     it('from the settings area also opens the runner page', async () => {
       vi.spyOn(api, 'listTokens').mockResolvedValue([]);
-      renderApp('/settings/tokens');
+      await renderApp('/settings/tokens');
       await user.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
       expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
@@ -522,7 +549,7 @@ describe('AppRoutes', () => {
     });
 
     it('from the all-projects modal does the same', async () => {
-      renderApp('/projects/p1/board');
+      await renderApp('/projects/p1/board');
       await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
       await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
       const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
@@ -535,7 +562,7 @@ describe('AppRoutes', () => {
   });
 
   it('offers the full project list on the not-found page', async () => {
-    renderApp('/projects/gone/board');
+    await renderApp('/projects/gone/board');
     await user.click(await screen.findByRole('button', { name: 'Visualizar todos' }));
     expect(await screen.findByRole('dialog', { name: 'Todos os projetos' })).toBeInTheDocument();
   });
