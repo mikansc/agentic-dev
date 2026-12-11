@@ -11,13 +11,17 @@ import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
 import { emptyPipeline, LocationProbe, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeMe, makeOperationsSummary, makeProject, setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
+import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
 import { parseProjectPath } from './paths';
 
 let user: ReturnType<typeof setupUser>;
+/** A fresh list per test: project creation mutates it, and sharing it across tests leaked state by order. */
+let projects: Project[];
 
 beforeEach(() => {
   user = setupUser();
+  projects = [makeProject({ id: 'p1', name: 'Alpha' }), makeProject({ id: 'p2', name: 'Beta' })];
 });
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
@@ -78,8 +82,6 @@ vi.mock('react-markdown', () => ({
 }));
 
 vi.mock('remark-gfm', () => ({ default: () => undefined }));
-
-const projects = [makeProject({ id: 'p1', name: 'Alpha' }), makeProject({ id: 'p2', name: 'Beta' })];
 
 function notFound(): AxiosError {
   return new AxiosError('Not found', 'ERR_BAD_REQUEST', undefined, undefined, {
@@ -180,6 +182,13 @@ describe('AppRoutes', () => {
   it('sends unknown sections to the board', async () => {
     await renderApp('/projects/p1/xyz');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+  });
+
+  it('redirects an unknown section in the first commit, without polling the 1 s waitFor timeout', async () => {
+    await renderApp('/projects/p1/xyz');
+    // Session, settings and project come from the prefetched cache, so <Navigate> lands during the first
+    // render: no polling, and no dependence on how loaded the machine is.
+    expect(location()).toBe('/projects/p1/board');
   });
 
   it('sends the bare project path to the board', async () => {
@@ -525,9 +534,6 @@ describe('AppRoutes', () => {
         projects.push(created);
         return created;
       });
-    });
-    afterEach(() => {
-      projects.splice(2);
     });
 
     it('from the navbar opens the runner page', async () => {
