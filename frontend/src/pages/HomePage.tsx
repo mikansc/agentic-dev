@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Plus, Workflow } from 'lucide-react';
 import { useMemo } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import styled from 'styled-components';
 import { RecentActivity } from '../components/home/RecentActivity';
 import { useShell } from '../components/layout/ShellContext';
@@ -129,7 +129,6 @@ function orderedProjects(projects: Project[], recent: Project[]): Project[] {
  */
 export function HomePage() {
   useDocumentTitle('Início');
-  const navigate = useNavigate();
   const { openCreateProject } = useShell();
   const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
   const { recent } = useRecentProjects(projects.data);
@@ -142,7 +141,6 @@ export function HomePage() {
     for (const entry of summary.data?.projects ?? []) map.set(entry.project_id, entry);
     return map;
   }, [summary.data]);
-  const lastUsed = recent[0];
 
   return (
     <Page className="home-launcher">
@@ -155,11 +153,6 @@ export function HomePage() {
           <Button $variant="primary" onClick={openCreateProject}>
             <Plus size={14} aria-hidden /> Novo projeto
           </Button>
-          {lastUsed && (
-            <Button $variant="ghost" onClick={() => navigate(projectPath(lastUsed.id))}>
-              Continuar em {lastUsed.name}
-            </Button>
-          )}
         </Row>
       </PageHead>
 
