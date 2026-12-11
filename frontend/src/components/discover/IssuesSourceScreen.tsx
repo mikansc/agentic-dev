@@ -13,7 +13,7 @@ import type { IdeaSourceScreenProps } from './ideaSources';
 import { issuesErrorMessage } from './issuesErrorMessage';
 import { LabelsDropdown } from './LabelsDropdown';
 
-const SEARCH_DEBOUNCE_MS = 400;
+export const SEARCH_DEBOUNCE_MS = 400;
 const ISSUES_STALE_MS = 60_000;
 const LABELS_STALE_MS = 5 * 60_000;
 // Same limits as the API (github_issues.py).

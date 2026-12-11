@@ -1,13 +1,20 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { GitHubIssue, GitHubIssuePage, GitHubLabelList } from '../../types/api';
-import { IssuesSourceScreen } from './IssuesSourceScreen';
+import { IssuesSourceScreen, SEARCH_DEBOUNCE_MS } from './IssuesSourceScreen';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  // The search waits for a 400 ms debounce: fake timers let each test advance it instead of waiting.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+});
 
 function issue(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
   return {
@@ -47,7 +54,7 @@ const labelsTrigger = () => screen.findByRole('button', { name: /^Labels:/ });
 // The options live in a dropdown: opens it when it is closed.
 async function labelBox(name: string) {
   const trigger = await labelsTrigger();
-  if (trigger.getAttribute('aria-expanded') !== 'true') await userEvent.click(trigger);
+  if (trigger.getAttribute('aria-expanded') !== 'true') await user.click(trigger);
   return screen.findByRole('checkbox', { name });
 }
 const retry = () => screen.findByRole('button', { name: 'Tentar de novo' });
@@ -99,7 +106,7 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValueOnce(page({ items: [issue({ number: 1, title: 'Segunda' })] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     expect(await screen.findByText('Primeira')).toBeInTheDocument();
-    await userEvent.click(more());
+    await user.click(more());
     expect(await screen.findByText('Segunda')).toBeInTheDocument();
     expect(list).toHaveBeenLastCalledWith('p1', 2, NO_FILTERS, expect.any(AbortSignal));
     expect(screen.getByText('Primeira')).toBeInTheDocument();
@@ -112,7 +119,7 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValueOnce(page({ items: [issue({ number: 2, title: 'Repetida' }), issue({ number: 1, title: 'Nova' })] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Repetida');
-    await userEvent.click(more());
+    await user.click(more());
     await screen.findByText('Nova');
     expect(screen.getAllByText('Repetida')).toHaveLength(1);
   });
@@ -143,7 +150,7 @@ describe('IssuesSourceScreen', () => {
       .mockRejectedValueOnce(new Error('GitHub fora do ar'));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.click(more());
+    await user.click(more());
     expect(await screen.findByRole('alert')).toHaveTextContent('GitHub fora do ar');
     expect(screen.getByText('Exportar PDF')).toBeInTheDocument();
     expect(more()).toBeEnabled();
@@ -162,7 +169,7 @@ describe('IssuesSourceScreen', () => {
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={onImport} />);
     const button = await screen.findByRole('button', { name: 'Importar issue #7' });
     expect(button).toHaveTextContent('Importar');
-    await userEvent.click(button);
+    await user.click(button);
     expect(onImport).toHaveBeenCalledTimes(1);
     expect(onImport).toHaveBeenCalledWith('Exportar PDF\nhttps://github.com/acme/demo/issues/7\n\nCorpo da issue');
     expect(list).toHaveBeenCalledTimes(1);
@@ -190,7 +197,8 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValueOnce(page({ items: [issue({ number: 9, title: 'Exportar CSV' })] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.type(searchBox(), ' exportar ');
+    await user.type(searchBox(), ' exportar ');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByText('Exportar CSV')).toBeInTheDocument();
     expect(screen.queryByText('Exportar PDF')).not.toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
@@ -201,8 +209,8 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.type(searchBox(), '   ');
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await user.type(searchBox(), '   ');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(list).toHaveBeenCalledTimes(1);
   });
 
@@ -217,7 +225,7 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.selectOptions(orderSelect(), 'Mais antigas primeiro');
+    await user.selectOptions(orderSelect(), 'Mais antigas primeiro');
     await waitFor(() =>
       expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, expect.any(AbortSignal)),
     );
@@ -232,14 +240,15 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValueOnce(page({ items: [issue({ number: 4, title: 'Buscada' })] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Primeira');
-    await userEvent.click(more());
+    await user.click(more());
     await screen.findByText('Segunda');
-    await userEvent.selectOptions(orderSelect(), 'asc');
+    await user.selectOptions(orderSelect(), 'asc');
     expect(await screen.findByText('Invertida')).toBeInTheDocument();
     expect(screen.queryByText('Primeira')).not.toBeInTheDocument();
     expect(screen.queryByText('Segunda')).not.toBeInTheDocument();
     expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, expect.any(AbortSignal));
-    await userEvent.type(searchBox(), 'pdf');
+    await user.type(searchBox(), 'pdf');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByText('Buscada')).toBeInTheDocument();
     expect(screen.queryByText('Invertida')).not.toBeInTheDocument();
     expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf', order: 'asc' }, expect.any(AbortSignal));
@@ -249,7 +258,8 @@ describe('IssuesSourceScreen', () => {
     vi.spyOn(api, 'listGitHubIssues').mockResolvedValueOnce(page()).mockResolvedValueOnce(page({ items: [] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.type(searchBox(), 'nada');
+    await user.type(searchBox(), 'nada');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByTestId('issues-empty')).toHaveTextContent('Nenhuma issue encontrada com esses filtros.');
   });
 
@@ -261,7 +271,8 @@ describe('IssuesSourceScreen', () => {
       .mockRejectedValue(new Error('O GitHub recusou esta busca.'));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />, { client });
     await screen.findByText('Exportar PDF');
-    await userEvent.type(searchBox(), 'pdf');
+    await user.type(searchBox(), 'pdf');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByRole('alert')).toHaveTextContent('O GitHub recusou esta busca.');
     expect(searchBox()).toHaveValue('pdf');
     expect(list).toHaveBeenCalledTimes(2);
@@ -271,9 +282,9 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.selectOptions(orderSelect(), 'asc');
+    await user.selectOptions(orderSelect(), 'asc');
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    await userEvent.selectOptions(orderSelect(), 'desc');
+    await user.selectOptions(orderSelect(), 'desc');
     await screen.findByText('Exportar PDF');
     expect(list).toHaveBeenCalledTimes(2);
   });
@@ -285,7 +296,7 @@ describe('IssuesSourceScreen', () => {
     const trigger = await labelsTrigger();
     expect(trigger).toHaveTextContent('Nenhuma label selecionada');
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    await userEvent.click(trigger);
+    await user.click(trigger);
     const group = within(await screen.findByRole('group', { name: 'Labels' }));
     expect(group.getAllByRole('checkbox').map((box) => box.parentElement?.textContent)).toEqual(['bug', 'melhoria', 'ui']);
     expect(labels).toHaveBeenCalledWith('p1', expect.any(AbortSignal));
@@ -295,8 +306,9 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.click(await labelBox('melhoria'));
-    await userEvent.click(await labelBox('bug'));
+    await user.click(await labelBox('melhoria'));
+    await user.click(await labelBox('bug'));
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     expect(list).toHaveBeenLastCalledWith(
       'p1',
@@ -311,8 +323,9 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.type(searchBox(), 'pdf');
-    await userEvent.click(await labelBox('bug'));
+    await user.type(searchBox(), 'pdf');
+    await user.click(await labelBox('bug'));
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf', labels: ['bug'] }, expect.any(AbortSignal));
   });
@@ -321,11 +334,12 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.click(await labelBox('bug'));
+    await user.click(await labelBox('bug'));
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    await userEvent.click(await labelBox('bug'));
+    await user.click(await labelBox('bug'));
     expect(await labelBox('bug')).not.toBeChecked();
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     // Back to the list without filters, which is still fresh.
     expect(list).toHaveBeenCalledTimes(2);
   });
@@ -338,9 +352,10 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValueOnce(page({ items: [issue({ number: 1, title: 'Filtrada' })] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Primeira');
-    await userEvent.click(more());
+    await user.click(more());
     await screen.findByText('Segunda');
-    await userEvent.click(await labelBox('bug'));
+    await user.click(await labelBox('bug'));
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByText('Filtrada')).toBeInTheDocument();
     expect(screen.queryByText('Primeira')).not.toBeInTheDocument();
     expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, labels: ['bug'] }, expect.any(AbortSignal));
@@ -351,11 +366,11 @@ describe('IssuesSourceScreen', () => {
     vi.mocked(api.listGitHubLabels).mockResolvedValue({ items: names, truncated: false });
     vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
-    for (const name of names.slice(0, 10)) await userEvent.click(await labelBox(name));
+    for (const name of names.slice(0, 10)) await user.click(await labelBox(name));
     expect(await labelBox('label-10')).toBeDisabled();
     expect(await labelBox('label-00')).toBeEnabled();
     expect(screen.getByText('Selecione até 10 labels por busca.')).toBeInTheDocument();
-    await userEvent.click(await labelBox('label-00'));
+    await user.click(await labelBox('label-00'));
     expect(await labelBox('label-10')).toBeEnabled();
   });
 
@@ -410,7 +425,7 @@ describe('IssuesSourceScreen', () => {
     expect(alert).toHaveTextContent('administrador da instalação');
     expect(screen.queryByTestId('issues-empty')).not.toBeInTheDocument();
     expect(list).not.toHaveBeenCalled();
-    await userEvent.click(await retry());
+    await user.click(await retry());
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -434,7 +449,7 @@ describe('IssuesSourceScreen', () => {
     vi.spyOn(api, 'listGitHubIssues').mockRejectedValue(limit);
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Tente de novo em 2 minutos.');
-    await userEvent.click(await retry());
+    await user.click(await retry());
     await waitFor(() => expect(api.listGitHubIssues).toHaveBeenCalled());
     expect(await screen.findByRole('alert')).toHaveTextContent('Tente de novo em 2 minutos.');
   });
@@ -453,9 +468,10 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByRole('alert');
-    await userEvent.type(searchBox(), 'pdf');
+    await user.type(searchBox(), 'pdf');
     expect(list).not.toHaveBeenCalled();
-    await userEvent.click(await retry());
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    await user.click(await retry());
     await waitFor(() =>
       expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf' }, expect.any(AbortSignal)),
     );
@@ -471,15 +487,16 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValue(page({ items: [issue({ number: 9, title: 'Depois do erro' })] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.selectOptions(orderSelect(), 'asc');
+    await user.selectOptions(orderSelect(), 'asc');
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    await userEvent.type(searchBox(), 'pdf');
-    await userEvent.click(await labelBox('bug'));
+    await user.type(searchBox(), 'pdf');
+    await user.click(await labelBox('bug'));
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível falar com o GitHub agora.');
     expect(searchBox()).toHaveValue('pdf');
     expect(await labelBox('bug')).toBeChecked();
     expect(orderSelect()).toHaveValue('asc');
-    await userEvent.click(await retry());
+    await user.click(await retry());
     expect(await screen.findByText('Depois do erro')).toBeInTheDocument();
     expect(list).toHaveBeenLastCalledWith(
       'p1',
@@ -494,7 +511,8 @@ describe('IssuesSourceScreen', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />, { client });
-    await userEvent.click(await labelBox('bug'));
+    await user.click(await labelBox('bug'));
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     vi.mocked(api.listGitHubLabels).mockRejectedValue(apiError(503, 'github_unavailable'));
     await client.refetchQueries({ queryKey: queryKeys.githubLabels('p1') });
     expect(await screen.findByRole('alert')).toBeInTheDocument();
@@ -509,7 +527,7 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     expect(await screen.findByRole('alert')).toHaveTextContent(detail);
-    await userEvent.click(await retry());
+    await user.click(await retry());
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
   });
@@ -522,8 +540,8 @@ describe('IssuesSourceScreen', () => {
       .mockResolvedValue(page({ items: [issue({ number: 1, title: 'Segunda' })] }));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await screen.findByText('Exportar PDF');
-    await userEvent.click(more());
-    await userEvent.click(await retry());
+    await user.click(more());
+    await user.click(await retry());
     expect(await screen.findByText('Segunda')).toBeInTheDocument();
     expect(screen.getByText('Exportar PDF')).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(3);

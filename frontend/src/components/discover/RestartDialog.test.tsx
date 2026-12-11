@@ -1,11 +1,16 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeIdea, makeIdeaMessage, renderWithProviders } from '../../test/utils';
+import { makeIdea, makeIdeaMessage, renderWithProviders, setupUser } from '../../test/utils';
 import { RestartDialog, revertedText } from './RestartDialog';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const NOTHING_REVERTED = { rounds_reverted: [], decisions_reverted: [] };
 
@@ -92,7 +97,7 @@ describe('RestartDialog', () => {
     const { client } = renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={onClose} />);
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     await screen.findByText('1 mensagem será arquivada.');
-    await userEvent.click(confirmButton());
+    await user.click(confirmButton());
     expect(restart).toHaveBeenCalledWith('i1', 'a1');
     expect(onClose).toHaveBeenCalled();
     expect(client.getQueryData(queryKeys.idea('i1'))).toEqual(restarted);
@@ -107,7 +112,7 @@ describe('RestartDialog', () => {
     const onClose = vi.fn();
     renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={onClose} />);
     await screen.findByText('1 mensagem será arquivada.');
-    await userEvent.click(confirmButton());
+    await user.click(confirmButton());
     expect(await screen.findByRole('alert')).toHaveTextContent('Nenhum Local Runner online para este projeto');
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -117,7 +122,7 @@ describe('RestartDialog', () => {
     const restart = vi.spyOn(api, 'restartIdea');
     const onClose = vi.fn();
     renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onClose={onClose} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(onClose).toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
   });

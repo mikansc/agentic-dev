@@ -1,8 +1,13 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { makeIdeaMessage, renderWithProviders } from '../../test/utils';
+import { makeIdeaMessage, renderWithProviders, setupUser } from '../../test/utils';
 import { MessageBubble } from './MessageBubble';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const error = makeIdeaMessage({ id: 'e1', seq: 2, author: 'system', kind: 'error', body: 'Runner desconectado' });
 const retryTurnButton = () => screen.queryByRole('button', { name: /tentar novamente/i });
@@ -20,7 +25,7 @@ describe('MessageBubble', () => {
     const onRetryTurn = vi.fn();
     renderWithProviders(<MessageBubble message={error} canRetryTurn onRetryTurn={onRetryTurn} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Runner desconectado');
-    await userEvent.click(retryTurnButton()!);
+    await user.click(retryTurnButton()!);
     expect(onRetryTurn).toHaveBeenCalledTimes(1);
   });
 
@@ -41,7 +46,7 @@ describe('MessageBubble', () => {
       <MessageBubble message={makeIdeaMessage({ state: 'failed' })} canRetry onRetry={onRetry} canRetryTurn />,
     );
     expect(retryTurnButton()).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /reenviar/i }));
+    await user.click(screen.getByRole('button', { name: /reenviar/i }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -51,7 +56,7 @@ describe('MessageBubble', () => {
   ])('offers "Recomeçar daqui" on an agent %s reply', async (_kind, message) => {
     const onRestart = vi.fn();
     renderWithProviders(<MessageBubble message={message} onRestart={onRestart} />);
-    await userEvent.click(restartButton()!);
+    await user.click(restartButton()!);
     expect(onRestart).toHaveBeenCalledTimes(1);
   });
 
