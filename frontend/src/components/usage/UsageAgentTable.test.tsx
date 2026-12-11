@@ -1,8 +1,13 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeUsageAgent } from '../../test/usage';
 import { UsageAgentTable } from './UsageAgentTable';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 describe('UsageAgentTable', () => {
   it('shows each agent with its project and expands its versions', async () => {
@@ -17,7 +22,7 @@ describe('UsageAgentTable', () => {
 
     const toggle = screen.getByRole('button', { name: 'Versões de Implementer · Alpha' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.click(toggle);
+    await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const versions = screen.getByRole('table', { name: 'Versões de Implementer' });
     expect(within(versions).getAllByRole('row').map((r) => r.textContent)).toEqual([

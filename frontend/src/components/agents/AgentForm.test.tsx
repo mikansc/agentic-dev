@@ -1,10 +1,15 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeAgent, makeModel, renderWithProviders } from '../../test/utils';
+import { makeAgent, makeModel, renderWithProviders, setupUser } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 describe('AgentForm', () => {
   beforeEach(() => {
@@ -47,7 +52,7 @@ describe('AgentForm', () => {
     it('creates a new agent instead of updating the original', async () => {
       const { create, update, onClose } = renderDuplicate();
 
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).not.toHaveBeenCalled();
       expect(create).toHaveBeenCalledWith('p1', {
@@ -66,9 +71,9 @@ describe('AgentForm', () => {
       const { create } = renderDuplicate();
 
       const name = screen.getByLabelText('Nome');
-      await userEvent.clear(name);
-      await userEvent.type(name, 'Outro nome');
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.clear(name);
+      await user.type(name, 'Outro nome');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(create.mock.calls[0]![1]).toMatchObject({ name: 'Outro nome' });
     });
@@ -79,7 +84,7 @@ describe('AgentForm', () => {
 
       expect(screen.getByRole('dialog', { name: 'Editar agente — [downstream] Desenvolvedor' })).toBeInTheDocument();
       expect(screen.getByLabelText('Nome')).toHaveValue('[downstream] Desenvolvedor');
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
       expect(update.mock.calls[0]![1]).toBe('a');
     });
   });
@@ -120,10 +125,10 @@ describe('AgentForm', () => {
       expect(screen.queryByRole('option', { name: /GPT-4o Mini/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('option', { name: /Gemini Flash/ })).not.toBeInTheDocument();
 
-      await userEvent.type(screen.getByLabelText('Nome'), 'Coder Agy');
-      await userEvent.type(screen.getByLabelText('Prompt'), 'Implemente o card');
-      await userEvent.selectOptions(select, 'neon');
-      await userEvent.click(screen.getByRole('button', { name: /salvar agente/i }));
+      await user.type(screen.getByLabelText('Nome'), 'Coder Agy');
+      await user.type(screen.getByLabelText('Prompt'), 'Implemente o card');
+      await user.selectOptions(select, 'neon');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Coder Agy', model_id: 'neon' }));
       expect(onClose).toHaveBeenCalled();

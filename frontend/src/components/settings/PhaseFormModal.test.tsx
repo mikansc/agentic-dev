@@ -1,11 +1,17 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from 'styled-components';
 import { describe, expect, it, vi } from 'vitest';
 import { theme } from '../../styles/theme';
 import { HELP_CONSUMES, HELP_PRODUCES, HINT_INITIAL, HINT_NO_AGENTS } from '../boards/handoff';
 import { COLUMN_NOUN } from './PhaseCardRow';
 import { PhaseFormModal } from './PhaseFormModal';
+import { setupUser } from '../../test/utils';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function setup(props: Partial<Parameters<typeof PhaseFormModal>[0]> = {}) {
   const onSubmit = vi.fn();
@@ -25,9 +31,9 @@ describe('PhaseFormModal', () => {
   it('adds a phase with trimmed values and a blank description as null', async () => {
     const { onSubmit } = setup();
     expect(screen.getByRole('dialog', { name: 'Adicionar fase' })).toBeInTheDocument();
-    await userEvent.type(title(), '  Revisão  ');
-    await userEvent.type(description(), '   ');
-    await userEvent.click(screen.getByRole('button', { name: 'Adicionar' }));
+    await user.type(title(), '  Revisão  ');
+    await user.type(description(), '   ');
+    await user.click(screen.getByRole('button', { name: 'Adicionar' }));
     expect(onSubmit).toHaveBeenCalledWith({ name: 'Revisão', description: null });
   });
 
@@ -51,7 +57,7 @@ describe('PhaseFormModal', () => {
   it('always shows the description counter and blocks above 80 characters', async () => {
     setup();
     expect(screen.getByText('0/80')).toBeInTheDocument();
-    await userEvent.type(title(), 'Nova');
+    await user.type(title(), 'Nova');
     fireEvent.change(description(), { target: { value: 'x'.repeat(81) } });
     expect(screen.getByText(/81\/80/)).toBeInTheDocument();
     expect(description()).toHaveAttribute('aria-invalid', 'true');
@@ -60,8 +66,8 @@ describe('PhaseFormModal', () => {
 
   it('closes without submitting on cancel', async () => {
     const { onSubmit, onClose } = setup();
-    await userEvent.type(title(), 'Nova');
-    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await user.type(title(), 'Nova');
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(onClose).toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -71,18 +77,18 @@ describe('PhaseFormModal', () => {
     expect(screen.getByRole('dialog', { name: 'Editar fase' })).toBeInTheDocument();
     expect(title()).toHaveValue('Discovery');
     expect(description()).toHaveValue('Escopo');
-    await userEvent.type(title(), '  ');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(title(), '  ');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(onClose).toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('submits an edit', async () => {
     const { onSubmit } = setup({ mode: 'edit', initial: { name: 'Discovery', description: null }, otherNames: ['Outra'] });
-    await userEvent.clear(title());
-    await userEvent.type(title(), 'Descoberta');
-    await userEvent.type(description(), 'Escopo');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.clear(title());
+    await user.type(title(), 'Descoberta');
+    await user.type(description(), 'Escopo');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(onSubmit).toHaveBeenCalledWith({ name: 'Descoberta', description: 'Escopo' });
   });
 
@@ -116,32 +122,32 @@ describe('PhaseFormModal', () => {
 
     it('turns on produces and saves it', async () => {
       const { onSubmit } = editColumn();
-      await userEvent.click(produces());
-      await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+      await user.click(produces());
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
       expect(onSubmit).toHaveBeenCalledWith({ ...column, handoff_produces: true });
     });
 
     it('saves a change of only one handoff flag', async () => {
       const { onSubmit, onClose } = editColumn({ handoff_consumes: true });
-      await userEvent.click(consumes());
-      await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+      await user.click(consumes());
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
       expect(onSubmit).toHaveBeenCalledWith({ ...column, handoff_consumes: false });
       expect(onClose).not.toHaveBeenCalled();
     });
 
     it('discards the flags on cancel', async () => {
       const { onSubmit, onClose } = editColumn();
-      await userEvent.click(consumes());
-      await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+      await user.click(consumes());
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
       expect(onClose).toHaveBeenCalled();
       expect(onSubmit).not.toHaveBeenCalled();
     });
 
     it('closes without saving when nothing changed, flags included', async () => {
       const { onSubmit, onClose } = editColumn({ handoff_produces: true, handoff_consumes: true });
-      await userEvent.click(consumes());
-      await userEvent.click(consumes());
-      await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+      await user.click(consumes());
+      await user.click(consumes());
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
       expect(onClose).toHaveBeenCalled();
       expect(onSubmit).not.toHaveBeenCalled();
     });
@@ -168,8 +174,8 @@ describe('PhaseFormModal', () => {
       const { onSubmit } = editColumn({ handoff_produces: true }, { initialColumn: false, hasAgents: false });
       expect(produces()).toBeEnabled();
       expect(screen.queryByText(HINT_NO_AGENTS)).not.toBeInTheDocument();
-      await userEvent.click(produces());
-      await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+      await user.click(produces());
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
       expect(onSubmit).toHaveBeenCalledWith({ ...column, handoff_produces: false });
     });
 
@@ -182,9 +188,9 @@ describe('PhaseFormModal', () => {
       });
       expect(produces()).toBeDisabled();
       expect(screen.getByText(HINT_NO_AGENTS)).toBeInTheDocument();
-      await userEvent.type(title(), 'Spec');
-      await userEvent.click(consumes());
-      await userEvent.click(screen.getByRole('button', { name: 'Adicionar' }));
+      await user.type(title(), 'Spec');
+      await user.click(consumes());
+      await user.click(screen.getByRole('button', { name: 'Adicionar' }));
       expect(onSubmit).toHaveBeenCalledWith({
         name: 'Spec',
         description: null,

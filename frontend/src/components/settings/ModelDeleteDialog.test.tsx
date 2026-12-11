@@ -1,10 +1,15 @@
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeModel, makeModelUsage, renderWithProviders } from '../../test/utils';
+import { makeModel, makeModelUsage, renderWithProviders, setupUser } from '../../test/utils';
 import type { CatalogModel } from '../../types/api';
 import { ModelDeleteDialog } from './ModelDeleteDialog';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function apiError(status: number, body: object): AxiosError {
   const headers = new AxiosHeaders();
@@ -36,7 +41,7 @@ describe('ModelDeleteDialog', () => {
     const { client, onClose } = renderDialog();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir' }));
 
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(remove).toHaveBeenCalledWith('m1', undefined);
@@ -64,15 +69,15 @@ describe('ModelDeleteDialog', () => {
 
     const submit = screen.getByRole('button', { name: 'Excluir definitivamente' });
     expect(submit).toBeDisabled();
-    await userEvent.type(input, 'sonnet');
+    await user.type(input, 'sonnet');
     expect(submit).toBeDisabled();
-    await userEvent.type(input, '{Enter}');
+    await user.type(input, '{Enter}');
     expect(remove).not.toHaveBeenCalled();
 
-    await userEvent.clear(input);
-    await userEvent.type(input, 'Sonnet');
+    await user.clear(input);
+    await user.type(input, 'Sonnet');
     expect(submit).toBeEnabled();
-    await userEvent.click(submit);
+    await user.click(submit);
 
     expect(remove).toHaveBeenCalledWith('m1', 'Sonnet');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -93,7 +98,7 @@ describe('ModelDeleteDialog', () => {
       .mockResolvedValueOnce(undefined);
     const { onClose } = renderDialog();
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir' }));
 
     const input = await screen.findByLabelText('Digite o título do modelo para confirmar');
     expect(input).toHaveFocus();
@@ -102,8 +107,8 @@ describe('ModelDeleteDialog', () => {
     expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
 
-    await userEvent.type(input, 'Sonnet');
-    await userEvent.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
+    await user.type(input, 'Sonnet');
+    await user.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
     expect(remove).toHaveBeenLastCalledWith('m1', 'Sonnet');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
@@ -115,8 +120,8 @@ describe('ModelDeleteDialog', () => {
     );
     const { onClose } = renderDialog();
 
-    await userEvent.type(await screen.findByLabelText('Digite o título do modelo para confirmar'), 'Sonnet');
-    await userEvent.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
+    await user.type(await screen.findByLabelText('Digite o título do modelo para confirmar'), 'Sonnet');
+    await user.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('não coincide com o título atual');
     expect(onClose).not.toHaveBeenCalled();
@@ -126,7 +131,7 @@ describe('ModelDeleteDialog', () => {
     vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
     vi.spyOn(api, 'deleteModel').mockRejectedValue(new Error('offline'));
     renderDialog();
-    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('offline');
     expect(screen.getByRole('button', { name: 'Excluir' })).toBeEnabled();
   });
@@ -162,8 +167,8 @@ describe('ModelDeleteDialog', () => {
 
     const submit = screen.getByRole('button', { name: 'Excluir definitivamente' });
     expect(submit).toBeDisabled();
-    await userEvent.type(input, 'Sonnet');
-    await userEvent.click(submit);
+    await user.type(input, 'Sonnet');
+    await user.click(submit);
 
     expect(remove).toHaveBeenCalledWith('m1', 'Sonnet');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -185,14 +190,14 @@ describe('ModelDeleteDialog', () => {
       .mockResolvedValueOnce(undefined);
     const { onClose } = renderDialog();
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Excluir' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir' }));
 
     const input = await screen.findByLabelText('Digite o título do modelo para confirmar');
     expect(screen.getByRole('alert')).toHaveTextContent('passou a ser usado nas Configurações globais');
     expect(screen.getByText(/Sem modelo padrão/)).toBeInTheDocument();
 
-    await userEvent.type(input, 'Sonnet');
-    await userEvent.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
+    await user.type(input, 'Sonnet');
+    await user.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
     expect(remove).toHaveBeenLastCalledWith('m1', 'Sonnet');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });

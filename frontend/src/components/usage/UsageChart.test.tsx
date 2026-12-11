@@ -1,9 +1,14 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeUsageAgent, makeUsageSummary } from '../../test/usage';
 import UsageChart from './UsageChart';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 // jsdom has no layout: render Recharts' pieces as plain markup that exposes what the chart receives.
 vi.mock('recharts', () => ({
@@ -37,7 +42,7 @@ describe('UsageChart', () => {
     expect(screen.getByTestId('legend')).toHaveTextContent('Implementer · Alpha|Outros');
     const points = () => JSON.parse(screen.getByTestId('chart').dataset.points ?? '[]');
     expect(points()).toEqual([{ label: '01/10', a1: 1.5, others: 0.5 }]);
-    await userEvent.click(screen.getByRole('radio', { name: 'Tokens' }));
+    await user.click(screen.getByRole('radio', { name: 'Tokens' }));
     expect(screen.getByRole('radio', { name: 'Tokens' })).toHaveAttribute('aria-checked', 'true');
     expect(points()).toEqual([{ label: '01/10', a1: 100, others: 50 }]);
   });

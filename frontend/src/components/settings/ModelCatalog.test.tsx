@@ -1,10 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { ModelsPage } from '../../pages/ModelsPage';
 import { api } from '../../services/api';
-import { makeMe, makeModel, makeProviderProfile, renderWithProviders } from '../../test/utils';
+import { makeMe, makeModel, makeProviderProfile, renderWithProviders, setupUser } from '../../test/utils';
 import type { CatalogModel } from '../../types/api';
 import { DEFAULT_HARNESSES } from './modelRules';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function renderPage(models: CatalogModel[], permissions: 'admin' | 'member' = 'admin') {
   vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: permissions === 'admin' ? ['settings.manage'] : [] }));
@@ -65,19 +70,19 @@ describe('ModelsPage', () => {
 
   it('lets an admin register the first model of an empty catalog', async () => {
     renderPage([]);
-    await userEvent.click(await screen.findByRole('button', { name: 'Novo modelo' }));
+    await user.click(await screen.findByRole('button', { name: 'Novo modelo' }));
     expect(screen.getByRole('dialog', { name: 'Novo modelo' })).toBeInTheDocument();
   });
 
   it('opens the edit form of a model and refreshes the list after saving', async () => {
     vi.spyOn(api, 'updateModel').mockResolvedValue(makeModel({ title: 'Rápido' }));
     renderPage([makeModel()]);
-    await userEvent.click(await screen.findByRole('button', { name: 'Editar Sonnet' }));
+    await user.click(await screen.findByRole('button', { name: 'Editar Sonnet' }));
 
     const title = within(screen.getByRole('dialog', { name: 'Editar "Sonnet"' })).getByLabelText('Título');
-    await userEvent.clear(title);
-    await userEvent.type(title, 'Rápido');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.clear(title);
+    await user.type(title, 'Rápido');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.listModels).toHaveBeenCalledTimes(2);
@@ -87,10 +92,10 @@ describe('ModelsPage', () => {
     vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
     vi.spyOn(api, 'deleteModel').mockResolvedValue(undefined);
     renderPage([makeModel()]);
-    await userEvent.click(await screen.findByRole('button', { name: 'Excluir Sonnet' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir Sonnet' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Excluir "Sonnet"' });
-    await userEvent.click(await within(dialog).findByRole('button', { name: 'Excluir' }));
+    await user.click(await within(dialog).findByRole('button', { name: 'Excluir' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.listModels).toHaveBeenCalledTimes(2);
@@ -141,13 +146,13 @@ describe('ModelsPage', () => {
   it('registers a model with a profile from the catalog and refreshes the list', async () => {
     const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
     renderPage([]);
-    await userEvent.click(await screen.findByRole('button', { name: /Novo modelo/ }));
+    await user.click(await screen.findByRole('button', { name: /Novo modelo/ }));
     const dialog = screen.getByRole('dialog', { name: 'Novo modelo' });
     expect(within(dialog).getByRole('status')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Título'), 'GPT-5');
-    await userEvent.type(within(dialog).getByLabelText('Identificador do modelo'), 'openai/gpt-5');
-    await userEvent.selectOptions(within(dialog).getByLabelText('Perfil de provedor'), await within(dialog).findByRole('option', { name: 'GLM' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+    await user.type(within(dialog).getByLabelText('Título'), 'GPT-5');
+    await user.type(within(dialog).getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+    await user.selectOptions(within(dialog).getByLabelText('Perfil de provedor'), await within(dialog).findByRole('option', { name: 'GLM' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Salvar' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'openai/gpt-5', provider_profile_id: 'pp1' })));
     await waitFor(() => expect(api.listModels).toHaveBeenCalledTimes(2));
   });
@@ -201,7 +206,7 @@ describe('ModelsPage', () => {
     expect(screen.queryByRole('button', { name: 'Testar Gemini Agy' })).not.toBeInTheDocument();
     expect(screen.getByText('CLI Antigravity (agy)')).toBeInTheDocument();
 
-    await userEvent.click(testBtn);
+    await user.click(testBtn);
     expect(probe).toHaveBeenCalledWith('m2');
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('✔ Extração validada');
@@ -209,7 +214,7 @@ describe('ModelsPage', () => {
     expect(status).toHaveTextContent('88 / 16');
     expect(status).toHaveTextContent('420 ms');
 
-    await userEvent.click(testBtn);
+    await user.click(testBtn);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('✖ Credencial inválida');
     expect(alert).toHaveTextContent('210 ms');

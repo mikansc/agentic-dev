@@ -1,9 +1,14 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
 import { makeAgentCall, makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 vi.mock('./UsageChart', () => ({ default: () => <div data-testid="usage-chart" /> }));
 
@@ -75,8 +80,8 @@ describe('UsageCallList', () => {
     await screen.findAllByTestId('call-row');
     const stage = screen.getByRole('combobox', { name: 'Etapa' });
     await waitFor(() => expect(within(stage).getAllByRole('option')).toHaveLength(3));
-    await userEvent.selectOptions(stage, 'column:doing');
-    await userEvent.click(within(screen.getByRole('group', { name: 'Estado do consumo' })).getByRole('checkbox', { name: 'Parcial' }));
+    await user.selectOptions(stage, 'column:doing');
+    await user.click(within(screen.getByRole('group', { name: 'Estado do consumo' })).getByRole('checkbox', { name: 'Parcial' }));
     await waitFor(() =>
       expect(lastQuery()).toMatchObject({
         agent: 'a1',
@@ -92,9 +97,9 @@ describe('UsageCallList', () => {
   it('sorts by a column and flips the order on a second click', async () => {
     render();
     await screen.findAllByTestId('call-row');
-    await userEvent.click(within(screen.getByRole('region', { name: 'Chamadas' })).getByRole('button', { name: 'Tokens' }));
+    await user.click(within(screen.getByRole('region', { name: 'Chamadas' })).getByRole('button', { name: 'Tokens' }));
     await waitFor(() => expect(lastQuery()).toMatchObject({ sort: 'tokens', order: 'desc' }));
-    await userEvent.click(within(screen.getByRole('region', { name: 'Chamadas' })).getByRole('button', { name: 'Tokens' }));
+    await user.click(within(screen.getByRole('region', { name: 'Chamadas' })).getByRole('button', { name: 'Tokens' }));
     await waitFor(() => expect(lastQuery()).toMatchObject({ sort: 'tokens', order: 'asc' }));
     expect(within(screen.getByRole('region', { name: 'Chamadas' })).getByRole('columnheader', { name: /Tokens/ })).toHaveAttribute('aria-sort', 'ascending');
   });
@@ -104,7 +109,7 @@ describe('UsageCallList', () => {
     render();
     expect(await screen.findByText('Página 1 de 3 · 120 chamadas')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Anterior' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Próxima' }));
+    await user.click(screen.getByRole('button', { name: 'Próxima' }));
     await waitFor(() => expect(lastQuery()).toMatchObject({ offset: 50 }));
   });
 
@@ -117,7 +122,7 @@ describe('UsageCallList', () => {
   it('shows the error and retries', async () => {
     vi.mocked(api.getAgentCalls).mockRejectedValueOnce(new Error('falhou'));
     render();
-    await userEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }));
+    await user.click(await screen.findByRole('button', { name: 'Tentar de novo' }));
     expect(await screen.findAllByTestId('call-row')).toHaveLength(2);
   });
 });
