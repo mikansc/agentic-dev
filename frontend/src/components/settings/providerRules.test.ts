@@ -1,6 +1,6 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it } from 'vitest';
-import { makeProviderProfile } from '../../test/utils';
+import { makeProviderProfile } from '../../test/factories';
 import type { ProviderKind } from '../../types/api';
 import {
   PROVIDER_OPTIONS,

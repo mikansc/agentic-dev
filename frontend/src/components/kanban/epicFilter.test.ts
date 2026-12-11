@@ -1,4 +1,4 @@
-import { makeEpicSummary } from '../../test/utils';
+import { makeEpicSummary } from '../../test/factories';
 import { activeEpics, searchEpics } from './epicFilter';
 
 describe('activeEpics', () => {

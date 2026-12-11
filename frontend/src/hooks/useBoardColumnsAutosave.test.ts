@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoardColumns } from '../test/utils';
+import { makeBoardColumns } from '../test/factories';
 import type { BoardColumns, BoardPipeline } from '../types/api';
 import { applyColumnIntent, useBoardColumnsAutosave } from './useBoardColumnsAutosave';
 

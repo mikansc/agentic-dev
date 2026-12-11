@@ -1,7 +1,7 @@
 import type { InternalAxiosRequestConfig } from 'axios';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeAgentCallDetail, makeAgentCallGroup, makeAgentCallPage } from '../test/usage';
-import { makeCard, makeRun } from '../test/utils';
+import { makeCard, makeRun } from '../test/factories';
 import type { AgentRun } from '../types/api';
 import { api, http } from './api';
 

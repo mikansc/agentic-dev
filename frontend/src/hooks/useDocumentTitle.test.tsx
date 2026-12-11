@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { api } from '../services/api';
-import { makeAppSettings } from '../test/utils';
+import { makeAppSettings } from '../test/factories';
 import { useDocumentTitle } from './useDocumentTitle';
 import { queryKeys } from './useWebSocket';
 
