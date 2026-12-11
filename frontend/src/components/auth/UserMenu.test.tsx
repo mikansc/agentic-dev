@@ -1,8 +1,13 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../services/api';
+import { redirectTo } from '../../services/navigation';
 import { makeMe, renderWithProviders } from '../../test/utils';
 import { UserMenu } from './UserMenu';
+
+// The vmThreads pool exposes jsdom's unforgeable `window.location`, so it cannot be
+// stubbed. Intercept the navigation seam instead; the real call is `location.assign`.
+vi.mock('../../services/navigation', () => ({ redirectTo: vi.fn() }));
 
 describe('UserMenu', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -72,13 +77,10 @@ describe('UserMenu', () => {
   it('signs out and goes to /login', async () => {
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     const logout = vi.spyOn(api, 'logout').mockResolvedValue(undefined);
-    const assign = vi.fn();
-    vi.stubGlobal('location', { ...window.location, assign });
     renderWithProviders(<UserMenu />, { route: '/' });
     await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
     await userEvent.click(screen.getByRole('menuitem', { name: /Sair/ }));
     expect(logout).toHaveBeenCalled();
-    expect(assign).toHaveBeenCalledWith('/login');
-    vi.unstubAllGlobals();
+    expect(redirectTo).toHaveBeenCalledWith('/login');
   });
 });
