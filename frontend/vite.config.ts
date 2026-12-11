@@ -19,6 +19,9 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // Keeps per-file isolation while creating the jsdom environment once per worker,
+    // instead of once per test file (138+ environments per run).
+    pool: 'vmThreads',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,

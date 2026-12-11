@@ -6,6 +6,7 @@ import styled from 'styled-components';
 import { usePermissions } from '../../hooks/usePermissions';
 import { LOGIN_PATH, SETTINGS_LABEL, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
+import { redirectTo } from '../../services/navigation';
 import { Avatar, DropdownItem, DropdownMenu, DropdownSeparator } from '../ui';
 
 const Wrapper = styled.div`
@@ -49,7 +50,7 @@ export function UserMenu() {
       await api.logout();
     } finally {
       queryClient.clear();
-      window.location.assign(LOGIN_PATH);
+      redirectTo(LOGIN_PATH);
     }
   };
 
