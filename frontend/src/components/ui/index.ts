@@ -23,3 +23,4 @@ export * from './badge';
 export * from './notice';
 export * from './table';
 export * from './data-display';
+export * from './tooltip';

@@ -28,7 +28,7 @@ export const theme = {
     xl: '16px',
     '2xl': '20px',
   },
-  zIndex: { navbar: 30, dropdown: 40, modal: 50, toast: 60 },
+  zIndex: { navbar: 30, dropdown: 40, modal: 50, toast: 60, tooltip: 70 },
   transition: { fast: '150ms ease' },
   chart: {
     // Rampa tonal de Blueprint Cobalt para séries categóricas: as cores

@@ -2,6 +2,7 @@ import { useDroppable } from '@dnd-kit/core';
 import { Bot, FastForward } from 'lucide-react';
 import styled from 'styled-components';
 import type { BoardColumn, PipelineStep, TaskCard } from '../../types/api';
+import { Tooltip } from '../ui';
 import { Card } from './Card';
 
 const Wrapper = styled.div<{ $over: boolean }>`
@@ -17,8 +18,8 @@ const Wrapper = styled.div<{ $over: boolean }>`
 
 const Header = styled.header`
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: ${({ theme }) => theme.space(2)};
   padding: ${({ theme }) => theme.space(3)};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
 `;
@@ -27,7 +28,14 @@ const HeaderTop = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font-weight: 600;
+`;
+
+const Name = styled.span`
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `;
 
 const Count = styled.span`
@@ -38,21 +46,28 @@ const Count = styled.span`
   color: ${({ theme }) => theme.colors.textMuted};
 `;
 
-/** The column's behavior, shown inline (no hover needed): its agent chain and auto-advance. */
+/** The column's behavior, icon-only: the agent chain and auto-advance, named by tooltips. */
 const Meta = styled.div`
+  margin-left: auto;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+  align-items: center;
+  gap: 10px;
   color: ${({ theme }) => theme.colors.textMuted};
-  /* 11px floor: functional micro-text must stay readable (feature 038, FR-014). */
-  font-size: ${({ theme }) => theme.fontSize.xs};
 `;
 
 const MetaItem = styled.span`
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  svg { flex: none; }
+  transition: color ${({ theme }) => theme.transition.fast};
+
+  &:hover {
+    color: ${({ theme }) => theme.colors.text};
+  }
+
+  svg {
+    flex: none;
+    width: 12px;
+    height: 12px;
+  }
 `;
 
 const List = styled.div`
@@ -89,22 +104,28 @@ export function Column({ column, cards, steps, onOpenCard, queuePositionOf, sele
   const chain = steps.map((s) => s.agent?.name ?? '?').join(' → ');
   return (
     <Wrapper ref={setNodeRef} $over={isOver} data-testid={`column-${column.key}`}>
-      <Header title={column.description ?? undefined}>
+      <Header>
         <HeaderTop>
-          {column.name}
+          <Tooltip content={column.description}>
+            <Name>{column.name}</Name>
+          </Tooltip>
           <Count>{cards.length}</Count>
         </HeaderTop>
         {(steps.length > 0 || column.auto_advance) && (
           <Meta>
             {steps.length > 0 && (
-              <MetaItem data-testid="pipeline-agents" title={`Agentes: ${chain}`}>
-                <Bot size={12} aria-hidden /> {chain}
-              </MetaItem>
+              <Tooltip content={`Agentes: ${chain}`}>
+                <MetaItem data-testid="pipeline-agents" role="img" aria-label={`Agentes: ${chain}`}>
+                  <Bot aria-hidden />
+                </MetaItem>
+              </Tooltip>
             )}
             {column.auto_advance && (
-              <MetaItem data-testid="pipeline-auto-advance">
-                <FastForward size={12} aria-hidden /> Auto-avanço
-              </MetaItem>
+              <Tooltip content="Auto-avanço">
+                <MetaItem data-testid="pipeline-auto-advance" role="img" aria-label="Auto-avanço">
+                  <FastForward aria-hidden />
+                </MetaItem>
+              </Tooltip>
             )}
           </Meta>
         )}
