@@ -1,5 +1,5 @@
 import { EpicsView } from '../components/epic/EpicsView';
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { RouteTabs, TabPanel, tabElementId } from '../components/layout/RouteTabs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { projectPath, SECTION_LABELS, type EpicsTab } from '../routes/paths';

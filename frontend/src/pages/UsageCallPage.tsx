@@ -1,5 +1,5 @@
 import { useParams } from 'react-router';
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { UsageCallDetail } from '../components/usage/UsageCallDetail';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { USAGE_LABEL } from '../routes/paths';

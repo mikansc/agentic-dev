@@ -1,6 +1,6 @@
 import { IdeaComposer } from '../components/discover/IdeaComposer';
 import { IdeaList } from '../components/discover/IdeaList';
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { Stack } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { SECTION_LABELS } from '../routes/paths';

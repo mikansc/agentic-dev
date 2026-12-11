@@ -1,4 +1,4 @@
-import { useProjectContext } from '../components/layout/ProjectLayout';
+import { useProjectContext } from '../components/layout/ProjectContext';
 import { ProjectSettingsForm } from '../components/projects/ProjectSettingsForm';
 import { ProjectUsagePanel } from '../components/usage/ProjectUsagePanel';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';

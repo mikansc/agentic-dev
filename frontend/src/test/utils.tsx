@@ -6,7 +6,7 @@ import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ToastProvider } from '../components/common/Toast';
-import { ProjectContext } from '../components/layout/ProjectLayout';
+import { ProjectContext } from '../components/layout/ProjectContext';
 import { theme } from '../styles/theme';
 import {
   DEFAULT_COLUMN_KEYS,
