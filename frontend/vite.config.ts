@@ -25,5 +25,25 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    deps: {
+      // Pre-bundles the heaviest UI dependencies once per cache, instead of letting every
+      // worker resolve and transform them on each test run. styled-components,
+      // react-markdown and remark-gfm are left out: their CJS build loses named exports
+      // (`css`) or depends on Node's `util` once pre-bundled.
+      optimizer: {
+        client: {
+          enabled: true,
+          include: [
+            '@dnd-kit/core',
+            '@dnd-kit/sortable',
+            '@dnd-kit/utilities',
+            '@tanstack/react-query',
+            'lucide-react',
+            'react-router',
+            'recharts',
+          ],
+        },
+      },
+    },
   },
 });
