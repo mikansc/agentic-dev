@@ -24,7 +24,7 @@ describe('theme tokens', () => {
   });
 
   it('exposes z-index, transition and chart tokens', () => {
-    expect(theme.zIndex).toEqual({ navbar: 30, dropdown: 40, modal: 50, toast: 60 });
+    expect(theme.zIndex).toEqual({ navbar: 30, dropdown: 40, modal: 50, toast: 60, tooltip: 70 });
     expect(theme.transition).toEqual({ fast: '150ms ease' });
     expect(theme.chart.series).toHaveLength(6);
     expect(theme.chart.series).toEqual(['#6c8cff', '#b8c6ff', '#4a5fbd', '#93a8ff', '#3a4a8f', '#d6ddff']);
