@@ -1,5 +1,6 @@
 import { DndContext } from '@dnd-kit/core';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { makeBoardColumns, makeCard, renderWithProviders } from '../../test/utils';
 import type { PipelineStep } from '../../types/api';
 import { Column } from './Column';
@@ -19,12 +20,17 @@ function renderColumn(props: { cards?: Parameters<typeof Column>[0]['cards']; st
 }
 
 describe('Column', () => {
-  it('shows the agent chain and auto-advance inline, without hover', () => {
+  it('shows the agent chain and auto-advance as icons named for assistive tech', () => {
     renderColumn({ steps: [step('Planner'), step('Coder')] });
-    expect(screen.getByTestId('pipeline-agents')).toHaveTextContent('Planner → Coder');
-    expect(screen.getByTestId('pipeline-auto-advance')).toHaveTextContent('Auto-avanço');
-    // Functional micro-text stays at the 11px floor (FR-014).
-    expect(getComputedStyle(screen.getByTestId('pipeline-agents')).fontSize).toBe('11px');
+    expect(screen.getByTestId('pipeline-agents')).toHaveAccessibleName('Agentes: Planner → Coder');
+    expect(screen.getByTestId('pipeline-auto-advance')).toHaveAccessibleName('Auto-avanço');
+    expect(screen.queryByText('Auto-avanço')).not.toBeInTheDocument();
+  });
+
+  it('reveals the names in a custom tooltip on hover', async () => {
+    renderColumn({ steps: [step('Planner'), step('Coder')] });
+    await userEvent.hover(screen.getByTestId('pipeline-agents'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Agentes: Planner → Coder');
   });
 
   it('shows an intentional empty state with no cards', () => {
