@@ -1,11 +1,16 @@
 import { act, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { epicLogKey, logStore } from '../../hooks/logStore';
 import { api } from '../../services/api';
-import { makeBoard, makeEpic, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeEpic, renderWithProviders, setupUser } from '../../test/utils';
 import type { Epic } from '../../types/api';
 import { TasksTab } from './TasksTab';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 beforeEach(() => {
   vi.spyOn(api, 'getEpicProgress').mockResolvedValue({ total: 0, done: 0, by_column: [] });
@@ -55,14 +60,14 @@ describe('TasksTab preparation (feature 029, US4)', () => {
     render(makeEpic({ status: 'prepare_failed', prepare_error: 'gh: permission denied' }));
     expect(screen.getByText('Falha na preparação')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('gh: permission denied');
-    await userEvent.click(screen.getByRole('button', { name: /Tentar de novo/ }));
+    await user.click(screen.getByRole('button', { name: /Tentar de novo/ }));
     expect(retry).toHaveBeenCalledWith('p1', 'e1');
   });
 
   it('offers cards for the changes of a re-approval', async () => {
     const generate = vi.spyOn(api, 'generateEpicCards').mockResolvedValue(makeEpic({ status: 'preparing' }));
     render(makeEpic({ status: 'executing', approved_revision: 3, cards_generated_revision: 2 }));
-    await userEvent.click(screen.getByRole('button', { name: /Gerar cards para as mudanças/ }));
+    await user.click(screen.getByRole('button', { name: /Gerar cards para as mudanças/ }));
     expect(generate).toHaveBeenCalledWith('p1', 'e1');
   });
 
