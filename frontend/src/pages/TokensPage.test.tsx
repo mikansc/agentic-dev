@@ -1,10 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
-import { makeAppSettings, renderWithProviders } from '../test/utils';
+import { makeAppSettings, renderWithProviders, setupUser } from '../test/utils';
 import type { PersonalToken, PersonalTokenIssued } from '../types/api';
 import { TokensPage } from './TokensPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function makeToken(overrides: Partial<PersonalToken> = {}): PersonalToken {
   return {
@@ -84,12 +89,12 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'listTokens').mockResolvedValue([]);
     const create = vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);
     renderWithProviders(<TokensPage />);
-    await userEvent.click(await screen.findByRole('button', { name: /gerar token/i }));
+    await user.click(await screen.findByRole('button', { name: /gerar token/i }));
     const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'runner laptop');
-    await userEvent.click(within(dialog).getByLabelText('Runner'));
+    await user.type(within(dialog).getByLabelText('Nome'), 'runner laptop');
+    await user.click(within(dialog).getByLabelText('Runner'));
     expect(within(dialog).getByText(/só conecta um runner local/i)).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Gerar' }));
     expect(create).toHaveBeenCalledWith({ name: 'runner laptop', scope: 'runner', expires_in_days: 30 });
   });
 
@@ -109,17 +114,17 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'listTokens').mockResolvedValue([]);
     const create = vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);
     renderWithProviders(<TokensPage />);
-    await userEvent.click(await screen.findByRole('button', { name: /gerar token/i }));
+    await user.click(await screen.findByRole('button', { name: /gerar token/i }));
     const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'laptop');
+    await user.type(within(dialog).getByLabelText('Nome'), 'laptop');
     expect(within(dialog).getByLabelText('Validade')).toHaveValue('30');
     const submit = within(dialog).getByRole('button', { name: 'Gerar' });
     expect(submit).toBeDisabled();
     expect(within(dialog).getByLabelText('Somente leitura')).not.toBeChecked();
     expect(within(dialog).getByLabelText('Leitura e escrita')).not.toBeChecked();
 
-    await userEvent.click(within(dialog).getByLabelText('Somente leitura'));
-    await userEvent.click(submit);
+    await user.click(within(dialog).getByLabelText('Somente leitura'));
+    await user.click(submit);
     expect(create).toHaveBeenCalledWith({ name: 'laptop', scope: 'read', expires_in_days: 30 });
   });
 
@@ -127,12 +132,12 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'listTokens').mockResolvedValue([]);
     const create = vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);
     renderWithProviders(<TokensPage />);
-    await userEvent.click(await screen.findByRole('button', { name: /gerar token/i }));
+    await user.click(await screen.findByRole('button', { name: /gerar token/i }));
     const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'ci');
-    await userEvent.click(within(dialog).getByLabelText('Leitura e escrita'));
-    await userEvent.selectOptions(within(dialog).getByLabelText('Validade'), 'Sem expiração');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
+    await user.type(within(dialog).getByLabelText('Nome'), 'ci');
+    await user.click(within(dialog).getByLabelText('Leitura e escrita'));
+    await user.selectOptions(within(dialog).getByLabelText('Validade'), 'Sem expiração');
+    await user.click(within(dialog).getByRole('button', { name: 'Gerar' }));
     expect(create).toHaveBeenCalledWith({ name: 'ci', scope: 'write', expires_in_days: null });
   });
 
@@ -142,11 +147,11 @@ describe('TokensPage', () => {
       apiError(409, { detail: 'An active token with this name already exists', code: 'conflict' }),
     );
     renderWithProviders(<TokensPage />);
-    await userEvent.click(await screen.findByRole('button', { name: /gerar token/i }));
+    await user.click(await screen.findByRole('button', { name: /gerar token/i }));
     const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'laptop');
-    await userEvent.click(within(dialog).getByLabelText('Somente leitura'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
+    await user.type(within(dialog).getByLabelText('Nome'), 'laptop');
+    await user.click(within(dialog).getByLabelText('Somente leitura'));
+    await user.click(within(dialog).getByRole('button', { name: 'Gerar' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/já existe um token ativo com este nome/i);
     expect(screen.getByRole('dialog', { name: 'Gerar token' })).toBeInTheDocument();
   });
@@ -156,14 +161,14 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);
     renderWithProviders(<TokensPage />);
     const open = await screen.findByRole('button', { name: /gerar token/i });
-    await userEvent.click(open);
+    await user.click(open);
     const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
     expect(within(dialog).getByLabelText('Nome')).toHaveFocus();
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'laptop');
-    await userEvent.click(within(dialog).getByLabelText('Somente leitura'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
+    await user.type(within(dialog).getByLabelText('Nome'), 'laptop');
+    await user.click(within(dialog).getByLabelText('Somente leitura'));
+    await user.click(within(dialog).getByRole('button', { name: 'Gerar' }));
     expect(await screen.findByRole('dialog', { name: 'Token gerado' })).toHaveFocus();
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(open).toHaveFocus();
   });
@@ -172,11 +177,11 @@ describe('TokensPage', () => {
     const list = vi.spyOn(api, 'listTokens').mockResolvedValue([]);
     vi.spyOn(api, 'createToken').mockResolvedValue(ISSUED);
     renderWithProviders(<TokensPage />);
-    await userEvent.click(await screen.findByRole('button', { name: /gerar token/i }));
+    await user.click(await screen.findByRole('button', { name: /gerar token/i }));
     const dialog = screen.getByRole('dialog', { name: 'Gerar token' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'laptop');
-    await userEvent.click(within(dialog).getByLabelText('Somente leitura'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar' }));
+    await user.type(within(dialog).getByLabelText('Nome'), 'laptop');
+    await user.click(within(dialog).getByLabelText('Somente leitura'));
+    await user.click(within(dialog).getByRole('button', { name: 'Gerar' }));
 
     const reveal = await screen.findByRole('dialog', { name: 'Token gerado' });
     expect(within(reveal).getByText('agd_pat_SECRETvalue123')).toBeInTheDocument();
@@ -184,7 +189,7 @@ describe('TokensPage', () => {
     expect(within(reveal).getByRole('button', { name: /copiar/i })).toBeInTheDocument();
     const callsBefore = list.mock.calls.length;
 
-    await userEvent.click(within(reveal).getByRole('button', { name: 'Fechar' }));
+    await user.click(within(reveal).getByRole('button', { name: 'Fechar' }));
     expect(screen.queryByRole('dialog', { name: 'Token gerado' })).not.toBeInTheDocument();
     expect(screen.queryByText('agd_pat_SECRETvalue123')).not.toBeInTheDocument();
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(callsBefore));
@@ -198,7 +203,7 @@ describe('TokensPage', () => {
     const revoke = vi.spyOn(api, 'revokeToken').mockResolvedValue(undefined);
     renderWithProviders(<TokensPage />);
     const row = (await screen.findByText('Claude Code - notebook')).closest('tr')!;
-    await userEvent.click(within(row).getByRole('button', { name: /revogar/i }));
+    await user.click(within(row).getByRole('button', { name: /revogar/i }));
 
     const confirm = screen.getByRole('dialog', { name: 'Revogar token' });
     expect(
@@ -206,7 +211,7 @@ describe('TokensPage', () => {
         'Revogar o token Claude Code - notebook? Clientes que usam este token perdem o acesso imediatamente.',
       ),
     ).toBeInTheDocument();
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Revogar' }));
+    await user.click(within(confirm).getByRole('button', { name: 'Revogar' }));
     expect(revoke).toHaveBeenCalledWith('t1');
     expect(await screen.findByText('Revogado')).toBeInTheDocument();
     expect(list.mock.calls.length).toBeGreaterThan(1);
@@ -217,8 +222,8 @@ describe('TokensPage', () => {
     const revoke = vi.spyOn(api, 'revokeToken');
     renderWithProviders(<TokensPage />);
     const row = (await screen.findByText('Claude Code - notebook')).closest('tr')!;
-    await userEvent.click(within(row).getByRole('button', { name: /revogar/i }));
-    await userEvent.click(within(screen.getByRole('dialog', { name: 'Revogar token' })).getByRole('button', { name: 'Cancelar' }));
+    await user.click(within(row).getByRole('button', { name: /revogar/i }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Revogar token' })).getByRole('button', { name: 'Cancelar' }));
     expect(revoke).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'Revogar token' })).not.toBeInTheDocument();
   });

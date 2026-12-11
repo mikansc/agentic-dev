@@ -1,21 +1,17 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '../components/tokens/TokenList';
 import { api } from '../services/api';
-import {
-  emptyPipeline,
-  makeEpic,
-  makeIdea,
-  makeIdeaMessage,
-  makeIdeaTurn,
-  makeProject,
-  renderWithProviders,
-  withProject,
-} from '../test/utils';
+import { emptyPipeline, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { Idea, Pipeline } from '../types/api';
 import { IdeaChatPage } from './IdeaChatPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const NOTHING_REVERTED = { rounds_reverted: [], decisions_reverted: [] };
 
@@ -86,7 +82,7 @@ describe('IdeaChatPage', () => {
       }),
     );
     renderPage(idea);
-    await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
+    await user.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
     expect(sent).toHaveBeenCalledWith('i1', 'Admins');
     expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
   });
@@ -95,7 +91,7 @@ describe('IdeaChatPage', () => {
     const turn = makeIdeaTurn({ id: 't9' });
     const cancel = vi.spyOn(api, 'cancelIdeaTurn').mockResolvedValue(makeIdea());
     renderPage(makeIdea({ active_turn: turn }));
-    await userEvent.click(await screen.findByRole('button', { name: /interromper/i }));
+    await user.click(await screen.findByRole('button', { name: /interromper/i }));
     expect(cancel).toHaveBeenCalledWith('i1', 't9');
   });
 
@@ -115,7 +111,7 @@ describe('IdeaChatPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Runner desconectado');
     const buttons = screen.getAllByRole('button', { name: /reenviar/i });
     expect(buttons).toHaveLength(1);
-    await userEvent.click(buttons[0]!);
+    await user.click(buttons[0]!);
     expect(retry).toHaveBeenCalledWith('i1', 'm2');
   });
 
@@ -135,7 +131,7 @@ describe('IdeaChatPage', () => {
     expect(buttons).toHaveLength(1);
     expect(screen.getAllByRole('alert')[1]).toContainElement(buttons[0]!);
     expect(screen.queryByRole('button', { name: /reenviar/i })).not.toBeInTheDocument();
-    await userEvent.click(buttons[0]!);
+    await user.click(buttons[0]!);
     expect(retryTurn).toHaveBeenCalledWith('i1', 't2');
     expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
@@ -185,8 +181,8 @@ describe('IdeaChatPage', () => {
     );
     expect(await screen.findByText('Antes, duas perguntas:')).toBeInTheDocument();
     expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent('Responda às perguntas acima');
-    await userEvent.click(screen.getByRole('radio', { name: 'PDF' }));
-    await userEvent.click(screen.getByRole('button', { name: /enviar respostas/i }));
+    await user.click(screen.getByRole('radio', { name: 'PDF' }));
+    await user.click(screen.getByRole('button', { name: /enviar respostas/i }));
     expect(answer).toHaveBeenCalledWith('i1', 'q1', [{ index: 0, selected: ['PDF'], other: null }]);
   });
 
@@ -232,7 +228,7 @@ describe('IdeaChatPage', () => {
     // An API without the discover field leaves the agent unknown until it answers.
     const pipeline = emptyPipeline();
     renderPage(makeIdea(), { pipeline });
-    await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'oi{Enter}');
+    await user.type(await screen.findByLabelText('Mensagem para o agente'), 'oi{Enter}');
     expect(await screen.findByText(/nenhum agente de discover configurado/i)).toBeInTheDocument();
   });
 
@@ -247,7 +243,7 @@ describe('IdeaChatPage', () => {
     const close = vi.spyOn(api, 'closeIdea').mockResolvedValue(generating);
     const { client } = renderPage(makeIdea());
     await screen.findByText('Exportar relatórios em PDF');
-    await userEvent.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
+    await user.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
     expect(close).toHaveBeenCalledWith('i1');
     expect(await screen.findByText('Gerando PRD…')).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Gerando PRD…' })).toBeInTheDocument();
@@ -282,10 +278,10 @@ describe('IdeaChatPage', () => {
     const discard = vi.spyOn(api, 'discardIdea').mockResolvedValue(makeIdea({ status: 'discarded' }));
     renderPage(makeIdea());
     await screen.findByText('Exportar relatórios em PDF');
-    await userEvent.click(within(card()).getByRole('button', { name: /^descartar$/i }));
+    await user.click(within(card()).getByRole('button', { name: /^descartar$/i }));
     expect(discard).not.toHaveBeenCalled();
     const dialog = screen.getByRole('dialog', { name: 'Descartar ideia?' });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Descartar ideia' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Descartar ideia' }));
     expect(discard).toHaveBeenCalledWith('i1');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
@@ -295,8 +291,8 @@ describe('IdeaChatPage', () => {
     const discard = vi.spyOn(api, 'discardIdea');
     renderPage(makeIdea());
     await screen.findByText('Exportar relatórios em PDF');
-    await userEvent.click(within(card()).getByRole('button', { name: /^descartar$/i }));
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    await user.click(within(card()).getByRole('button', { name: /^descartar$/i }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
     expect(discard).not.toHaveBeenCalled();
   });
 
@@ -355,7 +351,7 @@ describe('IdeaChatPage', () => {
     const idea = makeIdea();
     vi.spyOn(api, 'sendIdeaMessage').mockResolvedValue(makeIdea({ updated_at: '2026-10-29T08:45:00Z' }));
     renderPage(idea);
-    await userEvent.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
+    await user.type(await screen.findByLabelText('Mensagem para o agente'), 'Admins{Enter}');
     expect(await within(card()).findByText(formatDate('2026-10-29T08:45:00Z'))).toBeInTheDocument();
   });
 
@@ -436,10 +432,10 @@ describe('IdeaChatPage', () => {
       const restart = vi.spyOn(api, 'restartIdea').mockResolvedValue(restarted);
       vi.mocked(api.getIdea).mockResolvedValue(restarted);
 
-      await userEvent.click(restartButtons()[1]!);
+      await user.click(restartButtons()[1]!);
       const dialog = await screen.findByRole('dialog');
       expect(await within(dialog).findByText('1 mensagem será arquivada.')).toBeInTheDocument();
-      await userEvent.click(within(dialog).getByRole('button', { name: /^recomeçar$/i }));
+      await user.click(within(dialog).getByRole('button', { name: /^recomeçar$/i }));
 
       expect(restart).toHaveBeenCalledWith('i1', 'a2');
       await waitFor(() => expect(screen.queryByText('Entendido.')).not.toBeInTheDocument());

@@ -1,12 +1,17 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { DELETE_CLONE_LABEL, DELETE_CLONE_TITLE } from '../components/projects/DeleteCloneModal';
 import { isRunnerOnline, RUNNER_OFFLINE_AFTER_MS } from '../hooks/useMyRunners';
 import { applyServerEvent } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeRunner, makeRunnerProject, renderWithProviders } from '../test/utils';
+import { makeRunner, makeRunnerProject, renderWithProviders, setupUser } from '../test/utils';
 import type { MachineClone } from '../types/api';
 import { RunnerPage } from './RunnerPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../hooks/useWebSocket')>();
@@ -66,7 +71,7 @@ describe('RunnerPage', () => {
     for (const step of steps) expect(within(step).getByRole('button', { name: /^Copiar / })).toBeInTheDocument();
     expect(within(setup).getByRole('link', { name: 'Criar um token de runner' })).toHaveAttribute('href', '/settings/tokens');
 
-    await userEvent.click(within(setup).getByRole('button', { name: 'Copiar agentic-runner setup' }));
+    await user.click(within(setup).getByRole('button', { name: 'Copiar agentic-runner setup' }));
     expect(writeText).toHaveBeenCalledWith('agentic-runner setup');
     expect((await within(setup).findAllByText('Copiado!')).length).toBeGreaterThan(0);
   });
@@ -110,7 +115,7 @@ describe('RunnerPage', () => {
     const select = await screen.findByLabelText('Limite de jobs em paralelo nesta máquina');
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
     expect(select).toHaveValue('2');
-    await userEvent.selectOptions(select, '8');
+    await user.selectOptions(select, '8');
     await waitFor(() => expect(update).toHaveBeenCalledWith('r1', { max_parallel: 8 }));
   });
 
@@ -118,7 +123,7 @@ describe('RunnerPage', () => {
     vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
     vi.spyOn(api, 'updateRunner').mockRejectedValue(new Error('Falhou'));
     renderPage();
-    await userEvent.selectOptions(await screen.findByLabelText('Limite de jobs em paralelo nesta máquina'), '3');
+    await user.selectOptions(await screen.findByLabelText('Limite de jobs em paralelo nesta máquina'), '3');
     expect(await screen.findByRole('alert')).toHaveTextContent('Falhou');
   });
 
@@ -193,7 +198,7 @@ describe('RunnerPage', () => {
     renderPage();
     const rescan = vi.mocked(api.rescanRunner);
     await waitFor(() => expect(rescan).toHaveBeenCalledWith('r1'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Verificar agora' }));
+    await user.click(await screen.findByRole('button', { name: 'Verificar agora' }));
     await waitFor(() => expect(rescan).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('A máquina está verificando a pasta raiz.')).toBeInTheDocument();
   });
@@ -258,10 +263,10 @@ describe('RunnerPage', () => {
     ]);
     const remove = vi.spyOn(api, 'deleteClone').mockResolvedValue(machine());
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: DELETE_CLONE_LABEL }));
+    await user.click(await screen.findByRole('button', { name: DELETE_CLONE_LABEL }));
     const dialog = await screen.findByRole('dialog', { name: DELETE_CLONE_TITLE });
     expect(dialog).toHaveTextContent('/code/alpha');
-    await userEvent.click(within(dialog).getByRole('button', { name: DELETE_CLONE_LABEL }));
+    await user.click(within(dialog).getByRole('button', { name: DELETE_CLONE_LABEL }));
     expect(remove).toHaveBeenCalledWith('p1', 'r1', false, undefined);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });

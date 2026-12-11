@@ -1,11 +1,16 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { emptyPipeline, makeIdea, makeProject, renderWithProviders, withProject } from '../test/utils';
+import { emptyPipeline, makeIdea, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { GitHubIssue, IdeaSummary, Pipeline } from '../types/api';
 import { DiscoverPage } from './DiscoverPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const linked: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'disc', chain_previous: false }] };
 
@@ -41,9 +46,9 @@ function gitHubIssue(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
 /** Goes through the modal and imports the issue, as the user does. */
 async function importIssue(issue: GitHubIssue = gitHubIssue()) {
   const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue({ items: [issue], next_page: null, truncated: false });
-  await userEvent.click(await screen.findByRole('button', { name: 'Importar ideias' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Abrir Issues do repositório' }));
-  await userEvent.click(await screen.findByRole('button', { name: `Importar issue #${issue.number}` }));
+  await user.click(await screen.findByRole('button', { name: 'Importar ideias' }));
+  await user.click(screen.getByRole('button', { name: 'Abrir Issues do repositório' }));
+  await user.click(await screen.findByRole('button', { name: `Importar issue #${issue.number}` }));
   return list;
 }
 
@@ -78,7 +83,7 @@ describe('DiscoverPage', () => {
 
   it('opens the chat when an idea is clicked', async () => {
     renderPage({ items: [summary({ id: 'i7', title: 'Ideia sete' })] });
-    await userEvent.click(await screen.findByText('Ideia sete'));
+    await user.click(await screen.findByText('Ideia sete'));
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/i7');
   });
 
@@ -87,8 +92,8 @@ describe('DiscoverPage', () => {
     renderPage();
     const button = await screen.findByRole('button', { name: /iniciar refinamento/i });
     expect(button).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('Descreva sua ideia'), '  Exportar relatórios  ');
-    await userEvent.click(button);
+    await user.type(screen.getByLabelText('Descreva sua ideia'), '  Exportar relatórios  ');
+    await user.click(button);
     expect(create).toHaveBeenCalledWith('p1', 'Exportar relatórios');
     expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
   });
@@ -97,7 +102,7 @@ describe('DiscoverPage', () => {
     renderPage({ pipeline: { ...emptyPipeline(), discover: [] } });
     const link = await screen.findByRole('link', { name: /pipelines → discover/i });
     expect(link).toHaveAttribute('href', '/projects/p1/settings/pipelines');
-    await userEvent.type(screen.getByLabelText('Descreva sua ideia'), 'Ideia');
+    await user.type(screen.getByLabelText('Descreva sua ideia'), 'Ideia');
     expect(screen.getByRole('button', { name: /iniciar refinamento/i })).toBeDisabled();
   });
 
@@ -113,15 +118,15 @@ describe('DiscoverPage', () => {
       }),
     );
     renderPage({ pipeline: emptyPipeline() });
-    await userEvent.type(await screen.findByLabelText('Descreva sua ideia'), 'Ideia');
-    await userEvent.click(screen.getByRole('button', { name: /iniciar refinamento/i }));
+    await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Ideia');
+    await user.click(screen.getByRole('button', { name: /iniciar refinamento/i }));
     expect(await screen.findByText(/nenhum agente de discover configurado/i)).toBeInTheDocument();
   });
 
   it('opens Importar ideias with the issues source and its call to action', async () => {
     const create = vi.spyOn(api, 'createIdea');
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Importar ideias' }));
+    await user.click(await screen.findByRole('button', { name: 'Importar ideias' }));
     expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
     expect(screen.getByText('Issues do repositório')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Abrir Issues do repositório' })).toBeInTheDocument();
@@ -133,14 +138,14 @@ describe('DiscoverPage', () => {
     await screen.findByRole('link', { name: /pipelines → discover/i });
     const button = screen.getByRole('button', { name: 'Importar ideias' });
     expect(button).toBeEnabled();
-    await userEvent.click(button);
+    await user.click(button);
     expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
   });
 
   it('replaces the typed text with the issue and closes the modal, without confirmation or a new call', async () => {
     const create = vi.spyOn(api, 'createIdea');
     renderPage();
-    await userEvent.type(await screen.findByLabelText('Descreva sua ideia'), 'Texto já digitado');
+    await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Texto já digitado');
     const list = await importIssue();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(composer()).toHaveValue(`${HEADING}\n\nCorpo da issue`);
@@ -152,10 +157,10 @@ describe('DiscoverPage', () => {
     const create = vi.spyOn(api, 'createIdea');
     vi.spyOn(api, 'listGitHubIssues').mockResolvedValue({ items: [gitHubIssue()], next_page: null, truncated: false });
     renderPage();
-    await userEvent.type(await screen.findByLabelText('Descreva sua ideia'), 'Rascunho');
-    await userEvent.click(await screen.findByRole('button', { name: 'Importar ideias' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Abrir Issues do repositório' }));
-    await userEvent.type(await screen.findByRole('searchbox'), 'pdf{Enter}');
+    await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Rascunho');
+    await user.click(await screen.findByRole('button', { name: 'Importar ideias' }));
+    await user.click(screen.getByRole('button', { name: 'Abrir Issues do repositório' }));
+    await user.type(await screen.findByRole('searchbox'), 'pdf{Enter}');
     expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
     expect(screen.getByRole('searchbox')).toHaveValue('pdf');
     expect(create).not.toHaveBeenCalled();
@@ -165,8 +170,8 @@ describe('DiscoverPage', () => {
     const create = vi.spyOn(api, 'createIdea').mockResolvedValue(makeIdea({ id: 'new' }));
     renderPage();
     await importIssue();
-    await userEvent.type(composer(), ' revisado');
-    await userEvent.click(start());
+    await user.type(composer(), ' revisado');
+    await user.click(start());
     expect(create).toHaveBeenCalledWith('p1', `${HEADING}\n\nCorpo da issue revisado`);
     expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
   });
@@ -188,8 +193,8 @@ describe('DiscoverPage', () => {
     expect(composer()).toHaveValue(`${HEADING}\n\n${body}`);
     expect(screen.getByText(/o texto passa de/i)).toBeInTheDocument();
     expect(start()).toBeDisabled();
-    await userEvent.clear(composer());
-    await userEvent.type(composer(), 'Ideia reduzida');
+    await user.clear(composer());
+    await user.type(composer(), 'Ideia reduzida');
     expect(screen.queryByText(/o texto passa de/i)).not.toBeInTheDocument();
     expect(start()).toBeEnabled();
   });

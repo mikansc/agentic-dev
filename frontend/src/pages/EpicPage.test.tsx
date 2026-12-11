@@ -1,10 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeCard, makeEpic, renderWithProviders, withProject } from '../test/utils';
+import { makeBoard, makeCard, makeEpic, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { EpicUsage } from '../types/api';
 import { EpicPage } from './EpicPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const render = (route: string) =>
   renderWithProviders(withProject(<EpicPage />), { route, path: '/projects/:projectId/epics/:epicId/:tab?' });
@@ -28,9 +33,9 @@ describe('EpicPage (feature 029)', () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ prd: 'old' }));
     const update = vi.spyOn(api, 'updateEpic').mockResolvedValue(makeEpic({ prd: 'old!' }));
     render('/projects/p1/epics/e1');
-    await userEvent.click(await screen.findByRole('button', { name: /editar prd/i }));
-    await userEvent.type(screen.getByLabelText('PRD'), '!');
-    await userEvent.click(screen.getByRole('button', { name: /salvar prd/i }));
+    await user.click(await screen.findByRole('button', { name: /editar prd/i }));
+    await user.type(screen.getByLabelText('PRD'), '!');
+    await user.click(screen.getByRole('button', { name: /salvar prd/i }));
     expect(update).toHaveBeenCalledWith('p1', 'e1', { prd: 'old!' });
   });
 

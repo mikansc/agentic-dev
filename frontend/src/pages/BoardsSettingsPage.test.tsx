@@ -1,12 +1,17 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns, renderWithProviders, withProject } from '../test/utils';
+import { makeBoard, makeBoardColumns, renderWithProviders, withProject, setupUser } from '../test/utils';
 import { Route, Routes } from 'react-router';
 import { BoardEditPage } from './BoardEditPage';
 import { BoardsSettingsPage } from './BoardsSettingsPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const main = makeBoard();
 const spec = makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false, description: 'Fluxo speckit' });
@@ -38,36 +43,36 @@ describe('BoardsSettingsPage (feature 026)', () => {
   it('starts on the name and returns the focus to the button on close', async () => {
     render();
     const open = await screen.findByRole('button', { name: /novo quadro/i });
-    await userEvent.click(open);
+    await user.click(open);
     expect(within(screen.getByRole('dialog', { name: 'Novo quadro' })).getByLabelText('Nome')).toHaveFocus();
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(open).toHaveFocus();
   });
 
   it('suggests the prefix from the name until it is edited, upper-casing what is typed', async () => {
     render();
-    await userEvent.click(await screen.findByRole('button', { name: /novo quadro/i }));
+    await user.click(await screen.findByRole('button', { name: /novo quadro/i }));
     const dialog = screen.getByRole('dialog', { name: 'Novo quadro' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'Speckit flow');
+    await user.type(within(dialog).getByLabelText('Nome'), 'Speckit flow');
     const prefix = within(dialog).getByLabelText('Prefixo');
     expect(prefix).toHaveValue('SF');
-    await userEvent.clear(prefix);
-    await userEvent.type(prefix, 'sp-3c');
+    await user.clear(prefix);
+    await user.type(prefix, 'sp-3c');
     expect(prefix).toHaveValue('SPC');
-    await userEvent.clear(within(dialog).getByLabelText('Nome'));
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'Outro nome');
+    await user.clear(within(dialog).getByLabelText('Nome'));
+    await user.type(within(dialog).getByLabelText('Nome'), 'Outro nome');
     expect(prefix).toHaveValue('SPC');
   });
 
   it('creates the board and opens its edit page', async () => {
     const create = vi.spyOn(api, 'createBoard').mockResolvedValue(makeBoard({ id: 'b3', prefix: 'SF', is_default: false }));
     render();
-    await userEvent.click(await screen.findByRole('button', { name: /novo quadro/i }));
+    await user.click(await screen.findByRole('button', { name: /novo quadro/i }));
     const dialog = screen.getByRole('dialog', { name: 'Novo quadro' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'Speckit flow');
-    await userEvent.type(within(dialog).getByLabelText('Descrição'), 'Fluxo');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Criar quadro' }));
+    await user.type(within(dialog).getByLabelText('Nome'), 'Speckit flow');
+    await user.type(within(dialog).getByLabelText('Descrição'), 'Fluxo');
+    await user.click(within(dialog).getByRole('button', { name: 'Criar quadro' }));
     expect(create).toHaveBeenCalledWith('p1', { name: 'Speckit flow', prefix: 'SF', description: 'Fluxo' });
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/boards/SF');
   });
@@ -88,10 +93,10 @@ describe('BoardsSettingsPage (feature 026)', () => {
       ),
       { route: '/projects/p1/settings/boards' },
     );
-    await userEvent.click(await screen.findByRole('button', { name: /novo quadro/i }));
+    await user.click(await screen.findByRole('button', { name: /novo quadro/i }));
     const dialog = screen.getByRole('dialog', { name: 'Novo quadro' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'Speckit flow');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Criar quadro' }));
+    await user.type(within(dialog).getByLabelText('Nome'), 'Speckit flow');
+    await user.click(within(dialog).getByRole('button', { name: 'Criar quadro' }));
     expect(await screen.findByLabelText('Título')).toHaveValue('Speckit flow');
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/boards/SF');
   });
@@ -101,12 +106,12 @@ describe('BoardsSettingsPage (feature 026)', () => {
       apiError(422, { detail: 'Já existe um quadro com esse prefixo', code: 'prefix_taken' }),
     );
     render();
-    await userEvent.click(await screen.findByRole('button', { name: /novo quadro/i }));
+    await user.click(await screen.findByRole('button', { name: /novo quadro/i }));
     const dialog = screen.getByRole('dialog', { name: 'Novo quadro' });
-    await userEvent.type(within(dialog).getByLabelText('Nome'), 'Spec');
-    await userEvent.clear(within(dialog).getByLabelText('Prefixo'));
-    await userEvent.type(within(dialog).getByLabelText('Prefixo'), 'SPEC');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Criar quadro' }));
+    await user.type(within(dialog).getByLabelText('Nome'), 'Spec');
+    await user.clear(within(dialog).getByLabelText('Prefixo'));
+    await user.type(within(dialog).getByLabelText('Prefixo'), 'SPEC');
+    await user.click(within(dialog).getByRole('button', { name: 'Criar quadro' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Já existe um quadro com esse prefixo');
   });
 });

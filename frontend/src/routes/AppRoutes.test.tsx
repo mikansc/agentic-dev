@@ -1,5 +1,4 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -8,19 +7,15 @@ import { ThemeProvider } from 'styled-components';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import {
-  emptyPipeline,
-  LocationProbe,
-  makeAppSettings,
-  makeBoard,
-  makeBoardColumns,
-  makeCard,
-  makeMe,
-  makeOperationsSummary,
-  makeProject,
-} from '../test/utils';
+import { emptyPipeline, LocationProbe, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeMe, makeOperationsSummary, makeProject, setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
 import { AppRoutes } from './AppRoutes';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../hooks/useWebSocket')>();
@@ -160,7 +155,7 @@ describe('AppRoutes', () => {
     const properties = screen.getByRole('navigation', { name: 'Propriedades' });
     expect(within(properties).getByRole('link', { name: 'Geral' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('navigation', { name: 'Seções do projeto' })).not.toBeInTheDocument();
-    await userEvent.click(within(properties).getByRole('link', { name: 'Voltar ao dashboard' }));
+    await user.click(within(properties).getByRole('link', { name: 'Voltar ao dashboard' }));
     expect(location()).toBe('/projects/p2/board');
     expect(screen.getByRole('navigation', { name: 'Seções do projeto' })).toBeInTheDocument();
   });
@@ -168,7 +163,7 @@ describe('AppRoutes', () => {
   it('opens Quadros Kanban and a board by its prefix (feature 026)', async () => {
     renderApp('/projects/p1/settings/boards');
     expect(await screen.findByRole('heading', { name: 'Quadros Kanban' })).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('link', { name: /Kanban - Demo/ }));
+    await user.click(await screen.findByRole('link', { name: /Kanban - Demo/ }));
     expect(location()).toBe('/projects/p1/settings/boards/DE');
     expect(await screen.findByRole('list', { name: 'Colunas do quadro' })).toBeInTheDocument();
   });
@@ -214,10 +209,10 @@ describe('AppRoutes', () => {
     it('goes back to the general page with the browser back button', async () => {
       renderApp('/projects/p1/settings');
       const properties = await screen.findByRole('navigation', { name: 'Propriedades' });
-      await userEvent.click(within(properties).getByRole('link', { name: 'Consumo' }));
+      await user.click(within(properties).getByRole('link', { name: 'Consumo' }));
       expect(location()).toBe('/projects/p1/settings/usage');
       await screen.findByRole('region', { name: 'Runs' });
-      await userEvent.click(screen.getByRole('button', { name: 'history-back' }));
+      await user.click(screen.getByRole('button', { name: 'history-back' }));
       expect(location()).toBe('/projects/p1/settings');
       expect(await screen.findByRole('heading', { name: 'Configurações do projeto' })).toBeInTheDocument();
     });
@@ -227,10 +222,10 @@ describe('AppRoutes', () => {
       await screen.findByRole('region', { name: 'Runs' });
       expect(screen.getByRole('combobox', { name: 'Período' })).toHaveValue('custom');
       expect(lastQuery()).toMatchObject({ from: '2026-10-01', to: '2026-10-15', project_id: 'p1' });
-      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Origem' }), 'card');
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Origem' }), 'card');
       await waitFor(() => expect(search()).toContain('source=card'));
       // Replaced, not pushed: going back leaves the usage tab instead of undoing the filter.
-      await userEvent.click(screen.getByRole('button', { name: 'history-back' }));
+      await user.click(screen.getByRole('button', { name: 'history-back' }));
       expect(location()).toBe('/projects/p1/settings/usage');
       expect(search()).toContain('source=card');
     });
@@ -238,10 +233,10 @@ describe('AppRoutes', () => {
     it('keeps the usage tab when switching project from the navbar, dropping the filters', async () => {
       renderApp('/projects/p1/settings/usage?period=7d');
       await screen.findByRole('region', { name: 'Runs' });
-      await userEvent.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
-      await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+      await user.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
       const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
-      await userEvent.click(await within(modal).findByRole('button', { name: 'Beta' }));
+      await user.click(await within(modal).findByRole('button', { name: 'Beta' }));
       await waitFor(() => expect(location()).toBe('/projects/p2/settings/usage'));
       expect(search()).toBe('');
       await waitFor(() => expect(lastQuery()).toMatchObject({ project_id: 'p2' }));
@@ -277,17 +272,17 @@ describe('AppRoutes', () => {
 
     it('opens from the avatar menu, and going back skips the /settings redirect', async () => {
       renderApp('/projects/p1/board');
-      await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
-      await userEvent.click(screen.getByRole('menuitem', { name: 'Configurações' }));
+      await user.click(await screen.findByRole('button', { name: /Conta de/ }));
+      await user.click(screen.getByRole('menuitem', { name: 'Configurações' }));
       expect(await screen.findByRole('heading', { level: 1, name: 'Configurações globais' })).toBeInTheDocument();
       expect(location()).toBe('/settings/globals');
-      await userEvent.click(screen.getByRole('button', { name: 'history-back' }));
+      await user.click(screen.getByRole('button', { name: 'history-back' }));
       await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     });
 
     it('moves between pages through the sidebar', async () => {
       renderApp('/settings/globals');
-      await userEvent.click(await screen.findByRole('link', { name: 'Tokens de acesso' }));
+      await user.click(await screen.findByRole('link', { name: 'Tokens de acesso' }));
       expect(location()).toBe('/settings/tokens');
       expect(await screen.findByRole('heading', { level: 1, name: 'Tokens de acesso' })).toBeInTheDocument();
     });
@@ -296,7 +291,7 @@ describe('AppRoutes', () => {
       vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['users.manage'] }));
       vi.spyOn(api, 'listUsers').mockResolvedValue([]);
       renderApp('/settings/globals');
-      await userEvent.click(await screen.findByRole('link', { name: 'Usuários' }));
+      await user.click(await screen.findByRole('link', { name: 'Usuários' }));
       expect(location()).toBe('/settings/users');
       expect(await screen.findByRole('heading', { level: 1, name: 'Usuários' })).toBeInTheDocument();
     });
@@ -326,8 +321,8 @@ describe('AppRoutes', () => {
     it('keeps the project shown when coming from it', async () => {
       renderApp('/projects/p2/board');
       await screen.findByRole('button', { name: 'Projeto atual: Beta' });
-      await userEvent.click(await screen.findByRole('button', { name: /Conta de/ }));
-      await userEvent.click(screen.getByRole('menuitem', { name: 'Configurações' }));
+      await user.click(await screen.findByRole('button', { name: /Conta de/ }));
+      await user.click(screen.getByRole('menuitem', { name: 'Configurações' }));
       await screen.findByRole('heading', { level: 1, name: 'Configurações globais' });
       expect(screen.getByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
     });
@@ -345,27 +340,27 @@ describe('AppRoutes', () => {
       renderApp('/settings/tokens');
       const back = await screen.findByRole('link', { name: 'Voltar ao dashboard' });
       await waitFor(() => expect(back).toHaveAttribute('href', '/projects/p2/board'));
-      await userEvent.click(back);
+      await user.click(back);
       expect(location()).toBe('/projects/p2/board');
       expect(await screen.findByRole('navigation', { name: 'Seções do projeto' })).toBeInTheDocument();
     });
 
     it('goes back to the home page without a selected project', async () => {
       renderApp('/settings/tokens');
-      await userEvent.click(await screen.findByRole('link', { name: 'Voltar ao dashboard' }));
+      await user.click(await screen.findByRole('link', { name: 'Voltar ao dashboard' }));
       await waitFor(() => expect(location()).toBe('/'));
     });
 
     it('switches project in place, and goes back to the new one', async () => {
       touchRecent('alice', 'p1');
       renderApp('/settings/tokens');
-      await userEvent.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
-      await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+      await user.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
       const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
-      await userEvent.click(await within(modal).findByRole('button', { name: 'Beta' }));
+      await user.click(await within(modal).findByRole('button', { name: 'Beta' }));
       expect(location()).toBe('/settings/tokens');
       expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
-      await userEvent.click(screen.getByRole('link', { name: 'Voltar ao dashboard' }));
+      await user.click(screen.getByRole('link', { name: 'Voltar ao dashboard' }));
       expect(location()).toBe('/projects/p2/board');
     });
 
@@ -431,9 +426,9 @@ describe('AppRoutes', () => {
   describe('project creation', () => {
     async function fillAndSubmit() {
       const dialog = await screen.findByRole('dialog', { name: 'Novo projeto' });
-      await userEvent.type(within(dialog).getByLabelText('Nome'), 'Gamma');
-      await userEvent.click(await within(dialog).findByRole('option', { name: 'acme/gamma' }));
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Criar projeto' }));
+      await user.type(within(dialog).getByLabelText('Nome'), 'Gamma');
+      await user.click(await within(dialog).findByRole('option', { name: 'acme/gamma' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Criar projeto' }));
     }
 
     beforeEach(() => {
@@ -456,7 +451,7 @@ describe('AppRoutes', () => {
 
     it('from the navbar opens the runner page', async () => {
       renderApp('/projects/p1/board');
-      await userEvent.click(await screen.findByRole('button', { name: 'Novo projeto' }));
+      await user.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
       expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
       expect(location()).toBe('/runner');
@@ -466,7 +461,7 @@ describe('AppRoutes', () => {
     it('from the settings area also opens the runner page', async () => {
       vi.spyOn(api, 'listTokens').mockResolvedValue([]);
       renderApp('/settings/tokens');
-      await userEvent.click(await screen.findByRole('button', { name: 'Novo projeto' }));
+      await user.click(await screen.findByRole('button', { name: 'Novo projeto' }));
       await fillAndSubmit();
       expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
       expect(location()).toBe('/runner');
@@ -474,10 +469,10 @@ describe('AppRoutes', () => {
 
     it('from the all-projects modal does the same', async () => {
       renderApp('/projects/p1/board');
-      await userEvent.click(await screen.findByRole('button', { name: /Projeto atual/ }));
-      await userEvent.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+      await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+      await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
       const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
-      await userEvent.click(within(modal).getByRole('button', { name: /novo projeto/i }));
+      await user.click(within(modal).getByRole('button', { name: /novo projeto/i }));
       expect(screen.queryByRole('dialog', { name: 'Todos os projetos' })).not.toBeInTheDocument();
       await fillAndSubmit();
       expect(await screen.findByRole('heading', { name: 'Runner' })).toBeInTheDocument();
@@ -487,7 +482,7 @@ describe('AppRoutes', () => {
 
   it('offers the full project list on the not-found page', async () => {
     renderApp('/projects/gone/board');
-    await userEvent.click(await screen.findByRole('button', { name: 'Visualizar todos' }));
+    await user.click(await screen.findByRole('button', { name: 'Visualizar todos' }));
     expect(await screen.findByRole('dialog', { name: 'Todos os projetos' })).toBeInTheDocument();
   });
 });

@@ -1,6 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -13,21 +12,16 @@ import {
 } from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import {
-  makeBoard,
-  makeBoardColumns,
-  makeCard,
-  makeEpic,
-  makeEpicSummary,
-  makeMe,
-  makeProject,
-  makeRunner,
-  renderWithProviders,
-  withProject,
-} from '../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectLayout';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const main = makeBoard();
 const spec = makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false, description: 'Fluxo speckit' });
@@ -83,12 +77,12 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'getBoard').mockResolvedValue([]);
     render();
     const selector = await screen.findByRole('button', { name: 'Quadro' });
-    await userEvent.click(selector);
+    await user.click(selector);
     const list = screen.getByRole('listbox', { name: 'Quadro' });
     expect(within(list).getByRole('option', { name: /Speckit/ })).toBeInTheDocument();
     expect(within(list).getByText('padrão')).toBeInTheDocument();
     expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', undefined);
-    await userEvent.click(screen.getByRole('button', { name: /novo card/i }));
+    await user.click(screen.getByRole('button', { name: /novo card/i }));
     expect(screen.getByRole('heading', { name: 'Novo card' })).toBeInTheDocument();
   });
 
@@ -130,28 +124,28 @@ describe('BoardPage', () => {
     expect(await screen.findByText(BOARD_NOT_FOUND)).toBeInTheDocument();
     expect(await screen.findByText('Setup auth')).toBeInTheDocument();
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
-    await userEvent.click(screen.getByRole('button', { name: 'Fechar aviso' }));
+    await user.click(screen.getByRole('button', { name: 'Fechar aviso' }));
     expect(screen.queryByText(BOARD_NOT_FOUND)).not.toBeInTheDocument();
   });
 
   it('switches boards with a history entry; the default board drops the query', async () => {
     render();
-    await userEvent.click(await screen.findByRole('button', { name: 'Quadro' }));
-    await userEvent.click(await screen.findByRole('option', { name: /Speckit/ }));
+    await user.click(await screen.findByRole('button', { name: 'Quadro' }));
+    await user.click(await screen.findByRole('option', { name: /Speckit/ }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
     expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Quadro' }));
-    await userEvent.click(await screen.findByRole('option', { name: /Kanban/ }));
+    await user.click(screen.getByRole('button', { name: 'Quadro' }));
+    await user.click(await screen.findByRole('option', { name: /Kanban/ }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
   });
 
   it('creates new cards on the board shown, offering the epic on any board (feature 029)', async () => {
     const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ board_id: 'b2' }));
     render('/projects/p1/board?board=SPEC');
-    await userEvent.click(await screen.findByRole('button', { name: /novo card/i }));
+    await user.click(await screen.findByRole('button', { name: /novo card/i }));
     expect(screen.getByRole('combobox', { name: 'Épico' })).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText(/título/i), 'Nova spec');
-    await userEvent.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.type(screen.getByLabelText(/título/i), 'Nova spec');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(create).toHaveBeenCalledWith('p1', { title: 'Nova spec', description: '', epic_id: null, board_id: 'b2' });
   });
 
@@ -161,7 +155,7 @@ describe('BoardPage', () => {
     expect(await screen.findByText('Épico: Auth')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Épico: Auth' })).toBeInTheDocument();
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b2', 'e1'));
-    await userEvent.click(screen.getByRole('button', { name: 'Remover filtro do épico' }));
+    await user.click(screen.getByRole('button', { name: 'Remover filtro do épico' }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
     expect(await screen.findByRole('button', { name: 'Épico: Todos' })).toBeInTheDocument();
   });
@@ -170,8 +164,8 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render();
-    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: auth.title }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await user.click(screen.getByRole('menuitem', { name: auth.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
     expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', 'e1'));
@@ -181,17 +175,17 @@ describe('BoardPage', () => {
     const listEpics = vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render();
-    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
     expect(listEpics).toHaveBeenCalledTimes(1);
 
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'github');
+    await user.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'github');
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
       'Todos os épicos',
       auth.title,
     ]);
     expect(listEpics).toHaveBeenCalledTimes(1);
 
-    await userEvent.click(screen.getByRole('menuitem', { name: auth.title }));
+    await user.click(screen.getByRole('menuitem', { name: auth.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
     expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
     expect(listEpics).toHaveBeenCalledTimes(1);
@@ -202,7 +196,7 @@ describe('BoardPage', () => {
     const planning = makeEpicSummary({ id: 'planning', title: 'Em planejamento', cards_total: 0 });
     vi.spyOn(api, 'listEpics').mockResolvedValue([billing, archived, planning, auth]);
     render();
-    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
       'Todos os épicos',
       auth.title,
@@ -214,8 +208,8 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render('/projects/p1/board?epic=e1');
-    await userEvent.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Todos os épicos' }));
+    await user.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
+    await user.click(screen.getByRole('menuitem', { name: 'Todos os épicos' }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
     expect(await screen.findByRole('button', { name: 'Épico: Todos' })).toBeInTheDocument();
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', undefined));
@@ -227,15 +221,15 @@ describe('BoardPage', () => {
       makeEpic(id === billing.id ? { id: billing.id, title: billing.title } : { id: auth.id, title: auth.title }),
     );
     renderWithBack();
-    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: auth.title }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await user.click(screen.getByRole('menuitem', { name: auth.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
 
-    await userEvent.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
-    await userEvent.click(screen.getByRole('menuitem', { name: billing.title }));
+    await user.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
+    await user.click(screen.getByRole('menuitem', { name: billing.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e2'));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    await user.click(screen.getByRole('button', { name: 'Voltar' }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
     expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
   });
@@ -245,8 +239,8 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render('/projects/p1/board?epic=e1');
     await screen.findByRole('button', { name: `Épico: ${auth.title}` });
-    await userEvent.click(screen.getByRole('button', { name: 'Quadro' }));
-    await userEvent.click(await screen.findByRole('option', { name: /Speckit/ }));
+    await user.click(screen.getByRole('button', { name: 'Quadro' }));
+    await user.click(await screen.findByRole('option', { name: /Speckit/ }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC&epic=e1'));
     expect(screen.getByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
   });
@@ -257,7 +251,7 @@ describe('BoardPage', () => {
     render('/projects/p1/board?epic=gone');
     const trigger = await screen.findByRole('button', { name: 'Épico: Épico antigo' });
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', 'gone'));
-    await userEvent.click(trigger);
+    await user.click(trigger);
     expect(screen.queryByRole('menuitem', { name: 'Épico antigo' })).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Todos os épicos' })).not.toHaveAttribute('aria-current');
   });
@@ -268,7 +262,7 @@ describe('BoardPage', () => {
       makeEpicSummary({ id: 'old', title: 'Arquivado', cards_total: 2, archived_at: '2026-10-25T10:00:00Z' }),
     ]);
     render();
-    await userEvent.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Todos os épicos']);
   });
 });
@@ -376,7 +370,7 @@ describe('BoardPage runner offline banner', () => {
       </ProjectContext.Provider>,
       { route: '/projects/p1/board', path: '/projects/:projectId/board' },
     );
-    await userEvent.click(await screen.findByRole('button', { name: CLONE_REVIEW_LABEL }));
+    await user.click(await screen.findByRole('button', { name: CLONE_REVIEW_LABEL }));
     expect(reviewClone).toHaveBeenCalled();
   });
 
@@ -390,7 +384,7 @@ describe('BoardPage runner offline banner', () => {
     const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue({} as never);
     renderBoard([{ ...mine, status: 'waiting_clone' }]);
     const banner = await screen.findByTestId('clone-missing-banner');
-    await userEvent.click(within(banner).getByRole('button', { name: CLONE_RESCAN_LABEL }));
+    await user.click(within(banner).getByRole('button', { name: CLONE_RESCAN_LABEL }));
     await waitFor(() => expect(rescan).toHaveBeenCalledTimes(2));
     expect(rescan).toHaveBeenCalledWith('p1', 'r1');
     expect(rescan).toHaveBeenCalledWith('p1', 'r2');

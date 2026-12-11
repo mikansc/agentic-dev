@@ -1,11 +1,16 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PR_WRITER_OFFER } from '../components/boards/handoff';
 import { api } from '../services/api';
-import { makeAgent, makeBoard, makeBoardColumns, renderWithProviders, withProject } from '../test/utils';
+import { makeAgent, makeBoard, makeBoardColumns, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { AgentDetail, BoardColumns } from '../types/api';
 import { BoardEditPage } from './BoardEditPage';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const main = makeBoard();
 const spec = makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false });
@@ -49,12 +54,12 @@ describe('BoardEditPage (feature 026)', () => {
     render();
     const title = await screen.findByLabelText('Título');
     expect(screen.getByLabelText('Prefixo SPEC')).toBeInTheDocument();
-    await userEvent.clear(title);
-    await userEvent.type(title, 'Rascunho{Escape}');
+    await user.clear(title);
+    await user.type(title, 'Rascunho{Escape}');
     expect(title).toHaveValue('Speckit');
-    await userEvent.clear(title);
-    await userEvent.type(title, 'Speckit flow');
-    await userEvent.tab();
+    await user.clear(title);
+    await user.type(title, 'Speckit flow');
+    await user.tab();
     expect(update).toHaveBeenCalledWith('b2', { name: 'Speckit flow' });
   });
 
@@ -72,11 +77,11 @@ describe('BoardEditPage (feature 026)', () => {
 
   it('adds a column before the final one, with auto-advance', async () => {
     render();
-    await userEvent.click(await screen.findByRole('button', { name: /adicionar coluna/i }));
+    await user.click(await screen.findByRole('button', { name: /adicionar coluna/i }));
     const dialog = screen.getByRole('dialog', { name: 'Adicionar coluna' });
-    await userEvent.type(within(dialog).getByLabelText('Título'), 'Spec review');
-    await userEvent.click(within(dialog).getByLabelText('Avançar automaticamente'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Adicionar' }));
+    await user.type(within(dialog).getByLabelText('Título'), 'Spec review');
+    await user.click(within(dialog).getByLabelText('Avançar automaticamente'));
+    await user.click(within(dialog).getByRole('button', { name: 'Adicionar' }));
     await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
     const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
     expect(body.expected_version).toBe(0);
@@ -94,8 +99,8 @@ describe('BoardEditPage (feature 026)', () => {
   it('blocks removing a column with active cards, saying how many', async () => {
     render();
     const todo = within(await screen.findByTestId('phase-card-todo'));
-    await userEvent.click(todo.getByRole('button', { name: 'Mais ações de To Do' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: /remover/i }));
+    await user.click(todo.getByRole('button', { name: 'Mais ações de To Do' }));
+    await user.click(screen.getByRole('menuitem', { name: /remover/i }));
     expect(screen.getByRole('alert')).toHaveTextContent('Há 3 cards ativos nesta coluna. Mova-os antes de remover.');
     expect(api.putBoardColumns).not.toHaveBeenCalled();
   });
@@ -103,10 +108,10 @@ describe('BoardEditPage (feature 026)', () => {
   it('removes a column without cards after confirming', async () => {
     render();
     const doing = within(await screen.findByTestId('phase-card-doing'));
-    await userEvent.click(doing.getByRole('button', { name: 'Mais ações de Doing' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: /remover/i }));
+    await user.click(doing.getByRole('button', { name: 'Mais ações de Doing' }));
+    await user.click(screen.getByRole('menuitem', { name: /remover/i }));
     const dialog = screen.getByRole('dialog', { name: 'Remover a coluna "Doing"' });
-    await userEvent.click(within(dialog).getByRole('button', { name: /remover/i }));
+    await user.click(within(dialog).getByRole('button', { name: /remover/i }));
     await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.putBoardColumns).mock.calls[0]![1].columns.map((c) => c.key)).not.toContain('doing');
   });
@@ -115,17 +120,17 @@ describe('BoardEditPage (feature 026)', () => {
     render();
     const doing = within(await screen.findByTestId('phase-card-doing'));
     const trigger = doing.getByRole('button', { name: 'Mais ações de Doing' });
-    await userEvent.click(trigger);
-    await userEvent.click(screen.getByRole('menuitem', { name: /remover/i }));
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitem', { name: /remover/i }));
     const dialog = screen.getByRole('dialog', { name: 'Remover a coluna "Doing"' });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
     expect(trigger).toHaveFocus();
   });
 
   it('has no auto-advance switch on the final column, but has the handoff ones', async () => {
     render();
     const production = within(await screen.findByTestId('phase-card-production'));
-    await userEvent.click(production.getByRole('button', { name: 'Editar Production' }));
+    await user.click(production.getByRole('button', { name: 'Editar Production' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
     expect(dialog.queryByLabelText('Avançar automaticamente')).not.toBeInTheDocument();
     expect(dialog.getByRole('checkbox', { name: 'Consome handoff' })).toBeEnabled();
@@ -148,7 +153,7 @@ describe('BoardEditPage (feature 026)', () => {
   describe('handoff in the column modal (AD-94)', () => {
     const editDoing = async () => {
       const doing = within(await screen.findByTestId('phase-card-doing'));
-      await userEvent.click(doing.getByRole('button', { name: 'Editar Doing' }));
+      await user.click(doing.getByRole('button', { name: 'Editar Doing' }));
       return within(screen.getByRole('dialog', { name: 'Editar coluna' }));
     };
 
@@ -156,8 +161,8 @@ describe('BoardEditPage (feature 026)', () => {
       vi.mocked(api.getBoardPipeline).mockResolvedValue({ columns: { doing: [{ agent_id: 'dev', chain_previous: false }] } });
       render();
       const dialog = await editDoing();
-      await userEvent.click(dialog.getByRole('checkbox', { name: 'Produz handoff' }));
-      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await user.click(dialog.getByRole('checkbox', { name: 'Produz handoff' }));
+      await user.click(dialog.getByRole('button', { name: 'Salvar' }));
       await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
       const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
       expect(body.columns.find((c) => c.key === 'doing')).toMatchObject({ handoff_produces: true, handoff_consumes: false });
@@ -169,8 +174,8 @@ describe('BoardEditPage (feature 026)', () => {
       const dialog = await editDoing();
       const doing = within(screen.getByTestId('phase-card-doing'));
       expect(doing.queryByRole('img', { name: 'Produz handoff' })).not.toBeInTheDocument();
-      await userEvent.click(dialog.getByRole('checkbox', { name: 'Produz handoff' }));
-      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await user.click(dialog.getByRole('checkbox', { name: 'Produz handoff' }));
+      await user.click(dialog.getByRole('button', { name: 'Salvar' }));
       expect(await doing.findByRole('img', { name: 'Produz handoff' })).toHaveAttribute('title', 'Produz handoff');
       expect(doing.queryByRole('img', { name: 'Consome handoff' })).not.toBeInTheDocument();
     });
@@ -180,8 +185,8 @@ describe('BoardEditPage (feature 026)', () => {
       render();
       const dialog = await editDoing();
       expect(dialog.getByRole('checkbox', { name: 'Consome handoff' })).toBeChecked();
-      await userEvent.type(dialog.getByLabelText('Título'), ' 2');
-      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await user.type(dialog.getByLabelText('Título'), ' 2');
+      await user.click(dialog.getByRole('button', { name: 'Salvar' }));
       await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
       const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
       expect(body.columns.find((c) => c.key === 'doing')).toMatchObject({ name: 'Doing 2', handoff_consumes: true });
@@ -190,8 +195,8 @@ describe('BoardEditPage (feature 026)', () => {
     it('saves nothing when consumes is marked and the modal is cancelled', async () => {
       render();
       const dialog = await editDoing();
-      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
-      await userEvent.click(dialog.getByRole('button', { name: 'Cancelar' }));
+      await user.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await user.click(dialog.getByRole('button', { name: 'Cancelar' }));
       expect(screen.queryByRole('dialog', { name: 'Editar coluna' })).not.toBeInTheDocument();
       expect(api.putBoardColumns).not.toHaveBeenCalled();
     });
@@ -199,7 +204,7 @@ describe('BoardEditPage (feature 026)', () => {
     it('disables both switches on Backlog with the initial-column hint', async () => {
       render();
       const backlog = within(await screen.findByTestId('phase-card-backlog'));
-      await userEvent.click(backlog.getByRole('button', { name: 'Editar Backlog' }));
+      await user.click(backlog.getByRole('button', { name: 'Editar Backlog' }));
       const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
       expect(dialog.getByRole('checkbox', { name: 'Produz handoff' })).toBeDisabled();
       expect(dialog.getByRole('checkbox', { name: 'Consome handoff' })).toBeDisabled();
@@ -208,13 +213,13 @@ describe('BoardEditPage (feature 026)', () => {
 
     it('adds a column that consumes handoff, with produces blocked', async () => {
       render();
-      await userEvent.click(await screen.findByRole('button', { name: /adicionar coluna/i }));
+      await user.click(await screen.findByRole('button', { name: /adicionar coluna/i }));
       const dialog = within(screen.getByRole('dialog', { name: 'Adicionar coluna' }));
       expect(dialog.getByRole('checkbox', { name: 'Produz handoff' })).toBeDisabled();
       expect(dialog.getByText('Adicione ao menos um agente para produzir handoff')).toBeInTheDocument();
-      await userEvent.type(dialog.getByLabelText('Título'), 'Spec review');
-      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
-      await userEvent.click(dialog.getByRole('button', { name: 'Adicionar' }));
+      await user.type(dialog.getByLabelText('Título'), 'Spec review');
+      await user.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await user.click(dialog.getByRole('button', { name: 'Adicionar' }));
       await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
       const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
       expect(body.columns.at(-2)).toMatchObject({ key: null, name: 'Spec review', handoff_produces: false, handoff_consumes: true });
@@ -228,13 +233,13 @@ describe('BoardEditPage (feature 026)', () => {
 
     const editColumn = async (name: string) => {
       const card = within(await screen.findByTestId(`phase-card-${name.toLowerCase()}`));
-      await userEvent.click(card.getByRole('button', { name: `Editar ${name}` }));
+      await user.click(card.getByRole('button', { name: `Editar ${name}` }));
       return within(screen.getByRole('dialog', { name: 'Editar coluna' }));
     };
     const saveConsuming = async (name: string) => {
       const dialog = await editColumn(name);
-      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
-      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await user.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await user.click(dialog.getByRole('button', { name: 'Salvar' }));
       await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
     };
 
@@ -258,7 +263,7 @@ describe('BoardEditPage (feature 026)', () => {
       expect(offer.compareDocumentPosition(screen.getByRole('list', { name: 'Colunas do quadro' }))).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
-      await userEvent.click(within(offer).getByRole('button', { name: 'Adicionar' }));
+      await user.click(within(offer).getByRole('button', { name: 'Adicionar' }));
       expect(api.ensurePrWriterAgent).toHaveBeenCalledWith('p1');
       await waitFor(() => expect(api.putBoardPipeline).toHaveBeenCalledWith('b2', { review: [writerStep, devStep] }));
       expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
@@ -267,7 +272,7 @@ describe('BoardEditPage (feature 026)', () => {
     it('"Agora não" closes the offer without touching the agents', async () => {
       render();
       await saveConsuming('Review');
-      await userEvent.click(screen.getByRole('button', { name: 'Agora não' }));
+      await user.click(screen.getByRole('button', { name: 'Agora não' }));
       expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
       expect(api.ensurePrWriterAgent).not.toHaveBeenCalled();
       expect(api.putBoardPipeline).not.toHaveBeenCalled();
@@ -277,11 +282,11 @@ describe('BoardEditPage (feature 026)', () => {
       vi.mocked(api.ensurePrWriterAgent).mockRejectedValue(new Error('Falhou'));
       render();
       await saveConsuming('Review');
-      await userEvent.click(screen.getByRole('button', { name: 'Adicionar' }));
+      await user.click(screen.getByRole('button', { name: 'Adicionar' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Falhou');
       expect(screen.getByText(PR_WRITER_OFFER)).toBeInTheDocument();
       expect(api.putBoardPipeline).not.toHaveBeenCalled();
-      await userEvent.click(screen.getByRole('button', { name: 'Agora não' }));
+      await user.click(screen.getByRole('button', { name: 'Agora não' }));
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
@@ -297,8 +302,8 @@ describe('BoardEditPage (feature 026)', () => {
       columns = makeBoardColumns([{}, {}, {}, { handoff_consumes: true }]);
       render();
       const dialog = await editColumn('Review');
-      await userEvent.type(dialog.getByLabelText('Título'), ' 2');
-      await userEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await user.type(dialog.getByLabelText('Título'), ' 2');
+      await user.click(dialog.getByRole('button', { name: 'Salvar' }));
       await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
       expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
     });
@@ -312,8 +317,8 @@ describe('BoardEditPage (feature 026)', () => {
     it('does not offer when the modal is cancelled', async () => {
       render();
       const dialog = await editColumn('Review');
-      await userEvent.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
-      await userEvent.click(dialog.getByRole('button', { name: 'Cancelar' }));
+      await user.click(dialog.getByRole('checkbox', { name: 'Consome handoff' }));
+      await user.click(dialog.getByRole('button', { name: 'Cancelar' }));
       expect(screen.queryByText(PR_WRITER_OFFER)).not.toBeInTheDocument();
       expect(api.putBoardColumns).not.toHaveBeenCalled();
     });
@@ -322,10 +327,10 @@ describe('BoardEditPage (feature 026)', () => {
   it('makes a board the default after confirming', async () => {
     const update = vi.spyOn(api, 'updateBoard').mockResolvedValue({ ...spec, is_default: true });
     render();
-    await userEvent.click(await screen.findByRole('checkbox', { name: /tornar padrão/i }));
+    await user.click(await screen.findByRole('checkbox', { name: /tornar padrão/i }));
     const dialog = screen.getByRole('dialog', { name: 'Tornar padrão' });
     expect(dialog).toHaveTextContent('Novas idas à Execução criarão cards em "Speckit". Os cards existentes ficam onde estão.');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Tornar padrão' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Tornar padrão' }));
     expect(update).toHaveBeenCalledWith('b2', { is_default: true });
   });
 
@@ -349,10 +354,10 @@ describe('BoardEditPage (feature 026)', () => {
   it('deletes after a confirmation that warns about archived cards, then goes back to the list', async () => {
     const remove = vi.spyOn(api, 'deleteBoard').mockResolvedValue(undefined);
     render();
-    await userEvent.click(await screen.findByRole('button', { name: /excluir quadro/i }));
+    await user.click(await screen.findByRole('button', { name: /excluir quadro/i }));
     const dialog = screen.getByRole('dialog', { name: 'Excluir o quadro "Speckit"' });
     expect(dialog).toHaveTextContent('cards arquivados serão apagados');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Excluir quadro' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Excluir quadro' }));
     expect(remove).toHaveBeenCalledWith('b2');
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/boards'));
   });
