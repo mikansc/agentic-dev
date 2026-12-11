@@ -1,12 +1,17 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard, makeRun, renderWithProviders } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeRun, renderWithProviders, setupUser } from '../../test/utils';
 import { LogViewer, RETRYABLE } from './LogViewer';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 /** A client with the board pipeline already loaded, so the manual-run button is decided on the first render. */
 function pipelineClient(columns: Record<string, { agent_id: string; chain_previous: boolean }[]> = {}) {
@@ -44,13 +49,13 @@ describe('LogViewer', () => {
       <LogViewer card={makeCard({ status: 'failed', column: 'doing', last_error: 'boom' })} onClose={() => {}} />,
     );
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Logs' }));
+    await user.click(screen.getByRole('tab', { name: 'Logs' }));
     expect(await screen.findByText('old line')).toBeInTheDocument();
     act(() => logStore.append(taskLogKey('card-1'), { stream: 'stderr', chunk: 'live line\n' }));
     expect(screen.getByTestId('terminal')).toHaveTextContent('old line live line');
     expect(screen.getByText('boom')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /tentar novamente/i }));
+    await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
     expect(retry).toHaveBeenCalledWith('card-1');
     expect(await screen.findByRole('button', { name: /interromper/i })).toBeInTheDocument();
   });
@@ -62,7 +67,7 @@ describe('LogViewer', () => {
 
     const answers = screen.getByRole('tab', { name: 'Respostas' });
     answers.focus();
-    await userEvent.keyboard('{ArrowRight}');
+    await user.keyboard('{ArrowRight}');
 
     expect(screen.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Logs' })).toHaveFocus();
@@ -113,7 +118,7 @@ describe('LogViewer', () => {
     renderWithProviders(<LogViewer card={makeCard({ status: 'waiting_clone', column: 'backlog' })} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /cancelar espera/i }));
+    await user.click(screen.getByRole('button', { name: /cancelar espera/i }));
     expect(cancel).toHaveBeenCalledWith('card-1');
   });
 
@@ -213,7 +218,7 @@ describe('LogViewer', () => {
       <LogViewer card={makeCard({ column: 'doing', agentic_execution: true })} onClose={() => {}} />,
     );
 
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Execução Agêntica' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Execução Agêntica' }));
 
     expect(save).toHaveBeenCalledWith('card-1', false);
     expect(await screen.findByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeChecked();
@@ -287,7 +292,7 @@ describe('LogViewer', () => {
       pipelineClient({ doing: columnAgents }),
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /executar agentes/i }));
+    await user.click(screen.getByRole('button', { name: /executar agentes/i }));
 
     await waitFor(() => expect(run).toHaveBeenCalledWith('card-1'));
     expect(await screen.findByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeChecked();
@@ -304,7 +309,7 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={() => {}} />);
 
-    await userEvent.click(screen.getByRole('button', { name: /mover para outro quadro/i }));
+    await user.click(screen.getByRole('button', { name: /mover para outro quadro/i }));
 
     expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();
     expect(await screen.findByRole('option', { name: 'Spec' })).toBeInTheDocument();
@@ -323,7 +328,7 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={() => {}} />);
-    await userEvent.click(screen.getByRole('button', { name: /editar/i }));
+    await user.click(screen.getByRole('button', { name: /editar/i }));
     expect(screen.getByRole('heading', { name: 'Editar card' })).toBeInTheDocument();
     expect(screen.getByLabelText(/título/i)).toHaveValue('Setup auth');
   });
@@ -335,15 +340,15 @@ describe('LogViewer', () => {
     const onClose = vi.fn();
     renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={onClose} />);
     const edit = screen.getByRole('button', { name: /editar/i });
-    await userEvent.click(edit);
+    await user.click(edit);
     expect(screen.getByLabelText(/título/i)).toHaveFocus();
 
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     expect(screen.queryByRole('heading', { name: 'Editar card' })).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(edit).toHaveFocus();
 
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -354,11 +359,11 @@ describe('LogViewer', () => {
     const onClose = vi.fn();
     renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={onClose} />);
 
-    await userEvent.click(screen.getByRole('button', { name: /excluir/i }));
+    await user.click(screen.getByRole('button', { name: /excluir/i }));
     const dialog = screen.getByRole('heading', { name: /excluir card/i }).closest('[role="dialog"]') as HTMLElement;
     expect(within(dialog).getByText(/definitiva/i)).toBeInTheDocument();
     expect(remove).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: /^excluir$/i }));
+    await user.click(within(dialog).getByRole('button', { name: /^excluir$/i }));
     expect(remove).toHaveBeenCalledWith('card-1');
     expect(onClose).toHaveBeenCalled();
   });

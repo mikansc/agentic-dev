@@ -1,12 +1,17 @@
 import { act, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeCard, makeRun, renderWithProviders } from '../../test/utils';
+import { makeCard, makeRun, renderWithProviders, setupUser } from '../../test/utils';
 import type { CardChain as Chain, ChainStep } from '../../types/api';
 import { CardChain } from './CardChain';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function step(overrides: Partial<ChainStep> = {}): ChainStep {
   const index = overrides.step_index ?? 0;
@@ -79,7 +84,7 @@ describe('CardChain', () => {
     expect(within(running).queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
     expect(within(screen.getByTestId('chain-step-1')).queryByRole('button')).not.toBeInTheDocument();
 
-    await userEvent.click(button);
+    await user.click(button);
     expect(stop).toHaveBeenCalledWith('card-1', 0, 'agent-0');
   });
 
@@ -97,7 +102,7 @@ describe('CardChain', () => {
 
     const button = within(failed).getByRole('button', { name: 'Reiniciar agente' });
     expect(button).toHaveAttribute('title', 'Reiniciar agente');
-    await userEvent.click(button);
+    await user.click(button);
     expect(restart).toHaveBeenCalledWith('card-1', 1, 'agent-1');
   });
 
@@ -115,10 +120,10 @@ describe('CardChain', () => {
     renderWithProviders(<CardChain cardId="card-1" />);
 
     const [first, second] = await screen.findAllByRole('button', { name: 'Reiniciar agente' });
-    await userEvent.click(second!);
+    await user.click(second!);
     expect(second).toBeDisabled();
     expect(first).toBeDisabled();
-    await userEvent.click(second!);
+    await user.click(second!);
     expect(restart).toHaveBeenCalledTimes(1);
   });
 
@@ -129,7 +134,7 @@ describe('CardChain', () => {
     renderWithProviders(<CardChain cardId="card-1" />);
 
     const [, coder] = await screen.findAllByRole('button', { name: 'Reiniciar agente' });
-    await userEvent.click(coder!);
+    await user.click(coder!);
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(load.mock.calls.length).toBeGreaterThan(1);
   });

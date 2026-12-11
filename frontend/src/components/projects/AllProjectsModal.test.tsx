@@ -1,11 +1,16 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { readRecent, touchRecent } from '../../services/preferences';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
 import { AllProjectsModal } from './AllProjectsModal';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const projects = [
   makeProject({ id: 'p1', name: 'Demo' }),
@@ -54,31 +59,31 @@ describe('AllProjectsModal', () => {
     renderModal();
     await screen.findByText('Ágil Board');
     const search = screen.getByRole('searchbox');
-    await userEvent.type(search, 'agil');
+    await user.type(search, 'agil');
     expect(rows()).toHaveLength(1);
     expect(screen.getByText('Ágil Board')).toBeInTheDocument();
-    await userEvent.clear(search);
-    await userEvent.type(search, 'AGIL');
+    await user.clear(search);
+    await user.type(search, 'AGIL');
     expect(rows()).toHaveLength(1);
   });
 
   it('says when nothing matches', async () => {
     renderModal();
     await screen.findByText('Ágil Board');
-    await userEvent.type(screen.getByRole('searchbox'), 'zzz');
+    await user.type(screen.getByRole('searchbox'), 'zzz');
     expect(screen.getByText('Nenhum projeto corresponde à busca.')).toBeInTheDocument();
   });
 
   it('opens a project keeping the current section', async () => {
     const { onClose } = renderModal();
-    await userEvent.click(await screen.findByRole('button', { name: 'Ágil Board' }));
+    await user.click(await screen.findByRole('button', { name: 'Ágil Board' }));
     expect(onClose).toHaveBeenCalled();
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p2/settings/agents');
   });
 
   it('starts project creation', async () => {
     const { onCreateProject } = renderModal();
-    await userEvent.click(screen.getByRole('button', { name: /novo projeto/i }));
+    await user.click(screen.getByRole('button', { name: /novo projeto/i }));
     expect(onCreateProject).toHaveBeenCalled();
   });
 
@@ -96,7 +101,7 @@ describe('AllProjectsModal', () => {
     renderWithProviders(<AllProjectsModal onClose={onClose} onCreateProject={vi.fn()} />, { route: '/settings/tokens' });
     await screen.findByText('Ágil Board');
     await waitFor(() => expect(within(rows()[0]!).getByText('Atual')).toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Ágil Board' }));
+    await user.click(screen.getByRole('button', { name: 'Ágil Board' }));
     expect(onClose).toHaveBeenCalled();
     expect(screen.getByTestId('location')).toHaveTextContent('/settings/tokens');
     expect(readRecent('anonymous')[0]).toBe('p2');

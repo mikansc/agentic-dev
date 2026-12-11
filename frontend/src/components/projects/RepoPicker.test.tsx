@@ -1,11 +1,16 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { GitHubRepository, GitHubRepositoryList } from '../../types/api';
 import { ProjectForm } from './ProjectForm';
 import { RepoPicker } from './RepoPicker';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 const DEMO: GitHubRepository = {
   full_name: 'acme/demo',
@@ -44,9 +49,9 @@ describe('RepoPicker', () => {
     const onChange = vi.fn();
     renderWithProviders(<RepoPicker value={null} onChange={onChange} />);
     expect(await screen.findByRole('option', { name: /acme\/demo/ })).toHaveTextContent('privado');
-    await userEvent.type(screen.getByLabelText('Buscar repositório'), 'LIB');
+    await user.type(screen.getByLabelText('Buscar repositório'), 'LIB');
     expect(screen.queryByRole('option', { name: /acme\/demo/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('option', { name: /acme\/lib/ }));
+    await user.click(screen.getByRole('option', { name: /acme\/lib/ }));
     expect(onChange).toHaveBeenCalledWith(LIB);
   });
 
@@ -56,7 +61,7 @@ describe('RepoPicker', () => {
     const link = await screen.findByRole('link', { name: /Instale ou configure o app/ });
     expect(link).toHaveAttribute('href', 'https://github.com/apps/agentic-dev/installations/new');
     expect(link).toHaveAttribute('target', '_blank');
-    await userEvent.click(screen.getByRole('button', { name: 'Atualizar lista' }));
+    await user.click(screen.getByRole('button', { name: 'Atualizar lista' }));
     expect(listRepos).toHaveBeenCalledTimes(2);
   });
 
@@ -73,7 +78,7 @@ describe('RepoPicker', () => {
       .mockRejectedValueOnce(apiError(503, 'github_unavailable'))
       .mockResolvedValue(list());
     renderWithProviders(<RepoPicker value={null} onChange={() => {}} />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }));
+    await user.click(await screen.findByRole('button', { name: 'Tentar de novo' }));
     expect(await screen.findByRole('option', { name: /acme\/demo/ })).toBeInTheDocument();
     expect(listRepos).toHaveBeenCalledTimes(2);
   });
@@ -93,11 +98,11 @@ describe('ProjectForm', () => {
     const create = vi.spyOn(api, 'createProject').mockResolvedValue({} as never);
     renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />);
     expect(screen.queryByPlaceholderText(/github.com\/org\/repo/)).not.toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Nome'), 'Demo');
+    await user.type(screen.getByLabelText('Nome'), 'Demo');
     expect(screen.getByRole('button', { name: 'Criar projeto' })).toBeDisabled();
-    await userEvent.click(await screen.findByRole('option', { name: /acme\/demo/ }));
+    await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
     expect(screen.getByLabelText('Branch base')).toHaveValue('trunk');
-    await userEvent.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
     expect(create).toHaveBeenCalledWith({
       name: 'Demo',
       repo_url: 'https://github.com/acme/demo',
@@ -110,9 +115,9 @@ describe('ProjectForm', () => {
     vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(list());
     vi.spyOn(api, 'createProject').mockRejectedValue(apiError(403, 'repo_access_denied'));
     renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />);
-    await userEvent.type(screen.getByLabelText('Nome'), 'Demo');
-    await userEvent.click(await screen.findByRole('option', { name: /acme\/demo/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    await user.type(screen.getByLabelText('Nome'), 'Demo');
+    await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Você não tem acesso a este repositório no GitHub.');
   });
 });

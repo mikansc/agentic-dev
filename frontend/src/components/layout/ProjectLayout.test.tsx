@@ -1,12 +1,17 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { useToast } from '../common/Toast';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
 import type { Project } from '../../types/api';
 import { ProjectLayout } from './ProjectLayout';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 vi.mock('../../hooks/useWebSocket', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/useWebSocket')>();
@@ -48,7 +53,7 @@ describe('ProjectLayout toast', () => {
       { route: '/projects/p1/board' },
     );
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Mostrar toast do projeto' }));
+    await user.click(await screen.findByRole('button', { name: 'Mostrar toast do projeto' }));
     expect(screen.getByTestId('toast')).toHaveTextContent('Toast do projeto');
   });
 });

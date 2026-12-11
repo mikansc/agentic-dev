@@ -1,11 +1,16 @@
 import { act, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeRun, renderWithProviders } from '../../test/utils';
+import { makeRun, renderWithProviders, setupUser } from '../../test/utils';
 import type { RunUsage } from '../../types/api';
 import { AgentRunList, CardRuns } from './AgentRunList';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 describe('AgentRunList', () => {
   it('groups steps by job, latest first, with answer, skills and warnings', async () => {
@@ -121,7 +126,7 @@ describe('AgentRunList', () => {
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /entrada recebida do passo anterior/i }));
+    await user.click(screen.getByRole('button', { name: /entrada recebida do passo anterior/i }));
     expect(screen.getByText(/from A/)).toBeInTheDocument();
   });
 
@@ -189,7 +194,7 @@ describe('AgentRunList', () => {
     it('opens the call detail of the run when the link is followed (CA-07)', async () => {
       const runs = [makeRun({ status: 'success', usage: usage(), usage_record_id: 'call-9' })];
       renderWithProviders(<AgentRunList runs={runs} showUsage projectId="p1" />, { route: '/projects/p1/board' });
-      await userEvent.click(screen.getByRole('link', { name: 'Ver chamada em Consumo' }));
+      await user.click(screen.getByRole('link', { name: 'Ver chamada em Consumo' }));
       expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/usage/calls/call-9');
     });
 

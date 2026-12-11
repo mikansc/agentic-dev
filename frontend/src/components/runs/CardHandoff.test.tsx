@@ -1,12 +1,17 @@
 import { act, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeCard, renderWithProviders } from '../../test/utils';
+import { makeCard, renderWithProviders, setupUser } from '../../test/utils';
 import type { CardHandoff as Handoff, CardHandoffs } from '../../types/api';
 import { CardHandoff, EMPTY_NO_HANDOFF, EMPTY_NO_PRODUCERS, RUNNING_CONFLICT } from './CardHandoff';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 function handoff(overrides: Partial<Handoff> = {}): Handoff {
   return {
@@ -67,7 +72,7 @@ describe('CardHandoff', () => {
     expect(screen.getByText('Testes de UI')).toBeInTheDocument();
     expect(screen.getByText('Nenhum')).toBeInTheDocument();
     expect(screen.getByText(/v2 · humano · Ana/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    await user.click(screen.getByRole('button', { name: 'JSON' }));
     expect(JSON.parse(screen.getByTestId('handoff-json').textContent ?? '')).toEqual(handoff().content);
   });
 
@@ -77,9 +82,9 @@ describe('CardHandoff', () => {
       .spyOn(api, 'getCardHandoffVersion')
       .mockResolvedValue(handoff({ id: 'h1', version: 1, origin: 'agent', edited_by: null, content: { summary: 'Primeira', decisions: [], pending: [], risks: [] } }));
     renderWithProviders(<CardHandoff card={card} />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Versões (2)' }));
+    await user.click(await screen.findByRole('button', { name: 'Versões (2)' }));
     const list = screen.getByRole('list', { name: 'Versões do handoff' });
-    await userEvent.click(within(list).getByRole('button', { name: /v1 · agente/ }));
+    await user.click(within(list).getByRole('button', { name: /v1 · agente/ }));
     expect(getVersion).toHaveBeenCalledWith('card-1', 'doing', 1);
     expect(await screen.findByText('Primeira')).toBeInTheDocument();
     expect(screen.getByText('Versão antiga (somente leitura).')).toBeInTheDocument();
@@ -90,11 +95,11 @@ describe('CardHandoff', () => {
     vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs());
     const create = vi.spyOn(api, 'createCardHandoff').mockResolvedValue(handoff({ version: 3 }));
     renderWithProviders(<CardHandoff card={card} />);
-    await userEvent.click(await screen.findByRole('button', { name: /Editar/ }));
+    await user.click(await screen.findByRole('button', { name: /Editar/ }));
     const item = screen.getByRole('textbox', { name: 'Pendências 1' });
-    await userEvent.clear(item);
-    await userEvent.type(item, 'Testes E2E');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.clear(item);
+    await user.type(item, 'Testes E2E');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(create).toHaveBeenCalledWith('card-1', 'doing', {
       summary: 'Login pronto',
       decisions: ['JWT'],
@@ -107,14 +112,14 @@ describe('CardHandoff', () => {
     vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs());
     const create = vi.spyOn(api, 'createCardHandoff').mockRejectedValue(conflict());
     renderWithProviders(<CardHandoff card={card} />);
-    await userEvent.click(await screen.findByRole('button', { name: /Editar/ }));
+    await user.click(await screen.findByRole('button', { name: /Editar/ }));
     const summary = screen.getByRole('textbox', { name: 'Resumo' });
-    await userEvent.clear(summary);
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.clear(summary);
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(screen.getByRole('alert')).toHaveTextContent('O resumo não pode ficar vazio.');
     expect(create).not.toHaveBeenCalled();
-    await userEvent.type(summary, 'Outro resumo');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(summary, 'Outro resumo');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(await screen.findByText(RUNNING_CONFLICT)).toBeInTheDocument();
   });
 
@@ -130,10 +135,10 @@ describe('CardHandoff', () => {
     const create = vi.spyOn(api, 'createCardHandoff').mockResolvedValue(handoff({ version: 1 }));
     renderWithProviders(<CardHandoff card={card} />);
     expect(await screen.findByText(EMPTY_NO_HANDOFF)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Criar handoff/ }));
+    await user.click(screen.getByRole('button', { name: /Criar handoff/ }));
     expect(screen.getByRole('combobox', { name: 'Coluna do handoff' })).toHaveValue('doing');
-    await userEvent.type(screen.getByRole('textbox', { name: 'Resumo' }), 'Feito à mão');
-    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await user.type(screen.getByRole('textbox', { name: 'Resumo' }), 'Feito à mão');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
     expect(create).toHaveBeenCalledWith('card-1', 'doing', { summary: 'Feito à mão', decisions: [], pending: [], risks: [] });
   });
 
