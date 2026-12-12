@@ -304,6 +304,20 @@ KANBAN_CALLS = [
     Call("create_card", {"project_id": P, "title": "Login"}, "POST", f"/projects/{P}/cards", body={"title": "Login"}),
     Call(
         "create_card",
+        {"project_id": P, "title": "Login", "type": "bug"},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Login", "type": "bug"},
+    ),
+    Call(
+        "create_card",
+        {"project_id": P, "title": "Login", "type": None},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Login"},
+    ),
+    Call(
+        "create_card",
         {"project_id": P, "title": "Login", "board_id": "SPEC"},
         "POST",
         f"/projects/{P}/cards",
@@ -340,6 +354,14 @@ KANBAN_CALLS = [
         "PATCH",
         f"/cards/{C}",
         body={"description": "Texto", "epic_id": E},
+    ),
+    Call("update_card", {"card_id": C, "type": "bug"}, "PATCH", f"/cards/{C}", body={"type": "bug"}),
+    Call(
+        "update_card",
+        {"card_id": C, "title": "Novo", "type": "study"},
+        "PATCH",
+        f"/cards/{C}",
+        body={"title": "Novo", "type": "study"},
     ),
     Call("update_card", {"card_id": C, "unlink": True}, "PATCH", f"/cards/{C}", body={"epic_id": None}),
     Call("delete_card", {"card_id": C, "confirm": True}, "DELETE", f"/cards/{C}", response=None),
@@ -920,6 +942,71 @@ async def test_update_card_refuses_invalid_combinations(mcp: Client, mock_api: M
     is_error, text = await call(mcp, "update_card", arguments)
     assert is_error and text.startswith("validacao:")
     assert mock_api.requests == []
+
+
+async def test_card_type_is_documented_and_forwarded(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    for name in ("create_card", "update_card"):
+        description = catalog[name].description or ""
+        for value in ("task", "epic", "bug", "study"):
+            assert value in description, (name, value)
+        prop = catalog[name].input_schema["properties"]["type"]
+        assert "tipo do card" in prop["description"].lower(), name
+        for value in ("task", "epic", "bug", "study"):
+            assert value in prop["description"], (name, value)
+    update = catalog["update_card"].description or ""
+    # The exception is explicit: type alone edits archived cards without confirm; the rest stays
+    # restricted to an idle Backlog card.
+    for term in ("qualquer coluna", "arquivado", "sem confirm", "Backlog"):
+        assert term in update, term
+
+    is_error, text = await call(mcp, "update_card", {"card_id": C, "type": "bug"})
+    assert not is_error, text
+    assert mock_api.last.body == {"type": "bug"}
+    assert (mock_api.last.method, mock_api.last.path) == ("PATCH", f"/cards/{C}")
+
+
+async def test_update_card_type_null_alone_is_refused_as_omitted(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "update_card", {"card_id": C, "type": None})
+    assert is_error
+    assert text.startswith("validacao: informe ao menos um de title, description, type, epic_id ou unlink=true")
+    assert mock_api.requests == []
+
+
+@pytest.mark.parametrize("value", ["spike", ""])
+async def test_invalid_card_type_becomes_validacao(
+    mcp: Client, mock_api: MockApi, value: str
+) -> None:
+    mock_api.respond(
+        f"PATCH /cards/{C}",
+        {
+            "detail": [
+                {
+                    "loc": ["body", "type"],
+                    "msg": "Input should be 'task', 'epic', 'bug' or 'study'",
+                    "type": "enum",
+                }
+            ]
+        },
+        status=422,
+    )
+    is_error, text = await call(mcp, "update_card", {"card_id": C, "type": value})
+    assert is_error and text.startswith("validacao: ")
+    payload = json.loads(text.partition("\n")[2])
+    assert payload["status"] == 422
+    assert payload["detalhes"]["campos"] == [
+        {"campo": "type", "regra": "Input should be 'task', 'epic', 'bug' or 'study'"}
+    ]
+    assert mock_api.last.body == {"type": value}
+
+    mock_api.respond(
+        f"POST /projects/{P}/cards",
+        [{"loc": ["body", "type"], "msg": "Input should be 'task', 'epic', 'bug' or 'study'"}],
+        status=422,
+    )
+    is_error, text = await call(mcp, "create_card", {"project_id": P, "title": "T", "type": value})
+    assert is_error and text.startswith("validacao: ")
+    assert mock_api.last.body == {"title": "T", "type": value}
 
 
 async def test_update_agent_refuses_model_id_with_clear_model(mcp: Client, mock_api: MockApi) -> None:

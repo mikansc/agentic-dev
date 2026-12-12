@@ -30,6 +30,7 @@ HandoffItems = Annotated[list[str], Field(description="Itens da lista (texto nã
 
 CONFIRM_DELETE = "excluir é definitivo; confirme com confirm=true após verificar com o usuário"
 NOT_EDITABLE = "só cards no Backlog, sem execução em andamento ou em fila; caso contrário a resposta é conflito/card_not_editable"
+TYPE_VALUES = "task (Tarefa), epic (Épico), bug (Bug) e study (Estudo)"
 
 
 def register(mcp: MCPServer, client: ApiClient) -> None:
@@ -38,7 +39,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Cria um card no Backlog de um quadro Kanban do projeto (board_id; omitido, o quadro padrão). Informe "
-            "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso. "
+            "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso. O tipo do card "
+            f"vem em type: {TYPE_VALUES}; omitido, a API cria task (Tarefa). "
             "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
             "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada."
         ),
@@ -47,6 +49,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         project_id: ProjectId,
         title: Annotated[str, Field(description="Título do card (1 a 300 caracteres).")],
         description: Annotated[str | None, Field(description="Descrição do card, em markdown.")] = None,
+        type: Annotated[
+            str | None,
+            Field(description=f"Tipo do card: {TYPE_VALUES}; omitido, Tarefa (task)."),
+        ] = None,
         epic_id: Annotated[
             str | None, Field(description="Épico ativo do projeto ao qual vincular o card (UUID); omita para card avulso.")
         ] = None,
@@ -63,6 +69,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         body = {
             "title": title,
             "description": description,
+            "type": type,
             "epic_id": epic_id,
             "agentic_execution": agentic_execution,
             "board_id": board,
@@ -74,7 +81,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Edita título e descrição de um card e cria, troca ou remove o vínculo com um épico ativo. Vale "
+            "Edita título, descrição, tipo e o vínculo com um épico ativo (cria, troca ou remove). O tipo vem em "
+            f"type: {TYPE_VALUES}. Um payload só com type reclassifica o card em qualquer coluna e status, inclusive "
+            "card arquivado, sem confirm; com type e outro campo, vale "
             f"{NOT_EDITABLE}. Envie só o que muda."
         ),
     )
@@ -82,6 +91,15 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         card_id: CardId,
         title: Annotated[str | None, Field(description="Novo título (1 a 300 caracteres).")] = None,
         description: Annotated[str | None, Field(description="Nova descrição, em markdown.")] = None,
+        type: Annotated[
+            str | None,
+            Field(
+                description=(
+                    f"Novo tipo do card: {TYPE_VALUES}. Só type vale em qualquer coluna e status, inclusive card "
+                    "arquivado; com outros campos, vale a regra do Backlog."
+                )
+            ),
+        ] = None,
         epic_id: Annotated[
             str | None, Field(description="Épico ativo do mesmo projeto ao qual vincular o card (UUID).")
         ] = None,
@@ -96,13 +114,13 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "use epic_id ou unlink=true, não os dois",
                 detalhes={"campos": [{"campo": "unlink", "regra": "não combina com epic_id"}]},
             )
-        body: dict[str, Any] = {"title": title, "description": description, "epic_id": epic_id}
+        body: dict[str, Any] = {"title": title, "description": description, "type": type, "epic_id": epic_id}
         if unlink:
             body["epic_id"] = None
         if not unlink and all(value is None for value in body.values()):
             raise ToolError(
                 "validacao",
-                "informe ao menos um de title, description, epic_id ou unlink=true",
+                "informe ao menos um de title, description, type, epic_id ou unlink=true",
                 detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
             )
         card_id = await resolve_card(client, card_id, project_id)
