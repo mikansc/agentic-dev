@@ -41,6 +41,30 @@ describe('AgentRunList', () => {
     expect(within(previous!).getByText('exit 1')).toBeInTheDocument();
   });
 
+  it('shows the effort from the snapshot next to the step agent, and nothing when absent (D13)', () => {
+    const runs = [
+      makeRun({
+        id: 'n1',
+        job_id: 'new',
+        step_index: 0,
+        agent_snapshot: { ...makeRun().agent_snapshot, effort: 'high' },
+      }),
+      makeRun({
+        id: 'n2',
+        job_id: 'new',
+        step_index: 1,
+        agent_snapshot: { ...makeRun().agent_snapshot, name: 'Docs' },
+      }),
+    ];
+    renderWithProviders(<AgentRunList runs={runs} />);
+
+    const [latest] = screen.getAllByRole('region');
+    const steps = within(latest!).getAllByRole('listitem');
+    expect(within(steps[0]!).getByText('high')).toBeInTheDocument();
+    expect(within(steps[1]!).queryByText('high')).not.toBeInTheDocument();
+    expect(screen.getAllByText('high')).toHaveLength(1);
+  });
+
   it('shows the board each job ran in, origin and destination (D8)', () => {
     const runs = [
       makeRun({ id: 'n1', job_id: 'new', board_id: 'b2', board_prefix: 'SPEC', board_name: 'Speckit' }),

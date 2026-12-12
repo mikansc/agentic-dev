@@ -107,6 +107,7 @@ def test_turn_is_dispatched_with_the_discover_agent(client: TestClient) -> None:
     assert idea["title"] == "Exportar relatórios"
     assert idea["active_turn"]["status"] == "running" and idea["active_turn"]["kind"] == "chat"
     assert idea["active_turn"]["agent_name"] == "Discover"
+    assert idea["active_turn"]["effort"] is None
     assert dispatch["type"] == "DISCOVER_DISPATCH"
     assert (dispatch["idea_id"], dispatch["turn_id"], dispatch["kind"]) == (idea["id"], idea["active_turn"]["id"], "chat")
     assert (dispatch["project_name"], dispatch["base_branch"]) == ("Demo", "main")
@@ -140,6 +141,7 @@ def test_discover_dispatch_carries_the_agent_effort_from_the_snapshot(client: Te
         "effortful-model",
         "high",
     )
+    assert idea["active_turn"]["effort"] == "high"
     assert stored_turn(idea["active_turn"]["id"]).agent_snapshot["effort"] == "high"
 
 

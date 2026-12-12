@@ -30,6 +30,9 @@ class RunResult(BaseModel):
     skills_called: list[str]
     started_at: datetime | None
     finished_at: datetime | None
+    # Reasoning effort the run's snapshot recorded (epic f075e931, D13); None for runs without one
+    # and for reports snapshotted before the epic.
+    effort: str | None = None
 
 
 class RunSummaryItem(BaseModel):
