@@ -3,7 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
 import { theme } from '../../styles/theme';
-import { PageHeader, Panel, Row, SectionHeader, Stack } from './layout';
+import { PageContainer, PageHeader, Panel, Row, SectionHeader, Stack } from './layout';
 
 /** Renderiza no servidor e devolve as tags `<style data-styled>` emitidas. */
 function cssOf(ui: ReactElement) {
@@ -86,6 +86,21 @@ describe('layout primitives', () => {
     expect(row.tagName).toBe('DIV');
     expect(row).not.toHaveAttribute('$gap');
     expect(row).not.toHaveAttribute('$align');
+  });
+
+  it('PageContainer is a 1000px-wide centered flex column with a 16px gap', () => {
+    const css = cssOf(<PageContainer>conteúdo</PageContainer>);
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('gap:16px');
+    expect(css).toContain('width:100%');
+    expect(css).toContain('max-width:1000px');
+    expect(css).toContain('margin:0 auto');
+
+    const { container } = renderWithTheme(<PageContainer>conteúdo</PageContainer>);
+    const page = container.firstElementChild as HTMLElement;
+    expect(page.tagName).toBe('DIV');
+    expect(page).toHaveTextContent('conteúdo');
   });
 
   it('Panel keeps the surface defaults and renders a section', () => {
