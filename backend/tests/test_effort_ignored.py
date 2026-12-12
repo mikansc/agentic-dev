@@ -5,20 +5,29 @@ execução e sobrevive ao AGENT_RUN_FINISHED, que passa a somar os warnings do r
 """
 
 import contextlib
+import uuid
 from collections.abc import Iterator
 from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.orchestrator import EFFORT_IGNORED_MESSAGE
+from app.models import AgentRun, Epic
+from app.services.orchestrator import EFFORT_IGNORED_MESSAGE, orchestrator
 from tests.conftest import (
     RUNNER_REPOS,
+    get_user,
     make_agent,
+    make_idea,
     make_project,
+    run_db,
+    run_in_app,
     set_column_pipelines,
     sync_runner,
 )
 from tests.test_models_api import make_model
+from tests.test_websocket_protocol import receive_until
 
 EFFORT_WARNING = {"code": "effort_ignored", "detail": ""}
 
@@ -141,3 +150,91 @@ def test_card_step_with_effort_on_protocol_12_gets_no_warning(client: TestClient
 
     assert [run["warnings"] for run in runs(client, card)] == [[]]
     assert logs(client, card) == []
+
+
+def test_epic_card_generation_with_effort_on_old_runner_gets_warning_and_live_log(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, "Effortful", "effortful", available_efforts=["low", "high"])
+    generator = next(
+        a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Gerador de cards"
+    )
+    patched = client.patch(
+        f"/api/v1/projects/{project['id']}/agents/{generator['id']}",
+        json={"model_id": model["id"], "effort": "high"},
+    )
+    assert patched.status_code == 200, patched.text
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "Delivery"}).json()
+
+    requester = get_user().id
+
+    async def queue(session: AsyncSession) -> None:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        row.job_action = "generate_cards"
+        row.requested_by_id = requester
+        await session.commit()
+
+    run_db(queue)
+
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        old_runner_online(client, project, protocol_version=11) as runner,
+    ):
+
+        async def dispatch(session: AsyncSession) -> None:
+            row = await session.get(Epic, uuid.UUID(epic["id"]))
+            assert row is not None
+            await orchestrator.dispatch_epic_job(session, row)
+
+        run_in_app(client, dispatch)
+        line = receive_until(browser, lambda m: m["type"] == "EPIC_LOG")
+        dispatch = runner.receive_json()
+
+    assert dispatch["type"] == "EPIC_DISPATCH"
+    assert [s["effort"] for s in dispatch["steps"]] == ["high"]
+    # Epic logs are live only: the system line is not persisted (D13).
+    assert line == {
+        "type": "EPIC_LOG",
+        "epic_id": epic["id"],
+        "stream": "system",
+        "chunk": f"{EFFORT_IGNORED_MESSAGE}\n",
+    }
+
+    async def warnings(session: AsyncSession) -> list[list[dict[str, str]]]:
+        rows = (
+            await session.scalars(select(AgentRun).where(AgentRun.epic_id == uuid.UUID(epic["id"])))
+        ).all()
+        return [list(run.warnings) for run in rows]
+
+    assert run_db(warnings) == [[EFFORT_WARNING]]
+
+
+def test_discover_turn_with_effort_on_old_runner_gets_a_live_system_line(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, "Effortful", "effortful", available_efforts=["low", "high"])
+    discover_agent = next(
+        a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Discover"
+    )
+    patched = client.patch(
+        f"/api/v1/projects/{project['id']}/agents/{discover_agent['id']}",
+        json={"model_id": model["id"], "effort": "high"},
+    )
+    assert patched.status_code == 200, patched.text
+
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        old_runner_online(client, project, protocol_version=10) as runner,
+    ):
+        idea = make_idea(client, project["id"])
+        dispatch = runner.receive_json()
+        line = receive_until(browser, lambda m: m["type"] == "DISCOVER_LOG")
+
+    assert dispatch["type"] == "DISCOVER_DISPATCH"
+    assert dispatch["step"]["effort"] == "high"
+    # Discover has no AgentRun, so the turn gets only the live log line (D18).
+    assert line == {
+        "type": "DISCOVER_LOG",
+        "idea_id": idea["id"],
+        "turn_id": dispatch["turn_id"],
+        "chunk": f"{EFFORT_IGNORED_MESSAGE}\n",
+    }

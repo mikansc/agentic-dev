@@ -1862,12 +1862,20 @@ class Orchestrator:
             runs = self._pending_runs(
                 epic.project_id, job_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET, specs, epic_id=epic.id
             )
+            ignored = self._ignored_efforts(runner, specs)
+            self._add_effort_ignored_warnings(runs, ignored)
             epic.job_id = job_id
             epic.job_queued_at = None
             epic.waiting_clone_at = None
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
+            # Epic jobs have no persisted log: the warning reaches the live log only (D13).
+            for _ in ignored:
+                await self.connections.broadcast(
+                    epic.project_id,
+                    EpicLogEvent(epic_id=epic.id, stream=LogStream.SYSTEM, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"),
+                )
             runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id)
             if not await self.connections.send_to_runner(runner, message):
                 runner.active_jobs.pop(job_id, None)
@@ -2100,6 +2108,14 @@ class Orchestrator:
         if not sent:
             error = "Falha ao contatar o Local Runner" if runner is not None else discover_service.NO_RUNNER
             await self._fail_discover_job(session, turn.job_id, error, broadcast=False)
+        elif runner is not None and not runner.supports_effort and step.effort is not None:
+            # Discover has no AgentRun: the warning goes to the live activity log only (D18).
+            await self.connections.broadcast(
+                project.id,
+                DiscoverLogEvent(
+                    idea_id=idea.id, turn_id=turn.id, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"
+                ),
+            )
         await self._broadcast_idea_state(session, idea)
         return sent
 
