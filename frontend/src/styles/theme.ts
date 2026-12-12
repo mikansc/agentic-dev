@@ -15,6 +15,15 @@ export const theme = {
     danger: '#ef5f5f',
     info: '#4fb3d9',
     terminalBg: '#0a0c10',
+    // Cores categóricas dos tipos de card (D8/D10): ficam fora de primary e das cores
+    // operacionais, que continuam reservadas a estado do sistema pela Semantic Signal Rule.
+    // Cada par texto/fundo é isolado da superfície para o tema claro trocar só estes tokens.
+    cardType: {
+      task: { text: '#b8c2d0', background: 'rgba(184, 194, 208, 0.14)' },
+      epic: { text: '#c4b5fd', background: 'rgba(196, 181, 253, 0.16)' },
+      bug: { text: '#f0abfc', background: 'rgba(240, 171, 252, 0.16)' },
+      study: { text: '#5eead4', background: 'rgba(94, 234, 212, 0.16)' },
+    },
   },
   radii: { sm: '6px', md: '10px', lg: '14px', pill: '999px', full: '50%' },
   space: (n: number) => `${n * 4}px`,
