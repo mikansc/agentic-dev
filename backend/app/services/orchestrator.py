@@ -1399,7 +1399,17 @@ class Orchestrator:
                 agent_id=spec.agent_id,
                 agent_snapshot=spec.model_dump(
                     mode="json",
-                    include={"name", "model", "harness", "prompt", "skills", "command", "can_write", "version"},
+                    include={
+                        "name",
+                        "model",
+                        "harness",
+                        "prompt",
+                        "skills",
+                        "command",
+                        "can_write",
+                        "effort",
+                        "version",
+                    },
                 ),
                 output="",
                 skills_called=[],

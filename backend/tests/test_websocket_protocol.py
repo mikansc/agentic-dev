@@ -24,7 +24,16 @@ from app.schemas.ws_messages import (
     runner_message_adapter,
 )
 from app.services.connection_manager import manager
-from tests.conftest import RUNNER_REPOS, AGENT, make_project, put_inline_pipeline, run_db, sign_in
+from tests.conftest import (
+    RUNNER_REPOS,
+    AGENT,
+    make_agent,
+    make_project,
+    put_inline_pipeline,
+    run_db,
+    sign_in,
+)
+from tests.test_models_api import make_model
 
 
 def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
@@ -202,6 +211,35 @@ def test_job_dispatch_carries_previous_output_and_partial_steps() -> None:
     dumped = JobDispatch(**base, previous_output="plan").model_dump(mode="json")
     assert dumped["previous_output"] == "plan"
     assert [s["step_index"] for s in dumped["steps"]] == [1]
+
+
+def test_job_dispatch_carries_the_effort_and_persists_it_in_the_snapshot(client: TestClient) -> None:
+    """D7: the step effort travels in JOB_DISPATCH and in the persisted `agent_snapshot`; absent is null."""
+    project = make_project(client)
+    model = make_model(client, "Effortful", "effortful-model", available_efforts=["low", "high"])
+    effortful = make_agent(client, project["id"], name="Effortful Dev", model_id=model["id"], effort="high")
+    plain = make_agent(client, project["id"], name="Plain Dev")
+    put_inline_pipeline(
+        client,
+        project["id"],
+        columns={"doing": {"agents": [{"name": effortful["name"]}, {"name": plain["name"]}]}},
+    )
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        assert moved.status_code == 200, moved.text
+        dispatch = runner.receive_json()
+
+    assert dispatch["type"] == "JOB_DISPATCH"
+    assert [(s["name"], s["effort"]) for s in dispatch["steps"]] == [("Effortful Dev", "high"), ("Plain Dev", None)]
+    runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert [(r["agent_snapshot"]["name"], r["agent_snapshot"]["effort"]) for r in runs] == [
+        ("Effortful Dev", "high"),
+        ("Plain Dev", None),
+    ]
 
 
 def test_first_message_must_be_register(client: TestClient) -> None:
