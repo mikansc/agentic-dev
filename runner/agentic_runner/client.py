@@ -32,8 +32,9 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v8: one session per machine serving the projects cloned under the root folder, `repos` and RUNNER_REPOS, D5/D17;
 # v9: CLONE_REQUEST / CLONE_PROGRESS / CLONE_RESULT, RUNNER_RESCAN and REPO_STATS, epic 3a00a718, D5;
 # v10: CLI `harnesses` detected in PATH on RUNNER_REGISTER and RUNNER_RESCAN RUNNER_REPOS, feature 035;
-# v11: CLONE_DELETE / CLONE_DELETE_RESULT, with RUNNER_REPOS sent before the result, epic 2866c246, D1).
-PROTOCOL_VERSION = 11
+# v11: CLONE_DELETE / CLONE_DELETE_RESULT, with RUNNER_REPOS sent before the result, epic 2866c246, D1;
+# v12: optional `effort` in each StepSpec, additive and ignored by older runners, epic f075e931, D7).
+PROTOCOL_VERSION = 12
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
