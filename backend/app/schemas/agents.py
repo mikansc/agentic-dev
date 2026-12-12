@@ -47,6 +47,8 @@ class AgentCreate(BaseModel):
     skills: list[str] = Field(default_factory=list)
     command: str | None = None
     can_write: bool = False
+    # One of the model's `available_efforts`; `None` means the agent runs without an explicit effort (D2).
+    effort: str | None = None
 
     strip_text = field_validator("name", "prompt")(_strip_required)
     clean_skills = field_validator("skills")(_unique_skills)
@@ -64,6 +66,8 @@ class AgentUpdate(BaseModel):
     skills: list[str] | None = None
     command: str | None = None
     can_write: bool | None = None
+    # Accepted as null to clear the effort (D2).
+    effort: str | None = None
 
     @field_validator("name", "prompt")
     @classmethod
@@ -101,6 +105,7 @@ class AgentRead(BaseModel):
     skills: list[str]
     command: str | None
     can_write: bool
+    effort: str | None
     version: int
     usage_count: int = 0
     created_at: datetime
