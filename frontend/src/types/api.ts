@@ -203,6 +203,8 @@ export interface AgentInput {
   skills: string[];
   command: string | null;
   can_write: boolean;
+  /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
+  effort: EffortLevel | null;
 }
 
 export interface Agent extends AgentInput {

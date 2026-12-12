@@ -129,6 +129,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     skills: ['review'],
     command: null,
     can_write: false,
+    effort: null,
     version: 1,
     usage_count: 0,
     created_at: '2026-10-24T00:00:00Z',
