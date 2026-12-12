@@ -12,6 +12,7 @@ from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
     OutputParser,
     binary_available,
+    validate_effort,
     validate_model_identifier,
 )
 from agentic_runner.tools.agent_output import (
@@ -279,9 +280,12 @@ class AgyAdapter:
         # FR-016: `--agent-command` / `discover_command` applies exclusively to `claude`.
         _ = command_override
         model = validate_model_identifier(step.get("model"))
+        effort = validate_effort(step.get("effort"), self.effort_levels)
         args: list[str] = ["agy", "--output-format", "stream-json"]
         if model:
             args.extend(["--model", model])
+        if effort:
+            args.extend(["--effort", effort])
         if session_id:
             args.extend(["--resume", session_id])
 
