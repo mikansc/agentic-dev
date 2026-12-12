@@ -48,8 +48,11 @@ def _run(
     name: str = "Analyst",
     seconds: int = 60,
     output: str = "",
+    effort: str | None = None,
 ) -> AgentRun:
     started = T0 + timedelta(minutes=minute) if status not in (AgentRunStatus.PENDING, AgentRunStatus.SKIPPED) else None
+    # Legacy snapshots have no `effort` key; the report then omits it (D13).
+    snapshot = {"name": name, **({"effort": effort} if effort is not None else {})}
     return AgentRun(
         project_id=uuid.UUID(project_id),
         job_id=uuid.uuid4(),
@@ -59,7 +62,7 @@ def _run(
         target=target,
         step_index=0,
         agent_id=uuid.UUID(agent_id) if agent_id else None,
-        agent_snapshot={"name": name},
+        agent_snapshot=snapshot,
         status=status,
         output=output,
         started_at=started,
@@ -146,6 +149,21 @@ def test_cards_carry_their_latest_runs_per_column(client: TestClient) -> None:
     assert latest == {("doing", "Dev"): "try 2", ("review", "Reviewer"): "ok"}
     summary = {(s["scope"], s["target"]): s["total"] for s in report["run_summary"]}
     assert summary == {("column", "doing"): 2, ("column", "review"): 1}
+
+
+def test_latest_runs_carry_the_snapshot_effort_and_omit_it_when_absent(client: TestClient) -> None:
+    """D13: the report exposes the effort of the run's snapshot, and nothing for legacy snapshots."""
+    project_id, epic = _create(client)
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Login page"}).json()
+    _add(
+        _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=card["id"], target="doing", name="Dev", effort="high"),
+        _run(project_id, AgentRunStatus.SUCCESS, 1, card_id=card["id"], target="review", name="Reviewer"),
+    )
+    latest = {
+        (r["target"], r["agent_name"]): r["effort"]
+        for r in _report(client, project_id, epic["id"])["cards"][0]["latest_runs"]
+    }
+    assert latest == {("doing", "Dev"): "high", ("review", "Reviewer"): None}
 
 
 def test_archive_header_and_history(client: TestClient) -> None:
