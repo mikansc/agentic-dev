@@ -265,6 +265,26 @@ describe('ModelFormDialog', () => {
       });
     });
 
+    it('keeps the dialog open and reports how many agents were adjusted', async () => {
+      vi.spyOn(api, 'updateModel').mockResolvedValue(
+        makeModel({ available_efforts: ['low'], adjusted_agents: 2 }),
+      );
+      const { onClose } = renderForm(makeModel({ available_efforts: ['low', 'high'] }));
+
+      await user.click(screen.getByRole('checkbox', { name: 'high' }));
+      await save();
+
+      expect(
+        await screen.findByText('2 agentes usavam níveis de esforço removidos e tiveram o esforço limpo.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Salvar' })).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+
+      const closeButtons = screen.getAllByRole('button', { name: 'Fechar' });
+      await user.click(closeButtons[closeButtons.length - 1]!);
+      expect(onClose).toHaveBeenCalled();
+    });
+
     it('shows an invalid level reported by the API on the efforts field', async () => {
       vi.spyOn(api, 'createModel').mockRejectedValue(
         apiError(422, {
