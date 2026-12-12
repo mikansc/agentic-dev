@@ -11,6 +11,7 @@ import { isRunnerPath, isSettingsPath, parseProjectPath, RUNNER_PATH } from '../
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { OperationsStrip } from '../operations/OperationsStrip';
+import { PageContainer } from '../ui';
 import { CommandPalette } from './CommandPalette';
 import { Navbar } from './Navbar';
 import { ShellContext, type CommandAction, type ProjectStatus } from './ShellContext';
@@ -113,7 +114,9 @@ export function AppShell() {
             <div />
           )}
           <Main>
-            <Outlet />
+            <PageContainer>
+              <Outlet />
+            </PageContainer>
           </Main>
         </Body>
         {viewingAll && (

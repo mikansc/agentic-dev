@@ -27,7 +27,6 @@ const Form = styled.form`
   display: flex;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(3)};
-  max-width: 900px;
 `;
 
 const Preview = styled.div`

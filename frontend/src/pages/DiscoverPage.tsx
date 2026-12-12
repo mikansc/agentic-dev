@@ -10,7 +10,7 @@ export function DiscoverPage() {
   const { project } = useProjectContext();
   useDocumentTitle(SECTION_LABELS.discover, project.name);
   return (
-    <Stack $gap={4} $maxWidth={900}>
+    <Stack $gap={4}>
       <IdeaComposer projectId={project.id} />
       <IdeaList projectId={project.id} />
     </Stack>

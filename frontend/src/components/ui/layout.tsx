@@ -48,6 +48,22 @@ export const Row = styled.div<RowProps>`
   flex-wrap: ${({ $wrap = true }) => ($wrap ? 'wrap' : 'nowrap')};
 `;
 
+/** Largura máxima do conteúdo centralizado das páginas. */
+export const PAGE_MAX_WIDTH = 1000;
+
+/**
+ * Container central das páginas: limita o conteúdo a 1000px e o centraliza
+ * na área de scroll, separando os blocos verticais com o gap do shell.
+ */
+export const PageContainer = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: ${({ theme }) => theme.space(4)};
+  width: 100%;
+  max-width: ${PAGE_MAX_WIDTH}px;
+  margin: 0 auto;
+`;
+
 export interface PanelProps {
   /** Quando informado, transforma o painel em flex-column com este gap (passos de 4px). */
   $gap?: number;
