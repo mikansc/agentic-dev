@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.core.harnesses import get_harness
-from app.models.enums import InstructorMode, ModelHarness
+from app.models.enums import EffortLevel, InstructorMode, ModelHarness
 
 IDENTIFIER_MAX = 200
 
@@ -115,6 +115,8 @@ class ModelRef(BaseModel):
     title: str
     identifier: str
     harness: ModelHarness = ModelHarness.CLAUDE
+    # [] means the model accepts no effort level (RF-07).
+    available_efforts: list[EffortLevel] = Field(default_factory=list)
 
 
 class ModelRead(ModelRef):
@@ -129,6 +131,8 @@ class ModelRead(ModelRef):
     # Agents (of any project) linked to the model.
     usage_count: int = 0
     used_in_settings: bool = False
+    # Agents whose effort was cleared by this edit; only a PATCH reports a count (D4).
+    adjusted_agents: int = 0
     created_at: datetime
     updated_at: datetime
 

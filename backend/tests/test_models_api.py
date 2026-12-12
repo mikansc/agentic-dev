@@ -72,6 +72,8 @@ def test_create_and_list(client: TestClient) -> None:
         "claude",
         0,
     )
+    # A model starts with no effort level available; a PATCH is what reports adjustments (D4).
+    assert (created["available_efforts"], created["adjusted_agents"]) == ([], 0)
     make_model(client, "Haiku", "claude-haiku-4")
     assert [m["title"] for m in client.get(MODELS).json()] == ["Haiku", "Opus"]
 
@@ -121,7 +123,13 @@ def test_agents_read_the_model_object_and_reject_unknown_ids(client: TestClient)
     project = make_project(client)
     model = make_model(client)
     agent = linked_agent(client, project["id"], model)
-    expected = {"id": model["id"], "title": "Sonnet", "identifier": "claude-sonnet-4", "harness": "claude"}
+    expected = {
+        "id": model["id"],
+        "title": "Sonnet",
+        "identifier": "claude-sonnet-4",
+        "harness": "claude",
+        "available_efforts": [],
+    }
     assert (agent["model_id"], agent["model"]) == (model["id"], expected)
     listed = {a["id"]: a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json()}
     assert listed[agent["id"]]["model"] == expected
