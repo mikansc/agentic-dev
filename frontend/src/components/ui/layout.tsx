@@ -49,7 +49,7 @@ export const Row = styled.div<RowProps>`
 `;
 
 /** Largura máxima do conteúdo centralizado das páginas. */
-export const PAGE_MAX_WIDTH = 1000;
+export const PAGE_MAX_WIDTH = 1280;
 
 /**
  * Container central das páginas: limita o conteúdo a 1000px e o centraliza
