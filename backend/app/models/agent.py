@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from app.models.usage import UsageRecord
 
 # Fields whose change alters what the runner executes; editing any of them bumps `Agent.version`.
-EXECUTION_FIELDS = ("model_id", "prompt", "skills", "command", "can_write")
+EXECUTION_FIELDS = ("model_id", "prompt", "skills", "command", "can_write", "effort")
 
 
 class Agent(UUIDPrimaryKey, Timestamps, Base):
@@ -62,6 +62,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
             "skills": list(self.skills),
             "command": self.command,
             "can_write": self.can_write,
+            "effort": self.effort,
             "version": self.version,
         }
 

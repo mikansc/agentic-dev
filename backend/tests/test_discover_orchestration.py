@@ -243,6 +243,63 @@ def test_same_model_and_profile_keeps_resuming_the_session(client: TestClient) -
     assert dispatch["session_id"] == "sess-1"
 
 
+def test_changing_the_effort_bumps_the_version_and_keeps_resuming_the_session(client: TestClient) -> None:
+    project = make_project(client)
+
+    async def create_model_with_efforts(session: AsyncSession) -> uuid.UUID:
+        model = ModelCatalogEntry(
+            title="Effort model",
+            identifier="effort-model",
+            available_efforts=["low", "high"],
+        )
+        session.add(model)
+        await session.commit()
+        return model.id
+
+    model = run_db(create_model_with_efforts)
+
+    async def assign(session: AsyncSession) -> None:
+        await session.execute(
+            update(Agent).where(Agent.project_id == uuid.UUID(project["id"])).values(model_id=model)
+        )
+        await session.commit()
+
+    run_db(assign)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar PDF")
+        runner.receive_json()
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-1")
+        discover_agent = next(
+            a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Discover"
+        )
+        changed = client.patch(
+            f"/api/v1/projects/{project['id']}/agents/{discover_agent['id']}", json={"effort": "high"}
+        ).json()
+        assert (changed["effort"], changed["version"]) == ("high", 2)
+
+        requester = get_user().id
+
+        async def second(session: AsyncSession) -> None:
+            locked = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+            step = await discover.check_can_start_turn(session, locked)
+            message = await discover.add_message(
+                session, locked, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body="Só admins"
+            )
+            turn = await discover.start_turn(
+                session, locked, DiscoverTurnKind.CHAT, message, step, requested_by=requester
+            )
+            assert turn.agent_snapshot["effort"] == "high"
+            await session.commit()
+            await orchestrator.dispatch_discover_turn(session, locked, turn)
+
+        run_in_app(client, second)
+        dispatch = runner.receive_json()
+
+    # Only the effort changed between the turns, so the session is still resumable.
+    assert dispatch["session_id"] == "sess-1"
+    assert dispatch["transcript"] == f"### Usuário\nExportar PDF\n\n### Agente\n{TEXT_REPLY['text']}"
+
+
 def test_legacy_snapshot_without_harness_resumes_claude_session(client: TestClient) -> None:
     project = make_project(client)
     claude_model = make_model(with_profile=False, identifier="sonnet-shared")
