@@ -6,6 +6,7 @@ import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
 import { Button } from '../ui';
 import type { TaskCard } from '../../types/api';
+import { CardTypeChip } from './CardTypeChip';
 import { MoveCardDialog } from './MoveCardDialog';
 import { StatusBadge } from './StatusBadge';
 
@@ -35,6 +36,14 @@ export const CardKey = styled.span`
   font-size: 10px;
   letter-spacing: 0.02em;
   color: ${({ theme }) => theme.colors.textMuted};
+`;
+
+/** Key and type share the row above the title; the type chip sits at the opposite end of the key. */
+const TopLine = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 `;
 
 const Heading = styled.div`
@@ -124,7 +133,10 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
   const currentUserId = useCurrentUserId();
   return (
     <>
-      <CardKey>{card.key}</CardKey>
+      <TopLine>
+        <CardKey>{card.key}</CardKey>
+        <CardTypeChip type={card.type} />
+      </TopLine>
       <Heading>
         <Title>{card.title}</Title>
         <EpicBadge card={card} />
