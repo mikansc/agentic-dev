@@ -5,7 +5,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.harnesses.base import OutputParser, binary_available, validate_model_identifier
+from agentic_runner.harnesses.base import (
+    CLI_EFFORT_LEVELS,
+    OutputParser,
+    binary_available,
+    validate_model_identifier,
+)
 from agentic_runner.tools.agent_output import AgentOutputParser
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
 
@@ -142,6 +147,7 @@ class ClaudeAdapter:
     binary: str = "claude"
     allowed_env_keys: tuple[str, ...] = CLAUDE_ALLOWED_ENV_KEYS
     secret_env_keys: tuple[str, ...] = CLAUDE_SECRET_ENV_KEYS
+    effort_levels: tuple[str, ...] = CLI_EFFORT_LEVELS
 
     def is_available(self) -> bool:
         """Return whether the `claude` CLI is available on `PATH`."""

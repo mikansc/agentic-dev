@@ -8,7 +8,12 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.harnesses.base import OutputParser, binary_available, validate_model_identifier
+from agentic_runner.harnesses.base import (
+    CLI_EFFORT_LEVELS,
+    OutputParser,
+    binary_available,
+    validate_model_identifier,
+)
 from agentic_runner.tools.agent_output import (
     MAX_STEP_TOOLS,
     MAX_STEPS,
@@ -251,6 +256,7 @@ class AgyAdapter:
     binary: str = "agy"
     allowed_env_keys: tuple[str, ...] = ()
     secret_env_keys: tuple[str, ...] = ()
+    effort_levels: tuple[str, ...] = CLI_EFFORT_LEVELS
 
     def is_available(self) -> bool:
         """Return whether the `agy` binary resolves on `PATH`."""
