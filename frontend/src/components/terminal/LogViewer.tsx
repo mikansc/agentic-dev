@@ -8,10 +8,12 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import {
+  CARD_TYPE_LABELS,
   columnLabel,
   FINAL_COLUMN_KEY,
   INITIAL_COLUMN_KEY,
   type CardStatus,
+  type CardType,
   type PipelineStep,
   type TaskCard,
 } from '../../types/api';
@@ -26,7 +28,7 @@ import { CardRuns } from '../runs/AgentRunList';
 import { CardChain } from '../runs/CardChain';
 import { CardHandoff } from '../runs/CardHandoff';
 import { Modal } from '../layout/Modal';
-import { CheckboxField, InlineCode, Notice, Tabs } from '../ui';
+import { CheckboxField, InlineCode, Label, Notice, Select, Tabs } from '../ui';
 import { Terminal } from './Terminal';
 
 // `waiting_slot` and `waiting_clone` stay out: the card starts on its own when a slot frees (feature 028) or the clone
@@ -112,6 +114,18 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
     onError: (err) => setError(errorMessage(err)),
   });
 
+  // The type is independent of the job (D3, D7): the PATCH carries only `type` and the saved card
+  // replaces the local one and the cached board card, without touching jobs, the queue or the column.
+  const changeType = useMutation({
+    mutationFn: (next: CardType) => api.updateCard(card.id, { type: next }),
+    onSuccess: (updated) => {
+      setError(null);
+      setCard(updated);
+      upsertBoardCard(queryClient, updated);
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+
   // Manual dispatch of the column chain (D6): a new execution that leaves the card's flag as it is.
   const run = useMutation({
     mutationFn: () => api.runCard(card.id),
@@ -147,6 +161,25 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         {card.is_archived && <Muted>Arquivado</Muted>}
       </Row>
       <CardRefs card={card} />
+      {!card.is_archived && (
+        <Row>
+          <Label>
+            Tipo
+            <Select
+              $size="sm"
+              value={card.type}
+              disabled={changeType.isPending}
+              onChange={(e) => changeType.mutate(e.target.value as CardType)}
+            >
+              {(Object.keys(CARD_TYPE_LABELS) as CardType[]).map((type) => (
+                <option key={type} value={type}>
+                  {CARD_TYPE_LABELS[type]}
+                </option>
+              ))}
+            </Select>
+          </Label>
+        </Row>
+      )}
       {!card.is_archived && (
         <Row>
           <CheckboxField
