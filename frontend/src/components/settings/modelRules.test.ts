@@ -1,6 +1,6 @@
 import { AxiosError, AxiosHeaders } from 'axios';
-import { makeModel, makeModelUsage, makeProviderProfile } from '../../test/factories';
-import type { HarnessInfo } from '../../types/api';
+import { makeHarness, makeModel, makeModelUsage, makeProviderProfile } from '../../test/factories';
+import type { EffortLevel, HarnessInfo } from '../../types/api';
 import {
   DEFAULT_HARNESSES,
   HARNESS_OPTIONS,
@@ -277,6 +277,19 @@ describe('harness, instructor_mode, settings conflicts and probe formatting', ()
     expect(isCliHarness('claude')).toBe(true);
     expect(isCliHarness('agy')).toBe(true);
     expect(isCliHarness('litellm')).toBe(false);
+  });
+
+  it('declares effort levels matching the backend registry and reads them from HarnessInfo[]', () => {
+    const canonical: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+    expect(getHarnessInfo('claude')?.effort_levels).toEqual(canonical);
+    expect(getHarnessInfo('agy')?.effort_levels).toEqual(canonical);
+    expect(getHarnessInfo('litellm')?.effort_levels).toEqual([]);
+    for (const harness of DEFAULT_HARNESSES) {
+      expect(new Set(harness.effort_levels).size).toBe(harness.effort_levels.length);
+    }
+
+    const custom = makeHarness({ id: 'agy', effort_levels: ['high'] });
+    expect(getHarnessInfo('agy', [custom])?.effort_levels).toEqual(['high']);
   });
 
   it('derives options, labels, compatible profiles and capabilities dynamically from HarnessInfo[]', () => {

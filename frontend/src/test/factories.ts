@@ -12,6 +12,7 @@ import {
   type ProviderProfile,
   type EpicSummary,
   type Epic,
+  type HarnessInfo,
   type Idea,
   type IdeaMessage,
   type IdeaTurn,
@@ -237,8 +238,22 @@ export function makeModel(overrides: Partial<CatalogModel> = {}): CatalogModel {
   };
 }
 
-export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
+/** Harness metadata as served by `GET /harnesses` (epic f075e931, D1); defaults to the `claude` harness. */
+export function makeHarness(overrides: Partial<HarnessInfo> = {}): HarnessInfo {
   return {
+    id: 'claude',
+    label: 'CLI Claude + Plataforma',
+    description: 'Harness de teste',
+    kind: 'cli',
+    profile_policy: 'optional',
+    allowed_providers: ['anthropic'],
+    supports_structured_output: true,
+    effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    ...overrides,
+  };
+}
+
+export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {  return {
     id: 'pp1',
     name: 'GLM',
     provider: 'anthropic',
