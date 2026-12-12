@@ -3,7 +3,9 @@ import { screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { theme } from '../../styles/theme';
 import { makeBoard, makeBoardColumns, makeCard, makeMe, renderWithProviders, setupUser } from '../../test/utils';
+import type { CardType } from '../../types/api';
 import { Card, CardContent } from './Card';
 
 let user: ReturnType<typeof setupUser>;
@@ -38,6 +40,45 @@ describe('CardContent', () => {
   it('shows the readable key of the card above its title (feature 026)', () => {
     renderWithProviders(<CardContent card={makeCard({ key: 'SPEC-7', epic_id: null })} />, client());
     expect(screen.getByText('SPEC-7')).toBeInTheDocument();
+  });
+
+  it('places the type chip in the key row, above the title (D8)', () => {
+    renderWithProviders(<CardContent card={makeCard({ epic_id: null })} />, client());
+    const chip = screen.getByLabelText('Tipo: Tarefa');
+    const title = screen.getByRole('heading', { name: 'Setup auth' });
+    expect(chip.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each<{ type: CardType; label: string }>([
+    { type: 'task', label: 'Tarefa' },
+    { type: 'epic', label: 'Épico' },
+    { type: 'bug', label: 'Bug' },
+    { type: 'study', label: 'Estudo' },
+  ])('shows the $label chip with its own color and data-type (D8)', ({ type, label }) => {
+    renderWithProviders(<CardContent card={makeCard({ type, epic_id: null })} />, client());
+
+    const chip = screen.getByLabelText(`Tipo: ${label}`);
+    expect(chip).toHaveTextContent(label);
+    expect(chip).toHaveAttribute('data-type', type);
+    expect(chip).toHaveStyle({ color: theme.colors.cardType[type].text });
+    expect(getComputedStyle(chip).backgroundColor).toBe(theme.colors.cardType[type].background);
+    expect(screen.getByRole('note', { name: `Tipo: ${label}` })).toBe(chip);
+  });
+
+  it('keeps the type chip distinct from the epic link icon (D8)', () => {
+    renderWithProviders(<CardContent card={makeCard({ type: 'epic', epic_id: 'e1', epic_title: 'Auth' })} />, client());
+
+    const chip = screen.getByLabelText('Tipo: Épico');
+    const icon = screen.getByRole('img', { name: 'Épico: Auth' });
+    expect(chip).not.toBe(icon);
+    expect(chip).toHaveAttribute('data-type', 'epic');
+    expect(icon.querySelector('svg')).not.toBeNull();
+  });
+
+  it('shows the type chip on standalone cards and keeps the epic icon off (D8)', () => {
+    renderWithProviders(<CardContent card={makeCard({ epic_id: null, type: 'study' })} />, client());
+    expect(screen.getByLabelText('Tipo: Estudo')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Épico/)).not.toBeInTheDocument();
   });
 
   it('shows the project-wide queue position of a card waiting for a slot, with an explanation (feature 028)', () => {
