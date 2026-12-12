@@ -8,7 +8,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.harnesses.base import OutputParser, binary_available, validate_model_identifier
+from agentic_runner.harnesses.base import (
+    CLI_EFFORT_LEVELS,
+    OutputParser,
+    binary_available,
+    validate_effort,
+    validate_model_identifier,
+)
 from agentic_runner.tools.agent_output import (
     MAX_STEP_TOOLS,
     MAX_STEPS,
@@ -251,6 +257,7 @@ class AgyAdapter:
     binary: str = "agy"
     allowed_env_keys: tuple[str, ...] = ()
     secret_env_keys: tuple[str, ...] = ()
+    effort_levels: tuple[str, ...] = CLI_EFFORT_LEVELS
 
     def is_available(self) -> bool:
         """Return whether the `agy` binary resolves on `PATH`."""
@@ -273,9 +280,12 @@ class AgyAdapter:
         # FR-016: `--agent-command` / `discover_command` applies exclusively to `claude`.
         _ = command_override
         model = validate_model_identifier(step.get("model"))
+        effort = validate_effort(step.get("effort"), self.effort_levels)
         args: list[str] = ["agy", "--output-format", "stream-json"]
         if model:
             args.extend(["--model", model])
+        if effort:
+            args.extend(["--effort", effort])
         if session_id:
             args.extend(["--resume", session_id])
 

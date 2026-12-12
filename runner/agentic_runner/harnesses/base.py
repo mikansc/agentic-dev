@@ -1,11 +1,14 @@
 """Shared protocols and helpers for CLI harness adapters."""
 
 import shutil
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from agentic_runner.tools.command_policy import CommandPolicy
+
+# Canonical order of the effort levels the CLI harnesses accept, mirrored from the backend registry (D1/D10).
+CLI_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 
 
 @runtime_checkable
@@ -39,6 +42,7 @@ class HarnessAdapter(Protocol):
     binary: str
     allowed_env_keys: tuple[str, ...]
     secret_env_keys: tuple[str, ...]
+    effort_levels: tuple[str, ...]
 
     def is_available(self) -> bool: ...
 
@@ -91,6 +95,19 @@ def validate_model_identifier(model: str | None) -> str | None:
     if model.startswith("-"):
         raise ValueError(f"Invalid model identifier {model!r}: it must not start with '-'")
     return model
+
+
+def validate_effort(effort: str | None, levels: Sequence[str]) -> str | None:
+    """Validate an effort level against the harness' accepted levels. A leading `-` would be read as
+    another option by the CLI, so it is refused even if it somehow matched a level."""
+    if not effort:
+        return None
+    if effort.startswith("-"):
+        raise ValueError(f"Invalid effort {effort!r}: it must not start with '-'")
+    if effort not in levels:
+        supported = ", ".join(levels)
+        raise ValueError(f"Unsupported effort {effort!r} (supported: {supported})")
+    return effort
 
 
 def binary_available(binary: str) -> bool:

@@ -756,6 +756,7 @@ class Executor:
             **step_env,
             "AGENTIC_AGENT_NAME": step["name"],
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
+            "AGENTIC_AGENT_EFFORT": step.get("effort") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
             "AGENTIC_PROMPT": prompt,
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") else "0",
