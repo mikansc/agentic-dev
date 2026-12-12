@@ -9,6 +9,7 @@ from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
     OutputParser,
     binary_available,
+    validate_effort,
     validate_model_identifier,
 )
 from agentic_runner.tools.agent_output import AgentOutputParser
@@ -90,13 +91,17 @@ WRITE_TOOL_FLAGS = write_tool_flags()
 DISCOVER_TOOL_FLAGS = read_only_tool_flags(DEFAULT_POLICY, DISCOVER_MCP_DENIED)
 
 
-def model_flags(model: str | None) -> str:
-    """`--model <id>` for an agent with a model, empty without one. A leading `-` would be read as another
-    option by the CLI, so it is refused."""
-    validated = validate_model_identifier(model)
-    if not validated:
-        return ""
-    return shlex.join(["--model", validated])
+def model_flags(model: str | None, effort: str | None = None) -> str:
+    """`--model <id>` and `--effort <level>` for an agent, empty without them. A leading `-` would be read
+    as another option by the CLI, so it is refused (D12)."""
+    validated_model = validate_model_identifier(model)
+    validated_effort = validate_effort(effort, CLI_EFFORT_LEVELS)
+    flags: list[str] = []
+    if validated_model:
+        flags.extend(["--model", validated_model])
+    if validated_effort:
+        flags.extend(["--effort", validated_effort])
+    return shlex.join(flags)
 
 
 def render_discover_command(
@@ -108,7 +113,7 @@ def render_discover_command(
     return template.format(
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
-        model_flags=model_flags(step.get("model")),
+        model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
         tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
@@ -133,7 +138,7 @@ def render_command(
     return template.format(
         prompt=shlex.quote(prompt),
         model=shlex.quote(step.get("model") or ""),
-        model_flags=model_flags(step.get("model")),
+        model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
         tool_flags=write_tool_flags(policy) if can_write else read_only_tool_flags(policy),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",

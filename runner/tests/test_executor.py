@@ -290,6 +290,28 @@ def test_model_flags_in_default_commands() -> None:
     assert discover[discover.index("--model") + 1] == "opus" and discover.index("--model") < discover.index("--")
 
 
+def test_effort_flag_follows_the_model_in_default_and_discover_commands() -> None:
+    # D12: `--effort` rides inside {model_flags}, so templates without a new placeholder get it.
+    step = {"name": "a", "model": "opus", "effort": "xhigh"}
+    for args in (
+        shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p")),
+        shlex.split(render_discover_command(DISCOVER_AGENT_COMMAND, step, "p", "s1")),
+    ):
+        assert args[args.index("--effort") + 1] == "xhigh"
+        assert args.index("--effort") == args.index("--model") + 2
+        assert args.index("--effort") < args.index("--")
+
+    without = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus"}, "p"))
+    assert "--effort" not in without
+
+
+def test_effort_outside_the_registry_or_starting_with_dash_is_refused() -> None:
+    with pytest.raises(ValueError, match="Unsupported effort 'turbo'"):
+        render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus", "effort": "turbo"}, "p")
+    with pytest.raises(ValueError, match="must not start with '-'"):
+        render_discover_command(DISCOVER_AGENT_COMMAND, {"name": "a", "model": "opus", "effort": "-x"}, "p", None)
+
+
 @pytest.mark.parametrize("model", [None, ""])
 def test_no_model_means_no_model_flag(model: str | None) -> None:
     step = {"name": "a", "model": model}
