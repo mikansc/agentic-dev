@@ -48,6 +48,7 @@ from tests.conftest import (
     sync_runner,
 )
 from tests.test_agent_env_dispatch import make_model
+from tests.test_models_api import make_model as make_catalog_model
 from tests.test_websocket_protocol import receive_until, wait_for
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. **Quem** vai exportar?"}
@@ -114,6 +115,32 @@ def test_turn_is_dispatched_with_the_discover_agent(client: TestClient) -> None:
     step = dispatch["step"]
     assert (step["name"], step["can_write"], step["command"], step["step_index"]) == ("Discover", False, None, 0)
     assert stored_turn(idea["active_turn"]["id"]).agent_snapshot["name"] == "Discover"
+
+
+def test_discover_dispatch_carries_the_agent_effort_from_the_snapshot(client: TestClient) -> None:
+    """D7: `_discover_step` rebuilds the StepSpec with the effort persisted in the turn's snapshot."""
+    project = make_project(client)
+    model = make_catalog_model(client, "Effortful", "effortful-model", available_efforts=["low", "high"])
+    discover_agent = next(
+        a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Discover"
+    )
+    patched = client.patch(
+        f"/api/v1/projects/{project['id']}/agents/{discover_agent['id']}",
+        json={"model_id": model["id"], "effort": "high"},
+    )
+    assert patched.status_code == 200, patched.text
+
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"])
+        dispatch = runner.receive_json()
+
+    assert dispatch["type"] == "DISCOVER_DISPATCH"
+    assert (dispatch["step"]["name"], dispatch["step"]["model"], dispatch["step"]["effort"]) == (
+        "Discover",
+        "effortful-model",
+        "high",
+    )
+    assert stored_turn(idea["active_turn"]["id"]).agent_snapshot["effort"] == "high"
 
 
 def test_successful_turn_records_reply_and_session(client: TestClient) -> None:

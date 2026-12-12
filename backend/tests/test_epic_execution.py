@@ -25,6 +25,7 @@ from tests.test_epic_technical import (
     refined_epic,
     review,
 )
+from tests.test_models_api import make_model
 from tests.test_websocket_protocol import wait_for
 
 WITH_ADR = {
@@ -112,6 +113,29 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
     ]
     assert cards[0]["requirement_refs"] == ["RF-01"] and cards[0]["decision_keys"] == ["D1"]  # D9 is not a decision
     assert cards[1]["decision_keys"] == ["D2"]
+
+
+def test_generate_cards_dispatch_carries_the_agent_effort(client: TestClient) -> None:
+    """D7: the card generation step carries the effort of its agent in EPIC_DISPATCH."""
+    project = make_project(client)
+    model = make_model(client, "Effortful", "effortful-model", available_efforts=["low", "high"])
+    generator = next(
+        a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Gerador de cards"
+    )
+    patched = client.patch(
+        f"/api/v1/projects/{project['id']}/agents/{generator['id']}",
+        json={"model_id": model["id"], "effort": "high"},
+    )
+    assert patched.status_code == 200, patched.text
+
+    with runner_online(client, project) as runner:
+        _, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+
+    assert generate["action"] == "generate_cards"
+    assert [(s["name"], s["model"], s["effort"]) for s in generate["steps"]] == [
+        ("Gerador de cards", "effortful-model", "high")
+    ]
 
 
 def test_generated_cards_keep_the_envelope_order_at_the_end_of_the_backlog(client: TestClient) -> None:

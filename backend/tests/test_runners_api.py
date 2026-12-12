@@ -206,7 +206,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
         )
         sync_runner(ws)
         [runner] = _mine(client)
-        assert runner["protocol_version"] == 11
+        assert runner["protocol_version"] == 12
         assert runner["total_size_bytes"] == 5000
         assert runner["removed_projects"] == []
         [entry] = runner["projects"]

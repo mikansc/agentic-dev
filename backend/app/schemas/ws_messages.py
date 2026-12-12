@@ -28,9 +28,11 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # v9 runners do not send `harnesses` and are accepted assuming `{"claude"}`; v10 runners report
 # `harnesses` on registration and rescan (feature 035). v11 adds CLONE_DELETE / CLONE_DELETE_RESULT / CLONE_MISSING,
 # the `projects` of RUNNER_RESCAN, `worktrees_size_bytes` of REPO_STATS and `error_code = "clone_missing"`
-# (epic 2866c246, D1); v9/v10 runners stay connected and simply do not support deletion.
+# (epic 2866c246, D1); v9/v10 runners stay connected and simply do not support deletion. v12 adds the
+# optional `effort` to StepSpec (epic f075e931, D7): it is additive, so runners 9 to 11 stay connected and
+# ignore the unknown key, running with the CLI default; the minimum remains 9.
 MIN_RUNNER_PROTOCOL_VERSION = 9
-RUNNER_PROTOCOL_VERSION = 11
+RUNNER_PROTOCOL_VERSION = 12
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
 

@@ -156,6 +156,9 @@ class StepSpec(BaseModel):
     skills: list[str] = Field(default_factory=list)
     command: str | None = None
     can_write: bool = False
+    # Reasoning effort snapshot (epic f075e931, D7): null when the agent uses no explicit level.
+    # Additive in protocol v12: runners 9 to 11 ignore the key and run with the CLI default.
+    effort: str | None = None
     chain_previous: bool = False
     # Provider credentials resolved at send time (perfis de provedor, D4): never part of the persisted
     # `agent_snapshot` (`Agent.snapshot()` does not carry it), hidden from repr and omitted from the wire when unset.
