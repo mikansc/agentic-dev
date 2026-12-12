@@ -98,6 +98,9 @@ export type ProviderKind =
 
 export type ModelHarness = 'claude' | 'agy' | 'litellm';
 
+/** Reasoning effort levels, in the canonical order declared by the backend harness registry. */
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export type HarnessKind = 'cli' | 'api';
 export type HarnessProfilePolicy = 'none' | 'optional' | 'required';
 
@@ -109,6 +112,7 @@ export interface HarnessInfo {
   profile_policy: HarnessProfilePolicy;
   allowed_providers: ProviderKind[] | null;
   supports_structured_output: boolean;
+  effort_levels: EffortLevel[];
 }
 
 export type InstructorMode = 'auto' | 'tools' | 'json' | 'md_json';

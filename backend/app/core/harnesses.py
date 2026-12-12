@@ -5,7 +5,16 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
-from app.models.enums import ModelHarness, ProviderKind
+from app.models.enums import EffortLevel, ModelHarness, ProviderKind
+
+# Canonical display and persistence order of the effort levels accepted by the CLI harnesses (D1).
+CLI_EFFORT_LEVELS: tuple[EffortLevel, ...] = (
+    EffortLevel.LOW,
+    EffortLevel.MEDIUM,
+    EffortLevel.HIGH,
+    EffortLevel.XHIGH,
+    EffortLevel.MAX,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +29,7 @@ class HarnessSpec:
     allowed_providers: frozenset[ProviderKind] | None
     env_mapping: Mapping[str, str]
     supports_structured_output: bool
+    effort_levels: tuple[EffortLevel, ...]
 
 
 HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
@@ -41,6 +51,7 @@ HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
                 }
             ),
             supports_structured_output=True,
+            effort_levels=CLI_EFFORT_LEVELS,
         ),
         ModelHarness.AGY: HarnessSpec(
             id=ModelHarness.AGY,
@@ -51,6 +62,7 @@ HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
             allowed_providers=frozenset(),
             env_mapping=MappingProxyType({}),
             supports_structured_output=False,
+            effort_levels=CLI_EFFORT_LEVELS,
         ),
         ModelHarness.LITELLM: HarnessSpec(
             id=ModelHarness.LITELLM,
@@ -64,6 +76,7 @@ HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
             allowed_providers=None,
             env_mapping=MappingProxyType({}),
             supports_structured_output=True,
+            effort_levels=(),
         ),
     }
 )

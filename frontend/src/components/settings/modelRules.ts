@@ -32,6 +32,7 @@ export const DEFAULT_HARNESSES: HarnessInfo[] = [
     profile_policy: 'optional',
     allowed_providers: ['anthropic'],
     supports_structured_output: true,
+    effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   {
     id: 'agy',
@@ -41,6 +42,7 @@ export const DEFAULT_HARNESSES: HarnessInfo[] = [
     profile_policy: 'none',
     allowed_providers: [],
     supports_structured_output: false,
+    effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   {
     id: 'litellm',
@@ -51,6 +53,7 @@ export const DEFAULT_HARNESSES: HarnessInfo[] = [
     profile_policy: 'required',
     allowed_providers: null,
     supports_structured_output: true,
+    effort_levels: [],
   },
 ];
 
