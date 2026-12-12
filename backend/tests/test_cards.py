@@ -92,6 +92,40 @@ def test_create_card_in_unknown_project_is_not_found(client: TestClient) -> None
     assert response.status_code == 404
 
 
+def test_create_card_without_type_persists_and_returns_task(client: TestClient) -> None:
+    card = _create(client, _project(client))
+    assert card["type"] == "task"
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == "task"
+
+
+@pytest.mark.parametrize("card_type", ["task", "epic", "bug", "study"])
+def test_create_card_with_an_explicit_type(client: TestClient, card_type: str) -> None:
+    card = _create(client, _project(client), type=card_type)
+    assert card["type"] == card_type
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == card_type
+
+
+def test_create_card_rejects_an_unknown_type_without_creating_the_card(client: TestClient) -> None:
+    project_id = _project(client)
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "type": "spike"})
+    assert response.status_code == 422
+    assert _board_ids(client, project_id) == set()
+
+
+def test_every_card_read_returns_the_type(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+    card = _create(client, project_id, type="bug", epic_id=epic["id"])
+
+    board = client.get(f"{API}/projects/{project_id}/board").json()
+    assert [(c["id"], c["type"]) for c in board] == [(card["id"], "bug")]
+    listed = client.get(f"{API}/epics/{epic['id']}/cards").json()
+    assert [(c["id"], c["type"]) for c in listed] == [(card["id"], "bug")]
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == "bug"
+    by_key = client.get(f"{API}/projects/{project_id}/cards/by-key/{card['key']}").json()
+    assert by_key["type"] == "bug"
+
+
 def test_read_only_token_cannot_create_cards(client: TestClient) -> None:
     project_id = _project(client)
     _, token = issue(scope="read")
@@ -144,7 +178,7 @@ def test_epic_route_still_creates_linked_cards(client: TestClient) -> None:
     project_id = _project(client)
     epic = _epic(client, project_id)
     card = _epic_card(client, epic["id"])
-    assert card["epic_id"] == epic["id"]
+    assert card["epic_id"] == epic["id"] and card["type"] == "task"
     response = client.post(f"{API}/epics/{epic['id']}/cards", json={"title": "   "})
     assert response.status_code == 422
 

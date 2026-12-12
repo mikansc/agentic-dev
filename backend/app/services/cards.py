@@ -61,6 +61,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         board=board,
         number=await board_service.allocate_card_numbers(session, board),
         epic=epic,
+        type=data.type,
         title=data.title,
         description=data.description,
         column=INITIAL_KEY,
