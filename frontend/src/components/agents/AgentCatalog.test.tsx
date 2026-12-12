@@ -89,6 +89,7 @@ describe('AgentCatalog', () => {
       skills: ['docs', 'search'],
       command: null,
       can_write: false,
+      effort: null,
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -261,6 +262,7 @@ describe('AgentCatalog', () => {
         skills: ['code', 'git'],
         command: null,
         can_write: true,
+        effort: null,
       });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });

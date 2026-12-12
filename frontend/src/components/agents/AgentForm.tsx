@@ -21,7 +21,7 @@ import {
 } from '../ui';
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
-import { duplicateName } from './agentDuplicate';
+import { duplicateEffort, duplicateName } from './agentDuplicate';
 
 const empty: AgentInput = {
   name: '',
@@ -31,12 +31,22 @@ const empty: AgentInput = {
   skills: [],
   command: null,
   can_write: false,
+  effort: null,
 };
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
-  const { name, description, model_id, prompt, skills, command, can_write } = agent;
-  return { name: duplicate ? duplicateName(name) : name, description, model_id, prompt, skills, command, can_write };
+  const { name, description, model_id, prompt, skills, command, can_write, effort } = agent;
+  return {
+    name: duplicate ? duplicateName(name) : name,
+    description,
+    model_id,
+    prompt,
+    skills,
+    command,
+    can_write,
+    effort: duplicate ? duplicateEffort(effort, agent.model?.available_efforts) : effort,
+  };
 }
 
 interface Props {
