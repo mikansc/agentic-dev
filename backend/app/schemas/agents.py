@@ -176,7 +176,9 @@ class StepSpec(BaseModel):
 
 
 class RunWarning(BaseModel):
-    code: Literal["write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated"] | str
+    code: Literal[
+        "write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated", "effort_ignored"
+    ] | str
     detail: str = ""
 
 
