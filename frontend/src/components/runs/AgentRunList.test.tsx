@@ -86,6 +86,14 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains that an old runner ignored the step effort (D10/D14)', () => {
+    const run = makeRun({ status: 'success', warnings: [{ code: 'effort_ignored', detail: '' }] });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
+    );
+  });
+
   it('shows the consumed handoff and its truncation warning', () => {
     const run = makeRun({
       consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 },
