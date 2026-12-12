@@ -68,6 +68,18 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   // The agent's model stays an option while the catalog loads or if it fails, so saving never changes it by accident.
   const current = agent?.model;
   const models = current && !catalog.some((m) => m.id === current.id) ? [current, ...catalog] : catalog;
+  const selectedModel = models.find((m) => m.id === form.model_id);
+  const levels = selectedModel?.available_efforts ?? [];
+  // A saved effort the model no longer lists stays selectable, so saving does not silently clear it (D12).
+  const orphanEffort = selectedModel && form.effort !== null && !levels.includes(form.effort) ? form.effort : null;
+  const showEffort = selectedModel !== undefined && (levels.length > 0 || orphanEffort !== null);
+  const changeModel = (modelId: string | null) => {
+    setForm((currentForm) => {
+      const nextModel = models.find((m) => m.id === modelId);
+      const keep = currentForm.effort !== null && (nextModel?.available_efforts ?? []).includes(currentForm.effort);
+      return { ...currentForm, model_id: modelId, effort: keep ? currentForm.effort : null };
+    });
+  };
 
   const save = useMutation({
     mutationFn: (body: AgentInput) =>
@@ -82,7 +94,8 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const skills = skillsText.split(',').map((s) => s.trim()).filter(Boolean);
-    save.mutate({ ...form, skills, name: form.name.trim() });
+    // Without a model the API rejects an effort, so the field also saves empty (D12).
+    save.mutate({ ...form, skills, name: form.name.trim(), effort: selectedModel ? form.effort : null });
   };
   const invalid = !form.name.trim() || !form.prompt.trim();
   const title = agent ? `${duplicate ? 'Duplicar' : 'Editar'} agente — ${agent.name}` : 'Novo agente';
@@ -98,7 +111,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             </Label>
             <Label>
               Modelo
-              <Select $fullWidth value={form.model_id ?? ''} onChange={(e) => set('model_id', e.target.value || null)}>
+              <Select $fullWidth value={form.model_id ?? ''} onChange={(e) => changeModel(e.target.value || null)}>
                 <option value="">{modelLabel(null)}</option>
                 {models.map((model) => (
                   <option key={model.id} value={model.id}>
@@ -108,6 +121,24 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               </Select>
             </Label>
           </FormGrid>
+          {showEffort && (
+            <Label>
+              Esforço
+              <Select
+                $fullWidth
+                value={form.effort ?? ''}
+                onChange={(e) => set('effort', (e.target.value || null) as AgentInput['effort'])}
+              >
+                <option value="">Nenhum (padrão da CLI)</option>
+                {orphanEffort !== null && <option value={orphanEffort}>{orphanEffort}</option>}
+                {levels.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </Select>
+            </Label>
+          )}
           <ToolUseWarning />
           <Label>
             Descrição
