@@ -3,6 +3,7 @@ import { errorCode, errorField, errorMessage, type ApiErrorBody } from '../../se
 import type {
   CatalogModel,
   CatalogModelUsage,
+  EffortLevel,
   HarnessInfo,
   InstructorMode,
   ModelHarness,
@@ -95,6 +96,8 @@ export interface ModelForm {
   /** USD per million tokens as typed; '' when empty. */
   inputPrice: string;
   outputPrice: string;
+  /** Levels selected for the model, in the harness registry order (D11). */
+  efforts: EffortLevel[];
 }
 
 export interface ModelFormErrors {
@@ -102,6 +105,7 @@ export interface ModelFormErrors {
   identifier?: string;
   providerProfile?: string;
   prices?: string;
+  efforts?: string;
   general?: string;
 }
 
@@ -142,6 +146,44 @@ export function isCliHarness(harness: ModelHarness, harnesses?: HarnessInfo[]): 
   return getHarnessInfo(harness, harnesses)?.kind === 'cli';
 }
 
+/** The effort levels declared by `harness`, in the canonical order of the registry. */
+export function effortLevels(harness: ModelHarness | string, harnesses?: HarnessInfo[]): EffortLevel[] {
+  return getHarnessInfo(harness, harnesses)?.effort_levels ?? [];
+}
+
+/** Only a CLI harness with levels declared by the registry accepts effort levels (RF-07, D1). */
+export function supportsEfforts(harness: ModelHarness, harnesses?: HarnessInfo[]): boolean {
+  return isCliHarness(harness, harnesses) && effortLevels(harness, harnesses).length > 0;
+}
+
+/** Keeps the selected levels that `harness` accepts, in the registry order. */
+export function keepEfforts(
+  efforts: readonly EffortLevel[],
+  harness: ModelHarness,
+  harnesses?: HarnessInfo[],
+): EffortLevel[] {
+  return effortLevels(harness, harnesses).filter((level) => efforts.includes(level));
+}
+
+/** Same set of levels, whatever the order they were selected. */
+export function sameEfforts(left: readonly EffortLevel[], right: readonly EffortLevel[]): boolean {
+  const a = new Set(left);
+  const b = new Set(right);
+  return a.size === b.size && [...a].every((level) => b.has(level));
+}
+
+/** "low, high, max" in the registry order, or a dash when the model accepts no level. */
+export function formatEfforts(
+  efforts: readonly EffortLevel[],
+  harness?: ModelHarness,
+  harnesses?: HarnessInfo[],
+): string {
+  if (efforts.length === 0) return '—';
+  const order = harness ? effortLevels(harness, harnesses) : [];
+  const ordered = order.filter((level) => efforts.includes(level));
+  return [...ordered, ...efforts.filter((level) => !ordered.includes(level))].join(', ');
+}
+
 export function titleError(title: string): string | null {
   const trimmed = title.trim();
   if (!trimmed) return 'Informe o título.';
@@ -175,6 +217,7 @@ export function initialForm(model: CatalogModel | null): ModelForm {
     providerProfileId: model?.provider_profile_id ?? '',
     inputPrice: formatPrice(model?.input_price_per_mtok ?? null),
     outputPrice: formatPrice(model?.output_price_per_mtok ?? null),
+    efforts: [...(model?.available_efforts ?? [])],
   };
 }
 
@@ -225,17 +268,21 @@ export function modelChanges(model: CatalogModel, form: ModelForm): Omit<Partial
   const profileChanged = form.providerProfileId !== (model.provider_profile_id ?? '');
   const pricesChanged =
     !samePrice(model.input_price_per_mtok, form.inputPrice) || !samePrice(model.output_price_per_mtok, form.outputPrice);
+  const effortsChanged = !sameEfforts(model.available_efforts ?? [], form.efforts);
   return {
     ...(title === undefined ? {} : { title }),
     ...(identifier === undefined ? {} : { identifier }),
     ...(instructorModeChanged ? { instructor_mode: form.instructorMode } : {}),
     ...(profileChanged ? { provider_profile_id: form.providerProfileId || null } : {}),
     ...(pricesChanged ? priceFields(form) : {}),
+    // `[]` clears the list; an unchanged set (even in another order) stays out (D12).
+    ...(effortsChanged ? { available_efforts: form.efforts } : {}),
   };
 }
 
-/** Body of the POST: the prices and the profile are left out when empty. */
-export function modelCreation(form: ModelForm): ModelInput {
+/** Body of the POST: the prices, the profile and the efforts are left out when empty. */
+export function modelCreation(form: ModelForm, harnesses?: HarnessInfo[]): ModelInput {
+  const efforts = keepEfforts(form.efforts, form.harness, harnesses);
   return {
     title: form.title.trim(),
     identifier: form.identifier.trim(),
@@ -243,6 +290,7 @@ export function modelCreation(form: ModelForm): ModelInput {
     instructor_mode: form.instructorMode,
     ...(form.providerProfileId ? { provider_profile_id: form.providerProfileId } : {}),
     ...(normalizePrice(form.inputPrice) ? priceFields(form) : {}),
+    ...(efforts.length ? { available_efforts: efforts } : {}),
   };
 }
 
@@ -308,6 +356,14 @@ export function modelWriteErrors(error: unknown): ModelFormErrors {
             ? 'O perfil de provedor não existe mais. Escolha outro.'
             : item.msg;
       } else if (field === 'input_price_per_mtok' || field === 'output_price_per_mtok') errors.prices ??= item.msg;
+      else if (field === 'available_efforts') {
+        errors.efforts ??=
+          message === 'This harness does not support effort levels' || item.msg.includes('does not accept effort levels')
+            ? 'Este harness não aceita níveis de esforço.'
+            : item.msg.startsWith('unsupported effort level:')
+              ? `Nível de esforço inválido: ${item.msg.slice('unsupported effort level:'.length).trim()}.`
+              : item.msg;
+      }
     }
     if (Object.keys(errors).length) return errors;
   }
