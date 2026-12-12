@@ -91,6 +91,7 @@ function AgentItem({
           {agent.can_write && <CanWriteBadge />}
           <Muted>{modelLabel(agent.model)}</Muted>
           {agent.model?.harness && <HarnessBadge>{agent.model.harness}</HarnessBadge>}
+          {agent.effort !== null && <HarnessBadge>{agent.effort}</HarnessBadge>}
           <Muted>· v{agent.version}</Muted>
         </Row>
         {agent.description && <span>{agent.description}</span>}

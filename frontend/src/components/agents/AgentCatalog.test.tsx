@@ -69,6 +69,22 @@ describe('AgentCatalog', () => {
     expect(within(reviewer).queryByText('claude')).not.toBeInTheDocument();
   });
 
+  it('shows the raw effort badge next to the harness, and nothing without an effort', async () => {
+    vi.spyOn(api, 'listAgents').mockResolvedValue([
+      makeAgent({ id: 'a', name: 'Dev', model: makeModel({ title: 'Sonnet Rápido', harness: 'claude' }), effort: 'xhigh' }),
+      makeAgent({ id: 'b', name: 'Reviewer', model: makeModel({ title: 'Sonnet Rápido', harness: 'claude' }) }),
+    ]);
+    renderWithProviders(<AgentCatalog projectId="p1" />);
+
+    const dev = await screen.findByTestId('agent-Dev');
+    expect(within(dev).getByText('claude')).toBeInTheDocument();
+    expect(within(dev).getByText('xhigh')).toBeInTheDocument();
+
+    const reviewer = screen.getByTestId('agent-Reviewer');
+    expect(within(reviewer).getByText('claude')).toBeInTheDocument();
+    expect(within(reviewer).queryByText('xhigh')).not.toBeInTheDocument();
+  });
+
   it('creates an agent with write access off by default', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([]);
     const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
