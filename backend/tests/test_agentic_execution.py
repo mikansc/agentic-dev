@@ -317,6 +317,41 @@ def test_enabling_the_flag_does_not_dispatch(client: TestClient) -> None:
     assert _runs(client, card["id"]) == []
 
 
+# ---------- editing the type does not touch the job (D2) ----------
+
+
+def test_type_only_edit_does_not_interrupt_a_running_job(client: TestClient) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"])
+    set_card(card["id"], column="doing", status="failed")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        assert client.post(f"{API}/cards/{card['id']}/retry").json()["status"] == "running"
+        job = runner.receive_json()
+        assert (job["type"], job["column"]) == ("JOB_DISPATCH", "doing")
+
+        updated = client.patch(f"{API}/cards/{card['id']}", json={"type": "bug"})
+        assert updated.status_code == 200, updated.text
+        assert (updated.json()["type"], updated.json()["status"]) == ("bug", "running")
+        assert updated.json()["current_job_id"] == job["job_id"]
+        # The running job is neither cancelled nor dispatched again.
+        assert [
+            message for message in sync_runner(runner) if message["type"] in ("JOB_CANCEL", "JOB_DISPATCH")
+        ] == []
+
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"}
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    # The job ran to completion and advanced the card into Review as usual.
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["type"], stored["column"], stored["status"]) == ("bug", "review", "running")
+    assert [message["column"] for message in sent] == ["review"]
+
+
 # ---------- turning the flag off cancels the wait (D4) ----------
 
 
