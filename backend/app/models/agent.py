@@ -40,6 +40,8 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     command: Mapped[str | None] = mapped_column(Text, default=None)
     # Off by default: the runner reverts any change a read-only agent leaves in the repository.
     can_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Optional reasoning effort the agent picked among its model's `available_efforts` (D2).
+    effort: Mapped[str | None] = mapped_column(String(20), default=None)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
     project: Mapped["Project"] = relationship(back_populates="agents")
