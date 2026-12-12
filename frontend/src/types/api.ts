@@ -671,6 +671,8 @@ export interface RunResult {
   skills_called: string[];
   started_at: string | null;
   finished_at: string | null;
+  /** Effort recorded in the run's snapshot (epic f075e931, D13); absent in reports archived before it. */
+  effort?: EffortLevel | null;
 }
 
 export interface RunSummaryItem {
@@ -734,6 +736,8 @@ export interface AgentRun {
     command: string | null;
     can_write: boolean;
     version: number;
+    /** Effort recorded when the run was dispatched (epic f075e931, D13); absent in older snapshots. */
+    effort?: EffortLevel | null;
   };
   chained_input: string | null;
   output: string;

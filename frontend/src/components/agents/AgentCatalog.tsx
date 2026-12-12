@@ -58,9 +58,9 @@ export function CanWriteBadge() {
 }
 
 /** The harness a model runs on, in the monospaced badge style shared by the catalog and the runs. */
-export function HarnessBadge({ children }: { children: ReactNode }) {
+export function HarnessBadge({ children, ...rest }: { children: ReactNode } & React.HTMLAttributes<HTMLSpanElement>) {
   return (
-    <Badge $mono $size="sm">
+    <Badge $mono $size="sm" {...rest}>
       {children}
     </Badge>
   );

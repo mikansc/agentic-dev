@@ -158,6 +158,7 @@ export function makeRun(overrides: Partial<AgentRun> = {}): AgentRun {
       skills: ['review'],
       command: null,
       can_write: false,
+      effort: null,
       version: 1,
     },
     chained_input: null,

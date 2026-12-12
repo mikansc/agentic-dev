@@ -6,6 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, CodeBlock, DescriptionList, ErrorText, InlineCode, Muted, PageHeader, Panel, Row, Table, TableContainer, Td, Th } from '../ui';
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
+import { HarnessBadge } from '../agents/AgentCatalog';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { Markdown } from '../common/Markdown';
 import { StatusBadge } from '../kanban/StatusBadge';
@@ -101,6 +102,7 @@ function RunResults({ runs }: { runs: RunResult[] }) {
             <Muted>
               {targetLabel(run)} · {RUN_STATUS_LABELS[run.status]} · {formatDate(run.finished_at ?? run.started_at)}
             </Muted>
+            {run.effort != null && <HarnessBadge title="Esforço registrado no snapshot">{run.effort}</HarnessBadge>}
           </Row>
           {run.output && <LongText text={run.output} label={`Resposta de ${run.agent_name}`} />}
           {run.error && <ErrorText>{run.error}</ErrorText>}
