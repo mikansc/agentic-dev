@@ -1,7 +1,11 @@
-import { screen } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { draftKey, writeDraft } from '../../services/preferences';
 import { makeCard, makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import type { TaskCard } from '../../types/api';
 import { CardFormDialog } from './CardFormDialog';
 
 let user: ReturnType<typeof setupUser>;
@@ -54,8 +58,29 @@ describe('CardFormDialog (create)', () => {
     await user.type(screen.getByLabelText(/descrição/i), 'README');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
 
-    expect(create).toHaveBeenCalledWith('p1', { title: 'Fix typo', description: 'README', epic_id: null });
+    expect(create).toHaveBeenCalledWith('p1', { title: 'Fix typo', description: 'README', type: 'task', epic_id: null });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('starts as Tarefa and offers the four types in pt-BR', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    const select = screen.getByLabelText(/tipo/i);
+    expect(select).toHaveValue('task');
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Tarefa', 'Épico', 'Bug', 'Estudo']);
+  });
+
+  it('creates the card with the chosen type', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ type: 'bug', epic_id: null }));
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    await user.type(screen.getByLabelText(/título/i), 'Corrigir login');
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'bug');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(create).toHaveBeenCalledWith('p1', { title: 'Corrigir login', description: '', type: 'bug', epic_id: null });
   });
 
   it('restores an in-progress new-card draft when reopened (FR-021)', async () => {
@@ -65,6 +90,46 @@ describe('CardFormDialog (create)', () => {
     first.unmount();
     renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
     expect(screen.getByLabelText(/título/i)).toHaveValue('Rascunho');
+  });
+
+  it('keeps the chosen type in the draft and restores it when reopened', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const first = renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+    await user.type(screen.getByLabelText(/título/i), 'Rascunho');
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'study');
+
+    const scope = 'card-form:p1:b1';
+    expect(JSON.parse(localStorage.getItem(draftKey(scope)) ?? '{}')).toMatchObject({ type: 'study' });
+    first.unmount();
+    renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+    expect(screen.getByLabelText(/título/i)).toHaveValue('Rascunho');
+    expect(screen.getByLabelText(/tipo/i)).toHaveValue('study');
+  });
+
+  it('falls back to Tarefa for a draft saved before the type existed', () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    writeDraft('card-form:p1:b1', { title: 'Antigo', description: 'Desc', epic_id: '' });
+    renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+
+    expect(screen.getByLabelText(/título/i)).toHaveValue('Antigo');
+    expect(screen.getByLabelText(/tipo/i)).toHaveValue('task');
+    expect(JSON.parse(localStorage.getItem(draftKey('card-form:p1:b1')) ?? '{}')).toMatchObject({ type: 'task' });
+  });
+
+  it('reflects the created card, with its type, in the cached Board', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const saved = makeCard({ id: 'new-1', type: 'bug', title: 'Corrigir login', epic_id: null });
+    vi.spyOn(api, 'createProjectCard').mockResolvedValue(saved);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.board('p1', 'b1'), []);
+    renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />, { client });
+
+    await user.type(screen.getByLabelText(/título/i), 'Corrigir login');
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'bug');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    await waitFor(() => expect(client.getQueryData(queryKeys.board('p1', 'b1'))).toEqual([saved]));
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))?.[0]?.type).toBe('bug');
   });
 
   it('keeps what was typed when the server refuses', async () => {
@@ -89,12 +154,12 @@ describe('CardFormDialog (create)', () => {
     const select = screen.getByLabelText(/épico/i);
     expect(select).toHaveValue('');
     expect(await screen.findByRole('option', { name: 'Billing' })).toBeInTheDocument();
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Auth', 'Billing']);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Auth', 'Billing']);
 
     await user.type(screen.getByLabelText(/título/i), 'Fix');
     await user.selectOptions(select, 'd2');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
-    expect(create).toHaveBeenCalledWith('p1', { title: 'Fix', description: '', epic_id: 'd2' });
+    expect(create).toHaveBeenCalledWith('p1', { title: 'Fix', description: '', type: 'task', epic_id: 'd2' });
   });
 });
 
@@ -129,6 +194,41 @@ describe('CardFormDialog (edit)', () => {
     await user.selectOptions(screen.getByLabelText(/épico/i), '');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(update).toHaveBeenCalledWith('card-1', { epic_id: null });
+  });
+
+  it('changes the type together with the other fields in a single PATCH', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ title: 'Renamed', type: 'bug' }));
+    const onClose = vi.fn();
+    renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ title: 'Setup', description: 'Desc', epic_id: null })} onClose={onClose} />,
+    );
+
+    expect(screen.getByLabelText(/tipo/i)).toHaveValue('task');
+    await user.clear(screen.getByLabelText(/título/i));
+    await user.type(screen.getByLabelText(/título/i), 'Renamed');
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'bug');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith('card-1', { title: 'Renamed', type: 'bug' });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('leaves the type out of the PATCH when it does not change', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ title: 'Renamed', type: 'bug' }));
+    renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ title: 'Setup', description: 'Desc', type: 'bug', epic_id: null })} onClose={() => {}} />,
+    );
+
+    expect(screen.getByLabelText(/tipo/i)).toHaveValue('bug');
+    await user.clear(screen.getByLabelText(/título/i));
+    await user.type(screen.getByLabelText(/título/i), 'Renamed');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(update).toHaveBeenCalledWith('card-1', { title: 'Renamed' });
+    expect(update.mock.calls[0]?.[1]).not.toHaveProperty('type');
   });
 
   it('shows when the card can no longer be edited', async () => {

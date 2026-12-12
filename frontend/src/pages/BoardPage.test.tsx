@@ -146,7 +146,7 @@ describe('BoardPage', () => {
     expect(screen.getByRole('combobox', { name: 'Épico' })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/título/i), 'Nova spec');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
-    expect(create).toHaveBeenCalledWith('p1', { title: 'Nova spec', description: '', epic_id: null, board_id: 'b2' });
+    expect(create).toHaveBeenCalledWith('p1', { title: 'Nova spec', description: '', type: 'task', epic_id: null, board_id: 'b2' });
   });
 
   it('filters by epic from ?epic= and removes the filter from its chip (feature 029)', async () => {
