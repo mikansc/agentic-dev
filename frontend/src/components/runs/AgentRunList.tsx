@@ -83,6 +83,7 @@ export const WARNING_TEXT: Record<string, string> = {
   handoff_unparsed: 'O bloco de handoff não pôde ser lido diretamente no runner e foi encaminhado à plataforma.',
   handoff_normalized: 'O handoff foi normalizado automaticamente pela plataforma.',
   envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
+  effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
 };
 
 const UsageLine = styled.span`
