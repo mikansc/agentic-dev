@@ -179,6 +179,22 @@ describe('AppRoutes', () => {
     expect(location()).toBe('/');
   });
 
+  it('centers the home content in the shared 1000px container', async () => {
+    await renderApp('/');
+    const home = await screen.findByRole('heading', { name: 'Início' });
+    const container = screen.getByRole('main').firstElementChild as HTMLElement;
+    expect(container).toContainElement(home);
+    expect(getComputedStyle(container).maxWidth).toBe('1000px');
+  });
+
+  it('uses the same centered container around project pages, including the board', async () => {
+    await renderApp('/projects/p1/board');
+    const board = await screen.findByRole('button', { name: 'Quadro' });
+    const container = screen.getByRole('main').firstElementChild as HTMLElement;
+    expect(container).toContainElement(board);
+    expect(getComputedStyle(container).maxWidth).toBe('1000px');
+  });
+
   it('sends unknown sections to the board', async () => {
     await renderApp('/projects/p1/xyz');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
