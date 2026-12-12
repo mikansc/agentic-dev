@@ -827,6 +827,29 @@ async def test_get_card_and_listings_pass_the_agentic_flag(mcp: Client, mock_api
         assert "agentic_execution" in (catalog[name].description or ""), name
 
 
+async def test_read_tools_return_and_document_the_card_type(mcp: Client, mock_api: MockApi) -> None:
+    # The API already filters archived cards; the MCP only forwards its JSON, type included.
+    card = {"id": C, "board_id": "b1", "column": "production", "type": "bug", "is_archived": True}
+    mock_api.respond(f"GET /cards/{C}", card)
+    is_error, text = await call(mcp, "get_card", {"card_id": C})
+    assert not is_error and json.loads(text)["type"] == "bug"
+
+    mock_api.respond(f"GET /projects/{P}/board", [card])
+    mock_api.respond("GET /boards/b1/columns", {"columns": [{"key": "production"}]})
+    _, text = await call(mcp, "get_kanban_board", {"project_id": P, "include_archived": True})
+    assert json.loads(text)["items"][0]["type"] == "bug"
+
+    mock_api.respond(f"GET /epics/{E}/cards", [card])
+    _, text = await call(mcp, "list_epic_cards", {"epic_id": E})
+    assert json.loads(text)["items"][0]["type"] == "bug"
+
+    catalog = await tools(mcp)
+    for name in ("get_card", "get_kanban_board", "list_epic_cards"):
+        description = catalog[name].description or ""
+        for value in ("type", "task", "epic", "bug", "study"):
+            assert value in description, (name, value)
+
+
 async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, mock_api: MockApi) -> None:
     for route, response in BOARDS.items():
         mock_api.respond(route, response)
@@ -900,6 +923,16 @@ async def test_instructions_mention_the_card_agent_tools() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "get_card_chain" in INSTRUCTIONS and "restart_card_agent" in INSTRUCTIONS
+
+
+async def test_instructions_explain_the_type_exception() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    assert "`type`" in INSTRUCTIONS
+    assert "qualquer coluna e status, inclusive arquivado, sem confirmação" in INSTRUCTIONS
+    # The old blanket "update_card only in the Backlog" no longer misleads about the type.
+    assert "`update_card` e `delete_card` só valem" not in INSTRUCTIONS
+    assert "Título, descrição, vínculo de épico e `delete_card` só valem para cards no Backlog" in INSTRUCTIONS
 
 
 @pytest.mark.parametrize("confirm", [None, False])
