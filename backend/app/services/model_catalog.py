@@ -58,6 +58,29 @@ async def _settings_model_id(session: AsyncSession) -> uuid.UUID | None:
     return row.structured_output_model_id if row is not None else None
 
 
+def _normalize_efforts(harness: ModelHarness, efforts: list[str]) -> list[str]:
+    """Validate the requested levels against the harness registry and return them in canonical order.
+
+    Duplicates collapse and an empty list means the model accepts no effort at all (RF-07, D3)."""
+    spec = get_harness(harness)
+    if not spec.effort_levels:
+        if efforts:
+            raise ValidationFailed(
+                "This harness does not support effort levels",
+                errors=[{"loc": ["body", "available_efforts"], "msg": "this harness does not accept effort levels"}],
+            )
+        return []
+    allowed = {level.value for level in spec.effort_levels}
+    unknown = next((effort for effort in efforts if effort not in allowed), None)
+    if unknown is not None:
+        raise ValidationFailed(
+            "Unsupported effort level",
+            errors=[{"loc": ["body", "available_efforts"], "msg": f"unsupported effort level: {unknown}"}],
+        )
+    requested = set(efforts)
+    return [level.value for level in spec.effort_levels if level.value in requested]
+
+
 async def _validate_profile_for_harness(
     session: AsyncSession, harness: ModelHarness, profile_id: uuid.UUID | None
 ) -> None:
@@ -178,6 +201,7 @@ async def create_model(session: AsyncSession, data: ModelCreate) -> ModelRead:
         provider_profile_id=data.provider_profile_id,
         input_price_per_mtok=data.input_price_per_mtok,
         output_price_per_mtok=data.output_price_per_mtok,
+        available_efforts=_normalize_efforts(data.harness, data.available_efforts),
     )
     session.add(entry)
     await _commit(session)
@@ -203,6 +227,10 @@ async def update_model(
             raise ModelProfileRequiredBySettingsError(
                 "Model is configured in instance settings and requires a provider profile"
             )
+    if "available_efforts" in changes:
+        changes["available_efforts"] = _normalize_efforts(
+            ModelHarness(entry.harness), changes["available_efforts"]
+        )
 
     # Only values that differ from the current ones can collide with another entry.
     await _ensure_free(

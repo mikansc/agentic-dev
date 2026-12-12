@@ -49,6 +49,8 @@ class ModelCreate(BaseModel):
     # Both or neither: a half-priced model would price one side of its usage as zero.
     input_price_per_mtok: Price | None = None
     output_price_per_mtok: Price | None = None
+    # Validated and normalized by the service against the harness registry (D3); [] disables effort.
+    available_efforts: list[str] = Field(default_factory=list)
 
     @field_validator("provider_profile_id")
     @classmethod
@@ -87,6 +89,8 @@ class ModelUpdate(BaseModel):
     provider_profile_id: uuid.UUID | None = None
     input_price_per_mtok: Price | None = None
     output_price_per_mtok: Price | None = None
+    # null keeps the current list; [] clears it (D13).
+    available_efforts: list[str] | None = None
 
     @model_validator(mode="after")
     def _prices_in_pair(self) -> "ModelUpdate":

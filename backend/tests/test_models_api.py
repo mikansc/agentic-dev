@@ -505,6 +505,66 @@ def test_agents_reject_litellm_models_on_create_and_update(client: TestClient) -
     assert client.get(agent_url(project["id"], agent["id"])).json()["model_id"] == claude_model["id"]
 
 
+# ---------- effort levels (epic f075e931) ----------
+
+
+def test_create_normalizes_available_efforts_to_the_registry_order(client: TestClient) -> None:
+    model = make_model(client, available_efforts=["max", "low", "max", "high"])
+    assert model["available_efforts"] == ["low", "high", "max"]
+    assert client.get(MODELS).json()[0]["available_efforts"] == ["low", "high", "max"]
+
+    agy = make_model(client, "Antigravity", "antigravity", harness="agy", available_efforts=["high", "low"])
+    assert agy["available_efforts"] == ["low", "high"]
+
+
+def test_available_efforts_default_to_empty_and_an_empty_list_disables_them(client: TestClient) -> None:
+    model = make_model(client)
+    assert model["available_efforts"] == []
+    cleared = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": []})
+    assert cleared.status_code == 200 and cleared.json()["available_efforts"] == []
+
+
+def test_unknown_effort_level_is_a_422_on_the_field(client: TestClient) -> None:
+    body = {"title": "X", "identifier": "x", "available_efforts": ["ultra"]}
+    response = client.post(MODELS, json=body)
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+    model = make_model(client)
+    patch = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["ultra"]})
+    assert patch.status_code == 422
+    assert patch.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+
+def test_litellm_accepts_only_an_empty_effort_list(client: TestClient) -> None:
+    profile = make_profile(client)
+    payload = {
+        "title": "Gemini Flash",
+        "identifier": "gemini-2.5-flash",
+        "harness": "litellm",
+        "provider_profile_id": profile["id"],
+    }
+    rejected = client.post(MODELS, json={**payload, "available_efforts": ["low"]})
+    assert rejected.status_code == 422
+    assert rejected.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+    model = make_model(client, **payload, available_efforts=[])
+    assert model["available_efforts"] == []
+    patch = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["low"]})
+    assert patch.status_code == 422
+    assert patch.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+
+def test_patch_normalizes_the_list_and_null_keeps_it(client: TestClient) -> None:
+    model = make_model(client, available_efforts=["high", "low"])
+    url = f"{MODELS}/{model['id']}"
+    updated = client.patch(url, json={"available_efforts": ["max", "medium", "max"]})
+    assert updated.json()["available_efforts"] == ["medium", "max"]
+    assert client.patch(url, json={"title": "Renamed"}).json()["available_efforts"] == ["medium", "max"]
+    # An explicit null means "unchanged" (D13); only [] clears the list.
+    assert client.patch(url, json={"available_efforts": None}).json()["available_efforts"] == ["medium", "max"]
+
+
 def test_model_used_in_settings_blocks_clearing_profile_and_requires_confirm_title_on_delete(client: TestClient) -> None:
     profile = make_profile(client)
     model = make_model(client, "Sonnet Normalizer", "claude-sonnet-4", provider_profile_id=profile["id"])
