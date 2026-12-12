@@ -372,6 +372,7 @@ export function makeIdeaTurn(overrides: Partial<IdeaTurn> = {}): IdeaTurn {
     kind: 'chat',
     status: 'running',
     agent_name: 'Discover',
+    effort: null,
     started_at: '2026-10-28T10:00:00Z',
     finished_at: null,
     ...overrides,

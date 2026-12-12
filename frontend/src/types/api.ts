@@ -1174,6 +1174,8 @@ export interface IdeaTurn {
   kind: IdeaTurnKind;
   status: IdeaTurnStatus;
   agent_name: string | null;
+  /** Effort recorded in the turn's snapshot (epic f075e931, D13); absent in turns from before it. */
+  effort?: EffortLevel | null;
   started_at: string;
   finished_at: string | null;
 }
