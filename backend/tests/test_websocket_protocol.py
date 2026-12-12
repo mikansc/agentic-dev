@@ -16,6 +16,7 @@ from app.main import create_app
 from app.models import TaskCard
 from app.schemas.agents import StepSpec
 from app.schemas.ws_messages import (
+    MIN_RUNNER_PROTOCOL_VERSION,
     RUNNER_PROTOCOL_VERSION,
     DiscoverFinished,
     JobCancel,
@@ -36,7 +37,13 @@ from tests.conftest import (
 from tests.test_models_api import make_model
 
 
-def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
+def register(
+    ws: WebSocketTestSession,
+    token: str,
+    name: str = "dev-laptop",
+    *,
+    protocol_version: int = RUNNER_PROTOCOL_VERSION,
+) -> dict[str, Any]:
     ws.send_json(
         {
             "type": "RUNNER_REGISTER",
@@ -44,7 +51,7 @@ def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> 
             "runner_name": name,
             "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
             "repos": RUNNER_REPOS.get(token, []),
-            "protocol_version": RUNNER_PROTOCOL_VERSION,
+            "protocol_version": protocol_version,
         }
     )
     reply = ws.receive_json()
@@ -150,11 +157,12 @@ def test_protocol_3_runner_is_refused(client: TestClient) -> None:
         assert closed.value.code == 4426
 
 
-def test_protocol_9_runner_is_accepted(client: TestClient) -> None:
+@pytest.mark.parametrize("version", range(MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION + 1))
+def test_runner_protocols_from_9_to_12_are_accepted(client: TestClient, version: int) -> None:
+    """v12 is additive: the minimum stays 9 and runners 9 to 12 all register (D7)."""
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        assert "project_id" not in register(ws, project["runner_token"])
-    assert RUNNER_PROTOCOL_VERSION >= 9
+        assert "project_id" not in register(ws, project["runner_token"], protocol_version=version)
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:
