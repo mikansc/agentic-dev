@@ -83,6 +83,16 @@ describe('applyServerEvent', () => {
     expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(false);
   });
 
+  it('replaces the cached card with the new type from CARD_UPDATED (D3, D7)', () => {
+    const client = new QueryClient();
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [makeCard({ type: 'task' })]);
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ type: 'bug' }) });
+
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))?.[0]).toMatchObject({ type: 'bug' });
+    expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(false);
+  });
+
   it('ignores a card of another board without touching the shown list (D11)', () => {
     const client = new QueryClient();
     client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [makeCard({ id: 'x', board_id: 'b1' })]);
