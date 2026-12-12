@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.enums import COLUMN_KEY_MAX, CardStatus, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, CardType, LogStream
 
 
 def _clean_title(title: str) -> str:
@@ -18,6 +18,8 @@ class TaskCardCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=300)
+    # What the card is (D1): Tarefa unless the request says otherwise; an unknown key is a 422.
+    type: CardType = CardType.TASK
     description: str = ""
     # None = standalone card (feature 014); otherwise an active epic of the same project.
     epic_id: uuid.UUID | None = None
@@ -91,6 +93,7 @@ class TaskCardRead(BaseModel):
     number: int
     # Readable key, e.g. SPEC-7 (feature 026).
     key: str
+    type: CardType
     title: str
     description: str
     column: str
