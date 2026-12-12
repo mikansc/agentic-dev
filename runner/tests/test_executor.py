@@ -1474,11 +1474,25 @@ async def test_agent_env_ignores_keys_outside_the_allowlist(repo: Path, monkeypa
     assert "https://p.test|||Dev|" in rec.output() and "leaked" not in rec.output()
 
 
+async def test_agentic_agent_effort_reaches_custom_commands(repo: Path) -> None:
+    # D9/D15: every agent process sees AGENTIC_AGENT_EFFORT, empty when the step has no effort.
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="printf '[%s|%s]' \"$AGENTIC_AGENT_EFFORT\" \"$AGENTIC_AGENT_MODEL\"")
+    await executor.run_card_job(
+        card_job([{"name": "High", "model": "opus", "effort": "high"}, {"name": "Plain", "model": "opus"}])
+    )
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "[high|opus]" in rec.output()
+    assert "[|opus]" in rec.output()
+
+
 async def test_agentic_variables_win_over_agent_env(repo: Path) -> None:
     rec = Recorder()
-    executor = Executor(repo.parent, rec, agent_command="printf '%s' \"$AGENTIC_AGENT_NAME\"")
-    await executor.run_card_job(card_job([{"name": "Dev", "agent_env": {"AGENTIC_AGENT_NAME": "evil"}}]))
-    assert rec.output().count("Dev") >= 1 and "evil" not in rec.output()
+    probe = "printf '%s|%s' \"$AGENTIC_AGENT_NAME\" \"$AGENTIC_AGENT_EFFORT\""
+    executor = Executor(repo.parent, rec, agent_command=probe)
+    env = {"AGENTIC_AGENT_NAME": "evil", "AGENTIC_AGENT_EFFORT": "evil"}
+    await executor.run_card_job(card_job([{"name": "Dev", "effort": "max", "agent_env": env}]))
+    assert "Dev|max" in rec.output() and "evil" not in rec.output()
 
 
 async def test_step_without_agent_env_keeps_the_inherited_environment(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
