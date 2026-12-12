@@ -1,12 +1,13 @@
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Numeric, String, UniqueConstraint
+from sqlalchemy import ForeignKey, Numeric, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.models.enums import InstructorMode, ModelHarness
 from app.models.mixins import Timestamps, UUIDPrimaryKey
+from app.models.types import JSONType
 
 
 class ModelCatalogEntry(UUIDPrimaryKey, Timestamps, Base):
@@ -28,3 +29,5 @@ class ModelCatalogEntry(UUIDPrimaryKey, Timestamps, Base):
     # USD per million tokens, set by hand for models whose cost the CLI does not report.
     input_price_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), default=None)
     output_price_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), default=None)
+    # Effort levels this model accepts, in the harness registry's canonical order; [] disables effort (D2).
+    available_efforts: Mapped[list[str]] = mapped_column(JSONType, default=list, server_default=text("'[]'"))
