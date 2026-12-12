@@ -32,7 +32,6 @@ const Page = styled.div`
   display: flex;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(4)};
-  max-width: 1200px;
 `;
 
 // The card comes first in the DOM; only the grid areas change at the breakpoint, so the chat never remounts.

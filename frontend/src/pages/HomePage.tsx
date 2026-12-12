@@ -19,8 +19,6 @@ const Page = styled.div`
   display: grid;
   gap: ${({ theme }) => theme.space(6)};
   width: 100%;
-  max-width: 1000px;
-  margin: 0 auto;
 `;
 
 const PageHead = styled.header`
