@@ -37,6 +37,26 @@ def version(client: TestClient, agent: dict[str, Any]) -> int:
     return value
 
 
+def agent_effort(agent: dict[str, Any]) -> str | None:
+    async def work(session: AsyncSession) -> str | None:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        return row.effort
+
+    return run_db(work)
+
+
+def set_agent_effort(agent: dict[str, Any], effort: str | None) -> None:
+    """The agent write API is out of this task's scope; set the column directly to exercise the catalog."""
+
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        row.effort = effort
+
+    run_db(work)
+
+
 # ---------- permissions ----------
 
 
@@ -563,6 +583,86 @@ def test_patch_normalizes_the_list_and_null_keeps_it(client: TestClient) -> None
     assert client.patch(url, json={"title": "Renamed"}).json()["available_efforts"] == ["medium", "max"]
     # An explicit null means "unchanged" (D13); only [] clears the list.
     assert client.patch(url, json={"available_efforts": None}).json()["available_efforts"] == ["medium", "max"]
+
+
+def test_removing_a_level_clears_the_effort_of_affected_agents_without_bumping_versions(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low", "high", "max"])
+    high = linked_agent(client, project["id"], model, "High")
+    low = linked_agent(client, project["id"], model, "Low")
+    other_model = make_model(client, "Opus", "claude-opus-4", available_efforts=["high"])
+    unrelated = linked_agent(client, project["id"], other_model, "Unrelated")
+    set_agent_effort(high, "high")
+    set_agent_effort(low, "low")
+    set_agent_effort(unrelated, "high")
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        browser.receive_json()  # RUNNER_STATUS
+        response = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["low", "max"]})
+        assert browser.receive_json() == {"type": "AGENTS_CHANGED", "project_id": project["id"]}
+    assert response.status_code == 200
+    assert response.json()["available_efforts"] == ["low", "max"]
+    assert response.json()["adjusted_agents"] == 1
+    assert (agent_effort(high), agent_effort(low), agent_effort(unrelated)) == (None, "low", "high")
+    # Adjusting the derived field does not change what the runner executes: versions stay.
+    assert (version(client, high), version(client, low), version(client, unrelated)) == (1, 1, 1)
+
+
+def test_clearing_the_list_clears_every_effort(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low", "high"])
+    agents = [linked_agent(client, project["id"], model, name) for name in ("A", "B")]
+    for agent, effort in zip(agents, ("low", "high"), strict=True):
+        set_agent_effort(agent, effort)
+
+    response = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": []})
+    assert response.status_code == 200
+    assert (response.json()["available_efforts"], response.json()["adjusted_agents"]) == ([], 2)
+    assert [agent_effort(agent) for agent in agents] == [None, None]
+    assert [version(client, agent) for agent in agents] == [1, 1]
+
+
+def test_adding_a_level_or_reordering_the_list_changes_no_agent(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low"])
+    agent = linked_agent(client, project["id"], model)
+    set_agent_effort(agent, "low")
+
+    added = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["max", "low"]})
+    assert (added.json()["available_efforts"], added.json()["adjusted_agents"]) == (["low", "max"], 0)
+    assert agent_effort(agent) == "low" and version(client, agent) == 1
+
+
+def test_identifier_and_list_edit_together_bump_the_version_and_adjust(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low", "high"])
+    agent = linked_agent(client, project["id"], model)
+    set_agent_effort(agent, "high")
+
+    response = client.patch(
+        f"{MODELS}/{model['id']}",
+        json={"identifier": "claude-sonnet-5", "available_efforts": ["low"]},
+    )
+    assert response.status_code == 200
+    assert (response.json()["identifier"], response.json()["adjusted_agents"]) == ("claude-sonnet-5", 1)
+    assert agent_effort(agent) is None
+    # The identifier change still bumps the version, as before.
+    assert version(client, agent) == 2
+
+
+def test_deleting_a_model_clears_the_effort_of_its_agents(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["high"])
+    agent = linked_agent(client, project["id"], model)
+    set_agent_effort(agent, "high")
+
+    deleted = client.delete(f"{MODELS}/{model['id']}", params={"confirm_title": "Sonnet"})
+    assert deleted.status_code == 204
+    detail = client.get(agent_url(project["id"], agent["id"])).json()
+    assert (detail["model_id"], detail["version"]) == (None, 2)
+    assert agent_effort(agent) is None
 
 
 def test_model_used_in_settings_blocks_clearing_profile_and_requires_confirm_title_on_delete(client: TestClient) -> None:

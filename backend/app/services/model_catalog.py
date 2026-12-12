@@ -30,6 +30,7 @@ def _read(
     profile_names: dict[uuid.UUID, str],
     *,
     used_in_settings: bool = False,
+    adjusted_agents: int = 0,
 ) -> ModelRead:
     name = profile_names.get(entry.provider_profile_id) if entry.provider_profile_id else None
     return ModelRead.model_validate(entry).model_copy(
@@ -37,6 +38,7 @@ def _read(
             "usage_count": usage_count,
             "provider_profile_name": name,
             "used_in_settings": used_in_settings,
+            "adjusted_agents": adjusted_agents,
         }
     )
 
@@ -241,6 +243,15 @@ async def update_model(
         exclude=entry.id,
     )
     agents = (await session.scalars(select(Agent).where(Agent.model_id == entry.id))).all()
+    # Removing a level invalidates the effort of the agents using it: clear it in the same transaction (D4).
+    # This is a derived-field adjustment, so it does not bump `Agent.version` by itself.
+    adjusted_agents = 0
+    if "available_efforts" in changes:
+        available = set(changes["available_efforts"])
+        for agent in agents:
+            if agent.effort is not None and agent.effort not in available:
+                agent.effort = None
+                adjusted_agents += 1
     runs_differently = ("identifier" in changes and changes["identifier"] != entry.identifier) or (
         "provider_profile_id" in changes and changes["provider_profile_id"] != entry.provider_profile_id
     )
@@ -251,7 +262,13 @@ async def update_model(
         setattr(entry, key, value)
     await _commit(session)
     return (
-        _read(entry, len(agents), await _profile_names(session), used_in_settings=used_in_settings),
+        _read(
+            entry,
+            len(agents),
+            await _profile_names(session),
+            used_in_settings=used_in_settings,
+            adjusted_agents=adjusted_agents,
+        ),
         {a.project_id for a in agents},
     )
 
@@ -282,6 +299,8 @@ async def delete_model(
         for agent in agents:
             agent.model = None
             agent.model_id = None
+            # The effort belonged to the deleted model; the default model starts without one (D5).
+            agent.effort = None
             agent.version += 1
         if used_in_settings and settings_row is not None:
             settings_row.structured_output_model_id = None
