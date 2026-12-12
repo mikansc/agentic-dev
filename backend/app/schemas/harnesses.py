@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from app.models.enums import ModelHarness, ProviderKind
+from app.models.enums import EffortLevel, ModelHarness, ProviderKind
 
 
 class HarnessRead(BaseModel):
@@ -17,6 +17,7 @@ class HarnessRead(BaseModel):
     profile_policy: Literal["none", "optional", "required"]
     allowed_providers: list[ProviderKind] | None
     supports_structured_output: bool
+    effort_levels: list[EffortLevel]
 
     @field_validator("allowed_providers", mode="before")
     @classmethod
