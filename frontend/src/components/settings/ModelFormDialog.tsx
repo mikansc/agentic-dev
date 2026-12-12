@@ -2,22 +2,25 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import { invalidateModelQueries, useHarnesses, useProviderProfiles } from '../../hooks/useModels';
 import { api, errorMessage } from '../../services/api';
-import type { CatalogModel, CatalogModelUsage, InstructorMode, ModelHarness } from '../../types/api';
-import { Button, ErrorText, FormGrid, Input, Label, Modal, Muted, Row, Select, Stack } from '../ui';
+import type { CatalogModel, CatalogModelUsage, EffortLevel, InstructorMode, ModelHarness } from '../../types/api';
+import { Button, CheckboxField, ErrorText, Fieldset, FormGrid, Input, Label, Modal, Muted, Row, Select, Stack } from '../ui';
 import { ModelImpactDialog } from './ModelImpactDialog';
 import { ToolUseWarning } from './ToolUseWarning';
 import {
   INSTRUCTOR_MODE_OPTIONS,
   compatibleProfiles,
+  effortLevels,
   getHarnessInfo,
   harnessOptions,
   identifierError,
   initialForm,
+  keepEfforts,
   modelChanges,
   modelCreation,
   modelWriteErrors,
   pricesError,
   providerProfileError,
+  supportsEfforts,
   supportsStructuredOutput,
   titleError,
   type ModelForm,
@@ -33,6 +36,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
   const identifierErrorId = useId();
   const profileErrorId = useId();
   const pricesErrorId = useId();
+  const effortsErrorId = useId();
   const profiles = useProviderProfiles(true);
   const harnesses = useHarnesses().data;
   const [form, setForm] = useState<ModelForm>(initialForm(model));
@@ -42,6 +46,8 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
   const selectedHarness = getHarnessInfo(form.harness, harnesses);
   const profilePolicy = selectedHarness?.profile_policy ?? 'optional';
   const showStructuredMode = supportsStructuredOutput(form.harness, harnesses);
+  const showEfforts = supportsEfforts(form.harness, harnesses);
+  const levels = effortLevels(form.harness, harnesses);
   const changes = model ? modelChanges(model, form) : null;
   const unchanged = changes !== null && Object.keys(changes).length === 0;
   const identifierChanged = changes !== null && 'identifier' in changes;
@@ -59,7 +65,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
     mutationFn: () =>
       model
         ? api.updateModel(model.id, modelChanges(model, form))
-        : api.createModel(modelCreation(form)),
+        : api.createModel(modelCreation(form, harnesses)),
     onSuccess: () => {
       invalidateModelQueries(queryClient);
       onClose();
@@ -78,6 +84,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
   const identifierMessage = (touched && localErrors.identifier) || serverErrors.identifier;
   const profileMessage = (touched && localErrors.providerProfile) || serverErrors.providerProfile;
   const pricesMessage = (touched && localErrors.prices) || serverErrors.prices;
+  const effortsMessage = serverErrors.efforts;
   // The saved profile stays selectable by name while the list loads, or if it is gone from it.
   const profileOptions = compatibleProfiles(profiles.data ?? [], form.harness, harnesses);
   const savedProfile = model?.provider_profile_id;
@@ -91,6 +98,19 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
       save.reset();
       checkUsage.reset();
     };
+
+  const toggleEffort = (level: EffortLevel) => {
+    if (busy) return;
+    setForm((current) => {
+      const selected = current.efforts.includes(level)
+        ? current.efforts.filter((effort) => effort !== level)
+        : [...current.efforts, level];
+      // The registry order is the canonical one; a stale selection never survives the toggle.
+      return { ...current, efforts: keepEfforts(selected, current.harness, harnesses) };
+    });
+    save.reset();
+    checkUsage.reset();
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -165,6 +185,8 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
                     providerProfileId: keepProfile ? current.providerProfileId : '',
                     instructorMode:
                       nextInfo && !nextInfo.supports_structured_output ? 'auto' : current.instructorMode,
+                    // Levels the new harness does not declare are discarded (D13).
+                    efforts: keepEfforts(current.efforts, nextHarness, harnesses),
                   };
                 });
                 save.reset();
@@ -183,6 +205,27 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
               ? 'O tipo de execução é fixado na criação e não pode ser alterado.'
               : (selectedHarness?.description ?? '')}
           </Muted>
+          {showEfforts && (
+            <Fieldset
+              aria-invalid={effortsMessage ? true : undefined}
+              aria-describedby={effortsMessage ? effortsErrorId : undefined}
+            >
+              <legend>Níveis de esforço</legend>
+              <Muted>Marque os níveis de raciocínio que este modelo aceita.</Muted>
+              <Stack $gap={1}>
+                {levels.map((level) => (
+                  <CheckboxField
+                    key={level}
+                    label={level}
+                    checked={form.efforts.includes(level)}
+                    disabled={busy}
+                    onChange={() => toggleEffort(level)}
+                  />
+                ))}
+              </Stack>
+            </Fieldset>
+          )}
+          {effortsMessage && <ErrorText id={effortsErrorId}>{effortsMessage}</ErrorText>}
           {profilePolicy === 'none' ? (
             <Label as="div">
               Perfil de provedor

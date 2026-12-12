@@ -281,8 +281,8 @@ export function modelChanges(model: CatalogModel, form: ModelForm): Omit<Partial
 }
 
 /** Body of the POST: the prices, the profile and the efforts are left out when empty. */
-export function modelCreation(form: ModelForm): ModelInput {
-  const efforts = keepEfforts(form.efforts, form.harness);
+export function modelCreation(form: ModelForm, harnesses?: HarnessInfo[]): ModelInput {
+  const efforts = keepEfforts(form.efforts, form.harness, harnesses);
   return {
     title: form.title.trim(),
     identifier: form.identifier.trim(),
