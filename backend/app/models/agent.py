@@ -62,6 +62,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
             "skills": list(self.skills),
             "command": self.command,
             "can_write": self.can_write,
+            "effort": self.effort,
             "version": self.version,
         }
 

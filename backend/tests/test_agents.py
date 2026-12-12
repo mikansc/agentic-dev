@@ -1,6 +1,12 @@
-from fastapi.testclient import TestClient
+import uuid
+from typing import Any
 
-from tests.conftest import default_board, make_agent, make_project
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Agent
+from tests.conftest import default_board, make_agent, make_project, run_db
 from tests.test_models_api import make_model
 
 
@@ -265,3 +271,17 @@ def test_switching_models_clears_only_the_effort_the_new_list_lacks(client: Test
     # Clearing the model clears the effort that belonged to it.
     unlinked = client.patch(high_url, json={"model_id": None}).json()
     assert (unlinked["model_id"], unlinked["effort"], unlinked["version"]) == (None, None, 4)
+
+
+def test_snapshot_carries_the_effort(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, "Effortful", "effortful", available_efforts=["low", "high"])
+    agent = make_agent(client, project["id"], name="Dev", model_id=model["id"], effort="high")
+
+    async def snapshot(session: AsyncSession) -> dict[str, Any]:
+        row = (await session.scalars(select(Agent).where(Agent.id == uuid.UUID(agent["id"])))).one()
+        return row.snapshot()
+
+    assert run_db(snapshot)["effort"] == "high"
+    client.patch(f"/api/v1/projects/{project['id']}/agents/{agent['id']}", json={"effort": None})
+    assert run_db(snapshot)["effort"] is None
