@@ -63,9 +63,9 @@ def test_the_turn_waits_for_the_clone_and_runs_after_it(client: TestClient) -> N
             dispatched = [message for message in sent if message["type"] == "DISCOVER_DISPATCH"]
             assert len(dispatched) == 1 and dispatched[0]["turn_id"] == idea["active_turn"]["id"]
 
-    resumed = idea_body(client, idea)
-    assert resumed["active_turn"]["status"] == "running" and resumed["has_active_turn"] is True
-    assert stored_turn(idea["active_turn"]["id"]).status == DiscoverTurnStatus.RUNNING
+        resumed = idea_body(client, idea)
+        assert resumed["active_turn"]["status"] == "running" and resumed["has_active_turn"] is True
+        assert stored_turn(idea["active_turn"]["id"]).status == DiscoverTurnStatus.RUNNING
 
 
 def test_cancelling_a_waiting_turn_keeps_the_request_and_sends_no_cancel(client: TestClient) -> None:
