@@ -341,6 +341,35 @@ describe('layout primitives', () => {
     expect(css).toContain('text-decoration:none');
   });
 
+  it('InsetCard $row, $gap, $padding, $radius and $surface use theme tokens', () => {
+    const css = cssOf(
+      <InsetCard $row $gap={2} $padding={1} $radius="sm" $surface="surface">
+        linha
+      </InsetCard>,
+    );
+    expect(css).toContain('flex-direction:row');
+    expect(css).toContain('gap:8px');
+    expect(css).toContain('padding:4px');
+    expect(css).toContain('border-radius:6px');
+    expect(css).toContain('background:#151a21');
+
+    const column = cssOf(<InsetCard $row={false}>cartão</InsetCard>);
+    expect(column).toContain('flex-direction:column');
+    expect(column).toContain('background:#1c222b');
+
+    const { container } = renderWithTheme(
+      <InsetCard $row $gap={2} $padding={1} $radius="sm" $surface="surface">
+        linha
+      </InsetCard>,
+    );
+    const card = container.firstElementChild as HTMLElement;
+    expect(card).not.toHaveAttribute('$row');
+    expect(card).not.toHaveAttribute('$gap');
+    expect(card).not.toHaveAttribute('$padding');
+    expect(card).not.toHaveAttribute('$radius');
+    expect(card).not.toHaveAttribute('$surface');
+  });
+
   it('InsetCard $interactive adds hover and :focus-visible outlines', () => {
     const css = cssOf(<InsetCard $interactive>cartão</InsetCard>);
     expect(css).toContain('border-color:#6c8cff');

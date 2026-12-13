@@ -133,25 +133,38 @@ export interface InsetCardProps {
   $width?: string | number;
   /** Altura mínima do card; números são interpretados como pixels. */
   $minHeight?: string | number;
+  /** Direção do layout: `true` usa `row`; o padrão `false` usa `column`. */
+  $row?: boolean;
+  /** Espaçamento entre itens em passos de 4px (`theme.space`). Padrão: `1` (4px). */
+  $gap?: number;
+  /** Padding interno em passos de 4px (`theme.space`). Padrão: `3` (12px). */
+  $padding?: number;
+  /** Raio da borda: `sm` (6px) ou `md` (10px). Padrão: `md`. */
+  $radius?: 'sm' | 'md';
+  /** Token de fundo: `surface` ou `surfaceRaised`. Padrão: `surfaceRaised`. */
+  $surface?: 'surface' | 'surfaceRaised';
 }
 
 /**
- * Bloco embutido com superfície elevada, borda, raio `md` e padding `space(3)`.
+ * Bloco embutido com superfície elevada, borda e raio `md` por padrão.
  *
  * É polimórfico: renderiza `div` por padrão e aceita `as={Link}` para ser um
  * cartão-link sem duplicar o visual — a base herda a tinta do contexto e
  * remove o sublinhado global do link. `$interactive` acrescenta o contorno
  * `primary` no hover e o foco visível; `$align`, `$width` e `$minHeight`
- * normalizam alinhamento, largura e altura mínima (números em px).
+ * normalizam alinhamento, largura e altura mínima (números em px). `$row`
+ * troca o eixo principal para linha, enquanto `$gap` (padrão `1`), `$padding`
+ * (padrão `3`), `$radius` (padrão `md`) e `$surface` (padrão `surfaceRaised`)
+ * restringem as variações aos tokens do tema.
  */
 export const InsetCard = styled.div<InsetCardProps>`
   display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(1)};
-  padding: ${({ theme }) => theme.space(3)};
+  flex-direction: ${({ $row = false }) => ($row ? 'row' : 'column')};
+  gap: ${({ $gap = 1, theme }) => theme.space($gap)};
+  padding: ${({ $padding = 3, theme }) => theme.space($padding)};
   border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
+  border-radius: ${({ $radius = 'md', theme }) => theme.radii[$radius]};
+  background: ${({ $surface = 'surfaceRaised', theme }) => theme.colors[$surface]};
   color: inherit;
   text-decoration: none;
   ${({ $align }) =>
