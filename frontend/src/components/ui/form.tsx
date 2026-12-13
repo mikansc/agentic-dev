@@ -422,8 +422,9 @@ export type ChoiceCardProps = ButtonHTMLAttributes<HTMLButtonElement> & ChoiceCa
  * de CTA.
  *
  * `$tone` colore apenas a borda; `$selected` troca o fundo para `primaryMuted`
- * e a borda para `Blueprint Cobalt`. Aceita `as` para renderizar como link,
- * mantendo o comportamento de botão quando usado como padrão.
+ * e a borda para `Blueprint Cobalt`. Aceita `as={Link}` para renderizar como
+ * link sem herdar o sublinhado global e mantém o comportamento de botão quando
+ * usado como padrão.
  */
 export const ChoiceCard = styled.button<ChoiceCardStyleProps>`
   display: flex;
@@ -439,6 +440,7 @@ export const ChoiceCard = styled.button<ChoiceCardStyleProps>`
   color: ${({ theme }) => theme.colors.text};
   font: inherit;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: border-color ${({ theme }) => theme.transition.fast}, background ${({ theme }) => theme.transition.fast};
   &:hover:not(:disabled) {

@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
+import { Link, MemoryRouter } from 'react-router';
 import { theme } from '../../styles/theme';
 import {
   CheckboxField,
@@ -352,5 +353,22 @@ describe('ChoiceCard', () => {
 
     await user.click(card);
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the underline so it can be used as a router Link', () => {
+    expect(cssOf(<ChoiceCard>Plano</ChoiceCard>)).toContain('text-decoration:none');
+
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <ChoiceCard as={Link} to="/planos">
+            Planos
+          </ChoiceCard>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: 'Planos' });
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '/planos');
   });
 });
