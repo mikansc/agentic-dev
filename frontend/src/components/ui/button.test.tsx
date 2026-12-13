@@ -14,6 +14,7 @@ import {
   CopyableCode,
   DragHandle,
   IconLink,
+  ResetButton,
   SmartLink,
 } from './button';
 import { setupUser } from '../../test/utils';
@@ -394,6 +395,59 @@ describe('DragHandle', () => {
     expect(handle.tagName).toBe('SPAN');
     expect(handle).not.toHaveAttribute('type');
     expect(container.querySelector('button')).toBeNull();
+  });
+});
+
+describe('ResetButton', () => {
+  it('removes the native chrome and keeps the focus ring in primary', () => {
+    const css = cssOf(<ResetButton>Salvar</ResetButton>);
+    expect(css).toContain('padding:0');
+    expect(css).toContain('border:0');
+    expect(css).toContain('background:transparent');
+    expect(css).toContain('font:inherit');
+    expect(css).toContain('cursor:pointer');
+    expect(css).toContain(':focus-visible{outline:2px solid #6c8cff;outline-offset:2px;}');
+  });
+
+  it('defaults to a button with type="button"', () => {
+    renderUi(<ResetButton>Salvar</ResetButton>);
+    const button = screen.getByRole('button', { name: 'Salvar' });
+    expect(button.tagName).toBe('BUTTON');
+    expect(button).toHaveAttribute('type', 'button');
+  });
+
+  it('keeps clicks and does not forward $tone to the DOM', async () => {
+    const onClick = vi.fn();
+    renderUi(
+      <ResetButton $tone="primary" onClick={onClick}>
+        Salvar
+      </ResetButton>,
+    );
+    const button = screen.getByRole('button', { name: 'Salvar' });
+    expect(button).not.toHaveAttribute('$tone');
+    await user.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults to inheriting the text color', () => {
+    expect(cssOf(<ResetButton>Salvar</ResetButton>)).toContain('color:inherit');
+  });
+
+  it('applies the primary and muted tones', () => {
+    expect(cssOf(<ResetButton $tone="primary">Salvar</ResetButton>)).toContain('color:#6c8cff');
+    expect(cssOf(<ResetButton $tone="muted">Salvar</ResetButton>)).toContain('color:#8b95a5');
+  });
+
+  it('renders as an anchor through as without leaking type', () => {
+    renderUi(
+      <ResetButton as="a" href="#destino">
+        Ir
+      </ResetButton>,
+    );
+    const link = screen.getByRole('link', { name: 'Ir' });
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '#destino');
+    expect(link).not.toHaveAttribute('type');
   });
 });
 

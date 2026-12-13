@@ -5,6 +5,10 @@ import {
   useState,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type ComponentPropsWithoutRef,
+  type ElementType,
+  type ReactElement,
+  type Ref,
 } from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import styled, { css } from 'styled-components';
@@ -240,6 +244,74 @@ export const DragHandle = forwardRef<HTMLButtonElement, DragHandleProps>(functio
     <DragHandleRoot ref={ref} as={as} type={as === 'button' ? (type ?? 'button') : undefined} {...rest} />
   );
 });
+
+/** Cor do texto de `ResetButton`; `inherit` herda a cor do contêiner. */
+export type ResetButtonTone = 'inherit' | 'primary' | 'muted';
+
+/** Props puramente de estilo de `ResetButton`. */
+export interface ResetButtonStyleProps {
+  /** Cor do texto. Padrão: `inherit`. */
+  $tone?: ResetButtonTone;
+}
+
+/**
+ * Props de `ResetButton`, polimórficas em `as`.
+ *
+ * O `type` fica limitado aos valores nativos e só chega ao DOM quando o
+ * elemento renderizado é um `button`; `as="a"` mantém `href`, e `as={Link}`
+ * mantém as props do componente.
+ */
+export type ResetButtonProps<As extends ElementType = 'button'> = ResetButtonStyleProps &
+  Omit<ComponentPropsWithoutRef<As>, 'type'> & {
+    /** Elemento ou componente renderizado. Padrão: `button`. */
+    as?: As;
+    /** Tipo do botão; só é aplicado quando renderizado como `button`. Padrão: `button`. */
+    type?: 'button' | 'submit' | 'reset';
+  };
+
+const ResetButtonRoot = styled.button<ResetButtonStyleProps>`
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: ${({ theme, $tone = 'inherit' }) => {
+    if ($tone === 'primary') return theme.colors.primary;
+    if ($tone === 'muted') return theme.colors.textMuted;
+    return 'inherit';
+  }};
+  cursor: pointer;
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.primary};
+    outline-offset: 2px;
+  }
+`;
+
+/**
+ * Botão sem o chrome nativo, para controles que já trazem o próprio visual.
+ *
+ * Remove borda, padding e fundo do `<button>`, herda a tipografia e mantém o
+ * foco visível em `primary`. Aceita `as` para renderizar como outro elemento ou
+ * componente (ex.: `a` ou `Link`) sem aplicar o `type` padrão nesse caso.
+ */
+function ResetButtonImpl({ as, type, ...rest }: ResetButtonProps, ref: Ref<HTMLButtonElement>) {
+  const isButton = as === undefined || as === 'button';
+  return (
+    <ResetButtonRoot
+      ref={ref}
+      as={as}
+      type={isButton ? (type ?? 'button') : undefined}
+      {...(rest as Record<string, unknown>)}
+    />
+  );
+}
+
+/**
+ * Botão sem o chrome nativo; aceita `as` com props do elemento escolhido
+ * (ex.: `as="a"` mantém `href` e `as={Link}` mantém `to`).
+ */
+export const ResetButton = forwardRef(ResetButtonImpl) as <As extends ElementType = 'button'>(
+  props: ResetButtonProps<As> & { ref?: Ref<HTMLButtonElement> },
+) => ReactElement | null;
 
 /** Quanto tempo o feedback de cópia permanece antes de voltar ao estado inicial. */
 export const COPY_FEEDBACK_MS = 2000;
