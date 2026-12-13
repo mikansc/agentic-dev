@@ -5,12 +5,11 @@ import { ProductTab } from '../components/epic/ProductTab';
 import { TasksTab } from '../components/epic/TasksTab';
 import { TechnicalTab } from '../components/epic/TechnicalTab';
 import { useProjectContext } from '../components/layout/ProjectContext';
-import { RouteTabs, TabPanel, tabElementId } from '../components/layout/RouteTabs';
+import { ErrorText, LoadingState, RouteTabs, Stack, TabPanel, tabElementId } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useEpic } from '../hooks/useEpic';
 import { EPIC_TAB_LABELS, epicPath, parseEpicTab, projectPath, SECTION_LABELS, type EpicTab } from '../routes/paths';
 import { errorMessage } from '../services/api';
-import { ErrorText, LoadingState, Stack } from '../styles/ui';
 
 const PANEL = 'epic-panel';
 const TABS = Object.keys(EPIC_TAB_LABELS) as EpicTab[];
