@@ -48,6 +48,13 @@ describe('TokensPage', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it('announces the loading state while the tokens load', () => {
+    vi.spyOn(api, 'listTokens').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<TokensPage />);
+
+    expect(screen.getByText('Carregando…')).toHaveAttribute('role', 'status');
+  });
+
   it('lists tokens with their state, expiry and last use', async () => {
     vi.spyOn(api, 'listTokens').mockResolvedValue([
       makeToken({ id: 'a', name: 'active one', expires_at: null }),

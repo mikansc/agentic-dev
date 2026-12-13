@@ -14,6 +14,15 @@ function renderPage(permissions: string[]) {
 describe('GlobalSettingsPage provider profiles', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('announces the loading state while the settings load', () => {
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+    vi.spyOn(api, 'getSettings').mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+    renderWithProviders(<GlobalSettingsPage />);
+
+    expect(screen.getByText('Carregando…')).toHaveAttribute('role', 'status');
+  });
+
   it('shows the profiles section to an admin, with the token indicator and no token', async () => {
     const list = vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([makeProviderProfile()]);
     renderPage(['settings.manage']);

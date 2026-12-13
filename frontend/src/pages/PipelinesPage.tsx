@@ -1,6 +1,6 @@
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { useProjectContext } from '../components/layout/ProjectContext';
-import { RouteTabs } from '../components/layout/RouteTabs';
+import { RouteTabs } from '../components/ui';
 import { PIPELINES_PANEL, PipelineSettings } from '../components/settings/PipelineSettings';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { parsePipelinesTab, projectSettingsPath, PROPERTIES_LABELS } from '../routes/paths';
