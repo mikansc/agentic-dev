@@ -1,16 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { CloneConfirmation, CloneMachineOption } from '../../types/api';
 import { Button, ChoiceCard, ErrorText, Fieldset, InlineCode, Modal, Muted, Row } from '../ui';
 
 export const CLONE_MODAL_TITLE = 'Clonar o repositório?';
-
-const Path = styled(InlineCode)`
-  word-break: break-all;
-`;
 
 /** "1 de 2 vagas ocupadas": the occupation the pre-selection is based on (RF-06). */
 export function occupationText(machine: CloneMachineOption): string {
@@ -63,7 +58,7 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
               onClick={() => setSelected(machine.runner_id)}
             >
               <strong>{machine.runner_name}</strong>
-              <Path>{pathOf(machine)}</Path>
+              <InlineCode $breakAll>{pathOf(machine)}</InlineCode>
               <Muted>{occupationText(machine)}</Muted>
             </ChoiceCard>
           ))}
@@ -72,7 +67,7 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
       {machines.length === 1 && only && (
         // A single machine: only the confirmation (RF-07).
         <Muted style={{ fontSize: 13 }} data-testid="clone-single-machine">
-          O clone vai para <strong>{only.runner_name}</strong>, em <Path>{pathOf(only)}</Path>.
+          O clone vai para <strong>{only.runner_name}</strong>, em <InlineCode $breakAll>{pathOf(only)}</InlineCode>.
         </Muted>
       )}
       {machines.length === 0 && (
