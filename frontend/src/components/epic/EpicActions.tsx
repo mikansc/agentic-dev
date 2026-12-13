@@ -1,7 +1,7 @@
 import { Archive, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { usePermissions } from '../../hooks/usePermissions';
-import { Button, Row } from '../../styles/ui';
+import { Button, Row } from '../ui';
 import type { Epic, EpicSummary } from '../../types/api';
 import { ArchiveDialog } from './ArchiveDialog';
 import { DeleteDialog } from './DeleteDialog';

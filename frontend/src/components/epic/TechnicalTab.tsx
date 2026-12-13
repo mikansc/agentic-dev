@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../styles/ui';
+import { Button, ErrorText, Muted, Panel, Row, SectionHeader, Stack } from '../ui';
 import type { Epic } from '../../types/api';
 import { Markdown } from '../common/Markdown';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
@@ -11,13 +10,6 @@ import { ApprovalBar, canDecide } from './ApprovalBar';
 import { DecisionList } from './DecisionList';
 import { PRODUCT_REVIEW_TEXT, ProductReviewNotice } from './ProductReviewNotice';
 import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
-
-const Section = styled.section`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-  h3 { margin: 0; font-size: 15px; }
-`;
 
 /** The technical chat can restart from an agent reply (RF-13): the epic in planning, its product not in review. */
 function canRestart(epic: Epic): boolean {
@@ -37,12 +29,12 @@ function StartRefinement({ epic }: { epic: Epic }) {
   return (
     <>
       {epic.technical_summary && (
-        <Section aria-label="Texto técnico anterior">
-          <h3>Texto técnico anterior</h3>
+        <Stack as="section" $gap={3} aria-label="Texto técnico anterior">
+          <SectionHeader title="Texto técnico anterior" level={3} />
           <Markdown>{epic.technical_summary}</Markdown>
-        </Section>
+        </Stack>
       )}
-      <Section>
+      <Stack as="section" $gap={3}>
         <Muted>
           O refinamento técnico é uma conversa com o agente técnico a partir do PRD aprovado. Ao fechar a rodada, ele
           registra o resumo arquitetural e as decisões, cada uma ligada aos requisitos que atende.
@@ -57,7 +49,7 @@ function StartRefinement({ epic }: { epic: Epic }) {
           <Muted>O refinamento técnico só começa enquanto o épico está em planejamento.</Muted>
         )}
         {start.error && <ErrorText role="alert">{technicalError(start.error)}</ErrorText>}
-      </Section>
+      </Stack>
     </>
   );
 }
@@ -69,13 +61,16 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
   const blocked = epic.product_in_review;
   return (
     <>
-      <Section aria-label="Conversa técnica">
-        <Row $justify="space-between">
-          <h3>{epic.open_round?.kind === 'review' ? 'Rodada de revisão' : 'Refinamento técnico'}</h3>
-          <Button type="button" onClick={() => close.mutate()} disabled={blocked || busy || close.isPending}>
-            Fechar refinamento
-          </Button>
-        </Row>
+      <Stack as="section" $gap={3} aria-label="Conversa técnica">
+        <SectionHeader
+          title={epic.open_round?.kind === 'review' ? 'Rodada de revisão' : 'Refinamento técnico'}
+          level={3}
+          actions={
+            <Button type="button" onClick={() => close.mutate()} disabled={blocked || busy || close.isPending}>
+              Fechar refinamento
+            </Button>
+          }
+        />
         <TechnicalChat
           conversationId={conversationId}
           open
@@ -83,12 +78,12 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
           restartable={canRestart(epic)}
         />
         {close.error && <ErrorText role="alert">{technicalError(close.error)}</ErrorText>}
-      </Section>
+      </Stack>
       {epic.decisions.length > 0 && (
-        <Section aria-label="Decisões atuais">
-          <h3>Decisões atuais</h3>
+        <Stack as="section" $gap={3} aria-label="Decisões atuais">
+          <SectionHeader title="Decisões atuais" level={3} />
           <DecisionList epic={epic} />
-        </Section>
+        </Stack>
       )}
     </>
   );
@@ -105,13 +100,13 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
   return (
     <>
       {epic.technical_summary && (
-        <Section aria-label="Resumo arquitetural">
-          <h3>Resumo arquitetural</h3>
+        <Stack as="section" $gap={3} aria-label="Resumo arquitetural">
+          <SectionHeader title="Resumo arquitetural" level={3} />
           <Markdown>{epic.technical_summary}</Markdown>
-        </Section>
+        </Stack>
       )}
-      <Section aria-label="Decisões">
-        <h3>Decisões</h3>
+      <Stack as="section" $gap={3} aria-label="Decisões">
+        <SectionHeader title="Decisões" level={3} />
         {epic.decisions.length > 0 ? (
           <DecisionList
             epic={epic}
@@ -124,8 +119,8 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
         {deciding && epic.decisions.length > 0 && (
           <ApprovalBar epic={epic} inReview={draft.inReview} onSent={draft.clear} />
         )}
-      </Section>
-      <Section>
+      </Stack>
+      <Stack as="section" $gap={3}>
         <Row>
           <Button type="button" $variant="ghost" onClick={() => setShowChat((v) => !v)} aria-expanded={showChat}>
             {showChat ? 'Ocultar conversa' : 'Ver conversa'}
@@ -138,7 +133,7 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
             restartable={canRestart(epic)}
           />
         )}
-      </Section>
+      </Stack>
     </>
   );
 }

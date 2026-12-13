@@ -1,43 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Circle, KanbanSquare, Loader2, RotateCcw, Sparkles } from 'lucide-react';
-import { Link } from 'react-router';
-import styled from 'styled-components';
 import { epicLogKey, useLiveLogs } from '../../hooks/logStore';
 import { useBoards } from '../../hooks/useBoards';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { epicBoardPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row, Table, TableContainer, Td, Th } from '../../styles/ui';
+import {
+  Button,
+  ErrorText,
+  IconLink,
+  Muted,
+  Panel,
+  PlainList,
+  Row,
+  Stack,
+  Table,
+  TableContainer,
+  Td,
+  Text,
+  Th,
+} from '../ui';
 import type { Epic, EpicJobAction } from '../../types/api';
 import { Terminal } from '../terminal/Terminal';
 import { EpicProgressBar } from './EpicsView';
-
-const BoardLink = styled(Link)`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: ${({ theme }) => theme.colors.primary};
-`;
-
-const Steps = styled.ol`
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  li { display: flex; align-items: center; gap: 8px; }
-  li[data-state='done'] { color: ${({ theme }) => theme.colors.textMuted}; }
-  li[data-state='current'] { font-weight: 600; }
-  li[data-state='todo'] { color: ${({ theme }) => theme.colors.textMuted}; }
-`;
-
-const Section = styled.section`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-`;
 
 type StepState = 'done' | 'current' | 'todo';
 
@@ -81,25 +66,37 @@ function Preparation({ epic }: { epic: Epic }) {
 
   if (epic.status === 'preparing') {
     return (
-      <Section aria-label="Preparação do épico">
-        <strong>Preparando</strong>
-        <Steps>
+      <Stack as="section" $gap={2} aria-label="Preparação do épico">
+        <Text $weight={700}>Preparando</Text>
+        <PlainList as="ol" $gap={1}>
           {preparationSteps(epic).map((step) => (
-            <li key={step.label} data-state={step.state} aria-current={step.state === 'current' ? 'step' : undefined}>
-              <StepIcon state={step.state} /> {step.label}
-            </li>
+            <Row
+              as="li"
+              $gap={2}
+              key={step.label}
+              data-state={step.state}
+              aria-current={step.state === 'current' ? 'step' : undefined}
+            >
+              <StepIcon state={step.state} />{' '}
+              <Text
+                $tone={step.state === 'current' ? 'default' : 'muted'}
+                $weight={step.state === 'current' ? 600 : undefined}
+              >
+                {step.label}
+              </Text>
+            </Row>
           ))}
-        </Steps>
+        </PlainList>
         {epic.job_state === 'queued' && <Muted>Aguardando vaga ou o runner de quem aprovou o épico…</Muted>}
         {epic.job_state === 'waiting_clone' && <Muted>Aguardando o clone do projeto…</Muted>}
         <EpicJobLog epicId={epic.id} />
-      </Section>
+      </Stack>
     );
   }
   if (epic.status === 'prepare_failed') {
     return (
-      <Section aria-label="Preparação do épico">
-        <strong>Falha na preparação</strong>
+      <Stack as="section" $gap={2} aria-label="Preparação do épico">
+        <Text $weight={700}>Falha na preparação</Text>
         {epic.prepare_error && <ErrorText role="alert">{epic.prepare_error}</ErrorText>}
         {active && (
           <Row>
@@ -110,12 +107,12 @@ function Preparation({ epic }: { epic: Epic }) {
         )}
         {retry.error && <ErrorText role="alert">{errorMessage(retry.error)}</ErrorText>}
         <EpicJobLog epicId={epic.id} />
-      </Section>
+      </Stack>
     );
   }
   if (changesPending && active) {
     return (
-      <Section aria-label="Cards das mudanças">
+      <Stack as="section" $gap={2} aria-label="Cards das mudanças">
         <Muted>A aprovação mais recente mudou decisões que ainda não viraram cards.</Muted>
         <Row>
           <Button type="button" onClick={() => generate.mutate()} disabled={generate.isPending}>
@@ -123,7 +120,7 @@ function Preparation({ epic }: { epic: Epic }) {
           </Button>
         </Row>
         {generate.error && <ErrorText role="alert">{errorMessage(generate.error)}</ErrorText>}
-      </Section>
+      </Stack>
     );
   }
   return null;
@@ -150,7 +147,7 @@ export function TasksTab({ epic }: { epic: Epic }) {
     <Panel $gap={4}>
       <Preparation epic={epic} />
       <Row>
-        <strong>Progresso</strong>
+        <Text $weight={700}>Progresso</Text>
         {data ? <EpicProgressBar done={data.done} total={data.total} /> : <Muted>Carregando…</Muted>}
       </Row>
       {data && data.by_column.length > 0 && (
@@ -180,9 +177,12 @@ export function TasksTab({ epic }: { epic: Epic }) {
       )}
       <Row>
         {linked.map((board) => (
-          <BoardLink key={board.id} to={epicBoardPath(epic.project_id, epic.id, board.is_default ? null : board.prefix)}>
+          <IconLink
+            key={board.id}
+            to={epicBoardPath(epic.project_id, epic.id, board.is_default ? null : board.prefix)}
+          >
             <KanbanSquare size={14} aria-hidden /> Abrir no Kanban{linked.length > 1 ? ` (${board.name})` : ''}
-          </BoardLink>
+          </IconLink>
         ))}
       </Row>
     </Panel>
