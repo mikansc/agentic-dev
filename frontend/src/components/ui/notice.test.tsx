@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { theme } from '../../styles/theme';
 import { Notice, type NoticeTone } from './notice';
+import { setupUser } from '../../test/utils';
 
 function cssOf(ui: ReactElement) {
   const sheet = new ServerStyleSheet();
@@ -89,6 +90,77 @@ describe('Notice', () => {
 
     expect(container.querySelector('a')).toBeNull();
     expect(container.querySelector('[data-testid="icone"]')).toBeNull();
+    expect(container.querySelector('button')).toBeNull();
+  });
+
+  it('renders an accessible pt-BR dismiss button and reports the dismissal', async () => {
+    const user = setupUser();
+    const onDismiss = vi.fn();
+    render(
+      themed(
+        <Notice $tone="warning" onDismiss={onDismiss}>
+          Projeto sem agente
+        </Notice>,
+      ),
+    );
+
+    const dismiss = screen.getByRole('button', { name: 'Fechar aviso' });
+    expect(dismiss).toHaveAttribute('type', 'button');
+
+    await user.click(dismiss);
+
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Projeto sem agente');
+  });
+
+  it('accepts a custom dismiss label and shares the action slot with the action', () => {
+    render(
+      themed(
+        <Notice
+          $tone="warning"
+          action={<a href="#configurar">Configurar</a>}
+          onDismiss={() => {}}
+          dismissLabel="Dispensar aviso"
+        >
+          Projeto sem agente
+        </Notice>,
+      ),
+    );
+
+    const dismiss = screen.getByRole('button', { name: 'Dispensar aviso' });
+    const action = screen.getByRole('link', { name: 'Configurar' });
+    expect(dismiss.parentElement).toContainElement(action);
+  });
+
+  it('keeps role="alert" for danger and styles a visible focus ring on dismiss', () => {
+    const css = cssOf(<Notice onDismiss={() => {}}>Aviso</Notice>);
+    expect(css).toContain(':focus-visible');
+    expect(css).toContain('outline:2px solid currentColor');
+
+    render(
+      themed(
+        <Notice $tone="danger" onDismiss={() => {}}>
+          Falhou
+        </Notice>,
+      ),
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Falhou');
+    expect(screen.getByRole('button', { name: 'Fechar aviso' })).toBeInTheDocument();
+  });
+
+  it('does not leak the dismiss handler to the DOM', () => {
+    const { container } = render(
+      themed(
+        <Notice data-testid="aviso" $tone="warning" onDismiss={() => {}}>
+          Aviso
+        </Notice>,
+      ),
+    );
+
+    const notice = screen.getByTestId('aviso');
+    expect(notice).not.toHaveAttribute('onDismiss');
+    expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('stays flat at rest without box-shadow', () => {

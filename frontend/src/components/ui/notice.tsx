@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import type { HTMLAttributes, ReactNode } from 'react';
 import styled, { type DefaultTheme } from 'styled-components';
 
@@ -77,7 +78,28 @@ const ActionSlot = styled.div`
   display: inline-flex;
   flex: none;
   align-items: center;
+  gap: ${({ theme }) => theme.space(1)};
   margin-left: auto;
+`;
+
+const DismissButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 2px;
+  border: 0;
+  border-radius: ${({ theme }) => theme.radii.full};
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  &:hover {
+    opacity: 0.75;
+  }
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
 `;
 
 export interface NoticeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'role'> {
@@ -92,6 +114,10 @@ export interface NoticeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'role'
   icon?: ReactNode;
   /** Ação opcional alinhada à direita, como um link de configuração. */
   action?: ReactNode;
+  /** Quando informado, exibe um botão acessível de descarte no slot de ação. */
+  onDismiss?: () => void;
+  /** Nome acessível do botão de descarte. Padrão: `Fechar aviso`. */
+  dismissLabel?: string;
   /**
    * Papel ARIA anunciado por leitores de tela. Padrão: `alert` para `danger`
    * e `status` para os demais tons; pode ser sobrescrito explicitamente.
@@ -100,18 +126,22 @@ export interface NoticeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'role'
 }
 
 /**
- * Aviso inline com tom semântico, ícone e ação opcionais.
+ * Aviso inline com tom semântico, ícone, ação e descarte opcionais.
  *
  * Mantém o repouso achatado (*Flat-At-Rest*): não aplica `box-shadow` nem
  * animação. O papel ARIA segue o tom por padrão — `alert` para `danger` e
  * `status` para os demais — e pode ser sobrescrito via `role`. O `icon` é
- * tratado como decorativo para não duplicar o anúncio do texto.
+ * tratado como decorativo para não duplicar o anúncio do texto. Com
+ * `onDismiss`, o slot de ação ganha um botão `type="button"` de fechar, com
+ * nome acessível em pt-BR (padrão `Fechar aviso`) e foco visível.
  */
 export function Notice({
   $tone = 'neutral',
   $dashed = false,
   icon,
   action,
+  onDismiss,
+  dismissLabel = 'Fechar aviso',
   role,
   children,
   ...rest
@@ -125,7 +155,16 @@ export function Notice({
     >
       {icon !== undefined && <IconSlot aria-hidden="true">{icon}</IconSlot>}
       <Body>{children}</Body>
-      {action !== undefined && <ActionSlot>{action}</ActionSlot>}
+      {(action !== undefined || onDismiss !== undefined) && (
+        <ActionSlot>
+          {action}
+          {onDismiss !== undefined && (
+            <DismissButton type="button" aria-label={dismissLabel} onClick={onDismiss}>
+              <X size={14} aria-hidden="true" />
+            </DismissButton>
+          )}
+        </ActionSlot>
+      )}
     </NoticeRoot>
   );
 }
