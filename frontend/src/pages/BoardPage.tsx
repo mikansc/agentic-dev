@@ -11,14 +11,13 @@ import { EpicFilterSelect } from '../components/kanban/EpicFilterSelect';
 import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { useShell } from '../components/layout/ShellContext';
-import { Badge, Notice, Row } from '../components/ui';
+import { Badge, Button, ErrorText, LoadingState, Muted, Notice, Row } from '../components/ui';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
 import { down } from '../styles/theme';
-import { Button, ErrorText, Muted } from '../components/ui';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
 
@@ -85,7 +84,7 @@ export function BoardPage() {
     setParams(epicId ? { epic: epicId } : {}, { replace: true });
   }, [unknown, setParams]);
 
-  if (boards.isLoading) return <Muted>Carregando quadros…</Muted>;
+  if (boards.isLoading) return <LoadingState label="Carregando quadros…" />;
   if (boards.error) return <ErrorText>{errorMessage(boards.error)}</ErrorText>;
   if (!board) return <ErrorText>O projeto não tem quadro padrão.</ErrorText>;
 
