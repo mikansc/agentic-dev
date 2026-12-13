@@ -23,6 +23,7 @@ describe('LoginPage', () => {
   it('sends the browser to GitHub and back to the page asked for', async () => {
     renderLogin('/login?next=%2Fprojects%2Fp1%2Fboard');
     const link = await screen.findByRole('link', { name: /Entrar com GitHub/ });
+    expect(screen.getByRole('heading', { level: 1, name: /Agentic Dev/ })).toBeInTheDocument();
     expect(link.getAttribute('href')).toMatch(/\/api\/v1\/auth\/github\/login\?next=%2Fprojects%2Fp1%2Fboard$/);
   });
 

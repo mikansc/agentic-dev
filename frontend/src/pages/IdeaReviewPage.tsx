@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import styled from 'styled-components';
 import { Markdown } from '../components/common/Markdown';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -13,29 +12,18 @@ import {
   Button,
   ErrorText,
   Input,
+  InsetCard,
   Label,
+  LoadingState,
   Muted,
   Panel,
   Row,
   SectionHeader,
+  Stack,
   Tabs,
   TextArea,
 } from '../components/ui';
 import type { Idea, IdeaDraft } from '../types/api';
-
-const Form = styled.form`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-`;
-
-const Preview = styled.div`
-  min-height: 320px;
-  padding: 12px;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.bg};
-`;
 
 const CONFIRM_ERRORS: Record<string, string> = {
   no_draft: 'Não há PRD gerado para esta ideia. Volte ao chat e feche a ideia.',
@@ -71,7 +59,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
 
   return (
     <Panel>
-      <Form onSubmit={submit} aria-label="Revisão do PRD">
+      <Stack as="form" $gap={3} onSubmit={submit} aria-label="Revisão do PRD">
         <SectionHeader title="Revisar PRD" />
         <Muted>Ajuste o título, o objetivo e o PRD. Ao criar o épico, o PRD fica aprovado por você.</Muted>
         <Label>
@@ -97,9 +85,9 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
               id: 'preview',
               label: 'Visualizar',
               content: (
-                <Preview>
+                <InsetCard data-testid="prd-preview" $minHeight={320}>
                   <Markdown>{prd}</Markdown>
-                </Preview>
+                </InsetCard>
               ),
             },
           ]}
@@ -113,7 +101,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
             <Check size={14} aria-hidden /> Criar épico
           </Button>
         </Row>
-      </Form>
+      </Stack>
     </Panel>
   );
 }
@@ -125,7 +113,7 @@ export function IdeaReviewPage() {
   const idea = useQuery({ queryKey: queryKeys.idea(ideaId), queryFn: () => api.getIdea(ideaId) });
   useDocumentTitle('Revisar PRD', SECTION_LABELS.discover, project.name);
 
-  if (idea.isLoading) return <Muted>Carregando ideia…</Muted>;
+  if (idea.isLoading) return <LoadingState label="Carregando ideia…" />;
   if (idea.error || !idea.data) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
   const { draft } = idea.data;
   // Nothing to review (no PRD yet, or the idea already left refinement): back to the conversation.

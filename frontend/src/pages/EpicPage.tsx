@@ -5,12 +5,11 @@ import { ProductTab } from '../components/epic/ProductTab';
 import { TasksTab } from '../components/epic/TasksTab';
 import { TechnicalTab } from '../components/epic/TechnicalTab';
 import { useProjectContext } from '../components/layout/ProjectContext';
-import { RouteTabs, TabPanel, tabElementId } from '../components/layout/RouteTabs';
+import { ErrorText, LoadingState, RouteTabs, Stack, TabPanel, tabElementId } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useEpic } from '../hooks/useEpic';
 import { EPIC_TAB_LABELS, epicPath, parseEpicTab, projectPath, SECTION_LABELS, type EpicTab } from '../routes/paths';
 import { errorMessage } from '../services/api';
-import { ErrorText, Muted, Stack } from '../styles/ui';
 
 const PANEL = 'epic-panel';
 const TABS = Object.keys(EPIC_TAB_LABELS) as EpicTab[];
@@ -26,7 +25,7 @@ export function EpicPage() {
   useDocumentTitle(epic.data?.title ?? SECTION_LABELS.epics, project.name);
 
   if (tab === null) return <Navigate replace to={epicPath(project.id, epicId)} />;
-  if (epic.isLoading) return <Muted>Carregando épico…</Muted>;
+  if (epic.isLoading) return <LoadingState label="Carregando épico…" />;
   if (epic.error || !epic.data) return <ErrorText>{errorMessage(epic.error)}</ErrorText>;
   const data = epic.data;
   const onDeleted = () => void navigate(projectPath(project.id, 'epics'));

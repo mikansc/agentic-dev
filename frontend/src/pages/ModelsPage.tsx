@@ -1,5 +1,5 @@
 import { ModelCatalog } from '../components/settings/ModelCatalog';
-import { ErrorText, Muted, PageHeader } from '../components/ui';
+import { ErrorText, LoadingState, PageHeader } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useModels } from '../hooks/useModels';
 import { MODELS_LABEL } from '../routes/paths';
@@ -14,7 +14,7 @@ export function ModelsPage() {
         title={MODELS_LABEL}
         description="Os modelos do catálogo valem para toda a instância e ficam disponíveis aos agentes de todos os projetos."
       />
-      {models.isPending && <Muted>Carregando…</Muted>}
+      {models.isPending && <LoadingState />}
       {models.error && <ErrorText role="alert">{errorMessage(models.error)}</ErrorText>}
       {models.data && <ModelCatalog models={models.data} />}
     </>

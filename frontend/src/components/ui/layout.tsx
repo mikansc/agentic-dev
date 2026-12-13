@@ -13,6 +13,8 @@ export interface StackProps {
   $align?: string;
   /** Largura máxima da pilha; números são interpretados como pixels. */
   $maxWidth?: string | number;
+  /** Largura mínima da pilha; números são interpretados como pixels. */
+  $minWidth?: string | number;
 }
 
 /** Pilha vertical em flex-column usada para organizar blocos de conteúdo. */
@@ -26,6 +28,11 @@ export const Stack = styled.div<StackProps>`
     css`
       max-width: ${cssLength($maxWidth)};
     `}
+  ${({ $minWidth }) =>
+    $minWidth !== undefined &&
+    css`
+      min-width: ${cssLength($minWidth)};
+    `}
 `;
 
 export interface RowProps {
@@ -37,6 +44,8 @@ export interface RowProps {
   $align?: string;
   /** Permite quebra de linha. Padrão: `true`. */
   $wrap?: boolean;
+  /** Largura mínima da linha; números são interpretados como pixels. */
+  $minWidth?: string | number;
 }
 
 /** Linha flexível com gap, alinhamento e quebra de linha configuráveis. */
@@ -46,6 +55,11 @@ export const Row = styled.div<RowProps>`
   gap: ${({ $gap = 2, theme }) => theme.space($gap)};
   justify-content: ${({ $justify = 'flex-start' }) => $justify};
   flex-wrap: ${({ $wrap = true }) => ($wrap ? 'wrap' : 'nowrap')};
+  ${({ $minWidth }) =>
+    $minWidth !== undefined &&
+    css`
+      min-width: ${cssLength($minWidth)};
+    `}
 `;
 
 /** Largura máxima do conteúdo centralizado das páginas. */
@@ -67,6 +81,10 @@ export const PageContainer = styled.div`
 export interface PanelProps {
   /** Quando informado, transforma o painel em flex-column com este gap (passos de 4px). */
   $gap?: number;
+  /** Alinhamento no eixo transversal (`align-items`); implica flex-column. */
+  $align?: string;
+  /** Largura do painel; números são interpretados como pixels. */
+  $width?: string | number;
 }
 
 /** Superfície de painel com borda, raio e padding padrão do tema. */
@@ -75,22 +93,103 @@ export const Panel = styled.section<PanelProps>`
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.md};
   padding: ${({ theme }) => theme.space(4)};
-  ${({ $gap, theme }) =>
-    $gap !== undefined &&
+  ${({ $gap, $align, theme }) =>
+    ($gap !== undefined || $align !== undefined) &&
     css`
       display: flex;
       flex-direction: column;
-      gap: ${theme.space($gap)};
+      ${$gap !== undefined &&
+      css`
+        gap: ${theme.space($gap)};
+      `}
+      ${$align !== undefined &&
+      css`
+        align-items: ${$align};
+      `}
+    `}
+  ${({ $width }) =>
+    $width !== undefined &&
+    css`
+      width: ${cssLength($width)};
     `}
 `;
 
-const HeaderRoot = styled.header`
+export interface InsetCardProps {
+  /** Adiciona hover de borda `primary` e `:focus-visible` para cards interativos. */
+  $interactive?: boolean;
+  /** Alinhamento dos itens no eixo transversal (`align-items`). */
+  $align?: string;
+  /** Largura do card; números são interpretados como pixels. */
+  $width?: string | number;
+  /** Altura mínima do card; números são interpretados como pixels. */
+  $minHeight?: string | number;
+}
+
+/**
+ * Bloco embutido com superfície elevada, borda, raio `md` e padding `space(3)`.
+ *
+ * É polimórfico: renderiza `div` por padrão e aceita `as={Link}` para ser um
+ * cartão-link sem duplicar o visual — a base herda a tinta do contexto e
+ * remove o sublinhado global do link. `$interactive` acrescenta o contorno
+ * `primary` no hover e o foco visível; `$align`, `$width` e `$minHeight`
+ * normalizam alinhamento, largura e altura mínima (números em px).
+ */
+export const InsetCard = styled.div<InsetCardProps>`
+  display: flex;
+  flex-direction: column;
+  gap: ${({ theme }) => theme.space(1)};
+  padding: ${({ theme }) => theme.space(3)};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  border-radius: ${({ theme }) => theme.radii.md};
+  background: ${({ theme }) => theme.colors.surfaceRaised};
+  color: inherit;
+  text-decoration: none;
+  ${({ $align }) =>
+    $align !== undefined &&
+    css`
+      align-items: ${$align};
+    `}
+  ${({ $width }) =>
+    $width !== undefined &&
+    css`
+      width: ${cssLength($width)};
+    `}
+  ${({ $minHeight }) =>
+    $minHeight !== undefined &&
+    css`
+      min-height: ${cssLength($minHeight)};
+    `}
+  ${({ $interactive, theme }) =>
+    $interactive &&
+    css`
+      &:hover {
+        border-color: ${theme.colors.primary};
+      }
+      &:focus-visible {
+        outline: 2px solid ${theme.colors.primary};
+        outline-offset: -2px;
+      }
+    `}
+`;
+
+interface HeaderRootProps {
+  $bordered?: boolean;
+}
+
+const HeaderRoot = styled.header<HeaderRootProps>`
   display: flex;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(2)};
+  ${({ $bordered, theme }) =>
+    $bordered &&
+    css`
+      border-bottom: 1px solid ${theme.colors.border};
+      padding-bottom: ${theme.space(4)};
+    `}
 `;
 
-const PageTitle = styled.h1`
+/** Título principal de uma página: `h1` no teto de 20px. */
+export const PageTitle = styled.h1`
   margin: 0;
   color: ${({ theme }) => theme.colors.text};
   font-size: ${({ theme }) => theme.fontSize['2xl']};
@@ -132,14 +231,25 @@ export interface PageHeaderProps {
   actions?: ReactNode;
   /** Link de retorno opcional, exibido acima do título. */
   backLink?: ReactNode;
+  /** Adiciona borda inferior e respiro de 16px ao cabeçalho. */
+  $bordered?: boolean;
+  /** Alinhamento no eixo transversal repassado à `Row` interna. Padrão: `flex-start`. */
+  $align?: string;
 }
 
 /** Cabeçalho de página com `h1` no teto de 20px, descrição, ações e retorno. */
-export function PageHeader({ title, description, actions, backLink }: PageHeaderProps) {
+export function PageHeader({
+  title,
+  description,
+  actions,
+  backLink,
+  $bordered = false,
+  $align = 'flex-start',
+}: PageHeaderProps) {
   return (
-    <HeaderRoot>
+    <HeaderRoot $bordered={$bordered}>
       {backLink && <BackLink>{backLink}</BackLink>}
-      <Row $justify="space-between" $align="flex-start">
+      <Row $justify="space-between" $align={$align}>
         <TitleBlock>
           <PageTitle>{title}</PageTitle>
           {description && <Description>{description}</Description>}

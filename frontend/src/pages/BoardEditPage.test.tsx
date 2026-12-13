@@ -49,6 +49,13 @@ describe('BoardEditPage (feature 026)', () => {
     });
   });
 
+  it('announces the loading state while the boards load', () => {
+    vi.spyOn(api, 'listBoards').mockReturnValue(new Promise(() => {}));
+    render();
+
+    expect(screen.getByText('Carregando quadro…')).toHaveAttribute('role', 'status');
+  });
+
   it('edits title and description in place: saved on blur, Esc undoes', async () => {
     const update = vi.spyOn(api, 'updateBoard').mockResolvedValue({ ...spec, name: 'Speckit flow' });
     render();
@@ -341,7 +348,8 @@ describe('BoardEditPage (feature 026)', () => {
     expect(checkbox).toBeDisabled();
     const remove = screen.getByRole('button', { name: /excluir quadro/i });
     expect(remove).toBeDisabled();
-    expect(remove.parentElement).toHaveAttribute('title', 'Torne outro quadro padrão antes de excluir este');
+    await user.hover(remove);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Torne outro quadro padrão antes de excluir este');
   });
 
   it('disables delete while the board has active cards', async () => {

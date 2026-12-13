@@ -31,6 +31,26 @@ beforeEach(() => {
 });
 
 describe('IdeaReviewPage', () => {
+  it('exposes the review form with an accessible name', async () => {
+    renderPage(makeIdea({ draft }));
+    expect(await screen.findByRole('form', { name: 'Revisão do PRD' })).toBeInTheDocument();
+  });
+
+  it('gives the PRD preview a 320px minimum height', async () => {
+    renderPage(makeIdea({ draft }));
+    await user.click(await screen.findByRole('tab', { name: 'Visualizar' }));
+    expect(getComputedStyle(screen.getByTestId('prd-preview')).minHeight).toBe('320px');
+  });
+
+  it('announces the idea loading state as a status', () => {
+    vi.spyOn(api, 'getIdea').mockReturnValue(new Promise<Idea>(() => {}));
+    renderWithProviders(withProject(<IdeaReviewPage />, makeProject()), {
+      route: '/projects/p1/discover/i1/review',
+      path: '/projects/:projectId/discover/:ideaId/review',
+    });
+    expect(screen.getByText('Carregando ideia…')).toHaveAttribute('role', 'status');
+  });
+
   it('prefills the fields from the draft', async () => {
     renderPage(makeIdea({ draft }));
     expect(await screen.findByLabelText('Título')).toHaveValue(draft.title);

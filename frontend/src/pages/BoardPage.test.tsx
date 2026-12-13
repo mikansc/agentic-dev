@@ -13,7 +13,7 @@ import {
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner, renderWithProviders, withProject, setupUser } from '../test/utils';
-import type { TaskCard } from '../types/api';
+import type { Board, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
@@ -73,6 +73,22 @@ describe('BoardPage', () => {
     );
   });
 
+  it('announces the board loading as a status until the list arrives', async () => {
+    let resolveBoards: (boards: Board[]) => void = () => {};
+    vi.spyOn(api, 'listBoards').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveBoards = resolve;
+        }),
+    );
+
+    render();
+    expect(screen.getByText('Carregando quadros…')).toHaveAttribute('role', 'status');
+
+    await act(async () => resolveBoards([main]));
+    expect(await screen.findByRole('button', { name: 'Quadro' })).toBeInTheDocument();
+  });
+
   it('shows the default board without a query, and offers a new card even when empty', async () => {
     vi.spyOn(api, 'getBoard').mockResolvedValue([]);
     render();
@@ -122,6 +138,7 @@ describe('BoardPage', () => {
   it('falls back to the default board for an unknown prefix, dropping the query and saying so', async () => {
     render('/projects/p1/board?board=XYZ');
     expect(await screen.findByText(BOARD_NOT_FOUND)).toBeInTheDocument();
+    expect(screen.getByText(BOARD_NOT_FOUND).closest('[role="status"]')).toHaveTextContent(BOARD_NOT_FOUND);
     expect(await screen.findByText('Setup auth')).toBeInTheDocument();
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
     await user.click(screen.getByRole('button', { name: 'Fechar aviso' }));

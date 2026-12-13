@@ -1,6 +1,6 @@
 import { GlobalSettingsForm } from '../components/settings/GlobalSettingsForm';
 import { ProviderProfilesSection } from '../components/settings/ProviderProfilesSection';
-import { ErrorText, Muted, PageHeader } from '../components/ui';
+import { ErrorText, LoadingState, PageHeader } from '../components/ui';
 import { useAppSettings } from '../hooks/useAppSettings';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { usePermissions } from '../hooks/usePermissions';
@@ -17,7 +17,7 @@ export function GlobalSettingsPage() {
         title={GLOBAL_SETTINGS_LABEL}
         description="Estas configurações valem para toda a aplicação, não para um projeto específico."
       />
-      {settings.isPending && <Muted>Carregando…</Muted>}
+      {settings.isPending && <LoadingState />}
       {settings.error && <ErrorText role="alert">{errorMessage(settings.error)}</ErrorText>}
       {/* Rendered only once loaded: the form initialises its state from the values. */}
       {settings.data && <GlobalSettingsForm settings={settings.data} />}

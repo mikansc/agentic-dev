@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import styled from 'styled-components';
@@ -11,25 +11,15 @@ import { EpicFilterSelect } from '../components/kanban/EpicFilterSelect';
 import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { useShell } from '../components/layout/ShellContext';
-import { Badge } from '../components/ui';
+import { Badge, Button, ErrorText, LoadingState, Muted, Notice, Row } from '../components/ui';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
-import { Button, ErrorText, Muted } from '../components/ui';
+import { down } from '../styles/theme';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
-
-const Notice = styled.p`
-  margin: 0 0 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.primaryMuted};
-`;
 
 /** One row, one primary action: the board selector on the left, "Novo card" as the single focal action (F7). */
 const HeaderRow = styled.div`
@@ -38,24 +28,14 @@ const HeaderRow = styled.div`
   justify-content: space-between;
   flex-wrap: wrap;
   gap: ${({ theme }) => theme.space(3)};
-  margin-bottom: ${({ theme }) => theme.space(2)};
   /* On phones, pin the primary action to the bottom of the viewport so it sits in the thumb zone (F17). */
-  @media (max-width: 640px) {
+  ${down('sm')} {
     position: sticky;
     bottom: 0;
     z-index: ${({ theme }) => theme.zIndex.navbar};
     padding: ${({ theme }) => theme.space(2)} 0;
     background: ${({ theme }) => theme.colors.bg};
   }
-`;
-
-/** The epic filter and its status get their own row instead of sharing a slot that changes meaning (F18). */
-const FilterRow = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(3)};
-  margin-bottom: ${({ theme }) => theme.space(3)};
 `;
 
 /**
@@ -104,18 +84,15 @@ export function BoardPage() {
     setParams(epicId ? { epic: epicId } : {}, { replace: true });
   }, [unknown, setParams]);
 
-  if (boards.isLoading) return <Muted>Carregando quadros…</Muted>;
+  if (boards.isLoading) return <LoadingState label="Carregando quadros…" />;
   if (boards.error) return <ErrorText>{errorMessage(boards.error)}</ErrorText>;
   if (!board) return <ErrorText>O projeto não tem quadro padrão.</ErrorText>;
 
   return (
     <>
       {notFound && (
-        <Notice role="status">
+        <Notice $tone="warning" role="status" onDismiss={() => setNotFound(false)}>
           {BOARD_NOT_FOUND}
-          <Button type="button" $variant="ghost" aria-label="Fechar aviso" onClick={() => setNotFound(false)}>
-            <X size={12} />
-          </Button>
         </Notice>
       )}
       <HeaderRow>
@@ -134,7 +111,7 @@ export function BoardPage() {
           <Plus size={14} /> Novo card
         </Button>
       </HeaderRow>
-      <FilterRow>
+      <Row $gap={3}>
         <EpicFilterSelect
           epics={listed}
           epicId={epicId}
@@ -162,7 +139,7 @@ export function BoardPage() {
         ) : (
           board.description && <Muted>{board.description}</Muted>
         )}
-      </FilterRow>
+      </Row>
       <RunnerOfflineBanner projectId={project.id} boardId={board.id} epicId={epicId} />
       <Board
         key={board.id}

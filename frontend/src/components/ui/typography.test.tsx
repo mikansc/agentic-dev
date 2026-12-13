@@ -34,10 +34,19 @@ describe('typography primitives', () => {
     expect(container.firstElementChild?.tagName).toBe('SPAN');
   });
 
-  it('Text supports the xs, sm and md sizes', () => {
+  it('Text supports the xs, sm, md and base sizes', () => {
     expect(cssOf(<Text $size="xs">texto</Text>)).toContain('font-size:11px');
     expect(cssOf(<Text $size="sm">texto</Text>)).toContain('font-size:12px');
     expect(cssOf(<Text $size="md">texto</Text>)).toContain('font-size:13px');
+    expect(cssOf(<Text $size="base">texto</Text>)).toContain('font-size:14px');
+  });
+
+  it('Text only emits font-weight when $weight is provided', () => {
+    expect(cssOf(<Text>texto</Text>)).not.toContain('font-weight');
+
+    for (const weight of [400, 500, 600, 700] as const) {
+      expect(cssOf(<Text $weight={weight}>texto</Text>)).toContain(`font-weight:${weight}`);
+    }
   });
 
   it.each([
@@ -72,17 +81,31 @@ describe('typography primitives', () => {
     expect(unclamped).not.toContain('-webkit-line-clamp');
   });
 
+  it('Text $truncate collapses the text to a single ellipsized line', () => {
+    const truncated = cssOf(<Text $truncate>descrição muito longa</Text>);
+    expect(truncated).toContain('overflow:hidden');
+    expect(truncated).toContain('text-overflow:ellipsis');
+    expect(truncated).toContain('white-space:nowrap');
+    expect(truncated).toContain('min-width:0');
+
+    const plain = cssOf(<Text>descrição muito longa</Text>);
+    expect(plain).not.toContain('text-overflow');
+    expect(plain).not.toContain('white-space:nowrap');
+  });
+
   it('Text forwards style props via CSS only, not DOM attributes', () => {
     const { container } = renderWithTheme(
-      <Text $size="xs" $tone="danger" $mono $clamp>
+      <Text $size="base" $tone="danger" $weight={600} $mono $clamp $truncate>
         falhou
       </Text>,
     );
     const text = container.firstElementChild as HTMLElement;
     expect(text).not.toHaveAttribute('$size');
     expect(text).not.toHaveAttribute('$tone');
+    expect(text).not.toHaveAttribute('$weight');
     expect(text).not.toHaveAttribute('$mono');
     expect(text).not.toHaveAttribute('$clamp');
+    expect(text).not.toHaveAttribute('$truncate');
   });
 
   it('Muted remains a 12px span in the muted text color', () => {

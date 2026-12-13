@@ -2,8 +2,19 @@ import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
+import { Link, MemoryRouter } from 'react-router';
 import { theme } from '../../styles/theme';
-import { PageContainer, PageHeader, Panel, Row, SectionHeader, Stack, PAGE_MAX_WIDTH } from './layout';
+import {
+  InsetCard,
+  PAGE_MAX_WIDTH,
+  PageContainer,
+  PageHeader,
+  PageTitle,
+  Panel,
+  Row,
+  SectionHeader,
+  Stack,
+} from './layout';
 
 /** Renderiza no servidor e devolve as tags `<style data-styled>` emitidas. */
 function cssOf(ui: ReactElement) {
@@ -201,5 +212,152 @@ describe('layout primitives', () => {
     expect(screen.getByText('Ajustes do projeto')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Editar' })).toBeInTheDocument();
     expect(container.firstElementChild).not.toHaveAttribute('$bordered');
+  });
+
+  it('Stack and Row accept numeric $minWidth in pixels and CSS strings', () => {
+    const stackCss = cssOf(<Stack $minWidth={320}>conteúdo</Stack>);
+    expect(stackCss).toContain('min-width:320px');
+    expect(cssOf(<Stack $minWidth="50%">conteúdo</Stack>)).toContain('min-width:50%');
+
+    const rowCss = cssOf(<Row $minWidth={240}>conteúdo</Row>);
+    expect(rowCss).toContain('min-width:240px');
+    expect(cssOf(<Row $minWidth="12rem">conteúdo</Row>)).toContain('min-width:12rem');
+
+    const { container } = renderWithTheme(
+      <Stack $minWidth={320}>
+        <Row $minWidth={240}>conteúdo</Row>
+      </Stack>,
+    );
+    const stack = container.firstElementChild as HTMLElement;
+    const row = stack.firstElementChild as HTMLElement;
+    expect(stack).not.toHaveAttribute('$minWidth');
+    expect(row).not.toHaveAttribute('$minWidth');
+  });
+
+  it('Panel $align implies a flex column and $width normalizes pixels', () => {
+    const css = cssOf(
+      <Panel $align="center" $width={480}>
+        painel
+      </Panel>,
+    );
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('align-items:center');
+    expect(css).toContain('width:480px');
+
+    expect(cssOf(<Panel $width="100%">painel</Panel>)).toContain('width:100%');
+
+    const { container } = renderWithTheme(
+      <Panel $align="center" $width={480}>
+        painel
+      </Panel>,
+    );
+    expect(container.firstElementChild).not.toHaveAttribute('$align');
+    expect(container.firstElementChild).not.toHaveAttribute('$width');
+  });
+
+  it('Panel $gap and $align share the same flex column', () => {
+    const css = cssOf(
+      <Panel $gap={3} $align="flex-start">
+        painel
+      </Panel>,
+    );
+    expect(css).toContain('gap:12px');
+    expect(css).toContain('align-items:flex-start');
+  });
+
+  it('PageHeader supports $bordered and $align without leaking the props', () => {
+    const css = cssOf(<PageHeader title="Projetos" $bordered $align="flex-end" />);
+    expect(css).toContain('border-bottom:1px solid #272f3a');
+    expect(css).toContain('padding-bottom:16px');
+    expect(css).toContain('align-items:flex-end');
+
+    const { container } = renderWithTheme(
+      <PageHeader title="Projetos" $bordered $align="flex-end" />,
+    );
+    const header = container.firstElementChild as HTMLElement;
+    expect(header.tagName).toBe('HEADER');
+    expect(header).not.toHaveAttribute('$bordered');
+    expect(header).not.toHaveAttribute('$align');
+  });
+
+  it('PageTitle is exported as a 20px/700 h1', () => {
+    const css = cssOf(<PageTitle>Projetos</PageTitle>);
+    expect(css).toContain('font-size:20px');
+    expect(css).toContain('font-weight:700');
+    expect(css).toContain('line-height:1.3');
+
+    renderWithTheme(<PageTitle>Projetos</PageTitle>);
+    expect(screen.getByRole('heading', { level: 1, name: 'Projetos' })).toBeInTheDocument();
+  });
+
+  it('InsetCard renders the raised bordered inset surface', () => {
+    const css = cssOf(<InsetCard>cartão</InsetCard>);
+    expect(css).toContain('background:#1c222b');
+    expect(css).toContain('border:1px solid #272f3a');
+    expect(css).toContain('border-radius:10px');
+    expect(css).toContain('padding:12px');
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('gap:4px');
+    expect(css).not.toContain('border-color');
+
+    const { container } = renderWithTheme(<InsetCard>cartão</InsetCard>);
+    expect(container.firstElementChild?.tagName).toBe('DIV');
+  });
+
+  it('InsetCard inherits the surrounding ink and removes the link underline', () => {
+    const css = cssOf(<InsetCard>cartão</InsetCard>);
+    expect(css).toContain('color:inherit');
+    expect(css).toContain('text-decoration:none');
+  });
+
+  it('InsetCard $interactive adds hover and :focus-visible outlines', () => {
+    const css = cssOf(<InsetCard $interactive>cartão</InsetCard>);
+    expect(css).toContain('border-color:#6c8cff');
+    expect(css).toContain('outline:2px solid #6c8cff');
+    expect(css).toContain('outline-offset:-2px');
+  });
+
+  it('InsetCard $align, $width and $minHeight normalize layout values', () => {
+    const css = cssOf(
+      <InsetCard $align="center" $width={420} $minHeight={200}>
+        cartão
+      </InsetCard>,
+    );
+    expect(css).toContain('align-items:center');
+    expect(css).toContain('width:420px');
+    expect(css).toContain('min-height:200px');
+
+    expect(cssOf(<InsetCard $width="50%" $minHeight="10rem">cartão</InsetCard>)).toContain('width:50%');
+    expect(cssOf(<InsetCard $width="50%" $minHeight="10rem">cartão</InsetCard>)).toContain(
+      'min-height:10rem',
+    );
+
+    const { container } = renderWithTheme(
+      <InsetCard $align="center" $width={420} $minHeight={200}>
+        cartão
+      </InsetCard>,
+    );
+    const card = container.firstElementChild as HTMLElement;
+    expect(card).not.toHaveAttribute('$align');
+    expect(card).not.toHaveAttribute('$width');
+    expect(card).not.toHaveAttribute('$minHeight');
+  });
+
+  it('InsetCard is polymorphic and renders as a Link', () => {
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <InsetCard as={Link} to="/projetos" $interactive>
+            Projetos
+          </InsetCard>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const link = screen.getByRole('link', { name: 'Projetos' });
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '/projetos');
   });
 });

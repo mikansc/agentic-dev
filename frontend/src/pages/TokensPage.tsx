@@ -5,7 +5,7 @@ import { CreateTokenDialog } from '../components/tokens/CreateTokenDialog';
 import { RevokeTokenDialog } from '../components/tokens/RevokeTokenDialog';
 import { TokenList } from '../components/tokens/TokenList';
 import { TokenRevealDialog } from '../components/tokens/TokenRevealDialog';
-import { Button, ErrorText, Muted, PageHeader } from '../components/ui';
+import { Button, ErrorText, LoadingState, PageHeader } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useTokens } from '../hooks/useTokens';
 import { queryKeys } from '../hooks/useWebSocket';
@@ -38,7 +38,7 @@ export function TokensPage() {
           </Button>
         }
       />
-      {tokens.isPending && <Muted>Carregando…</Muted>}
+      {tokens.isPending && <LoadingState />}
       {tokens.error && <ErrorText role="alert">{errorMessage(tokens.error)}</ErrorText>}
       {tokens.data && (
         <TokenList tokens={tokens.data} onRevoke={setRevoking} />
