@@ -1466,6 +1466,9 @@ async def test_agent_env_reaches_the_agent_process_with_the_model_flag(repo: Pat
 
 async def test_agent_env_ignores_keys_outside_the_allowlist(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OTHER_KEY", raising=False)
+    # The runner inherits the process environment, so a token exported by the host (e.g. the
+    # agent's own credentials) would reach the probe and hide the allowlist being tested.
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     rec = Recorder()
     executor = Executor(repo.parent, rec, agent_command=ENV_PROBE)
     env = {"ANTHROPIC_BASE_URL": "https://p.test", "OTHER_KEY": "leaked", "PATH": "/nowhere"}

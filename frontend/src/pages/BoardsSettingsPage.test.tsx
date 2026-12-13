@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
@@ -74,7 +74,10 @@ describe('BoardsSettingsPage (feature 026)', () => {
     await user.type(within(dialog).getByLabelText('Descrição'), 'Fluxo');
     await user.click(within(dialog).getByRole('button', { name: 'Criar quadro' }));
     expect(create).toHaveBeenCalledWith('p1', { name: 'Speckit flow', prefix: 'SF', description: 'Fluxo' });
-    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/boards/SF');
+    // The navigation happens after the mutation settles; under load it can miss the current tick.
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/boards/SF'),
+    );
   });
 
   it('opens the new board even before the board list is refetched (regression)', async () => {

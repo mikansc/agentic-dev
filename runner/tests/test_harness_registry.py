@@ -200,6 +200,10 @@ async def test_agy_read_only_step_uses_sandbox_and_workspace_guard(
 ) -> None:
     fake = FakeAgy(tmp_path, monkeypatch)
     monkeypatch.setenv("FAKE_AGY_MODE", "write_in_readonly")
+    # `agy` inherits the process environment, so a credential exported by the host would look
+    # like a leak from `agent_env`; the assertion below is about the step's keys being filtered.
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     rec = Recorder()
     executor = Executor(repo.parent, rec, data_dir=tmp_path / "data")
     await executor.run_card_job(

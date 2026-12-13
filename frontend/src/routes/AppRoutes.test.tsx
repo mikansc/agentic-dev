@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ThemeProvider } from 'styled-components';
+import { PAGE_MAX_WIDTH } from '../components/ui/layout';
 import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
@@ -179,12 +180,12 @@ describe('AppRoutes', () => {
     expect(location()).toBe('/');
   });
 
-  it('centers the home content in the shared 1000px container', async () => {
+  it('centers the home content in the shared 1280px container', async () => {
     await renderApp('/');
     const home = await screen.findByRole('heading', { name: 'Início' });
     const container = screen.getByRole('main').firstElementChild as HTMLElement;
     expect(container).toContainElement(home);
-    expect(getComputedStyle(container).maxWidth).toBe('1000px');
+    expect(getComputedStyle(container).maxWidth).toBe(`${PAGE_MAX_WIDTH}px`);
   });
 
   it('uses the same centered container around project pages, including the board', async () => {
@@ -192,7 +193,7 @@ describe('AppRoutes', () => {
     const board = await screen.findByRole('button', { name: 'Quadro' });
     const container = screen.getByRole('main').firstElementChild as HTMLElement;
     expect(container).toContainElement(board);
-    expect(getComputedStyle(container).maxWidth).toBe('1000px');
+    expect(getComputedStyle(container).maxWidth).toBe(`${PAGE_MAX_WIDTH}px`);
   });
 
   it('sends unknown sections to the board', async () => {
