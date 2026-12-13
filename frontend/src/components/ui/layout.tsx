@@ -225,6 +225,7 @@ export const DividedSection = styled.section<DividedSectionProps>`
 interface HeaderRootProps {
   $bordered?: boolean;
 }
+
 const HeaderRoot = styled.header<HeaderRootProps>`
   display: flex;
   flex-direction: column;
