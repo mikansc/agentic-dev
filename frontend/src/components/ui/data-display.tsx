@@ -1,6 +1,11 @@
 import { UserRound } from 'lucide-react';
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { DetailsHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
 import styled, { css } from 'styled-components';
+
+/** Converte um valor numérico de comprimento em pixels; strings passam intactas. */
+function cssLength(value: string | number): string {
+  return typeof value === 'number' ? `${value}px` : value;
+}
 
 const EmptyStateRoot = styled.div`
   display: flex;
@@ -157,14 +162,26 @@ export const DescriptionList = styled.dl<DescriptionListProps>`
   }}
 `;
 
+/** Props puramente de estilo de `CodeBlock`. */
+export interface CodeBlockProps {
+  /**
+   * Altura máxima do bloco. Números são interpretados como pixels e habilitam
+   * rolagem (`overflow: auto`). `none` desativa o limite e o override de overflow.
+   */
+  $maxHeight?: string | number;
+  /** Quebra linhas longas (`white-space: pre-wrap; word-break: break-word`) em vez de rolar na horizontal. */
+  $wrap?: boolean;
+}
+
 /**
  * Bloco de código em fonte monoespaçada sobre o fundo de terminal.
  *
  * Usa `terminalBg`, borda de 1px do tema e JetBrains Mono em 12px, com scroll
  * horizontal para linhas longas. O conteúdo é renderizado literalmente, então
- * quebras e espaços são preservados.
+ * quebras e espaços são preservados. `$maxHeight` limita a altura com rolagem;
+ * `$wrap` troca o scroll horizontal por quebra de linha.
  */
-export const CodeBlock = styled.pre`
+export const CodeBlock = styled.pre<CodeBlockProps>`
   margin: 0;
   padding: ${({ theme }) => theme.space(3)};
   overflow-x: auto;
@@ -176,7 +193,57 @@ export const CodeBlock = styled.pre`
   font-size: ${({ theme }) => theme.fontSize.sm};
   line-height: 1.6;
   white-space: pre;
+  ${({ $maxHeight }) =>
+    $maxHeight !== undefined &&
+    $maxHeight !== 'none' &&
+    css`
+      max-height: ${cssLength($maxHeight)};
+      overflow: auto;
+    `}
+  ${({ $wrap }) =>
+    $wrap &&
+    css`
+      white-space: pre-wrap;
+      word-break: break-word;
+    `}
 `;
+
+/** Tamanhos de `Disclosure`: `sm` (12px) e `md` (13px). */
+export type DisclosureSize = 'sm' | 'md';
+
+export interface DisclosureProps extends DetailsHTMLAttributes<HTMLDetailsElement> {
+  /** Conteúdo do `<summary>`; o restante dos filhos é revelado quando aberto. */
+  summary: ReactNode;
+  /** Tamanho do `summary`: `sm` (12px, padrão) ou `md` (13px). */
+  $size?: DisclosureSize;
+}
+
+const DisclosureRoot = styled.details`
+  margin: 0;
+`;
+
+const DisclosureSummary = styled.summary<{ $size?: DisclosureSize }>`
+  cursor: pointer;
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ $size = 'sm', theme }) => theme.fontSize[$size]};
+`;
+
+/**
+ * Disclosure nativo (`<details>`/`<summary>`) com resumo padronizado.
+ *
+ * Mantém o elemento nativo para preservar `open`, o toggle do navegador e o
+ * evento `onToggle` — útil para carregar conteúdo sob demanda. O `summary`
+ * recebe `cursor: pointer`, a cor `textMuted` e o tamanho `$size` (`sm` 12px
+ * padrão ou `md` 13px); os demais filhos ficam no corpo revelável.
+ */
+export function Disclosure({ summary, $size = 'sm', children, ...rest }: DisclosureProps) {
+  return (
+    <DisclosureRoot {...rest}>
+      <DisclosureSummary $size={$size}>{summary}</DisclosureSummary>
+      {children}
+    </DisclosureRoot>
+  );
+}
 
 /** Tamanhos de `Avatar`: `sm` (24px), `md` (32px) e `lg` (40px). */
 export type AvatarSize = 'sm' | 'md' | 'lg';

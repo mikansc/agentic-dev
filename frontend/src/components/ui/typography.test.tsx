@@ -93,9 +93,17 @@ describe('typography primitives', () => {
     expect(plain).not.toContain('white-space:nowrap');
   });
 
+  it('Text $numeric aligns digits with tabular-nums and is opt-in', () => {
+    const numeric = cssOf(<Text $numeric>1.234,56</Text>);
+    expect(numeric).toContain('font-variant-numeric:tabular-nums');
+
+    const plain = cssOf(<Text>1.234,56</Text>);
+    expect(plain).not.toContain('font-variant-numeric');
+  });
+
   it('Text forwards style props via CSS only, not DOM attributes', () => {
     const { container } = renderWithTheme(
-      <Text $size="base" $tone="danger" $weight={600} $mono $clamp $truncate>
+      <Text $size="base" $tone="danger" $weight={600} $mono $clamp $truncate $numeric>
         falhou
       </Text>,
     );
@@ -106,6 +114,7 @@ describe('typography primitives', () => {
     expect(text).not.toHaveAttribute('$mono');
     expect(text).not.toHaveAttribute('$clamp');
     expect(text).not.toHaveAttribute('$truncate');
+    expect(text).not.toHaveAttribute('$numeric');
   });
 
   it('Muted remains a 12px span in the muted text color', () => {
@@ -126,6 +135,16 @@ describe('typography primitives', () => {
 
     const { container } = renderWithTheme(<InlineCode>npm test</InlineCode>);
     expect(container.firstElementChild?.tagName).toBe('CODE');
+  });
+
+  it('InlineCode $breakAll breaks long words and is opt-in', () => {
+    expect(cssOf(<InlineCode $breakAll>sha256:abcdef0123456789</InlineCode>)).toContain('word-break:break-all');
+
+    const plain = cssOf(<InlineCode>sha256:abcdef0123456789</InlineCode>);
+    expect(plain).not.toContain('word-break');
+
+    const { container } = renderWithTheme(<InlineCode $breakAll>sha256</InlineCode>);
+    expect(container.firstElementChild).not.toHaveAttribute('$breakAll');
   });
 
   it('ErrorText is a 13px danger paragraph with no margin', () => {
