@@ -9,6 +9,7 @@ import * as dropdown from './dropdown';
 import * as form from './form';
 import * as ui from './index';
 import * as layout from './layout';
+import * as list from './list';
 import * as modal from './modal';
 import * as notice from './notice';
 import * as segmented from './segmented';
@@ -18,6 +19,7 @@ import * as typography from './typography';
 
 const MODULES = {
   layout,
+  list,
   typography,
   button,
   form,
@@ -32,7 +34,7 @@ const MODULES = {
 } as const;
 
 const GROUPS: Record<string, readonly string[]> = {
-  Layout: ['Stack', 'Row', 'Panel', 'PageHeader', 'SectionHeader'],
+  Layout: ['Stack', 'Row', 'Panel', 'PageHeader', 'SectionHeader', 'PageTitle', 'InsetCard'],
   Tipografia: ['Text', 'Muted', 'InlineCode', 'ErrorText'],
   Botões: ['Button', 'ButtonLink', 'buttonStyles'],
   Links: ['SmartLink'],
@@ -60,14 +62,15 @@ const GROUPS: Record<string, readonly string[]> = {
   'Blocos de código': ['CodeBlock'],
   Avatares: ['Avatar'],
   'Barras de progresso': ['ProgressBar'],
+  Listas: ['PlainList'],
   Clipboard: ['CopyButton', 'CopyableCode', 'COPY_FEEDBACK_MS', 'COPY_ERROR_MESSAGE'],
 };
 
 describe('components/ui barrel', () => {
-  it('reexports all 12 modules without changing identity', () => {
+  it('reexports all 13 modules without changing identity', () => {
     const barrel = ui as Record<string, unknown>;
 
-    expect(Object.keys(MODULES)).toHaveLength(12);
+    expect(Object.keys(MODULES)).toHaveLength(13);
     for (const [moduleName, moduleExports] of Object.entries(MODULES)) {
       for (const [name, value] of Object.entries(moduleExports)) {
         expect(barrel[name], `${moduleName}.${name}`).toBe(value);
@@ -81,8 +84,8 @@ describe('components/ui barrel', () => {
     }
   });
 
-  it('covers the 17 primitive groups', () => {
-    expect(Object.keys(GROUPS)).toHaveLength(17);
+  it('covers the 18 primitive groups', () => {
+    expect(Object.keys(GROUPS)).toHaveLength(18);
   });
 
   it('keeps the four legacy barrels pointing to the single implementation', () => {
