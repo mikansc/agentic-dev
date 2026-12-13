@@ -117,6 +117,10 @@ def test_reconnect_reuses_the_row_and_keeps_max_parallel(client: TestClient) -> 
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
         first = register_runner(ws, project["runner_token"])
+    # Exiting the socket only requests the disconnect: the old session's shielded disconnect may still be
+    # running. Reconnecting before it marks the row offline lets that late `mark_offline` overwrite the
+    # new session's `online=True`; wait for the old session to finish before reconnecting.
+    wait_for(lambda: _runners()[0].online is False)
     _set_max_parallel(uuid.UUID(first["runner_id"]), 5)
     with client.websocket_connect("/ws/runners") as ws:
         second = register_runner(ws, project["runner_token"], name="laptop-renamed")
