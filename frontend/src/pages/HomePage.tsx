@@ -6,36 +6,28 @@ import styled from 'styled-components';
 import { RecentActivity } from '../components/home/RecentActivity';
 import { useShell } from '../components/layout/ShellContext';
 import { ProjectStatusChip } from '../components/projects/ProjectStatusChip';
-import { Badge, Button, EmptyState, LoadingState, Muted, Notice, PageHeader, SectionHeader, Stack } from '../components/ui';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  LoadingState,
+  Muted,
+  Notice,
+  PageHeader,
+  PlainList,
+  Row,
+  SectionHeader,
+  Stack,
+  Text,
+} from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useOperationsSummary } from '../hooks/useOperationsSummary';
 import { useRecentProjects } from '../hooks/useRecentProjects';
 import { queryKeys } from '../hooks/useWebSocket';
 import { projectPath } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
+import { down } from '../styles/theme';
 import type { Project, ProjectOperations } from '../types/api';
-
-const NameText = styled.span`
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: ${({ theme }) => theme.fontSize.base};
-  font-weight: 600;
-  color: ${({ theme }) => theme.colors.text};
-`;
-
-const Registry = styled.ul`
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  background: ${({ theme }) => theme.colors.surface};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  overflow: hidden;
-  & > li + li {
-    border-top: 1px solid ${({ theme }) => theme.colors.border};
-  }
-`;
 
 const RegistryRow = styled(Link)`
   display: grid;
@@ -49,33 +41,19 @@ const RegistryRow = styled(Link)`
   &:hover {
     background: ${({ theme }) => theme.colors.surfaceRaised};
   }
-  &:hover ${NameText} {
+  &:hover [data-project-name] {
     color: ${({ theme }) => theme.colors.primary};
   }
   &:focus-visible {
     outline: 2px solid ${({ theme }) => theme.colors.primary};
     outline-offset: -2px;
   }
-  @media (max-width: 720px) {
+  ${down('md')} {
     grid-template-columns: minmax(0, 1fr) auto;
     ${Muted} {
       display: none;
     }
   }
-`;
-
-const NameCell = styled.span`
-  display: flex;
-  align-items: center;
-  gap: ${({ theme }) => theme.space(2)};
-  min-width: 0;
-`;
-
-const StatusCell = styled.span`
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-width: 0;
 `;
 
 function orderedProjects(projects: Project[], recent: Project[]): Project[] {
@@ -144,29 +122,31 @@ export function HomePage() {
             }
           />
         ) : (
-          <Registry>
+          <PlainList $bordered $divided>
             {ordered.map((project) => {
               const status = statusByProject.get(project.id);
               return (
                 <li key={project.id}>
                   <RegistryRow to={projectPath(project.id)}>
-                    <NameCell>
-                      <NameText>{project.name}</NameText>
+                    <Row $wrap={false} $minWidth={0}>
+                      <Text data-project-name $truncate $weight={600} $size="base">
+                        {project.name}
+                      </Text>
                       {recentIds.has(project.id) && <Badge $tone="neutral">Recente</Badge>}
-                    </NameCell>
+                    </Row>
                     <Muted $mono>{project.repo_url}</Muted>
-                    <StatusCell>
+                    <Row $wrap={false} $minWidth={0} $justify="flex-end">
                       <ProjectStatusChip
                         running={status?.running ?? 0}
                         queued={status?.queued ?? 0}
                         failed={status?.failed ?? 0}
                       />
-                    </StatusCell>
+                    </Row>
                   </RegistryRow>
                 </li>
               );
             })}
-          </Registry>
+          </PlainList>
         )}
       </Stack>
 
