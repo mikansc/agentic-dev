@@ -1,54 +1,11 @@
 import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
-import styled from 'styled-components';
-import { Button, Muted, Notice } from '../ui';
+import { Badge, BulletList, Button, Muted, Notice, Row, Stack, Text } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { Markdown } from '../common/Markdown';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
 import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
-
-const Plain = styled.div`
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-`;
-
-const SystemLine = styled.div`
-  align-self: center;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.textMuted};
-  a { color: ${({ theme }) => theme.colors.primary}; }
-`;
-
-const Seal = styled.span<{ $tone: 'warning' | 'danger' }>`
-  align-self: flex-end;
-  font-size: 11px;
-  color: ${({ $tone, theme }) => theme.colors[$tone]};
-`;
-
-/** Review items listed inside the scope notice (feature 029). */
-const ScopeList = styled.ul`
-  margin: 0;
-  padding-left: 18px;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-const RestartButton = styled(Button)`
-  align-self: flex-start;
-  font-size: 12px;
-`;
-
-const Wide = styled.div`
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 760px;
-`;
 
 interface Props {
   message: IdeaMessage;
@@ -96,9 +53,16 @@ export function MessageBubble({
 }: Props) {
   const { author, kind, body, state } = message;
   const restart = onRestart && isRestartable(message) && (
-    <RestartButton type="button" $variant="ghost" onClick={onRestart} data-testid="restart-from">
+    <Button
+      type="button"
+      $variant="ghost"
+      $size="sm"
+      onClick={onRestart}
+      data-testid="restart-from"
+      style={{ alignSelf: 'flex-start' }}
+    >
       <History size={12} aria-hidden /> Recomeçar daqui
-    </RestartButton>
+    </Button>
   );
 
   if (kind === 'error') {
@@ -124,17 +88,19 @@ export function MessageBubble({
   if (kind === 'prd_status') {
     const status = prdStatusOf(message) ?? 'generating';
     return (
-      <SystemLine data-testid="message-prd-status" data-prd-status={status}>
-        <FileText size={13} aria-hidden />
-        {statusText[status]}
-        {status === 'failed' && body && body !== statusText.failed && <span>({body})</span>}
-        {status === 'ready' && reviewHref && (
-          <>
-            {' — '}
-            <Link to={reviewHref}>Revisar</Link>
-          </>
-        )}
-      </SystemLine>
+      <Row $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status} style={{ alignSelf: 'center' }}>
+        <Muted style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <FileText size={13} aria-hidden />
+          {statusText[status]}
+          {status === 'failed' && body && body !== statusText.failed && <span>({body})</span>}
+          {status === 'ready' && reviewHref && (
+            <>
+              {' — '}
+              <Link to={reviewHref}>Revisar</Link>
+            </>
+          )}
+        </Muted>
+      </Row>
     );
   }
 
@@ -144,7 +110,7 @@ export function MessageBubble({
       <Notice $tone="warning" $dashed data-testid="message-review-scope">
         <strong>Rodada de revisão: {items.map((item) => item.key).join(', ')}</strong>
         {items.some((item) => item.comment) && (
-          <ScopeList>
+          <BulletList $tone="muted">
             {items
               .filter((item) => item.comment)
               .map((item) => (
@@ -152,7 +118,7 @@ export function MessageBubble({
                   {item.key}: {item.comment}
                 </li>
               ))}
-          </ScopeList>
+          </BulletList>
         )}
       </Notice>
     );
@@ -161,7 +127,7 @@ export function MessageBubble({
   if (kind === 'questions') {
     const payload = questionsOf(message);
     return (
-      <Wide data-testid="message-questions">
+      <Stack $gap={2} $maxWidth={760} style={{ alignSelf: 'stretch' }} data-testid="message-questions">
         {body?.trim() && (
           <ChatBubbleSurface $mine={false}>
             <Markdown>{body}</Markdown>
@@ -178,7 +144,7 @@ export function MessageBubble({
           />
         )}
         {restart}
-      </Wide>
+      </Stack>
     );
   }
 
@@ -187,19 +153,29 @@ export function MessageBubble({
     <>
       <ChatBubbleSurface $mine={mine} data-testid={`message-${kind}`} data-author={author}>
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
-        {mine || author === 'system' ? <Plain>{body}</Plain> : <Markdown>{body ?? ''}</Markdown>}
+        {mine || author === 'system' ? (
+          <Text as="div" $size="base" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {body}
+          </Text>
+        ) : (
+          <Markdown>{body ?? ''}</Markdown>
+        )}
       </ChatBubbleSurface>
       {restart}
-      {mine && state === 'interrupted' && <Seal $tone="warning">interrompida</Seal>}
+      {mine && state === 'interrupted' && (
+        <Badge $tone="warning" $variant="outline" style={{ alignSelf: 'flex-end' }}>
+          interrompida
+        </Badge>
+      )}
       {mine && state === 'failed' && (
-        <Seal $tone="danger">
+        <Badge $tone="danger" $variant="outline" style={{ alignSelf: 'flex-end' }}>
           falhou
           {canRetry && onRetry && (
             <Button type="button" $variant="ghost" onClick={onRetry} disabled={retrying} style={{ marginLeft: 6 }}>
               <RotateCcw size={12} aria-hidden /> Reenviar
             </Button>
           )}
-        </Seal>
+        </Badge>
       )}
     </>
   );
