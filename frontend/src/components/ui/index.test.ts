@@ -36,7 +36,7 @@ const MODULES = {
 const GROUPS: Record<string, readonly string[]> = {
   Layout: ['Stack', 'Row', 'Panel', 'PageHeader', 'SectionHeader', 'PageTitle', 'InsetCard'],
   Tipografia: ['Text', 'Muted', 'InlineCode', 'ErrorText'],
-  Botões: ['Button', 'ButtonLink', 'buttonStyles'],
+  Botões: ['Button', 'ButtonLink', 'buttonStyles', 'DragHandle'],
   Links: ['SmartLink', 'IconLink'],
   Formulários: [
     'Input',

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type AnchorHTMLAttributes } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useRef,
+  useState,
+  type AnchorHTMLAttributes,
+  type ButtonHTMLAttributes,
+} from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import styled, { css } from 'styled-components';
 import { ErrorText } from './typography';
@@ -188,6 +195,51 @@ export const IconLink = styled(SmartLink)<IconLinkStyleProps>`
   font-size: ${({ theme, $size = 'sm' }) =>
     $size === 'md' ? theme.fontSize.base : theme.fontSize.sm};
 `;
+
+const dragHandleStyles = css`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: ${({ theme }) => theme.colors.textMuted};
+  cursor: grab;
+  touch-action: none;
+  &[aria-disabled='true'] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+`;
+
+/** Props de `DragHandle`; o polimorfismo fica limitado a `button` ou `span`. */
+export interface DragHandleProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'> {
+  /** Elemento renderizado; use `span` dentro de outro controle interativo. Padrão: `button`. */
+  as?: 'button' | 'span';
+  /** Tipo do botão; só é aplicado quando renderizado como `button`. Padrão: `button`. */
+  type?: 'button' | 'submit' | 'reset';
+}
+
+const DragHandleRoot = styled.button`${dragHandleStyles}`;
+
+/**
+ * Alça de arraste para `dnd-kit`.
+ *
+ * Repassa todas as props e listeners (`attributes` e `listeners` do
+ * `useSortable`) ao elemento raiz. Renderiza `button` por padrão — com
+ * `type="button"` para não submeter formulários — e aceita `as="span"` quando
+ * precisar ficar dentro de outro controle interativo; nesse caso o `type` não
+ * é aplicado ao DOM. O estado desabilitado é exposto pelo consumidor via
+ * `aria-disabled="true"`, que aplica `cursor: not-allowed` e `opacity: 0.5`.
+ */
+export const DragHandle = forwardRef<HTMLButtonElement, DragHandleProps>(function DragHandle(
+  { as = 'button', type, ...rest },
+  ref,
+) {
+  return (
+    <DragHandleRoot ref={ref} as={as} type={as === 'button' ? (type ?? 'button') : undefined} {...rest} />
+  );
+});
 
 /** Quanto tempo o feedback de cópia permanece antes de voltar ao estado inicial. */
 export const COPY_FEEDBACK_MS = 2000;

@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { theme } from '../../styles/theme';
 import {
@@ -12,6 +12,7 @@ import {
   COPY_FEEDBACK_MS,
   CopyButton,
   CopyableCode,
+  DragHandle,
   IconLink,
   SmartLink,
 } from './button';
@@ -334,6 +335,65 @@ describe('IconLink', () => {
     const link = screen.getByRole('link', { name: 'Projetos' });
     expect(link).not.toHaveAttribute('$tone');
     expect(link).not.toHaveAttribute('$size');
+  });
+});
+
+describe('DragHandle', () => {
+  it('uses grab cursor, muted ink and transparent chrome', () => {
+    const css = cssOf(<DragHandle aria-label="Reordenar" />);
+    expect(css).toContain('display:inline-flex');
+    expect(css).toContain('align-items:center');
+    expect(css).toContain('padding:2px');
+    expect(css).toContain('border:0');
+    expect(css).toContain('background:transparent');
+    expect(css).toContain('color:#8b95a5');
+    expect(css).toContain('cursor:grab');
+    expect(css).toContain('touch-action:none');
+  });
+
+  it('defaults to a button with type="button"', () => {
+    renderUi(<DragHandle aria-label="Reordenar" />);
+    const handle = screen.getByRole('button', { name: 'Reordenar' });
+    expect(handle.tagName).toBe('BUTTON');
+    expect(handle).toHaveAttribute('type', 'button');
+  });
+
+  it('forwards dnd-kit attributes and listeners to the native button', () => {
+    const onPointerDown = vi.fn();
+    renderUi(
+      <DragHandle
+        role="button"
+        tabIndex={0}
+        aria-roledescription="sortable item"
+        aria-describedby="dnd-instructions"
+        onPointerDown={onPointerDown}
+      />,
+    );
+    const handle = screen.getByRole('button');
+    expect(handle).toHaveAttribute('aria-roledescription', 'sortable item');
+    expect(handle).toHaveAttribute('aria-describedby', 'dnd-instructions');
+    expect(handle).toHaveAttribute('tabindex', '0');
+
+    fireEvent.pointerDown(handle);
+    expect(onPointerDown).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes the disabled state through aria-disabled and its CSS', () => {
+    renderUi(<DragHandle aria-label="Reordenar" aria-disabled="true" />);
+    expect(screen.getByRole('button', { name: 'Reordenar' })).toHaveAttribute('aria-disabled', 'true');
+
+    const css = cssOf(<DragHandle aria-label="Reordenar" />);
+    expect(css).toContain("[aria-disabled='true']");
+    expect(css).toContain('cursor:not-allowed');
+    expect(css).toContain('opacity:0.5');
+  });
+
+  it('renders as a span without leaking type when as="span"', () => {
+    const { container } = renderUi(<DragHandle as="span" aria-label="Reordenar" />);
+    const handle = screen.getByLabelText('Reordenar');
+    expect(handle.tagName).toBe('SPAN');
+    expect(handle).not.toHaveAttribute('type');
+    expect(container.querySelector('button')).toBeNull();
   });
 });
 
