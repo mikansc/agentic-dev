@@ -133,6 +133,41 @@ describe('Badge', () => {
     expect(css).toContain('padding:3px 10px');
   });
 
+  it('does not render a dot by default', () => {
+    expect(cssOf(<Badge>etiqueta</Badge>)).not.toContain("content:''");
+  });
+
+  it('renders a 7px currentColor dot in every tone and size, reusing the pill gap', () => {
+    for (const tone of ['neutral', 'primary', 'info', 'success', 'warning', 'danger'] as const) {
+      for (const size of ['sm', 'md'] as const) {
+        const css = cssOf(
+          <Badge $dot $tone={tone} $size={size}>
+            conectado
+          </Badge>,
+        );
+        expect(css).toContain("content:''");
+        expect(css).toContain('width:7px');
+        expect(css).toContain('height:7px');
+        expect(css).toContain('background:currentColor');
+        expect(css).toContain(size === 'md' ? 'gap:6px' : 'gap:4px');
+      }
+    }
+  });
+
+  it('only animates the dot with $dot and $pulse, neutralizing it under reduced motion', () => {
+    expect(cssOf(<Badge $dot>Parado</Badge>)).not.toContain('1.2s ease-in-out infinite');
+    expect(cssOf(<Badge $pulse>Sem ponto</Badge>)).not.toContain('1.2s ease-in-out infinite');
+
+    const pulsing = cssOf(
+      <Badge $dot $pulse>
+        Executando
+      </Badge>,
+    );
+    expect(pulsing).toContain('1.2s ease-in-out infinite');
+    expect(pulsing).toContain('prefers-reduced-motion: reduce');
+    expect(pulsing).toMatch(/@media \(prefers-reduced-motion: reduce\)\{[^}]*animation:none/);
+  });
+
   it('renders an accessible pt-BR remove button and reports the removal', async () => {
     const user = setupUser();
     const onRemove = vi.fn();
@@ -180,7 +215,16 @@ describe('Badge', () => {
   it('does not leak the style props or removal handler to the DOM', () => {
     render(
       themed(
-        <Badge data-testid="selo" $tone="danger" $variant="outline" $mono $size="md" onRemove={() => {}}>
+        <Badge
+          data-testid="selo"
+          $tone="danger"
+          $variant="outline"
+          $mono
+          $size="md"
+          $dot
+          $pulse
+          onRemove={() => {}}
+        >
           filtro
         </Badge>,
       ),
@@ -191,6 +235,8 @@ describe('Badge', () => {
     expect(badge).not.toHaveAttribute('$variant');
     expect(badge).not.toHaveAttribute('$mono');
     expect(badge).not.toHaveAttribute('$size');
+    expect(badge).not.toHaveAttribute('$dot');
+    expect(badge).not.toHaveAttribute('$pulse');
     expect(badge).not.toHaveAttribute('onRemove');
   });
 });

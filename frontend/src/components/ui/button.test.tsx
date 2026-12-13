@@ -114,16 +114,30 @@ describe('Button', () => {
     expect(icon).toContain('padding:0');
   });
 
-  it('does not forward $variant or $size to the DOM and still fires clicks', async () => {
+  it('$block stretches the control to the full width and wins over the icon size', () => {
+    expect(cssOf(<Button $block>Salvar</Button>)).toContain('width:100%');
+
+    const iconBlock = cssOf(
+      <Button $block $size="icon" aria-label="Fechar">
+        ×
+      </Button>,
+    );
+    expect(iconBlock).toContain('width:28px');
+    expect(iconBlock).toContain('width:100%');
+    expect(iconBlock.indexOf('width:100%')).toBeGreaterThan(iconBlock.indexOf('width:28px'));
+  });
+
+  it('does not forward $variant, $size or $block to the DOM and still fires clicks', async () => {
     const onClick = vi.fn();
     renderUi(
-      <Button $variant="primary" $size="sm" onClick={onClick}>
+      <Button $variant="primary" $size="sm" $block onClick={onClick}>
         Salvar
       </Button>,
     );
     const button = screen.getByRole('button', { name: 'Salvar' });
     expect(button).not.toHaveAttribute('$variant');
     expect(button).not.toHaveAttribute('$size');
+    expect(button).not.toHaveAttribute('$block');
     await user.click(button);
     expect(onClick).toHaveBeenCalledTimes(1);
   });
@@ -161,6 +175,17 @@ describe('ButtonLink', () => {
       });
     }
   }
+
+  it('applies $block width on ButtonLink too', () => {
+    const css = cssOf(
+      <MemoryRouter>
+        <ButtonLink to="/destino" $block>
+          Ação
+        </ButtonLink>
+      </MemoryRouter>,
+    );
+    expect(css).toContain('width:100%');
+  });
 
   it('renders a router link with the Button visual', () => {
     renderUi(
