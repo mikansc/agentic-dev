@@ -180,6 +180,7 @@ export function makeEpicSummary(overrides: Partial<EpicSummary> = {}): EpicSumma
     status: 'planning',
     cards_total: 0,
     cards_done: 0,
+    product_in_review: false,
     archived_at: null,
     archived_by: null,
     archive_reason: null,

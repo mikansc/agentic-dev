@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeEpic, makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import type { Epic } from '../../types/api';
 import { EpicsView } from './EpicsView';
 
 let user: ReturnType<typeof setupUser>;
@@ -43,6 +44,32 @@ describe('EpicsView', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/epics/e9');
   });
 
+  it('archives an active epic from the row menu', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'e1', title: 'Auth' })]);
+    const archive = vi.spyOn(api, 'archiveEpic').mockResolvedValue({} as Epic);
+    renderWithProviders(<EpicsView projectId="p1" tab="active" />, ROUTE);
+
+    const table = await screen.findByRole('table', { name: 'Épicos ativos' });
+    await user.click(within(table).getByRole('button', { name: 'Mais ações de Auth' }));
+    await user.click(screen.getByRole('menuitem', { name: /arquivar/i }));
+    await user.type(screen.getByLabelText(/motivo/i), 'Duplicado');
+    await user.click(screen.getByRole('button', { name: /^arquivar$/i }));
+
+    expect(archive).toHaveBeenCalledWith('p1', 'e1', 'Duplicado');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('disables archiving in the list while the product is in review', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([
+      makeEpicSummary({ id: 'e1', title: 'Auth', product_in_review: true }),
+    ]);
+    renderWithProviders(<EpicsView projectId="p1" tab="active" />, ROUTE);
+
+    const table = await screen.findByRole('table', { name: 'Épicos ativos' });
+    await user.click(within(table).getByRole('button', { name: 'Mais ações de Auth' }));
+    expect(screen.getByRole('menuitem', { name: /arquivar/i })).toBeDisabled();
+  });
+
   it('lists the archived epics with who archived them and why', async () => {
     vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([
       makeEpicSummary({ archived_at: '2026-10-24T12:00:00Z', archived_by: 'ana', archive_reason: 'Feito' }),
@@ -51,6 +78,7 @@ describe('EpicsView', () => {
     const table = await screen.findByRole('table', { name: 'Épicos arquivados' });
     expect(within(table).getAllByText('Arquivado').length).toBeGreaterThan(0);
     expect(within(table).getByText('Feito')).toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: /mais ações/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /novo épico/i })).not.toBeInTheDocument();
   });
 });
