@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { theme } from '../../styles/theme';
 import {
@@ -12,6 +12,9 @@ import {
   COPY_FEEDBACK_MS,
   CopyButton,
   CopyableCode,
+  DragHandle,
+  IconLink,
+  ResetButton,
   SmartLink,
 } from './button';
 import { setupUser } from '../../test/utils';
@@ -268,6 +271,183 @@ describe('SmartLink', () => {
 
     renderUi(<SmartLink to="/vence" href="/perde">Prioridade</SmartLink>);
     expect(screen.getByRole('link', { name: 'Prioridade' })).toHaveAttribute('href', '/vence');
+  });
+});
+
+describe('IconLink', () => {
+  it('keeps internal navigation working and removes the underline', () => {
+    renderUi(<IconLink to="/projetos">Projetos</IconLink>);
+    const link = screen.getByRole('link', { name: 'Projetos' });
+    expect(link).toHaveAttribute('href', '/projetos');
+    expect(link).not.toHaveAttribute('target');
+
+    const css = cssOf(<IconLink to="/projetos">Projetos</IconLink>);
+    expect(css).toContain('display:inline-flex');
+    expect(css).toContain('align-items:center');
+    expect(css).toContain('gap:4px');
+    expect(css).toContain('text-decoration:none');
+  });
+
+  it('uses the Router Link for internal routes inside a Router', () => {
+    renderUi(
+      <MemoryRouter>
+        <IconLink to="/projetos">Projetos</IconLink>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Projetos' })).toHaveAttribute('href', '/projetos');
+  });
+
+  it('keeps external links opening in a new tab with a safe rel', () => {
+    renderUi(<IconLink href="https://example.com/docs">Documentação</IconLink>);
+    const link = screen.getByRole('link', { name: 'Documentação' });
+    expect(link).toHaveAttribute('href', 'https://example.com/docs');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('defaults to the primary tone and the sm size', () => {
+    const css = cssOf(<IconLink to="/projetos">Projetos</IconLink>);
+    expect(css).toContain('color:#6c8cff');
+    expect(css).toContain('font-size:12px');
+  });
+
+  it('applies the muted tone and the md size', () => {
+    const mutedCss = cssOf(
+      <IconLink to="/projetos" $tone="muted">
+        Projetos
+      </IconLink>,
+    );
+    expect(mutedCss).toContain('color:#8b95a5');
+
+    const mdCss = cssOf(
+      <IconLink to="/projetos" $size="md">
+        Projetos
+      </IconLink>,
+    );
+    expect(mdCss).toContain('font-size:14px');
+  });
+
+  it('does not forward $tone or $size to the DOM', () => {
+    renderUi(
+      <IconLink to="/projetos" $tone="primary" $size="md">
+        Projetos
+      </IconLink>,
+    );
+    const link = screen.getByRole('link', { name: 'Projetos' });
+    expect(link).not.toHaveAttribute('$tone');
+    expect(link).not.toHaveAttribute('$size');
+  });
+});
+
+describe('DragHandle', () => {
+  it('uses grab cursor, muted ink and transparent chrome', () => {
+    const css = cssOf(<DragHandle aria-label="Reordenar" />);
+    expect(css).toContain('display:inline-flex');
+    expect(css).toContain('align-items:center');
+    expect(css).toContain('padding:2px');
+    expect(css).toContain('border:0');
+    expect(css).toContain('background:transparent');
+    expect(css).toContain('color:#8b95a5');
+    expect(css).toContain('cursor:grab');
+    expect(css).toContain('touch-action:none');
+  });
+
+  it('defaults to a button with type="button"', () => {
+    renderUi(<DragHandle aria-label="Reordenar" />);
+    const handle = screen.getByRole('button', { name: 'Reordenar' });
+    expect(handle.tagName).toBe('BUTTON');
+    expect(handle).toHaveAttribute('type', 'button');
+  });
+
+  it('forwards dnd-kit attributes and listeners to the native button', () => {
+    const onPointerDown = vi.fn();
+    renderUi(
+      <DragHandle
+        role="button"
+        tabIndex={0}
+        aria-roledescription="sortable item"
+        aria-describedby="dnd-instructions"
+        onPointerDown={onPointerDown}
+      />,
+    );
+    const handle = screen.getByRole('button');
+    expect(handle).toHaveAttribute('aria-roledescription', 'sortable item');
+    expect(handle).toHaveAttribute('aria-describedby', 'dnd-instructions');
+    expect(handle).toHaveAttribute('tabindex', '0');
+
+    fireEvent.pointerDown(handle);
+    expect(onPointerDown).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes the disabled state through aria-disabled and its CSS', () => {
+    renderUi(<DragHandle aria-label="Reordenar" aria-disabled="true" />);
+    expect(screen.getByRole('button', { name: 'Reordenar' })).toHaveAttribute('aria-disabled', 'true');
+
+    const css = cssOf(<DragHandle aria-label="Reordenar" />);
+    expect(css).toContain("[aria-disabled='true']");
+    expect(css).toContain('cursor:not-allowed');
+    expect(css).toContain('opacity:0.5');
+  });
+
+  it('renders as a span without leaking type when as="span"', () => {
+    const { container } = renderUi(<DragHandle as="span" aria-label="Reordenar" />);
+    const handle = screen.getByLabelText('Reordenar');
+    expect(handle.tagName).toBe('SPAN');
+    expect(handle).not.toHaveAttribute('type');
+    expect(container.querySelector('button')).toBeNull();
+  });
+});
+
+describe('ResetButton', () => {
+  it('removes the native chrome and keeps the focus ring in primary', () => {
+    const css = cssOf(<ResetButton>Salvar</ResetButton>);
+    expect(css).toContain('padding:0');
+    expect(css).toContain('border:0');
+    expect(css).toContain('background:transparent');
+    expect(css).toContain('font:inherit');
+    expect(css).toContain('cursor:pointer');
+    expect(css).toContain(':focus-visible{outline:2px solid #6c8cff;outline-offset:2px;}');
+  });
+
+  it('defaults to a button with type="button"', () => {
+    renderUi(<ResetButton>Salvar</ResetButton>);
+    const button = screen.getByRole('button', { name: 'Salvar' });
+    expect(button.tagName).toBe('BUTTON');
+    expect(button).toHaveAttribute('type', 'button');
+  });
+
+  it('keeps clicks and does not forward $tone to the DOM', async () => {
+    const onClick = vi.fn();
+    renderUi(
+      <ResetButton $tone="primary" onClick={onClick}>
+        Salvar
+      </ResetButton>,
+    );
+    const button = screen.getByRole('button', { name: 'Salvar' });
+    expect(button).not.toHaveAttribute('$tone');
+    await user.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults to inheriting the text color', () => {
+    expect(cssOf(<ResetButton>Salvar</ResetButton>)).toContain('color:inherit');
+  });
+
+  it('applies the primary and muted tones', () => {
+    expect(cssOf(<ResetButton $tone="primary">Salvar</ResetButton>)).toContain('color:#6c8cff');
+    expect(cssOf(<ResetButton $tone="muted">Salvar</ResetButton>)).toContain('color:#8b95a5');
+  });
+
+  it('renders as an anchor through as without leaking type', () => {
+    renderUi(
+      <ResetButton as="a" href="#destino">
+        Ir
+      </ResetButton>,
+    );
+    const link = screen.getByRole('link', { name: 'Ir' });
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '#destino');
+    expect(link).not.toHaveAttribute('type');
   });
 });
 
