@@ -2,6 +2,11 @@ import { UserRound } from 'lucide-react';
 import type { HTMLAttributes, ReactNode } from 'react';
 import styled, { css } from 'styled-components';
 
+/** Converte um valor numérico de comprimento em pixels; strings passam intactas. */
+function cssLength(value: string | number): string {
+  return typeof value === 'number' ? `${value}px` : value;
+}
+
 const EmptyStateRoot = styled.div`
   display: flex;
   flex-direction: column;
@@ -157,14 +162,26 @@ export const DescriptionList = styled.dl<DescriptionListProps>`
   }}
 `;
 
+/** Props puramente de estilo de `CodeBlock`. */
+export interface CodeBlockProps {
+  /**
+   * Altura máxima do bloco. Números são interpretados como pixels e habilitam
+   * rolagem (`overflow: auto`). `none` desativa o limite e o override de overflow.
+   */
+  $maxHeight?: string | number;
+  /** Quebra linhas longas (`white-space: pre-wrap; word-break: break-word`) em vez de rolar na horizontal. */
+  $wrap?: boolean;
+}
+
 /**
  * Bloco de código em fonte monoespaçada sobre o fundo de terminal.
  *
  * Usa `terminalBg`, borda de 1px do tema e JetBrains Mono em 12px, com scroll
  * horizontal para linhas longas. O conteúdo é renderizado literalmente, então
- * quebras e espaços são preservados.
+ * quebras e espaços são preservados. `$maxHeight` limita a altura com rolagem;
+ * `$wrap` troca o scroll horizontal por quebra de linha.
  */
-export const CodeBlock = styled.pre`
+export const CodeBlock = styled.pre<CodeBlockProps>`
   margin: 0;
   padding: ${({ theme }) => theme.space(3)};
   overflow-x: auto;
@@ -176,6 +193,19 @@ export const CodeBlock = styled.pre`
   font-size: ${({ theme }) => theme.fontSize.sm};
   line-height: 1.6;
   white-space: pre;
+  ${({ $maxHeight }) =>
+    $maxHeight !== undefined &&
+    $maxHeight !== 'none' &&
+    css`
+      max-height: ${cssLength($maxHeight)};
+      overflow: auto;
+    `}
+  ${({ $wrap }) =>
+    $wrap &&
+    css`
+      white-space: pre-wrap;
+      word-break: break-word;
+    `}
 `;
 
 /** Tamanhos de `Avatar`: `sm` (24px), `md` (32px) e `lg` (40px). */

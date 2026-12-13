@@ -139,6 +139,36 @@ describe('CodeBlock', () => {
     expect(css).toContain('white-space:pre');
     expect(css).toContain('overflow-x:auto');
   });
+
+  it('$maxHeight accepts pixels and CSS strings and scrolls beyond the limit', () => {
+    const numeric = cssOf(<CodeBlock $maxHeight={240}>const value = 1;</CodeBlock>);
+    expect(numeric).toContain('max-height:240px');
+    expect(numeric).toContain('overflow:auto');
+
+    expect(cssOf(<CodeBlock $maxHeight="50vh">const value = 1;</CodeBlock>)).toContain('max-height:50vh');
+
+    const unlimited = cssOf(<CodeBlock $maxHeight="none">const value = 1;</CodeBlock>);
+    expect(unlimited).not.toContain('max-height');
+    expect(unlimited).not.toContain('overflow:auto');
+  });
+
+  it('$wrap replaces the literal line with pre-wrap and word breaking', () => {
+    const css = cssOf(<CodeBlock $wrap>{'linha muito longa'}</CodeBlock>);
+    expect(css).toContain('white-space:pre-wrap');
+    expect(css).toContain('word-break:break-word');
+
+    const plain = cssOf(<CodeBlock>linha muito longa</CodeBlock>);
+    expect(plain).not.toContain('white-space:pre-wrap');
+    expect(plain).not.toContain('word-break');
+  });
+
+  it('does not leak $maxHeight or $wrap to the DOM', () => {
+    render(themed(<CodeBlock data-testid="code" $maxHeight={240} $wrap>codigo</CodeBlock>));
+
+    const code = screen.getByTestId('code');
+    expect(code).not.toHaveAttribute('$maxHeight');
+    expect(code).not.toHaveAttribute('$wrap');
+  });
 });
 
 describe('Avatar', () => {
