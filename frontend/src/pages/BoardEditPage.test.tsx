@@ -49,6 +49,13 @@ describe('BoardEditPage (feature 026)', () => {
     });
   });
 
+  it('announces the loading state while the boards load', () => {
+    vi.spyOn(api, 'listBoards').mockReturnValue(new Promise(() => {}));
+    render();
+
+    expect(screen.getByText('Carregando quadro…')).toHaveAttribute('role', 'status');
+  });
+
   it('edits title and description in place: saved on blur, Esc undoes', async () => {
     const update = vi.spyOn(api, 'updateBoard').mockResolvedValue({ ...spec, name: 'Speckit flow' });
     render();

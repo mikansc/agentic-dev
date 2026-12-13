@@ -17,6 +17,13 @@ const render = (route: string) =>
 afterEach(() => vi.restoreAllMocks());
 
 describe('EpicPage (feature 029)', () => {
+  it('announces the loading state while the epic loads', () => {
+    vi.spyOn(api, 'getEpic').mockReturnValue(new Promise(() => {}));
+    render('/projects/p1/epics/e1');
+
+    expect(screen.getByText('Carregando épico…')).toHaveAttribute('role', 'status');
+  });
+
   it('opens on the Produto tab with the PRD and its approval', async () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ title: 'Auth', prd: '## Requisitos\n\n- RF-01 Login' }));
     render('/projects/p1/epics/e1');
