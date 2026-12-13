@@ -23,16 +23,38 @@ interface Props {
   width?: number;
 }
 
-const Wrapper = styled.div`
+/** Converte um comprimento numérico em pixels; strings passam intactas. */
+function cssLength(value: string | number): string {
+  return typeof value === 'number' ? `${value}px` : value;
+}
+
+/** Contêiner posicionado que ancora um `MenuTrigger` e o menu que ele abre. */
+export const MenuAnchor = styled.div`
   position: relative;
   min-width: 0;
 `;
 
-const Trigger = styled.button<{ $width?: number }>`
+/** Props puramente de estilo de `MenuTrigger`. */
+export interface MenuTriggerProps {
+  /** Largura fixa do trigger; números são interpretados como pixels. Omitida, ajusta ao conteúdo. */
+  $width?: string | number;
+  /** Ocupa toda a largura do contêiner, ignorando `$width`. */
+  $fullWidth?: boolean;
+}
+
+/**
+ * Trigger de menu do Design System: botão com borda, fundo elevado e foco
+ * visível, pronto para abrir um `DropdownMenu` ou um listbox.
+ *
+ * Aceita `$width` (número em pixels ou string CSS) para não deslocar o layout
+ * ao trocar o conteúdo, e `$fullWidth` para ocupar a largura do `MenuAnchor`.
+ */
+export const MenuTrigger = styled.button<MenuTriggerProps>`
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  width: ${({ $width }) => ($width ? `${$width}px` : 'auto')};
+  width: ${({ $fullWidth, $width }) =>
+    $fullWidth ? '100%' : $width !== undefined ? cssLength($width) : 'auto'};
   max-width: 100%;
   padding: 8px 10px;
   border: 1px solid ${({ theme }) => theme.colors.border};
@@ -82,7 +104,19 @@ const SearchBox = styled.input`
   outline: none;
 `;
 
-const Option = styled.button<{ $active: boolean }>`
+/** Props puramente de estilo de `ListboxOption`. */
+export interface ListboxOptionProps {
+  /** Destaca a opção sob o cursor ou o foco de navegação. Padrão: `false`. */
+  $active?: boolean;
+}
+
+/**
+ * Opção de listbox do Design System, polimórfica: renderiza `button` por
+ * padrão e aceita `as="li"` quando o menu usa uma lista semântica.
+ *
+ * `$active` é opcional e pinta o fundo com `theme.colors.primaryMuted`.
+ */
+export const ListboxOption = styled.button<ListboxOptionProps>`
   display: flex;
   align-items: center;
   gap: 8px;
@@ -90,7 +124,7 @@ const Option = styled.button<{ $active: boolean }>`
   padding: 8px 10px;
   border: 0;
   border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme, $active }) => ($active ? theme.colors.primaryMuted : 'transparent')};
+  background: ${({ theme, $active = false }) => ($active ? theme.colors.primaryMuted : 'transparent')};
   color: ${({ theme }) => theme.colors.text};
   text-align: left;
   cursor: pointer;
@@ -180,8 +214,8 @@ export function SelectMenu({
   };
 
   return (
-    <Wrapper>
-      <Trigger
+    <MenuAnchor>
+      <MenuTrigger
         ref={triggerRef}
         type="button"
         $width={width}
@@ -199,7 +233,7 @@ export function SelectMenu({
         {leading}
         <Name>{selected?.label ?? placeholder}</Name>
         <ChevronDown size={16} aria-hidden />
-      </Trigger>
+      </MenuTrigger>
       {open && (
         <Menu
           ref={menuRef}
@@ -227,7 +261,7 @@ export function SelectMenu({
             <Description>Nada encontrado</Description>
           ) : (
             filtered.map((option, index) => (
-              <Option
+              <ListboxOption
                 key={option.value}
                 type="button"
                 role="option"
@@ -240,11 +274,11 @@ export function SelectMenu({
                 <Check size={14} aria-hidden style={{ visibility: option.value === value ? 'visible' : 'hidden' }} />
                 <Label>{option.label}</Label>
                 {option.description && <Description>{option.description}</Description>}
-              </Option>
+              </ListboxOption>
             ))
           )}
         </Menu>
       )}
-    </Wrapper>
+    </MenuAnchor>
   );
 }
