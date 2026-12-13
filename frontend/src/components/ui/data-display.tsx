@@ -1,5 +1,5 @@
 import { UserRound } from 'lucide-react';
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { DetailsHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
 import styled, { css } from 'styled-components';
 
 /** Converte um valor numérico de comprimento em pixels; strings passam intactas. */
@@ -207,6 +207,43 @@ export const CodeBlock = styled.pre<CodeBlockProps>`
       word-break: break-word;
     `}
 `;
+
+/** Tamanhos de `Disclosure`: `sm` (12px) e `md` (13px). */
+export type DisclosureSize = 'sm' | 'md';
+
+export interface DisclosureProps extends DetailsHTMLAttributes<HTMLDetailsElement> {
+  /** Conteúdo do `<summary>`; o restante dos filhos é revelado quando aberto. */
+  summary: ReactNode;
+  /** Tamanho do `summary`: `sm` (12px, padrão) ou `md` (13px). */
+  $size?: DisclosureSize;
+}
+
+const DisclosureRoot = styled.details`
+  margin: 0;
+`;
+
+const DisclosureSummary = styled.summary<{ $size?: DisclosureSize }>`
+  cursor: pointer;
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ $size = 'sm', theme }) => theme.fontSize[$size]};
+`;
+
+/**
+ * Disclosure nativo (`<details>`/`<summary>`) com resumo padronizado.
+ *
+ * Mantém o elemento nativo para preservar `open`, o toggle do navegador e o
+ * evento `onToggle` — útil para carregar conteúdo sob demanda. O `summary`
+ * recebe `cursor: pointer`, a cor `textMuted` e o tamanho `$size` (`sm` 12px
+ * padrão ou `md` 13px); os demais filhos ficam no corpo revelável.
+ */
+export function Disclosure({ summary, $size = 'sm', children, ...rest }: DisclosureProps) {
+  return (
+    <DisclosureRoot {...rest}>
+      <DisclosureSummary $size={$size}>{summary}</DisclosureSummary>
+      {children}
+    </DisclosureRoot>
+  );
+}
 
 /** Tamanhos de `Avatar`: `sm` (24px), `md` (32px) e `lg` (40px). */
 export type AvatarSize = 'sm' | 'md' | 'lg';

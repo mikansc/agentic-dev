@@ -62,7 +62,8 @@ const GROUPS: Record<string, readonly string[]> = {
   'Blocos de código': ['CodeBlock'],
   Avatares: ['Avatar'],
   'Barras de progresso': ['ProgressBar'],
-  Listas: ['PlainList'],
+  Listas: ['PlainList', 'BulletList'],
+  Disclosures: ['Disclosure'],
   Clipboard: ['CopyButton', 'CopyableCode', 'COPY_FEEDBACK_MS', 'COPY_ERROR_MESSAGE'],
 };
 
@@ -84,8 +85,8 @@ describe('components/ui barrel', () => {
     }
   });
 
-  it('covers the 18 primitive groups', () => {
-    expect(Object.keys(GROUPS)).toHaveLength(18);
+  it('covers the 19 primitive groups', () => {
+    expect(Object.keys(GROUPS)).toHaveLength(19);
   });
 
   it('keeps the four legacy barrels pointing to the single implementation', () => {
