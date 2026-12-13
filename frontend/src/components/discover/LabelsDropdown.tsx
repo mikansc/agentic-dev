@@ -1,32 +1,15 @@
 import { ChevronDown, Tag } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
-import { CheckboxField, Popover, usePopoverDismiss } from '../ui';
+import { CheckboxField, MenuAnchor, MenuTrigger, Popover, usePopoverDismiss } from '../ui';
 
-const Wrapper = styled.div`
-  position: relative;
+/** Sidebar chrome around the shared menu primitives: label above, full-width trigger. */
+const Anchor = styled(MenuAnchor)`
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
   color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-// Same look as the project selector of the navbar (ProjectSwitcher).
-const Trigger = styled.button`
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  color: ${({ theme }) => theme.colors.text};
-  font-size: 14px;
-  cursor: pointer;
-  &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
-  svg { flex-shrink: 0; }
 `;
 
 const Summary = styled.span`
@@ -36,11 +19,6 @@ const Summary = styled.span`
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-`;
-
-const Menu = styled(Popover)`
-  width: 280px;
-  max-width: 100%;
 `;
 
 export function labelsSummary(count: number): string {
@@ -84,11 +62,12 @@ export function LabelsDropdown({ options, selected, onToggle, max }: LabelsDropd
   };
 
   return (
-    <Wrapper>
+    <Anchor>
       <span aria-hidden>Labels</span>
-      <Trigger
+      <MenuTrigger
         ref={trigger}
         type="button"
+        $fullWidth
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -99,13 +78,14 @@ export function LabelsDropdown({ options, selected, onToggle, max }: LabelsDropd
         <Tag size={14} aria-hidden />
         <Summary>{summary}</Summary>
         <ChevronDown size={14} aria-hidden />
-      </Trigger>
+      </MenuTrigger>
       {open && (
-        <Menu
+        <Popover
           id={menuId}
           ref={menu}
           role="group"
           aria-label="Labels"
+          $width={280}
           $maxHeight="240px"
           onKeyDown={onMenuKeyDown}
         >
@@ -121,8 +101,8 @@ export function LabelsDropdown({ options, selected, onToggle, max }: LabelsDropd
               />
             );
           })}
-        </Menu>
+        </Popover>
       )}
-    </Wrapper>
+    </Anchor>
   );
 }

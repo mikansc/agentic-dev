@@ -47,6 +47,14 @@ describe('LabelsDropdown', () => {
     expect(menu()).not.toBeInTheDocument();
   });
 
+  it('uses the shared menu trigger and the 280px popover', async () => {
+    renderWithProviders(<Harness />);
+    expect(getComputedStyle(trigger()).width).toBe('100%');
+
+    await user.click(trigger());
+    expect(getComputedStyle(menu()!).width).toBe('280px');
+  });
+
   it('lists the labels with the selected ones ticked', async () => {
     renderWithProviders(<Harness initial={['melhoria']} />);
     await user.click(trigger());
