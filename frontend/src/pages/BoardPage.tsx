@@ -11,12 +11,13 @@ import { EpicFilterSelect } from '../components/kanban/EpicFilterSelect';
 import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { useShell } from '../components/layout/ShellContext';
-import { Badge, Notice } from '../components/ui';
+import { Badge, Notice, Row } from '../components/ui';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
+import { down } from '../styles/theme';
 import { Button, ErrorText, Muted } from '../components/ui';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
@@ -28,24 +29,14 @@ const HeaderRow = styled.div`
   justify-content: space-between;
   flex-wrap: wrap;
   gap: ${({ theme }) => theme.space(3)};
-  margin-bottom: ${({ theme }) => theme.space(2)};
   /* On phones, pin the primary action to the bottom of the viewport so it sits in the thumb zone (F17). */
-  @media (max-width: 640px) {
+  ${down('sm')} {
     position: sticky;
     bottom: 0;
     z-index: ${({ theme }) => theme.zIndex.navbar};
     padding: ${({ theme }) => theme.space(2)} 0;
     background: ${({ theme }) => theme.colors.bg};
   }
-`;
-
-/** The epic filter and its status get their own row instead of sharing a slot that changes meaning (F18). */
-const FilterRow = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(3)};
-  margin-bottom: ${({ theme }) => theme.space(3)};
 `;
 
 /**
@@ -121,7 +112,7 @@ export function BoardPage() {
           <Plus size={14} /> Novo card
         </Button>
       </HeaderRow>
-      <FilterRow>
+      <Row $gap={3}>
         <EpicFilterSelect
           epics={listed}
           epicId={epicId}
@@ -149,7 +140,7 @@ export function BoardPage() {
         ) : (
           board.description && <Muted>{board.description}</Muted>
         )}
-      </FilterRow>
+      </Row>
       <RunnerOfflineBanner projectId={project.id} boardId={board.id} epicId={epicId} />
       <Board
         key={board.id}
