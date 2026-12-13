@@ -2,7 +2,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { FlaskConical, RotateCcw, Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
-import styled from 'styled-components';
 import { useHarnesses, useModels } from '../../hooks/useModels';
 import { usePermissions } from '../../hooks/usePermissions';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -29,24 +28,6 @@ const NAME_MAX = 60;
 const ADVANCEABLE_COLUMNS: AdvanceableColumn[] = ['backlog', 'todo', 'doing', 'review', 'staging'];
 
 type Field = 'instance_name' | 'new_project_auto_advance' | 'structured_output_model_id';
-
-const Form = styled.form`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(4)};
-  max-width: 640px;
-`;
-
-const SelectRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: ${({ theme }) => theme.space(2)};
-  flex-wrap: wrap;
-`;
-
-const Footer = styled(Row)`
-  justify-content: space-between;
-`;
 
 function nameError(name: string): string | null {
   if (!name) return 'Informe o nome da instância.';
@@ -178,7 +159,7 @@ export function GlobalSettingsForm({ settings }: Props) {
 
   return (
     <Panel>
-      <Form onSubmit={submit} noValidate>
+      <Stack as="form" $gap={4} $maxWidth={640} onSubmit={submit} noValidate>
         {!canEdit && <Muted>Somente administradores podem alterar as configurações globais.</Muted>}
         <Stack $gap={2}>
           <SectionHeader title="Instância" />
@@ -229,7 +210,7 @@ export function GlobalSettingsForm({ settings }: Props) {
             plataforma usa o modelo do próprio agente quando ele possuir perfil de provedor.
           </Muted>
           <Label htmlFor={structuredSelectId}>Modelo padrão de normalização</Label>
-          <SelectRow>
+          <Row $gap={2}>
             <Select
               id={structuredSelectId}
               $fullWidth
@@ -264,7 +245,7 @@ export function GlobalSettingsForm({ settings }: Props) {
                 <FlaskConical size={14} /> Testar extração estruturada
               </Button>
             )}
-          </SelectRow>
+          </Row>
           {testProbe.isPending && <Muted>Testando extração estruturada…</Muted>}
           {!testProbe.isPending && testProbe.data?.ok && (
             <Notice $tone="success" role="status" data-testid="structured-output-test-result">
@@ -282,7 +263,7 @@ export function GlobalSettingsForm({ settings }: Props) {
           {structuredMessage && <ErrorText id={structuredErrorId}>{structuredMessage}</ErrorText>}
         </Stack>
         {canEdit && (
-          <Footer>
+          <Row $justify="space-between">
             <Button type="button" disabled={busy} onClick={() => setConfirmingReset(true)}>
               <RotateCcw size={14} /> Restaurar padrões
             </Button>
@@ -294,11 +275,11 @@ export function GlobalSettingsForm({ settings }: Props) {
                 <Save size={14} /> Salvar
               </Button>
             </Row>
-          </Footer>
+          </Row>
         )}
         <Muted role="status">{notice ?? ''}</Muted>
         {generalError && <ErrorText role="alert">{generalError}</ErrorText>}
-      </Form>
+      </Stack>
       {confirmingReset && (
         <ConfirmDialog
           title="Restaurar padrões"
