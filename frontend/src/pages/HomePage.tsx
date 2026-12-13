@@ -6,7 +6,7 @@ import styled from 'styled-components';
 import { RecentActivity } from '../components/home/RecentActivity';
 import { useShell } from '../components/layout/ShellContext';
 import { ProjectStatusChip } from '../components/projects/ProjectStatusChip';
-import { Badge, Button, EmptyState, LoadingState, Muted, Notice, Row, SectionHeader } from '../components/ui';
+import { Badge, Button, EmptyState, LoadingState, Muted, Notice, PageHeader, SectionHeader, Stack } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useOperationsSummary } from '../hooks/useOperationsSummary';
 import { useRecentProjects } from '../hooks/useRecentProjects';
@@ -14,43 +14,6 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { projectPath } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
 import type { Project, ProjectOperations } from '../types/api';
-
-const Page = styled.div`
-  display: grid;
-  gap: ${({ theme }) => theme.space(6)};
-  width: 100%;
-`;
-
-const PageHead = styled.header`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: ${({ theme }) => theme.space(4)};
-  padding-bottom: ${({ theme }) => theme.space(4)};
-  border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-`;
-
-const TitleBlock = styled.div`
-  min-width: 0;
-  h1 {
-    margin: 0;
-    font-size: ${({ theme }) => theme.fontSize['2xl']};
-    font-weight: 700;
-    line-height: 1.3;
-  }
-  p {
-    margin: ${({ theme }) => theme.space(1)} 0 0;
-    color: ${({ theme }) => theme.colors.textMuted};
-    font-size: ${({ theme }) => theme.fontSize.md};
-    line-height: 1.5;
-  }
-`;
-
-const Block = styled.section`
-  display: grid;
-  gap: ${({ theme }) => theme.space(3)};
-`;
 
 const NameText = styled.span`
   overflow: hidden;
@@ -141,20 +104,20 @@ export function HomePage() {
   }, [summary.data]);
 
   return (
-    <Page className="home-launcher">
-      <PageHead>
-        <TitleBlock>
-          <h1>Início</h1>
-          <p>Seus projetos e a frota de agentes em um só lugar.</p>
-        </TitleBlock>
-        <Row $gap={2} $wrap>
+    <Stack className="home-launcher" $gap={6}>
+      <PageHeader
+        $bordered
+        $align="flex-end"
+        title="Início"
+        description="Seus projetos e a frota de agentes em um só lugar."
+        actions={
           <Button $variant="primary" onClick={openCreateProject}>
             <Plus size={14} aria-hidden /> Novo projeto
           </Button>
-        </Row>
-      </PageHead>
+        }
+      />
 
-      <Block>
+      <Stack as="section" $gap={3}>
         <SectionHeader title="Projetos" />
         {projects.isPending ? (
           <LoadingState label="Carregando projetos…" />
@@ -205,12 +168,12 @@ export function HomePage() {
             })}
           </Registry>
         )}
-      </Block>
+      </Stack>
 
-      <Block>
+      <Stack as="section" $gap={3}>
         <SectionHeader title="Atividade recente" />
         <RecentActivity items={summary.data?.recent ?? []} />
-      </Block>
-    </Page>
+      </Stack>
+    </Stack>
   );
 }
