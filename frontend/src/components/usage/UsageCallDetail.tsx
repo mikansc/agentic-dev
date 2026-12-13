@@ -12,6 +12,7 @@ import {
   Table,
   TableContainer,
   Td,
+  Text,
   Th,
 } from '../../components/ui';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -49,12 +50,6 @@ const Tools = styled.ul`
   flex-wrap: wrap;
   gap: 6px;
   li { list-style: none; }
-`;
-
-const Notice = styled.p`
-  margin: 0;
-  font-size: 13px;
-  color: ${({ theme }) => theme.colors.warning};
 `;
 
 const breakdown = (t: TokenTotals) =>
@@ -139,11 +134,15 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
           </div>
         </DescriptionList>
         {call.state === 'partial' && (
-          <Notice role="status">
+          <Text as="p" $tone="warning" role="status" style={{ margin: 0 }}>
             Chamada interrompida antes do resultado final: os passos coletados estão abaixo e o custo não foi calculado.
-          </Notice>
+          </Text>
         )}
-        {call.state === 'none' && <Notice role="status">Esta chamada não tem dados de consumo.</Notice>}
+        {call.state === 'none' && (
+          <Text as="p" $tone="warning" role="status" style={{ margin: 0 }}>
+            Esta chamada não tem dados de consumo.
+          </Text>
+        )}
       </Panel>
       {call.models.length > 0 && (
         <Panel aria-label="Consumo por modelo">

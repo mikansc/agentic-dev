@@ -1,11 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
-import styled from 'styled-components';
 import { useUsageEpics } from '../../hooks/useUsageEpics';
 import { useUsageFilters } from '../../hooks/useUsageFilters';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Panel, Row } from '../../components/ui';
+import { Button, ErrorText, Muted, Panel, Row, Text } from '../../components/ui';
 import { UsageAgentTable } from './UsageAgentTable';
 import { UsageCards } from './UsageCards';
 import { UsageFilters } from './UsageFilters';
@@ -15,16 +14,6 @@ import { UsageModelTable } from './UsageModelTable';
 
 // Recharts is only needed here: kept out of the initial bundle.
 const UsageChart = lazy(() => import('./UsageChart'));
-
-const Notice = styled.p`
-  margin: 0;
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-const Warning = styled(Notice)`
-  color: ${({ theme }) => theme.colors.warning};
-`;
 
 function formatDay(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR');
@@ -59,14 +48,16 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
       )}
       {data && data.data_since !== null && (
         <>
-          <Notice>Dados disponíveis desde {formatDay(data.data_since)}.</Notice>
+          <Muted as="p" style={{ margin: 0 }}>
+            Dados disponíveis desde {formatDay(data.data_since)}.
+          </Muted>
           {data.totals.no_data_runs > 0 && (
-            <Warning role="status">
+            <Text as="p" $size="sm" $tone="warning" role="status" style={{ margin: 0 }}>
               {data.totals.no_data_runs === 1
                 ? '1 execução sem dados de uso'
                 : `${data.totals.no_data_runs} execuções sem dados de uso`}{' '}
               (agentes com comando customizado ou runner desatualizado).
-            </Warning>
+            </Text>
           )}
           <UsageCards totals={data.totals} />
           {empty ? (

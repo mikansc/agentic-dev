@@ -132,7 +132,7 @@ describe('ProjectUsagePanel', () => {
       makeUsageSummary({ totals: { ...makeUsageSummary().totals, no_data_runs: 3 } }),
     );
     render();
-    expect(await screen.findByText(/3 execuções sem dados de uso/)).toBeInTheDocument();
+    expect(await screen.findByText(/3 execuções sem dados de uso/)).toHaveAttribute('role', 'status');
   });
 
   it('says when the period has no runs, without chart or tables', async () => {
