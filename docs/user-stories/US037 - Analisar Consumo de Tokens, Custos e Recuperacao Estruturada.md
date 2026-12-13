@@ -1,0 +1,47 @@
+# US037 - Analisar Consumo de Tokens, Custos e Recuperação Estruturada
+
+## 1. Identificação e Enquadramento
+- **ID:** US037
+- **Épico / Domínio:** Observabilidade de Consumo, Triagem e Servidor MCP
+- **Prioridade:** P1
+- **Superfícies:** Interface Web (`/projects/:projectId/settings/usage`, `LegacyUsageRedirect` `/usage`, `EpicHeader`), API REST (`GET /api/v1/usage/summary`, `GET /api/v1/usage/agents`, `GET /api/v1/projects/{project_id}/epics/{epic_id}/usage`)
+- **Casos de Uso Relacionados:** [UC035](../use-cases/UC035%20-%20Analisar%20Consumo%20de%20Tokens%20e%20Custos%20Estimados%20do%20Projeto%20e%20Epico.md)
+
+## 2. História de Usuário
+> **Como** membro ou líder técnico acompanhando custos de IA no projeto,
+> **Quero** visualizar tokens detalhados (entrada, saída, leitura/escrita em cache) e custo estimado em US$ por período, agente/versão, modelo efetivo, fonte (incluindo fallback estruturado na plataforma) e épico, com filtros persistidos na URL,
+> **Para que** eu acompanhe o orçamento de uso ao longo do tempo e identifique quanto cada épico ou mudança de prompt/agente impactou o consumo mesmo após arquivamentos ou exclusões.
+
+## 3. Contexto e Motivação
+- Orquestração autônoma pode escalar custos rapidamente (`specs/020-claude-usage-dashboard`, `specs/022-project-usage-in-settings`, `specs/034`, `docs/adr/293c413e-*`, `docs/adr/4afdc702-D7`).
+- Integrar o consumo nas Propriedades do projeto e consolidar por épico (inclusive retroativamente do Discover e do `structured_fallback`) oferece visibilidade sem lacunas.
+
+## 4. Critérios de Aceitação (Dado / Quando / Então)
+### CA01 - Painel de consumo em **Propriedades → Consumo** com URL compartilhável
+- **Dado** um projeto com registros em `usage_records`,
+- **Quando** o usuário abre `/projects/:id/settings/usage` e ajusta período (`from`/`to`), `tz`, `agent`, `source` (`card`, `epic`, `discover`, `backend`), `status` ou `epic_id`,
+- **Então** os filtros sincronizam na URL via `useUsageFilters` e o painel exibe cartões de totais (`cost_usd` estimado, tokens, `runs`, média, alerta de `no_data_runs`), série temporal empilhada pelos top 5 agentes (`UsageChart`), tabela por agente/versão e tabela por modelo efetivamente executado.
+
+### CA02 - Custo consolidado no Épico e visibilidade da recuperação estruturada
+- **Dado** um épico ativo que teve turnos no Discover, geração de cards, cards vinculados e acionamentos de fallback estruturado (`UsageSource.BACKEND` / `structured_fallback`),
+- **Quando** o usuário visualiza o cabeçalho do épico (`GET .../epics/{epic_id}/usage`),
+- **Então** vê a soma de tokens e custo estimado (rotulado com `"estimativa parcial"` quando houver runs `partial` ou `none`), incluindo chamadas de normalização `Instructor`/`LiteLLM`.
+
+### CA03 - Resiliência histórica após edição ou exclusão de agentes e épicos
+- **Dado** agentes editados/excluídos ou épicos excluídos (`UC024`),
+- **Quando** os relatórios de consumo do projeto são consultados,
+- **Então** os registros preservam `agent_name`, versão no momento da execução e sobrevivem à exclusão do épico (`epic_id = NULL`), apagando-se apenas se o próprio projeto for excluído.
+
+## 5. Regras e Restrições de Negócio
+- **RN01:** Valores financeiros exibem claramente o rótulo de **custo estimado** (via CLI ou `calculate_cost` pelos preços do catálogo de modelos, sem cobrar tokens de cache).
+- **RN02:** Execuções interrompidas gravam `state = "partial"` (tokens observados, custo nulo); comandos customizados gravam `state = "none"` (sinalizadas como `"sem dados de uso"`).
+- **RN03:** Sondas diagnósticas de extração estruturada (`US010`) nunca gravam consumo em `usage_records`.
+
+## 6. Cenários de Borda e Segurança
+- **CB01 - Parâmetros inválidos (`422 validation_error`):** Datas invertidas (`from > to`) ou timezone `tz` inválida são rejeitadas claramente.
+- **CB02 - Links legados `/usage`:** `LegacyUsageRedirect` redireciona automaticamente para `/projects/:id/settings/usage`.
+
+## 7. Definição de Pronto e Evidências de Referência
+- **Critérios de Verificação:** Painel completo com filtros em URL, gráfico top-5 + tabelas por versão e modelo, soma no cabeçalho do épico, registros `UsageSource.BACKEND` e sobrevivência pós-exclusão.
+- **Referências no Código:** `backend/app/api/v1/usage.py`, `backend/app/services/usage.py`, `backend/app/models/usage.py`, `frontend/src/components/usage/ProjectUsagePanel.tsx`, `frontend/src/components/usage/UsageChart.tsx`, `frontend/src/pages/LegacyUsageRedirect.tsx`.
+- **Specs e ADRs Associados:** `specs/020-claude-usage-dashboard/adr-0013-usage-records.md`, `specs/022-project-usage-in-settings/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/293c413e-D2-registro-de-consumo-sobrevive-a-exclusao.md`, `docs/adr/4afdc702-D7-custo-calculado-pelo-backend-no-registro.md`.

@@ -1,0 +1,46 @@
+# US039 - Operar Plataforma via Assistentes Externos com Servidor MCP
+
+## 1. Identificação e Enquadramento
+- **ID:** US039
+- **Épico / Domínio:** Observabilidade de Consumo, Triagem e Servidor MCP
+- **Prioridade:** P1
+- **Superfícies:** Endpoint HTTP Remoto (`POST /mcp` e `POST /mcp/`), CLI Local (`agentic-mcp` via `stdio`), 58 Tools MCP (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `config.py`)
+- **Casos de Uso Relacionados:** [UC037](../use-cases/UC037%20-%20Integrar%20Assistentes%20Externos%20via%20Servidor%20MCP%20Local%20ou%20Remoto.md)
+
+## 2. História de Usuário
+> **Como** pessoa desenvolvedora utilizando um assistente externo compatível com MCP (Claude Code, Claude Desktop, Cursor, etc.),
+> **Quero** conectar meu assistente usando apenas URL + Personal Access Token (remoto `/mcp`) ou transporte local `stdio` (`agentic-mcp`) para consultar estado e conduzir fluxos de Discover, Épicos, Kanban e Configuração,
+> **Para que** eu acelere o gerenciamento de projetos e tarefas diretamente do terminal ou editor com as mesmas regras de negócio, permissões e garantias de segurança da interface web.
+
+## 3. Contexto e Motivação
+- Permitir interação fluida de assistentes de IA com o ciclo de desenvolvimento da plataforma — primeiro via `stdio` (`specs/010-agentic-dev-mcp-server`) e depois diretamente via endpoint remoto stateless `/mcp` sem instalação local (`specs/011-remote-mcp-endpoint`) — mantendo paridade estrita com `/api/v1` e limites de contexto seguros.
+
+## 4. Critérios de Aceitação (Dado / Quando / Então)
+### CA01 - Conexão remota stateless (`/mcp`) ou local (`agentic-mcp`) por Token Pessoal
+- **Dado** um usuário com token `agd_pat_...` de escopo `read` ou `write` (e `AGENTIC_MCP_HTTP_ENABLED=true` no modo remoto),
+- **Quando** um cliente MCP envia `POST /mcp` com `Authorization: Bearer <token>` ou executa `agentic-mcp` com `AGENTIC_MCP_URL` e `AGENTIC_MCP_TOKEN`,
+- **Então** o servidor autentica a identidade do usuário dono do token, permite uso concorrente por múltiplos usuários e recusa cookies de sessão web (`401` `WWW-Authenticate: Bearer`) e tokens de escopo `runner` (`403`).
+
+### CA02 - Paridade de fluxo entre as 58 tools com endereçamento amigável e limites de contexto
+- **Dado** um assistente conectado operando descoberta (`get_current_user`, `list_projects`, `get_kanban_board`, `list_epics`, `list_models`), Discover, Épicos, Kanban (incluindo `type` em cards e `set_column_handoff`) e configuração,
+- **Quando** chama as tools referenciando quadros por UUID ou prefixo (`SPEC`) e cards por UUID ou chave (`SPEC-7`),
+- **Então** listas retornam paginadas (50 padrão, máx. 200; logs até 2000), textos longos truncam com segurança em 20.000 chars (`truncated: true`, `truncated_note`), campos de segredo/hash nunca são expostos, e `set_column_handoff` em `review` sem `PR writer` retorna `warning` orientativo.
+
+### CA03 - Proteção de escrita por escopo `read`, confirmação em destrutivas e erros semânticos
+- **Dado** um token `read` tentando mutação, uma chamada destrutiva (`archive_epic`, `delete_agent`, `delete_card`, `discard_idea`) sem `confirm=true`, ou erro de domínio/validação na API,
+- **Quando** a tool executa,
+- **Então** token `read` é recusado, tools destrutivas exigem `confirm=true` explícito e falhas HTTP são traduzidas em `ToolError` semântico `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`, `conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`).
+
+## 5. Regras e Restrições de Negócio
+- **RN01:** Todas as 58 tools delegam integralmente às rotas REST `/api/v1/*` (em processo via `ASGITransport` no modo HTTP ou HTTPS no `stdio`), garantindo 100% de consistência com regras de negócio, permissões do dono e validações.
+- **RN02:** Operações administrativas fora da v1 (excluir projeto/épico, gerenciar usuários, emitir/revogar tokens, operar clones/runners) permanecem restritas fora do MCP.
+- **RN03:** `POST /mcp` é stateless (`GET /mcp` não mantém streams SSE abertos); quando `AGENTIC_MCP_HTTP_ENABLED=false`, responde `404`.
+
+## 6. Cenários de Borda e Segurança
+- **CB01 - `agentic-mcp` sem `AGENTIC_MCP_URL`/`AGENTIC_MCP_TOKEN`:** Sobe normalmente para não derrubar o cliente, devolvendo `nao_autenticado` em todas as tools com instrução de configuração.
+- **CB02 - Validação de `Host` em deploys públicos:** `AGENTIC_MCP_ALLOWED_HOSTS` protege contra DNS rebinding quando configurado.
+
+## 7. Definição de Pronto e Evidências de Referência
+- **Critérios de Verificação:** Modos HTTP `/mcp` e `stdio`, isolamento `read`/`write`/`runner`/cookie, 58 tools funcionais, paginação, truncamento em 20k chars, `confirm=true` e tradução de erros semânticos.
+- **Referências no Código:** `mcp-server/agentic_mcp/server.py`, `mcp-server/agentic_mcp/http.py`, `mcp-server/agentic_mcp/cli.py`, `mcp-server/agentic_mcp/results.py`, `mcp-server/agentic_mcp/tools/` (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `config.py`), `backend/app/main.py`.
+- **Specs e ADRs Associados:** `specs/010-agentic-dev-mcp-server/spec.md`, `specs/011-remote-mcp-endpoint/spec.md`, `specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md`, `docs/adr/0e59abf6-D4-contrato-mcp-de-criacao-edicao-e-leitura.md`, `docs/adr/dbea89f9-D6-tool-mcp-set-column-handoff-com-aviso-ca.md`.

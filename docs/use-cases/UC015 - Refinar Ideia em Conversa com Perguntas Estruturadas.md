@@ -1,0 +1,64 @@
+# UC015 - Refinar Ideia em Conversa com Perguntas Estruturadas
+
+## 1. Visão Geral
+- **ID:** UC015
+- **Domínio:** Discover (Ideação e PRD)
+- **Objetivo:** Conduzir uma conversa iterativa entre usuário e agente sobre o repositório (em worktree dedicada somente leitura), respondendo a blocos estruturados de perguntas e mensagens livres, com suporte a cancelamento, retomada de sessão (`--resume`) entre máquinas e recuperação de respostas.
+- **Superfícies de Acesso:** Interface Web (`/projects/:projectId/discover/:ideaId`, `IdeaChatPage`), API REST (`GET /api/v1/ideas/{idea_id}`, `POST /api/v1/ideas/{idea_id}/messages`, `POST /api/v1/ideas/{idea_id}/answers`, `POST /api/v1/ideas/{idea_id}/turns/{turn_id}/cancel`, `POST /api/v1/ideas/{idea_id}/turns/{turn_id}/retry`, `POST /api/v1/ideas/{idea_id}/messages/{message_id}/retry`), MCP (`get_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`), WebSocket (`/ws/runners`, `/ws/clients`).
+
+## 2. Atores e Permissões
+- **Ator Principal:** Usuário autenticado (membro ou administrador).
+- **Atores Secundários:** Local Runner do usuário solicitante, Agente de Discover, Serviço `structured_output` (normalização de blocos JSON quando necessário).
+- **Pré-condições de Permissão:** Enviar mensagens, responder perguntas ou tentar novamente exigem acesso ao repositório (`require_dispatch_access`) e runner online do próprio usuário; token `write` em PAT/MCP.
+
+## 3. Pré-condições
+- Ideia existe com `status = "refining"` e sem turno ativo (`active_turn_id IS NULL`) para novos envios.
+- Agente de Discover configurado (somente leitura, sem comando próprio) e runner do usuário online com o harness do agente.
+
+## 4. Pós-condições
+- **Em caso de sucesso:**
+  - Turno executado no runner na worktree `<data-dir>/worktrees/<project_id>/discover` (checkout destacado atualizado antes do turno, sem ocupar vaga de `max_parallel`).
+  - Resposta do agente gravada como `DiscoverMessage` do tipo `text` ou `questions` (2 a 4 opções, recomendada marcada, única/múltipla escolha), `agent_session_id` atualizado para futuros `--resume` e consumo gravado em `usage_records` (além de possível registro `Plataforma` se houve normalização estruturada).
+  - Eventos `DISCOVER_LOG` (streaming de atividade) e `DISCOVER_UPDATED` enviados aos navegadores.
+- **Em caso de falha / cancelamento:**
+  - Turno marcado como `failed` ou `cancelled`; mensagem de erro gravada (se falha) e mensagem disparadora marcada como `failed`/`interrupted` para permitir nova tentativa.
+
+## 5. Fluxo Principal
+1. O usuário abre a conversa (`/projects/:id/discover/:ideaId`) e acompanha as mensagens em `ChatThread`.
+2. Enquanto o agente trabalha, `ThinkingIndicator` exibe atividade ao vivo via `DISCOVER_LOG` e botão **Interromper**.
+3. Quando o agente envia um envelope `questions`, `QuestionCard` exibe até 4 perguntas estruturadas (opções com descrição, recomendação marcada, seleção única ou múltipla e campo "Outro"). Enquanto houver perguntas pendentes não respondidas, o campo de texto livre (`ChatInput`) fica bloqueado.
+4. O usuário preenche todas as perguntas e envia via `POST /api/v1/ideas/{idea_id}/answers`.
+5. O backend valida todas as respostas (`_validate_answers`), marca o card de perguntas como `answered: true`, cria uma `DiscoverMessage` (`kind = "answers"`) com o texto renderizado, inicia um `DiscoverTurn` e envia `DISCOVER_DISPATCH` ao runner do usuário (incluindo `session_id` e `transcript` completo para fallback).
+6. No runner, o agente lê a worktree `/discover` em modo estritamente somente leitura (`WorkspaceGuard`), retoma a sessão (`--resume`) ou usa `transcript` se a sessão não existir naquela máquina/harness, e retorna `DISCOVER_FINISHED`.
+7. O backend interpreta a resposta (`text` ou `questions`); se houver tentativa identificável de JSON malformado, aciona `normalize_discover_envelope` (`Instructor` + `LiteLLM`), grava a mensagem final, atualiza `agent_session_id`, registra uso e transmite `DISCOVER_UPDATED`.
+8. Quando não há perguntas pendentes, o usuário envia mensagens livres via `POST /api/v1/ideas/{idea_id}/messages` repetindo os passos 5–7.
+
+## 6. Fluxos Alternativos
+- **FA01 - Interromper turno em andamento:**
+  1. O usuário clica em **Interromper** (`POST /api/v1/ideas/{idea_id}/turns/{turn_id}/cancel`).
+  2. Se o turno estava em `waiting_clone`, apenas encerra a espera sem `JOB_CANCEL`; se estava `running`, envia `JOB_CANCEL` por `job_id` ao runner e marca o turno como `cancelled` e a mensagem gatilho como `interrupted`.
+- **FA02 - Tentar novamente última mensagem ou turno que falhou:**
+  1. Se o último turno `chat` falhou (`retry_turn` ou `retry_message`), o usuário aciona retry sem criar novo histórico duplicado; no `retry_turn`, a mensagem de erro anterior é arquivada (`archived_at`) antes de redisparar.
+- **FA03 - Troca de máquina ou de harness entre turnos:**
+  1. Como o runner recebe sempre `session_id` e `transcript`, se a sessão não existir na máquina atual (ou o harness do agente tiver mudado), o runner descarta `--resume`, reenvia o histórico salvo (`session_reset = true`) e inicia nova sessão contínua.
+
+## 7. Fluxos de Exceção e Erros
+| Código / Status | Condição | Comportamento Esperado |
+|---|---|---|
+| `409 turn_in_progress` | Novo envio enquanto existe turno ativo | Recusa mantendo apenas um turno ativo por ideia. |
+| `409 questions_pending` | Tentativa de enviar texto livre com card de perguntas sem resposta | Recusa exigindo resposta às perguntas pendentes. |
+| `409 idea_not_refining` | Ideia já fechada ou descartada | Bloqueia modificações na conversa somente leitura. |
+| `409 runner_offline` | Sem runner online do usuário no momento do envio | Recusa envio sem enfileirar offline. |
+| `409 not_retryable` | Tentativa de retry em mensagem/turno que não é o último falho | Recusa operação. |
+| `422 answers_invalid` | Alguma pergunta sem resposta, opção desconhecida ou múltipla seleção em pergunta única | Retorna erros de validação por índice. |
+
+## 8. Regras de Negócio
+- **RN01:** Cada ideia executa no máximo um turno por vez (`active_turn_id`), sempre nas máquinas do usuário que enviou a mensagem/resposta daquele turno.
+- **RN02:** O trabalho roda na worktree dedicada `<data-dir>/worktrees/<project_id>/discover` (checkout destacado do branch padrão atualizado antes do turno), sem interferir nem disputar vagas (`max_parallel`) com os cards do Kanban.
+- **RN03:** Respostas em texto livre não disparam `Instructor`/`LiteLLM`; a normalização estruturada só atua quando há tentativa identificável de JSON estruturado (`looks_like_json_attempt`) que falhou na leitura direta.
+
+## 9. Contratos e Referências Técnicas
+- **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/ideas/{idea_id}`, `POST /api/v1/ideas/{idea_id}/messages`, `POST /api/v1/ideas/{idea_id}/answers`, `POST /api/v1/ideas/{idea_id}/turns/{turn_id}/cancel`, `POST /api/v1/ideas/{idea_id}/turns/{turn_id}/retry`, `POST /api/v1/ideas/{idea_id}/messages/{message_id}/retry`, MCP `get_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, WS `DISCOVER_DISPATCH`, `DISCOVER_FINISHED`, `DISCOVER_LOG`, `DISCOVER_UPDATED`, `JOB_CANCEL`.
+- **Modelos / Tabelas Principais:** `discover_ideas`, `discover_messages`, `discover_turns`, `usage_records`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/discover_envelope.py`, `runner/agentic_runner/discover_worktree.py`, `runner/agentic_runner/executor.py`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/discover/QuestionCard.tsx`, `frontend/src/components/discover/ThinkingIndicator.tsx`.
+- **Specs e ADRs Relacionados:** `specs/019-product-discover-flow/spec.md`, `specs/019-product-discover-flow/adr-0012-discover-sessions.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`.

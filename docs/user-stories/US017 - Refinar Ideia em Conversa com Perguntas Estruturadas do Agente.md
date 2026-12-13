@@ -1,0 +1,46 @@
+# US017 - Refinar Ideia em Conversa com Perguntas Estruturadas do Agente
+
+## 1. Identificação e Enquadramento
+- **ID:** US017
+- **Épico / Domínio:** Discover de Ideias e PRD
+- **Prioridade:** P1
+- **Superfícies:** Interface Web (`/projects/:projectId/discover/:ideaId`, `IdeaChatPage`, `QuestionCard`), API REST (`GET /api/v1/ideas/{idea_id}`, `POST /api/v1/ideas/{idea_id}/messages`, `POST /api/v1/ideas/{idea_id}/answers`, `POST /api/v1/ideas/{idea_id}/turns/{turn_id}/cancel`), MCP (`get_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`), WebSocket (`DISCOVER_DISPATCH`, `DISCOVER_FINISHED`, `DISCOVER_LOG`, `DISCOVER_UPDATED`, `JOB_CANCEL`)
+- **Casos de Uso Relacionados:** [UC015](../use-cases/UC015%20-%20Refinar%20Ideia%20em%20Conversa%20com%20Perguntas%20Estruturadas.md)
+
+## 2. História de Usuário
+> **Como** membro refinando uma ideia de produto,
+> **Quero** conversar iterativamente com o agente de Discover sobre o código real do repositório, respondendo perguntas estruturadas (opções + opção "Outro") ou mensagens livres com acompanhamento em tempo real e opção de interromper,
+> **Para que** decisões de escopo e requisitos fiquem claras antes de consolidar o PRD, mesmo alternando máquinas de Runner ou harnesses CLI entre turnos.
+
+## 3. Contexto e Motivação
+- Perguntas livres dispersas prolongam sessões de *grilling*; cartões estruturados (`questions`) tornam escolhas de produto rápidas e explícitas, mantendo o agente estritamente somente leitura numa worktree dedicada (`specs/019`, `specs/021`, `docs/adr/a9894e58-D3`).
+
+## 4. Critérios de Aceitação (Dado / Quando / Então)
+### CA01 - Resposta estruturada do agente e bloqueio guiado do chat livre
+- **Dado** um turno do agente concluído com envelope `questions` (até 4 perguntas, 2 a 4 opções com recomendação marcada e seleção única/múltipla),
+- **Quando** `QuestionCard` é exibido na conversa,
+- **Então** o campo de texto livre (`ChatInput`) fica bloqueado (`409 questions_pending` na API) até o usuário responder a todas as perguntas e submeter via `POST /api/v1/ideas/{idea_id}/answers`.
+
+### CA02 - Execução em tempo real com streaming de logs e cancelamento
+- **Dado** um turno ativo em andamento no Runner do usuário na worktree dedicada `<data-dir>/worktrees/<project_id>/discover`,
+- **Quando** o usuário acompanha o indicador `ThinkingIndicator` via `DISCOVER_LOG` e opcionalmente clica em **Interromper**,
+- **Então** o sistema envia `JOB_CANCEL` (ou encerra `waiting_clone` diretamente), marca o turno como `cancelled` e marca a mensagem disparadora como `interrupted` liberando nova tentativa.
+
+### CA03 - Portabilidade de sessão entre máquinas e harnesses e normalização estruturada
+- **Dado** troca de máquina de Runner ou alteração do harness do agente entre turnos, ou saída JSON malformada com tentativa identificável de estrutura (`looks_like_json_attempt`),
+- **Quando** o próximo turno executa ou conclui,
+- **Então** o Runner utiliza `transcript` completo quando `--resume` local não existe (`session_reset = true`), e o backend aciona `normalize_discover_envelope` via `Instructor` + `LiteLLM` sem perder respostas válidas.
+
+## 5. Regras e Restrições de Negócio
+- **RN01:** Cada ideia executa no máximo um turno ativo por vez (`409 turn_in_progress`), sempre nas máquinas de Runner do usuário que disparou o turno.
+- **RN02:** A worktree `/discover` é estritamente somente leitura (`WorkspaceGuard`) e não disputa vagas de `max_parallel` com cards Kanban.
+- **RN03:** Respostas naturais em texto livre nunca disparam o custo de `Instructor`/`LiteLLM`; a normalização só ocorre em falhas de parse com indício de tentativa JSON.
+
+## 6. Cenários de Borda e Segurança
+- **CB01 - Respostas inválidas em `QuestionCard` (`422 answers_invalid`):** Pergunta sem resposta, opção inexistente ou múltiplas opções em pergunta única retornam erros por índice.
+- **CB02 - Ideia já fechada ou descartada (`409 idea_not_refining`):** Qualquer envio de mensagem ou resposta é bloqueado preservando a trilha somente leitura.
+
+## 7. Definição de Pronto e Evidências de Referência
+- **Critérios de Verificação:** Loop completo mensagem/perguntas, bloqueio de chat com perguntas abertas, streaming `DISCOVER_LOG`, cancelamento, fallback via `transcript` e normalização estruturada.
+- **Referências no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/discover_envelope.py`, `runner/agentic_runner/discover_worktree.py`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/discover/QuestionCard.tsx`.
+- **Specs e ADRs Associados:** `specs/019-product-discover-flow/spec.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`.

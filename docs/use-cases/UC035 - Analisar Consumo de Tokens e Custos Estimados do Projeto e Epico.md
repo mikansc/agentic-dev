@@ -1,0 +1,57 @@
+# UC035 - Analisar Consumo de Tokens e Custos Estimados do Projeto e Épico
+
+## 1. Visão Geral
+- **ID:** UC035
+- **Domínio:** Consumo de Tokens, Chamadas e Triagem
+- **Objetivo:** Acompanhar o consumo de tokens (input, output, cache read e cache write) e o custo estimado em US$ das execuções do projeto (cards, geração de cards, turnos de Discover/Refinamento Técnico e normalizações estruturadas na plataforma) e por épico individual, com filtros persistidos na URL e preservação histórica após exclusões.
+- **Superfícies de Acesso:** Interface Web (`/projects/:projectId/settings/usage`, redirecionamento legado `/usage` → `LegacyUsageRedirect`, `EpicHeader` → consumo do épico), API REST (`GET /api/v1/usage/summary`, `GET /api/v1/usage/agents`, `GET /api/v1/projects/{project_id}/epics/{epic_id}/usage`).
+
+## 2. Atores e Permissões
+- **Ator Principal:** Usuário autenticado (membro ou administrador).
+- **Atores Secundários:** Local Runner (envia `RunUsage` em `AGENT_RUN_FINISHED` e `DISCOVER_FINISHED`), Serviço `structured_output` (grava `UsageSource.BACKEND`).
+- **Pré-condições de Permissão:** Qualquer usuário autenticado pode consultar o consumo do projeto e dos épicos.
+
+## 3. Pré-condições
+- Projeto (ou épico) existe.
+- Pelo menos uma execução de agente (ou fallback estruturado de plataforma) ocorreu após a introdução do rastreamento de uso.
+
+## 4. Pós-condições
+- **Em caso de sucesso:**
+  - Painel exibe cartões de totais (`cost_usd`, tokens detalhados, `runs`, custo médio por execução, aviso para `no_data_runs`), série temporal empilhada pelos 5 agentes que mais gastaram (por dia, semana ou mês), tabela agregada por agente e versão (`"Agente · Projeto"`), e quebra por modelo efetivo executado.
+  - Cabeçalho do épico (quando ativo) exibe tokens totais e custo estimado do épico (com aviso `"estimativa parcial"` quando há runs sem custo).
+- **Em caso de falha:**
+  - Filtros inválidos (datas invertidas ou timezone IANA desconhecida) retornam `422 validation_error`.
+
+## 5. Fluxo Principal
+1. O usuário acessa **Propriedades → Consumo** (`/projects/:id/settings/usage`).
+2. O hook `useUsageFilters` lê/sincroniza os filtros na URL (período `from`/`to`, fuso horário do navegador `tz`, `agent`, `source` (`card`, `epic`, `discover`, `backend`), `status` e `epic_id`).
+3. O frontend consulta `GET /api/v1/usage/agents?project_id=<id>`, a lista de épicos e `GET /api/v1/usage/summary` com os filtros selecionados.
+4. O backend agrega os registros em `usage_records` e `usage_record_models`, calculando custo via `total_cost_usd` reportado pelo CLI (ou via `calculate_cost` pelos preços do catálogo de modelos quando aplicável a modelos externos/plataforma, sem cobrar tokens de cache).
+5. `ProjectUsagePanel` renderiza `UsageCards`, gráfico lazy-loaded (`UsageChart` com Recharts empilhado pelos top 5 agentes), `UsageAgentTable` (detalhando custo médio por versão do agente) e `UsageModelTable` (por modelo realmente executado).
+6. Ao abrir qualquer épico ativo (`EpicHeader`), o frontend consulta `GET /api/v1/projects/{project_id}/epics/{epic_id}/usage` somando Discover, geração de cards, cards vinculados e normalizações de plataforma daquele épico.
+
+## 6. Fluxos Alternativos
+- **FA01 - Redirecionamento de URL legada (`/usage`):**
+  1. `LegacyUsageRedirect` redireciona links antigos para `/projects/:id/settings/usage` do projeto referido ou do último projeto acessado.
+- **FA02 - Execuções interrompidas ou sem telemetria:**
+  1. Execuções interrompidas antes do evento final registram tokens observados até o momento com `state = "partial"` e `cost_usd = null`.
+  2. Execuções com comando customizado ou runners sem suporte gravam `state = "none"` (contabilizadas em `no_data_runs` e sinalizadas como `"sem dados de uso"`).
+- **FA03 - Normalizações estruturadas da Plataforma (`UsageSource.BACKEND`):**
+  1. Chamadas do fallback `Instructor`/`LiteLLM` em fluxos do projeto gravam `UsageRecord` com `source = "backend"`, estágio `structured_fallback`, associadas ao `project_id` e `epic_id`.
+
+## 7. Fluxos de Exceção e Erros
+| Código / Status | Condição | Comportamento Esperado |
+|---|---|---|
+| `404 not_found` | Épico ou projeto inexistente | Retorna erro de não encontrado. |
+| `422 validation_error` | Intervalo de datas inválido (`from > to`) ou timezone `tz` inválida | Rejeita consulta com detalhes do campo inválido. |
+
+## 8. Regras de Negócio
+- **RN01:** O custo exibido é sempre rotulado como **custo estimado** (baseado em preços de API reportados pelo CLI ou cadastrados no catálogo de modelos, não refletindo faturamento fixo de assinaturas Pro/Max).
+- **RN02:** Registros de consumo sobrevivem à exclusão de agentes (preservando `agent_name`), exclusão de épicos (`epic_id` vira `NULL`) e arquivamento; apenas a exclusão do projeto apaga seus registros de consumo.
+- **RN03:** Sonda diagnóstica (`POST /settings/structured-output/test`) nunca grava consumo em `usage_records`.
+
+## 9. Contratos e Referências Técnicas
+- **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/usage/summary`, `GET /api/v1/usage/agents`, `GET /api/v1/projects/{project_id}/epics/{epic_id}/usage`.
+- **Modelos / Tabelas Principais:** `usage_records`, `usage_record_models`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/usage.py`, `backend/app/api/v1/epics.py`, `backend/app/services/usage.py`, `backend/app/models/usage.py`, `backend/app/schemas/usage.py`, `frontend/src/components/usage/ProjectUsagePanel.tsx`, `frontend/src/components/usage/UsageCards.tsx`, `frontend/src/components/usage/UsageChart.tsx`, `frontend/src/components/usage/UsageAgentTable.tsx`, `frontend/src/components/usage/UsageModelTable.tsx`, `frontend/src/pages/LegacyUsageRedirect.tsx`.
+- **Specs e ADRs Relacionados:** `specs/020-claude-usage-dashboard/spec.md`, `specs/020-claude-usage-dashboard/adr-0013-usage-records.md`, `specs/022-project-usage-in-settings/spec.md`, `docs/adr/293c413e-D1-coluna-epic-id-em-usagerecord-com-fk-set.md`, `docs/adr/293c413e-D2-registro-de-consumo-sobrevive-a-exclusao.md`, `docs/adr/4afdc702-D7-custo-calculado-pelo-backend-no-registro.md`.
