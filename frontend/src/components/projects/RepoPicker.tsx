@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import styled from 'styled-components';
 import { api, errorMessage, isGitHubAuthorizationRequired } from '../../services/api';
 import type { GitHubRepository } from '../../types/api';
 import { GitHubReauthorize } from '../common/GitHubReauthorize';
@@ -11,30 +10,13 @@ import {
   ChoiceCard,
   EmptyState,
   ErrorText,
+  IconLink,
   LoadingState,
   Muted,
+  PlainList,
   Row,
   SearchInput,
-  SmartLink,
 } from '../ui';
-
-const List = styled.ul`
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 220px;
-  overflow: auto;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-`;
-
-const InstallLink = styled(SmartLink)`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: ${({ theme }) => theme.fontSize.sm};
-  color: ${({ theme }) => theme.colors.primary};
-`;
 
 interface Props {
   value: GitHubRepository | null;
@@ -81,7 +63,7 @@ export function RepoPicker({ value, onChange }: Props) {
       {visible.length === 0 ? (
         <EmptyState title="Nenhum repositório encontrado." />
       ) : (
-        <List role="listbox" aria-label="Repositórios">
+        <PlainList $maxHeight={220} $bordered role="listbox" aria-label="Repositórios">
           {visible.map((repo) => {
             const selected = value?.full_name === repo.full_name;
             return (
@@ -105,12 +87,12 @@ export function RepoPicker({ value, onChange }: Props) {
               </li>
             );
           })}
-        </List>
+        </PlainList>
       )}
       {repos.data.truncated && <Muted>Mostrando os primeiros 1.000 repositórios. Use a busca.</Muted>}
-      <InstallLink href={repos.data.install_url}>
+      <IconLink href={repos.data.install_url}>
         Não encontrou? Instale ou configure o app no GitHub <ExternalLink size={12} aria-hidden />
-      </InstallLink>
+      </IconLink>
     </>
   );
 }

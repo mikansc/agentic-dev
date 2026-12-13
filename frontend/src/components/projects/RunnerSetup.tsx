@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import styled from 'styled-components';
 import { TOKENS_PATH } from '../../routes/paths';
 import { API_BASE_URL } from '../../services/api';
-import { CopyableCode, Muted, Panel, SectionHeader } from '../ui';
+import { CopyableCode, InsetCard, Muted, Panel, PlainList, SectionHeader } from '../ui';
 
 export interface RunnerStep {
   title: string;
@@ -15,22 +14,6 @@ export interface RunnerStep {
 export const INSTALL_COMMAND = 'uv tool install ./runner';
 export const SETUP_COMMAND = 'agentic-runner setup';
 export const START_COMMAND = 'agentic-runner start';
-
-const Steps = styled.ol`
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-`;
-
-const Step = styled.li`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  a { color: ${({ theme }) => theme.colors.primary}; }
-`;
 
 /** The three commands that bring a machine online: install, configure (server and token), start. */
 export function runnerSteps(serverUrl: string = API_BASE_URL): RunnerStep[] {
@@ -72,17 +55,17 @@ export function RunnerSetup() {
         O runner executa os agentes na sua máquina. Ele se autentica com um token de runner seu, um por máquina,
         criado em Tokens de acesso com o escopo Runner.
       </Muted>
-      <Steps>
+      <PlainList as="ol" $gap={3}>
         {runnerSteps().map((step, index) => (
-          <Step key={step.command}>
+          <InsetCard as="li" key={step.command} $gap={1} $padding={2}>
             <strong>
               {index + 1}. {step.title}
             </strong>
             <CopyableCode value={step.command} ariaLabel={`Copiar ${step.command}`} />
             <Muted>{step.hint}</Muted>
-          </Step>
+          </InsetCard>
         ))}
-      </Steps>
+      </PlainList>
     </Panel>
   );
 }
