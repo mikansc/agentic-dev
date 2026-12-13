@@ -341,7 +341,8 @@ describe('BoardEditPage (feature 026)', () => {
     expect(checkbox).toBeDisabled();
     const remove = screen.getByRole('button', { name: /excluir quadro/i });
     expect(remove).toBeDisabled();
-    expect(remove.parentElement).toHaveAttribute('title', 'Torne outro quadro padrão antes de excluir este');
+    await user.hover(remove);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Torne outro quadro padrão antes de excluir este');
   });
 
   it('disables delete while the board has active cards', async () => {
