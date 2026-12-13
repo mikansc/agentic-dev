@@ -16,6 +16,7 @@ from app.main import create_app
 from app.models import TaskCard
 from app.schemas.agents import StepSpec
 from app.schemas.ws_messages import (
+    MIN_RUNNER_PROTOCOL_VERSION,
     RUNNER_PROTOCOL_VERSION,
     DiscoverFinished,
     JobCancel,
@@ -24,10 +25,26 @@ from app.schemas.ws_messages import (
     runner_message_adapter,
 )
 from app.services.connection_manager import manager
-from tests.conftest import RUNNER_REPOS, AGENT, make_project, put_inline_pipeline, run_db, set_card, sign_in
+from tests.conftest import (
+    RUNNER_REPOS,
+    AGENT,
+    make_agent,
+    make_project,
+    put_inline_pipeline,
+    run_db,
+    set_card,
+    sign_in,
+)
+from tests.test_models_api import make_model
 
 
-def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
+def register(
+    ws: WebSocketTestSession,
+    token: str,
+    name: str = "dev-laptop",
+    *,
+    protocol_version: int = RUNNER_PROTOCOL_VERSION,
+) -> dict[str, Any]:
     ws.send_json(
         {
             "type": "RUNNER_REGISTER",
@@ -35,7 +52,7 @@ def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> 
             "runner_name": name,
             "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
             "repos": RUNNER_REPOS.get(token, []),
-            "protocol_version": RUNNER_PROTOCOL_VERSION,
+            "protocol_version": protocol_version,
         }
     )
     reply = ws.receive_json()
@@ -141,11 +158,12 @@ def test_protocol_3_runner_is_refused(client: TestClient) -> None:
         assert closed.value.code == 4426
 
 
-def test_protocol_9_runner_is_accepted(client: TestClient) -> None:
+@pytest.mark.parametrize("version", range(MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION + 1))
+def test_runner_protocols_from_9_to_12_are_accepted(client: TestClient, version: int) -> None:
+    """v12 is additive: the minimum stays 9 and runners 9 to 12 all register (D7)."""
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        assert "project_id" not in register(ws, project["runner_token"])
-    assert RUNNER_PROTOCOL_VERSION >= 9
+        assert "project_id" not in register(ws, project["runner_token"], protocol_version=version)
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:
@@ -202,6 +220,35 @@ def test_job_dispatch_carries_previous_output_and_partial_steps() -> None:
     dumped = JobDispatch(**base, previous_output="plan").model_dump(mode="json")
     assert dumped["previous_output"] == "plan"
     assert [s["step_index"] for s in dumped["steps"]] == [1]
+
+
+def test_job_dispatch_carries_the_effort_and_persists_it_in_the_snapshot(client: TestClient) -> None:
+    """D7: the step effort travels in JOB_DISPATCH and in the persisted `agent_snapshot`; absent is null."""
+    project = make_project(client)
+    model = make_model(client, "Effortful", "effortful-model", available_efforts=["low", "high"])
+    effortful = make_agent(client, project["id"], name="Effortful Dev", model_id=model["id"], effort="high")
+    plain = make_agent(client, project["id"], name="Plain Dev")
+    put_inline_pipeline(
+        client,
+        project["id"],
+        columns={"doing": {"agents": [{"name": effortful["name"]}, {"name": plain["name"]}]}},
+    )
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        assert moved.status_code == 200, moved.text
+        dispatch = runner.receive_json()
+
+    assert dispatch["type"] == "JOB_DISPATCH"
+    assert [(s["name"], s["effort"]) for s in dispatch["steps"]] == [("Effortful Dev", "high"), ("Plain Dev", None)]
+    runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert [(r["agent_snapshot"]["name"], r["agent_snapshot"]["effort"]) for r in runs] == [
+        ("Effortful Dev", "high"),
+        ("Plain Dev", None),
+    ]
 
 
 def test_first_message_must_be_register(client: TestClient) -> None:
@@ -571,6 +618,8 @@ def test_archive_broadcasts_epic_updated_with_archived_flag(client: TestClient) 
     epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
     base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
+        # Wait for the initial RUNNER_STATUS so add_client() is guaranteed to have completed before mutating.
+        assert ws.receive_json()["type"] == "RUNNER_STATUS"
         client.patch(base, json={"prd": "Scope"})
         updated = receive_until(ws, lambda m: m["type"] == "EPIC_UPDATED")
         assert updated["archived"] is False
@@ -593,6 +642,7 @@ def test_delete_broadcasts_to_clients(client: TestClient) -> None:
     base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
     client.post(f"{base}/archive", json={"reason": "Paused"})
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
+        assert ws.receive_json()["type"] == "RUNNER_STATUS"
         assert client.request("DELETE", base, json={"confirm_title": "D"}).status_code == 204
         deleted = receive_until(ws, lambda m: m["type"] == "EPIC_DELETED")
         assert deleted == {"type": "EPIC_DELETED", "epic_id": epic["id"]}

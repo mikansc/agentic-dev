@@ -28,6 +28,30 @@ def test_agy_adapter_metadata() -> None:
     assert adapter.binary == "agy"
     assert adapter.allowed_env_keys == ()
     assert adapter.secret_env_keys == ()
+    assert adapter.effort_levels == ("low", "medium", "high", "xhigh", "max")
+
+
+def test_build_command_puts_effort_right_after_model() -> None:
+    adapter = AgyAdapter()
+    cmd = adapter.build_command(
+        {"name": "Dev", "can_write": True, "model": "gemini-2.5-pro", "effort": "high"},
+        "Implement",
+        DEFAULT_POLICY,
+    )
+    args = shlex.split(cmd)
+    assert args[args.index("--effort") + 1] == "high"
+    assert args.index("--effort") == args.index("--model") + 2
+
+    without = shlex.split(adapter.build_command({"name": "Dev", "model": "gemini-2.5-pro"}, "p", DEFAULT_POLICY))
+    assert "--effort" not in without
+
+
+def test_build_command_rejects_unknown_or_dash_effort() -> None:
+    adapter = AgyAdapter()
+    with pytest.raises(ValueError, match="Unsupported effort 'turbo'"):
+        adapter.build_command({"name": "A", "model": "m", "effort": "turbo"}, "hi", DEFAULT_POLICY)
+    with pytest.raises(ValueError, match="must not start with '-'"):
+        adapter.build_command({"name": "A", "model": "m", "effort": "-high"}, "hi", DEFAULT_POLICY)
 
 
 def test_build_command_read_only_and_discover_flags() -> None:

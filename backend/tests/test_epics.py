@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Epic, EpicStatus
+from app.models.mixins import utcnow
 from tests.conftest import ADMIN_LOGIN, default_board, make_epic, make_epic_cards, make_project, run_db, set_card
 
 
@@ -33,6 +34,20 @@ def test_list_epics_and_project_scoping(client: TestClient) -> None:
     assert [e["id"] for e in listed] == [epic["id"]]
     assert client.get(f"/api/v1/projects/{other['id']}/epics/{epic['id']}").status_code == 404
     assert client.get(f"/api/v1/projects/{project['id']}/epics/archived").json() == []
+
+
+def test_listed_epics_expose_the_product_in_review(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+
+    async def reopen_product(session: AsyncSession) -> None:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        row.product_review_at = utcnow()
+
+    run_db(reopen_product)
+    listed = client.get(f"/api/v1/projects/{project['id']}/epics").json()
+    assert listed[0]["product_in_review"] is True
 
 
 def test_prd_is_editable_only_while_planning(client: TestClient) -> None:

@@ -533,11 +533,14 @@ async def _add_agent_reply(session: AsyncSession, idea: DiscoverIdea, turn: Disc
 
 
 def turn_read(turn: DiscoverTurn) -> IdeaTurnRead:
+    snapshot = turn.agent_snapshot or {}
     return IdeaTurnRead(
         id=turn.id,
         kind=turn.kind,
         status=turn.status,
-        agent_name=turn.agent_snapshot.get("name"),
+        agent_name=snapshot.get("name"),
+        # The effort persisted with the turn (D11): never read from the agent, which may have changed since.
+        effort=snapshot.get("effort"),
         started_at=turn.started_at,
         finished_at=turn.finished_at,
     )

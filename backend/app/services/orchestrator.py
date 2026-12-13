@@ -43,6 +43,7 @@ from app.models import (
     HandoffOrigin,
     IdeaKind,
     KanbanBoard,
+    LogStream,
     PipelineScope,
     PipelineStep,
     Project,
@@ -52,7 +53,7 @@ from app.models import (
 )
 from app.models.enums import JobKind
 from app.models.mixins import utcnow
-from app.schemas.agents import AgentRunRead, StepSpec
+from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 from app.schemas.handoff import HandoffContent
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
@@ -104,6 +105,11 @@ from app.services.errors import (
 )
 
 logger = logging.getLogger(__name__)
+
+# A pre-v12 runner cannot honor the step's effort and runs the CLI default; the platform warns about it
+# without blocking the job (epic f075e931, D10/D14).
+EFFORT_IGNORED_CODE = "effort_ignored"
+EFFORT_IGNORED_MESSAGE = "O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."
 
 # Column key -> built-in runner actions executed before the column's agents. Only the default
 # columns have them: custom columns (c_<hex>) run just their agents (feature 026, research R8).
@@ -1077,9 +1083,12 @@ class Orchestrator:
             runs[0].consumed_handoff_id = handoff.id
         if retry:
             await self._link_retries(session, card, runs)
+        ignored = self._ignored_efforts(runner, specs)
+        self._add_effort_ignored_warnings(runs, ignored)
         session.add_all(runs)
         await session.commit()
         await self._broadcast_runs(card.project_id, runs)
+        await self._log_effort_ignored_card(session, card, job_id, count=len(ignored))
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
         feature_branch = epic.feature_branch if epic is not None else None
         actions = list(COLUMN_ACTIONS.get(card.column, []))
@@ -1369,6 +1378,48 @@ class Orchestrator:
     # ---------- agent runs ----------
 
     @staticmethod
+    def _ignored_efforts(runner: RunnerConnection, specs: list[StepSpec]) -> list[int]:
+        """Indexes of steps whose effort a pre-v12 runner cannot honor (epic f075e931, D10).
+
+        The connection already carries the protocol: no extra call is made (RNF-06)."""
+        if runner.supports_effort:
+            return []
+        return [index for index, spec in enumerate(specs) if spec.effort is not None]
+
+    @staticmethod
+    def _add_effort_ignored_warnings(runs: list[AgentRun], ignored: list[int]) -> None:
+        """Marks the pending run of each ignored step; the runner's own warnings are appended after (D16)."""
+        for index in ignored:
+            runs[index].warnings = [*runs[index].warnings, RunWarning(code=EFFORT_IGNORED_CODE).model_dump()]
+
+    async def _log_effort_ignored_card(
+        self, session: AsyncSession, card: TaskCard, job_id: uuid.UUID, *, count: int
+    ) -> None:
+        """Persists and broadcasts one system line per ignored step, so the card log survives a reload (D10)."""
+        if count == 0:
+            return
+        chunk = f"{EFFORT_IGNORED_MESSAGE}\n"
+        for _ in range(count):
+            self._log_seq[job_id] += 1
+            session.add(
+                AgentRunLog(
+                    card_id=card.id,
+                    job_id=job_id,
+                    board_id=card.board_id,
+                    column=card.column,
+                    seq=self._log_seq[job_id],
+                    stream=LogStream.SYSTEM,
+                    chunk=chunk,
+                )
+            )
+        await session.commit()
+        for _ in range(count):
+            await self.connections.broadcast(
+                card.project_id,
+                CardLogEvent(task_id=card.id, job_id=job_id, stream=LogStream.SYSTEM, chunk=chunk),
+            )
+
+    @staticmethod
     def _pending_runs(
         project_id: uuid.UUID,
         job_id: uuid.UUID,
@@ -1399,7 +1450,17 @@ class Orchestrator:
                 agent_id=spec.agent_id,
                 agent_snapshot=spec.model_dump(
                     mode="json",
-                    include={"name", "model", "harness", "prompt", "skills", "command", "can_write", "version"},
+                    include={
+                        "name",
+                        "model",
+                        "harness",
+                        "prompt",
+                        "skills",
+                        "command",
+                        "can_write",
+                        "effort",
+                        "version",
+                    },
                 ),
                 output="",
                 skills_called=[],
@@ -1477,7 +1538,8 @@ class Orchestrator:
             run.status = AgentRunStatus(msg.status)
             run.output = msg.output
             run.skills_called = msg.skills_called
-            run.warnings = [w.model_dump() for w in msg.warnings]
+            # Platform warnings (e.g. effort_ignored) come first and survive the runner's own (D10, D16).
+            run.warnings = [*(run.warnings or []), *(w.model_dump() for w in msg.warnings)]
             run.chained_input = msg.chained_input
             run.error = msg.error
             if msg.handoff is not None and msg.status == "success":
@@ -1800,12 +1862,20 @@ class Orchestrator:
             runs = self._pending_runs(
                 epic.project_id, job_id, PipelineScope.CARD_GENERATION, CARD_GENERATION_TARGET, specs, epic_id=epic.id
             )
+            ignored = self._ignored_efforts(runner, specs)
+            self._add_effort_ignored_warnings(runs, ignored)
             epic.job_id = job_id
             epic.job_queued_at = None
             epic.waiting_clone_at = None
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
+            # Epic jobs have no persisted log: the warning reaches the live log only (D13).
+            for _ in ignored:
+                await self.connections.broadcast(
+                    epic.project_id,
+                    EpicLogEvent(epic_id=epic.id, stream=LogStream.SYSTEM, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"),
+                )
             runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id)
             if not await self.connections.send_to_runner(runner, message):
                 runner.active_jobs.pop(job_id, None)
@@ -2038,6 +2108,14 @@ class Orchestrator:
         if not sent:
             error = "Falha ao contatar o Local Runner" if runner is not None else discover_service.NO_RUNNER
             await self._fail_discover_job(session, turn.job_id, error, broadcast=False)
+        elif runner is not None and not runner.supports_effort and step.effort is not None:
+            # Discover has no AgentRun: the warning goes to the live activity log only (D18).
+            await self.connections.broadcast(
+                project.id,
+                DiscoverLogEvent(
+                    idea_id=idea.id, turn_id=turn.id, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"
+                ),
+            )
         await self._broadcast_idea_state(session, idea)
         return sent
 

@@ -1,11 +1,13 @@
 import { AxiosError, AxiosHeaders } from 'axios';
-import { makeModel, makeModelUsage, makeProviderProfile } from '../../test/factories';
-import type { HarnessInfo } from '../../types/api';
+import { makeHarness, makeModel, makeModelUsage, makeProviderProfile } from '../../test/factories';
+import type { EffortLevel, HarnessInfo } from '../../types/api';
 import {
   DEFAULT_HARNESSES,
   HARNESS_OPTIONS,
   INSTRUCTOR_MODE_OPTIONS,
   compatibleProfiles,
+  effortLevels,
+  formatEfforts,
   formatPrice,
   formatStructuredOutputProbe,
   getHarnessInfo,
@@ -14,12 +16,15 @@ import {
   identifierError,
   initialForm,
   isCliHarness,
+  keepEfforts,
   modelChanges,
   modelCreation,
   modelDeleteError,
   modelWriteErrors,
   pricesError,
   providerProfileError,
+  sameEfforts,
+  supportsEfforts,
   supportsStructuredOutput,
   titleError,
   usageSummary,
@@ -34,6 +39,7 @@ const form = (overrides: Partial<ModelForm> = {}): ModelForm => ({
   providerProfileId: '',
   inputPrice: '',
   outputPrice: '',
+  efforts: [],
   ...overrides,
 });
 
@@ -239,6 +245,82 @@ describe('profile and prices in the form payloads', () => {
   });
 });
 
+describe('effort levels', () => {
+  it('reads the levels from the registry and only lets a CLI with declared levels accept them', () => {
+    expect(effortLevels('claude')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(effortLevels('litellm')).toEqual([]);
+    expect(supportsEfforts('claude')).toBe(true);
+    expect(supportsEfforts('agy')).toBe(true);
+    expect(supportsEfforts('litellm')).toBe(false);
+
+    const limited = makeHarness({ id: 'agy', effort_levels: ['high'] });
+    expect(effortLevels('agy', [limited])).toEqual(['high']);
+    expect(supportsEfforts('agy', [makeHarness({ id: 'agy', effort_levels: [] })])).toBe(false);
+    expect(supportsEfforts('litellm', [makeHarness({ id: 'litellm', kind: 'api', effort_levels: ['low'] })])).toBe(
+      false,
+    );
+  });
+
+  it('keeps only the accepted levels in registry order and compares them as a set', () => {
+    expect(keepEfforts(['max', 'low'], 'claude')).toEqual(['low', 'max']);
+    expect(keepEfforts(['max', 'low'], 'agy', [makeHarness({ id: 'agy', effort_levels: ['low'] })])).toEqual(['low']);
+    expect(keepEfforts(['low'], 'litellm')).toEqual([]);
+
+    expect(sameEfforts(['low', 'high'], ['high', 'low'])).toBe(true);
+    expect(sameEfforts(['low'], ['low', 'high'])).toBe(false);
+    expect(sameEfforts([], [])).toBe(true);
+  });
+
+  it('formats the raw values in registry order or a dash', () => {
+    expect(formatEfforts(['max', 'low'], 'claude')).toBe('low, max');
+    expect(formatEfforts(['high', 'low'], 'agy')).toBe('low, high');
+    expect(formatEfforts([], 'claude')).toBe('—');
+    expect(formatEfforts(['low', 'high'])).toBe('low, high');
+  });
+
+  it('starts the form from the saved levels', () => {
+    const model = makeModel({ available_efforts: ['high', 'low'] });
+    expect(initialForm(model)).toEqual(form({ efforts: ['high', 'low'] }));
+  });
+
+  it('sends the changed list on PATCH, including an empty one to clear it', () => {
+    const model = makeModel({ available_efforts: ['low', 'high'] });
+    expect(modelChanges(model, initialForm(model))).toEqual({});
+    expect(modelChanges(model, form({ efforts: ['high', 'low'] }))).toEqual({});
+    expect(modelChanges(model, form({ efforts: ['low'] }))).toEqual({ available_efforts: ['low'] });
+    expect(modelChanges(model, form({ efforts: [] }))).toEqual({ available_efforts: [] });
+    expect(modelChanges(model, form({ efforts: ['low', 'high', 'max'] }))).toEqual({
+      available_efforts: ['low', 'high', 'max'],
+    });
+  });
+
+  it('leaves empty levels out of a creation and sends the selection in registry order', () => {
+    expect(modelCreation(form())).not.toHaveProperty('available_efforts');
+    expect(modelCreation(form({ efforts: ['max', 'low'] })).available_efforts).toEqual(['low', 'max']);
+    expect(modelCreation(form({ harness: 'litellm', efforts: ['low'] }))).not.toHaveProperty('available_efforts');
+  });
+
+  it('maps a 422 on available_efforts to the efforts field', () => {
+    expect(
+      modelWriteErrors(
+        apiError(422, {
+          detail: 'Unsupported effort level',
+          errors: [{ loc: ['body', 'available_efforts'], msg: 'unsupported effort level: ultra' }],
+        }),
+      ),
+    ).toEqual({ efforts: 'Nível de esforço inválido: ultra.' });
+
+    expect(
+      modelWriteErrors(
+        apiError(422, {
+          detail: 'This harness does not support effort levels',
+          errors: [{ loc: ['body', 'available_efforts'], msg: 'this harness does not accept effort levels' }],
+        }),
+      ),
+    ).toEqual({ efforts: 'Este harness não aceita níveis de esforço.' });
+  });
+});
+
 describe('harness, instructor_mode, settings conflicts and probe formatting', () => {
   it('exposes contract options for harness and instructor_mode', () => {
     expect(HARNESS_OPTIONS).toEqual([
@@ -277,6 +359,19 @@ describe('harness, instructor_mode, settings conflicts and probe formatting', ()
     expect(isCliHarness('claude')).toBe(true);
     expect(isCliHarness('agy')).toBe(true);
     expect(isCliHarness('litellm')).toBe(false);
+  });
+
+  it('declares effort levels matching the backend registry and reads them from HarnessInfo[]', () => {
+    const canonical: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+    expect(getHarnessInfo('claude')?.effort_levels).toEqual(canonical);
+    expect(getHarnessInfo('agy')?.effort_levels).toEqual(canonical);
+    expect(getHarnessInfo('litellm')?.effort_levels).toEqual([]);
+    for (const harness of DEFAULT_HARNESSES) {
+      expect(new Set(harness.effort_levels).size).toBe(harness.effort_levels.length);
+    }
+
+    const custom = makeHarness({ id: 'agy', effort_levels: ['high'] });
+    expect(getHarnessInfo('agy', [custom])?.effort_levels).toEqual(['high']);
   });
 
   it('derives options, labels, compatible profiles and capabilities dynamically from HarnessInfo[]', () => {

@@ -20,7 +20,13 @@ import {
 } from '../ui';
 import { ModelDeleteDialog } from './ModelDeleteDialog';
 import { ModelFormDialog } from './ModelFormDialog';
-import { formatPrice, formatStructuredOutputProbe, harnessLabel, supportsStructuredOutput } from './modelRules';
+import {
+  formatEfforts,
+  formatPrice,
+  formatStructuredOutputProbe,
+  harnessLabel,
+  supportsStructuredOutput,
+} from './modelRules';
 
 /** "3.5 / 15" (USD per million tokens, input / output), or a dash for a model without prices. */
 function priceLabel(model: CatalogModel): string {
@@ -55,7 +61,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
     },
   });
 
-  const colSpan = canEdit ? 8 : 7;
+  const colSpan = canEdit ? 9 : 8;
 
   return (
     <Panel>
@@ -86,6 +92,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
                 <Th>Identificador</Th>
                 <Th>Harness</Th>
                 <Th>Extração</Th>
+                <Th>Esforços</Th>
                 <Th>Perfil</Th>
                 <Th>Preço entrada / saída (USD por 1M)</Th>
                 <Th>Agentes</Th>
@@ -105,6 +112,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
                       </Td>
                       <Td>{harnessLabel(model.harness, harnesses)}</Td>
                       <Td>{model.instructor_mode ?? 'auto'}</Td>
+                      <Td>{formatEfforts(model.available_efforts, model.harness, harnesses)}</Td>
                       <Td>{model.provider_profile_name ?? '—'}</Td>
                       <Td>{priceLabel(model)}</Td>
                       <Td>{model.usage_count}</Td>

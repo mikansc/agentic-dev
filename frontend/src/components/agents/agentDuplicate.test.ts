@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_NAME_MAX_LENGTH, DUPLICATE_SUFFIX, duplicateName } from './agentDuplicate';
+import { AGENT_NAME_MAX_LENGTH, DUPLICATE_SUFFIX, duplicateEffort, duplicateName } from './agentDuplicate';
 
 describe('duplicateName', () => {
   it('appends the suffix to the original name', () => {
@@ -22,5 +22,24 @@ describe('duplicateName', () => {
 
     expect(name).toHaveLength(AGENT_NAME_MAX_LENGTH - 1);
     expect(name.endsWith(DUPLICATE_SUFFIX)).toBe(true);
+  });
+});
+
+describe('duplicateEffort', () => {
+  it('keeps the effort the copied model offers', () => {
+    expect(duplicateEffort('high', ['low', 'medium', 'high'])).toBe('high');
+  });
+
+  it('drops an effort the copied model no longer offers', () => {
+    expect(duplicateEffort('max', ['low', 'medium', 'high'])).toBeNull();
+  });
+
+  it('drops the effort when the model list is unknown or empty', () => {
+    expect(duplicateEffort('high', undefined)).toBeNull();
+    expect(duplicateEffort('high', [])).toBeNull();
+  });
+
+  it('keeps no effort when the original has none', () => {
+    expect(duplicateEffort(null, ['low', 'high'])).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
-import { CanWriteBadge } from '../agents/AgentCatalog';
+import { CanWriteBadge, HarnessBadge } from '../agents/AgentCatalog';
 import { Badge, CodeBlock, Notice, StatusDotBadge, type StatusTone } from '../ui';
 
 export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
@@ -83,6 +83,7 @@ export const WARNING_TEXT: Record<string, string> = {
   handoff_unparsed: 'O bloco de handoff não pôde ser lido diretamente no runner e foi encaminhado à plataforma.',
   handoff_normalized: 'O handoff foi normalizado automaticamente pela plataforma.',
   envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
+  effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
 };
 
 const UsageLine = styled.span`
@@ -156,6 +157,7 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
           {run.step_index + 1}. {agent.name}
         </strong>
         <Muted>v{agent.version}</Muted>
+        {agent.effort != null && <HarnessBadge title="Esforço registrado no snapshot">{agent.effort}</HarnessBadge>}
         {agent.can_write && <CanWriteBadge />}
         <Status $status={run.status} data-status={run.status}>
           {RUN_STATUS_LABELS[run.status]}

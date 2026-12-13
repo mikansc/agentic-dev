@@ -12,6 +12,7 @@ import {
   type ProviderProfile,
   type EpicSummary,
   type Epic,
+  type HarnessInfo,
   type Idea,
   type IdeaMessage,
   type IdeaTurn,
@@ -129,6 +130,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     skills: ['review'],
     command: null,
     can_write: false,
+    effort: null,
     version: 1,
     usage_count: 0,
     created_at: '2026-10-24T00:00:00Z',
@@ -157,6 +159,7 @@ export function makeRun(overrides: Partial<AgentRun> = {}): AgentRun {
       skills: ['review'],
       command: null,
       can_write: false,
+      effort: null,
       version: 1,
     },
     chained_input: null,
@@ -180,6 +183,7 @@ export function makeEpicSummary(overrides: Partial<EpicSummary> = {}): EpicSumma
     status: 'planning',
     cards_total: 0,
     cards_done: 0,
+    product_in_review: false,
     archived_at: null,
     archived_by: null,
     archive_reason: null,
@@ -225,6 +229,7 @@ export function makeModel(overrides: Partial<CatalogModel> = {}): CatalogModel {
     title: 'Sonnet',
     identifier: 'claude-sonnet-5',
     harness: 'claude',
+    available_efforts: [],
     instructor_mode: 'auto',
     provider_profile_id: null,
     provider_profile_name: null,
@@ -232,14 +237,29 @@ export function makeModel(overrides: Partial<CatalogModel> = {}): CatalogModel {
     output_price_per_mtok: null,
     usage_count: 0,
     used_in_settings: false,
+    adjusted_agents: 0,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
   };
 }
 
-export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
+/** Harness metadata as served by `GET /harnesses` (epic f075e931, D1); defaults to the `claude` harness. */
+export function makeHarness(overrides: Partial<HarnessInfo> = {}): HarnessInfo {
   return {
+    id: 'claude',
+    label: 'CLI Claude + Plataforma',
+    description: 'Harness de teste',
+    kind: 'cli',
+    profile_policy: 'optional',
+    allowed_providers: ['anthropic'],
+    supports_structured_output: true,
+    effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    ...overrides,
+  };
+}
+
+export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {  return {
     id: 'pp1',
     name: 'GLM',
     provider: 'anthropic',
@@ -354,6 +374,7 @@ export function makeIdeaTurn(overrides: Partial<IdeaTurn> = {}): IdeaTurn {
     kind: 'chat',
     status: 'running',
     agent_name: 'Discover',
+    effort: null,
     started_at: '2026-10-28T10:00:00Z',
     finished_at: null,
     ...overrides,

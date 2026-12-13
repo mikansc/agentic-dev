@@ -6,6 +6,7 @@ import { Link, MemoryRouter } from 'react-router';
 import { theme } from '../../styles/theme';
 import {
   InsetCard,
+  PAGE_MAX_WIDTH,
   PageContainer,
   PageHeader,
   PageTitle,
@@ -104,7 +105,7 @@ describe('layout primitives', () => {
     expect(css).toContain('flex-direction:column');
     expect(css).toContain('gap:16px');
     expect(css).toContain('width:100%');
-    expect(css).toContain('max-width:1280px');
+    expect(css).toContain(`max-width:${PAGE_MAX_WIDTH}px`);
     expect(css).toContain('margin:0 auto');
 
     const { container } = renderWithTheme(<PageContainer>conteúdo</PageContainer>);

@@ -90,3 +90,16 @@ def test_invalid_prices_are_rejected(price: str) -> None:
 def test_price_limits_are_inclusive() -> None:
     model = ModelCreate(title="T", identifier="x", input_price_per_mtok="0", output_price_per_mtok="99999999.999999")
     assert model.output_price_per_mtok == Decimal("99999999.999999")
+
+
+def test_available_efforts_are_a_list_and_default_to_empty() -> None:
+    assert ModelCreate(title="T", identifier="x").available_efforts == []
+    assert ModelCreate(title="T", identifier="x", available_efforts=["max", "low"]).available_efforts == ["max", "low"]
+    # PATCH distinguishes "not sent" (None) from an explicit empty list, which clears the field.
+    assert ModelUpdate().available_efforts is None
+    assert ModelUpdate(available_efforts=[]).available_efforts == []
+    assert ModelUpdate(title="New").model_dump(exclude_unset=True) == {"title": "New"}
+    with pytest.raises(ValidationError):
+        ModelCreate(title="T", identifier="x", available_efforts="low")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ModelUpdate(available_efforts="low")  # type: ignore[arg-type]

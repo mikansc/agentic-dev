@@ -189,6 +189,16 @@ class ModelHarness(StrEnum):
     LITELLM = "litellm"
 
 
+class EffortLevel(StrEnum):
+    """Reasoning effort levels a harness accepts, declared by the registry (epic f075e931, D1)."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
 class InstructorMode(StrEnum):
     AUTO = "auto"
     TOOLS = "tools"

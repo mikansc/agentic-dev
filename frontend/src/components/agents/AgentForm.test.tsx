@@ -63,8 +63,35 @@ describe('AgentForm', () => {
         skills: ['code', 'git'],
         command: null,
         can_write: true,
+        effort: null,
       });
       expect(onClose).toHaveBeenCalled();
+    });
+
+    it('copies the effort while the model still offers it', async () => {
+      const effortAgent = makeAgent({
+        model: makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: ['low', 'high'] }),
+        effort: 'high',
+      });
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} duplicate onClose={vi.fn()} />);
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ effort: 'high' });
+    });
+
+    it('drops an effort the copied model does not offer', async () => {
+      const effortAgent = makeAgent({
+        model: makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: ['low', 'high'] }),
+        effort: 'max',
+      });
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} duplicate onClose={vi.fn()} />);
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ effort: null });
     });
 
     it('lets the user rename the copy before saving', async () => {
@@ -86,6 +113,19 @@ describe('AgentForm', () => {
       expect(screen.getByLabelText('Nome')).toHaveValue('[downstream] Desenvolvedor');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
       expect(update.mock.calls[0]![1]).toBe('a');
+    });
+
+    it('keeps the saved effort when editing', async () => {
+      const effortAgent = makeAgent({
+        model: makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: ['low', 'high'] }),
+        effort: 'high',
+      });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} onClose={vi.fn()} />);
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update.mock.calls[0]![2]).toMatchObject({ effort: 'high' });
     });
   });
 
@@ -132,6 +172,115 @@ describe('AgentForm', () => {
 
       expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Coder Agy', model_id: 'neon' }));
       expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  describe('seletor de esforço (D12)', () => {
+    const opus = makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: ['low', 'high', 'max'] });
+    const restricted = makeModel({ id: 'restricted', title: 'Restrito', available_efforts: ['low', 'max'] });
+    const noLevels = makeModel({ id: 'plain', title: 'Sem níveis', available_efforts: [] });
+
+    async function renderNew() {
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+    }
+
+    async function fillRequiredFields() {
+      await user.type(screen.getByLabelText('Nome'), 'Analista');
+      await user.type(screen.getByLabelText('Prompt'), 'Analise o card');
+    }
+
+    it('lists the default option plus the levels of the chosen model and sends the effort', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, noLevels]);
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      await renderNew();
+
+      await screen.findByRole('option', { name: 'Opus Principal · claude' });
+      expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'opus');
+
+      const effort = screen.getByLabelText('Esforço');
+      expect(Array.from((effort as HTMLSelectElement).options).map((o) => o.text)).toEqual([
+        'Nenhum (padrão da CLI)',
+        'low',
+        'high',
+        'max',
+      ]);
+      await user.selectOptions(effort, 'high');
+      await fillRequiredFields();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'opus', effort: 'high' });
+    });
+
+    it('hides the field without a model and for a model that offers no level, saving without effort', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, noLevels]);
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      await renderNew();
+
+      await screen.findByRole('option', { name: 'Sem níveis · claude' });
+      expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'plain');
+      expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
+      await fillRequiredFields();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'plain', effort: null });
+    });
+
+    it('clears an effort the new model does not offer and keeps one it does', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, restricted]);
+      await renderNew();
+
+      await screen.findByRole('option', { name: 'Restrito · claude' });
+      const model = screen.getByLabelText('Modelo');
+      await user.selectOptions(model, 'opus');
+      await user.selectOptions(screen.getByLabelText('Esforço'), 'high');
+
+      await user.selectOptions(model, 'restricted');
+      expect(screen.getByLabelText('Esforço')).toHaveValue('');
+
+      await user.selectOptions(screen.getByLabelText('Esforço'), 'max');
+      await user.selectOptions(model, 'opus');
+      expect(screen.getByLabelText('Esforço')).toHaveValue('max');
+    });
+
+    it('keeps a saved effort as an orphan option when the catalog fails', async () => {
+      const list = vi.spyOn(api, 'listModels').mockRejectedValue(new Error('offline'));
+      const agent = makeAgent({
+        model: makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: [] }),
+        effort: 'high',
+      });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />);
+
+      await vi.waitFor(() => expect(list).toHaveBeenCalled());
+      const effort = screen.getByLabelText('Esforço');
+      expect(effort).toHaveValue('high');
+      expect(Array.from((effort as HTMLSelectElement).options).map((o) => o.text)).toEqual([
+        'Nenhum (padrão da CLI)',
+        'high',
+      ]);
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update.mock.calls[0]![2]).toMatchObject({ effort: 'high' });
+    });
+
+    it('applies the same cleanup when the copy switches models', async () => {
+      const agent = makeAgent({
+        model: makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: ['low', 'high'] }),
+        effort: 'high',
+      });
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, restricted]);
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />);
+
+      await screen.findByRole('option', { name: 'Restrito · claude' });
+      expect(screen.getByLabelText('Esforço')).toHaveValue('high');
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'restricted');
+      expect(screen.getByLabelText('Esforço')).toHaveValue('');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'restricted', effort: null });
     });
   });
 });

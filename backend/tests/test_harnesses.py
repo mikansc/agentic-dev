@@ -6,7 +6,9 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.harnesses import CLI_EFFORT_LEVELS, HARNESS_REGISTRY
 from app.models import Agent, ModelCatalogEntry, ModelHarness, ProviderKind
+from app.models.enums import EffortLevel
 from app.schemas.agents import StepSpec
 from app.schemas.provider_profiles import ProviderProfileCreate
 from app.services import provider_profiles as profile_service
@@ -62,6 +64,7 @@ def test_get_harnesses_returns_registry_metadata_and_requires_auth(
         "profile_policy": "optional",
         "allowed_providers": ["anthropic"],
         "supports_structured_output": True,
+        "effort_levels": ["low", "medium", "high", "xhigh", "max"],
     }
     assert by_id["agy"] == {
         "id": "agy",
@@ -71,6 +74,7 @@ def test_get_harnesses_returns_registry_metadata_and_requires_auth(
         "profile_policy": "none",
         "allowed_providers": [],
         "supports_structured_output": False,
+        "effort_levels": ["low", "medium", "high", "xhigh", "max"],
     }
     assert by_id["litellm"] == {
         "id": "litellm",
@@ -83,7 +87,29 @@ def test_get_harnesses_returns_registry_metadata_and_requires_auth(
         "profile_policy": "required",
         "allowed_providers": None,
         "supports_structured_output": True,
+        "effort_levels": [],
     }
+
+
+def test_harnesses_declare_effort_levels_in_canonical_order(client: TestClient) -> None:
+    resp = client.get("/api/v1/harnesses")
+    assert resp.status_code == 200, resp.text
+    items = resp.json()
+    by_id = {item["id"]: item for item in items}
+
+    canonical = ["low", "medium", "high", "xhigh", "max"]
+    assert by_id["claude"]["effort_levels"] == canonical
+    assert by_id["agy"]["effort_levels"] == canonical
+    assert by_id["litellm"]["effort_levels"] == []
+
+    # The registry declares immutable tuples and the API keeps their canonical order without duplicates.
+    assert CLI_EFFORT_LEVELS == tuple(EffortLevel)
+    assert [item["id"] for item in items] == [spec.id.value for spec in HARNESS_REGISTRY.values()]
+    for spec in HARNESS_REGISTRY.values():
+        assert isinstance(spec.effort_levels, tuple)
+        levels = [level.value for level in spec.effort_levels]
+        assert by_id[spec.id.value]["effort_levels"] == levels
+        assert len(levels) == len(set(levels))
 
 
 def test_agy_model_profile_policy_and_scoped_identifier_uniqueness(client: TestClient) -> None:

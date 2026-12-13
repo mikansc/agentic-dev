@@ -155,7 +155,11 @@ async def summaries(session: AsyncSession, epics: list[Epic]) -> list[EpicSummar
     counts = await card_counts(session, (e.id for e in epics))
     return [
         EpicSummary.model_validate(e).model_copy(
-            update={"cards_total": counts.get(e.id, (0, 0))[0], "cards_done": counts.get(e.id, (0, 0))[1]}
+            update={
+                "cards_total": counts.get(e.id, (0, 0))[0],
+                "cards_done": counts.get(e.id, (0, 0))[1],
+                "product_in_review": e.product_review_at is not None,
+            }
         )
         for e in epics
     ]

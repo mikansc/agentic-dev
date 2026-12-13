@@ -37,6 +37,26 @@ def version(client: TestClient, agent: dict[str, Any]) -> int:
     return value
 
 
+def agent_effort(agent: dict[str, Any]) -> str | None:
+    async def work(session: AsyncSession) -> str | None:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        return row.effort
+
+    return run_db(work)
+
+
+def set_agent_effort(agent: dict[str, Any], effort: str | None) -> None:
+    """The agent write API is out of this task's scope; set the column directly to exercise the catalog."""
+
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        row.effort = effort
+
+    run_db(work)
+
+
 # ---------- permissions ----------
 
 
@@ -72,6 +92,8 @@ def test_create_and_list(client: TestClient) -> None:
         "claude",
         0,
     )
+    # A model starts with no effort level available; a PATCH is what reports adjustments (D4).
+    assert (created["available_efforts"], created["adjusted_agents"]) == ([], 0)
     make_model(client, "Haiku", "claude-haiku-4")
     assert [m["title"] for m in client.get(MODELS).json()] == ["Haiku", "Opus"]
 
@@ -121,7 +143,13 @@ def test_agents_read_the_model_object_and_reject_unknown_ids(client: TestClient)
     project = make_project(client)
     model = make_model(client)
     agent = linked_agent(client, project["id"], model)
-    expected = {"id": model["id"], "title": "Sonnet", "identifier": "claude-sonnet-4", "harness": "claude"}
+    expected = {
+        "id": model["id"],
+        "title": "Sonnet",
+        "identifier": "claude-sonnet-4",
+        "harness": "claude",
+        "available_efforts": [],
+    }
     assert (agent["model_id"], agent["model"]) == (model["id"], expected)
     listed = {a["id"]: a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json()}
     assert listed[agent["id"]]["model"] == expected
@@ -495,6 +523,146 @@ def test_agents_reject_litellm_models_on_create_and_update(client: TestClient) -
     assert bad_patch.status_code == 422
     assert bad_patch.json()["errors"][0]["loc"] == ["body", "model_id"]
     assert client.get(agent_url(project["id"], agent["id"])).json()["model_id"] == claude_model["id"]
+
+
+# ---------- effort levels (epic f075e931) ----------
+
+
+def test_create_normalizes_available_efforts_to_the_registry_order(client: TestClient) -> None:
+    model = make_model(client, available_efforts=["max", "low", "max", "high"])
+    assert model["available_efforts"] == ["low", "high", "max"]
+    assert client.get(MODELS).json()[0]["available_efforts"] == ["low", "high", "max"]
+
+    agy = make_model(client, "Antigravity", "antigravity", harness="agy", available_efforts=["high", "low"])
+    assert agy["available_efforts"] == ["low", "high"]
+
+
+def test_available_efforts_default_to_empty_and_an_empty_list_disables_them(client: TestClient) -> None:
+    model = make_model(client)
+    assert model["available_efforts"] == []
+    cleared = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": []})
+    assert cleared.status_code == 200 and cleared.json()["available_efforts"] == []
+
+
+def test_unknown_effort_level_is_a_422_on_the_field(client: TestClient) -> None:
+    body = {"title": "X", "identifier": "x", "available_efforts": ["ultra"]}
+    response = client.post(MODELS, json=body)
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+    model = make_model(client)
+    patch = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["ultra"]})
+    assert patch.status_code == 422
+    assert patch.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+
+def test_litellm_accepts_only_an_empty_effort_list(client: TestClient) -> None:
+    profile = make_profile(client)
+    payload = {
+        "title": "Gemini Flash",
+        "identifier": "gemini-2.5-flash",
+        "harness": "litellm",
+        "provider_profile_id": profile["id"],
+    }
+    rejected = client.post(MODELS, json={**payload, "available_efforts": ["low"]})
+    assert rejected.status_code == 422
+    assert rejected.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+    model = make_model(client, **payload, available_efforts=[])
+    assert model["available_efforts"] == []
+    patch = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["low"]})
+    assert patch.status_code == 422
+    assert patch.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+
+def test_patch_normalizes_the_list_and_null_keeps_it(client: TestClient) -> None:
+    model = make_model(client, available_efforts=["high", "low"])
+    url = f"{MODELS}/{model['id']}"
+    updated = client.patch(url, json={"available_efforts": ["max", "medium", "max"]})
+    assert updated.json()["available_efforts"] == ["medium", "max"]
+    assert client.patch(url, json={"title": "Renamed"}).json()["available_efforts"] == ["medium", "max"]
+    # An explicit null means "unchanged" (D13); only [] clears the list.
+    assert client.patch(url, json={"available_efforts": None}).json()["available_efforts"] == ["medium", "max"]
+
+
+def test_removing_a_level_clears_the_effort_of_affected_agents_without_bumping_versions(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low", "high", "max"])
+    high = linked_agent(client, project["id"], model, "High")
+    low = linked_agent(client, project["id"], model, "Low")
+    other_model = make_model(client, "Opus", "claude-opus-4", available_efforts=["high"])
+    unrelated = linked_agent(client, project["id"], other_model, "Unrelated")
+    set_agent_effort(high, "high")
+    set_agent_effort(low, "low")
+    set_agent_effort(unrelated, "high")
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        browser.receive_json()  # RUNNER_STATUS
+        response = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["low", "max"]})
+        assert browser.receive_json() == {"type": "AGENTS_CHANGED", "project_id": project["id"]}
+    assert response.status_code == 200
+    assert response.json()["available_efforts"] == ["low", "max"]
+    assert response.json()["adjusted_agents"] == 1
+    assert (agent_effort(high), agent_effort(low), agent_effort(unrelated)) == (None, "low", "high")
+    # Adjusting the derived field does not change what the runner executes: versions stay.
+    assert (version(client, high), version(client, low), version(client, unrelated)) == (1, 1, 1)
+
+
+def test_clearing_the_list_clears_every_effort(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low", "high"])
+    agents = [linked_agent(client, project["id"], model, name) for name in ("A", "B")]
+    for agent, effort in zip(agents, ("low", "high"), strict=True):
+        set_agent_effort(agent, effort)
+
+    response = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": []})
+    assert response.status_code == 200
+    assert (response.json()["available_efforts"], response.json()["adjusted_agents"]) == ([], 2)
+    assert [agent_effort(agent) for agent in agents] == [None, None]
+    assert [version(client, agent) for agent in agents] == [1, 1]
+
+
+def test_adding_a_level_or_reordering_the_list_changes_no_agent(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low"])
+    agent = linked_agent(client, project["id"], model)
+    set_agent_effort(agent, "low")
+
+    added = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["max", "low"]})
+    assert (added.json()["available_efforts"], added.json()["adjusted_agents"]) == (["low", "max"], 0)
+    assert agent_effort(agent) == "low" and version(client, agent) == 1
+
+
+def test_identifier_and_list_edit_together_bump_the_version_and_adjust(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low", "high"])
+    agent = linked_agent(client, project["id"], model)
+    set_agent_effort(agent, "high")
+
+    response = client.patch(
+        f"{MODELS}/{model['id']}",
+        json={"identifier": "claude-sonnet-5", "available_efforts": ["low"]},
+    )
+    assert response.status_code == 200
+    assert (response.json()["identifier"], response.json()["adjusted_agents"]) == ("claude-sonnet-5", 1)
+    assert agent_effort(agent) is None
+    # The identifier change still bumps the version, as before.
+    assert version(client, agent) == 2
+
+
+def test_deleting_a_model_clears_the_effort_of_its_agents(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["high"])
+    agent = linked_agent(client, project["id"], model)
+    set_agent_effort(agent, "high")
+
+    deleted = client.delete(f"{MODELS}/{model['id']}", params={"confirm_title": "Sonnet"})
+    assert deleted.status_code == 204
+    detail = client.get(agent_url(project["id"], agent["id"])).json()
+    assert (detail["model_id"], detail["version"]) == (None, 2)
+    assert agent_effort(agent) is None
 
 
 def test_model_used_in_settings_blocks_clearing_profile_and_requires_confirm_title_on_delete(client: TestClient) -> None:
