@@ -169,6 +169,141 @@ describe('ModelFormDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('offline');
   });
 
+  describe('effort levels', () => {
+    const effortCheckboxes = () =>
+      within(screen.getByRole('group', { name: 'Níveis de esforço' })).getAllByRole('checkbox');
+
+    it('shows the registry levels in order and sends the ticked ones', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel());
+      renderForm();
+
+      expect(effortCheckboxes().map((checkbox) => checkbox.closest('label')?.textContent)).toEqual([
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+        'max',
+      ]);
+
+      await user.click(screen.getByRole('checkbox', { name: 'high' }));
+      await user.click(screen.getByRole('checkbox', { name: 'low' }));
+      await user.type(screen.getByLabelText('Título'), 'Sonnet');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5');
+      await save();
+
+      expect(create).toHaveBeenCalledWith({
+        title: 'Sonnet',
+        identifier: 'claude-sonnet-5',
+        harness: 'claude',
+        instructor_mode: 'auto',
+        available_efforts: ['low', 'high'],
+      });
+    });
+
+    it('starts from the saved levels and removes one on PATCH without asking for usage', async () => {
+      const usage = vi.spyOn(api, 'getModelUsage');
+      const update = vi
+        .spyOn(api, 'updateModel')
+        .mockResolvedValue(makeModel({ available_efforts: ['low'] }));
+      const { onClose } = renderForm(makeModel({ available_efforts: ['low', 'high'] }));
+
+      expect(screen.getByRole('checkbox', { name: 'low' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'high' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'medium' })).not.toBeChecked();
+
+      await user.click(screen.getByRole('checkbox', { name: 'high' }));
+      await save();
+
+      expect(update).toHaveBeenCalledWith('m1', { available_efforts: ['low'] });
+      expect(usage).not.toHaveBeenCalled();
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('hides the field for litellm and for a CLI without declared levels', async () => {
+      const { unmount } = renderForm(
+        makeModel({ harness: 'litellm', provider_profile_id: 'pp3', provider_profile_name: 'Gemini Cloud' }),
+      );
+      expect(screen.queryByRole('group', { name: 'Níveis de esforço' })).not.toBeInTheDocument();
+      unmount();
+
+      vi.spyOn(api, 'listHarnesses').mockResolvedValue([
+        DEFAULT_HARNESSES[0]!,
+        { ...DEFAULT_HARNESSES[1]!, effort_levels: [] },
+        DEFAULT_HARNESSES[2]!,
+      ]);
+      renderForm();
+      await user.selectOptions(await screen.findByLabelText('Tipo de execução'), 'agy');
+      expect(screen.queryByRole('group', { name: 'Níveis de esforço' })).not.toBeInTheDocument();
+    });
+
+    it('discards the levels the new harness does not declare when the harness changes on creation', async () => {
+      vi.spyOn(api, 'listHarnesses').mockResolvedValue([
+        DEFAULT_HARNESSES[0]!,
+        { ...DEFAULT_HARNESSES[1]!, effort_levels: ['high'] },
+        DEFAULT_HARNESSES[2]!,
+      ]);
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel({ harness: 'agy' }));
+      renderForm();
+
+      await user.click(await screen.findByRole('checkbox', { name: 'low' }));
+      await user.click(screen.getByRole('checkbox', { name: 'high' }));
+      await user.selectOptions(screen.getByLabelText('Tipo de execução'), 'agy');
+
+      expect(screen.queryByRole('checkbox', { name: 'low' })).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'high' })).toBeChecked();
+
+      await user.type(screen.getByLabelText('Título'), 'Gemini 4 Neon');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'gemini-4-neon');
+      await save();
+
+      expect(create).toHaveBeenCalledWith({
+        title: 'Gemini 4 Neon',
+        identifier: 'gemini-4-neon',
+        harness: 'agy',
+        instructor_mode: 'auto',
+        available_efforts: ['high'],
+      });
+    });
+
+    it('keeps the dialog open and reports how many agents were adjusted', async () => {
+      vi.spyOn(api, 'updateModel').mockResolvedValue(
+        makeModel({ available_efforts: ['low'], adjusted_agents: 2 }),
+      );
+      const { onClose } = renderForm(makeModel({ available_efforts: ['low', 'high'] }));
+
+      await user.click(screen.getByRole('checkbox', { name: 'high' }));
+      await save();
+
+      expect(
+        await screen.findByText('2 agentes usavam níveis de esforço removidos e tiveram o esforço limpo.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Salvar' })).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+
+      const closeButtons = screen.getAllByRole('button', { name: 'Fechar' });
+      await user.click(closeButtons[closeButtons.length - 1]!);
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('shows an invalid level reported by the API on the efforts field', async () => {
+      vi.spyOn(api, 'createModel').mockRejectedValue(
+        apiError(422, {
+          detail: 'Unsupported effort level',
+          errors: [{ loc: ['body', 'available_efforts'], msg: 'unsupported effort level: ultra' }],
+        }),
+      );
+      renderForm();
+
+      await user.click(screen.getByRole('checkbox', { name: 'low' }));
+      await user.type(screen.getByLabelText('Título'), 'Sonnet');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5');
+      await save();
+
+      expect(await screen.findByText('Nível de esforço inválido: ultra.')).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'Níveis de esforço' })).toHaveAttribute('aria-invalid', 'true');
+    });
+  });
+
   describe('changing the identifier', () => {
     const USAGES = [
       makeModelUsage({ agent_id: 'a1', agent_name: 'Dev' }),

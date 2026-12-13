@@ -176,6 +176,7 @@ def test_get_idea_returns_the_active_turn(client: TestClient) -> None:
     body = response.json()
     assert body["active_turn"]["id"] == idea["active_turn"]["id"]
     assert body["active_turn"]["agent_name"] == "Discover"
+    assert body["active_turn"]["effort"] is None
     assert body["draft"] is None and body["closed_at"] is None
     assert client.get(f"/api/v1/ideas/{uuid.uuid4()}").status_code == 404
 

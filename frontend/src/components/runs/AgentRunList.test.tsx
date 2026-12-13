@@ -41,6 +41,30 @@ describe('AgentRunList', () => {
     expect(within(previous!).getByText('exit 1')).toBeInTheDocument();
   });
 
+  it('shows the effort from the snapshot next to the step agent, and nothing when absent (D13)', () => {
+    const runs = [
+      makeRun({
+        id: 'n1',
+        job_id: 'new',
+        step_index: 0,
+        agent_snapshot: { ...makeRun().agent_snapshot, effort: 'high' },
+      }),
+      makeRun({
+        id: 'n2',
+        job_id: 'new',
+        step_index: 1,
+        agent_snapshot: { ...makeRun().agent_snapshot, name: 'Docs' },
+      }),
+    ];
+    renderWithProviders(<AgentRunList runs={runs} />);
+
+    const [latest] = screen.getAllByRole('region');
+    const steps = within(latest!).getAllByRole('listitem');
+    expect(within(steps[0]!).getByText('high')).toBeInTheDocument();
+    expect(within(steps[1]!).queryByText('high')).not.toBeInTheDocument();
+    expect(screen.getAllByText('high')).toHaveLength(1);
+  });
+
   it('shows the board each job ran in, origin and destination (D8)', () => {
     const runs = [
       makeRun({ id: 'n1', job_id: 'new', board_id: 'b2', board_prefix: 'SPEC', board_name: 'Speckit' }),
@@ -83,6 +107,14 @@ describe('AgentRunList', () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'failed', warnings })]} />);
     expect(screen.getByRole('status')).toHaveTextContent(
       /ações negadas por falta de permissão.*Denied 1 action\(s\): Bash git push origin main/,
+    );
+  });
+
+  it('explains that an old runner ignored the step effort (D10/D14)', () => {
+    const run = makeRun({ status: 'success', warnings: [{ code: 'effort_ignored', detail: '' }] });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
     );
   });
 

@@ -33,6 +33,7 @@ describe('ModelsPage', () => {
       'auto',
       '—',
       '—',
+      '—',
       '3',
     ]);
   });
@@ -122,16 +123,30 @@ describe('ModelsPage', () => {
       }),
     ]);
     const row = (await screen.findByText('GPT-5')).closest('tr')!;
-    expect(within(row).getAllByRole('cell').slice(0, 7).map((c) => c.textContent)).toEqual([
+    expect(within(row).getAllByRole('cell').slice(0, 8).map((c) => c.textContent)).toEqual([
       'GPT-5',
       'openai/gpt-5',
       'CLI Claude + Plataforma',
       'tools',
+      '—',
       'GLM',
       '1.25 / 10',
       '0',
     ]);
     expect(row).not.toHaveTextContent('openrouter.ai');
+  });
+
+  it('shows the raw effort levels in registry order, or a dash without levels', async () => {
+    renderPage([
+      makeModel({ id: 'm1', title: 'Sonnet', available_efforts: ['max', 'low'] }),
+      makeModel({ id: 'm2', title: 'Flash', identifier: 'gemini-2.5-flash', harness: 'litellm' }),
+    ]);
+
+    const sonnet = (await screen.findByText('Sonnet')).closest('tr')!;
+    const flash = screen.getByText('Flash').closest('tr')!;
+    expect(within(sonnet).getAllByRole('cell')[4]).toHaveTextContent('low, max');
+    expect(within(flash).getAllByRole('cell')[4]).toHaveTextContent('—');
+    expect(screen.getByRole('columnheader', { name: 'Esforços' })).toBeInTheDocument();
   });
 
   it('shows the profile and prices to a member, without asking for the profiles list', async () => {

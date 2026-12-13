@@ -85,6 +85,8 @@ def _result(run: AgentRun, targets: _Targets) -> RunResult:
         skills_called=run.skills_called,
         started_at=run.started_at,
         finished_at=run.finished_at,
+        # The effort persisted with the run (D11), omitted when the snapshot predates the epic.
+        effort=run.agent_snapshot.get("effort"),
     )
 
 

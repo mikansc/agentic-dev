@@ -58,9 +58,9 @@ export function CanWriteBadge() {
 }
 
 /** The harness a model runs on, in the monospaced badge style shared by the catalog and the runs. */
-export function HarnessBadge({ children }: { children: ReactNode }) {
+export function HarnessBadge({ children, ...rest }: { children: ReactNode } & React.HTMLAttributes<HTMLSpanElement>) {
   return (
-    <Badge $mono $size="sm">
+    <Badge $mono $size="sm" {...rest}>
       {children}
     </Badge>
   );
@@ -91,6 +91,7 @@ function AgentItem({
           {agent.can_write && <CanWriteBadge />}
           <Muted>{modelLabel(agent.model)}</Muted>
           {agent.model?.harness && <HarnessBadge>{agent.model.harness}</HarnessBadge>}
+          {agent.effort !== null && <HarnessBadge>{agent.effort}</HarnessBadge>}
           <Muted>· v{agent.version}</Muted>
         </Row>
         {agent.description && <span>{agent.description}</span>}

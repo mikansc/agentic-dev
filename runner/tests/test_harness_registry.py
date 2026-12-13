@@ -11,8 +11,14 @@ import pytest
 
 from agentic_runner.executor import Executor
 from agentic_runner.harnesses.agy import AgyAdapter
+from agentic_runner.harnesses.base import CLI_EFFORT_LEVELS, validate_effort
 from agentic_runner.harnesses.claude import ClaudeAdapter
-from agentic_runner.harnesses.registry import HARNESS_ADAPTERS, detect_available_harnesses, get_adapter
+from agentic_runner.harnesses.registry import (
+    HARNESS_ADAPTERS,
+    HARNESS_EFFORT_LEVELS,
+    detect_available_harnesses,
+    get_adapter,
+)
 from tests.conftest import PROJECT_ID, REPO_URL, Recorder, card_job, git
 
 FAKE_AGY_SCRIPT = r'''
@@ -152,6 +158,30 @@ def test_registry_lookup_and_detection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert detect_available_harnesses() == []
 
 
+def test_effort_levels_are_shared_by_the_cli_harnesses() -> None:
+    # D10: both CLI harnesses accept the same canonical list as the backend registry.
+    assert CLI_EFFORT_LEVELS == ("low", "medium", "high", "xhigh", "max")
+    assert HARNESS_EFFORT_LEVELS == {"claude": CLI_EFFORT_LEVELS, "agy": CLI_EFFORT_LEVELS}
+    assert HARNESS_ADAPTERS["claude"].effort_levels == CLI_EFFORT_LEVELS
+    assert HARNESS_ADAPTERS["agy"].effort_levels == CLI_EFFORT_LEVELS
+
+
+@pytest.mark.parametrize("effort", [None, ""])
+def test_validate_effort_without_a_value_returns_none(effort: str | None) -> None:
+    assert validate_effort(effort, CLI_EFFORT_LEVELS) is None
+
+
+def test_validate_effort_accepts_registered_levels_and_refuses_the_rest() -> None:
+    assert validate_effort("xhigh", CLI_EFFORT_LEVELS) == "xhigh"
+    assert validate_effort("low", ("low",)) == "low"
+    with pytest.raises(ValueError, match="Unsupported effort 'turbo'"):
+        validate_effort("turbo", CLI_EFFORT_LEVELS)
+    with pytest.raises(ValueError, match="must not start with '-'"):
+        validate_effort("-high", CLI_EFFORT_LEVELS)
+    with pytest.raises(ValueError, match="Unsupported effort"):
+        validate_effort("low", ())
+
+
 async def test_missing_binary_fails_fast_before_subprocess(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agentic_runner.harnesses.base.shutil.which", lambda _b: None)
     rec = Recorder()
@@ -170,6 +200,10 @@ async def test_agy_read_only_step_uses_sandbox_and_workspace_guard(
 ) -> None:
     fake = FakeAgy(tmp_path, monkeypatch)
     monkeypatch.setenv("FAKE_AGY_MODE", "write_in_readonly")
+    # `agy` inherits the process environment, so a credential exported by the host would look
+    # like a leak from `agent_env`; the assertion below is about the step's keys being filtered.
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     rec = Recorder()
     executor = Executor(repo.parent, rec, data_dir=tmp_path / "data")
     await executor.run_card_job(

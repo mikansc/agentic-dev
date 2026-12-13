@@ -63,9 +63,9 @@ def test_the_turn_waits_for_the_clone_and_runs_after_it(client: TestClient) -> N
             dispatched = [message for message in sent if message["type"] == "DISCOVER_DISPATCH"]
             assert len(dispatched) == 1 and dispatched[0]["turn_id"] == idea["active_turn"]["id"]
 
-    resumed = idea_body(client, idea)
-    assert resumed["active_turn"]["status"] == "running" and resumed["has_active_turn"] is True
-    assert stored_turn(idea["active_turn"]["id"]).status == DiscoverTurnStatus.RUNNING
+        resumed = idea_body(client, idea)
+        assert resumed["active_turn"]["status"] == "running" and resumed["has_active_turn"] is True
+        assert stored_turn(idea["active_turn"]["id"]).status == DiscoverTurnStatus.RUNNING
 
 
 def test_cancelling_a_waiting_turn_keeps_the_request_and_sends_no_cancel(client: TestClient) -> None:
@@ -76,13 +76,13 @@ def test_cancelling_a_waiting_turn_keeps_the_request_and_sends_no_cancel(client:
         assert response.status_code == 200, response.text
         # No JOB_CANCEL: no runner had the turn yet (D10).
         assert sync_runner(runner) == []
+        [request] = clone_requests(project)
+        assert request.status == CloneStatus.AWAITING_CONFIRMATION
 
     body = response.json()
     assert body["active_turn"] is None and body["has_active_turn"] is False
     assert body["messages"][0]["state"] == "interrupted"
     assert stored_turn(idea["active_turn"]["id"]).status == DiscoverTurnStatus.CANCELLED
-    [request] = clone_requests(project)
-    assert request.status == CloneStatus.AWAITING_CONFIRMATION
 
 
 def test_a_refused_clone_fails_the_turn_and_the_retry_waits_again(client: TestClient) -> None:

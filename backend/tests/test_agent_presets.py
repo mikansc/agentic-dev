@@ -14,7 +14,12 @@ def test_creates_the_pr_writer_once(client: TestClient) -> None:
     first = client.post(url)
     assert first.status_code == 200, first.text
     agent = first.json()
-    assert (agent["name"], agent["can_write"], agent["prompt"]) == ("PR writer", True, PR_WRITER.prompt)
+    assert (agent["name"], agent["can_write"], agent["effort"], agent["prompt"]) == (
+        "PR writer",
+        True,
+        None,
+        PR_WRITER.prompt,
+    )
     again = client.post(url).json()
     assert again["id"] == agent["id"]
     names = [a["name"] for a in client.get(f"/api/v1/projects/{project['id']}/agents").json()]

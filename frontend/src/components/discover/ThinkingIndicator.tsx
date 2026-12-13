@@ -3,6 +3,7 @@ import styled, { keyframes } from 'styled-components';
 import { useDiscoverLog } from '../../hooks/useDiscoverLog';
 import { Button, Row } from '../../styles/ui';
 import type { IdeaTurn, IdeaTurnKind } from '../../types/api';
+import { HarnessBadge } from '../agents/AgentCatalog';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
 
 const blink = keyframes`
@@ -59,18 +60,23 @@ export function ThinkingIndicator({ ideaId, turn, onCancel, cancelling = false }
   return (
     <ChatBubbleSurface data-testid="thinking-indicator">
       <Row $justify="space-between">
-        <Thinking role="status" aria-label={waiting ? WAITING_CLONE : `${THINKING[turn.kind]}…`}>
-          {waiting ? (
-            WAITING_CLONE
-          ) : (
-            <>
-              {THINKING[turn.kind]}
-              <span aria-hidden>.</span>
-              <span aria-hidden>.</span>
-              <span aria-hidden>.</span>
-            </>
+        <Row $gap={2}>
+          <Thinking role="status" aria-label={waiting ? WAITING_CLONE : `${THINKING[turn.kind]}…`}>
+            {waiting ? (
+              WAITING_CLONE
+            ) : (
+              <>
+                {THINKING[turn.kind]}
+                <span aria-hidden>.</span>
+                <span aria-hidden>.</span>
+                <span aria-hidden>.</span>
+              </>
+            )}
+          </Thinking>
+          {turn.effort != null && (
+            <HarnessBadge title="Esforço registrado no snapshot">{turn.effort}</HarnessBadge>
           )}
-        </Thinking>
+        </Row>
         <Button type="button" $variant="ghost" onClick={onCancel} disabled={cancelling}>
           <Square size={12} aria-hidden /> Interromper
         </Button>

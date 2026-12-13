@@ -98,6 +98,9 @@ export type ProviderKind =
 
 export type ModelHarness = 'claude' | 'agy' | 'litellm';
 
+/** Reasoning effort levels, in the canonical order declared by the backend harness registry. */
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export type HarnessKind = 'cli' | 'api';
 export type HarnessProfilePolicy = 'none' | 'optional' | 'required';
 
@@ -109,6 +112,7 @@ export interface HarnessInfo {
   profile_policy: HarnessProfilePolicy;
   allowed_providers: ProviderKind[] | null;
   supports_structured_output: boolean;
+  effort_levels: EffortLevel[];
 }
 
 export type InstructorMode = 'auto' | 'tools' | 'json' | 'md_json';
@@ -119,11 +123,14 @@ export interface ModelRef {
   title: string;
   identifier: string;
   harness?: ModelHarness;
+  /** Levels the model accepts; `[]` means no level at all (D13). */
+  available_efforts?: EffortLevel[];
 }
 
 /** An entry of the instance's model catalog. `usage_count` is for display: decisions read GET /models/{id}/usage. */
 export interface CatalogModel extends ModelRef {
   harness: ModelHarness;
+  available_efforts: EffortLevel[];
   instructor_mode?: InstructorMode;
   /** Only the profile's id and name reach readers; its URL and token need `settings.manage`. */
   provider_profile_id: string | null;
@@ -133,6 +140,8 @@ export interface CatalogModel extends ModelRef {
   output_price_per_mtok: string | null;
   usage_count: number;
   used_in_settings?: boolean;
+  /** Agents whose effort was cleared by the edit that returned this entry (D4). */
+  adjusted_agents?: number;
   created_at: string;
   updated_at: string;
 }
@@ -145,6 +154,8 @@ export interface ModelInput {
   provider_profile_id?: string | null;
   input_price_per_mtok?: string | null;
   output_price_per_mtok?: string | null;
+  /** Left out on creation when empty; `[]` on PATCH clears the list (D12). */
+  available_efforts?: EffortLevel[];
 }
 
 /** A provider profile as the API returns it (admins only): whether a token is set, never the token (D1). */
@@ -192,6 +203,8 @@ export interface AgentInput {
   skills: string[];
   command: string | null;
   can_write: boolean;
+  /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
+  effort: EffortLevel | null;
 }
 
 export interface Agent extends AgentInput {
@@ -675,6 +688,8 @@ export interface RunResult {
   skills_called: string[];
   started_at: string | null;
   finished_at: string | null;
+  /** Effort recorded in the run's snapshot (epic f075e931, D13); absent in reports archived before it. */
+  effort?: EffortLevel | null;
 }
 
 export interface RunSummaryItem {
@@ -738,6 +753,8 @@ export interface AgentRun {
     command: string | null;
     can_write: boolean;
     version: number;
+    /** Effort recorded when the run was dispatched (epic f075e931, D13); absent in older snapshots. */
+    effort?: EffortLevel | null;
   };
   chained_input: string | null;
   output: string;
@@ -1174,6 +1191,8 @@ export interface IdeaTurn {
   kind: IdeaTurnKind;
   status: IdeaTurnStatus;
   agent_name: string | null;
+  /** Effort recorded in the turn's snapshot (epic f075e931, D13); absent in turns from before it. */
+  effort?: EffortLevel | null;
   started_at: string;
   finished_at: string | null;
 }

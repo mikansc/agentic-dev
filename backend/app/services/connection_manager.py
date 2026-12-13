@@ -36,6 +36,8 @@ class ActiveJob:
 
 # First protocol version that understands CLONE_DELETE (epic 2866c246, D1).
 CLONE_DELETE_PROTOCOL_VERSION = 11
+# First protocol version that carries the step's reasoning effort (epic f075e931, D7/D11).
+EFFORT_PROTOCOL_VERSION = 12
 # How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
 CLONE_DELETE_TIMEOUT_SECONDS = 60.0
 
@@ -94,6 +96,11 @@ class RunnerConnection:
     def supports_clone_delete(self) -> bool:
         """Whether the machine understands CLONE_DELETE (v11, D1): v9/v10 machines never receive it."""
         return self.protocol_version >= CLONE_DELETE_PROTOCOL_VERSION
+
+    @property
+    def supports_effort(self) -> bool:
+        """Whether the machine understands a step's `effort` (v12, D7): older ones run the CLI default."""
+        return self.protocol_version >= EFFORT_PROTOCOL_VERSION
 
     def serves(self, project_id: uuid.UUID) -> bool:
         """Whether the machine has the project's clone under its root folder (D17)."""

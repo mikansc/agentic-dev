@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.core.harnesses import get_harness
-from app.models.enums import InstructorMode, ModelHarness
+from app.models.enums import EffortLevel, InstructorMode, ModelHarness
 
 IDENTIFIER_MAX = 200
 
@@ -49,6 +49,8 @@ class ModelCreate(BaseModel):
     # Both or neither: a half-priced model would price one side of its usage as zero.
     input_price_per_mtok: Price | None = None
     output_price_per_mtok: Price | None = None
+    # Validated and normalized by the service against the harness registry (D3); [] disables effort.
+    available_efforts: list[str] = Field(default_factory=list)
 
     @field_validator("provider_profile_id")
     @classmethod
@@ -87,6 +89,8 @@ class ModelUpdate(BaseModel):
     provider_profile_id: uuid.UUID | None = None
     input_price_per_mtok: Price | None = None
     output_price_per_mtok: Price | None = None
+    # null keeps the current list; [] clears it (D13).
+    available_efforts: list[str] | None = None
 
     @model_validator(mode="after")
     def _prices_in_pair(self) -> "ModelUpdate":
@@ -115,6 +119,8 @@ class ModelRef(BaseModel):
     title: str
     identifier: str
     harness: ModelHarness = ModelHarness.CLAUDE
+    # [] means the model accepts no effort level (RF-07).
+    available_efforts: list[EffortLevel] = Field(default_factory=list)
 
 
 class ModelRead(ModelRef):
@@ -129,6 +135,8 @@ class ModelRead(ModelRef):
     # Agents (of any project) linked to the model.
     usage_count: int = 0
     used_in_settings: bool = False
+    # Agents whose effort was cleared by this edit; only a PATCH reports a count (D4).
+    adjusted_agents: int = 0
     created_at: datetime
     updated_at: datetime
 

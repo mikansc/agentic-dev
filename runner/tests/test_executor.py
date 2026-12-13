@@ -290,6 +290,28 @@ def test_model_flags_in_default_commands() -> None:
     assert discover[discover.index("--model") + 1] == "opus" and discover.index("--model") < discover.index("--")
 
 
+def test_effort_flag_follows_the_model_in_default_and_discover_commands() -> None:
+    # D12: `--effort` rides inside {model_flags}, so templates without a new placeholder get it.
+    step = {"name": "a", "model": "opus", "effort": "xhigh"}
+    for args in (
+        shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p")),
+        shlex.split(render_discover_command(DISCOVER_AGENT_COMMAND, step, "p", "s1")),
+    ):
+        assert args[args.index("--effort") + 1] == "xhigh"
+        assert args.index("--effort") == args.index("--model") + 2
+        assert args.index("--effort") < args.index("--")
+
+    without = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus"}, "p"))
+    assert "--effort" not in without
+
+
+def test_effort_outside_the_registry_or_starting_with_dash_is_refused() -> None:
+    with pytest.raises(ValueError, match="Unsupported effort 'turbo'"):
+        render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus", "effort": "turbo"}, "p")
+    with pytest.raises(ValueError, match="must not start with '-'"):
+        render_discover_command(DISCOVER_AGENT_COMMAND, {"name": "a", "model": "opus", "effort": "-x"}, "p", None)
+
+
 @pytest.mark.parametrize("model", [None, ""])
 def test_no_model_means_no_model_flag(model: str | None) -> None:
     step = {"name": "a", "model": model}
@@ -1444,6 +1466,9 @@ async def test_agent_env_reaches_the_agent_process_with_the_model_flag(repo: Pat
 
 async def test_agent_env_ignores_keys_outside_the_allowlist(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OTHER_KEY", raising=False)
+    # The runner inherits the process environment, so a token exported by the host (e.g. the
+    # agent's own credentials) would reach the probe and hide the allowlist being tested.
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     rec = Recorder()
     executor = Executor(repo.parent, rec, agent_command=ENV_PROBE)
     env = {"ANTHROPIC_BASE_URL": "https://p.test", "OTHER_KEY": "leaked", "PATH": "/nowhere"}
@@ -1452,11 +1477,25 @@ async def test_agent_env_ignores_keys_outside_the_allowlist(repo: Path, monkeypa
     assert "https://p.test|||Dev|" in rec.output() and "leaked" not in rec.output()
 
 
+async def test_agentic_agent_effort_reaches_custom_commands(repo: Path) -> None:
+    # D9/D15: every agent process sees AGENTIC_AGENT_EFFORT, empty when the step has no effort.
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="printf '[%s|%s]' \"$AGENTIC_AGENT_EFFORT\" \"$AGENTIC_AGENT_MODEL\"")
+    await executor.run_card_job(
+        card_job([{"name": "High", "model": "opus", "effort": "high"}, {"name": "Plain", "model": "opus"}])
+    )
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "[high|opus]" in rec.output()
+    assert "[|opus]" in rec.output()
+
+
 async def test_agentic_variables_win_over_agent_env(repo: Path) -> None:
     rec = Recorder()
-    executor = Executor(repo.parent, rec, agent_command="printf '%s' \"$AGENTIC_AGENT_NAME\"")
-    await executor.run_card_job(card_job([{"name": "Dev", "agent_env": {"AGENTIC_AGENT_NAME": "evil"}}]))
-    assert rec.output().count("Dev") >= 1 and "evil" not in rec.output()
+    probe = "printf '%s|%s' \"$AGENTIC_AGENT_NAME\" \"$AGENTIC_AGENT_EFFORT\""
+    executor = Executor(repo.parent, rec, agent_command=probe)
+    env = {"AGENTIC_AGENT_NAME": "evil", "AGENTIC_AGENT_EFFORT": "evil"}
+    await executor.run_card_job(card_job([{"name": "Dev", "effort": "max", "agent_env": env}]))
+    assert "Dev|max" in rec.output() and "evil" not in rec.output()
 
 
 async def test_step_without_agent_env_keeps_the_inherited_environment(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

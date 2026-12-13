@@ -81,6 +81,9 @@ class IdeaTurnRead(BaseModel):
     kind: DiscoverTurnKind
     status: DiscoverTurnStatus
     agent_name: str | None
+    # Reasoning effort the turn's snapshot recorded (epic f075e931, D13); null when the agent has none.
+    # Optional in the read model so turns snapshotted before the epic still validate.
+    effort: str | None = None
     started_at: datetime
     finished_at: datetime | None
 

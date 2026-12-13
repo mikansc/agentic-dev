@@ -25,6 +25,7 @@ function makeResult(overrides: Partial<RunResult> = {}): RunResult {
     skills_called: [],
     started_at: '2026-10-24T10:00:00Z',
     finished_at: '2026-10-24T10:01:00Z',
+    effort: null,
     ...overrides,
   };
 }
@@ -98,6 +99,22 @@ describe('ReportView', () => {
     expect(getComputedStyle(within(card).getByText('abcdef1')).fontFamily).toContain('JetBrains Mono');
     expect(within(card).getByText('Atende: RF-01, D1')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Histórico de arquivamento' })).toBeInTheDocument();
+  });
+
+  it('shows the snapshot effort on the run line and omits it when absent (D13)', () => {
+    const report = makeReport();
+    report.cards[0]!.latest_runs = [
+      makeResult({ agent_name: 'Analyst', effort: 'xhigh' }),
+      makeResult({ agent_name: 'Reviewer', target: 'review', target_name: 'Review', output: 'ok' }),
+    ];
+    renderWithProviders(<ReportView report={report} />);
+
+    const analyst = screen.getByRole('article', { name: 'Última execução de Analyst' });
+    expect(within(analyst).getByText('xhigh')).toBeInTheDocument();
+
+    const reviewer = screen.getByRole('article', { name: 'Última execução de Reviewer' });
+    expect(within(reviewer).queryByText('xhigh')).not.toBeInTheDocument();
+    expect(screen.getAllByText('xhigh')).toHaveLength(1);
   });
 
   it('has no editing controls', () => {

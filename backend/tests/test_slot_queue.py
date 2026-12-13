@@ -157,6 +157,10 @@ def test_manual_move_joins_the_end_of_a_non_empty_queue_even_with_a_free_slot(cl
     project = _project(client, 2)
     earlier = _card(client, project["id"], "Earlier")
     with runner_online(client, project) as runner:
+        # The registration handler drains the queue in `on_runner_online` after sending WORKTREE_SYNC,
+        # which `runner_online` does not wait for. Round-trip a heartbeat so the drain is over before
+        # the transient waiting card exists; otherwise it could dispatch it concurrently with this test.
+        sync_runner(runner)
         # Waiting with a slot free: a transient state a drain would fix, written straight in the database.
         set_card(
             earlier["id"], column="doing", status="waiting_slot", queued_at=datetime.now() - timedelta(minutes=1), requested_by_id=get_user().id

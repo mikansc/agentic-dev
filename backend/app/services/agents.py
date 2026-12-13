@@ -121,9 +121,26 @@ async def _find_model(session: AsyncSession, model_id: uuid.UUID | None) -> Mode
     return entry
 
 
+def _validate_effort(entry: ModelCatalogEntry | None, effort: str | None) -> None:
+    """The effort is valid only among the model's levels: an agent without a model has no effort (D10/D13)."""
+    if effort is None:
+        return
+    if entry is None:
+        raise ValidationFailed(
+            "Effort requires a model",
+            errors=[{"loc": ["body", "effort"], "msg": "effort requires a model"}],
+        )
+    if effort not in (entry.available_efforts or []):
+        raise ValidationFailed(
+            "Unsupported effort level",
+            errors=[{"loc": ["body", "effort"], "msg": f"unsupported effort level: {effort}"}],
+        )
+
+
 async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
     await _ensure_name_free(session, project_id, data.name)
     entry = await _find_model(session, data.model_id)
+    _validate_effort(entry, data.effort)
     agent = Agent(project_id=project_id, version=1, model=entry, **data.model_dump())
     session.add(agent)
     await session.commit()
@@ -133,12 +150,21 @@ async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: Agent
 async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -> Agent:
     changes = data.model_dump(exclude_unset=True)
     # `None` is meaningful only for the nullable fields; ignore it for the required ones.
-    changes = {k: v for k, v in changes.items() if v is not None or k in ("model_id", "command")}
+    changes = {k: v for k, v in changes.items() if v is not None or k in ("model_id", "command", "effort")}
     if "name" in changes and changes["name"] != agent.name:
         await _ensure_name_free(session, agent.project_id, changes["name"], exclude=agent.id)
+    model_changed = "model_id" in changes and changes["model_id"] != agent.model_id
     if "model_id" in changes:
         # Assigning the relation too: the session does not expire on commit, so `agent.model` would stay stale.
         agent.model = await _find_model(session, changes["model_id"])
+    if "effort" in changes:
+        # An explicit effort must be valid for the (possibly new) model; an invalid one is rejected (D12).
+        _validate_effort(agent.model, changes["effort"])
+    elif model_changed and agent.effort is not None and (
+        agent.model is None or agent.effort not in (agent.model.available_efforts or [])
+    ):
+        # Switching models drops an effort the new list no longer offers (a derived-field change, D12).
+        changes["effort"] = None
     if any(k in EXECUTION_FIELDS and getattr(agent, k) != v for k, v in changes.items()):
         agent.version += 1
     for key, value in changes.items():

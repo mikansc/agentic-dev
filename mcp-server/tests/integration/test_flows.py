@@ -567,7 +567,13 @@ async def test_us4_agent_model_comes_from_the_catalog(env: Env) -> None:
     response = await env.rest.post("/api/v1/models", json={"title": "Sonnet", "identifier": "claude-sonnet-5-5"})
     assert response.status_code == 201, response.text
     model = response.json()
-    ref = {"id": model["id"], "title": "Sonnet", "identifier": "claude-sonnet-5-5", "harness": "claude"}
+    ref = {
+        "id": model["id"],
+        "title": "Sonnet",
+        "identifier": "claude-sonnet-5-5",
+        "harness": "claude",
+        "available_efforts": [],
+    }
     ids = {"project_id": project["id"]}
 
     default = await env.write.call("create_agent", **ids, name="Padrão", prompt="Nada.")

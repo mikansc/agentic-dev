@@ -9,6 +9,11 @@ HARNESS_ADAPTERS: dict[str, HarnessAdapter] = {
     "agy": AgyAdapter(),
 }
 
+# Effort levels each registered harness accepts, in canonical order (D10).
+HARNESS_EFFORT_LEVELS: dict[str, tuple[str, ...]] = {
+    harness_id: adapter.effort_levels for harness_id, adapter in HARNESS_ADAPTERS.items()
+}
+
 
 def get_adapter(harness_id: str) -> HarnessAdapter:
     """Return the registered `HarnessAdapter` for `harness_id`, or raise `ValueError`."""
