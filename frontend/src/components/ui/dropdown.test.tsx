@@ -64,9 +64,41 @@ describe('Popover', () => {
     expect(css).toContain('max-height:160px');
     expect(css).not.toContain('left:0');
   });
+
+  it('$width accepts pixels and CSS strings, always bounded by the viewport', () => {
+    const numeric = cssOf(<Popover $width={280}>conteúdo</Popover>);
+    expect(numeric).toContain('width:280px');
+    expect(numeric).toContain('max-width:calc(100vw - 32px)');
+
+    const custom = cssOf(<Popover $width="24rem">conteúdo</Popover>);
+    expect(custom).toContain('width:24rem');
+    expect(custom).toContain('max-width:calc(100vw - 32px)');
+
+    const auto = cssOf(<Popover>conteúdo</Popover>);
+    expect(auto).not.toContain('max-width:calc(100vw - 32px)');
+  });
 });
 
 describe('DropdownMenu', () => {
+  it('passes width through to the popover without leaking it to the DOM', () => {
+    const css = cssOf(
+      <DropdownMenu open onDismiss={() => {}} label="Largo" width={280}>
+        <DropdownItem>Editar</DropdownItem>
+      </DropdownMenu>,
+    );
+    expect(css).toContain('width:280px');
+    expect(css).toContain('max-width:calc(100vw - 32px)');
+
+    render(
+      <ThemeProvider theme={theme}>
+        <DropdownMenu open onDismiss={() => {}} label="Largo" width={280}>
+          <DropdownItem>Editar</DropdownItem>
+        </DropdownMenu>
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole('menu', { name: 'Largo' })).not.toHaveAttribute('width');
+  });
+
   it('renders a labelled menu and focuses the first enabled item on open', async () => {
     const user = setupUser();
     render(<MenuHarness />);
