@@ -5,6 +5,7 @@ import { render, screen } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router';
 import { theme } from '../../styles/theme';
 import {
+  DividedSection,
   InsetCard,
   PAGE_MAX_WIDTH,
   PageContainer,
@@ -266,6 +267,35 @@ describe('layout primitives', () => {
     expect(css).toContain('align-items:flex-start');
   });
 
+  it('Panel $padding and $radius use theme tokens without leaking props', () => {
+    const padded = cssOf(
+      <Panel $padding={2} $radius="sm">
+        painel
+      </Panel>,
+    );
+    expect(padded).toContain('padding:8px');
+    expect(padded).toContain('border-radius:6px');
+
+    const dense = cssOf(<Panel $padding={0}>painel</Panel>);
+    expect(dense).toContain('padding:0px');
+
+    const { container } = renderWithTheme(
+      <Panel $padding={2} $radius="sm">
+        painel
+      </Panel>,
+    );
+    const panel = container.firstElementChild as HTMLElement;
+    expect(panel.tagName).toBe('SECTION');
+    expect(panel).not.toHaveAttribute('$padding');
+    expect(panel).not.toHaveAttribute('$radius');
+  });
+
+  it('Panel keeps the default padding and radius when the new props are omitted', () => {
+    const css = cssOf(<Panel>painel</Panel>);
+    expect(css).toContain('padding:16px');
+    expect(css).toContain('border-radius:10px');
+  });
+
   it('PageHeader supports $bordered and $align without leaking the props', () => {
     const css = cssOf(<PageHeader title="Projetos" $bordered $align="flex-end" />);
     expect(css).toContain('border-bottom:1px solid #272f3a');
@@ -310,6 +340,35 @@ describe('layout primitives', () => {
     const css = cssOf(<InsetCard>cartão</InsetCard>);
     expect(css).toContain('color:inherit');
     expect(css).toContain('text-decoration:none');
+  });
+
+  it('InsetCard $row, $gap, $padding, $radius and $surface use theme tokens', () => {
+    const css = cssOf(
+      <InsetCard $row $gap={2} $padding={1} $radius="sm" $surface="surface">
+        linha
+      </InsetCard>,
+    );
+    expect(css).toContain('flex-direction:row');
+    expect(css).toContain('gap:8px');
+    expect(css).toContain('padding:4px');
+    expect(css).toContain('border-radius:6px');
+    expect(css).toContain('background:#151a21');
+
+    const column = cssOf(<InsetCard $row={false}>cartão</InsetCard>);
+    expect(column).toContain('flex-direction:column');
+    expect(column).toContain('background:#1c222b');
+
+    const { container } = renderWithTheme(
+      <InsetCard $row $gap={2} $padding={1} $radius="sm" $surface="surface">
+        linha
+      </InsetCard>,
+    );
+    const card = container.firstElementChild as HTMLElement;
+    expect(card).not.toHaveAttribute('$row');
+    expect(card).not.toHaveAttribute('$gap');
+    expect(card).not.toHaveAttribute('$padding');
+    expect(card).not.toHaveAttribute('$radius');
+    expect(card).not.toHaveAttribute('$surface');
   });
 
   it('InsetCard $interactive adds hover and :focus-visible outlines', () => {
@@ -359,5 +418,42 @@ describe('layout primitives', () => {
     const link = screen.getByRole('link', { name: 'Projetos' });
     expect(link.tagName).toBe('A');
     expect(link).toHaveAttribute('href', '/projetos');
+  });
+
+  it('DividedSection renders a divided flex column with the theme defaults', () => {
+    const css = cssOf(<DividedSection>conteúdo</DividedSection>);
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('gap:12px');
+    expect(css).toContain('border-top:1px solid #272f3a');
+    expect(css).toContain('padding-top:12px');
+
+    const { container } = renderWithTheme(<DividedSection>conteúdo</DividedSection>);
+    const section = container.firstElementChild as HTMLElement;
+    expect(section.tagName).toBe('SECTION');
+    expect(section).toHaveTextContent('conteúdo');
+    expect(section).not.toHaveAttribute('$gap');
+    expect(section).not.toHaveAttribute('$maxWidth');
+  });
+
+  it('DividedSection applies $gap and $maxWidth from the theme', () => {
+    const css = cssOf(
+      <DividedSection $gap={2} $maxWidth={640}>
+        conteúdo
+      </DividedSection>,
+    );
+    expect(css).toContain('gap:8px');
+    expect(css).toContain('max-width:640px');
+
+    expect(cssOf(<DividedSection $maxWidth="100%">conteúdo</DividedSection>)).toContain('max-width:100%');
+
+    const { container } = renderWithTheme(
+      <DividedSection $gap={2} $maxWidth={640}>
+        conteúdo
+      </DividedSection>,
+    );
+    const section = container.firstElementChild as HTMLElement;
+    expect(section).not.toHaveAttribute('$gap');
+    expect(section).not.toHaveAttribute('$maxWidth');
   });
 });

@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
+import { Link, MemoryRouter } from 'react-router';
 import { theme } from '../../styles/theme';
 import {
   CheckboxField,
@@ -10,6 +11,7 @@ import {
   FormGrid,
   Input,
   Label,
+  RadioField,
   SearchInput,
   Select,
   SwitchField,
@@ -298,8 +300,66 @@ describe('CheckboxField', () => {
   });
 });
 
-describe('SwitchField', () => {
-  it('renders a native switch for click and Space', async () => {
+describe('RadioField', () => {
+  it('renders a native radio with the Cobalt accent and focus ring', () => {
+    const css = cssOf(<RadioField label="Plano A" description="Mensal" />);
+    expect(css).toContain('accent-color:#6c8cff');
+    expect(css).toContain('outline:2px solid #6c8cff');
+    expect(css).toContain('font-size:12px');
+  });
+
+  it('groups by name and selects with a click', async () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <RadioField name="plano" value="a" label="Plano A" description="Mensal" />
+        <RadioField name="plano" value="b" label="Plano B" />
+      </ThemeProvider>,
+    );
+    const planA = screen.getByRole('radio', { name: /Plano A/ });
+    const planB = screen.getByRole('radio', { name: 'Plano B' });
+    expect(planA).not.toBeChecked();
+
+    await user.click(planA);
+    expect(planA).toBeChecked();
+    expect(planB).not.toBeChecked();
+
+    await user.click(planB);
+    expect(planB).toBeChecked();
+    expect(planA).not.toBeChecked();
+  });
+
+  it('selects the focused radio with Space', async () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <RadioField name="plano" value="a" label="Plano A" />
+      </ThemeProvider>,
+    );
+    const planA = screen.getByRole('radio', { name: 'Plano A' });
+    planA.focus();
+    expect(planA).toHaveFocus();
+
+    await user.keyboard(' ');
+    expect(planA).toBeChecked();
+  });
+
+  it('$selected paints the option border and never reaches the DOM', () => {
+    expect(cssOf(<RadioField $selected label="Plano A" />)).toContain('border:1px solid #6c8cff');
+    expect(cssOf(<RadioField $selected={false} label="Plano A" />)).toContain(
+      'border:1px solid transparent',
+    );
+
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <RadioField $selected label="Plano A" />
+      </ThemeProvider>,
+    );
+    const radio = screen.getByRole('radio', { name: 'Plano A' });
+    expect(radio).not.toHaveAttribute('$selected');
+    expect(container.querySelector('label')).not.toHaveAttribute('$selected');
+  });
+});
+
+describe('SwitchField', () => {  it('renders a native switch for click and Space', async () => {
     const user = setupUser();
     render(
       <ThemeProvider theme={theme}>
@@ -352,5 +412,22 @@ describe('ChoiceCard', () => {
 
     await user.click(card);
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the underline so it can be used as a router Link', () => {
+    expect(cssOf(<ChoiceCard>Plano</ChoiceCard>)).toContain('text-decoration:none');
+
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <ChoiceCard as={Link} to="/planos">
+            Planos
+          </ChoiceCard>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: 'Planos' });
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '/planos');
   });
 });
