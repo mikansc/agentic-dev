@@ -1,4 +1,4 @@
-import type { DragEndEvent } from '@dnd-kit/core';
+import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -19,6 +19,7 @@ beforeEach(() => {
 // The drag itself needs layout APIs jsdom does not implement: capture the DndContext callback instead, so the
 // move flow that starts a drag can be driven from the test.
 const dnd = vi.hoisted(() => ({
+  onDragStart: undefined as ((event: DragStartEvent) => void) | undefined,
   onDragEnd: undefined as ((event: DragEndEvent) => void) | undefined,
 }));
 
@@ -26,14 +27,29 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@dnd-kit/core')>();
   // The pre-bundled CJS build exposes the real exports under `default`.
   const mod = (actual as { default?: typeof actual }).default ?? actual;
-  const DndContext = ({ children, onDragEnd }: { children: ReactNode; onDragEnd?: (event: DragEndEvent) => void }) => {
+  const DndContext = ({
+    children,
+    onDragStart,
+    onDragEnd,
+  }: {
+    children: ReactNode;
+    onDragStart?: (event: DragStartEvent) => void;
+    onDragEnd?: (event: DragEndEvent) => void;
+  }) => {
+    dnd.onDragStart = onDragStart;
     dnd.onDragEnd = onDragEnd;
     return <>{children}</>;
   };
+  // The real overlay needs layout APIs jsdom lacks; rendering its children directly lets the test
+  // assert what the overlay carries while the drag is in flight.
+  const DragOverlay = ({ children }: { children?: ReactNode }) => (
+    <div data-testid="drag-overlay">{children}</div>
+  );
   return {
     ...mod,
     DndContext,
-    default: { ...mod, DndContext },
+    DragOverlay,
+    default: { ...mod, DndContext, DragOverlay },
   };
 });
 
@@ -116,8 +132,10 @@ describe('Board', () => {
     expect(within(screen.getByTestId('column-backlog')).queryByText('Endpoint')).not.toBeInTheDocument();
   });
 
-  it('asks only for the cards of the epic it filters by (feature 029)', async () => {
-    const getBoard = vi.spyOn(api, 'getBoard').mockResolvedValue([makeCard({ id: 'a', title: 'Login', epic_id: 'e1' })]);
+  it('asks only for the cards of the epic it filters by and keeps their type chip (feature 029, D8)', async () => {
+    const getBoard = vi
+      .spyOn(api, 'getBoard')
+      .mockResolvedValue([makeCard({ id: 'a', title: 'Login', epic_id: 'e1', type: 'epic' })]);
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
 
@@ -125,6 +143,24 @@ describe('Board', () => {
 
     expect(await screen.findByText('Login')).toBeInTheDocument();
     expect(getBoard).toHaveBeenCalledWith('p1', 'b2', 'e1');
+    expect(screen.getByLabelText('Tipo: Épico')).toHaveAttribute('data-type', 'epic');
+    expect(screen.getByLabelText('Épico: Autenticação via GitHub')).toBeInTheDocument();
+  });
+
+  it('keeps the type chip in the drag overlay (D8)', async () => {
+    const card = makeCard({ id: 'card-1', title: 'Corrigir login', type: 'bug' });
+    vi.spyOn(api, 'getBoard').mockResolvedValue([card]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+
+    renderWithProviders(<Board projectId="p1" boardId="b1" onOpenCard={() => {}} />);
+    await screen.findByText('Corrigir login');
+
+    act(() => dnd.onDragStart?.({ active: { data: { current: { card } } } } as unknown as DragStartEvent));
+
+    const overlay = screen.getByTestId('drag-overlay');
+    expect(within(overlay).getByText('Corrigir login')).toBeInTheDocument();
+    expect(within(overlay).getByLabelText('Tipo: Bug')).toHaveAttribute('data-type', 'bug');
   });
 
   it('shows the project-wide slot queue position of waiting cards (feature 028)', async () => {

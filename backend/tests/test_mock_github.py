@@ -571,17 +571,42 @@ def test_mock_github_validates_fixture_and_preserves_required_settings(
         Settings()
 
 
+class _RecordCollector(logging.Handler):
+    """Collects the records of the logger it is attached to, whatever the root logger looks like.
+
+    `caplog` depends on propagation to the root logger, whose handler/level another test in the same
+    worker can have changed; a handler on the emitting logger isolates this assertion from that state.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
 def test_mock_routes_absent_when_disabled_and_warning_logged_when_enabled(
-    mock_env: Callable[..., TestClient], caplog: pytest.LogCaptureFixture
+    mock_env: Callable[..., TestClient],
 ) -> None:
     disabled = mock_env(mock_enabled=False)
     assert disabled.get("/_mock/github/login/oauth/authorize").status_code == 404
     real_redirect = disabled.get("/api/v1/auth/github/login", follow_redirects=False)
     assert real_redirect.headers["location"].startswith("https://github.com/login/oauth/authorize?")
 
-    with caplog.at_level(logging.WARNING):
+    main_logger = logging.getLogger("app.main")
+    collector = _RecordCollector()
+    previous_level, previous_disabled = main_logger.level, main_logger.disabled
+    main_logger.addHandler(collector)
+    main_logger.setLevel(logging.WARNING)
+    main_logger.disabled = False
+    try:
         enabled = mock_env(mock_enabled=True)
-    assert any("/_mock/github" in rec.getMessage() for rec in caplog.records)
+    finally:
+        main_logger.removeHandler(collector)
+        main_logger.setLevel(previous_level)
+        main_logger.disabled = previous_disabled
+    assert any("/_mock/github" in rec.getMessage() for rec in collector.records)
 
     openapi_paths = enabled.get("/openapi.json").json()["paths"]
     assert not any(path.startswith("/_mock") for path in openapi_paths)

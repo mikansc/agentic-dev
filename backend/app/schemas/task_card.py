@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.enums import COLUMN_KEY_MAX, CardStatus, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, CardType, LogStream
 
 
 def _clean_title(title: str) -> str:
@@ -18,6 +18,8 @@ class TaskCardCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=300)
+    # What the card is (D1): Tarefa unless the request says otherwise; an unknown key is a 422.
+    type: CardType = CardType.TASK
     description: str = ""
     # None = standalone card (feature 014); otherwise an active epic of the same project.
     epic_id: uuid.UUID | None = None
@@ -33,12 +35,16 @@ class TaskCardCreate(BaseModel):
 
 
 class TaskCardUpdate(BaseModel):
-    """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card."""
+    """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card.
+
+    `type` alone edits any card (D2); `null`, blank or unknown values are a 422.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, min_length=1, max_length=300)
     description: str | None = None
+    type: CardType | None = None
     epic_id: uuid.UUID | None = None
 
     @field_validator("title")
@@ -50,7 +56,7 @@ class TaskCardUpdate(BaseModel):
     def _not_empty(self) -> "TaskCardUpdate":
         if not self.model_fields_set:
             raise ValueError("at least one field is required")
-        for field in ("title", "description"):
+        for field in ("title", "description", "type"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -91,6 +97,7 @@ class TaskCardRead(BaseModel):
     number: int
     # Readable key, e.g. SPEC-7 (feature 026).
     key: str
+    type: CardType
     title: str
     description: str
     column: str

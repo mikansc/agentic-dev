@@ -61,6 +61,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         board=board,
         number=await board_service.allocate_card_numbers(session, board),
         epic=epic,
+        type=data.type,
         title=data.title,
         description=data.description,
         column=INITIAL_KEY,
@@ -74,12 +75,26 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
 
 
 async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdate) -> TaskCard:
-    """Applies the fields sent; the card keeps its column and position."""
-    await ensure_card_active(session, card)
-    ensure_editable(card)
+    """Applies the fields sent; the card keeps its column, position and board.
+
+    A payload with only `type` changes the type in any column and status, including a running job,
+    and on an archived card (D2); a card that is not archived stays read-only while its epic is
+    archived. Any other payload stays restricted to an idle Backlog card of an active epic; a
+    payload mixing `type` with another field follows that rule and applies nothing when refused.
+    """
     fields = data.model_fields_set
+    type_only = fields == {"type"}
+    # An archived card may change its type; a card that is not archived remains read-only while its
+    # epic is archived.
+    if not type_only or not card.is_archived:
+        await ensure_card_active(session, card)
+    if not type_only:
+        ensure_editable(card)
     if "epic_id" in fields and data.epic_id is not None:
         await resolve_epic(session, card.project_id, data.epic_id)
+    if "type" in fields:
+        assert data.type is not None  # the schema refuses `type: null`
+        card.type = data.type
     if "title" in fields and data.title is not None:
         card.title = data.title
     if "description" in fields and data.description is not None:

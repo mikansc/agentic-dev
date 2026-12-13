@@ -24,7 +24,7 @@ from app.schemas.ws_messages import (
     runner_message_adapter,
 )
 from app.services.connection_manager import manager
-from tests.conftest import RUNNER_REPOS, AGENT, make_project, put_inline_pipeline, run_db, sign_in
+from tests.conftest import RUNNER_REPOS, AGENT, make_project, put_inline_pipeline, run_db, set_card, sign_in
 
 
 def register(ws: WebSocketTestSession, token: str, name: str = "dev-laptop") -> dict[str, Any]:
@@ -642,6 +642,28 @@ def test_card_edits_and_deletions_reach_clients(client: TestClient) -> None:
         assert client.delete(f"/api/v1/cards/{card['id']}").status_code == 204
         deleted = receive_until(browser, lambda m: m["type"] == "CARD_DELETED")
         assert deleted == {"type": "CARD_DELETED", "card_id": card["id"], "epic_id": None}
+
+
+def test_type_only_edit_reaches_clients_with_the_new_type(client: TestClient) -> None:
+    """A type-only PATCH of a running card emits CARD_UPDATED and leaves the job untouched (D2)."""
+    project = make_project(client)
+    card = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix typo"}).json()
+    job_id = uuid.uuid4()
+    set_card(card["id"], column="doing", status="running", current_job_id=job_id)
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        response = client.patch(f"/api/v1/cards/{card['id']}", json={"type": "bug"})
+        assert response.status_code == 200, response.text
+        updated = receive_until(
+            browser, lambda m: m["type"] == "CARD_UPDATED" and m["card"]["id"] == card["id"]
+        )
+
+    assert updated["card"]["type"] == "bug"
+    assert (
+        updated["card"]["column"],
+        updated["card"]["status"],
+        updated["card"]["current_job_id"],
+    ) == ("doing", "running", str(job_id))
 
 
 def test_card_moved_to_another_board_reaches_clients_with_the_new_board_id(client: TestClient) -> None:

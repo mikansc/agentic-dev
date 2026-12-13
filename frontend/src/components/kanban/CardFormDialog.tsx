@@ -4,15 +4,19 @@ import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { Button, ErrorText, Input, Label, Row, Stack, TextArea } from '../../styles/ui';
-import type { CardInput, TaskCard } from '../../types/api';
+import { CARD_TYPE_LABELS, type CardInput, type CardType, type TaskCard } from '../../types/api';
 import { Modal } from '../layout/Modal';
 
 const TITLE_MAX = 300;
+
+/** The four types in contract order, with the pt-BR labels of the shared contract. */
+const TYPE_OPTIONS = Object.entries(CARD_TYPE_LABELS) as [CardType, string][];
 
 interface CardDraft {
   title: string;
   description: string;
   epic_id: string;
+  type: CardType;
 }
 
 /** Replaces the card in every cached board list of the project that shows it, and drops it from the others. */
@@ -33,6 +37,8 @@ function changes(card: TaskCard, input: CardInput): Partial<CardInput> {
   if (input.title !== card.title) diff.title = input.title;
   if (input.description !== card.description) diff.description = input.description;
   if (input.epic_id !== card.epic_id) diff.epic_id = input.epic_id;
+  // The type only travels when it changed, so an edit never sends it back unchanged.
+  if (input.type !== undefined && input.type !== card.type) diff.type = input.type;
   return diff;
 }
 
@@ -56,13 +62,17 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const [title, setTitle] = useState(card?.title ?? draft?.title ?? '');
   const [description, setDescription] = useState(card?.description ?? draft?.description ?? '');
   const [epicId, setEpicId] = useState(card?.epic_id ?? draft?.epic_id ?? '');
+  // New cards start as Tarefa; an old draft saved without a type falls back to it too.
+  const [type, setType] = useState<CardType>(card?.type ?? draft?.type ?? 'task');
   useEffect(() => {
-    if (draftScope) writeDraft(draftScope, { title, description, epic_id: epicId });
-  }, [draftScope, title, description, epicId]);
+    if (draftScope) writeDraft(draftScope, { title, description, epic_id: epicId, type });
+  }, [draftScope, title, description, epicId, type]);
   const epics = useQuery({ queryKey: queryKeys.epics(projectId), queryFn: () => api.listEpics(projectId) });
   const input: CardInput = {
     title: title.trim(),
     description,
+    // Creating sends the type, Tarefa included; editing sends it only when it differs.
+    type,
     epic_id: epicId || null,
     ...(!card && boardId ? { board_id: boardId } : {}),
   };
@@ -91,6 +101,16 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
         <Label>
           Título
           <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={TITLE_MAX} required autoFocus />
+        </Label>
+        <Label>
+          Tipo
+          <Input as="select" value={type} onChange={(e) => setType(e.target.value as CardType)}>
+            {TYPE_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Input>
         </Label>
         <Label>
           Descrição
