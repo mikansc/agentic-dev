@@ -2,45 +2,42 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { epicPath, type EpicsTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { authorLabel } from '../../services/authorship';
-import { Button, ErrorText, Input, Label, Muted, Panel, ProgressBar, Stack, Table, TableContainer, Td, TextArea, Th } from '../../styles/ui';
+import {
+  Button,
+  ErrorText,
+  Input,
+  Label,
+  Muted,
+  Panel,
+  ProgressBar,
+  Row,
+  Stack,
+  Table,
+  TableContainer,
+  Td,
+  Text,
+  TextArea,
+  Th,
+} from '../ui';
 import type { EpicSummary } from '../../types/api';
 import { EpicRowActions } from './EpicRowActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
 
-const Progress = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-`;
-
-const BarSlot = styled.div`
-  width: 64px;
-`;
-
-const Form = styled.form`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 560px;
-`;
-
 export function EpicProgressBar({ done, total }: { done: number; total: number }) {
   if (total === 0) return <Muted>Sem cards</Muted>;
   return (
-    <Progress>
-      <BarSlot>
+    <Row $gap={1} $wrap={false} style={{ whiteSpace: 'nowrap' }}>
+      <Stack $minWidth={64}>
         <ProgressBar value={done} max={total} label={`${done} de ${total} cards concluídos`} />
-      </BarSlot>
-      <span aria-hidden>
+      </Stack>
+      <Text $size="sm" aria-hidden>
         {done}/{total}
-      </span>
-    </Progress>
+      </Text>
+    </Row>
   );
 }
 
@@ -69,16 +66,16 @@ function NewEpic({ projectId }: { projectId: string }) {
   };
   if (!open) {
     return (
-      <div>
+      <Row>
         <Button onClick={() => setOpen(true)}>
           <Plus size={14} /> Novo épico
         </Button>
-      </div>
+      </Row>
     );
   }
   return (
     <Panel>
-      <Form onSubmit={submit} aria-label="Novo épico">
+      <Stack as="form" $gap={2} $maxWidth={560} onSubmit={submit} aria-label="Novo épico">
         <Muted>Prefira o Discover para partir de uma ideia. Aqui, o PRD informado fica aprovado por você.</Muted>
         <Label>
           Título do épico
@@ -93,15 +90,15 @@ function NewEpic({ projectId }: { projectId: string }) {
           <TextArea rows={8} value={prd} onChange={(e) => setPrd(e.target.value)} />
         </Label>
         {create.error && <ErrorText>{errorMessage(create.error)}</ErrorText>}
-        <div style={{ display: 'flex', gap: 8 }}>
+        <Row>
           <Button $variant="primary" type="submit" disabled={!title.trim() || create.isPending}>
             <Plus size={14} /> Criar épico
           </Button>
           <Button type="button" onClick={() => setOpen(false)}>
             Cancelar
           </Button>
-        </div>
-      </Form>
+        </Row>
+      </Stack>
     </Panel>
   );
 }
