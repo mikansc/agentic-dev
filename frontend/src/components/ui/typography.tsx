@@ -1,18 +1,25 @@
 import styled, { css } from 'styled-components';
 
-export type TextSize = 'xs' | 'sm' | 'md';
+export type TextSize = 'xs' | 'sm' | 'md' | 'base';
+
+/** Pesos numéricos aceitos por `Text`; omitir preserva o peso herdado. */
+export type TextWeight = 400 | 500 | 600 | 700;
 
 export type TextTone = 'default' | 'muted' | 'primary' | 'info' | 'success' | 'warning' | 'danger';
 
 export interface TextProps {
-  /** Escala do texto: `xs` (11px), `sm` (12px) ou `md` (13px, padrão). */
+  /** Escala do texto: `xs` (11px), `sm` (12px), `md` (13px, padrão) ou `base` (14px). */
   $size?: TextSize;
   /** Cor semântica do texto; `default` usa a tinta principal. Padrão: `default`. */
   $tone?: TextTone;
+  /** Peso da fonte: `400`, `500`, `600` ou `700`. Omitido, herda o peso do contexto. */
+  $weight?: TextWeight;
   /** Aplica a família monoespaçada (JetBrains Mono). */
   $mono?: boolean;
   /** Trunca em linhas com `line-clamp`; `true` usa 2 linhas ou informe o número desejado. */
   $clamp?: boolean | number;
+  /** Trunca em uma única linha com elipse, sem quebrar o texto. */
+  $truncate?: boolean;
 }
 
 /** Texto de interface com escala, tom, monoespaçada e truncamento configuráveis. */
@@ -23,6 +30,11 @@ export const Text = styled.span<TextProps>`
     if ($tone === 'muted') return theme.colors.textMuted;
     return theme.colors[$tone];
   }};
+  ${({ $weight }) =>
+    $weight !== undefined &&
+    css`
+      font-weight: ${$weight};
+    `}
   ${({ $mono, theme }) =>
     $mono &&
     css`
@@ -36,6 +48,14 @@ export const Text = styled.span<TextProps>`
       -webkit-box-orient: vertical;
       -webkit-line-clamp: ${typeof $clamp === 'number' ? $clamp : 2};
       overflow: hidden;
+    `}
+  ${({ $truncate }) =>
+    $truncate &&
+    css`
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
     `}
 `;
 
