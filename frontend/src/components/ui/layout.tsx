@@ -85,14 +85,24 @@ export interface PanelProps {
   $align?: string;
   /** Largura do painel; números são interpretados como pixels. */
   $width?: string | number;
+  /** Padding interno em passos de 4px (`theme.space`). Padrão: `4` (16px). */
+  $padding?: number;
+  /** Raio da borda: `sm` (6px) ou `md` (10px). Padrão: `md`. */
+  $radius?: 'sm' | 'md';
 }
 
-/** Superfície de painel com borda, raio e padding padrão do tema. */
+/**
+ * Superfície de painel com borda, raio e padding padrão do tema.
+ *
+ * `$padding` aceita passos de 4px de `theme.space` (padrão `4`) e `$radius`
+ * escolhe entre `sm` e `md` (padrão `md`), ambos exclusivamente por tokens.
+ * `$gap` ou `$align` transformam o painel em flex-column.
+ */
 export const Panel = styled.section<PanelProps>`
   background: ${({ theme }) => theme.colors.surface};
   border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  padding: ${({ theme }) => theme.space(4)};
+  border-radius: ${({ $radius = 'md', theme }) => theme.radii[$radius]};
+  padding: ${({ $padding = 4, theme }) => theme.space($padding)};
   ${({ $gap, $align, theme }) =>
     ($gap !== undefined || $align !== undefined) &&
     css`

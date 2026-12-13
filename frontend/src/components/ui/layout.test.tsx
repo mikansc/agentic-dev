@@ -266,6 +266,35 @@ describe('layout primitives', () => {
     expect(css).toContain('align-items:flex-start');
   });
 
+  it('Panel $padding and $radius use theme tokens without leaking props', () => {
+    const padded = cssOf(
+      <Panel $padding={2} $radius="sm">
+        painel
+      </Panel>,
+    );
+    expect(padded).toContain('padding:8px');
+    expect(padded).toContain('border-radius:6px');
+
+    const dense = cssOf(<Panel $padding={0}>painel</Panel>);
+    expect(dense).toContain('padding:0px');
+
+    const { container } = renderWithTheme(
+      <Panel $padding={2} $radius="sm">
+        painel
+      </Panel>,
+    );
+    const panel = container.firstElementChild as HTMLElement;
+    expect(panel.tagName).toBe('SECTION');
+    expect(panel).not.toHaveAttribute('$padding');
+    expect(panel).not.toHaveAttribute('$radius');
+  });
+
+  it('Panel keeps the default padding and radius when the new props are omitted', () => {
+    const css = cssOf(<Panel>painel</Panel>);
+    expect(css).toContain('padding:16px');
+    expect(css).toContain('border-radius:10px');
+  });
+
   it('PageHeader supports $bordered and $align without leaking the props', () => {
     const css = cssOf(<PageHeader title="Projetos" $bordered $align="flex-end" />);
     expect(css).toContain('border-bottom:1px solid #272f3a');
