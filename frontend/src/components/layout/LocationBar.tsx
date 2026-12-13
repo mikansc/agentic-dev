@@ -1,38 +1,6 @@
-import { Link } from 'react-router';
-import styled from 'styled-components';
 import { projectPath, SECTION_LABELS, type Section } from '../../routes/paths';
 import type { Project } from '../../types/api';
-
-const Bar = styled.nav`
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(2)};
-  min-width: 0;
-`;
-
-const ProjectLink = styled(Link)`
-  font-size: ${({ theme }) => theme.fontSize.base};
-  font-weight: 500;
-  color: ${({ theme }) => theme.colors.textMuted};
-  text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  &:hover { color: ${({ theme }) => theme.colors.text}; }
-`;
-
-const Separator = styled.span`
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-/** The current section is the page's h1: one location indicator, the project name appearing once. */
-const Current = styled.h1`
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: ${({ theme }) => theme.colors.text};
-`;
+import { PageTitle, Row, SmartLink, Text } from '../ui';
 
 interface Props {
   project: Project;
@@ -48,16 +16,24 @@ interface Props {
 export function LocationBar({ project, section, epic }: Props) {
   const current = epic ? epic.title : SECTION_LABELS[section];
   return (
-    <Bar aria-label="Localização">
-      <ProjectLink to={projectPath(project.id)}>{project.name}</ProjectLink>
-      <Separator aria-hidden>›</Separator>
+    <Row as="nav" aria-label="Localização" $align="baseline" $gap={2} $minWidth={0}>
+      <Text as={SmartLink} to={projectPath(project.id)} $size="base" $weight={500} $tone="muted" $truncate>
+        {project.name}
+      </Text>
+      <Text $tone="muted" aria-hidden>
+        ›
+      </Text>
       {epic && (
         <>
-          <ProjectLink to={projectPath(project.id, 'epics')}>{SECTION_LABELS.epics}</ProjectLink>
-          <Separator aria-hidden>›</Separator>
+          <Text as={SmartLink} to={projectPath(project.id, 'epics')} $size="base" $weight={500} $tone="muted" $truncate>
+            {SECTION_LABELS.epics}
+          </Text>
+          <Text $tone="muted" aria-hidden>
+            ›
+          </Text>
         </>
       )}
-      <Current aria-current="page">{current}</Current>
-    </Bar>
+      <PageTitle aria-current="page">{current}</PageTitle>
+    </Row>
   );
 }
