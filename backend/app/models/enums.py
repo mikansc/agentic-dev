@@ -63,6 +63,15 @@ class DecisionReviewState(StrEnum):
     REVIEW = "review"
 
 
+class CardType(StrEnum):
+    """What the card is (tipos de card no Kanban, D1); the labels live in the UI, the API keeps the keys."""
+
+    TASK = "task"
+    EPIC = "epic"
+    BUG = "bug"
+    STUDY = "study"
+
+
 class CardStatus(StrEnum):
     IDLE = "idle"
     QUEUED = "queued"  # column has agents but no runner online yet

@@ -4,7 +4,15 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import AGENT, default_board, make_agent, make_project, set_card, set_column_pipelines
+from tests.conftest import (
+    AGENT,
+    default_board,
+    make_agent,
+    make_project,
+    set_card,
+    set_column_pipelines,
+    sync_runner,
+)
 from tests.test_websocket_protocol import register
 
 
@@ -131,3 +139,23 @@ def test_card_by_key(client: TestClient) -> None:
     for key in ("SPEC-2", "NOPE-1", "garbage"):
         missing = client.get(f"/api/v1/projects/{project['id']}/cards/by-key/{key}")
         assert (missing.status_code, missing.json()["code"]) == (404, "card_not_found")
+
+
+def test_type_only_edit_does_not_dispatch_the_column_agents(client: TestClient) -> None:
+    """The type edit in a non-Backlog column changes nothing but the type (D2): no job is started."""
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev")
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    card = _card(client, project["id"])
+    set_card(card["id"], column="doing")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        response = client.patch(f"/api/v1/cards/{card['id']}", json={"type": "bug"})
+        assert response.status_code == 200, response.text
+        sent = sync_runner(runner)
+
+    assert [message for message in sent if message["type"] == "JOB_DISPATCH"] == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"], stored["type"]) == ("doing", "idle", "bug")
+    assert client.get(f"/api/v1/cards/{card['id']}/runs").json() == []

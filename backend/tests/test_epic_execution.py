@@ -113,6 +113,8 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
     ]
     assert cards[0]["requirement_refs"] == ["RF-01"] and cards[0]["decision_keys"] == ["D1"]  # D9 is not a decision
     assert cards[1]["decision_keys"] == ["D2"]
+    # Cards prepared by the epic are Tarefa (D5).
+    assert {c["type"] for c in cards} == {"task"}
 
 
 def test_generate_cards_dispatch_carries_the_agent_effort(client: TestClient) -> None:
@@ -159,6 +161,7 @@ def test_generated_cards_keep_the_envelope_order_at_the_end_of_the_backlog(clien
     cards = client.get(f"/api/v1/projects/{project['id']}/board", params={"board_id": board["id"]}).json()
     backlog = sorted((c for c in cards if c["column"] == "backlog"), key=lambda c: c["position"])
     assert [c["title"] for c in backlog] == ["Antigo 1", "Antigo 2", "A", "B", "C"]
+    assert {c["type"] for c in backlog} == {"task"}
     positions = [c["position"] for c in backlog]
     assert positions == sorted(set(positions))
     assert client.get(epic_url(epic)).json()["status"] == "executing"
@@ -241,10 +244,24 @@ def test_reapproval_updates_the_adrs_and_cards_come_for_the_changes(client: Test
         response = client.post(epic_url(epic, "/cards/generate"))
         assert response.status_code == 202, response.text
         [changed] = dispatches(runner)
+        finish(
+            runner,
+            changed,
+            output=json.dumps(
+                {
+                    "type": "cards",
+                    "cards": [
+                        {"title": "D3 revisada", "description": "", "requirement_refs": ["RF-01"], "decision_keys": ["D3"]}
+                    ],
+                }
+            ),
+        )
 
     assert changed["action"] == "generate_cards" and changed["context"]["scope"] == "changed"
     assert [d["key"] for d in changed["context"]["decisions"]] == ["D3"]
     assert {c["title"] for c in changed["context"]["existing_cards"]} == {"Login com GitHub", "Logs"}
+    new_cards = [c for c in client.get(epic_url(epic)).json()["cards"] if c["title"] == "D3 revisada"]
+    assert [c["type"] for c in new_cards] == ["task"]
 
 
 def test_without_a_runner_the_job_waits_and_leaves_when_one_connects(client: TestClient) -> None:

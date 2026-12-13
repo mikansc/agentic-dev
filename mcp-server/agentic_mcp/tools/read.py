@@ -36,6 +36,8 @@ LOG_FETCH = 2000
 UI_HINT = "o texto completo está na interface web do Agentic Dev."
 # Column order of a board without custom columns, used when the cards do not say their board.
 DEFAULT_COLUMNS = ("backlog", "todo", "doing", "review", "staging", "production")
+# Stable API keys of the card type; the UI shows the Portuguese labels.
+CARD_TYPE_VALUES = "task (Tarefa), epic (Épico), bug (Bug) e study (Estudo)"
 
 
 def _board_order(columns: list[str]) -> Any:
@@ -182,8 +184,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Um quadro Kanban do projeto (board_id; omitido, o quadro padrão): cards ativos dos épicos ativos e "
-            "cards avulsos (sem épico), ordenados por coluna e posição, com chave (ex.: SPEC-7), status, branch e a "
-            "flag Execução Agêntica (agentic_execution). "
+            "cards avulsos (sem épico), ordenados por coluna e posição, com chave (ex.: SPEC-7), tipo (type: "
+            f"{CARD_TYPE_VALUES}), status, branch e a flag Execução Agêntica (agentic_execution). "
             "Filtre por épico (epic_id), só avulsos (standalone) e/ou por coluna (column); "
             "include_archived=true inclui os cards já implantados."
         ),
@@ -221,7 +223,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista os cards de um épico, em qualquer quadro, com os requisitos (requirement_refs), as decisões "
+            "Lista os cards de um épico, em qualquer quadro, com o tipo (type: "
+            f"{CARD_TYPE_VALUES}), os requisitos (requirement_refs), as decisões "
             "(decision_keys) que cada um atende, o PR do card (pr_url) e a flag Execução Agêntica "
             "(agentic_execution); inclui os arquivados (já implantados) por "
             "padrão. Use include_archived=false para ver só os que estão no quadro."
@@ -240,7 +243,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Detalhes de um card: título, descrição, coluna, status, branch, commit, último resumo, último erro "
+            "Detalhes de um card: tipo (type: "
+            f"{CARD_TYPE_VALUES}), título, descrição, coluna, status, branch, commit, último resumo, último erro "
             "e se a Execução Agêntica está ligada (agentic_execution); "
             "cards de épico trazem os requisitos (requirement_refs), as decisões (decision_keys) e o PR (pr_url)."
         ),

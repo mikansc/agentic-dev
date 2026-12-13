@@ -303,6 +303,17 @@ export interface RequestedBy {
   name: string | null;
 }
 
+/** What a card is (tipos de card, D1); the API keeps these English keys and the UI owns the labels (D10). */
+export type CardType = 'task' | 'epic' | 'bug' | 'study';
+
+/** Names of the four card types as people read them (D10). */
+export const CARD_TYPE_LABELS: Record<CardType, string> = {
+  task: 'Tarefa',
+  epic: 'Épico',
+  bug: 'Bug',
+  study: 'Estudo',
+};
+
 export interface TaskCard {
   id: string;
   project_id: string;
@@ -313,6 +324,8 @@ export interface TaskCard {
   number: number;
   /** Readable key, e.g. SPEC-7 (feature 026). */
   key: string;
+  /** What the card is (D1); every card read carries it, Tarefa for cards created without a type. */
+  type: CardType;
   title: string;
   description: string;
   column: ColumnKey;
@@ -347,6 +360,8 @@ export interface TaskCard {
 export interface CardInput {
   title: string;
   description: string;
+  /** What the card is (D2); omitted, the server creates a Tarefa. */
+  type?: CardType;
   /** null = standalone card. */
   epic_id: string | null;
   /** Board of a new card (feature 026); omitted = the default board. */

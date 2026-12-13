@@ -396,6 +396,89 @@ async def test_us3_create_card_with_the_agentic_flag_and_read_it_back(env: Env) 
     assert [(c["id"], c["agentic_execution"]) for c in listed["items"]] == [(epic_card["id"], False)]
 
 
+async def test_us3_create_card_type_defaults_to_task_and_reads_back_everywhere(env: Env) -> None:
+    project = await env.project()
+    default = await env.write.call("create_card", project_id=project["id"], title="Tarefa")
+    assert default["type"] == "task"
+    bug = await env.write.call("create_card", project_id=project["id"], title="Bug", type="bug")
+    assert bug["type"] == "bug"
+
+    assert (await env.read.call("get_card", card_id=bug["id"]))["type"] == "bug"
+    board = await env.read.call("get_kanban_board", project_id=project["id"])
+    assert {c["id"]: c["type"] for c in board["items"]} == {
+        default["id"]: "task",
+        bug["id"]: "bug",
+    }
+
+    epic = await env.epic(project["id"])
+    epic_card = await env.write.call(
+        "create_card", project_id=project["id"], epic_id=epic["id"], title="Estudo", type="study"
+    )
+    listed = await env.read.call("list_epic_cards", epic_id=epic["id"])
+    assert [(c["id"], c["type"]) for c in listed["items"]] == [(epic_card["id"], "study")]
+
+    # The type is still returned after the card is deployed (archived).
+    archived = await env.write.call("move_card", card_id=epic_card["id"], column="production")
+    assert (archived["is_archived"], archived["type"]) == (True, "study")
+    assert (await env.read.call("get_card", card_id=epic_card["id"]))["type"] == "study"
+    assert [(c["id"], c["type"]) for c in (await env.read.call("list_epic_cards", epic_id=epic["id"]))["items"]] == [
+        (epic_card["id"], "study")
+    ]
+    archived_board = await env.read.call("get_kanban_board", project_id=project["id"], include_archived=True)
+    assert {c["id"]: c["type"] for c in archived_board["items"]}[epic_card["id"]] == "study"
+
+
+async def test_us3_type_only_edit_works_while_running_and_on_an_archived_card(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await _connect_runner(project["id"])
+    running = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert running["status"] == "running"
+
+    # No confirm: the type alone is reversible and does not disturb the running job.
+    reclassified = await env.write.call("update_card", card_id=card["id"], type="bug")
+    assert (reclassified["type"], reclassified["column"], reclassified["status"]) == ("bug", "doing", "running")
+    assert reclassified["current_job_id"] == running["current_job_id"]
+
+    epic = await env.epic(project["id"])
+    deploying = await env.write.call("create_card", project_id=project["id"], epic_id=epic["id"], title="Deploy")
+    archived = await env.write.call("move_card", card_id=deploying["id"], column="production")
+    assert (archived["is_archived"], archived["type"]) == (True, "task")
+    changed = await env.write.call("update_card", card_id=deploying["id"], type="study")
+    assert (changed["type"], changed["is_archived"], changed["column"]) == ("study", True, "production")
+
+
+async def test_us3_mixed_type_payload_outside_the_backlog_applies_nothing(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await _connect_runner(project["id"])
+    await env.write.call("move_card", card_id=card["id"], column="doing")
+
+    failure = await env.write.fail("update_card", card_id=card["id"], title="Renomeado", type="bug")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "card_not_editable")
+    unchanged = await env.read.call("get_card", card_id=card["id"])
+    assert (unchanged["title"], unchanged["type"], unchanged["column"]) == ("Login", "task", "doing")
+
+
+async def test_us3_invalid_type_is_validacao_and_does_not_change_the_card(env: Env) -> None:
+    project = await env.project()
+    card = await env.write.call("create_card", project_id=project["id"], title="Bug", type="bug")
+
+    for value in ("spike", ""):
+        failure = await env.write.fail("update_card", card_id=card["id"], type=value)
+        assert (failure.categoria, failure.payload["status"]) == ("validacao", 422)
+        assert "type" in failure.text
+        assert (await env.read.call("get_card", card_id=card["id"]))["type"] == "bug"
+
+    # A null type is indistinguishable from omission in the MCP: alone, it is refused locally.
+    failure = await env.write.fail("update_card", card_id=card["id"], type=None)
+    assert failure.categoria == "validacao" and "informe ao menos um" in failure.text
+    assert (await env.read.call("get_card", card_id=card["id"]))["type"] == "bug"
+
+    failure = await env.write.fail("create_card", project_id=project["id"], title="Inválido", type="spike")
+    assert (failure.categoria, failure.payload["status"]) == ("validacao", 422)
+    board = await env.read.call("get_kanban_board", project_id=project["id"])
+    assert [c["id"] for c in board["items"]] == [card["id"]]
+
+
 async def test_us3_set_card_agentic_execution_turns_the_flag_on_and_off(env: Env) -> None:
     _, card = await _card_with_doing_agent(env)
     queued = await env.write.call("move_card", card_id=card["id"], column="doing")

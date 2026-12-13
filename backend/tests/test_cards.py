@@ -92,6 +92,40 @@ def test_create_card_in_unknown_project_is_not_found(client: TestClient) -> None
     assert response.status_code == 404
 
 
+def test_create_card_without_type_persists_and_returns_task(client: TestClient) -> None:
+    card = _create(client, _project(client))
+    assert card["type"] == "task"
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == "task"
+
+
+@pytest.mark.parametrize("card_type", ["task", "epic", "bug", "study"])
+def test_create_card_with_an_explicit_type(client: TestClient, card_type: str) -> None:
+    card = _create(client, _project(client), type=card_type)
+    assert card["type"] == card_type
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == card_type
+
+
+def test_create_card_rejects_an_unknown_type_without_creating_the_card(client: TestClient) -> None:
+    project_id = _project(client)
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "T", "type": "spike"})
+    assert response.status_code == 422
+    assert _board_ids(client, project_id) == set()
+
+
+def test_every_card_read_returns_the_type(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+    card = _create(client, project_id, type="bug", epic_id=epic["id"])
+
+    board = client.get(f"{API}/projects/{project_id}/board").json()
+    assert [(c["id"], c["type"]) for c in board] == [(card["id"], "bug")]
+    listed = client.get(f"{API}/epics/{epic['id']}/cards").json()
+    assert [(c["id"], c["type"]) for c in listed] == [(card["id"], "bug")]
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == "bug"
+    by_key = client.get(f"{API}/projects/{project_id}/cards/by-key/{card['key']}").json()
+    assert by_key["type"] == "bug"
+
+
 def test_read_only_token_cannot_create_cards(client: TestClient) -> None:
     project_id = _project(client)
     _, token = issue(scope="read")
@@ -144,7 +178,7 @@ def test_epic_route_still_creates_linked_cards(client: TestClient) -> None:
     project_id = _project(client)
     epic = _epic(client, project_id)
     card = _epic_card(client, epic["id"])
-    assert card["epic_id"] == epic["id"]
+    assert card["epic_id"] == epic["id"] and card["type"] == "task"
     response = client.post(f"{API}/epics/{epic['id']}/cards", json={"title": "   "})
     assert response.status_code == 422
 
@@ -334,6 +368,136 @@ def test_read_only_token_cannot_edit_or_delete(client: TestClient) -> None:
     _, token = issue(scope="read")
     assert client.patch(f"{API}/cards/{card['id']}", json={"title": "T"}, headers=bearer(token)).status_code == 403
     assert client.delete(f"{API}/cards/{card['id']}", headers=bearer(token)).status_code == 403
+
+
+# ---------- type edits in any column and status (tipos de card, D2) ----------
+
+
+@pytest.mark.parametrize(
+    ("column", "status"),
+    [
+        ("backlog", "idle"),
+        ("doing", "running"),
+        ("doing", "queued"),
+        ("doing", "waiting_slot"),
+        ("doing", "waiting_clone"),
+        ("review", "ready_for_review"),
+    ],
+)
+def test_type_only_edit_works_in_any_column_and_status(
+    client: TestClient, column: str, status: str
+) -> None:
+    project_id = _project(client)
+    card = _create(client, project_id)
+    job_id = uuid.uuid4()
+    _set_card(card["id"], column=column, status=CardStatus(status), current_job_id=job_id, position=3)
+
+    response = _patch(client, card["id"], type="bug")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["type"] == "bug"
+    # Nothing but the type changed: identity, placement and the in-flight job stay as they were.
+    assert (body["column"], body["position"], body["status"]) == (column, 3, status)
+    assert (body["board_id"], body["number"], body["key"]) == (card["board_id"], card["number"], card["key"])
+    assert body["current_job_id"] == str(job_id)
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert stored["type"] == "bug" and stored["current_job_id"] == str(job_id)
+
+
+@pytest.mark.parametrize("archived_epic", [False, True])
+def test_type_only_edit_works_on_an_archived_card(client: TestClient, archived_epic: bool) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+    card = _epic_card(client, epic["id"])
+    if archived_epic:
+        _archive_epic(client, project_id, epic["id"])
+    _set_card(card["id"], column="production", status=CardStatus.SUCCESS, is_archived=True)
+
+    response = _patch(client, card["id"], type="study")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # The card is edited without being reopened or unarchived.
+    assert (body["type"], body["is_archived"], body["archived_at"]) == ("study", True, None)
+    assert (body["column"], body["status"], body["epic_id"]) == ("production", "success", epic["id"])
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == "study"
+
+
+def test_type_only_edit_is_refused_for_a_card_of_an_archived_epic(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+    card = _epic_card(client, epic["id"])
+    _archive_epic(client, project_id, epic["id"])
+
+    response = _patch(client, card["id"], type="bug")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "epic_archived"
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["type"], stored["column"], stored["is_archived"]) == ("task", "backlog", False)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"column": "doing"},
+        {"status": CardStatus.RUNNING},
+        {"status": CardStatus.QUEUED},
+        {"status": CardStatus.WAITING_SLOT},
+        {"is_archived": True},
+    ],
+)
+def test_mixed_payload_with_type_outside_the_backlog_applies_nothing(
+    client: TestClient, state: dict[str, Any]
+) -> None:
+    project_id = _project(client)
+    card = _create(client, project_id)
+    _set_card(card["id"], **state)
+
+    response = _patch(client, card["id"], title="Renamed", description="New", type="bug")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "card_not_editable"
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["title"], stored["description"], stored["type"]) == (
+        card["title"],
+        card["description"],
+        card["type"],
+    )
+
+
+def test_mixed_payload_in_the_backlog_saves_title_and_type_together(client: TestClient) -> None:
+    card = _create(client, _project(client))
+
+    response = _patch(client, card["id"], title="  Renamed ", type="bug")
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["title"], response.json()["type"]) == ("Renamed", "bug")
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "spike", "TASK", 1])
+def test_patch_rejects_an_invalid_type_without_changing_the_card(
+    client: TestClient, value: Any
+) -> None:
+    card = _create(client, _project(client))
+
+    response = _patch(client, card["id"], type=value)
+
+    assert response.status_code == 422, response.text
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["type"], stored["title"]) == (card["type"], card["title"])
+
+
+def test_read_only_token_cannot_edit_the_type(client: TestClient) -> None:
+    card = _create(client, _project(client))
+    _, token = issue(scope="read")
+
+    response = client.patch(f"{API}/cards/{card['id']}", json={"type": "bug"}, headers=bearer(token))
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "token_read_only"
+    assert client.get(f"{API}/cards/{card['id']}").json()["type"] == card["type"]
 
 
 # ---------- US4: board filters for standalone and archived cards ----------

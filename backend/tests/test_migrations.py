@@ -199,10 +199,10 @@ def test_0029_adds_the_epic_waiting_clone_timestamp(tmp_path: Path) -> None:
         assert "waiting_clone_at" not in columns
 
 
-def test_0034_adds_the_effort_columns(tmp_path: Path) -> None:
+def test_0035_adds_the_effort_columns(tmp_path: Path) -> None:
     db = tmp_path / "m.db"
     cfg = alembic_config(db)
-    command.upgrade(cfg, "0034")
+    command.upgrade(cfg, "0035")
     with sqlite3.connect(db) as conn:
         model_columns = {row[1]: row for row in conn.execute("PRAGMA table_info(model_catalog)")}
         # Models start with no effort level available (RF-07); agents start without one.
@@ -211,12 +211,12 @@ def test_0034_adds_the_effort_columns(tmp_path: Path) -> None:
         agent_columns = {row[1]: row for row in conn.execute("PRAGMA table_info(agents)")}
         assert agent_columns["effort"][2] == "VARCHAR(20)" and agent_columns["effort"][3] == 0
 
-    command.downgrade(cfg, "0033")
+    command.downgrade(cfg, "0034")
     with sqlite3.connect(db) as conn:
         assert "available_efforts" not in {row[1] for row in conn.execute("PRAGMA table_info(model_catalog)")}
         assert "effort" not in {row[1] for row in conn.execute("PRAGMA table_info(agents)")}
 
-    command.upgrade(cfg, "0034")
+    command.upgrade(cfg, "0035")
 
 
 def test_0033_adds_the_clone_lifecycle_columns_to_runner_repo_stats(tmp_path: Path) -> None:

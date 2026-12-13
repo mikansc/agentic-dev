@@ -5,6 +5,7 @@ import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeBoard, makeBoardColumns, makeCard, makeRun, renderWithProviders, setupUser } from '../../test/utils';
+import type { TaskCard } from '../../types/api';
 import { LogViewer, RETRYABLE } from './LogViewer';
 
 let user: ReturnType<typeof setupUser>;
@@ -230,6 +231,59 @@ describe('LogViewer', () => {
     renderWithProviders(<LogViewer card={makeCard({ is_archived: true })} onClose={() => {}} />);
 
     expect(screen.queryByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['backlog', 'idle'],
+    ['todo', 'idle'],
+    ['doing', 'running'],
+    ['review', 'queued'],
+    ['production', 'waiting_slot'],
+    ['c_1a2b3c4d', 'waiting_clone'],
+  ] as const)('shows the type selector for a non-archived card in %s at %s (D7)', (column, status) => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ column, status })} onClose={() => {}} />);
+
+    expect(screen.getByRole('combobox', { name: 'Tipo' })).toHaveValue('task');
+  });
+
+  it('hides the type selector for archived cards (D7)', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    renderWithProviders(<LogViewer card={makeCard({ is_archived: true })} onClose={() => {}} />);
+
+    expect(screen.queryByRole('combobox', { name: 'Tipo' })).not.toBeInTheDocument();
+  });
+
+  it('saves only the type, keeping the status, job and column, without touching the job actions (D3, D7)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const card = makeCard({ column: 'doing', status: 'running', current_job_id: 'job-7' });
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue({ ...card, type: 'bug' });
+    const retry = vi.spyOn(api, 'retryCard');
+    const cancel = vi.spyOn(api, 'cancelCard');
+    const runCard = vi.spyOn(api, 'runCard');
+    const archive = vi.spyOn(api, 'archiveCard');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'), [card]);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    renderWithProviders(<LogViewer card={card} onClose={() => {}} />, client);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo' }), 'bug');
+
+    expect(update).toHaveBeenCalledWith('card-1', { type: 'bug' });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('combobox', { name: 'Tipo' })).toHaveValue('bug');
+    expect(screen.getByRole('button', { name: /interromper/i })).toBeInTheDocument();
+    expect(client.getQueryData<TaskCard[]>(queryKeys.board('p1', 'b1'))?.[0]).toMatchObject({
+      type: 'bug',
+      status: 'running',
+      current_job_id: 'job-7',
+      column: 'doing',
+    });
+    for (const jobAction of [retry, cancel, runCard, archive]) expect(jobAction).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it('offers Executar agentes for an idle card whose column has agents and the flag is off (D6, D12)', async () => {

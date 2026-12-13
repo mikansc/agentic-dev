@@ -7,7 +7,7 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Te
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import COLUMN_KEY_MAX, INITIAL_KEY, CardStatus, LogStream
+from app.models.enums import COLUMN_KEY_MAX, INITIAL_KEY, CardStatus, CardType, LogStream
 from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
 from app.models.types import JSONType, str_enum
 
@@ -50,6 +50,9 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     # Whether entering a column, auto-advance and a finished job may dispatch agents (D2). Off blocks
     # only those automatic dispatches: retry and restart keep running agents.
     agentic_execution: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+    # What the card is (D1): four fixed keys, Tarefa by default. No index and no CHECK, like the other
+    # str enums; the REST schema rejects unknown values at the border.
+    type: Mapped[CardType] = mapped_column(str_enum(CardType), default=CardType.TASK, server_default="task")
     title: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text, default="")
     # Key of a column of the card's board (ADR-0016).

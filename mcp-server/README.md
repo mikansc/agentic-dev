@@ -18,6 +18,20 @@ uv run mypy agentic_mcp tests        # strict
 Os testes de integração sobem o app do backend em processo (`httpx.ASGITransport`) e abrem uma sessão MCP em
 memória (`mcp.Client(build_server(client))`); não precisam de rede nem de PostgreSQL.
 
+## Tipo de card
+
+Cada card tem um tipo entre quatro chaves estáveis (os rótulos da interface estão entre parênteses): `task`
+(Tarefa, padrão), `epic` (Épico), `bug` (Bug) e `study` (Estudo).
+
+- `create_card` aceita `type` opcional; omitido, a API cria `task`.
+- `update_card` aceita `type` opcional. Um payload só com `type` reclassifica o card em qualquer coluna e
+  status, inclusive card arquivado, sem `confirm`; com `type` e outro campo, vale a regra do Backlog e, fora
+  dela, o REST recusa tudo atomicamente (conflito/card_not_editable).
+- `get_card`, `get_kanban_board` e `list_epic_cards` devolvem o campo `type`, inclusive para cards arquivados.
+- Tipo desconhecido ou vazio é recusado com `validacao` (422) e não altera o card. No MCP, `type` nulo equivale
+  a omitir o campo; um payload de `update_card` só com `type` nulo é recusado pela validação de ao menos um
+  campo.
+
 ## Teste manual
 
 Com o backend local rodando (`http://localhost:8000`) e um token gerado em **Configurações → Tokens de acesso** (`/settings/tokens`, no menu do avatar):

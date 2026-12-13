@@ -53,6 +53,7 @@ export function makeCard(overrides: Partial<TaskCard> = {}): TaskCard {
     board_id: 'b1',
     number: 1,
     key: 'DE-1',
+    type: 'task',
     title: 'Setup auth',
     description: '',
     column: 'backlog',

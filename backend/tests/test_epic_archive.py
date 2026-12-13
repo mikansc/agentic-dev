@@ -216,6 +216,9 @@ def _mutations(project_id: str, epic_id: str, card_id: str) -> list[tuple[str, s
         ("POST", f"/api/v1/cards/{card_id}/run", None),
         ("POST", f"/api/v1/cards/{card_id}/cancel", None),
         ("POST", f"/api/v1/cards/{card_id}/archive", None),
+        # A non-archived card of an archived epic stays read-only even for its type (D2).
+        ("PATCH", f"/api/v1/cards/{card_id}", {"type": "bug"}),
+        ("PATCH", f"/api/v1/cards/{card_id}", {"title": "New", "type": "bug"}),
     ]
 
 
@@ -233,7 +236,7 @@ def test_archived_epic_is_read_only(client: TestClient) -> None:
 
     after = client.get(base).json()
     assert after["prd"] == "Scope"
-    assert [(c["id"], c["column"]) for c in after["cards"]] == [(card["id"], "backlog")]
+    assert [(c["id"], c["column"], c["type"]) for c in after["cards"]] == [(card["id"], "backlog", "task")]
 
     for url in (
         base,
@@ -245,6 +248,20 @@ def test_archived_epic_is_read_only(client: TestClient) -> None:
         f"/api/v1/cards/{card['id']}/runs",
     ):
         assert client.get(url).status_code == 200, url
+
+
+def test_archived_card_of_an_archived_epic_can_change_its_type(client: TestClient) -> None:
+    """The archived card is the exception to the read-only epic: only its type changes (D2, US-05)."""
+    project_id, epic = _create(client)
+    card = _add_card(client, epic["id"])
+    assert _archive(client, project_id, epic["id"]).status_code == 200
+    _set_card(card["id"], is_archived=True)
+
+    response = client.patch(f"/api/v1/cards/{card['id']}", json={"type": "bug"})
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["type"], response.json()["is_archived"]) == ("bug", True)
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["type"] == "bug"
 
 
 def test_board_hides_cards_of_archived_epics(client: TestClient) -> None:
