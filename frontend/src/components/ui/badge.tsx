@@ -123,6 +123,13 @@ export interface BadgeStyleProps {
   $mono?: boolean;
   /** Tamanho do selo: `sm` (11px, padrão) ou `md` (12px). */
   $size?: BadgeSize;
+  /** Exibe um ponto de 7px em `currentColor` antes do texto, no gap da pílula. */
+  $dot?: boolean;
+  /**
+   * Anima o ponto com o pulso de opacidade (`1.2s ease-in-out infinite`).
+   * Só tem efeito com `$dot` e é neutralizado em `prefers-reduced-motion: reduce`.
+   */
+  $pulse?: boolean;
 }
 
 const BadgeRoot = styled.span<BadgeStyleProps>`
@@ -143,6 +150,22 @@ const BadgeRoot = styled.span<BadgeStyleProps>`
     css`
       font-family: ${theme.font.mono};
       letter-spacing: 0.01em;
+    `}
+  ${({ $dot, $pulse, theme }) =>
+    $dot &&
+    css`
+      &::before {
+        content: '';
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border-radius: ${theme.radii.full};
+        background: currentColor;
+        animation: ${$pulse ? css`${pulse} 1.2s ease-in-out infinite` : 'none'};
+        @media (prefers-reduced-motion: reduce) {
+          animation: none;
+        }
+      }
     `}
 `;
 
@@ -179,6 +202,13 @@ export interface BadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'onRem
   $mono?: boolean;
   /** Tamanho do selo: `sm` (11px, padrão) ou `md` (12px). */
   $size?: BadgeSize;
+  /** Exibe um ponto de 7px em `currentColor` antes do texto, no gap da pílula. */
+  $dot?: boolean;
+  /**
+   * Anima o ponto com o pulso de opacidade (`1.2s ease-in-out infinite`).
+   * Só tem efeito com `$dot` e é neutralizado em `prefers-reduced-motion: reduce`.
+   */
+  $pulse?: boolean;
   /** Quando informado, exibe um botão acessível de remoção com ícone de fechar. */
   onRemove?: () => void;
   /** Nome acessível do botão de remoção. Padrão: `Remover`. */
@@ -186,26 +216,39 @@ export interface BadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'onRem
 }
 
 /**
- * Selo em formato de pílula com tons, variantes, monoespaçada e remoção opcional.
+ * Selo em formato de pílula com tons, variantes, monoespaçada, ponto e remoção opcionais.
  *
  * `subtle` tinge o fundo a partir dos tokens de `theme.colors`; `outline` deixa
- * o fundo transparente e desenha apenas o contorno tonal. Quando `onRemove` é
- * informado, o selo ganha um botão interno com `aria-label` em pt-BR (padrão
- * `Remover`) que interrompe a propagação do clique para não acionar o contêiner
- * clicável ao redor. Não usa `box-shadow`, mantendo o repouso achatado.
+ * o fundo transparente e desenha apenas o contorno tonal. `$dot` acrescenta um
+ * ponto de 7px em `currentColor` no gap da pílula, e `$pulse` reaproveita o
+ * pulso de `StatusDotBadge`, respeitando `prefers-reduced-motion`. Quando
+ * `onRemove` é informado, o selo ganha um botão interno com `aria-label` em
+ * pt-BR (padrão `Remover`) que interrompe a propagação do clique para não
+ * acionar o contêiner clicável ao redor. Não usa `box-shadow`, mantendo o
+ * repouso achatado.
  */
 export function Badge({
   $tone = 'neutral',
   $variant = 'subtle',
   $mono = false,
   $size = 'sm',
+  $dot = false,
+  $pulse = false,
   onRemove,
   removeLabel = 'Remover',
   children,
   ...rest
 }: BadgeProps) {
   return (
-    <BadgeRoot $tone={$tone} $variant={$variant} $mono={$mono} $size={$size} {...rest}>
+    <BadgeRoot
+      $tone={$tone}
+      $variant={$variant}
+      $mono={$mono}
+      $size={$size}
+      $dot={$dot}
+      $pulse={$pulse}
+      {...rest}
+    >
       {children}
       {onRemove && (
         <RemoveButton
