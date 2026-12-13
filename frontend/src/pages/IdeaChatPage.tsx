@@ -25,6 +25,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
+import { down } from '../styles/theme';
 import type { DiscoverAnswer, Epic, Idea } from '../types/api';
 
 // The card comes first in the DOM; only the grid areas change at the breakpoint, so the chat never remounts.
@@ -35,7 +36,7 @@ const Layout = styled.div`
   gap: ${({ theme }) => theme.space(4)};
   align-items: start;
 
-  @media (max-width: 900px) {
+  ${down('lg')} {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'side' 'chat';
   }
