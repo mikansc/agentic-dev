@@ -1,16 +1,12 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import styled, { useTheme } from 'styled-components';
-import { Panel, Row, SegmentedControl } from '../../components/ui';
+import { useTheme } from 'styled-components';
+import { Panel, SectionHeader, SegmentedControl } from '../../components/ui';
 import type { UsageAgentRow, UsageGranularity, UsageSummary } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { OTHERS_KEY, OTHERS_LABEL, agentLabel } from './labels';
 
 type Metric = 'cost_usd' | 'tokens';
-
-const Header = styled(Row)`
-  h2 { margin: 0; font-size: 14px; flex: 1; }
-`;
 
 function bucketLabel(start: string, granularity: UsageGranularity): string {
   const [year = '', month = '', day = ''] = start.split('-');
@@ -36,18 +32,20 @@ export default function UsageChart({ summary }: { summary: UsageSummary }) {
 
   return (
     <Panel aria-label="Consumo no período">
-      <Header $gap={2}>
-        <h2>{metric === 'cost_usd' ? 'Custo estimado' : 'Tokens'} por agente</h2>
-        <SegmentedControl
-          aria-label="Métrica do gráfico"
-          value={metric}
-          onChange={(value) => setMetric(value as Metric)}
-          options={[
-            { value: 'cost_usd', label: 'Custo' },
-            { value: 'tokens', label: 'Tokens' },
-          ]}
-        />
-      </Header>
+      <SectionHeader
+        title={`${metric === 'cost_usd' ? 'Custo estimado' : 'Tokens'} por agente`}
+        actions={
+          <SegmentedControl
+            aria-label="Métrica do gráfico"
+            value={metric}
+            onChange={(value) => setMetric(value as Metric)}
+            options={[
+              { value: 'cost_usd', label: 'Custo' },
+              { value: 'tokens', label: 'Tokens' },
+            ]}
+          />
+        }
+      />
       <div style={{ width: '100%', height: 280 }}>
         <ResponsiveContainer>
           <BarChart data={data} margin={{ top: 16, right: 8, left: 8, bottom: 0 }}>
