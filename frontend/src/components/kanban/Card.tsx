@@ -4,7 +4,7 @@ import { ArrowRightLeft, GitBranch, GitPullRequest, Package } from 'lucide-react
 import { useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
-import { Button } from '../ui';
+import { Button, ErrorText, Row, Text, Tooltip } from '../ui';
 import type { TaskCard } from '../../types/api';
 import { CardTypeChip } from './CardTypeChip';
 import { MoveCardDialog } from './MoveCardDialog';
@@ -23,45 +23,25 @@ export const CardBox = styled.article<{ $dragging?: boolean }>`
   &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
 `;
 
-const Title = styled.h4`
+const Title = styled(Text)`
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
+  flex: 1;
 `;
 
 /** Readable key of the card, e.g. SPEC-7 (feature 026). */
-export const CardKey = styled.span`
+export const CardKey = styled(Text).attrs({ $mono: true, $size: '2xs', $tone: 'muted' })`
   display: block;
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 10px;
   letter-spacing: 0.02em;
-  color: ${({ theme }) => theme.colors.textMuted};
 `;
 
 /** Key and type share the row above the title; the type chip sits at the opposite end of the key. */
-const TopLine = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-`;
+const TopLine = styled(Row).attrs({ $justify: 'space-between', $gap: 1.5, $wrap: false })``;
 
-const Heading = styled.div`
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  ${Title} { flex: 1; }
-`;
+const Heading = styled(Row).attrs({ $align: 'flex-start', $gap: 1.5, $wrap: false })``;
 
-const EpicIcon = styled.span`
+const EpicIcon = styled(Text).attrs({ $tone: 'muted' })`
   display: inline-flex;
-  margin-top: 2px;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-/** The card's action: kept compact so it does not compete with the title. */
-const MoveButton = styled(Button)`
-  padding: 2px;
+  margin-top: ${({ theme }) => theme.space(0.5)};
 `;
 
 /** Batch-selection checkbox, shown only in selection mode (feature 037); enlarged on touch screens (FR-016). */
@@ -82,37 +62,28 @@ function EpicBadge({ card }: { card: TaskCard }) {
   if (card.epic_id === null) return null;
   const label = card.epic_title ? `Épico: ${card.epic_title}` : 'Épico';
   return (
-    <EpicIcon title={label} aria-label={label} role="img">
-      <Package size={12} />
-    </EpicIcon>
+    <Tooltip content={label}>
+      <EpicIcon aria-label={label} role="img">
+        <Package size={12} />
+      </EpicIcon>
+    </Tooltip>
   );
 }
 
-const Meta = styled.div`
+const Meta = styled(Text).attrs({ $mono: true, $size: 'xs', $tone: 'muted', $truncate: true })`
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-family: ${({ theme }) => theme.font.mono};
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.textMuted};
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  gap: ${({ theme }) => theme.space(1)};
 `;
 
-const Error = styled.p`
-  margin: 0;
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.danger};
+const Error = styled(ErrorText)`
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 `;
 
-const Conflict = styled.p`
-  margin: 0;
-  font-size: 11px;
+const Conflict = styled(ErrorText)`
   color: ${({ theme }) => theme.colors.warning};
 `;
 
@@ -138,12 +109,13 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
         <CardTypeChip type={card.type} />
       </TopLine>
       <Heading>
-        <Title>{card.title}</Title>
+        <Title as="h4" $weight={600}>{card.title}</Title>
         <EpicBadge card={card} />
         {onMove && (
-          <MoveButton
+          <Button
             type="button"
             $variant="ghost"
+            $size="icon"
             aria-label="Mover para outro quadro"
             title="Mover para outro quadro"
             onPointerDown={(event) => event.stopPropagation()}
@@ -154,7 +126,7 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
             }}
           >
             <ArrowRightLeft size={13} />
-          </MoveButton>
+          </Button>
         )}
       </Heading>
       <StatusBadge
