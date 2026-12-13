@@ -29,8 +29,9 @@ const Title = styled(Text)`
 `;
 
 /** Readable key of the card, e.g. SPEC-7 (feature 026). */
-export const CardKey = styled(Text).attrs({ $mono: true, $size: '2xs', $tone: 'muted' })`
+export const CardKey = styled(Text).attrs({ $mono: true, $tone: 'muted' })`
   display: block;
+  font-size: ${({ theme }) => theme.fontSize['2xs']};
   letter-spacing: 0.02em;
 `;
 
