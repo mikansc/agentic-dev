@@ -5,6 +5,7 @@ import { render, screen } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router';
 import { theme } from '../../styles/theme';
 import {
+  DividedSection,
   InsetCard,
   PAGE_MAX_WIDTH,
   PageContainer,
@@ -417,5 +418,42 @@ describe('layout primitives', () => {
     const link = screen.getByRole('link', { name: 'Projetos' });
     expect(link.tagName).toBe('A');
     expect(link).toHaveAttribute('href', '/projetos');
+  });
+
+  it('DividedSection renders a divided flex column with the theme defaults', () => {
+    const css = cssOf(<DividedSection>conteúdo</DividedSection>);
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('gap:12px');
+    expect(css).toContain('border-top:1px solid #272f3a');
+    expect(css).toContain('padding-top:12px');
+
+    const { container } = renderWithTheme(<DividedSection>conteúdo</DividedSection>);
+    const section = container.firstElementChild as HTMLElement;
+    expect(section.tagName).toBe('SECTION');
+    expect(section).toHaveTextContent('conteúdo');
+    expect(section).not.toHaveAttribute('$gap');
+    expect(section).not.toHaveAttribute('$maxWidth');
+  });
+
+  it('DividedSection applies $gap and $maxWidth from the theme', () => {
+    const css = cssOf(
+      <DividedSection $gap={2} $maxWidth={640}>
+        conteúdo
+      </DividedSection>,
+    );
+    expect(css).toContain('gap:8px');
+    expect(css).toContain('max-width:640px');
+
+    expect(cssOf(<DividedSection $maxWidth="100%">conteúdo</DividedSection>)).toContain('max-width:100%');
+
+    const { container } = renderWithTheme(
+      <DividedSection $gap={2} $maxWidth={640}>
+        conteúdo
+      </DividedSection>,
+    );
+    const section = container.firstElementChild as HTMLElement;
+    expect(section).not.toHaveAttribute('$gap');
+    expect(section).not.toHaveAttribute('$maxWidth');
   });
 });

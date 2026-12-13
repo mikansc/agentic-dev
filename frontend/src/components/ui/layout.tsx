@@ -195,10 +195,36 @@ export const InsetCard = styled.div<InsetCardProps>`
     `}
 `;
 
+export interface DividedSectionProps {
+  /** Espaçamento vertical entre os blocos em passos de 4px. Padrão: `3` (12px). */
+  $gap?: number;
+  /** Largura máxima da seção; números são interpretados como pixels. */
+  $maxWidth?: string | number;
+}
+
+/**
+ * Seção separada do conteúdo anterior por um divisor superior.
+ *
+ * Renderiza `<section>` em flex-column com `border-top` e `padding-top`
+ * `space(3)` do tema. `$gap` controla o espaçamento interno (padrão `3`) e
+ * `$maxWidth` limita a largura, aceitando pixels numéricos ou strings CSS.
+ */
+export const DividedSection = styled.section<DividedSectionProps>`
+  display: flex;
+  flex-direction: column;
+  gap: ${({ $gap = 3, theme }) => theme.space($gap)};
+  border-top: 1px solid ${({ theme }) => theme.colors.border};
+  padding-top: ${({ theme }) => theme.space(3)};
+  ${({ $maxWidth }) =>
+    $maxWidth !== undefined &&
+    css`
+      max-width: ${cssLength($maxWidth)};
+    `}
+`;
+
 interface HeaderRootProps {
   $bordered?: boolean;
 }
-
 const HeaderRoot = styled.header<HeaderRootProps>`
   display: flex;
   flex-direction: column;
