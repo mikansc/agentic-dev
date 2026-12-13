@@ -22,10 +22,10 @@ import {
   Notice,
   PageHeader,
   Panel,
+  PlainList,
   Row,
   SectionHeader,
   Select,
-  StatusDotBadge,
 } from '../components/ui';
 import type { RunnerMachine, RunnerProject } from '../types/api';
 import { removalReasonText } from '../utils/clone';
@@ -33,19 +33,6 @@ import { formatBytes } from '../utils/formatBytes';
 
 /** The choices of a machine's `max_parallel` (D6). */
 export const MAX_PARALLEL_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
-
-const ConnectionStatus = styled(StatusDotBadge)`
-  padding: 3px 10px;
-  border-radius: ${({ theme }) => theme.radii.pill};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-`;
-
-const Machine = styled(Panel)`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-  ul { margin: 0; padding-left: 18px; }
-`;
 
 const ProjectItem = styled.li`
   display: flex;
@@ -116,7 +103,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
   const harnesses = runner.harnesses ?? [];
   const outdated = runner.online && runner.projects.some((project) => !project.can_delete);
   return (
-    <Machine aria-label={runner.name}>
+    <Panel $gap={3} aria-label={runner.name}>
       <SectionHeader
         title={runner.name}
         actions={
@@ -189,7 +176,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
       {runner.removed_projects.length > 0 && (
         <Notice $tone="warning" role="status" aria-label={`Projetos removidos de ${runner.name}`}>
           <strong>Pastas removidas ou invalidadas fora da plataforma</strong>
-          <ul>
+          <PlainList $bullets>
             {runner.removed_projects.map((project) => (
               <li key={project.id}>
                 <strong>{project.name}</strong>
@@ -197,7 +184,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
                 {new Date(project.removed_externally_at).toLocaleString('pt-BR')}.
               </li>
             ))}
-          </ul>
+          </PlainList>
           <Muted>A próxima ação que precise do código pedirá confirmação de clone.</Muted>
         </Notice>
       )}
@@ -231,7 +218,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
           onClose={() => setDeleting(null)}
         />
       )}
-    </Machine>
+    </Panel>
   );
 }
 
@@ -258,13 +245,14 @@ export function RunnerPage() {
       {runners && (
         <>
           <div>
-            <ConnectionStatus
+            <Badge
               $tone={anyOnline ? 'success' : 'neutral'}
+              $dot
               role="status"
               aria-label={anyOnline ? 'Runner online' : 'Runner offline'}
             >
               {anyOnline ? 'Runner online' : 'Runner offline'}
-            </ConnectionStatus>
+            </Badge>
           </div>
           {runners.map((runner) => (
             <RunnerCard key={runner.id} runner={runner} />
