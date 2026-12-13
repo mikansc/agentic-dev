@@ -1,24 +1,7 @@
 import { Link, useInRouterContext } from 'react-router';
-import styled from 'styled-components';
 import { decisionPath } from '../../routes/paths';
 import type { TaskCard } from '../../types/api';
-import { Badge } from '../ui';
-
-const Refs = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-`;
-
-const Chip = styled(Badge)`
-  a { color: ${({ theme }) => theme.colors.primary}; }
-`;
-
-const Label = styled.span`
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
+import { Badge, Muted, Row } from '../ui';
 
 function DecisionLink({ card, decision }: { card: TaskCard; decision: string }) {
   const inRouter = useInRouterContext();
@@ -35,17 +18,17 @@ export function CardRefs({ card }: { card: TaskCard }) {
   const decisions = card.epic_id ? (card.decision_keys ?? []) : [];
   if (requirements.length === 0 && decisions.length === 0) return null;
   return (
-    <Refs aria-label="Rastreabilidade">
-      {requirements.length > 0 && <Label>Requisitos:</Label>}
+    <Row aria-label="Rastreabilidade" $gap={2} $align="center">
+      {requirements.length > 0 && <Muted>Requisitos:</Muted>}
       {requirements.map((ref) => (
-        <Chip key={ref} $variant="outline">{ref}</Chip>
+        <Badge key={ref} $variant="outline">{ref}</Badge>
       ))}
-      {decisions.length > 0 && <Label>Decisões:</Label>}
+      {decisions.length > 0 && <Muted>Decisões:</Muted>}
       {decisions.map((key) => (
-        <Chip key={key} $variant="outline">
+        <Badge key={key} $variant="outline">
           <DecisionLink card={card} decision={key} />
-        </Chip>
+        </Badge>
       ))}
-    </Refs>
+    </Row>
   );
 }
