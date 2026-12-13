@@ -6,7 +6,9 @@ import { theme } from '../../styles/theme';
 import { ConfirmDialog as LegacyConfirmDialog } from '../common/ConfirmDialog';
 import { Modal as LegacyModal } from '../layout/Modal';
 import {
+  Backdrop,
   ConfirmDialog,
+  Dialog,
   Modal,
   TYPED_CONFIRM_BLOCKED_MESSAGE,
   TypedConfirmDialog,
@@ -27,6 +29,70 @@ function cssOf(ui: ReactElement) {
 const themed = (ui: ReactNode) => <ThemeProvider theme={theme}>{ui}</ThemeProvider>;
 
 const noop = () => undefined;
+
+describe('Backdrop', () => {
+  it('centers the content by default and uses the backdrop and modal tokens', () => {
+    const css = cssOf(<Backdrop>conteúdo</Backdrop>);
+
+    expect(css).toContain('display:grid');
+    expect(css).toContain('place-items:center');
+    expect(css).toContain('background:rgba(0, 0, 0, 0.55)');
+    expect(css).toContain('z-index:50');
+  });
+
+  it('aligns the content to the top when $placement="top"', () => {
+    const css = cssOf(<Backdrop $placement="top">conteúdo</Backdrop>);
+
+    expect(css).toContain('display:flex');
+    expect(css).toContain('align-items:flex-start');
+    expect(css).toContain('justify-content:center');
+    expect(css).toContain('padding-top:12vh');
+  });
+
+  it('does not leak the transient $placement prop to the DOM', () => {
+    render(themed(<Backdrop $placement="top">conteúdo</Backdrop>));
+
+    expect(screen.getByText('conteúdo').parentElement).not.toHaveAttribute('$placement');
+  });
+});
+
+describe('Dialog', () => {
+  it('defaults to the 600px width', () => {
+    expect(cssOf(<Dialog>conteúdo</Dialog>)).toContain('width:min(600px, 100%)');
+  });
+
+  it.each([
+    { size: 'sm' as const, width: '440px' },
+    { size: 'md' as const, width: '600px' },
+    { size: 'lg' as const, width: '960px' },
+  ])('applies the $size=$size width of $width', ({ size, width }) => {
+    expect(cssOf(<Dialog $size={size}>conteúdo</Dialog>)).toContain(`width:min(${width}, 100%)`);
+  });
+
+  it.each([
+    { label: 'numeric', maxWidth: 560, css: 'max-width:560px' },
+    { label: 'CSS', maxWidth: '40rem', css: 'max-width:40rem' },
+  ])('applies a $label $maxWidth as max-width', ({ maxWidth, css }) => {
+    const styles = cssOf(<Dialog $maxWidth={maxWidth}>conteúdo</Dialog>);
+
+    expect(styles).toContain(css);
+    expect(styles).toContain('width:min(600px, 100%)');
+  });
+
+  it('does not leak the transient style props to the DOM', () => {
+    render(
+      themed(
+        <Dialog $size="sm" $maxWidth={560}>
+          conteúdo
+        </Dialog>,
+      ),
+    );
+
+    const dialog = screen.getByText('conteúdo');
+    expect(dialog).not.toHaveAttribute('$size');
+    expect(dialog).not.toHaveAttribute('$maxWidth');
+  });
+});
 
 describe('Modal', () => {
   it('defaults to the 960px width and uses the theme backdrop and modal layer', () => {

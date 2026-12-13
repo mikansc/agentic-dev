@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 import { Button } from './button';
 import { Input, Label } from './form';
 import { Row } from './layout';
@@ -12,18 +12,76 @@ const MODAL_WIDTHS = { sm: '440px', md: '600px', lg: '960px' } as const;
 /** Tamanho de `Modal`: `sm` (440px), `md` (600px) ou `lg` (960px). */
 export type ModalSize = keyof typeof MODAL_WIDTHS;
 
-const Backdrop = styled.div`
+/** Converte um comprimento numérico em pixels; strings passam intactas. */
+function cssLength(value: string | number): string {
+  return typeof value === 'number' ? `${value}px` : value;
+}
+
+/** Posição vertical do `Backdrop`: `center` centra o diálogo, `top` o aproxima do topo. */
+export type BackdropPlacement = 'center' | 'top';
+
+/** Props puramente de estilo de `Backdrop`. */
+export interface BackdropProps {
+  /** `center` centraliza na viewport; `top` usa `padding-top: 12vh`. Padrão: `center`. */
+  $placement?: BackdropPlacement;
+}
+
+/**
+ * Superfície de fundo que cobre a viewport atrás de um diálogo.
+ *
+ * Usa os tokens `theme.colors.backdrop` e `theme.zIndex.modal`. Com
+ * `$placement="top"` (paleta de comandos) alinha o conteúdo ao topo com
+ * `12vh` de respiro; no padrão (`center`) centraliza em uma grade.
+ */
+export const Backdrop = styled.div<BackdropProps>`
   position: fixed;
   inset: 0;
   background: ${({ theme }) => theme.colors.backdrop};
-  display: grid;
-  place-items: center;
   z-index: ${({ theme }) => theme.zIndex.modal};
-  padding: ${({ theme }) => theme.space(4)};
+  ${({ $placement = 'center', theme }) =>
+    $placement === 'top'
+      ? css`
+          display: flex;
+          align-items: flex-start;
+          justify-content: center;
+          padding-top: 12vh;
+        `
+      : css`
+          display: grid;
+          place-items: center;
+          padding: ${theme.space(4)};
+        `}
 `;
 
-const Dialog = styled.div<{ $size: ModalSize }>`
-  width: min(${({ $size }) => MODAL_WIDTHS[$size]}, 100%);
+/** Props puramente de estilo de `Dialog`. */
+export interface DialogProps {
+  /**
+   * Largura máxima base do diálogo: `sm` (440px), `md` (600px) ou `lg` (960px).
+   * Padrão: `md`. O `Modal` continua passando `lg` por padrão.
+   */
+  $size?: ModalSize;
+  /**
+   * Limite adicional de largura, aplicado como `max-width`; números são
+   * interpretados como pixels e strings passam intactas.
+   */
+  $maxWidth?: string | number;
+}
+
+/**
+ * Superfície do diálogo do Design System, despida de comportamento.
+ *
+ * Centraliza a largura em `$size` (padrão `md`), limita a altura a `90vh`,
+ * empilha o conteúdo em coluna e aceita `$maxWidth` para casos como a paleta
+ * de comandos. O foco, o empilhamento e a restauração ficam a cargo de quem
+ * usa o `Dialog` (o `Modal` implementa esse comportamento).
+ */
+export const Dialog = styled.div<DialogProps>`
+  width: min(${({ $size = 'md' }) => MODAL_WIDTHS[$size]}, 100%);
+  ${({ $maxWidth }) =>
+    $maxWidth !== undefined &&
+    css`
+      max-width: ${cssLength($maxWidth)};
+    `}
   max-height: 90vh;
   display: flex;
   flex-direction: column;
