@@ -62,6 +62,20 @@ describe('Toast', () => {
     expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
   });
 
+  it('opens an external action in a new tab (SmartLink)', () => {
+    renderWithProviders(
+      <Toast
+        toast={{ message: 'Documentação atualizada.', action: { label: 'Ver docs', to: 'https://example.com/docs' } }}
+        onClose={() => {}}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'Ver docs' });
+    expect(link).toHaveAttribute('href', 'https://example.com/docs');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('shows the message alone when there is no action (D11)', () => {
     renderWithProviders(<Toast toast={{ message: 'Card DEV-3 movido para outro quadro.' }} onClose={() => {}} />);
 
