@@ -26,7 +26,7 @@
 1. Ao abrir o projeto, `ProjectLayout` conecta ao WebSocket `/ws/clients?project_id=<id>` e passa a receber eventos em tempo real (`CARD_UPDATED`, `JOB_STATUS`, `LOG_STREAM`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`, `AGENTS_CHANGED`).
 2. Quando um card aguarda vaga (`status = "waiting_slot"`), o frontend consulta `GET /api/v1/projects/{project_id}/slot-queue` e atualiza o badge no card com sua posição FIFO (`useSlotQueue`).
 3. O usuário clica em um card no Kanban (ou abre via deep link `?board=PREFIX&card=<id>`), abrindo `LogViewer`.
-4. Na aba **Respostas**, `CardRuns` consulta `GET /api/v1/cards/{card_id}/runs` exibindo o resultado de cada execução agrupado por job e passo, incluindo `agent_snapshot` (nome, versão, quadro), resposta final em Markdown, skills invocadas, avisos (`write_attempt`, `permission_denied`, `chain_input_truncated`, `handoff_retried`, `handoff_normalized`, etc.) e métricas de consumo.
+4. Na aba **Respostas**, `CardRuns` consulta `GET /api/v1/cards/{card_id}/runs` exibindo o resultado de cada execução agrupado por job e passo, incluindo `agent_snapshot` (nome, esforço quando configurado, versão, quadro), resposta final em Markdown, skills invocadas, avisos (`write_attempt`, `permission_denied`, `chain_input_truncated`, `handoff_retried`, `handoff_normalized`, `effort_ignored`, etc.) e métricas de consumo.
 5. Na aba **Logs**, o frontend busca o histórico persistido via `GET /api/v1/cards/{card_id}/logs` (até 2000 últimas linhas, opcionalmente filtradas por `job_id`) e concatena no `Terminal` os chunks recebidos em tempo real por `LOG_STREAM`.
 6. Acima das abas, `CardChain` consulta `GET /api/v1/cards/{card_id}/chain` mostrando todos os passos configurados na coluna atual com o estado mais recente de cada agente.
 
@@ -35,6 +35,8 @@
   1. Clientes MCP consultam logs (paginados por `limit`/`offset` e filtráveis por `job_id`), execuções em ordem cronológica e cadeia da coluna atual usando UUID ou chave legível (`SPEC-7` + `project_id`).
 - **FA02 - Limpeza de logs ao fechar/reabrir ou exclusão em tempo real:**
   1. Ao abrir `LogViewer`, `logStore.clear(key)` limpa linhas em memória já cobertas pelo histórico salvo no banco. Se o card for excluído por outro usuário (`CARD_DELETED`), o modal fecha automaticamente.
+- **FA03 - Aviso de esforço ignorado por runner legado (`protocol_version < 12`):**
+  1. Ao despachar uma etapa com `effort` configurado para um runner conectado com protocolo anterior a `12`, o orquestrador registra imediatamente `RunWarning` `effort_ignored` (`"O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."`) no `AgentRun` pendente (mesclado antes dos avisos do runner em `AGENT_RUN_FINISHED`) e persiste uma linha `LogStream.SYSTEM` em `AgentRunLog` (além de broadcast `CARD_LOG`), sobrevivendo ao recarregamento da página.
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
@@ -51,4 +53,4 @@
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/cards/{card_id}/logs`, `GET /api/v1/cards/{card_id}/runs`, `GET /api/v1/cards/{card_id}/chain`, `GET /api/v1/projects/{project_id}/slot-queue`, MCP `get_card_logs`, `list_card_runs`, `get_card_chain`, WS `/ws/clients` (`LOG_STREAM`, `AGENT_RUN_UPDATED`, `CARD_UPDATED`, `SLOT_QUEUE`).
 - **Modelos / Tabelas Principais:** `agent_run_logs`, `agent_runs`, `task_cards`, `epics`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/api/v1/projects.py`, `backend/app/api/websocket.py`, `backend/app/services/orchestrator.py`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/components/terminal/Terminal.tsx`, `frontend/src/components/runs/AgentRunList.tsx`, `frontend/src/hooks/logStore.ts`, `frontend/src/hooks/useSlotQueue.ts`.
-- **Specs e ADRs Relacionados:** `specs/001-core-platform/spec.md`, `specs/016-agent-run-retry-stop/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`.
+- **Specs e ADRs Relacionados:** `specs/001-core-platform/spec.md`, `specs/016-agent-run-retry-stop/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

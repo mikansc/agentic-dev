@@ -19,7 +19,7 @@
 ## 4. Pós-condições
 - **Em caso de sucesso:**
   - `setup` grava `~/.agentic-runner/config.toml` atomicamente com permissão `600` (diretório `700`).
-  - `start` inicia processo destacado em segundo plano protegido por lock `flock` em `runner.pid`, conecta ao `/ws/runners` enviando `RUNNER_REGISTER` (protocolo v11, repositórios locais em `repos` e harnesses detectados no `PATH`) e recebe `RUNNER_REGISTERED` com `max_parallel` e intervalo de heartbeat.
+  - `start` inicia processo destacado em segundo plano protegido por lock `flock` em `runner.pid`, conecta ao `/ws/runners` enviando `RUNNER_REGISTER` (protocolo v12, repositórios locais em `repos` e harnesses detectados no `PATH`) e recebe `RUNNER_REGISTERED` com `max_parallel` e intervalo de heartbeat.
   - `PATCH /runners/{id}` altera `max_parallel` (1 a 8) em tempo real enviando `RUNNER_CONFIG` ao runner conectado e drenando a fila do usuário (`drain_queue`).
   - `stop` encerra de forma limpa esperando jobs (`--wait` + `RUNNER_DRAINING`) ou cancelando-os (`--cancel`), sem deixar processos órfãos.
 - **Em caso de falha:**
@@ -29,7 +29,7 @@
 1. O usuário executa `agentic-runner setup` (com `--home` ou `AGENTIC_RUNNER_HOME` opcionais), informando URL do servidor, token de escopo `runner` (sem eco), pasta raiz dos clones e nome da máquina (padrão hostname).
 2. O CLI valida o token em `GET /api/v1/runner/whoami`; se aceito, salva `config.toml` (600) e oferece iniciar (ou reiniciar) o daemon.
 3. O usuário executa `agentic-runner start` (opcional `--verbose`). O daemon destaca o processo filho `agentic_runner run --home ...` (sem expor o token na linha de comando ou variáveis de ambiente), lê `permissions.toml` (se existir, falhando com código 2 se inválido), varre `<raiz>` identificando clones git e detecta harnesses (`claude`, `agy`) no `PATH`.
-4. O runner abre WebSocket reverso para `/ws/runners` e envia `RUNNER_REGISTER` (`protocol_version = 11`, `token`, `runner_name`, `version`, `repos`, `harnesses`, `system_info`).
+4. O runner abre WebSocket reverso para `/ws/runners` e envia `RUNNER_REGISTER` (`protocol_version = 12`, `token`, `runner_name`, `version`, `repos`, `harnesses`, `system_info`).
 5. O backend valida protocolo (`>= 9`) e token, cria/atualiza o registro em `runners` (associado a `owner_id`), responde `RUNNER_REGISTERED`, envia `WORKTREE_SYNC` para limpar worktrees encerradas e drena a fila pendente do usuário (`on_runner_online`).
 6. Enquanto houver ao menos 1 job de card, épico ou discover ativo, o `Executor` ativa o `SleepInhibitor` (`caffeinate -i -w <pid>` no macOS; `systemd-inhibit` no Linux), liberando-o quando o último job termina.
 7. Na interface `/runner`, o usuário acompanha status (`Online`/`Offline`), versão, último contato, jobs ativos (`X de max_parallel`), espaço total em disco, harnesses CLI detectados, projetos atendidos com tamanho/estado git, e ajusta **Limite de jobs em paralelo nesta máquina** (`1..8` via `PATCH /runners/{id}`).
@@ -58,9 +58,10 @@
 - **RN02:** O token pessoal do runner é armazenado exclusivamente em `config.toml` (permissão `600`) e nunca é repassado para processos filhos dos agentes, argumentos de CLI ou logs (mascarado pelo prefixo).
 - **RN03:** O limite `max_parallel` (1 a 8, padrão 2) aplica-se globalmente à soma de jobs de card e jobs de preparação/geração de épico em execução na máquina; turnos de Discover e checagens de PR de feature não ocupam vaga.
 - **RN04:** Runners que ficam sem enviar mensagens ou heartbeats por mais que `heartbeat_timeout_seconds` (padrão 30s) são marcados offline pelo `heartbeat_monitor`, passando jobs ativos para `runner_disconnected`.
+- **RN05:** O protocolo `v12` é aditivo (inclui `effort` opcional em `StepSpec`); runners entre `v9` e `v11` continuam aceitos na conexão, ignoram a chave desconhecida e geram aviso `effort_ignored` na plataforma quando uma etapa exige esforço.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** CLI `agentic-runner setup|start|status|stop|version`, `GET /api/v1/runner/whoami`, `GET /api/v1/runners/me`, `PATCH /api/v1/runners/{runner_id}`, `POST /api/v1/runners/{runner_id}/rescan`, WS `RUNNER_REGISTER`, `RUNNER_REGISTERED`, `RUNNER_CONFIG`, `RUNNER_REPOS`, `RUNNER_RESCAN`, `RUNNER_DRAINING`, `HEARTBEAT`.
 - **Modelos / Tabelas Principais:** `runners`, `personal_access_tokens`.
 - **Arquivos de Referência no Código:** `runner/agentic_runner/cli.py`, `runner/agentic_runner/daemon.py`, `runner/agentic_runner/client.py`, `runner/agentic_runner/config.py`, `runner/agentic_runner/sleep_inhibitor.py`, `backend/app/api/v1/runner.py`, `backend/app/api/v1/runners.py`, `backend/app/api/websocket.py`, `backend/app/services/runners.py`, `frontend/src/pages/RunnerPage.tsx`.
-- **Specs e ADRs Relacionados:** `docs/adr/07dacfbb-D4-tabela-runners-por-maquina-do-usuario-re.md`, `docs/adr/07dacfbb-D5-protocolo-websocket-v8-multi-projeto.md`, `docs/adr/07dacfbb-D6-vagas-por-maquina-e-fila-drenada-entre-p.md`, `docs/adr/07dacfbb-D7-daemon-posix-com-subprocesso-destacado-e.md`, `docs/adr/32e2969e-D1-modulo-isolado-sleep-inhibitor-py-com-co.md`, `docs/adr/2866c246-D7-visao-consolidada-por-maquina-em-runners.md`.
+- **Specs e ADRs Relacionados:** `docs/adr/07dacfbb-D4-tabela-runners-por-maquina-do-usuario-re.md`, `docs/adr/07dacfbb-D5-protocolo-websocket-v8-multi-projeto.md`, `docs/adr/07dacfbb-D6-vagas-por-maquina-e-fila-drenada-entre-p.md`, `docs/adr/07dacfbb-D7-daemon-posix-com-subprocesso-destacado-e.md`, `docs/adr/32e2969e-D1-modulo-isolado-sleep-inhibitor-py-com-co.md`, `docs/adr/2866c246-D7-visao-consolidada-por-maquina-em-runners.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`.

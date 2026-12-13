@@ -19,7 +19,7 @@
 ### CA01 - Configuração segura e início do daemon em segundo plano
 - **Dado** um token válido com escopo `runner` gerado em `/settings/tokens` em macOS ou Linux,
 - **Quando** o usuário executa `agentic-runner setup` e `agentic-runner start`,
-- **Então** o CLI valida `/runner/whoami`, grava `~/.agentic-runner/config.toml` com permissão `600`, inicia daemon POSIX destacado protegido por `flock` em `runner.pid` (sem expor o token em argv/env/logs), detecta harnesses no `PATH`, varre `<raiz>` e conecta a `/ws/runners` enviando `RUNNER_REGISTER` (protocolo v11).
+- **Então** o CLI valida `/runner/whoami`, grava `~/.agentic-runner/config.toml` com permissão `600`, inicia daemon POSIX destacado protegido por `flock` em `runner.pid` (sem expor o token em argv/env/logs), detecta harnesses no `PATH`, varre `<raiz>` e conecta a `/ws/runners` enviando `RUNNER_REGISTER` (protocolo v12).
 
 ### CA02 - Monitoramento e ajuste dinâmico de paralelismo na página `/runner`
 - **Dado** uma ou mais máquinas próprias registradas e visíveis apenas ao dono em `/runner`,
@@ -37,11 +37,11 @@
 - **RN03:** O limite `max_parallel` (1–8, padrão 2) é compartilhado entre cards e jobs de preparação/geração de épicos; Discover e `finalize_pr`/`check_pr` não ocupam vaga.
 
 ## 6. Cenários de Borda e Segurança
-- **CB01 - Token sem escopo `runner` (`403`) ou protocolo `< 9` (WS `4426`):** `setup` recusa gravar configuração inválida e backend fecha conexão antiga orientando atualização.
+- **CB01 - Token sem escopo `runner` (`403`), protocolo `< 9` (WS `4426`) ou legado `v9`–`v11`:** `setup` recusa gravar configuração inválida e backend fecha conexão `< 9` orientando atualização; runners `v9`–`v11` permanecem aceitos executando etapas com `effort` no padrão da CLI (com aviso `effort_ignored` emitido pela plataforma).
 - **CB02 - Timeout de heartbeat (`30s` padrão):** `heartbeat_monitor` marca a máquina offline e passa jobs ativos para `runner_disconnected`.
 - **CB03 - Tentativa de execução no Windows:** CLI reporta incompatibilidade de daemon POSIX explicitamente.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** `setup`/`start`/`status`/`stop`, `config.toml` `600`, `RUNNER_REGISTER` v11, `PATCH max_parallel`, `rescan`, `SleepInhibitor` e isolamento por dono.
+- **Critérios de Verificação:** `setup`/`start`/`status`/`stop`, `config.toml` `600`, `RUNNER_REGISTER` v12 (compatibilidade mínima `>= 9`), `PATCH max_parallel`, `rescan`, `SleepInhibitor` e isolamento por dono.
 - **Referências no Código:** `runner/agentic_runner/cli.py`, `runner/agentic_runner/daemon.py`, `runner/agentic_runner/client.py`, `runner/agentic_runner/sleep_inhibitor.py`, `backend/app/api/v1/runners.py`, `backend/app/api/websocket.py`, `frontend/src/pages/RunnerPage.tsx`.
-- **Specs e ADRs Associados:** `docs/adr/07dacfbb-D4-tabela-runners-por-maquina-do-usuario-re.md`, `docs/adr/07dacfbb-D6-vagas-por-maquina-e-fila-drenada-entre-p.md`, `docs/adr/07dacfbb-D7-daemon-posix-com-subprocesso-destacado-e.md`, `docs/adr/32e2969e-D1-modulo-isolado-sleep-inhibitor-py-com-co.md`, `docs/adr/2866c246-D7-visao-consolidada-por-maquina-em-runners.md`.
+- **Specs e ADRs Associados:** `docs/adr/07dacfbb-D4-tabela-runners-por-maquina-do-usuario-re.md`, `docs/adr/07dacfbb-D6-vagas-por-maquina-e-fila-drenada-entre-p.md`, `docs/adr/07dacfbb-D7-daemon-posix-com-subprocesso-destacado-e.md`, `docs/adr/32e2969e-D1-modulo-isolado-sleep-inhibitor-py-com-co.md`, `docs/adr/2866c246-D7-visao-consolidada-por-maquina-em-runners.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`.

@@ -18,7 +18,7 @@
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Conversa técnica e fechamento com decisões numeradas
 - **Dado** um épico ativo em `planning` sem `product_in_review` e sem conversa técnica prévia,
-- **Quando** o usuário inicia o refinamento (`POST .../technical/start`), conversa por mensagens/perguntas estruturadas e clica em **Fechar refinamento** (`POST .../technical/close`),
+- **Quando** o usuário inicia o refinamento (`POST .../technical/start`), conversa por mensagens/perguntas estruturadas (acompanhando `ThinkingIndicator` com eventual badge de `effort` do snapshot e `DISCOVER_LOG`, preservando `--resume` se apenas `effort` mudar) e clica em **Fechar refinamento** (`POST .../technical/close`),
 - **Então** o sistema gera `technical_summary` e decisões (`D1`, `D2`…) com `requirement_refs` (ou `cross_cutting = true`), `tradeoffs`, `impacts` e `adr` opcional (com fallback via `Instructor`/`LiteLLM` se necessário), incrementando `technical_revision` e fechando a rodada inicial.
 
 ### CA02 - Avaliação individual (`Aprovado | Revisar`) e rodadas de revisão focadas
@@ -44,4 +44,4 @@
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Start/chat/close/review ponta a ponta, avaliação por decisão, flag fora de escopo com `DecisionDiff`, retorno a `planning` preservando cards e controle de concorrência.
 - **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_technical.py`, `backend/app/models/tech_decision.py`, `frontend/src/components/epic/TechnicalTab.tsx`, `frontend/src/components/epic/DecisionRow.tsx`, `frontend/src/components/epic/DecisionDiff.tsx`.
-- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/a9894e58-D8-arquivar-o-tecnico-preservando-a-unicida.md`.
+- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/a9894e58-D8-arquivar-o-tecnico-preservando-a-unicida.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

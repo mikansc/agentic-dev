@@ -24,7 +24,7 @@
 ### CA02 - Reiniciar a partir do passo `idx` preservando passos anteriores e usando versão atual do agente
 - **Dado** um card não arquivado onde todos os passos `< idx` terminaram com `success` e a definição de `agent_id` naquela posição da coluna permanece inalterada,
 - **Quando** o usuário aciona **Reiniciar** (`↺`) no passo `idx` (`POST .../steps/{idx}/restart` com `{agent_id}`),
-- **Então** o backend preserva histórico/consumo dos passos `0..idx-1`, injeta `previous_output` do passo `idx-1` se `chain_previous = true`, instancia novos `AgentRun` usando a definição **atual** do catálogo (`version` atualizado) a partir de `idx` e despacha ao Runner (ou salva `resume_step_index = idx` na fila de vagas).
+- **Então** o backend preserva histórico/consumo dos passos `0..idx-1`, injeta `previous_output` do passo `idx-1` se `chain_previous = true`, instancia novos `AgentRun` usando a definição **atual** do catálogo (`version` atualizado, incluindo `effort` em `StepSpec` e `agent_snapshot`) a partir de `idx` e despacha ao Runner (ou salva `resume_step_index = idx` na fila de vagas).
 
 ### CA03 - Controle da flag `agentic_execution` e disparo manual (`run` / `retry`)
 - **Dado** um card em `queued`/`waiting_slot` ou `idle` com agentes na coluna,

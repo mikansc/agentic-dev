@@ -19,7 +19,7 @@
 ### CA01 - Aprovação com seleção de quadro Kanban e preparação no Runner
 - **Dado** um épico ativo em `planning`, sem `product_in_review` nem rodada aberta, com todas as decisões ativas aprovadas e `revision` atualizada,
 - **Quando** o usuário aciona **Aprovar épico**, escolhe o quadro destino no `ApproveDialog` e confirma (`POST .../approve`),
-- **Então** o épico vai para `preparing`, os runners do aprovador criam a worktree `/epics/<epic_id>`, a branch `epic/<id8>-<slug>`, gravam deterministicamente as ADRs em `<adr_dir>/<id8>-<key>-<slug>.md`, abrem o PR draft via `gh` e disparam `generate_cards` (`scope = "all"`).
+- **Então** o épico vai para `preparing`, os runners do aprovador criam a worktree `/epics/<epic_id>`, a branch `epic/<id8>-<slug>`, gravam deterministicamente as ADRs em `<adr_dir>/<id8>-<key>-<slug>.md`, abrem o PR draft via `gh` e disparam `generate_cards` (`scope = "all"`, levando `StepSpec.effort` e registrando `effort` no `agent_snapshot` do `AgentRun`).
 
 ### CA02 - Geração automática de cards rastreáveis no Backlog
 - **Dado** a resposta do agente `card_generation` (recuperada via `Instructor`/`LiteLLM` se necessário),
@@ -39,8 +39,9 @@
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Decisão em `Revisar`, rodada aberta ou revisão desatualizada:** Aprovação recusada com `409 epic_state` / `409 round_open` / `409 technical_changed`.
 - **CB02 - Falha no `git`/`gh`, setup de worktree ou agente:** Épico registra `prepare_failed` e exibe `prepare_error` acionável para retry seguro.
+- **CB03 - Runner legado (`protocol_version < 12`) em `generate_cards` com `effort`:** O `AgentRun` recebe `RunWarning` `effort_ignored` e a plataforma transmite aviso ao vivo via `EPIC_LOG` sem bloquear a geração de cards.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Fluxo completo `approve -> prepare -> generate_cards -> executing`, ADRs determinísticas em `adr_dir`, `prepare/retry`, geração incremental `scope = "changed"` e `type = "task"`.
+- **Critérios de Verificação:** Fluxo completo `approve -> prepare -> generate_cards -> executing`, ADRs determinísticas em `adr_dir`, `prepare/retry`, geração incremental `scope = "changed"`, `effort` em `EPIC_DISPATCH`/`agent_snapshot` e `type = "task"`.
 - **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/services/epic_execution.py`, `runner/agentic_runner/executor.py`, `frontend/src/components/epic/ApproveDialog.tsx`, `frontend/src/components/epic/TasksTab.tsx`.
-- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`.
+- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

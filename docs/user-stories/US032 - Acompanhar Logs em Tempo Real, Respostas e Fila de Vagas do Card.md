@@ -24,7 +24,7 @@
 ### CA02 - Inspeção estruturada de `CardRuns` e `CardChain`
 - **Dado** a aba **Respostas** e a faixa superior `CardChain`,
 - **Quando** carrega `GET /cards/{id}/runs` e `GET /cards/{id}/chain` (ou via MCP `list_card_runs` / `get_card_chain` por UUID ou chave `PREFIX-N`),
-- **Então** exibe cada passo com `agent_snapshot` (nome, versão, quadro), resposta em Markdown, skills usadas, avisos (`write_attempt`, `permission_denied`, `handoff_retried`, `handoff_normalized`, `chain_input_truncated`) e tokens/custo linkáveis à chamada individual.
+- **Então** exibe cada passo com `agent_snapshot` (nome, badge de `effort` quando configurado, versão, quadro), resposta em Markdown, skills usadas, avisos (`write_attempt`, `permission_denied`, `handoff_retried`, `handoff_normalized`, `chain_input_truncated`, `effort_ignored`) e tokens/custo linkáveis à chamada individual.
 
 ### CA03 - Posição FIFO visível quando aguardando vaga (`waiting_slot`)
 - **Dado** múltiplos jobs ativos atingindo `max_parallel` do Runner para aquele projeto,
@@ -38,8 +38,9 @@
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Exclusão concorrente do card (`CARD_DELETED`):** Se outro usuário excluir o card com `LogViewer` aberto, o modal fecha automaticamente.
 - **CB02 - Queda temporária de `/ws/clients`:** `OperationsStrip` indica `Reconectando…` e ressincroniza ao reconectar.
+- **CB03 - Passo com `effort` despachado a runner `< v12`:** A plataforma grava `RunWarning` `effort_ignored` já no `AgentRun` pendente (preservado após `AGENT_RUN_FINISHED`) e persiste uma linha `LogStream.SYSTEM` em `AgentRunLog` (`"O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."`), além do evento `CARD_LOG`.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Merge sem duplicatas de logs persistidos + `LOG_STREAM`, cards de runs com warnings/snapshot/uso, fila FIFO com `SLOT_QUEUE` e tools MCP equivalentes.
-- **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/api/v1/projects.py`, `backend/app/api/websocket.py`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/hooks/logStore.ts`, `frontend/src/hooks/useSlotQueue.ts`.
-- **Specs e ADRs Associados:** `specs/001-core-platform/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`.
+- **Critérios de Verificação:** Merge sem duplicatas de logs persistidos + `LOG_STREAM`, cards de runs com warnings/snapshot (incluindo `effort` e `effort_ignored`)/uso, fila FIFO com `SLOT_QUEUE` e tools MCP equivalentes.
+- **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/api/v1/projects.py`, `backend/app/api/websocket.py`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/components/runs/AgentRunList.tsx`, `frontend/src/hooks/logStore.ts`, `frontend/src/hooks/useSlotQueue.ts`.
+- **Specs e ADRs Associados:** `specs/001-core-platform/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

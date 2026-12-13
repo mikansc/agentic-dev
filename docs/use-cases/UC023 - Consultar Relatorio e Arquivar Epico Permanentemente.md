@@ -31,7 +31,7 @@
 3. O backend valida `ensure_active` e `_ensure_idle` (verificando ausência de `AgentRun` pendentes/em curso e cards em `running`/`queued`/`waiting_slot`).
 4. O backend executa atualização condicional (`WHERE archived_at IS NULL`), insere evento em `epic_archive_events`, constrói o relatório completo (`epic_report.build_report`), grava o JSON em `epics.report_snapshot` e comita tudo na mesma transação.
 5. O backend emite `EPIC_UPDATED` (`archived: true`) e envia `WORKTREE_RELEASE` aos runners para remover worktrees do épico e dos seus cards.
-6. Ao abrir um épico na aba **Arquivo** (`/projects/:id/epics/archive` → `/epics/:epicId`), `EpicPage` renderiza `EpicReport` com motivo, PRD, épico técnico, resumo das execuções, último resultado de cada agente e lista de cards, oferecendo botão **Imprimir** (`window.print()`) para geração de PDF pelo navegador.
+6. Ao abrir um épico na aba **Arquivo** (`/projects/:id/epics/archive` → `/epics/:epicId`), `EpicPage` renderiza `EpicReport` com motivo, PRD, épico técnico, resumo das execuções, último resultado de cada agente (incluindo eventual `effort` do snapshot em `RunResult` e aviso `effort_ignored`) e lista de cards, oferecendo botão **Imprimir** (`window.print()`) para geração de PDF pelo navegador.
 
 ## 6. Fluxos Alternativos
 - **FA01 - Consulta de relatório de épico ainda ativo vs arquivado (`GET .../report`):**
@@ -57,4 +57,4 @@
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}/epics/archived`, `GET .../report`, `POST .../archive`, `POST .../unarchive`, MCP `list_epics`, `get_epic_report`, `archive_epic`, WS `EPIC_UPDATED`, `WORKTREE_RELEASE`.
 - **Modelos / Tabelas Principais:** `epics` (`report_snapshot`), `epic_archive_events`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_archive.py`, `backend/app/services/epic_report.py`, `backend/app/schemas/epic_report.py`, `frontend/src/components/epic/ArchiveDialog.tsx`, `frontend/src/components/epic/EpicReport.tsx`, `frontend/src/components/epic/EpicActions.tsx`.
-- **Specs e ADRs Relacionados:** `specs/004-archive-delete-deliveries/spec.md`, `specs/004-archive-delete-deliveries/adr-0003-delivery-archive-and-permissions.md`, `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md`, `specs/029-epics-replace-deliveries/spec.md`.
+- **Specs e ADRs Relacionados:** `specs/004-archive-delete-deliveries/spec.md`, `specs/004-archive-delete-deliveries/adr-0003-delivery-archive-and-permissions.md`, `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md`, `specs/029-epics-replace-deliveries/spec.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

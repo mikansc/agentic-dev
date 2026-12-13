@@ -18,17 +18,17 @@
 ## 4. Pós-condições
 - **Em caso de sucesso:**
   - Turno executado no runner na worktree `<data-dir>/worktrees/<project_id>/discover` (checkout destacado atualizado antes do turno, sem ocupar vaga de `max_parallel`).
-  - Resposta do agente gravada como `DiscoverMessage` do tipo `text` ou `questions` (2 a 4 opções, recomendada marcada, única/múltipla escolha), `agent_session_id` atualizado para futuros `--resume` e consumo gravado em `usage_records` (além de possível registro `Plataforma` se houve normalização estruturada).
-  - Eventos `DISCOVER_LOG` (streaming de atividade) e `DISCOVER_UPDATED` enviados aos navegadores.
+  - Resposta do agente gravada como `DiscoverMessage` do tipo `text` ou `questions` (2 a 4 opções, recomendada marcada, única/múltipla escolha), `DiscoverTurn.agent_snapshot` registrando a configuração vigente (incluindo `effort`, exposto em `IdeaTurnRead.effort`), `agent_session_id` atualizado para futuros `--resume` e consumo gravado em `usage_records` (além de possível registro `Plataforma` se houve normalização estruturada).
+  - Eventos `DISCOVER_LOG` (streaming de atividade e eventual aviso ao vivo de esforço ignorado em runner `< v12`) e `DISCOVER_UPDATED` enviados aos navegadores.
 - **Em caso de falha / cancelamento:**
   - Turno marcado como `failed` ou `cancelled`; mensagem de erro gravada (se falha) e mensagem disparadora marcada como `failed`/`interrupted` para permitir nova tentativa.
 
 ## 5. Fluxo Principal
 1. O usuário abre a conversa (`/projects/:id/discover/:ideaId`) e acompanha as mensagens em `ChatThread`.
-2. Enquanto o agente trabalha, `ThinkingIndicator` exibe atividade ao vivo via `DISCOVER_LOG` e botão **Interromper**.
+2. Enquanto o agente trabalha, `ThinkingIndicator` exibe atividade ao vivo via `DISCOVER_LOG`, o badge de `effort` registrado no snapshot do turno (quando configurado) e o botão **Interromper**.
 3. Quando o agente envia um envelope `questions`, `QuestionCard` exibe até 4 perguntas estruturadas (opções com descrição, recomendação marcada, seleção única ou múltipla e campo "Outro"). Enquanto houver perguntas pendentes não respondidas, o campo de texto livre (`ChatInput`) fica bloqueado.
 4. O usuário preenche todas as perguntas e envia via `POST /api/v1/ideas/{idea_id}/answers`.
-5. O backend valida todas as respostas (`_validate_answers`), marca o card de perguntas como `answered: true`, cria uma `DiscoverMessage` (`kind = "answers"`) com o texto renderizado, inicia um `DiscoverTurn` e envia `DISCOVER_DISPATCH` ao runner do usuário (incluindo `session_id` e `transcript` completo para fallback).
+5. O backend valida todas as respostas (`_validate_answers`), marca o card de perguntas como `answered: true`, cria uma `DiscoverMessage` (`kind = "answers"`) com o texto renderizado, inicia um `DiscoverTurn` e envia `DISCOVER_DISPATCH` ao runner do usuário (incluindo `step` com `effort`, `session_id` e `transcript` completo para fallback).
 6. No runner, o agente lê a worktree `/discover` em modo estritamente somente leitura (`WorkspaceGuard`), retoma a sessão (`--resume`) ou usa `transcript` se a sessão não existir naquela máquina/harness, e retorna `DISCOVER_FINISHED`.
 7. O backend interpreta a resposta (`text` ou `questions`); se houver tentativa identificável de JSON malformado, aciona `normalize_discover_envelope` (`Instructor` + `LiteLLM`), grava a mensagem final, atualiza `agent_session_id`, registra uso e transmite `DISCOVER_UPDATED`.
 8. Quando não há perguntas pendentes, o usuário envia mensagens livres via `POST /api/v1/ideas/{idea_id}/messages` repetindo os passos 5–7.
@@ -40,7 +40,9 @@
 - **FA02 - Tentar novamente última mensagem ou turno que falhou:**
   1. Se o último turno `chat` falhou (`retry_turn` ou `retry_message`), o usuário aciona retry sem criar novo histórico duplicado; no `retry_turn`, a mensagem de erro anterior é arquivada (`archived_at`) antes de redisparar.
 - **FA03 - Troca de máquina ou de harness entre turnos:**
-  1. Como o runner recebe sempre `session_id` e `transcript`, se a sessão não existir na máquina atual (ou o harness do agente tiver mudado), o runner descarta `--resume`, reenvia o histórico salvo (`session_reset = true`) e inicia nova sessão contínua.
+  1. Como o runner recebe sempre `session_id` e `transcript`, se a sessão não existir na máquina atual (ou se `harness`, `model` ou `provider_profile_id` do agente tiverem mudado), o runner descarta `--resume`, reenvia o histórico salvo (`session_reset = true`) e inicia nova sessão contínua. Alterar apenas `agent.effort` preserva a sessão `--resume`.
+- **FA04 - Runner legado (`protocol_version < 12`) com `effort` configurado:**
+  1. Quando o turno com `effort` configurado é despachado para runner anterior ao protocolo 12, o turno executa normalmente com o padrão da CLI e o backend transmite apenas ao vivo em `DISCOVER_LOG` a linha `"O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."` (sem persistência em banco, pois Discover não possui `AgentRun`).
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
@@ -56,9 +58,10 @@
 - **RN01:** Cada ideia executa no máximo um turno por vez (`active_turn_id`), sempre nas máquinas do usuário que enviou a mensagem/resposta daquele turno.
 - **RN02:** O trabalho roda na worktree dedicada `<data-dir>/worktrees/<project_id>/discover` (checkout destacado do branch padrão atualizado antes do turno), sem interferir nem disputar vagas (`max_parallel`) com os cards do Kanban.
 - **RN03:** Respostas em texto livre não disparam `Instructor`/`LiteLLM`; a normalização estruturada só atua quando há tentativa identificável de JSON estruturado (`looks_like_json_attempt`) que falhou na leitura direta.
+- **RN04:** `IdeaTurnRead.effort` lê o valor congelado em `DiscoverTurn.agent_snapshot`, mantendo fidelidade ao que foi despachado mesmo após edições posteriores no agente.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/ideas/{idea_id}`, `POST /api/v1/ideas/{idea_id}/messages`, `POST /api/v1/ideas/{idea_id}/answers`, `POST /api/v1/ideas/{idea_id}/turns/{turn_id}/cancel`, `POST /api/v1/ideas/{idea_id}/turns/{turn_id}/retry`, `POST /api/v1/ideas/{idea_id}/messages/{message_id}/retry`, MCP `get_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, WS `DISCOVER_DISPATCH`, `DISCOVER_FINISHED`, `DISCOVER_LOG`, `DISCOVER_UPDATED`, `JOB_CANCEL`.
 - **Modelos / Tabelas Principais:** `discover_ideas`, `discover_messages`, `discover_turns`, `usage_records`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/discover_envelope.py`, `runner/agentic_runner/discover_worktree.py`, `runner/agentic_runner/executor.py`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/discover/QuestionCard.tsx`, `frontend/src/components/discover/ThinkingIndicator.tsx`.
-- **Specs e ADRs Relacionados:** `specs/019-product-discover-flow/spec.md`, `specs/019-product-discover-flow/adr-0012-discover-sessions.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`.
+- **Specs e ADRs Relacionados:** `specs/019-product-discover-flow/spec.md`, `specs/019-product-discover-flow/adr-0012-discover-sessions.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

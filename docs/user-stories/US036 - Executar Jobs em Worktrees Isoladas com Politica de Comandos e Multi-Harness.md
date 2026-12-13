@@ -30,18 +30,20 @@
 ### CA03 - Roteamento e compatibilidade multi-harness e falha antecipada
 - **Dado** passos com diferentes harnesses no catálogo (`claude`, `agy`) ou `agent.command` fixo (e possível `AGENTIC_AGENT_COMMAND` em `claude`),
 - **Quando** o backend despacha ou o Runner executa,
-- **Então** o backend verifica `required_harnesses` nos Runners online do usuário (falhando cedo se ausente), injeta `agent_env` em memória sem persistir/logar segredos (`redact_secrets`), usa `--setting-sources project,local` em escrita `claude` para ignorar hooks locais (`~/.claude`), falha passos `can_write = true` que violarem `write.deny` e trunca `previous_output` em 100k chars com aviso `chain_input_truncated`.
+- **Então** o backend verifica `required_harnesses` nos Runners online do usuário (falhando cedo se ausente), injeta `agent_env` em memória sem persistir/logar segredos (`redact_secrets`), valida e envia `--effort <nível>` logo após `--model` em `ClaudeAdapter`/`AgyAdapter` além de exportar `AGENTIC_AGENT_EFFORT` a todo processo de agente, usa `--setting-sources project,local` em escrita `claude` para ignorar hooks locais (`~/.claude`), falha passos `can_write = true` que violarem `write.deny` e trunca `previous_output` em 100k chars com aviso `chain_input_truncated`.
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Nenhum trabalho de agente ocorre diretamente dentro de `<raiz>/<repo>`.
 - **RN02:** Passos com `agent.command` fixo rodam diretamente sem exigir binário de harness CLI; erros de sintaxe ou conflito em `permissions.toml` abortam a inicialização do Runner (código 2).
 - **RN03:** `WorkspaceGuard` ignora arquivos listados em `.gitignore` ao verificar/restaurar sujeira da worktree.
+- **RN04:** O campo `StepSpec.effort` (protocolo v12) é aditivo e validado contra `CLI_EFFORT_LEVELS` (`low`, `medium`, `high`, `xhigh`, `max`), recusando valores iniciados por `-` ou não suportados (`validate_effort`); runners `v9`–`v11` ignoram a chave e executam no padrão da CLI.
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Clone ausente ou corrompido na hora do job:** Runner reporta `CLONE_MISSING` (`clone_missing`) devolvendo o item a `waiting_clone`.
 - **CB02 - Vazamento de segredos em logs:** Variáveis temporárias de provedor (`ANTHROPIC_AUTH_TOKEN`, etc.) nunca são gravadas em banco nem aparecem em logs (`redact_secrets`).
+- **CB03 - Prevenção de injeção de flags via `effort`:** `validate_effort` rejeita níveis desconhecidos ou iniciados com `-` antes de montar argumentos de linha de comando para `claude` ou `agy`.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Isolamento de worktrees, política `read_only`/`write.deny` em `claude`/`agy`, `WorkspaceGuard` com `write_attempt`, `worktree_setup_command`, validação prévia de harness e limpeza `WORKTREE_RELEASE`.
+- **Critérios de Verificação:** Isolamento de worktrees, política `read_only`/`write.deny` em `claude`/`agy`, `--effort` em `claude`/`agy` e variável `AGENTIC_AGENT_EFFORT`, `WorkspaceGuard` com `write_attempt`, `worktree_setup_command`, validação prévia de harness e limpeza `WORKTREE_RELEASE`.
 - **Referências no Código:** `runner/agentic_runner/executor.py`, `runner/agentic_runner/job_worktrees.py`, `runner/agentic_runner/tools/command_policy.py`, `runner/agentic_runner/tools/workspace_guard.py`, `runner/agentic_runner/harnesses/`, `backend/app/core/harnesses.py`.
-- **Specs e ADRs Associados:** `specs/003-write-agent-permissions/adr-0002-write-agent-permissions.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `specs/032-runner-command-policy/adr-0020-runner-command-policy.md`, `specs/035-multi-cli-harnesses/adr-0022-multi-cli-harnesses.md`.
+- **Specs e ADRs Associados:** `specs/003-write-agent-permissions/adr-0002-write-agent-permissions.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `specs/032-runner-command-policy/adr-0020-runner-command-policy.md`, `specs/035-multi-cli-harnesses/adr-0022-multi-cli-harnesses.md`, `docs/adr/f075e931-D1-niveis-de-esforco-declarados-no-registry.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

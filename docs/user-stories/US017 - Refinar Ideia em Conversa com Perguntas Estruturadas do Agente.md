@@ -23,13 +23,13 @@
 
 ### CA02 - Execução em tempo real com streaming de logs e cancelamento
 - **Dado** um turno ativo em andamento no Runner do usuário na worktree dedicada `<data-dir>/worktrees/<project_id>/discover`,
-- **Quando** o usuário acompanha o indicador `ThinkingIndicator` via `DISCOVER_LOG` e opcionalmente clica em **Interromper**,
+- **Quando** o usuário acompanha o indicador `ThinkingIndicator` via `DISCOVER_LOG` (exibindo eventual badge de `effort` do snapshot do turno) e opcionalmente clica em **Interromper**,
 - **Então** o sistema envia `JOB_CANCEL` (ou encerra `waiting_clone` diretamente), marca o turno como `cancelled` e marca a mensagem disparadora como `interrupted` liberando nova tentativa.
 
 ### CA03 - Portabilidade de sessão entre máquinas e harnesses e normalização estruturada
 - **Dado** troca de máquina de Runner ou alteração do harness do agente entre turnos, ou saída JSON malformada com tentativa identificável de estrutura (`looks_like_json_attempt`),
 - **Quando** o próximo turno executa ou conclui,
-- **Então** o Runner utiliza `transcript` completo quando `--resume` local não existe (`session_reset = true`), e o backend aciona `normalize_discover_envelope` via `Instructor` + `LiteLLM` sem perder respostas válidas.
+- **Então** o Runner utiliza `transcript` completo quando `--resume` local não existe (`session_reset = true`), mantém `--resume` intacto se apenas `agent.effort` mudou entre turnos, e o backend aciona `normalize_discover_envelope` via `Instructor` + `LiteLLM` sem perder respostas válidas.
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Cada ideia executa no máximo um turno ativo por vez (`409 turn_in_progress`), sempre nas máquinas de Runner do usuário que disparou o turno.
@@ -39,8 +39,9 @@
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Respostas inválidas em `QuestionCard` (`422 answers_invalid`):** Pergunta sem resposta, opção inexistente ou múltiplas opções em pergunta única retornam erros por índice.
 - **CB02 - Ideia já fechada ou descartada (`409 idea_not_refining`):** Qualquer envio de mensagem ou resposta é bloqueado preservando a trilha somente leitura.
+- **CB03 - Runner legado (`protocol_version < 12`) com `effort` configurado:** O turno executa com o padrão da CLI e o backend transmite aviso apenas ao vivo via `DISCOVER_LOG` (`"O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."`).
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Loop completo mensagem/perguntas, bloqueio de chat com perguntas abertas, streaming `DISCOVER_LOG`, cancelamento, fallback via `transcript` e normalização estruturada.
-- **Referências no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/discover_envelope.py`, `runner/agentic_runner/discover_worktree.py`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/discover/QuestionCard.tsx`.
-- **Specs e ADRs Associados:** `specs/019-product-discover-flow/spec.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`.
+- **Critérios de Verificação:** Loop completo mensagem/perguntas, bloqueio de chat com perguntas abertas, badge de `effort` em `ThinkingIndicator`, streaming `DISCOVER_LOG`, cancelamento, fallback via `transcript`, preservação de `--resume` ao mudar apenas `effort` e normalização estruturada.
+- **Referências no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/discover_envelope.py`, `runner/agentic_runner/discover_worktree.py`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/discover/QuestionCard.tsx`, `frontend/src/components/discover/ThinkingIndicator.tsx`.
+- **Specs e ADRs Associados:** `specs/019-product-discover-flow/spec.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

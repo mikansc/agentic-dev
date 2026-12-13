@@ -23,7 +23,7 @@
 - **Em caso de sucesso:**
   - `set_agentic_execution(false)` enquanto em `queued` ou `waiting_slot` retira imediatamente o card da fila voltando para `idle`; desligar enquanto `running` deixa o job terminar e bloqueia apenas futuros avanços automáticos.
   - `run` e `retry` disparam a cadeia completa desde o índice `0` (diferença: `retry` vincula `retry_of_run_id` aos runs anteriores da coluna).
-  - `restart_step` cria execução a partir de `step_index`, injetando a resposta anterior (`previous_output` caso `chain_previous = true`) e usando a versão **atual** do agente no catálogo; se não houver runner/vaga, salva `resume_step_index = step_index`.
+  - `restart_step` cria execução a partir de `step_index`, injetando a resposta anterior (`previous_output` caso `chain_previous = true`) e usando a versão **atual** do agente no catálogo (incluindo `effort` vigente em `StepSpec` e `agent_snapshot`); se não houver runner/vaga, salva `resume_step_index = step_index`.
   - `cancel` / `stop_step` envia `JOB_CANCEL` ao runner (se em execução), encerra runs pendentes/em curso como `cancelled` e libera o slot na fila.
 - **Em caso de falha:**
   - Compare-and-set no banco impede duplo disparo concorrente em `run` ou `restart_step` (`409 Conflict` / `card_busy`).
@@ -56,7 +56,7 @@
 
 ## 8. Regras de Negócio
 - **RN01:** O parâmetro `agentic_execution` controla apenas disparos **automáticos** (entrada em coluna e `auto_advance`); `run`, `retry` e `restart_step` executam normalmente mesmo com a flag desligada.
-- **RN02:** Reiniciar a partir do passo `N > 0` preserva o histórico e consumo dos passos `0..N-1`, reusa a resposta do passo `N-1` (se encadeado) e utiliza a definição mais recente do agente no catálogo.
+- **RN02:** Reiniciar a partir do passo `N > 0` preserva o histórico e consumo dos passos `0..N-1`, reusa a resposta do passo `N-1` (se encadeado) e utiliza a definição mais recente do agente no catálogo (incluindo `model_id`, `effort`, `prompt`, `skills`, `command` e `can_write`).
 - **RN03:** O runner nunca recebe o handoff da coluna anterior em restarts parciais (`start_index > 0`), pois o handoff é entregue apenas ao passo `0`.
 
 ## 9. Contratos e Referências Técnicas
