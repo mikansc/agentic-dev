@@ -618,6 +618,8 @@ def test_archive_broadcasts_epic_updated_with_archived_flag(client: TestClient) 
     epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
     base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
+        # Wait for the initial RUNNER_STATUS so add_client() is guaranteed to have completed before mutating.
+        assert ws.receive_json()["type"] == "RUNNER_STATUS"
         client.patch(base, json={"prd": "Scope"})
         updated = receive_until(ws, lambda m: m["type"] == "EPIC_UPDATED")
         assert updated["archived"] is False
@@ -640,6 +642,7 @@ def test_delete_broadcasts_to_clients(client: TestClient) -> None:
     base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}"
     client.post(f"{base}/archive", json={"reason": "Paused"})
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as ws:
+        assert ws.receive_json()["type"] == "RUNNER_STATUS"
         assert client.request("DELETE", base, json={"confirm_title": "D"}).status_code == 204
         deleted = receive_until(ws, lambda m: m["type"] == "EPIC_DELETED")
         assert deleted == {"type": "EPIC_DELETED", "epic_id": epic["id"]}
