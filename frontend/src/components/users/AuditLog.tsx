@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ErrorText, Muted, PaginationBar, Table, TableContainer, Td, Th } from '../../components/ui';
+import { ErrorText, Muted, PaginationBar, Table, TableContainer, Td, Th } from '../ui';
 import { useAuditEvents } from '../../hooks/useUsers';
 import { LOGIN_ERRORS } from '../../pages/LoginPage';
 import { errorMessage } from '../../services/api';
