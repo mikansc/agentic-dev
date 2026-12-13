@@ -375,6 +375,8 @@ export interface EpicSummary {
   /** Cards of the epic, and how many are done (archived after Production). */
   cards_total: number;
   cards_done: number;
+  /** The product conversation is reopened: technical actions and archiving wait for a new PRD. */
+  product_in_review: boolean;
   /** Set while the epic is archived (read-only); all three are null otherwise. */
   archived_at: string | null;
   archived_by: string | null;
