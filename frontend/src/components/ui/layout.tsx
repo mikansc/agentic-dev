@@ -52,7 +52,7 @@ export const Row = styled.div<RowProps>`
 export const PAGE_MAX_WIDTH = 1280;
 
 /**
- * Container central das páginas: limita o conteúdo a 1000px e o centraliza
+ * Container central das páginas: limita o conteúdo a 1280px e o centraliza
  * na área de scroll, separando os blocos verticais com o gap do shell.
  */
 export const PageContainer = styled.div`

@@ -30,5 +30,7 @@ describe('UsageAgentTable', () => {
       'v325US$ 0,16',
       'v215US$ 0,21',
     ]);
-  });
+    // Rendering the table under the full suite contends with the other vmThreads workers; the
+    // default 5 s is not enough on slower machines even though the test takes ~2 s alone.
+  }, 15_000);
 });
