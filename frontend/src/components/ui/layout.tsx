@@ -129,7 +129,8 @@ export interface InsetCardProps {
  * Bloco embutido com superfície elevada, borda, raio `md` e padding `space(3)`.
  *
  * É polimórfico: renderiza `div` por padrão e aceita `as={Link}` para ser um
- * cartão-link sem duplicar o visual. `$interactive` acrescenta o contorno
+ * cartão-link sem duplicar o visual — a base herda a tinta do contexto e
+ * remove o sublinhado global do link. `$interactive` acrescenta o contorno
  * `primary` no hover e o foco visível; `$align`, `$width` e `$minHeight`
  * normalizam alinhamento, largura e altura mínima (números em px).
  */
@@ -141,6 +142,8 @@ export const InsetCard = styled.div<InsetCardProps>`
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.md};
   background: ${({ theme }) => theme.colors.surfaceRaised};
+  color: inherit;
+  text-decoration: none;
   ${({ $align }) =>
     $align !== undefined &&
     css`
