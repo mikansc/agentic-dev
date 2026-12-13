@@ -15,6 +15,8 @@ export interface ButtonStyleProps {
   $variant?: ButtonVariant;
   /** Tamanho do controle. Padrão: `md` (padding 6px 12px, 14px). */
   $size?: ButtonSize;
+  /** Ocupa 100% da largura disponível. Padrão: `false`. */
+  $block?: boolean;
 }
 
 /**
@@ -59,6 +61,11 @@ export const buttonStyles = css<ButtonStyleProps>`
       font-size: ${theme.fontSize.base};
     `;
   }}
+  ${({ $block }) =>
+    $block &&
+    css`
+      width: 100%;
+    `}
   ${({ $variant, theme }) =>
     $variant === 'primary' &&
     css`
