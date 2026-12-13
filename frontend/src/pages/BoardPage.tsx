@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import styled from 'styled-components';
@@ -11,7 +11,7 @@ import { EpicFilterSelect } from '../components/kanban/EpicFilterSelect';
 import { RunnerOfflineBanner } from '../components/kanban/RunnerOfflineBanner';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { useShell } from '../components/layout/ShellContext';
-import { Badge } from '../components/ui';
+import { Badge, Notice } from '../components/ui';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
@@ -20,16 +20,6 @@ import { api, errorMessage } from '../services/api';
 import { Button, ErrorText, Muted } from '../components/ui';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
-
-const Notice = styled.p`
-  margin: 0 0 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.primaryMuted};
-`;
 
 /** One row, one primary action: the board selector on the left, "Novo card" as the single focal action (F7). */
 const HeaderRow = styled.div`
@@ -111,11 +101,8 @@ export function BoardPage() {
   return (
     <>
       {notFound && (
-        <Notice role="status">
+        <Notice $tone="warning" role="status" onDismiss={() => setNotFound(false)}>
           {BOARD_NOT_FOUND}
-          <Button type="button" $variant="ghost" aria-label="Fechar aviso" onClick={() => setNotFound(false)}>
-            <X size={12} />
-          </Button>
         </Notice>
       )}
       <HeaderRow>
