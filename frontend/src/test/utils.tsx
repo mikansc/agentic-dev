@@ -22,8 +22,8 @@ export function setupUser(options: Options = {}) {
 
 interface RenderOptions {
   client?: QueryClient;
-  /** Wraps the tree in a MemoryRouter starting at this URL. */
-  route?: string;
+  /** Wraps the tree in a MemoryRouter starting at this URL or location entry. */
+  route?: string | { pathname: string; state?: unknown };
   /** Renders `ui` as the element of a route with this pattern (needs `route`). */
   path?: string;
 }

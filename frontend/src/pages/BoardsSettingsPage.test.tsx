@@ -40,6 +40,21 @@ describe('BoardsSettingsPage (feature 026)', () => {
     expect(items[1]).toHaveAttribute('href', '/projects/p1/settings/boards/SPEC');
   });
 
+  it('announces the loading state while the boards are fetched', () => {
+    vi.spyOn(api, 'listBoards').mockReturnValue(new Promise(() => {}));
+    render();
+    expect(screen.getByText('Carregando quadros…').closest('[role="status"]')).not.toBeNull();
+  });
+
+  it('warns and announces when the edit page redirects back with a missing board', async () => {
+    renderWithProviders(withProject(<BoardsSettingsPage />), {
+      route: { pathname: '/projects/p1/settings/boards', state: { notFound: true } },
+      path: '/projects/:projectId/settings/boards',
+    });
+    const warning = await screen.findByText('Quadro não encontrado.');
+    expect(warning.closest('[role="status"]')).not.toBeNull();
+  });
+
   it('starts on the name and returns the focus to the button on close', async () => {
     render();
     const open = await screen.findByRole('button', { name: /novo quadro/i });
