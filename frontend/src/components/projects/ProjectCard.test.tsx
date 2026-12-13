@@ -5,13 +5,21 @@ import { ProjectCard } from './ProjectCard';
 describe('ProjectCard', () => {
   it('links to the project board and shows its repository', () => {
     renderWithProviders(
-      <ProjectCard project={makeProject({ id: 'p9', name: 'Beta', repo_url: 'https://github.com/acme/beta' })} />,
+      <ProjectCard
+        project={makeProject({
+          id: 'p9',
+          name: 'Beta',
+          repo_url: 'https://github.com/acme/beta',
+          description: 'Portal do cliente',
+        })}
+      />,
       { route: '/' },
     );
     const link = screen.getByRole('link');
     expect(link).toHaveAttribute('href', '/projects/p9/board');
     expect(screen.getByText('Beta')).toBeInTheDocument();
     expect(screen.getByText('https://github.com/acme/beta')).toBeInTheDocument();
+    expect(screen.getByText('Portal do cliente')).toBeInTheDocument();
   });
 
   it('marks a recent project', () => {
