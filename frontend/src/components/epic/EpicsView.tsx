@@ -9,6 +9,7 @@ import { api, errorMessage } from '../../services/api';
 import { authorLabel } from '../../services/authorship';
 import { Button, ErrorText, Input, Label, Muted, Panel, ProgressBar, Stack, Table, TableContainer, Td, TextArea, Th } from '../../styles/ui';
 import type { EpicSummary } from '../../types/api';
+import { EpicRowActions } from './EpicRowActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
 
 const Progress = styled.div`
@@ -149,6 +150,7 @@ export function EpicsView({ projectId, tab }: Props) {
                   <Th>Épico</Th>
                   <Th>Estado</Th>
                   <Th>Progresso</Th>
+                  {tab === 'active' && <Th aria-label="Ações" />}
                   {tab === 'archive' && <Th>Arquivado</Th>}
                 </tr>
               </thead>
@@ -169,6 +171,11 @@ export function EpicsView({ projectId, tab }: Props) {
                     <Td>
                       <EpicProgressBar done={epic.cards_done} total={epic.cards_total} />
                     </Td>
+                    {tab === 'active' && (
+                      <Td>
+                        <EpicRowActions epic={epic} />
+                      </Td>
+                    )}
                     {tab === 'archive' && (
                       <Td>
                         <Muted>
