@@ -156,6 +156,39 @@ export function SmartLink({ to, href, external, children, ...rest }: SmartLinkPr
   );
 }
 
+/** Cor do texto de `IconLink`. */
+export type IconLinkTone = 'primary' | 'muted';
+
+/** Tamanho do texto de `IconLink`: `sm` (12px) ou `md` (14px). */
+export type IconLinkSize = 'sm' | 'md';
+
+/** Props puramente de estilo de `IconLink`. */
+export interface IconLinkStyleProps {
+  /** Cor do texto; `muted` usa `textMuted`. Padrão: `primary`. */
+  $tone?: IconLinkTone;
+  /** Tamanho do texto. Padrão: `sm` (12px). */
+  $size?: IconLinkSize;
+}
+
+/**
+ * Link de ação com ícone, alinhado em linha.
+ *
+ * Reaproveita `SmartLink` — rotas internas usam `Link` quando há Router,
+ * URLs externas abrem em nova aba e `mailto:` é tratado como externo — e
+ * remove o sublinhado global. O ícone fica ao lado do texto com `gap` de 4px
+ * (`theme.space(1)`) e o texto usa a cor do tom informado.
+ */
+export const IconLink = styled(SmartLink)<IconLinkStyleProps>`
+  display: inline-flex;
+  align-items: center;
+  gap: ${({ theme }) => theme.space(1)};
+  text-decoration: none;
+  color: ${({ theme, $tone = 'primary' }) =>
+    $tone === 'muted' ? theme.colors.textMuted : theme.colors.primary};
+  font-size: ${({ theme, $size = 'sm' }) =>
+    $size === 'md' ? theme.fontSize.base : theme.fontSize.sm};
+`;
+
 /** Quanto tempo o feedback de cópia permanece antes de voltar ao estado inicial. */
 export const COPY_FEEDBACK_MS = 2000;
 

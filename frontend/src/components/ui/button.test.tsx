@@ -12,6 +12,7 @@ import {
   COPY_FEEDBACK_MS,
   CopyButton,
   CopyableCode,
+  IconLink,
   SmartLink,
 } from './button';
 import { setupUser } from '../../test/utils';
@@ -268,6 +269,71 @@ describe('SmartLink', () => {
 
     renderUi(<SmartLink to="/vence" href="/perde">Prioridade</SmartLink>);
     expect(screen.getByRole('link', { name: 'Prioridade' })).toHaveAttribute('href', '/vence');
+  });
+});
+
+describe('IconLink', () => {
+  it('keeps internal navigation working and removes the underline', () => {
+    renderUi(<IconLink to="/projetos">Projetos</IconLink>);
+    const link = screen.getByRole('link', { name: 'Projetos' });
+    expect(link).toHaveAttribute('href', '/projetos');
+    expect(link).not.toHaveAttribute('target');
+
+    const css = cssOf(<IconLink to="/projetos">Projetos</IconLink>);
+    expect(css).toContain('display:inline-flex');
+    expect(css).toContain('align-items:center');
+    expect(css).toContain('gap:4px');
+    expect(css).toContain('text-decoration:none');
+  });
+
+  it('uses the Router Link for internal routes inside a Router', () => {
+    renderUi(
+      <MemoryRouter>
+        <IconLink to="/projetos">Projetos</IconLink>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Projetos' })).toHaveAttribute('href', '/projetos');
+  });
+
+  it('keeps external links opening in a new tab with a safe rel', () => {
+    renderUi(<IconLink href="https://example.com/docs">Documentação</IconLink>);
+    const link = screen.getByRole('link', { name: 'Documentação' });
+    expect(link).toHaveAttribute('href', 'https://example.com/docs');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('defaults to the primary tone and the sm size', () => {
+    const css = cssOf(<IconLink to="/projetos">Projetos</IconLink>);
+    expect(css).toContain('color:#6c8cff');
+    expect(css).toContain('font-size:12px');
+  });
+
+  it('applies the muted tone and the md size', () => {
+    const mutedCss = cssOf(
+      <IconLink to="/projetos" $tone="muted">
+        Projetos
+      </IconLink>,
+    );
+    expect(mutedCss).toContain('color:#8b95a5');
+
+    const mdCss = cssOf(
+      <IconLink to="/projetos" $size="md">
+        Projetos
+      </IconLink>,
+    );
+    expect(mdCss).toContain('font-size:14px');
+  });
+
+  it('does not forward $tone or $size to the DOM', () => {
+    renderUi(
+      <IconLink to="/projetos" $tone="primary" $size="md">
+        Projetos
+      </IconLink>,
+    );
+    const link = screen.getByRole('link', { name: 'Projetos' });
+    expect(link).not.toHaveAttribute('$tone');
+    expect(link).not.toHaveAttribute('$size');
   });
 });
 
