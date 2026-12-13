@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import styled from 'styled-components';
 import { DeleteCloneModal } from '../components/projects/DeleteCloneModal';
 import { RESCAN_LABEL } from '../components/projects/ProjectMachines';
 import { RunnerSetup } from '../components/projects/RunnerSetup';
@@ -26,6 +25,8 @@ import {
   Row,
   SectionHeader,
   Select,
+  Stack,
+  Text,
 } from '../components/ui';
 import type { RunnerMachine, RunnerProject } from '../types/api';
 import { removalReasonText } from '../utils/clone';
@@ -33,27 +34,6 @@ import { formatBytes } from '../utils/formatBytes';
 
 /** The choices of a machine's `max_parallel` (D6). */
 export const MAX_PARALLEL_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
-
-const ProjectItem = styled.li`
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: ${({ theme }) => theme.space(2)} 0;
-  border-top: 1px solid ${({ theme }) => theme.colors.border};
-  &:first-child { border-top: none; }
-  strong { font-size: 14px; }
-`;
-
-const HarnessList = styled.ul`
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  list-style: none;
-  margin: 0;
-  && {
-    padding-left: 0;
-  }
-`;
 
 function lastContact(value: string | null): string {
   return value ? new Date(value).toLocaleString('pt-BR') : 'nunca';
@@ -133,7 +113,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
         <dt>Harnesses CLI</dt>
         <dd>
           {harnesses.length > 0 ? (
-            <HarnessList aria-label={`Harnesses CLI de ${runner.name}`}>
+            <PlainList $inline $gap={2} aria-label={`Harnesses CLI de ${runner.name}`}>
               {harnesses.map((harness) => (
                 <li key={harness}>
                   <Badge $mono $size="sm">
@@ -141,7 +121,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
                   </Badge>
                 </li>
               ))}
-            </HarnessList>
+            </PlainList>
           ) : (
             <Muted>Nenhum CLI detectado no PATH desta máquina.</Muted>
           )}
@@ -149,10 +129,12 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
         <dt>Projetos atendidos</dt>
         <dd>
           {runner.projects.length ? (
-            <ul aria-label={`Projetos atendidos por ${runner.name}`}>
+            <PlainList $divided aria-label={`Projetos atendidos por ${runner.name}`}>
               {runner.projects.map((project) => (
-                <ProjectItem key={project.id}>
-                  <strong>{project.name}</strong>
+                <Stack as="li" $gap={1} key={project.id}>
+                  <Text as="strong" $weight={600} $size="base">
+                    {project.name}
+                  </Text>
                   <InlineCode>{project.path ?? 'pasta raiz desconhecida'}</InlineCode>
                   <Muted>{projectSizeText(project)}</Muted>
                   <Muted>Última atividade: {lastContact(project.last_activity_at)}</Muted>
@@ -164,9 +146,9 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
                       </Button>
                     </Row>
                   )}
-                </ProjectItem>
+                </Stack>
               ))}
-            </ul>
+            </PlainList>
           ) : (
             <Muted>Nenhum clone de projeto encontrado na pasta raiz.</Muted>
           )}
