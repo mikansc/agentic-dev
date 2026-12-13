@@ -20,19 +20,12 @@ import { MessageBubble } from '../components/discover/MessageBubble';
 import { RestartDialog } from '../components/discover/RestartDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
 import { useProjectContext } from '../components/layout/ProjectContext';
-import { Notice } from '../components/ui';
+import { EmptyState, ErrorText, LoadingState, Notice, SmartLink, Stack } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
-import { ErrorText, Muted, Panel } from '../styles/ui';
 import type { DiscoverAnswer, Epic, Idea } from '../types/api';
-
-const Page = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(4)};
-`;
 
 // The card comes first in the DOM; only the grid areas change at the breakpoint, so the chat never remounts.
 const Layout = styled.div`
@@ -54,15 +47,6 @@ const ChatColumn = styled.div`
   display: flex;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(4)};
-`;
-
-const Banner = styled.div`
-  padding: 10px 12px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.success};
-  color: ${({ theme }) => theme.colors.text};
-  font-size: 13px;
-  a { color: ${({ theme }) => theme.colors.primary}; font-weight: 600; margin-left: 6px; }
 `;
 
 const CONFLICT_TEXT: Record<string, string> = {
@@ -130,14 +114,14 @@ export function IdeaChatPage() {
     previous.current = prdStatus;
   }, [prdStatus]);
 
-  if (idea.isLoading) return <Muted>Carregando ideia…</Muted>;
+  if (idea.isLoading) return <LoadingState label="Carregando ideia…" />;
   if (isAxiosError(idea.error) && idea.error.response?.status === 404) {
     return (
-      <Panel>
-        <Muted>
-          Ideia não encontrada. <Link to={projectPath(project.id, 'discover')}>Voltar às ideias</Link>
-        </Muted>
-      </Panel>
+      <EmptyState
+        title="Ideia não encontrada"
+        description="Esta ideia não existe mais ou o endereço está incorreto."
+        action={<SmartLink to={projectPath(project.id, 'discover')}>Voltar às ideias</SmartLink>}
+      />
     );
   }
   if (idea.error || !idea.data) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
@@ -157,7 +141,7 @@ export function IdeaChatPage() {
     chatBlockReason(current) ?? (missing ? <AgentMissingNotice projectId={project.id} /> : null);
 
   return (
-    <Page>
+    <Stack $gap={4}>
       <IdeaHeader idea={current} />
       <Layout>
         <IdeaSideCard
@@ -170,10 +154,9 @@ export function IdeaChatPage() {
         />
         <ChatColumn>
           {prdReady && current.draft && refining && (
-            <Banner role="status">
+            <Notice $tone="success" role="status" action={<Link to={reviewHref}>Revisar PRD</Link>}>
               PRD gerado.
-              <Link to={reviewHref}>Revisar PRD</Link>
-            </Banner>
+            </Notice>
           )}
           <ChatThread
             messages={current.messages}
@@ -224,6 +207,6 @@ export function IdeaChatPage() {
         </ChatColumn>
       </Layout>
       {restartFrom && <RestartDialog ideaId={current.id} messageId={restartFrom} onClose={() => setRestartFrom(null)} />}
-    </Page>
+    </Stack>
   );
 }

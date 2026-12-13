@@ -41,6 +41,17 @@ function conflict(code: string) {
   });
 }
 
+function notFound() {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('404', 'ERR_BAD_REQUEST', config, null, {
+    status: 404,
+    statusText: 'Not Found',
+    headers: {},
+    config,
+    data: { detail: 'não encontrada' },
+  });
+}
+
 const input = () => screen.getByLabelText('Mensagem para o agente');
 const card = () => screen.getByRole('complementary', { name: 'Detalhes da ideia' });
 
@@ -49,6 +60,17 @@ beforeEach(() => {
 });
 
 describe('IdeaChatPage', () => {
+  it('renders an empty state with the way back when the idea does not exist', async () => {
+    vi.spyOn(api, 'getIdea').mockRejectedValue(notFound());
+    vi.spyOn(api, 'getPipeline').mockResolvedValue(pipelineWithDiscover());
+    renderWithProviders(withProject(<IdeaChatPage />, makeProject()), {
+      route: '/projects/p1/discover/missing',
+      path: '/projects/:projectId/discover/:ideaId',
+    });
+    expect(await screen.findByText('Ideia não encontrada')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Voltar às ideias' })).toHaveAttribute('href', '/projects/p1/discover');
+  });
+
   it('shows "Pensando…" and blocks the input while a turn runs', async () => {
     renderPage(makeIdea({ active_turn: makeIdeaTurn(), has_active_turn: true }));
     expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
