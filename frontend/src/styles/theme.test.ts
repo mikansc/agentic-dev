@@ -1,4 +1,4 @@
-import { theme } from './theme';
+import { down, theme, up } from './theme';
 
 type Rgb = [number, number, number];
 
@@ -59,6 +59,19 @@ describe('theme tokens', () => {
       xl: '16px',
       '2xl': '20px',
     });
+  });
+
+  it('exposes the three breakpoint tokens (D2)', () => {
+    expect(theme.breakpoints).toEqual({ sm: 640, md: 720, lg: 900 });
+  });
+
+  it('down() and up() build the full media at-rules (D11)', () => {
+    expect(down('sm')).toBe('@media (max-width: 640px)');
+    expect(down('md')).toBe('@media (max-width: 720px)');
+    expect(down('lg')).toBe('@media (max-width: 900px)');
+    expect(up('sm')).toBe('@media (min-width: 640px)');
+    expect(up('md')).toBe('@media (min-width: 720px)');
+    expect(up('lg')).toBe('@media (min-width: 900px)');
   });
 
   it('exposes z-index, transition and chart tokens', () => {
