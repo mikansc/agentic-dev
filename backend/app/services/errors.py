@@ -141,6 +141,24 @@ class EpicStateError(ConflictError):
     code = "epic_state"
 
 
+class EpicCardAlreadyExistsError(ConflictError):
+    """At most one controller card (type='epic') may be linked to a given epic (RF-03, RNF-01)."""
+
+    code = "epic_card_already_exists"
+
+
+class EpicCompletionBlockedError(ConflictError):
+    """Moving or archiving an epic controller card while its epic is not executing or still has active child cards (D5)."""
+
+    code = "epic_completion_blocked"
+
+
+class EpicCardAgentForbiddenError(ConflictError):
+    """Epic control cards never run agents, automatically or manually (RF-05, US-03, D3)."""
+
+    code = "epic_card_agent_forbidden"
+
+
 class ProductInReviewError(ConflictError):
     """A technical action or the approval while the epic's product conversation is reopened (recomeçar, D6)."""
 

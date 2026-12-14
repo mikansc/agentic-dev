@@ -101,9 +101,9 @@ async def test_us1_card_runs_are_chronological(env: Env) -> None:
     assert runs["items"][1]["warnings"] == [{"code": "write_attempt", "detail": "x"}]
 
     board = await env.read.call("get_kanban_board", project_id=project["id"])
-    assert [c["id"] for c in board["items"]] == [card["id"]]
+    assert [c["id"] for c in board["items"] if c["type"] != "epic"] == [card["id"]]
     cards = await env.read.call("list_epic_cards", epic_id=epic["id"])
-    assert [c["id"] for c in cards["items"]] == [card["id"]]
+    assert [c["id"] for c in cards["items"] if c["type"] != "epic"] == [card["id"]]
     assert (await env.read.call("get_card", card_id=card["id"]))["title"] == "Login"
     logs = await env.read.call("get_card_logs", card_id=card["id"])
     assert logs["items"] == [] and logs["older_available"] is False
@@ -152,6 +152,18 @@ async def test_us2_create_epic_with_its_prd_approved(env: Env) -> None:
     assert (epic["status"], epic["objective"], epic["prd"]) == ("planning", "Login", "# PRD")
     assert epic["prd_approved_at"] is not None
     assert epic["product_in_review"] is False
+    assert [c["type"] for c in epic["cards"]] == ["epic"]
+    assert epic["cards"][0]["board_id"] == epic["target_board_id"]
+
+    created = await env.rest.post(f"/api/v1/projects/{project['id']}/boards", json={"name": "Speckit", "prefix": "SPEC"})
+    assert created.status_code == 201, created.text
+    spec_board = created.json()
+    epic_on_spec = await env.write.call(
+        "create_epic", project_id=project["id"], title="Spec Epic", objective="Spec obj", prd="# PRD", board_id="SPEC"
+    )
+    assert epic_on_spec["target_board_id"] == spec_board["id"]
+    assert [c["board_id"] for c in epic_on_spec["cards"]] == [spec_board["id"]]
+    assert epic_on_spec["cards"][0]["type"] == "epic"
 
 
 async def test_us2_product_in_review_is_read_and_blocks_the_technical_refinement(env: Env) -> None:
@@ -393,7 +405,9 @@ async def test_us3_create_card_with_the_agentic_flag_and_read_it_back(env: Env) 
         "create_card", project_id=project["id"], epic_id=epic["id"], title="Do épico", agentic_execution=False
     )
     listed = await env.read.call("list_epic_cards", epic_id=epic["id"])
-    assert [(c["id"], c["agentic_execution"]) for c in listed["items"]] == [(epic_card["id"], False)]
+    assert [(c["id"], c["agentic_execution"]) for c in listed["items"] if c["type"] != "epic"] == [
+        (epic_card["id"], False)
+    ]
 
 
 async def test_us3_create_card_type_defaults_to_task_and_reads_back_everywhere(env: Env) -> None:
@@ -415,15 +429,17 @@ async def test_us3_create_card_type_defaults_to_task_and_reads_back_everywhere(e
         "create_card", project_id=project["id"], epic_id=epic["id"], title="Estudo", type="study"
     )
     listed = await env.read.call("list_epic_cards", epic_id=epic["id"])
-    assert [(c["id"], c["type"]) for c in listed["items"]] == [(epic_card["id"], "study")]
+    assert [(c["id"], c["type"]) for c in listed["items"] if c["type"] != "epic"] == [(epic_card["id"], "study")]
 
     # The type is still returned after the card is deployed (archived).
     archived = await env.write.call("move_card", card_id=epic_card["id"], column="production")
     assert (archived["is_archived"], archived["type"]) == (True, "study")
     assert (await env.read.call("get_card", card_id=epic_card["id"]))["type"] == "study"
-    assert [(c["id"], c["type"]) for c in (await env.read.call("list_epic_cards", epic_id=epic["id"]))["items"]] == [
-        (epic_card["id"], "study")
-    ]
+    assert [
+        (c["id"], c["type"])
+        for c in (await env.read.call("list_epic_cards", epic_id=epic["id"]))["items"]
+        if c["type"] != "epic"
+    ] == [(epic_card["id"], "study")]
     archived_board = await env.read.call("get_kanban_board", project_id=project["id"], include_archived=True)
     assert {c["id"]: c["type"] for c in archived_board["items"]}[epic_card["id"]] == "study"
 
@@ -477,6 +493,44 @@ async def test_us3_invalid_type_is_validacao_and_does_not_change_the_card(env: E
     assert (failure.categoria, failure.payload["status"]) == ("validacao", 422)
     board = await env.read.call("get_kanban_board", project_id=project["id"])
     assert [c["id"] for c in board["items"]] == [card["id"]]
+
+
+async def test_us3_epic_controller_uniqueness_and_manual_link_via_mcp(env: Env) -> None:
+    project = await env.project()
+    epic = await env.epic(project["id"])
+    controller = epic["cards"][0]
+
+    duplicate = await env.write.fail(
+        "create_card", project_id=project["id"], epic_id=epic["id"], title="Outro controlador", type="epic"
+    )
+    assert (duplicate.categoria, duplicate.payload["code"]) == ("conflito", "epic_card_already_exists")
+
+    # Creating a standalone epic card without epic_id is rejected.
+    standalone_fail = await env.write.fail(
+        "create_card", project_id=project["id"], title="Controlador avulso", type="epic"
+    )
+    assert (standalone_fail.categoria, standalone_fail.payload["status"]) == ("validacao", 422)
+
+    # Removing the original controller in Backlog allows creating a linked epic card manually.
+    await env.write.call("delete_card", card_id=controller["id"], confirm=True)
+    manual_epic = await env.write.call(
+        "create_card", project_id=project["id"], epic_id=epic["id"], title="Controlador manual", type="epic"
+    )
+    assert (manual_epic["type"], manual_epic["epic_id"]) == ("epic", epic["id"])
+
+    # Unlinking an epic card without changing its type is rejected.
+    unlink_fail = await env.write.fail("update_card", card_id=manual_epic["id"], unlink=True)
+    assert (unlink_fail.categoria, unlink_fail.payload["status"]) == ("validacao", 422)
+
+    # Unlinking and reclassifying to task together succeeds; reclassifying back requires epic_id.
+    unlinked = await env.write.call("update_card", card_id=manual_epic["id"], type="task", unlink=True)
+    assert (unlinked["type"], unlinked["epic_id"]) == ("task", None)
+
+    retype_fail = await env.write.fail("update_card", card_id=unlinked["id"], type="epic")
+    assert (retype_fail.categoria, retype_fail.payload["status"]) == ("validacao", 422)
+
+    relinked = await env.write.call("update_card", card_id=unlinked["id"], type="epic", epic_id=epic["id"])
+    assert (relinked["type"], relinked["epic_id"]) == ("epic", epic["id"])
 
 
 async def test_us3_set_card_agentic_execution_turns_the_flag_on_and_off(env: Env) -> None:
@@ -645,7 +699,7 @@ async def test_reads_are_fast_with_50_epics_and_500_cards(env: Env) -> None:
                 TaskCard(
                     project_id=uuid.UUID(project["id"]),
                     board_id=uuid.UUID(board["id"]),
-                    number=n + 1,
+                    number=51 + n,
                     epic_id=uuid.UUID(epic["id"]),
                     title=f"Card {n}",
                     column=columns[n % 5],
@@ -665,13 +719,13 @@ async def test_reads_are_fast_with_50_epics_and_500_cards(env: Env) -> None:
 
     page, elapsed = await timed("get_kanban_board", project_id=project["id"], limit=200)
     assert elapsed < 2
-    assert (page["total"], len(page["items"]), page["next_offset"]) == (500, 200, 200)
+    assert (page["total"], len(page["items"]), page["next_offset"]) == (550, 200, 200)
     page, _ = await timed("get_kanban_board", project_id=project["id"], limit=200, offset=400)
-    assert (len(page["items"]), page["next_offset"]) == (100, None)
+    assert (len(page["items"]), page["next_offset"]) == (150, None)
 
     page, elapsed = await timed("list_epic_cards", epic_id=epics[0]["id"])
     assert elapsed < 2
-    assert (page["total"], page["next_offset"]) == (10, None)
+    assert (page["total"], page["next_offset"]) == (11, None)
 
 
 # ---------- feature 014: standalone cards ----------
@@ -919,9 +973,18 @@ async def test_discover_close_then_confirm_creates_the_epic(env: Env) -> None:
     idea = await _until_idle(env, idea["id"])
     assert idea["draft"]["title"] == "Login com GitHub"
 
+    created = await env.rest.post(f"/api/v1/projects/{project['id']}/boards", json={"name": "Specs", "prefix": "SPEC"})
+    assert created.status_code == 201, created.text
+    spec_board = created.json()
+
     prd = idea["draft"]["prd"] + "\n\nEditado na revisão."
     confirmed = await env.write.call(
-        "confirm_idea", idea_id=idea["id"], title="Login (revisado)", objective=idea["draft"]["objective"], prd=prd
+        "confirm_idea",
+        idea_id=idea["id"],
+        title="Login (revisado)",
+        objective=idea["draft"]["objective"],
+        prd=prd,
+        board_id="SPEC",
     )
     epic_id = confirmed["epic_id"]
     assert confirmed["idea"]["status"] == "closed" and confirmed["idea"]["epic_id"] == epic_id
@@ -929,6 +992,8 @@ async def test_discover_close_then_confirm_creates_the_epic(env: Env) -> None:
     epic = await env.read.call("get_epic", project_id=project["id"], epic_id=epic_id)
     assert (epic["title"], epic["status"], epic["prd"]) == ("Login (revisado)", "planning", prd)
     assert epic["source_idea_id"] == idea["id"] and epic["prd_approved_at"] is not None
+    assert epic["target_board_id"] == spec_board["id"]
+    assert [(c["type"], c["board_id"]) for c in epic["cards"]] == [("epic", spec_board["id"])]
 
     failure = await env.write.fail("send_idea_message", idea_id=idea["id"], text="Mais uma")
     assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_not_refining")

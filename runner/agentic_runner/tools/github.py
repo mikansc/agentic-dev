@@ -55,30 +55,6 @@ async def ensure_pull_request(
     return out.splitlines()[-1] if out else ""
 
 
-async def edit_pull_request_body(repo: Path, branch: str, body: str) -> None:
-    """Replaces the body of the branch's PR."""
-    await _gh(repo, "pr", "edit", branch, "--body", body)
-
-
-async def mark_ready(repo: Path, branch: str) -> None:
-    """Takes the branch's PR out of draft (`gh pr ready`)."""
-    await _gh(repo, "pr", "ready", branch)
-
-
-async def pull_request_state(repo: Path, branch: str) -> dict[str, Any]:
-    """`{"state": "open" | "closed" | "merged", "url", "merged_at"}` of the branch's PR."""
-    out = await _gh(repo, "pr", "view", branch, "--json", "state,mergedAt,url")
-    try:
-        data = json.loads(out)
-    except ValueError as exc:
-        raise GitHubError(f"gh pr view returned an unexpected answer: {out[:200]}") from exc
-    return {
-        "state": str(data.get("state", "")).lower(),
-        "url": data.get("url"),
-        "merged_at": data.get("mergedAt") or None,
-    }
-
-
 async def merge_pull_request(repo: Path, branch: str, base: str, title: str = "", body: str = "") -> str | None:
     """Merges the branch into `base` through its PR (feature 029, R9); returns the PR url.
 

@@ -1,46 +1,46 @@
-# US024 - Acompanhar Execução do Épico, Tratar Mudanças e Concluir PR na Main
+# US024 - Acompanhar Execução do Épico, Tratar Mudanças e Concluir pelo Card Épico
 
 ## 1. Identificação e Enquadramento
 - **ID:** US024
 - **Épico / Domínio:** Ciclo de Vida de Épicos
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`/projects/:projectId/epics/:epicId/tarefas`, `EpicHeader`, `TasksTab`), API REST (`GET /api/v1/projects/{project_id}/epics/{epic_id}/progress`, `GET /api/v1/epics/{epic_id}/cards`), MCP (`get_epic`, `list_epic_cards`), Background (`pr_poller`) e WebSocket (`EPIC_DISPATCH`, `EPIC_FINISHED`, `EPIC_UPDATED`, `WORKTREE_RELEASE`)
+- **Superfícies:** Interface Web (`/projects/:projectId/epics/:epicId/tarefas`, `EpicHeader`, `TasksTab`, `Board`), API REST (`GET /api/v1/projects/{project_id}/epics/{epic_id}/progress`, `GET /api/v1/epics/{epic_id}/cards`, `POST /api/v1/cards/{card_id}/move`, `POST /api/v1/cards/{card_id}/archive`), MCP (`get_epic`, `list_epic_cards`, `move_card`, `archive_card`) e WebSocket (`EPIC_UPDATED`, `CARD_UPDATED`, `WORKTREE_RELEASE`)
 - **Casos de Uso Relacionados:** [UC022](../use-cases/UC022%20-%20Acompanhar%20Progresso%20e%20Concluir%20PR%20de%20Feature%20do%20Epico.md)
 
 ## 2. História de Usuário
 > **Como** membro coordenando a entrega de um épico,
-> **Quero** visualizar o progresso agregado dos seus cards nos quadros Kanban, ver o PR de feature sair automaticamente de rascunho com relatório completo quando o último card terminar e acompanhar a transição automática ao mergear na `main`,
-> **Para que** eu tenha visibilidade do avanço em todos os quadros e encerre o ciclo de vida até a `main` sem atualizar manualmente descrições de PR ou limpar worktrees.
+> **Quero** visualizar o progresso agregado apenas dos cards filhos nos quadros Kanban e concluir o épico diretamente movendo seu card controlador (`type = "epic"`) para a coluna final (`Production`),
+> **Para que** o encerramento do épico seja governado explicitamente pelo time no board sem depender de polling externo de Pull Request.
 
 ## 3. Contexto e Motivação
-- Cards de um épico podem percorrer vários quadros Kanban; agregar progresso na aba **Tarefas** e automatizar `finalize_pr` + polling de `check_pr` fecha o loop de engenharia ponta a ponta (`specs/029`, `specs/028/adr-0018`).
+- Cards de um épico podem percorrer vários quadros Kanban; agregar o progresso na aba **Tarefas** (excluindo o card controlador `type = "epic"` das contagens) e transferir a conclusão do épico para a chegada do card controlador em `production` substitui o antigo ciclo `ready_for_merge`/polling de PR (`specs/029`, `specs/028/adr-0018`, `docs/adr/fefb9785-D5`, `docs/adr/fefb9785-D6`, `docs/adr/fefb9785-D7`).
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
-### CA01 - Painel de progresso agregado por quadro e coluna
-- **Dado** um épico ativo com cards vinculados em um ou mais quadros Kanban,
+### CA01 - Painel de progresso agregado por quadro e coluna (excluindo card controlador)
+- **Dado** um épico ativo com card controlador `type = "epic"` e cards filhos vinculados em um ou mais quadros Kanban,
 - **Quando** o usuário abre a aba **Tarefas** (`GET .../progress`),
-- **Então** visualiza a barra de progresso (`done / total`), a tabela **Cards por coluna** agrupada por quadro/coluna e links diretos para o Kanban filtrado por `?epic=<epicId>`.
+- **Então** visualiza a barra de progresso (`cards_done / cards_total`) e a tabela **Cards por coluna** calculadas exclusivamente sobre os cards filhos (`type != "epic"`), além de links diretos para o Kanban filtrado por `?epic=<epicId>` (enquanto `EpicRead.cards` e `GET /epics/{epic_id}/cards` preservam o card controlador com `type = "epic"` para localizar quadro e coluna).
 
-### CA02 - Finalização automática do PR de feature ao concluir todos os cards
-- **Dado** um épico em `executing` com `feature_branch` quando o último card ativo é arquivado na coluna `production` ou excluído,
-- **Quando** `epic_execution.on_card_closed` detecta zero cards não arquivados restantes,
-- **Então** o épico muda para `ready_for_merge` (**Aguardando merge**) e despacha `finalize_pr` (sem ocupar vaga de `max_parallel`) para o Runner atualizar a descrição do PR com `report_markdown` e marcá-lo pronto para revisão (`gh pr ready`).
+### CA02 - Trava de conclusão antes da hora ao mover card controlador para `Production`
+- **Dado** um card controlador `type = "epic"` vinculado a um épico que ainda não está em `executing` (ex.: `planning`, `preparing`, `prepare_failed`) ou que possui cards filhos (`type != "epic"`) não arquivados (`is_archived = false`),
+- **Quando** o usuário tenta movê-lo para `production` (`POST .../move`) ou arquivá-lo (`POST .../archive`),
+- **Então** a operação é bloqueada com `409 epic_completion_blocked`, o movimento otimista no board é revertido e um alerta claro informa o impedimento.
 
-### CA03 - Conclusão automática após merge do PR na branch padrão
-- **Dado** um épico em `ready_for_merge`,
-- **Quando** o `pr_poller` (a cada 30s) ou conexão de Runner executa `check_pr` e detecta `pr_state = "merged"`,
-- **Então** o backend atualiza `feature_pr_state = "merged"`, `status = "completed"` (**Concluído**), grava `completed_at`, envia `WORKTREE_RELEASE` para limpar a worktree `/epics/<epic_id>` e emite `EPIC_UPDATED`.
+### CA03 - Conclusão transacional do épico na chegada do card controlador em `Production`
+- **Dado** um épico em `status = "executing"` sem nenhum card filho ativo (`is_archived = false`),
+- **Quando** o usuário move o card controlador `type = "epic"` para a coluna final (`production`) ou o arquiva,
+- **Então** na mesma transação o card controlador é arquivado (`is_archived = true`, `status = "success"`), o épico transiciona para `status = "completed"` (**Concluído**) com `completed_at` preenchido, a worktree `/epics/<epic_id>` é liberada (`WORKTREE_RELEASE`) e `CARD_UPDATED` + `EPIC_UPDATED` são emitidos.
 
 ## 5. Regras e Restrições de Negócio
-- **RN01:** Jobs `finalize_pr` e `check_pr` não consomem vagas de `max_parallel` do Runner.
-- **RN02:** Enquanto o épico não estiver arquivado, ainda é possível vincular novos cards avulsos a ele a partir do Backlog.
+- **RN01:** Métricas (`cards_total`, `cards_done`), barra de progresso e `by_column` ignoram o card controlador `type = "epic"`.
+- **RN02:** `feature_pr_state` é mantido apenas como leitura histórica/passiva (gravado como `"open"` na criação do PR draft durante `prepare`), sem polling de atualização.
 - **RN03:** O `WORKTREE_RELEASE` remove apenas a worktree local temporária do épico nos Runners, mantendo branches remotas e histórico.
 
 ## 6. Cenários de Borda e Segurança
-- **CB01 - PR fechado no GitHub sem merge:** `check_pr` atualiza `feature_pr_state = "closed"`, `EpicHeader` exibe o aviso `"PR fechado sem merge"` e o épico permanece em `ready_for_merge`.
-- **CB02 - Sem Runner online no momento de `finalize_pr`:** `prepare_error` registra a indisponibilidade e o `pr_poller` retoma automaticamente quando um Runner conectar.
+- **CB01 - Exclusão manual do card controlador no Backlog:** Se o card `type = "epic"` for excluído no Backlog (mesmo com o épico em `executing`), não há recriação automática; o usuário pode criar ou vincular manualmente outro card `type = "epic"` ao épico para concluí-lo posteriormente (`US028`).
+- **CB02 - Épicos legados migrados (`0036_epic_control_cards`):** Épicos que estavam em `ready_for_merge` são convertidos para `executing` e recebem card controlador `type = "epic"` no Backlog para conclusão normal em `production`.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Progresso multi-quadro, filtro `?epic=`, disparo automático de `finalize_pr` ao fechar último card, transição `ready_for_merge -> completed` por `check_pr` e limpeza `WORKTREE_RELEASE`.
-- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_execution.py`, `backend/app/services/orchestrator.py`, `backend/app/main.py`, `frontend/src/components/epic/TasksTab.tsx`, `frontend/src/components/epic/EpicHeader.tsx`.
-- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`.
+- **Critérios de Verificação:** Progresso multi-quadro filtrando `type != "epic"`, filtro `?epic=`, bloqueio `409 epic_completion_blocked` com rollback otimista, conclusão atômica `executing -> completed` ao mover card controlador para `production` e limpeza `WORKTREE_RELEASE`.
+- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/services/orchestrator.py`, `backend/app/services/errors.py`, `backend/alembic/versions/0036_epic_control_cards.py`, `frontend/src/components/epic/TasksTab.tsx`, `frontend/src/components/epic/EpicHeader.tsx`, `frontend/src/components/kanban/Board.tsx`.
+- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `docs/adr/fefb9785-D5-conclusao-do-epico-na-entrada-do-card-ep.md`, `docs/adr/fefb9785-D6-remocao-de-ready-for-merge-e-polling-de.md`, `docs/adr/fefb9785-D7-exclusao-do-card-epico-de-metricas-progr.md`, `docs/adr/fefb9785-D8-migracao-0036-conversao-de-ready-for-mer.md`.

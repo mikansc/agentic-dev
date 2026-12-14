@@ -34,7 +34,7 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 MIN_RUNNER_PROTOCOL_VERSION = 9
 RUNNER_PROTOCOL_VERSION = 12
 
-EpicAction = Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"]
+EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
 
 class _Msg(BaseModel):

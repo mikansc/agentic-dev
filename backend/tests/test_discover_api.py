@@ -1112,7 +1112,7 @@ def test_reconfirming_the_reopened_product_ends_the_review(client: TestClient) -
     assert body["product_in_review"] is False and body["prd"] == "# PRD v2"
 
 
-@pytest.mark.parametrize("status", ["preparing", "prepare_failed", "executing", "ready_for_merge", "completed"])
+@pytest.mark.parametrize("status", ["preparing", "prepare_failed", "executing", "completed"])
 def test_restart_of_an_epic_out_of_planning_is_a_conflict(client: TestClient, status: str) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
@@ -1158,3 +1158,93 @@ def test_the_reopened_idea_cannot_be_discarded(client: TestClient) -> None:
     assert response.status_code == 409 and error_code(response) == "epic_state"
     assert client.get(f"/api/v1/ideas/{idea['id']}").json()["status"] == "refining"
     assert client.get(epic_of(epic)).json()["product_in_review"] is True
+
+
+def test_confirm_creates_controller_card_on_chosen_board_and_reconfirm_preserves_it(client: TestClient) -> None:
+    project = make_project(client)
+    other_board = client.post(f"/api/v1/projects/{project['id']}/boards", json={"name": "Specs", "prefix": "SPEC"}).json()
+    third_board = client.post(f"/api/v1/projects/{project['id']}/boards", json={"name": "Docs", "prefix": "DOC"}).json()
+
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+        with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+            assert browser.receive_json()["type"] == "RUNNER_STATUS"
+            res = client.post(
+                f"/api/v1/ideas/{idea['id']}/confirm",
+                json={"title": "Auth V1", "objective": "Obj V1", "prd": "# PRD", "board_id": other_board["id"]},
+            )
+            assert res.status_code == 201, res.text
+            epic_id = res.json()["epic_id"]
+            epic = client.get(f"/api/v1/projects/{project['id']}/epics/{epic_id}").json()
+            assert epic["target_board_id"] == other_board["id"]
+            assert len(epic["cards"]) == 1
+            card = epic["cards"][0]
+            assert (card["type"], card["board_id"], card["column"], card["status"]) == (
+                "epic",
+                other_board["id"],
+                "backlog",
+                "idle",
+            )
+            assert (card["title"], card["description"], card["agentic_execution"]) == ("Auth V1", "Obj V1", False)
+
+            ws_types = {browser.receive_json()["type"] for _ in range(3)}
+            assert {"EPIC_UPDATED", "CARD_UPDATED"} <= ws_types
+
+        # Reconfirm without board_id preserves target_board_id and does not duplicate or sync the controller card.
+        assert client.post(restart_url(idea, 2)).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        finish_discover_turn(client, idea, {**PRD, "title": "Auth V2", "objective": "Obj V2", "prd": "# PRD v2"}, runner=runner)
+        reconf = client.post(
+            f"/api/v1/ideas/{idea['id']}/confirm",
+            json={"title": "Auth V2", "objective": "Obj V2", "prd": "# PRD v2"},
+        )
+        assert reconf.status_code == 201, reconf.text
+        after = client.get(f"/api/v1/projects/{project['id']}/epics/{epic_id}").json()
+        assert after["target_board_id"] == other_board["id"]
+        assert [c["id"] for c in after["cards"]] == [card["id"]]
+        assert (after["cards"][0]["title"], after["cards"][0]["description"]) == ("Auth V1", "Obj V1")
+
+        # Reconfirm with explicit board_id updates target_board_id without creating a second controller card.
+        idea = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        agent_msg = next(m for m in idea["messages"] if m["author"] == "agent")
+        assert client.post(f"/api/v1/ideas/{idea['id']}/messages/{agent_msg['id']}/restart").status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        client.post(f"/api/v1/ideas/{idea['id']}/close")
+        finish_discover_turn(client, idea, {**PRD, "prd": "# PRD v3"}, runner=runner)
+        reconf2 = client.post(
+            f"/api/v1/ideas/{idea['id']}/confirm",
+            json={"title": "Auth V3", "objective": "Obj V3", "prd": "# PRD v3", "board_id": third_board["id"]},
+        )
+        assert reconf2.status_code == 201, reconf2.text
+        after2 = client.get(f"/api/v1/projects/{project['id']}/epics/{epic_id}").json()
+        assert after2["target_board_id"] == third_board["id"]
+        assert [c["id"] for c in after2["cards"]] == [card["id"]]
+
+
+def test_confirm_is_atomic_when_card_allocation_fails(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import boards as board_service
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+
+    async def broken_alloc(*_args: Any, **_kwargs: Any) -> int:
+        raise RuntimeError("card allocation failed")
+
+    monkeypatch.setattr(board_service, "allocate_card_numbers", broken_alloc)
+    with pytest.raises(RuntimeError):
+        client.post(f"/api/v1/ideas/{idea['id']}/confirm", json={"title": "T", "objective": "", "prd": "P"})
+
+    after = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert after["status"] == "refining" and after["epic_id"] is None
+
+    async def count(session: AsyncSession) -> int:
+        return int(
+            await session.scalar(
+                select(func.count()).select_from(Epic).where(Epic.project_id == uuid.UUID(project["id"]))
+            )
+            or 0
+        )
+
+    assert run_db(count) == 0

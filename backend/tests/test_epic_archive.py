@@ -236,7 +236,9 @@ def test_archived_epic_is_read_only(client: TestClient) -> None:
 
     after = client.get(base).json()
     assert after["prd"] == "Scope"
-    assert [(c["id"], c["column"], c["type"]) for c in after["cards"]] == [(card["id"], "backlog", "task")]
+    assert [(c["id"], c["column"], c["type"]) for c in after["cards"] if c["type"] != "epic"] == [
+        (card["id"], "backlog", "task")
+    ]
 
     for url in (
         base,
@@ -272,7 +274,8 @@ def test_board_hides_cards_of_archived_epics(client: TestClient) -> None:
     assert _archive(client, project_id, archived["id"]).status_code == 200
 
     board = client.get(f"/api/v1/projects/{project_id}/board").json()
-    assert [c["id"] for c in board] == [shown["id"]]
+    assert [c["id"] for c in board if c["type"] != "epic"] == [shown["id"]]
+    assert {c["id"] for c in board} == {active["cards"][0]["id"], shown["id"]}
     filtered = client.get(f"/api/v1/projects/{project_id}/board", params={"epic_id": archived["id"]}).json()
     assert filtered == []
     assert hidden["id"] not in {c["id"] for c in board}
@@ -540,3 +543,38 @@ def test_delete_removes_the_archived_technical_epic_too(client: TestClient) -> N
     response = _delete(client, project["id"], epic["id"], NEW_PRD["title"])
     assert response.status_code == 204, response.text
     assert run_db(technical) == dict.fromkeys(("conversations", "rounds", "decisions", "versions"), 0)
+
+
+def test_archiving_controller_card_directly_respects_preconditions(client: TestClient) -> None:
+    project_id, epic = _create(client, "Checkout")
+    controller = next(c for c in epic["cards"] if c["type"] == "epic")
+    _set_card(controller["id"], column="production")
+
+    # Blocked while epic is in planning
+    res_planning = client.post(f"/api/v1/cards/{controller['id']}/archive")
+    assert res_planning.status_code == 409
+    assert res_planning.json()["code"] == "epic_completion_blocked"
+    assert client.get(f"/api/v1/cards/{controller['id']}").json()["is_archived"] is False
+
+    # Move epic to executing with an active child card -> still blocked
+    child = _add_card(client, epic["id"], "Child task")
+
+    async def set_executing(session: AsyncSession) -> None:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        row.status = "executing"
+
+    run_db(set_executing)
+    res_child = client.post(f"/api/v1/cards/{controller['id']}/archive")
+    assert res_child.status_code == 409
+    assert res_child.json()["code"] == "epic_completion_blocked"
+
+    # Archive child -> archiving controller now completes the epic
+    _set_card(child["id"], column="production")
+    assert client.post(f"/api/v1/cards/{child['id']}/archive").status_code == 200
+    res_ok = client.post(f"/api/v1/cards/{controller['id']}/archive")
+    assert res_ok.status_code == 200, res_ok.text
+    assert res_ok.json()["is_archived"] is True
+    completed = client.get(_base(project_id, epic["id"])).json()
+    assert completed["status"] == "completed"
+    assert completed["completed_at"] is not None

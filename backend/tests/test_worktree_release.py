@@ -82,7 +82,7 @@ def test_archiving_an_epic_releases_it_and_its_cards(client: TestClient) -> None
         assert response.status_code == 200, response.text
         released = _releases(sync_runner(runner))
     assert released[0] == ("epic", epic["id"])
-    assert sorted(released[1:]) == sorted(("card", c["id"]) for c in cards)
+    assert sorted(released[1:]) == sorted(("card", c["id"]) for c in [epic["cards"][0], *cards])
 
 
 def test_deleting_an_epic_releases_it_and_its_cards(client: TestClient) -> None:
@@ -98,7 +98,8 @@ def test_deleting_an_epic_releases_it_and_its_cards(client: TestClient) -> None:
         )
         assert response.status_code == 204, response.text
         released = _releases(sync_runner(runner))
-    assert released == [("epic", epic["id"]), ("card", card["id"])]
+    assert released[0] == ("epic", epic["id"])
+    assert sorted(released[1:]) == sorted(("card", c["id"]) for c in [epic["cards"][0], card])
 
 
 def test_cancelling_stopping_or_force_moving_keeps_the_worktree(client: TestClient) -> None:
@@ -164,7 +165,9 @@ def test_runner_receives_worktree_sync_before_the_queue_is_dispatched(client: Te
         sync = ws.receive_json()
         dispatch = ws.receive_json()
     assert sync["type"] == "WORKTREE_SYNC" and sync["project_id"] == project["id"]
-    assert sorted(sync["cards"]) == sorted([queued["id"], on_other_board["id"], kept_card["id"]])
+    assert sorted(sync["cards"]) == sorted(
+        [queued["id"], on_other_board["id"], kept_epic["cards"][0]["id"], kept_card["id"]]
+    )
     assert archived["id"] not in sync["cards"] and gone_card["id"] not in sync["cards"]
     assert sync["epics"] == [kept_epic["id"]]
     assert (dispatch["type"], dispatch["task_id"]) == ("JOB_DISPATCH", queued["id"])

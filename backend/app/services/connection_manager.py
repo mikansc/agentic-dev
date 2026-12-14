@@ -30,7 +30,6 @@ class ActiveJob:
     # The project whose clone the job works on (epic 2866c246, D2): lets the cloud check for active jobs
     # before asking the machine to delete that clone. None on jobs recorded before v11 kept it.
     project_id: uuid.UUID | None = None
-    # Epic jobs that only talk to GitHub (finalize_pr, check_pr) run outside the limit (R7).
     takes_slot: bool = True
 
 

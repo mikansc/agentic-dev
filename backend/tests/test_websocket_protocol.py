@@ -425,9 +425,9 @@ def test_production_archives_card(client: TestClient) -> None:
     archived = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "production"}).json()
     assert archived["is_archived"] is True and archived["archived_at"] is not None
 
-    assert client.get(f"/api/v1/projects/{project['id']}/board").json() == []
+    assert [c for c in client.get(f"/api/v1/projects/{project['id']}/board").json() if c["type"] != "epic"] == []
     history = client.get(f"/api/v1/epics/{card['epic_id']}/cards").json()
-    assert [c["id"] for c in history] == [card["id"]]
+    assert [c["id"] for c in history if c["type"] != "epic"] == [card["id"]]
     assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).status_code == 409
 
 

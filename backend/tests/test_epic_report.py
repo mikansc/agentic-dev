@@ -88,6 +88,8 @@ def test_report_of_a_new_epic(client: TestClient) -> None:
     assert (report["prd"], report["technical_summary"], report["decisions"]) == ("# PRD", None, [])
     assert report["run_summary"] == []
     assert report["cards"] == []
+    assert report["epic"]["cards_total"] == 0
+    assert report["epic"]["cards_done"] == 0
     assert report["archive"] is None
     assert report["archive_history"] == []
 
@@ -127,7 +129,8 @@ def test_agents_removed_from_the_catalog_keep_their_snapshot_name(client: TestCl
         _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=card["id"], target="doing", name="Old reviewer", output="a"),
         _run(project_id, AgentRunStatus.FAILED, 1, card_id=card["id"], target="doing", name="Writer", output="b"),
     )
-    latest = _report(client, project_id, epic["id"])["cards"][0]["latest_runs"]
+    cards = [c for c in _report(client, project_id, epic["id"])["cards"] if c["id"] == card["id"]]
+    latest = cards[0]["latest_runs"]
     assert sorted((r["agent_id"], r["agent_name"], r["output"]) for r in latest) == [
         (None, "Old reviewer", "a"),
         (None, "Writer", "b"),
@@ -144,11 +147,28 @@ def test_cards_carry_their_latest_runs_per_column(client: TestClient) -> None:
     )
     report = _report(client, project_id, epic["id"])
 
-    assert [(c["id"], c["title"], c["column"]) for c in report["cards"]] == [(card["id"], "Login page", "backlog")]
-    latest = {(r["target"], r["agent_name"]): r["output"] for r in report["cards"][0]["latest_runs"]}
+    task_cards = [c for c in report["cards"] if c["id"] == card["id"]]
+    assert [(c["id"], c["title"], c["column"]) for c in task_cards] == [(card["id"], "Login page", "backlog")]
+    latest = {(r["target"], r["agent_name"]): r["output"] for r in task_cards[0]["latest_runs"]}
     assert latest == {("doing", "Dev"): "try 2", ("review", "Reviewer"): "ok"}
     summary = {(s["scope"], s["target"]): s["total"] for s in report["run_summary"]}
     assert summary == {("column", "doing"): 2, ("column", "review"): 1}
+
+
+def test_report_ignores_epic_controller_card_and_its_runs(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    controller_id = epic["cards"][0]["id"]
+    child = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Child delivery"}).json()
+    _add(
+        _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=controller_id, target="backlog", name="Bot", output="ignored"),
+        _run(project_id, AgentRunStatus.SUCCESS, 1, card_id=child["id"], target="doing", name="Dev", output="done"),
+    )
+    report = _report(client, project_id, epic["id"])
+
+    assert report["epic"]["cards_total"] == 1
+    assert report["epic"]["cards_done"] == 0
+    assert [c["id"] for c in report["cards"]] == [child["id"]]
+    assert [(s["scope"], s["target"], s["total"]) for s in report["run_summary"]] == [("column", "doing", 1)]
 
 
 def test_latest_runs_carry_the_snapshot_effort_and_omit_it_when_absent(client: TestClient) -> None:
@@ -159,10 +179,8 @@ def test_latest_runs_carry_the_snapshot_effort_and_omit_it_when_absent(client: T
         _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=card["id"], target="doing", name="Dev", effort="high"),
         _run(project_id, AgentRunStatus.SUCCESS, 1, card_id=card["id"], target="review", name="Reviewer"),
     )
-    latest = {
-        (r["target"], r["agent_name"]): r["effort"]
-        for r in _report(client, project_id, epic["id"])["cards"][0]["latest_runs"]
-    }
+    task_card = [c for c in _report(client, project_id, epic["id"])["cards"] if c["id"] == card["id"]][0]
+    latest = {(r["target"], r["agent_name"]): r["effort"] for r in task_card["latest_runs"]}
     assert latest == {("doing", "Dev"): "high", ("review", "Reviewer"): None}
 
 
@@ -255,8 +273,9 @@ def test_runs_and_archive_history_carry_names(client: TestClient) -> None:
         ("card_generation", "card_generation"),
         ("doing", "Doing"),
     }
-    assert report["cards"][0]["latest_runs"][0]["target_name"] == "Doing"
-    assert (report["cards"][0]["column"], report["cards"][0]["column_name"]) == ("backlog", "Backlog")
+    task_card = [c for c in report["cards"] if c["id"] == card["id"]][0]
+    assert task_card["latest_runs"][0]["target_name"] == "Doing"
+    assert (task_card["column"], task_card["column_name"]) == ("backlog", "Backlog")
     assert [e["status"] for e in report["archive_history"]] == ["planning"]
 
 
@@ -340,3 +359,35 @@ def test_report_after_a_reconfirmed_prd(client: TestClient) -> None:
     # Usage and cost keep the archived technical turns and add the new ones (RF-16, CA-14).
     assert (before["runs"], before["cost_usd"]) == (2, 0.5)
     assert (usage["runs"], usage["cost_usd"]) == (2 + 2, 0.5)
+
+
+def test_v2_snapshot_normalizes_ready_for_merge_to_executing() -> None:
+    import uuid
+    from datetime import UTC, datetime
+
+    from app.models.enums import EpicStatus
+
+    now = datetime(2026, 10, 1, tzinfo=UTC).isoformat()
+    payload = {
+        "epic": {
+            "id": str(uuid.uuid4()),
+            "project_id": str(uuid.uuid4()),
+            "title": "Auth",
+            "objective": "Login",
+            "status": "ready_for_merge",
+            "feature_pr_state": "open",
+            "created_at": now,
+            "updated_at": now,
+        },
+        "project": {"id": str(uuid.uuid4()), "name": "Demo"},
+        "prd": "# PRD",
+        "technical_summary": None,
+        "decisions": [],
+        "archive": None,
+        "archive_history": [],
+        "run_summary": [],
+        "cards": [],
+    }
+    report = SNAPSHOT_SCHEMAS[2](payload)
+    assert report.epic.status == EpicStatus.EXECUTING
+    assert payload["epic"]["status"] == "ready_for_merge"  # type: ignore[index]

@@ -9,7 +9,10 @@ from sqlalchemy.orm import selectinload
 
 from app.core.current_user import CurrentUser
 from app.models import (
+    INITIAL_KEY,
     BoardColumn,
+    CardStatus,
+    CardType,
     DecisionReviewState,
     DiscoverIdea,
     Epic,
@@ -65,10 +68,43 @@ def build_epic(
     return epic
 
 
+async def build_epic_with_card(
+    session: AsyncSession, project_id: uuid.UUID, data: EpicCreate, approved_by: uuid.UUID | None
+) -> tuple[Epic, TaskCard]:
+    """Creates the epic and its controller `type='epic'` card in the Backlog of the resolved board,
+    added to `session` without committing so callers can compose both in one transaction (D1)."""
+    from app.services import boards as board_service
+    from app.services.orchestrator import orchestrator
+
+    board = await board_service.resolve_board(session, project_id, data.board_id)
+    epic = build_epic(session, project_id, data, approved_by)
+    epic.target_board_id = board.id
+    number = await board_service.allocate_card_numbers(session, board)
+    position = await orchestrator._next_position(session, board.id, INITIAL_KEY)
+    card = TaskCard(
+        project_id=project_id,
+        board=board,
+        epic=epic,
+        number=number,
+        type=CardType.EPIC,
+        title=epic.title,
+        description=epic.objective,
+        column=INITIAL_KEY,
+        position=position,
+        status=CardStatus.IDLE,
+        agentic_execution=False,
+    )
+    session.add(card)
+    return epic, card
+
+
 async def create_epic(session: AsyncSession, project_id: uuid.UUID, data: EpicCreate, user: CurrentUser) -> Epic:
-    epic = build_epic(session, project_id, data, user.id)
+    from app.services.orchestrator import orchestrator
+
+    epic, card = await build_epic_with_card(session, project_id, data, user.id)
     await session.commit()
     await broadcast_epic(epic)
+    await orchestrator.broadcast_card(card)
     return await get_epic(session, epic.id, with_cards=True)
 
 
@@ -145,7 +181,7 @@ async def card_counts(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> d
         return {}
     rows = await session.execute(
         select(TaskCard.epic_id, func.count(), func.count().filter(TaskCard.is_archived.is_(True)))
-        .where(TaskCard.epic_id.in_(ids))
+        .where(TaskCard.epic_id.in_(ids), TaskCard.type != CardType.EPIC)
         .group_by(TaskCard.epic_id)
     )
     return {epic_id: (total, done) for epic_id, total, done in rows.all() if epic_id is not None}
@@ -274,7 +310,7 @@ async def progress(session: AsyncSession, epic: Epic) -> EpicProgress:
             & (BoardColumn.key == TaskCard.column)
             & BoardColumn.removed_at.is_(None),
         )
-        .where(TaskCard.epic_id == epic.id, TaskCard.is_archived.is_(False))
+        .where(TaskCard.epic_id == epic.id, TaskCard.type != CardType.EPIC, TaskCard.is_archived.is_(False))
         .group_by(KanbanBoard.id, KanbanBoard.name, TaskCard.column, BoardColumn.name, BoardColumn.position)
         .order_by(KanbanBoard.name, BoardColumn.position)
     )

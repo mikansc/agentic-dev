@@ -11,7 +11,8 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import DESTRUCTIVE, READ_ONLY, WRITE, Limit, Offset, ProjectId, tool
+from agentic_mcp.tools._common import DESTRUCTIVE, READ_ONLY, WRITE, BoardRef, Limit, Offset, ProjectId, tool
+from agentic_mcp.tools.boards import BOARD_PREFIX, resolve_board_ref
 
 CONFIRM_DISCARD = "descartar é definitivo; confirme com confirm=true após verificar com o usuário"
 POLL_HINT = "A resposta do agente é assíncrona: consulte get_idea até active_turn ficar nulo."
@@ -151,7 +152,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Cria o épico a partir da ideia com o título, o objetivo e o PRD revisados (pré-preencha com o draft "
-            "de get_idea). Confirmar aprova o PRD (o primeiro gate do épico) e a ideia fica closed. "
+            "de get_idea) e cria o card controlador (type='epic') no Backlog do quadro informado (UUID ou prefixo, "
+            "ou quadro padrão). Confirmar aprova o PRD (o primeiro gate do épico) e a ideia fica closed. "
             "Sem rascunho, a resposta é conflito/no_draft. Devolve a ideia e o epic_id."
         ),
     )
@@ -160,10 +162,17 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         title: Annotated[str, Field(description="Título do épico (não vazio).")],
         objective: Annotated[str, Field(description="Objetivo do épico, em 1 a 3 frases.")],
         prd: Annotated[str, Field(description="PRD completo em markdown (não vazio).")],
+        board_id: BoardRef = None,
     ) -> dict[str, Any]:
-        result: dict[str, Any] = await client.post(
-            f"/ideas/{idea_id}/confirm", json={"title": title, "objective": objective, "prd": prd}
-        )
+        body: dict[str, Any] = {"title": title, "objective": objective, "prd": prd}
+        if board_id is not None:
+            if BOARD_PREFIX.match(board_id):
+                idea: dict[str, Any] = await client.get(f"/ideas/{idea_id}")
+                resolved_board = await resolve_board_ref(client, str(idea["project_id"]), board_id)
+            else:
+                resolved_board = board_id
+            body["board_id"] = resolved_board
+        result: dict[str, Any] = await client.post(f"/ideas/{idea_id}/confirm", json=body)
         return result
 
     @tool(

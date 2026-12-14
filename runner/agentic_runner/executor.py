@@ -2,8 +2,7 @@
 
 - JOB_DISPATCH  -> in the card's worktree (on its branch): column actions, then the column's steps in order.
 - EPIC_DISPATCH -> an action on an epic's feature branch, in the epic's worktree (feature 029): `prepare`
-  (branch, ADRs, draft PR), `update_adrs` and `generate_cards` (the card generation agent). `finalize_pr`
-  and `check_pr` come with the epic's conclusion and are reported as not supported yet.
+  (branch, ADRs, draft PR), `update_adrs` and `generate_cards` (the card generation agent).
 - DISCOVER_DISPATCH -> one turn of an idea's refinement chat, read-only, in the project's discover
   worktree, resuming the idea's Claude Code session (research R3/R4).
 
@@ -1154,23 +1153,9 @@ class Executor:
             "update_adrs": self._epic_update_adrs,
             "generate_cards": self._epic_generate_cards,
         }
-        # Feature PR bookkeeping: no slot (like discover turns) and no worktree (R7, R10).
-        free: dict[str, Callable[[dict[str, Any], Path, Log], Awaitable[dict[str, Any]]]] = {
-            "finalize_pr": self._epic_finalize_pr,
-            "check_pr": self._epic_check_pr,
-        }
         result: dict[str, Any] = {"type": "EPIC_FINISHED", "epic_id": epic_id, "job_id": job_id, "action": action}
         clone: Path | None = None
         try:
-            if str(action) in free:
-                # The feature PR is read and edited through the project's clone (D10).
-                clone = (await self._project_worktrees(job)).origin
-                await self._note_partial_clone(clone, log)
-                result.update(await free[str(action)](job, clone, log))
-                result["status"] = "success"
-                await self.emit(result)
-                self._clone_used(job, clone)
-                return
             handler = handlers.get(str(action))
             if handler is None:
                 raise EpicJobError(f"Ação de épico ainda não suportada por este runner: {action}")
@@ -1197,24 +1182,6 @@ class Executor:
         self._log_finished(result, job_target(job))
         await self._report(result)
         self._clone_used(job, clone)
-
-    async def _epic_finalize_pr(self, job: dict[str, Any], clone: Path, log: Log) -> dict[str, Any]:
-        """The feature PR gets the epic's report as body and leaves draft: the epic waits for its merge."""
-        branch = job["feature_branch"]
-        pr = job.get("pr") or {}
-        if pr.get("body"):
-            await github.edit_pull_request_body(clone, branch, pr["body"])
-        await github.mark_ready(clone, branch)
-        state = await github.pull_request_state(clone, branch)
-        await log("system", f"PR de feature pronto para revisão: {state['url']}\n")
-        return {"pr_url": state["url"], "pr_state": state["state"] or "open"}
-
-    async def _epic_check_pr(self, job: dict[str, Any], clone: Path, log: Log) -> dict[str, Any]:
-        """State of the feature PR, read from the project's clone."""
-        state = await github.pull_request_state(clone, job["feature_branch"])
-        if state["state"] not in ("open", "closed", "merged"):
-            raise EpicJobError(f"Estado inesperado do PR de feature: {state['state']}")
-        return {"pr_url": state["url"], "pr_state": state["state"]}
 
     @staticmethod
     def _adr_files(job: dict[str, Any]) -> list[tuple[str, str]]:

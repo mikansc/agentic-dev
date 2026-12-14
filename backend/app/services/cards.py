@@ -7,17 +7,24 @@ A card belongs to a project and optionally to one active epic of it, on any of i
 import logging
 import uuid
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import INITIAL_KEY, AgentRun, Epic, TaskCard
+from app.models import INITIAL_KEY, AgentRun, CardStatus, CardType, Epic, EpicStatus, TaskCard
 from app.schemas.task_card import TaskCardCreate, TaskCardUpdate
 from app.schemas.ws_messages import CardDeletedEvent
 from app.services import boards as board_service
 from app.services import projects as project_service
 from app.services.epic_archive import ACTIVE_CARD_STATUSES, ensure_active
-from app.services.errors import CardNotEditableError, NotFoundError
+from app.services.errors import (
+    CardNotEditableError,
+    EpicCardAlreadyExistsError,
+    EpicStateError,
+    NotFoundError,
+    ValidationFailed,
+)
 from app.services.orchestrator import orchestrator
 
 logger = logging.getLogger(__name__)
@@ -50,12 +57,54 @@ async def resolve_epic(session: AsyncSession, project_id: uuid.UUID, epic_id: uu
     return epic
 
 
+def _ensure_epic_accepts_controller(epic: Epic) -> None:
+    if epic.status == EpicStatus.COMPLETED:
+        raise EpicStateError("Completed epic cannot be linked to an epic card")
+
+
+def _ensure_epic_linked_for_epic_type(card_type: CardType, epic_id: uuid.UUID | None) -> None:
+    if card_type == CardType.EPIC and epic_id is None:
+        raise ValidationFailed(
+            "Epic cards must be linked to an epic",
+            errors=[{"loc": ["body", "epic_id"], "msg": "epic_id is required when type is epic"}],
+        )
+
+
+async def _ensure_unique_epic_controller(
+    session: AsyncSession, epic_id: uuid.UUID, *, exclude_card_id: uuid.UUID | None = None
+) -> None:
+    query = select(TaskCard.id).where(TaskCard.epic_id == epic_id, TaskCard.type == CardType.EPIC)
+    if exclude_card_id is not None:
+        query = query.where(TaskCard.id != exclude_card_id)
+    if await session.scalar(query.limit(1)) is not None:
+        raise EpicCardAlreadyExistsError("Epic already has an epic controller card")
+
+
+def _is_epic_controller_conflict(exc: IntegrityError) -> bool:
+    msg = str(exc.orig or exc)
+    return "uq_task_cards_epic_controller" in msg or "task_cards.epic_id" in msg
+
+
+async def _commit_card_change(session: AsyncSession) -> None:
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        if _is_epic_controller_conflict(exc):
+            await session.rollback()
+            raise EpicCardAlreadyExistsError("Epic already has an epic controller card") from exc
+        raise
+
+
 async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCardCreate) -> TaskCard:
     """New card at the end of the board's Backlog (the default board when none is given), standalone
     or linked to `data.epic_id`."""
     await project_service.get_project(session, project_id)
     board = await board_service.resolve_board(session, project_id, data.board_id)
     epic = await resolve_epic(session, project_id, data.epic_id) if data.epic_id is not None else None
+    _ensure_epic_linked_for_epic_type(data.type, epic.id if epic is not None else None)
+    if data.type == CardType.EPIC and epic is not None:
+        _ensure_epic_accepts_controller(epic)
+        await _ensure_unique_epic_controller(session, epic.id)
     card = TaskCard(
         project_id=project_id,
         board=board,
@@ -66,10 +115,10 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         description=data.description,
         column=INITIAL_KEY,
         position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
-        agentic_execution=data.agentic_execution,
+        agentic_execution=False if data.type == CardType.EPIC else data.agentic_execution,
     )
     session.add(card)
-    await session.commit()
+    await _commit_card_change(session)
     await orchestrator.trigger_column(session, card)
     return card
 
@@ -78,23 +127,45 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
     """Applies the fields sent; the card keeps its column, position and board.
 
     A payload with only `type` changes the type in any column and status, including a running job,
-    and on an archived card (D2); a card that is not archived stays read-only while its epic is
-    archived. Any other payload stays restricted to an idle Backlog card of an active epic; a
-    payload mixing `type` with another field follows that rule and applies nothing when refused.
+    and on an archived card (D2) — except when transitioning to `epic`, which is rejected on archived
+    cards and cards with active/queued jobs (ADR fefb9785-D2); a card that is not archived stays
+    read-only while its epic is archived. Any other payload stays restricted to an idle Backlog card
+    of an active epic; a payload mixing `type` with another field follows that rule and applies
+    nothing when refused.
     """
     fields = data.model_fields_set
     type_only = fields == {"type"}
-    # An archived card may change its type; a card that is not archived remains read-only while its
-    # epic is archived.
+    # An archived card may change its type (except to `epic`); a card that is not archived remains
+    # read-only while its epic is archived.
     if not type_only or not card.is_archived:
         await ensure_card_active(session, card)
     if not type_only:
         ensure_editable(card)
+    elif data.type == CardType.EPIC:
+        if card.is_archived:
+            raise CardNotEditableError("Archived cards cannot be changed to epic")
+        if card.status in (*ACTIVE_CARD_STATUSES, CardStatus.WAITING_CLONE):
+            raise CardNotEditableError("The card has an agent job running or queued")
+
+    target_epic: Epic | None = None
     if "epic_id" in fields and data.epic_id is not None:
-        await resolve_epic(session, card.project_id, data.epic_id)
+        target_epic = await resolve_epic(session, card.project_id, data.epic_id)
+    elif "epic_id" not in fields and card.epic_id is not None:
+        target_epic = await session.get(Epic, card.epic_id)
+
+    target_type = data.type if "type" in fields and data.type is not None else card.type
+    target_epic_id = data.epic_id if "epic_id" in fields else card.epic_id
+    _ensure_epic_linked_for_epic_type(target_type, target_epic_id)
+    if target_type == CardType.EPIC and target_epic_id is not None:
+        if target_epic is not None and (target_type != card.type or target_epic_id != card.epic_id):
+            _ensure_epic_accepts_controller(target_epic)
+        await _ensure_unique_epic_controller(session, target_epic_id, exclude_card_id=card.id)
+
     if "type" in fields:
         assert data.type is not None  # the schema refuses `type: null`
         card.type = data.type
+        if data.type == CardType.EPIC:
+            card.agentic_execution = False
     if "title" in fields and data.title is not None:
         card.title = data.title
     if "description" in fields and data.description is not None:
@@ -103,7 +174,7 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
         # Set the key, not the relationship: removing the card from Epic.cards would delete it
         # as an orphan.
         card.epic_id = data.epic_id
-    await session.commit()
+    await _commit_card_change(session)
     await session.refresh(card, ["epic"])
     await orchestrator.broadcast_card(card)
     return card
@@ -122,5 +193,3 @@ async def delete_card(session: AsyncSession, card: TaskCard, user: CurrentUser) 
     logger.info("Card %s of project %s deleted by %s", card_id, project_id, user.username)
     await orchestrator.connections.broadcast(project_id, CardDeletedEvent(card_id=card_id, epic_id=epic_id))
     await orchestrator.release_worktree(project_id, "card", card_id)
-    # The last active card of an epic may have gone: the epic then finalizes its feature PR (US5).
-    await orchestrator.on_card_closed(session, epic_id)

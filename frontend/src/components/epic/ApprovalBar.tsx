@@ -9,7 +9,7 @@ import { ApproveDialog } from './ApproveDialog';
 import { technicalError } from './TechnicalChat';
 
 /** Statuses an epic can be sent back to review from (FR-020). */
-export const REVIEWABLE: EpicStatus[] = ['planning', 'executing', 'ready_for_merge', 'prepare_failed'];
+export const REVIEWABLE: EpicStatus[] = ['planning', 'executing', 'prepare_failed'];
 export const STALE_TEXT = 'O épico técnico mudou; recarregue.';
 export const INVALIDATES_TEXT = 'Enviar invalida a aprovação; os cards existentes não mudam.';
 export const BLOCKED_IN_REVIEW_TEXT =

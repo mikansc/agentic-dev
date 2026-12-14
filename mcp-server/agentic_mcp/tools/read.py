@@ -138,7 +138,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Lista os épicos de um projeto, com o estado de cada um (planning, preparing, executing, "
-            "ready_for_merge, completed…) e o progresso dos cards. Por padrão mostra só os ativos; use "
+            "completed…) e o progresso dos cards. Por padrão mostra só os ativos; use "
             "archived=true para ver os arquivados."
         ),
     )

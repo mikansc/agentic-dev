@@ -50,9 +50,9 @@ def test_card_reads_expose_the_flag_true_by_default(client: TestClient) -> None:
     detail = client.get(f"{API}/cards/{card['id']}").json()
     assert detail["agentic_execution"] is True
     board = client.get(f"{API}/projects/{project['id']}/board").json()
-    assert [c["agentic_execution"] for c in board] == [True]
+    assert [c["agentic_execution"] for c in board if c["type"] != "epic"] == [True]
     epic_cards = client.get(f"{API}/epics/{epic['id']}/cards").json()
-    assert [c["agentic_execution"] for c in epic_cards] == [True]
+    assert [c["agentic_execution"] for c in epic_cards if c["type"] != "epic"] == [True]
     by_key = client.get(f"{API}/projects/{project['id']}/cards/by-key/{card['key'].lower()}").json()
     assert by_key["agentic_execution"] is True
 

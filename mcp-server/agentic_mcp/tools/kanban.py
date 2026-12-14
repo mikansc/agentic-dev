@@ -41,6 +41,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Cria um card no Backlog de um quadro Kanban do projeto (board_id; omitido, o quadro padrão). Informe "
             "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso. O tipo do card "
             f"vem em type: {TYPE_VALUES}; omitido, a API cria task (Tarefa). "
+            "Um épico ativo (não arquivado e status diferente de completed) aceita no máximo um card type=epic "
+            "(conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído), e "
+            "cards type=epic exigem epic_id válido vinculado (validacao se omitido). "
             "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
             "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada."
         ),
@@ -54,12 +57,21 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             Field(description=f"Tipo do card: {TYPE_VALUES}; omitido, Tarefa (task)."),
         ] = None,
         epic_id: Annotated[
-            str | None, Field(description="Épico ativo do projeto ao qual vincular o card (UUID); omita para card avulso.")
+            str | None,
+            Field(
+                description=(
+                    "Épico ativo do projeto ao qual vincular o card (UUID); obrigatório quando type=epic, "
+                    "omita para card avulso de outros tipos."
+                )
+            ),
         ] = None,
         agentic_execution: Annotated[
             bool | None,
             Field(
-                description="Execução Agêntica: false desliga os disparos automáticos; omitida, fica ligada (true)."
+                description=(
+                    "Execução Agêntica: false desliga os disparos automáticos; omitida, fica ligada (true), "
+                    "exceto em cards type=epic (sempre false)."
+                )
             ),
         ] = None,
         board_id: BoardRef = None,
@@ -83,8 +95,13 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Edita título, descrição, tipo e o vínculo com um épico ativo (cria, troca ou remove). O tipo vem em "
             f"type: {TYPE_VALUES}. Um payload só com type reclassifica o card em qualquer coluna e status, inclusive "
-            "card arquivado, sem confirm; com type e outro campo, vale "
-            f"{NOT_EDITABLE}. Envie só o que muda."
+            "card arquivado, sem confirm — exceto para type=epic, que é recusado em card arquivado ou com job "
+            "ativo/em fila (permitido em card idle no Backlog). Cada épico ativo (não concluído) aceita no máximo um "
+            "card type=epic (conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído), "
+            "cards type=epic exigem epic_id válido (unlink=true é recusado enquanto o tipo permanecer epic; "
+            "reclassificar um card avulso para epic exige informar epic_id) e a conversão para epic desliga "
+            "agentic_execution; "
+            f"com type e outro campo, vale {NOT_EDITABLE}. Envie só o que muda."
         ),
     )
     async def update_card(
@@ -104,7 +121,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             str | None, Field(description="Épico ativo do mesmo projeto ao qual vincular o card (UUID).")
         ] = None,
         unlink: Annotated[
-            bool, Field(description="true para desvincular o card do épico (vira card avulso).")
+            bool,
+            Field(description="true para desvincular o card do épico (vira card avulso; recusado se o tipo resultante for epic)."),
         ] = False,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
@@ -156,7 +174,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Move um card para outra coluna do seu quadro (chave da coluna, veja list_boards), o que dispara os "
             "agentes configurados nessa coluna no runner local (sem runner online, o card fica aguardando: status queued). "
             "Com board_id de outro quadro do projeto, move o card para lá, com nova chave e número, sem disparar "
-            "agentes e com a Execução Agêntica desligada. Se houver uma execução em andamento, "
+            "agentes e com a Execução Agêntica desligada. Cards type=epic nunca disparam agentes nem entram na fila "
+            "(permanecem idle; na coluna final arquivam o card e concluem o épico se elegível). Se houver uma execução em andamento, "
             "a resposta é conflito/job_running e o card não muda: confirme com o usuário e repita com force=true para "
             "interrompê-la."
         ),
@@ -188,7 +207,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Liga ou desliga a Execução Agêntica do card (agentic_execution), que controla só os disparos "
             "automáticos: entrar numa coluna, o avanço automático e o fim de um job. Vale em qualquer coluna do "
             "card não arquivado, sem exigir o Backlog. Desligar cancela uma espera em fila (o card fica idle na "
-            "coluna) e não interrompe um job em execução; ligar não dispara nada por si só."
+            "coluna) e não interrompe um job em execução; ligar não dispara nada por si só. Cards type=epic "
+            "recusam enabled=true com conflito/epic_card_agent_forbidden."
         ),
     )
     async def set_card_agentic_execution(
@@ -211,7 +231,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Executa a cadeia completa de agentes da coluna atual do card agora, numa execução nova, como ação "
             "manual: roda mesmo com a Execução Agêntica desligada e não altera a flag. O card precisa estar idle "
             "numa coluna com agentes; senão a resposta é conflito e o card não muda. Sem runner online, o card fica "
-            "na fila (queued). Para reexecutar depois de falha, use retry_card."
+            "na fila (queued). Para reexecutar depois de falha, use retry_card. Cards type=epic nunca executam "
+            "agentes (conflito/epic_card_agent_forbidden)."
         ),
     )
     async def run_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
@@ -225,7 +246,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Executa de novo os agentes da coluna atual do card (após falha, cancelamento ou runner desconectado). "
             "Cria uma nova execução no histórico (veja list_card_runs). Para reexecutar só a partir de um agente, "
-            "use restart_card_agent."
+            "use restart_card_agent. Cards type=epic nunca executam agentes (conflito/epic_card_agent_forbidden)."
         ),
     )
     async def retry_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
@@ -251,7 +272,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "automático: recebe a saída do agente anterior, usa a configuração atual dos agentes e aplica o avanço "
             "automático da coluna. Os agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card "
             "e todos os agentes anteriores concluíram com sucesso; sem runner, o card fica na fila. Para rodar a "
-            "cadeia inteira, use retry_card ou run_card."
+            "cadeia inteira, use retry_card ou run_card. Cards type=epic nunca executam agentes "
+            "(conflito/epic_card_agent_forbidden)."
         ),
     )
     async def restart_card_agent(

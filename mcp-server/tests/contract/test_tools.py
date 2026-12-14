@@ -234,6 +234,13 @@ EPIC_CALLS = [
     ),
     Call("create_epic", {"project_id": P, "title": "Auth"}, "POST", f"/projects/{P}/epics", body={"title": "Auth"}),
     Call(
+        "create_epic",
+        {"project_id": P, "title": "Auth", "board_id": "b1"},
+        "POST",
+        f"/projects/{P}/epics",
+        body={"title": "Auth", "board_id": "b1"},
+    ),
+    Call(
         "archive_epic",
         {"project_id": P, "epic_id": E, "reason": "Substituído", "confirm": True},
         "POST",
@@ -590,6 +597,14 @@ DISCOVER_CALLS = [
         "POST",
         f"/ideas/{I}/confirm",
         body={"title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login"},
+        response={"idea": {}, "epic_id": E},
+    ),
+    Call(
+        "confirm_idea",
+        {"idea_id": I, "title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login", "board_id": "b1"},
+        "POST",
+        f"/ideas/{I}/confirm",
+        body={"title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login", "board_id": "b1"},
         response={"idea": {}, "epic_id": E},
     ),
     Call("discard_idea", {"idea_id": I, "confirm": True}, "POST", f"/ideas/{I}/discard"),
@@ -990,13 +1005,38 @@ async def test_card_type_is_documented_and_forwarded(mcp: Client, mock_api: Mock
     update = catalog["update_card"].description or ""
     # The exception is explicit: type alone edits archived cards without confirm; the rest stays
     # restricted to an idle Backlog card.
-    for term in ("qualquer coluna", "arquivado", "sem confirm", "Backlog"):
+    for term in (
+        "qualquer coluna",
+        "arquivado",
+        "sem confirm",
+        "Backlog",
+        "epic_card_already_exists",
+        "type=epic",
+        "unlink=true",
+    ):
         assert term in update, term
+    create = catalog["create_card"].description or ""
+    for term in ("epic_card_already_exists", "epic_id válido", "type=epic"):
+        assert term in create, term
 
     is_error, text = await call(mcp, "update_card", {"card_id": C, "type": "bug"})
     assert not is_error, text
     assert mock_api.last.body == {"type": "bug"}
     assert (mock_api.last.method, mock_api.last.path) == ("PATCH", f"/cards/{C}")
+
+
+async def test_epic_card_without_epic_422_becomes_validacao(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(
+        f"POST /projects/{P}/cards",
+        {
+            "detail": [
+                {"loc": ["body", "epic_id"], "msg": "epic_id is required when type is epic", "type": "value_error"}
+            ]
+        },
+        status=422,
+    )
+    is_error, text = await call(mcp, "create_card", {"project_id": P, "title": "Epic", "type": "epic"})
+    assert is_error and text.startswith("validacao:")
 
 
 async def test_update_card_type_null_alone_is_refused_as_omitted(mcp: Client, mock_api: MockApi) -> None:

@@ -15,6 +15,7 @@ class EpicCreate(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     objective: str = ""
     prd: str = ""
+    board_id: uuid.UUID | None = None
 
 
 class EpicUpdate(BaseModel):
@@ -94,7 +95,7 @@ class EpicRead(EpicSummary):
     cards_generated_revision: int | None
     prepare_error: str | None
     # The epic job queued (waiting for a runner, a slot or the project's clone) or running (US4, D2).
-    job_action: Literal["prepare", "update_adrs", "generate_cards", "finalize_pr", "check_pr"] | None = None
+    job_action: Literal["prepare", "update_adrs", "generate_cards"] | None = None
     job_state: Literal["queued", "waiting_clone", "running"] | None = None
     completed_at: datetime | None
     # The discover idea this epic was confirmed from (feature 019).

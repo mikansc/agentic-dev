@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import styled from 'styled-components';
+import { defaultBoard, useBoards } from '../../hooks/useBoards';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { epicPath, type EpicsTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
@@ -16,6 +17,7 @@ import {
   Panel,
   ProgressBar,
   Row,
+  Select,
   Stack,
   Table,
   TableContainer,
@@ -54,12 +56,15 @@ function formatDate(iso: string | null): string {
 function NewEpic({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const boards = useBoards(projectId);
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
   const [prd, setPrd] = useState('');
+  const [chosenBoardId, setChosenBoardId] = useState<string | null>(null);
+  const boardId = chosenBoardId ?? defaultBoard(boards.data)?.id ?? '';
   const create = useMutation({
-    mutationFn: () => api.createEpic(projectId, { title, objective, prd }),
+    mutationFn: () => api.createEpic(projectId, { title, objective, prd, ...(boardId ? { board_id: boardId } : {}) }),
     onSuccess: (epic) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
       void navigate(epicPath(projectId, epic.id));
@@ -85,6 +90,22 @@ function NewEpic({ projectId }: { projectId: string }) {
         <Label>
           Título do épico
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Autenticação via GitHub" />
+        </Label>
+        <Label>
+          Quadro dos cards
+          <Select
+            $fullWidth
+            value={boardId}
+            onChange={(e) => setChosenBoardId(e.target.value)}
+            disabled={!boards.data}
+          >
+            {(boards.data ?? []).map((board) => (
+              <option key={board.id} value={board.id}>
+                {board.name}
+                {board.is_default ? ' (padrão)' : ''}
+              </option>
+            ))}
+          </Select>
         </Label>
         <Label>
           Objetivo

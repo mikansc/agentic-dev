@@ -1087,6 +1087,7 @@ async def _reconfirm(
     nor target board, so it starts the technical refinement again. Does not commit.
     """
     # Deferred: epics imports the orchestrator, and epic_technical this module.
+    from app.services import boards as board_service
     from app.services import epic_technical
     from app.services import epics as epic_service
     from app.services.epic_archive import ensure_active
@@ -1106,7 +1107,9 @@ async def _reconfirm(
     epic.approved_at = None
     epic.approved_by_id = None
     epic.approved_revision = None
-    epic.target_board_id = None
+    if data.board_id is not None:
+        board = await board_service.resolve_board(session, epic.project_id, data.board_id)
+        epic.target_board_id = board.id
     epic.status = EpicStatus.PLANNING
     epic.updated_at = now
     return epic
@@ -1133,9 +1136,13 @@ async def confirm_idea(
         raise NoDraftError("Feche a ideia para gerar o PRD antes de confirmar")
     if idea.epic_id is not None:
         epic = await _reconfirm(session, idea.epic_id, data, approved_by)
+        controller_card = None
     else:
-        epic = epic_service.build_epic(
-            session, idea.project_id, EpicCreate(title=data.title, objective=data.objective, prd=data.prd), approved_by
+        epic, controller_card = await epic_service.build_epic_with_card(
+            session,
+            idea.project_id,
+            EpicCreate(title=data.title, objective=data.objective, prd=data.prd, board_id=data.board_id),
+            approved_by,
         )
         # No relationship links the idea to the epic, so the unit of work would not insert the epic first.
         await session.flush()
@@ -1151,6 +1158,8 @@ async def confirm_idea(
     )
     await session.commit()
     await broadcast_epic(epic)
+    if controller_card is not None:
+        await orchestrator().broadcast_card(controller_card)
     read = await _broadcast(session, idea)
     return IdeaConfirmed(idea=read, epic_id=epic.id)
 

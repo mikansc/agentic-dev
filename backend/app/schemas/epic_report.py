@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
-from app.models.enums import AgentRunStatus, CardStatus, EpicArchiveAction, PipelineScope
+from app.models.enums import AgentRunStatus, CardStatus, EpicArchiveAction, EpicStatus, PipelineScope
 from app.schemas.agents import RunWarning
 from app.schemas.epic import EpicSummary
 
@@ -141,9 +141,18 @@ def _from_delivery_report(report: dict[str, Any]) -> EpicReport:
     )
 
 
+def _from_v2_report(report: dict[str, Any]) -> EpicReport:
+    """Version 2 snapshots archived before RF-08 may carry `epic.status == 'ready_for_merge'`,
+    which is normalized to `'executing'` without mutating the stored payload."""
+    epic = report.get("epic")
+    if isinstance(epic, dict) and epic.get("status") == "ready_for_merge":
+        report = {**report, "epic": {**epic, "status": EpicStatus.EXECUTING.value}}
+    return EpicReport.model_validate(report)
+
+
 # How to read each `schema_version` of `epics.report_snapshot`; stored JSON is never rewritten, so a
 # new format adds an entry (with an adapter) instead of migrating (research R6 of 007).
 SNAPSHOT_SCHEMAS: dict[int, Callable[[dict[str, Any]], EpicReport]] = {
     1: _from_delivery_report,
-    2: EpicReport.model_validate,
+    2: _from_v2_report,
 }

@@ -31,6 +31,7 @@ from app.models import (
     BoardColumn,
     CardHandoff,
     CardStatus,
+    CardType,
     CloneStatus,
     ColumnRole,
     DiscoverIdea,
@@ -98,6 +99,8 @@ from app.services.errors import (
     CardNotEditableError,
     ConflictError,
     DiscoverAgentMissingError,
+    EpicCardAgentForbiddenError,
+    EpicCompletionBlockedError,
     JobRunningError,
     NotFoundError,
     ProviderProfileUnavailableError,
@@ -531,6 +534,8 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_card(card)
             return card
+        if column == FINAL_KEY:
+            await epic_execution.validate_epic_completion(session, card)
         if card.status == CardStatus.RUNNING:
             if not force:
                 raise JobRunningError(
@@ -606,6 +611,8 @@ class Orchestrator:
         """
         if card.is_archived:
             raise CardNotEditableError("Archived cards cannot be edited")
+        if card.type == CardType.EPIC and enabled:
+            raise EpicCardAgentForbiddenError("Cards do tipo Épico não permitem execução de agentes.")
         card.agentic_execution = enabled
         if not enabled and card.status in QUEUE_CARD_STATUSES:
             # D4: turning it off while the card waits cancels the wait; it goes idle in the current
@@ -635,6 +642,12 @@ class Orchestrator:
         `idle` in its column (and leaves the queue, if it was in it). Manual retry, restart and the queue
         drain pass `origin="manual"` and keep running agents (D3, D17).
         """
+        if card.type == CardType.EPIC:
+            if card.column == FINAL_KEY:
+                await self.archive_card(session, card)
+            else:
+                await self._skip_automatic_execution(session, card)
+            return
         if card.resume_step_index is not None:
             if origin == "auto" and not card.agentic_execution:
                 await self._skip_automatic_execution(session, card)
@@ -770,7 +783,12 @@ class Orchestrator:
     @staticmethod
     async def _merges_into_feature(session: AsyncSession, card: TaskCard) -> bool:
         """Epic cards with a feature branch merge their PR into it on reaching the final column (R9)."""
-        if card.column != FINAL_KEY or card.epic_id is None or card.pr_merged_at is not None:
+        if (
+            card.column != FINAL_KEY
+            or card.epic_id is None
+            or card.type == CardType.EPIC
+            or card.pr_merged_at is not None
+        ):
             return False
         epic = await session.get(Epic, card.epic_id)
         return epic is not None and bool(epic.feature_branch)
@@ -1176,6 +1194,8 @@ class Orchestrator:
     async def retry_card(
         self, session: AsyncSession, card: TaskCard, *, requested_by: uuid.UUID | None = None
     ) -> TaskCard:
+        if card.type == CardType.EPIC:
+            raise EpicCardAgentForbiddenError(card_chain.CARD_EPIC_FORBIDDEN)
         if card.status not in RETRYABLE:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
         if requested_by is not None:
@@ -1194,6 +1214,8 @@ class Orchestrator:
         regardless of the card's agentic flag, which is left as it is. Only an idle card in a column
         with agents qualifies; the compare-and-set on `idle` keeps two clicks from dispatching twice.
         """
+        if card.type == CardType.EPIC:
+            raise EpicCardAgentForbiddenError(card_chain.CARD_EPIC_FORBIDDEN)
         if card.is_archived:
             raise ConflictError("Archived cards cannot run agents")
         if card.status != CardStatus.IDLE:
@@ -1257,6 +1279,7 @@ class Orchestrator:
         return await self._cancel_running(session, card)
 
     async def archive_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
+        completed_epic = await epic_execution.validate_epic_completion(session, card)
         was_waiting = card.status == CardStatus.WAITING_SLOT
         card.is_archived = True
         card.archived_at = utcnow()
@@ -1264,13 +1287,19 @@ class Orchestrator:
             card.status = CardStatus.SUCCESS
         card.current_job_id = None
         card.queued_at = None
+        if completed_epic is not None:
+            completed_epic.status = EpicStatus.COMPLETED
+            completed_epic.completed_at = utcnow()
         await session.commit()
         await self.broadcast_card(card)
+        if completed_epic is not None:
+            await self.broadcast_epic(completed_epic)
         if was_waiting:
             await self.broadcast_slot_queue(card.project_id)
         # The card ended its cycle: its worktree goes away, the branch stays (FR-036).
         await self.release_worktree(card.project_id, "card", card.id)
-        await self.on_card_closed(session, card.epic_id)
+        if completed_epic is not None:
+            await self.release_worktree(completed_epic.project_id, "epic", completed_epic.id)
         return card
 
     # ---------- runner lifecycle ----------
@@ -1301,12 +1330,6 @@ class Orchestrator:
                 .where(Epic.job_id.is_not(None), Epic.job_action.in_(epic_execution.SLOT_ACTIONS))
                 .values(job_id=None, job_queued_at=utcnow())
             )
-            # PR jobs are dispatched again by the poller; a lost check is simply forgotten.
-            await session.execute(
-                update(Epic).where(Epic.job_id.is_not(None), Epic.job_action == epic_execution.CHECK_PR).values(
-                    job_id=None, job_action=None
-                )
-            )
             await session.execute(update(Epic).where(Epic.job_id.is_not(None)).values(job_id=None))
             # Turns waiting for a clone keep waiting: no runner had them when the process died (D2, RF-04).
             running_turns = await session.scalars(
@@ -1325,8 +1348,6 @@ class Orchestrator:
         `queued_at`, across every project of the owner (research R19, AD-137)."""
         await self.notify_runner_status(conn.owner_id, conn.projects)
         await self.drain_queue(conn.owner_id)
-        for project_id in sorted(conn.projects):
-            await self.check_feature_prs(project_id)
 
     async def on_runner_lost(self, conn: RunnerConnection, *, release_queue: bool = True) -> None:
         """Runner disconnected or missed heartbeats: its in-flight jobs and clones can no longer complete.
@@ -1730,7 +1751,14 @@ class Orchestrator:
             card.status = CardStatus.SUCCESS
             if card.column == FINAL_KEY:
                 # Successful pipeline in the final column == deploy confirmed.
-                await self.archive_card(session, card)
+                try:
+                    await self.archive_card(session, card)
+                except EpicCompletionBlockedError as exc:
+                    logger.warning("Epic completion blocked on final column for card %s: %s", card.id, exc.detail)
+                    card.status = CardStatus.FAILED
+                    card.last_error = exc.detail
+                    await session.commit()
+                    await self.broadcast_card(card)
                 return
             following = await board_service.next_column(session, card.board_id, card.column)
             # D4: with the flag off a successful job ends in `ready_for_review` in the current column;
@@ -1927,54 +1955,6 @@ class Orchestrator:
             return
         await session.commit()
         await self.broadcast_epic(epic)
-
-    async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
-        """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
-        project = await session.get(Project, epic.project_id)
-        runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id, slots=False, any_machine=True)
-        if project is None or runner is None or epic.job_id is not None:
-            return False
-        if epic.job_action is None:
-            epic.job_action = epic_execution.CHECK_PR
-        job_id = uuid.uuid4()
-        message = await epic_execution.build_dispatch(session, epic, project, job_id, [])
-        epic.job_id = job_id
-        await session.commit()
-        runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id, takes_slot=False)
-        if not await self.connections.send_to_runner(runner, message):
-            runner.active_jobs.pop(job_id, None)
-            epic.job_id = None
-            await session.commit()
-            return False
-        return True
-
-    async def check_feature_prs(self, project_id: uuid.UUID | None = None) -> None:
-        """Every epic waiting for its merge gets its pending finalize_pr, or a check_pr (R10)."""
-        async with db.session() as session:
-            query = select(Epic).where(
-                Epic.status == EpicStatus.READY_FOR_MERGE, Epic.archived_at.is_(None), Epic.job_id.is_(None)
-            )
-            if project_id is not None:
-                query = query.where(Epic.project_id == project_id)
-            for epic in (await session.scalars(query)).all():
-                if self.connections.has_runner_for(epic.requested_by_id, epic.project_id, any_machine=True):
-                    await self.dispatch_pr_job(session, epic)
-
-    async def run_pr_poller(self) -> None:
-        """Checks the feature PRs every POLL_SECONDS while the server runs."""
-        while True:
-            await asyncio.sleep(epic_execution.POLL_SECONDS)
-            try:
-                await self.check_feature_prs()
-            except Exception:  # noqa: BLE001 - the poller must survive a bad round
-                logger.exception("Feature PR check failed")
-
-    async def on_card_closed(self, session: AsyncSession, epic_id: uuid.UUID | None) -> None:
-        """A card left the board for good (archived or deleted): its epic may now finalize its PR."""
-        epic = await epic_execution.on_card_closed(session, epic_id)
-        if epic is not None:
-            await self.broadcast_epic(epic)
-            await self.dispatch_pr_job(session, epic)
 
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
