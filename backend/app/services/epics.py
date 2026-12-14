@@ -181,7 +181,7 @@ async def card_counts(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> d
         return {}
     rows = await session.execute(
         select(TaskCard.epic_id, func.count(), func.count().filter(TaskCard.is_archived.is_(True)))
-        .where(TaskCard.epic_id.in_(ids))
+        .where(TaskCard.epic_id.in_(ids), TaskCard.type != CardType.EPIC)
         .group_by(TaskCard.epic_id)
     )
     return {epic_id: (total, done) for epic_id, total, done in rows.all() if epic_id is not None}
@@ -310,7 +310,7 @@ async def progress(session: AsyncSession, epic: Epic) -> EpicProgress:
             & (BoardColumn.key == TaskCard.column)
             & BoardColumn.removed_at.is_(None),
         )
-        .where(TaskCard.epic_id == epic.id, TaskCard.is_archived.is_(False))
+        .where(TaskCard.epic_id == epic.id, TaskCard.type != CardType.EPIC, TaskCard.is_archived.is_(False))
         .group_by(KanbanBoard.id, KanbanBoard.name, TaskCard.column, BoardColumn.name, BoardColumn.position)
         .order_by(KanbanBoard.name, BoardColumn.position)
     )
