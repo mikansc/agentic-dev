@@ -296,7 +296,7 @@ async def archive_technical(session: AsyncSession, epic: Epic) -> None:
 
 
 # Statuses an epic can be sent back to review from: a technical change after approval undoes it (FR-020).
-REVIEWABLE = (EpicStatus.PLANNING, EpicStatus.EXECUTING, EpicStatus.READY_FOR_MERGE, EpicStatus.PREPARE_FAILED)
+REVIEWABLE = (EpicStatus.PLANNING, EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED)
 
 
 def review_scope_text(items: list[dict[str, Any]]) -> str:

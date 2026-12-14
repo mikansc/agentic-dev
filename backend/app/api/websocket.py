@@ -155,8 +155,6 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
             await orchestrator.requeue_waiting_clone(conn.owner_id, project_id)
             await orchestrator.resume_waiting_discover_turns(conn.owner_id, project_id)
         await orchestrator.drain_queue(conn.owner_id)
-        for project_id in sorted(added):
-            await orchestrator.check_feature_prs(project_id)
 
 
 async def settle_found_clone(conn: RunnerConnection, project_id: uuid.UUID) -> None:

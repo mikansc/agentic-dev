@@ -43,7 +43,6 @@ class EpicStatus(StrEnum):
     PREPARING = "preparing"  # approved: feature branch, ADRs and cards being prepared
     PREPARE_FAILED = "prepare_failed"
     EXECUTING = "executing"  # cards on the board
-    READY_FOR_MERGE = "ready_for_merge"  # every card done; the feature PR waits for its merge
     COMPLETED = "completed"  # the feature PR was merged into the base branch
 
 

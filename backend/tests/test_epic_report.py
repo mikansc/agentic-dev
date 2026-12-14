@@ -359,3 +359,35 @@ def test_report_after_a_reconfirmed_prd(client: TestClient) -> None:
     # Usage and cost keep the archived technical turns and add the new ones (RF-16, CA-14).
     assert (before["runs"], before["cost_usd"]) == (2, 0.5)
     assert (usage["runs"], usage["cost_usd"]) == (2 + 2, 0.5)
+
+
+def test_v2_snapshot_normalizes_ready_for_merge_to_executing() -> None:
+    import uuid
+    from datetime import UTC, datetime
+
+    from app.models.enums import EpicStatus
+
+    now = datetime(2026, 10, 1, tzinfo=UTC).isoformat()
+    payload = {
+        "epic": {
+            "id": str(uuid.uuid4()),
+            "project_id": str(uuid.uuid4()),
+            "title": "Auth",
+            "objective": "Login",
+            "status": "ready_for_merge",
+            "feature_pr_state": "open",
+            "created_at": now,
+            "updated_at": now,
+        },
+        "project": {"id": str(uuid.uuid4()), "name": "Demo"},
+        "prd": "# PRD",
+        "technical_summary": None,
+        "decisions": [],
+        "archive": None,
+        "archive_history": [],
+        "run_summary": [],
+        "cards": [],
+    }
+    report = SNAPSHOT_SCHEMAS[2](payload)
+    assert report.epic.status == EpicStatus.EXECUTING
+    assert payload["epic"]["status"] == "ready_for_merge"  # type: ignore[index]

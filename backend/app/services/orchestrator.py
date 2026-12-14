@@ -1287,8 +1287,6 @@ class Orchestrator:
         await self.release_worktree(card.project_id, "card", card.id)
         if completed_epic is not None:
             await self.release_worktree(completed_epic.project_id, "epic", completed_epic.id)
-        else:
-            await self.on_card_closed(session, card.epic_id)
         return card
 
     # ---------- runner lifecycle ----------
@@ -1319,12 +1317,6 @@ class Orchestrator:
                 .where(Epic.job_id.is_not(None), Epic.job_action.in_(epic_execution.SLOT_ACTIONS))
                 .values(job_id=None, job_queued_at=utcnow())
             )
-            # PR jobs are dispatched again by the poller; a lost check is simply forgotten.
-            await session.execute(
-                update(Epic).where(Epic.job_id.is_not(None), Epic.job_action == epic_execution.CHECK_PR).values(
-                    job_id=None, job_action=None
-                )
-            )
             await session.execute(update(Epic).where(Epic.job_id.is_not(None)).values(job_id=None))
             # Turns waiting for a clone keep waiting: no runner had them when the process died (D2, RF-04).
             running_turns = await session.scalars(
@@ -1343,8 +1335,6 @@ class Orchestrator:
         `queued_at`, across every project of the owner (research R19, AD-137)."""
         await self.notify_runner_status(conn.owner_id, conn.projects)
         await self.drain_queue(conn.owner_id)
-        for project_id in sorted(conn.projects):
-            await self.check_feature_prs(project_id)
 
     async def on_runner_lost(self, conn: RunnerConnection, *, release_queue: bool = True) -> None:
         """Runner disconnected or missed heartbeats: its in-flight jobs and clones can no longer complete.
@@ -1952,54 +1942,6 @@ class Orchestrator:
             return
         await session.commit()
         await self.broadcast_epic(epic)
-
-    async def dispatch_pr_job(self, session: AsyncSession, epic: Epic) -> bool:
-        """Sends the epic's finalize_pr / check_pr to a runner, outside the slot limit (R10)."""
-        project = await session.get(Project, epic.project_id)
-        runner = self.connections.pick_runner(epic.requested_by_id, epic.project_id, slots=False, any_machine=True)
-        if project is None or runner is None or epic.job_id is not None:
-            return False
-        if epic.job_action is None:
-            epic.job_action = epic_execution.CHECK_PR
-        job_id = uuid.uuid4()
-        message = await epic_execution.build_dispatch(session, epic, project, job_id, [])
-        epic.job_id = job_id
-        await session.commit()
-        runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id, takes_slot=False)
-        if not await self.connections.send_to_runner(runner, message):
-            runner.active_jobs.pop(job_id, None)
-            epic.job_id = None
-            await session.commit()
-            return False
-        return True
-
-    async def check_feature_prs(self, project_id: uuid.UUID | None = None) -> None:
-        """Every epic waiting for its merge gets its pending finalize_pr, or a check_pr (R10)."""
-        async with db.session() as session:
-            query = select(Epic).where(
-                Epic.status == EpicStatus.READY_FOR_MERGE, Epic.archived_at.is_(None), Epic.job_id.is_(None)
-            )
-            if project_id is not None:
-                query = query.where(Epic.project_id == project_id)
-            for epic in (await session.scalars(query)).all():
-                if self.connections.has_runner_for(epic.requested_by_id, epic.project_id, any_machine=True):
-                    await self.dispatch_pr_job(session, epic)
-
-    async def run_pr_poller(self) -> None:
-        """Checks the feature PRs every POLL_SECONDS while the server runs."""
-        while True:
-            await asyncio.sleep(epic_execution.POLL_SECONDS)
-            try:
-                await self.check_feature_prs()
-            except Exception:  # noqa: BLE001 - the poller must survive a bad round
-                logger.exception("Feature PR check failed")
-
-    async def on_card_closed(self, session: AsyncSession, epic_id: uuid.UUID | None) -> None:
-        """A card left the board for good (archived or deleted): its epic may now finalize its PR."""
-        epic = await epic_execution.on_card_closed(session, epic_id)
-        if epic is not None:
-            await self.broadcast_epic(epic)
-            await self.dispatch_pr_job(session, epic)
 
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
