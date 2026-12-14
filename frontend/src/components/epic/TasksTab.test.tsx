@@ -2,7 +2,8 @@ import { act, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { epicLogKey, logStore } from '../../hooks/logStore';
 import { api } from '../../services/api';
-import { makeBoard, makeEpic, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard, makeCard, makeEpic } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Epic } from '../../types/api';
 import { TasksTab } from './TasksTab';
 
@@ -75,5 +76,56 @@ describe('TasksTab preparation (feature 029, US4)', () => {
     render(makeEpic({ status: 'executing', approved_revision: 2, cards_generated_revision: 2 }));
     expect(screen.queryByRole('button', { name: /Gerar cards/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Preparação do épico')).not.toBeInTheDocument();
+  });
+});
+
+describe('TasksTab board resolution and child-only progress (D7)', () => {
+  it('resolves the Kanban link in planning from the controller card while showing zero child progress', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard({ id: 'b1', is_default: true, prefix: 'DEF', name: 'Principal' }),
+      makeBoard({ id: 'b2', is_default: false, prefix: 'SPEC', name: 'Specs' }),
+    ]);
+    vi.spyOn(api, 'getEpicProgress').mockResolvedValue({ total: 0, done: 0, by_column: [] });
+
+    render(
+      makeEpic({
+        status: 'planning',
+        target_board_id: 'b2',
+        cards: [makeCard({ id: 'ctrl', type: 'epic', board_id: 'b2', column: 'backlog' })],
+      }),
+    );
+
+    const link = await screen.findByRole('link', { name: /Abrir no Kanban/ });
+    expect(link).toHaveAttribute('href', '/projects/p1/board?board=SPEC&epic=e1');
+    expect(
+      await screen.findByText('Os cards deste épico aparecem aqui assim que forem criados no Kanban, vinculados ao épico.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Cards por coluna' })).not.toBeInTheDocument();
+  });
+
+  it('displays only child progress counts and columns while keeping the controller card board link', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard({ id: 'b2', is_default: false, prefix: 'SPEC', name: 'Specs' }),
+    ]);
+    vi.spyOn(api, 'getEpicProgress').mockResolvedValue({
+      total: 2,
+      done: 1,
+      by_column: [{ board_id: 'b2', board_name: 'Specs', column: 'doing', column_name: 'Doing', count: 1 }],
+    });
+
+    render(
+      makeEpic({
+        status: 'executing',
+        target_board_id: 'b2',
+        cards: [
+          makeCard({ id: 'ctrl', type: 'epic', board_id: 'b2', column: 'backlog' }),
+          makeCard({ id: 'c1', type: 'task', board_id: 'b2', column: 'doing' }),
+        ],
+      }),
+    );
+
+    expect(await screen.findByRole('progressbar', { name: '1 de 2 cards concluídos' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Cards por coluna' })).toHaveTextContent('SpecsDoing1');
+    expect(screen.getByRole('link', { name: /Abrir no Kanban/ })).toHaveAttribute('href', '/projects/p1/board?board=SPEC&epic=e1');
   });
 });
