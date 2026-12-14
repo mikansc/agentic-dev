@@ -59,7 +59,13 @@ describe('CardFormDialog (create)', () => {
     await user.type(screen.getByLabelText(/descrição/i), 'README');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
 
-    expect(create).toHaveBeenCalledWith('p1', { title: 'Fix typo', description: 'README', type: 'task', epic_id: null });
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Fix typo',
+      description: 'README',
+      type: 'task',
+      epic_id: null,
+      github_issue_number: null,
+    });
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -81,7 +87,13 @@ describe('CardFormDialog (create)', () => {
     await user.selectOptions(screen.getByLabelText(/tipo/i), 'bug');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
 
-    expect(create).toHaveBeenCalledWith('p1', { title: 'Corrigir login', description: '', type: 'bug', epic_id: null });
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Corrigir login',
+      description: '',
+      type: 'bug',
+      epic_id: null,
+      github_issue_number: null,
+    });
   });
 
   it('restores an in-progress new-card draft when reopened (FR-021)', async () => {
@@ -160,7 +172,64 @@ describe('CardFormDialog (create)', () => {
     await user.type(screen.getByLabelText(/título/i), 'Fix');
     await user.selectOptions(select, 'd2');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
-    expect(create).toHaveBeenCalledWith('p1', { title: 'Fix', description: '', type: 'task', epic_id: 'd2' });
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Fix',
+      description: '',
+      type: 'task',
+      epic_id: 'd2',
+      github_issue_number: null,
+    });
+  });
+
+  it.each(['123', '#123', 'https://github.com/acme/demo/issues/123'])(
+    'normalizes GitHub issue input %s to 123 on create',
+    async (rawIssue) => {
+      vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+      const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ github_issue_number: 123, epic_id: null }));
+      renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+      await user.type(screen.getByLabelText(/título/i), 'Com issue');
+      await user.type(screen.getByLabelText(/issue do github/i), rawIssue);
+      await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+      expect(create).toHaveBeenCalledWith('p1', {
+        title: 'Com issue',
+        description: '',
+        type: 'task',
+        epic_id: null,
+        github_issue_number: 123,
+      });
+    },
+  );
+
+  it.each(['0', '-1', 'abc'])('shows validation error and disables save for invalid issue %s', async (invalid) => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    await user.type(screen.getByLabelText(/título/i), 'Card');
+    await user.type(screen.getByLabelText(/issue do github/i), invalid);
+
+    expect(screen.getByText(/informe um número positivo/i)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeDisabled();
+  });
+
+  it('persists github_issue_input in draft, restores it, and removes it when cleared', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const scope = 'card-form:p1:b1';
+    const first = renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+
+    await user.type(screen.getByLabelText(/título/i), 'Rascunho');
+    await user.type(screen.getByLabelText(/issue do github/i), '#45');
+    expect(JSON.parse(localStorage.getItem(draftKey(scope)) ?? '{}')).toMatchObject({ github_issue_input: '#45' });
+
+    first.unmount();
+    renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+    const issueField = screen.getByLabelText(/issue do github/i);
+    expect(issueField).toHaveValue('#45');
+
+    await user.clear(issueField);
+    expect(JSON.parse(localStorage.getItem(draftKey(scope)) ?? '{}')).not.toHaveProperty('github_issue_input');
   });
 });
 
@@ -300,6 +369,7 @@ describe('CardFormDialog (edit)', () => {
       description: '',
       type: 'epic',
       epic_id: 'd1',
+      github_issue_number: null,
     });
   });
 
@@ -362,5 +432,44 @@ describe('CardFormDialog (edit)', () => {
 
     await user.selectOptions(epicSelect, 'd2');
     expect(screen.getByRole('button', { name: /salvar/i })).toBeEnabled();
+  });
+
+  it('pre-fills github_issue_number and omits it from PATCH when unchanged', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ title: 'Renamed', github_issue_number: 88 }));
+    renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ title: 'Setup', epic_id: null, github_issue_number: 88 })} onClose={() => {}} />,
+    );
+
+    expect(screen.getByLabelText(/issue do github/i)).toHaveValue('88');
+    await user.clear(screen.getByLabelText(/título/i));
+    await user.type(screen.getByLabelText(/título/i), 'Renamed');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(update).toHaveBeenCalledWith('card-1', { title: 'Renamed' });
+    expect(update.mock.calls[0]?.[1]).not.toHaveProperty('github_issue_number');
+  });
+
+  it('sends github_issue_number on edit when changed and sends null when cleared', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ github_issue_number: 42 }));
+    const first = renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ epic_id: null, github_issue_number: null })} onClose={() => {}} />,
+    );
+
+    await user.type(screen.getByLabelText(/issue do github/i), '#42');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(update).toHaveBeenCalledWith('card-1', { github_issue_number: 42 });
+    first.unmount();
+
+    update.mockClear();
+    update.mockResolvedValue(makeCard({ github_issue_number: null }));
+    renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ epic_id: null, github_issue_number: 42 })} onClose={() => {}} />,
+    );
+
+    await user.clear(screen.getByLabelText(/issue do github/i));
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(update).toHaveBeenCalledWith('card-1', { github_issue_number: null });
   });
 });

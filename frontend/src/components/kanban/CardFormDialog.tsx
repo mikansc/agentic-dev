@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { parseGitHubIssueInput } from '../../services/githubIssue';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { Button, ErrorText, Input, Label, Modal, Row, Stack, TextArea } from '../ui';
 import { CARD_TYPE_LABELS, type CardInput, type CardType, type TaskCard } from '../../types/api';
@@ -16,6 +17,7 @@ interface CardDraft {
   description: string;
   epic_id: string;
   type: CardType;
+  github_issue_input?: string;
 }
 
 /** Replaces the card in every cached board list of the project that shows it, and drops it from the others. */
@@ -38,6 +40,9 @@ function changes(card: TaskCard, input: CardInput): Partial<CardInput> {
   if (input.epic_id !== card.epic_id) diff.epic_id = input.epic_id;
   // The type only travels when it changed, so an edit never sends it back unchanged.
   if (input.type !== undefined && input.type !== card.type) diff.type = input.type;
+  if (input.github_issue_number !== undefined && input.github_issue_number !== card.github_issue_number) {
+    diff.github_issue_number = input.github_issue_number;
+  }
   return diff;
 }
 
@@ -63,14 +68,27 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const [epicId, setEpicId] = useState(card?.epic_id ?? draft?.epic_id ?? '');
   // New cards start as Tarefa; an old draft saved without a type falls back to it too.
   const [type, setType] = useState<CardType>(card?.type ?? draft?.type ?? 'task');
+  const [githubIssueInput, setGithubIssueInput] = useState(
+    card ? (card.github_issue_number != null ? String(card.github_issue_number) : '') : (draft?.github_issue_input ?? ''),
+  );
   useEffect(() => {
-    if (draftScope) writeDraft(draftScope, { title, description, epic_id: epicId, type });
-  }, [draftScope, title, description, epicId, type]);
+    if (draftScope) {
+      writeDraft(draftScope, {
+        title,
+        description,
+        epic_id: epicId,
+        type,
+        ...(githubIssueInput ? { github_issue_input: githubIssueInput } : {}),
+      });
+    }
+  }, [draftScope, title, description, epicId, type, githubIssueInput]);
   const epics = useQuery({ queryKey: queryKeys.epics(projectId), queryFn: () => api.listEpics(projectId) });
   const isEpicType = type === 'epic';
   const selectedEpic = epics.data?.find((epic) => epic.id === epicId);
   const selectedEpicInvalidForEpicType = Boolean(epicId && selectedEpic?.status === 'completed');
   const missingValidEpic = isEpicType && (!epicId || selectedEpicInvalidForEpicType);
+  const parsedIssue = parseGitHubIssueInput(githubIssueInput);
+  const issueError = parsedIssue.error;
   const handleTypeChange = (nextType: CardType) => {
     setType(nextType);
     if (nextType === 'epic' && selectedEpicInvalidForEpicType) {
@@ -83,6 +101,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
     // Creating sends the type, Tarefa included; editing sends it only when it differs.
     type,
     epic_id: epicId || null,
+    github_issue_number: parsedIssue.value,
     ...(!card && boardId ? { board_id: boardId } : {}),
   };
 
@@ -101,7 +120,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (input.title && !missingValidEpic) save.mutate();
+    if (input.title && !missingValidEpic && !issueError) save.mutate();
   };
 
   return (
@@ -145,12 +164,21 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
           </Input>
         </Label>
         {missingValidEpic && <ErrorText>Cards do tipo Épico exigem um épico ativo selecionado.</ErrorText>}
+        <Label>
+          Issue do GitHub (opcional)
+          <Input
+            value={githubIssueInput}
+            onChange={(e) => setGithubIssueInput(e.target.value)}
+            placeholder="Ex.: 123, #123 ou URL da issue"
+          />
+        </Label>
+        {issueError && <ErrorText>{issueError}</ErrorText>}
         {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
         <Row $justify="flex-end">
           <Button type="button" onClick={onClose}>
             Cancelar
           </Button>
-          <Button $variant="primary" type="submit" disabled={!input.title || missingValidEpic || save.isPending}>
+          <Button $variant="primary" type="submit" disabled={!input.title || missingValidEpic || Boolean(issueError) || save.isPending}>
             Salvar
           </Button>
         </Row>
