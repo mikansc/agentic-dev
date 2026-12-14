@@ -68,9 +68,11 @@ export const PAGE_MAX_WIDTH = 1280;
 /**
  * Container central das páginas: limita o conteúdo a 1280px e o centraliza
  * na área de scroll, separando os blocos verticais com o gap do shell.
+ * Cresce para ocupar toda a altura disponível do `main` do app shell.
  */
 export const PageContainer = styled.div`
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: ${({ theme }) => theme.space(4)};
   width: 100%;

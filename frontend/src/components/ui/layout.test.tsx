@@ -100,9 +100,11 @@ describe('layout primitives', () => {
     expect(row).not.toHaveAttribute('$align');
   });
 
-  it('PageContainer is a 1280px-wide centered flex column with a 16px gap', () => {
+  it('PageContainer is a 1280px-wide centered flex column that fills the available height', () => {
     const css = cssOf(<PageContainer>conteúdo</PageContainer>);
     expect(css).toContain('display:flex');
+    expect(css).toContain('flex:1');
+    expect(css).not.toContain('min-height:0');
     expect(css).toContain('flex-direction:column');
     expect(css).toContain('gap:16px');
     expect(css).toContain('width:100%');
