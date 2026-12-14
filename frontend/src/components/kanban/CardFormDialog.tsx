@@ -67,6 +67,16 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
     if (draftScope) writeDraft(draftScope, { title, description, epic_id: epicId, type });
   }, [draftScope, title, description, epicId, type]);
   const epics = useQuery({ queryKey: queryKeys.epics(projectId), queryFn: () => api.listEpics(projectId) });
+  const isEpicType = type === 'epic';
+  const selectedEpic = epics.data?.find((epic) => epic.id === epicId);
+  const selectedEpicInvalidForEpicType = Boolean(epicId && selectedEpic?.status === 'completed');
+  const missingValidEpic = isEpicType && (!epicId || selectedEpicInvalidForEpicType);
+  const handleTypeChange = (nextType: CardType) => {
+    setType(nextType);
+    if (nextType === 'epic' && selectedEpicInvalidForEpicType) {
+      setEpicId('');
+    }
+  };
   const input: CardInput = {
     title: title.trim(),
     description,
@@ -91,7 +101,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (input.title) save.mutate();
+    if (input.title && !missingValidEpic) save.mutate();
   };
 
   return (
@@ -103,7 +113,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
         </Label>
         <Label>
           Tipo
-          <Input as="select" value={type} onChange={(e) => setType(e.target.value as CardType)}>
+          <Input as="select" value={type} onChange={(e) => handleTypeChange(e.target.value as CardType)}>
             {TYPE_OPTIONS.map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
@@ -118,20 +128,29 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
         <Label>
           Épico
           <Input as="select" value={epicId} onChange={(e) => setEpicId(e.target.value)}>
-            <option value="">Nenhum</option>
+            {isEpicType ? (
+              !epicId && (
+                <option value="" disabled>
+                  Selecione um épico
+                </option>
+              )
+            ) : (
+              <option value="">Nenhum</option>
+            )}
             {epics.data?.map((epic) => (
-              <option key={epic.id} value={epic.id}>
+              <option key={epic.id} value={epic.id} disabled={isEpicType && epic.status === 'completed'}>
                 {epic.title}
               </option>
             ))}
           </Input>
         </Label>
+        {missingValidEpic && <ErrorText>Cards do tipo Épico exigem um épico ativo selecionado.</ErrorText>}
         {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
         <Row $justify="flex-end">
           <Button type="button" onClick={onClose}>
             Cancelar
           </Button>
-          <Button $variant="primary" type="submit" disabled={!input.title || save.isPending}>
+          <Button $variant="primary" type="submit" disabled={!input.title || missingValidEpic || save.isPending}>
             Salvar
           </Button>
         </Row>

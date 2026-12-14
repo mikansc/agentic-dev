@@ -272,4 +272,95 @@ describe('CardFormDialog (edit)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Epic already has an epic controller card');
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('requires selecting a valid epic and hides "Nenhum" when creating an epic card, restoring it for task', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'd1', title: 'Auth' })]);
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ type: 'epic', epic_id: 'd1' }));
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    await user.type(screen.getByLabelText(/título/i), 'Controlador');
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'epic');
+
+    const epicSelect = screen.getByLabelText(/épico/i);
+    expect(within(epicSelect).queryByRole('option', { name: 'Nenhum' })).not.toBeInTheDocument();
+    const placeholder = await within(epicSelect).findByRole('option', { name: 'Selecione um épico' });
+    expect(placeholder).toBeDisabled();
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeDisabled();
+
+    await user.selectOptions(epicSelect, 'd1');
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeEnabled();
+
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'task');
+    expect(within(epicSelect).getByRole('option', { name: 'Nenhum' })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'epic');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Controlador',
+      description: '',
+      type: 'epic',
+      epic_id: 'd1',
+    });
+  });
+
+  it('edits an epic card without offering "Nenhum" and saves normally', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([
+      makeEpicSummary({ id: 'd1', title: 'Auth' }),
+      makeEpicSummary({ id: 'd2', title: 'Billing' }),
+    ]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ type: 'epic', epic_id: 'd2', title: 'Novo' }));
+    renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ type: 'epic', epic_id: 'd1', title: 'Antigo' })} onClose={() => {}} />,
+    );
+
+    const epicSelect = screen.getByLabelText(/épico/i);
+    await within(epicSelect).findByRole('option', { name: 'Billing' });
+    expect(within(epicSelect).queryByRole('option', { name: 'Nenhum' })).not.toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/título/i));
+    await user.type(screen.getByLabelText(/título/i), 'Novo');
+    await user.selectOptions(epicSelect, 'd2');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(update).toHaveBeenCalledWith('card-1', { title: 'Novo', epic_id: 'd2' });
+  });
+
+  it('blocks saving a legacy epic card without epic_id until a valid epic is chosen', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'd1', title: 'Auth' })]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ type: 'epic', epic_id: 'd1' }));
+    renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ type: 'epic', epic_id: null, title: 'Legado' })} onClose={() => {}} />,
+    );
+
+    const epicSelect = screen.getByLabelText(/épico/i);
+    await within(epicSelect).findByRole('option', { name: 'Auth' });
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeDisabled();
+
+    await user.selectOptions(epicSelect, 'd1');
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(update).toHaveBeenCalledWith('card-1', { epic_id: 'd1' });
+  });
+
+  it('disables completed epics for epic cards and clears completed selection when switching from task to epic', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([
+      makeEpicSummary({ id: 'd1', title: 'Done Epic', status: 'completed' }),
+      makeEpicSummary({ id: 'd2', title: 'Active Epic', status: 'executing' }),
+    ]);
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    await user.type(screen.getByLabelText(/título/i), 'Card');
+    const epicSelect = screen.getByLabelText(/épico/i);
+    await within(epicSelect).findByRole('option', { name: 'Done Epic' });
+    await user.selectOptions(epicSelect, 'd1');
+    expect(epicSelect).toHaveValue('d1');
+
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'epic');
+    expect(epicSelect).toHaveValue('');
+    expect(within(epicSelect).getByRole('option', { name: 'Done Epic' })).toBeDisabled();
+    expect(within(epicSelect).getByRole('option', { name: 'Active Epic' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeDisabled();
+
+    await user.selectOptions(epicSelect, 'd2');
+    expect(screen.getByRole('button', { name: /salvar/i })).toBeEnabled();
+  });
 });

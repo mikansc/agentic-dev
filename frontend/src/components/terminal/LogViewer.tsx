@@ -169,11 +169,19 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
               disabled={changeType.isPending}
               onChange={(e) => changeType.mutate(e.target.value as CardType)}
             >
-              {(Object.keys(CARD_TYPE_LABELS) as CardType[]).map((type) => (
-                <option key={type} value={type}>
-                  {CARD_TYPE_LABELS[type]}
-                </option>
-              ))}
+              {(Object.keys(CARD_TYPE_LABELS) as CardType[]).map((type) => {
+                const epicUnavailable = type === 'epic' && !card.epic_id;
+                return (
+                  <option
+                    key={type}
+                    value={type}
+                    disabled={epicUnavailable}
+                    title={epicUnavailable ? 'Vincule um épico ao card antes de torná-lo Épico' : undefined}
+                  >
+                    {CARD_TYPE_LABELS[type]}
+                  </option>
+                );
+              })}
             </Select>
           </Label>
         </Row>
