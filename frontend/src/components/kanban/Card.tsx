@@ -4,6 +4,7 @@ import { ArrowRightLeft, GitBranch, GitPullRequest, Package } from 'lucide-react
 import { useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
+import { down } from '../../styles/theme';
 import { Button, ErrorText, Row, Text, Tooltip } from '../ui';
 import type { TaskCard } from '../../types/api';
 import { CardTypeChip } from './CardTypeChip';
@@ -19,7 +20,7 @@ export const CardBox = styled.article<{ $dragging?: boolean }>`
   opacity: ${({ $dragging }) => ($dragging ? 0.4 : 1)};
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: ${({ theme }) => theme.space(1.5)};
   &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
 `;
 
@@ -48,11 +49,11 @@ const EpicIcon = styled(Text).attrs({ $tone: 'muted' })`
 /** Batch-selection checkbox, shown only in selection mode (feature 037); enlarged on touch screens (FR-016). */
 const SelectCheck = styled.input`
   align-self: flex-start;
-  margin: 0 0 2px;
+  margin: 0 0 ${({ theme }) => theme.space(0.5)};
   width: 18px;
   height: 18px;
   accent-color: ${({ theme }) => theme.colors.primary};
-  @media (max-width: 640px) {
+  ${down('sm')} {
     width: 24px;
     height: 24px;
   }
