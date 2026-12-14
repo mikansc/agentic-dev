@@ -100,13 +100,14 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
         assert generate["action"] == "generate_cards" and generate["context"]["scope"] == "all"
         assert [s["name"] for s in generate["steps"]] == ["Gerador de cards"]
         assert [d["key"] for d in generate["context"]["decisions"]] == ["D1", "D2", "D3"]
-        assert generate["context"]["prd"] and generate["context"]["existing_cards"] == []
+        assert generate["context"]["prd"]
+        assert [c for c in generate["context"]["existing_cards"] if c["title"] != epic["title"]] == []
         assert finish(runner, generate, output="```json\n" + json.dumps(CARDS) + "\n```") == []
 
     body = client.get(epic_url(epic)).json()
     assert body["status"] == "executing" and body["job_action"] is None and body["job_state"] is None
     assert body["cards_generated_revision"] == 2
-    cards = sorted(body["cards"], key=lambda c: c["number"])
+    cards = sorted((c for c in body["cards"] if c["type"] != "epic"), key=lambda c: c["number"])
     assert [(c["title"], c["board_id"], c["column"], c["key"]) for c in cards] == [
         ("Login com GitHub", other["id"], "backlog", "SPEC-1"),
         ("Logs", other["id"], "backlog", "SPEC-2"),
@@ -159,7 +160,10 @@ def test_generated_cards_keep_the_envelope_order_at_the_end_of_the_backlog(clien
 
     board = default_board(client, project["id"])
     cards = client.get(f"/api/v1/projects/{project['id']}/board", params={"board_id": board["id"]}).json()
-    backlog = sorted((c for c in cards if c["column"] == "backlog"), key=lambda c: c["position"])
+    backlog = sorted(
+        (c for c in cards if c["column"] == "backlog" and c["type"] != "epic"),
+        key=lambda c: c["position"],
+    )
     assert [c["title"] for c in backlog] == ["Antigo 1", "Antigo 2", "A", "B", "C"]
     assert {c["type"] for c in backlog} == {"task"}
     positions = [c["position"] for c in backlog]
@@ -239,7 +243,7 @@ def test_reapproval_updates_the_adrs_and_cards_come_for_the_changes(client: Test
         assert finish(runner, update) == []
         body = client.get(epic_url(epic)).json()
         assert body["status"] == "executing" and body["cards_generated_revision"] == 2 and body["approved_revision"] == 3
-        assert len(body["cards"]) == 2
+        assert len([c for c in body["cards"] if c["type"] != "epic"]) == 2
 
         response = client.post(epic_url(epic, "/cards/generate"))
         assert response.status_code == 202, response.text
@@ -259,7 +263,10 @@ def test_reapproval_updates_the_adrs_and_cards_come_for_the_changes(client: Test
 
     assert changed["action"] == "generate_cards" and changed["context"]["scope"] == "changed"
     assert [d["key"] for d in changed["context"]["decisions"]] == ["D3"]
-    assert {c["title"] for c in changed["context"]["existing_cards"]} == {"Login com GitHub", "Logs"}
+    assert {c["title"] for c in changed["context"]["existing_cards"] if c["title"] != epic["title"]} == {
+        "Login com GitHub",
+        "Logs",
+    }
     new_cards = [c for c in client.get(epic_url(epic)).json()["cards"] if c["title"] == "D3 revisada"]
     assert [c["type"] for c in new_cards] == ["task"]
 
@@ -349,7 +356,9 @@ def test_final_column_merges_into_the_feature_branch_and_the_last_card_finalizes
     project = make_project(client)
     with runner_online(client, project) as runner:
         epic, branch = executing_epic(client, project, runner)
-        first, second = sorted(epic["cards"], key=lambda c: c["number"])
+        controller = next(c for c in epic["cards"] if c["type"] == "epic")
+        assert client.request("DELETE", f"/api/v1/cards/{controller['id']}").status_code == 204
+        first, second = sorted((c for c in epic["cards"] if c["type"] != "epic"), key=lambda c: c["number"])
         # The final column has no agents: epic cards still get a job that merges their PR.
         move(client, first, "production")
         [merge] = job_dispatches(runner)
@@ -408,7 +417,7 @@ def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: Tes
     )
     with runner_online(client, project) as runner:
         epic, branch = executing_epic(client, project, runner)
-        card = epic["cards"][0]
+        card = next(c for c in epic["cards"] if c["type"] != "epic")
         move(client, card, "production")
         [merge] = job_dispatches(runner)
         messages = card_finished(
@@ -427,7 +436,9 @@ def test_deleting_the_last_active_card_finalizes_the_pr(client: TestClient) -> N
     project = make_project(client)
     with runner_online(client, project) as runner:
         epic, _ = executing_epic(client, project, runner)
-        first, second = epic["cards"]
+        controller = next(c for c in epic["cards"] if c["type"] == "epic")
+        assert client.request("DELETE", f"/api/v1/cards/{controller['id']}").status_code == 204
+        first, second = [c for c in epic["cards"] if c["type"] != "epic"]
         move(client, first, "production")
         [merge] = job_dispatches(runner)
         card_finished(runner, merge, pr_merged=True)
@@ -572,7 +583,7 @@ def test_generate_cards_recovers_malformed_envelope_adds_warning_and_records_epi
     body = client.get(epic_url(epic)).json()
     assert body["status"] == "executing"
     assert body["cards_generated_revision"] == 2
-    cards = sorted(body["cards"], key=lambda c: c["number"])
+    cards = sorted((c for c in body["cards"] if c["type"] != "epic"), key=lambda c: c["number"])
     assert [c["title"] for c in cards] == ["Primeiro card", "Segundo card", "Terceiro card"]
     assert [c["decision_keys"] for c in cards] == [["D1"], ["D2"], ["D3"]]
 
@@ -648,7 +659,7 @@ def test_generate_cards_unrecoverable_output_fails_prepare_with_zero_cards(
     failed = client.get(epic_url(epic)).json()
     assert failed["status"] == "prepare_failed"
     assert failed["prepare_error"] == "Resposta do gerador de cards inválida"
-    assert failed["cards"] == []
+    assert [c for c in failed["cards"] if c["type"] != "epic"] == []
 
     async def inspect_db(session: AsyncSession) -> tuple[AgentRun, list[UsageRecord]]:
         last_run = await session.scalar(

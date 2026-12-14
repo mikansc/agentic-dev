@@ -15,6 +15,7 @@ class EpicCreate(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     objective: str = ""
     prd: str = ""
+    board_id: uuid.UUID | None = None
 
 
 class EpicUpdate(BaseModel):

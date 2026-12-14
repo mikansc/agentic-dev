@@ -171,6 +171,7 @@ class IdeaConfirm(BaseModel):
     title: Annotated[NonBlank, Field(max_length=300)]
     objective: str = ""
     prd: NonBlank
+    board_id: uuid.UUID | None = None
 
 
 class IdeaConfirmed(BaseModel):
