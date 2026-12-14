@@ -65,6 +65,18 @@ function jobRunning(): AxiosError {
   });
 }
 
+/** A conflict error shaped like the API's `epic_completion_blocked` answer. */
+function epicCompletionBlocked(detail = 'Não é possível concluir o épico "Auth": ainda existem 2 card(s) filho(s) ativo(s).'): AxiosError {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('epic completion blocked', 'ERR_BAD_REQUEST', config, null, {
+    status: 409,
+    statusText: 'Conflict',
+    headers: {},
+    config,
+    data: { detail, code: 'epic_completion_blocked' },
+  });
+}
+
 describe('Board', () => {
   /** Renders one board over a fake server state, so a refetch sees the post-commit data. */
   function renderBoard(
@@ -344,5 +356,37 @@ describe('Board', () => {
     expect(screen.queryByRole('dialog', { name: 'Mover para outro quadro' })).not.toBeInTheDocument();
     expect(within(screen.getByTestId('column-doing')).getByText('Setup auth')).toBeInTheDocument();
     expect(onOpenCard).not.toHaveBeenCalled();
+  });
+
+  it('reverts optimistic move and shows the 409 error when epic completion is blocked (D5, D13)', async () => {
+    const controller = makeCard({
+      id: 'ctrl-1',
+      type: 'epic',
+      epic_id: 'epic-1',
+      title: 'Épico Auth',
+      column: 'backlog',
+    });
+    vi.spyOn(api, 'getBoard').mockResolvedValue([controller]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    const move = vi.spyOn(api, 'moveCard').mockRejectedValueOnce(epicCompletionBlocked());
+
+    renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
+    await screen.findByText('Épico Auth');
+
+    act(() =>
+      dnd.onDragEnd?.({
+        active: { data: { current: { card: controller } } },
+        over: { id: 'production' },
+      } as unknown as DragEndEvent),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Não é possível concluir o épico "Auth": ainda existem 2 card(s) filho(s) ativo(s).',
+    );
+    expect(move).toHaveBeenCalledWith('ctrl-1', 'production', { force: false });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('column-backlog')).getByText('Épico Auth')).toBeInTheDocument();
+    expect(within(screen.getByTestId('column-production')).queryByText('Épico Auth')).not.toBeInTheDocument();
   });
 });

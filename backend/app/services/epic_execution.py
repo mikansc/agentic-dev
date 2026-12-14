@@ -25,7 +25,7 @@ import unicodedata
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -54,7 +54,12 @@ from app.services import boards as board_service
 from app.services import discover_envelope
 from app.services import projects as project_service
 from app.services.discover_envelope import parse_cards_envelope
-from app.services.errors import DiscoverAgentMissingError, EpicArchivedError, EpicStateError
+from app.services.errors import (
+    DiscoverAgentMissingError,
+    EpicArchivedError,
+    EpicCompletionBlockedError,
+    EpicStateError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -468,6 +473,38 @@ async def report_markdown(session: AsyncSession, epic: Epic) -> str:
         lines.append(f"- {card.title}{f' ({refs})' if refs else ''}{pr}")
     lines += ["", "Relatório gerado pelo Agentic Dev ao concluir os cards do épico."]
     return "\n".join(line for line in lines if line is not None)
+
+
+async def validate_epic_completion(session: AsyncSession, card: TaskCard) -> Epic | None:
+    """Checks whether an epic controller card (type='epic' with epic_id) can conclude its epic (D5, D10).
+
+    Returns the Epic when `card` is a linked controller card and all preconditions pass; returns None
+    for regular task cards or standalone epic cards (`epic_id is None`).
+    """
+    if card.type != CardType.EPIC or card.epic_id is None:
+        return None
+    epic = await session.get(Epic, card.epic_id)
+    if epic is None:
+        return None
+    ensure_active(epic)
+    if epic.status != EpicStatus.EXECUTING:
+        raise EpicCompletionBlockedError(
+            f'Não é possível concluir o épico "{epic.title}" enquanto seu status for "{epic.status.value}".'
+        )
+    active_children = await session.scalar(
+        select(func.count())
+        .select_from(TaskCard)
+        .where(
+            TaskCard.epic_id == epic.id,
+            TaskCard.type != CardType.EPIC,
+            TaskCard.is_archived.is_(False),
+        )
+    )
+    if active_children:
+        raise EpicCompletionBlockedError(
+            f'Não é possível concluir o épico "{epic.title}": ainda existem {active_children} card(s) filho(s) ativo(s).'
+        )
+    return epic
 
 
 async def on_card_closed(session: AsyncSession, epic_id: uuid.UUID | None) -> Epic | None:
