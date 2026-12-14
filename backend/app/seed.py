@@ -16,11 +16,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, inspect, select, text
@@ -32,15 +33,50 @@ from app.core.crypto import encrypt
 from app.core.database import Base, db
 from app.core.security import generate_personal_token, generate_session_token
 from app.models import (
+    CARD_GENERATION_TARGET,
+    DISCOVER_TARGET,
+    FINAL_KEY,
+    INITIAL_KEY,
+    TECHNICAL_TARGET,
+    Agent,
     AppSettings,
     AuditEvent,
     AuditEventType,
+    BoardColumn,
+    ColumnRole,
+    DEFAULT_COLUMNS,
+    DecisionReviewState,
+    DiscoverAuthor,
+    DiscoverIdea,
+    DiscoverMessage,
+    DiscoverMessageKind,
+    DiscoverMessageState,
+    DiscoverRestart,
+    DiscoverTurn,
+    DiscoverTurnKind,
+    DiscoverTurnStatus,
+    Epic,
+    EpicArchiveAction,
+    EpicArchiveEvent,
+    EpicDeletion,
+    EpicStatus,
+    FeaturePrState,
     GitHubAuthorization,
+    IdeaKind,
+    IdeaStatus,
+    KanbanBoard,
     ModelCatalogEntry,
     ModelHarness,
     PersonalAccessToken,
+    PipelineScope,
+    PipelineStep,
+    Project,
     ProviderKind,
     ProviderProfile,
+    TechDecision,
+    TechDecisionVersion,
+    TechRound,
+    TechRoundKind,
     TokenScope,
     User,
     UserRole,
@@ -49,6 +85,8 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.services import sessions
+from app.services.agent_presets import CARD_GENERATOR, TECHNICAL_ARCHITECT
+from app.services.discover_defaults import DEFAULT_DISCOVER_AGENT, tech_start_message
 
 # O seed é reconhecido pela presença da conta de exemplo da Ana (ver `_is_seeded`).
 SEED_MARKER_EMAIL = "ana.souza@example.com"
@@ -187,6 +225,159 @@ _MEMBER_SPECS: tuple[_MemberSpec, ...] = (
 _ROOT_GITHUB_ID = 90_000_000
 _ROOT_GITHUB_LOGIN = "root-local"
 
+# Mesmo mapa global de auto-avanço gravado em `AppSettings`; os quadros novos o copiam.
+_AUTO_ADVANCE: dict[str, bool] = {
+    "backlog": False,
+    "todo": True,
+    "doing": True,
+    "review": False,
+    "staging": True,
+}
+
+_IMPLEMENTER_PROMPT = """Você implementa um card do Kanban neste repositório.
+
+1. Leia o handoff da coluna anterior e os critérios de aceite do card.
+2. Implemente a menor mudança completa que atende ao card: código, testes e documentação que ela exigir.
+3. Rode os testes e o mypy da área alterada antes de terminar.
+4. Faça commits pequenos no branch do card e deixe o trabalho pronto para revisão.
+
+Não altere arquivos fora do escopo do card nem faça merge na branch do épico."""
+
+_REVIEWER_PROMPT = """Você revisa o pull request de um card do Kanban.
+
+1. Compare o diff com o objetivo e os critérios de aceite do card e com o handoff recebido.
+2. Verifique correção, testes, tipagem e aderência aos padrões do repositório.
+3. Se houver problema, registre no PR e devolva o card; se estiver correto, aprove a revisão.
+
+Você é somente leitura: nunca altere arquivos nem faça commits."""
+
+_PRD_KANBAN = """# Kanban com handoffs
+
+## Problema
+Ao mover um card entre colunas, o agente da próxima coluna não sabe o que a anterior fez.
+
+## Objetivos
+- Registrar um resumo estruturado por coluna.
+- Entregar o resumo mais recente ao próximo agente.
+
+## Usuários
+Pessoas que operam o Kanban.
+
+## Escopo
+- Handoff com resumo, decisões, pendências e riscos.
+- Versões imutáveis por coluna.
+
+## Fora de escopo
+- Edição colaborativa em tempo real.
+
+## Requisitos
+- RF-01: a coluna produtora grava o handoff ao concluir.
+- RF-02: a coluna consumidora recebe o handoff mais recente.
+- RF-03: o histórico de versões fica disponível no card.
+
+## Critérios de aceite
+- [ ] Um card que percorre duas colunas tem dois handoffs.
+- [ ] Uma edição humana cria uma nova versão.
+
+## Decisões tomadas
+- Handoffs versionados por coluna.
+
+## Questões em aberto
+- Nenhuma."""
+
+_PRD_SEARCH = """# Busca global de cards
+
+## Problema
+Encontrar um card exige abrir quadro por quadro.
+
+## Objetivos
+- Buscar cards de todos os quadros do projeto por título e descrição.
+
+## Usuários
+Pessoas que administram vários quadros.
+
+## Escopo
+- Campo de busca no topo do projeto.
+- Endpoint de busca por projeto.
+
+## Fora de escopo
+- Busca em épicos e comentários.
+
+## Requisitos
+- RF-10: a busca considera título e descrição.
+- US-02: a busca responde em menos de 500 ms.
+
+## Critérios de aceite
+- [ ] Um termo presente em outro quadro retorna o card.
+- [ ] Digitar rápido não dispara uma chamada por tecla.
+
+## Decisões tomadas
+- Debounce de 300 ms no cliente.
+
+## Questões em aberto
+- Índice de texto completo ou `LIKE`."""
+
+_PRD_CHECKOUT = """# Checkout em uma etapa
+
+## Problema
+O checkout atual tem três telas e perde compradores no caminho.
+
+## Objetivos
+- Fechar a compra numa única tela.
+
+## Usuários
+Compradores sem cadastro.
+
+## Escopo
+- Formulário único de endereço e pagamento.
+- Cartão tokenizado.
+
+## Fora de escopo
+- Cadastro de conta durante a compra.
+
+## Requisitos
+- RF-20: concluir a compra sem criar conta.
+- RNF-02: o cartão nunca é armazenado em claro.
+
+## Critérios de aceite
+- [ ] A compra termina na mesma página em que começou.
+- [ ] O cartão é tokenizado antes de chegar ao backend.
+
+## Decisões tomadas
+- Checkout expresso com um formulário.
+
+## Questões em aberto
+- Nenhuma."""
+
+_PRD_REPORT = """# Relatório de uso (arquivado)
+
+## Problema
+O consumo dos agentes não era visível para os administradores.
+
+## Objetivos
+- Mostrar tokens e custo por projeto e agente.
+
+## Usuários
+Administradores da instância.
+
+## Escopo
+- Painel de consumo com filtros por período.
+
+## Fora de escopo
+- Cobrança por projeto.
+
+## Requisitos
+- RF-30: somar tokens e custo por projeto.
+
+## Critérios de aceite
+- [ ] O painel mostra o custo total do período.
+
+## Decisões tomadas
+- Agregação no backend, a partir de `usage_records`.
+
+## Questões em aberto
+- Nenhuma."""
+
 
 @dataclass
 class _Context:
@@ -194,10 +385,22 @@ class _Context:
 
     root: User
     members: dict[str, User]
-    claude_model: ModelCatalogEntry
+    models: dict[str, ModelCatalogEntry]
     session_cookie: str
     personal_token: str
     runner_tokens: dict[str, str] = field(default_factory=dict)
+    projects: dict[str, Project] = field(default_factory=dict)
+    boards: dict[str, KanbanBoard] = field(default_factory=dict)
+    agents: dict[str, Agent] = field(default_factory=dict)
+    epics: dict[str, Epic] = field(default_factory=dict)
+    ideas: dict[str, DiscoverIdea] = field(default_factory=dict)
+    turns: dict[str, DiscoverTurn] = field(default_factory=dict)
+
+    def agent(self, key: str) -> Agent:
+        return self.agents[key]
+
+    def member(self, email: str) -> User:
+        return self.members[email]
 
 
 def is_local_database_url(url: str) -> bool:
@@ -248,6 +451,7 @@ async def seed_database(
                 "O banco já tem dados de aplicação. Use --reset para apagá-los e aplicar o seed."
             )
         context = await _seed_identity(session, email)
+        await _seed_workspace(session, context)
         await session.commit()
         counts = await _counts(session)
         return SeedResult(
@@ -433,7 +637,7 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
     return _Context(
         root=root,
         members=members,
-        claude_model=sonnet,
+        models={"sonnet": sonnet, "haiku": haiku, "deepseek": deepseek, "agy": agy},
         session_cookie=cookie,
         personal_token=password_token,
     )
@@ -497,6 +701,841 @@ async def _ensure_members(session: AsyncSession, root: User, now: datetime) -> d
     if root.email in members:
         members[root.email] = root
     return members
+
+
+async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
+    """Projetos, quadros, agentes, pipelines, épicos, decisões técnicas e conversas de Discover."""
+    now = utcnow()
+    project_a = Project(
+        name="Agentic Dev Exemplo",
+        repo_url="https://github.com/acme/agentic-dev",
+        description="Projeto de exemplo para exercitar o fluxo completo de épicos e cards.",
+        default_branch="main",
+        worktree_setup_command="uv sync --locked",
+        adr_dir="docs/adr",
+    )
+    project_b = Project(
+        name="Loja Virtual Exemplo",
+        repo_url="https://github.com/acme/loja-virtual",
+        description="Segundo projeto, com outro quadro e um épico já concluído.",
+        default_branch="main",
+        adr_dir="docs/adr",
+    )
+    session.add_all([project_a, project_b])
+    await session.flush()
+    context.projects = {"p1": project_a, "p2": project_b}
+
+    boards = {
+        "p1-main": KanbanBoard(
+            project_id=project_a.id,
+            prefix="ADE",
+            name="Kanban - Agentic Dev Exemplo",
+            description="Entrega dos épicos do produto.",
+            is_default=True,
+            next_card_number=6,
+            columns=_columns(handoff=True),
+        ),
+        "p1-bugs": KanbanBoard(
+            project_id=project_a.id,
+            prefix="ADB",
+            name="Kanban - Bugs",
+            description="Correções e incidentes do projeto.",
+            is_default=False,
+            next_card_number=3,
+            columns=_columns(handoff=False),
+        ),
+        "p2-main": KanbanBoard(
+            project_id=project_b.id,
+            prefix="LVE",
+            name="Kanban - Loja Virtual Exemplo",
+            description="Fluxo principal da loja.",
+            is_default=True,
+            next_card_number=3,
+            columns=_columns(handoff=True),
+        ),
+    }
+    session.add_all(boards.values())
+    await session.flush()
+    context.boards = boards
+
+    agents = {
+        "p1:discover": _agent(
+            project_a,
+            "Discover",
+            DEFAULT_DISCOVER_AGENT.description,
+            DEFAULT_DISCOVER_AGENT.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+        ),
+        "p1:technical": _agent(
+            project_a,
+            TECHNICAL_ARCHITECT.name,
+            TECHNICAL_ARCHITECT.description,
+            TECHNICAL_ARCHITECT.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+        ),
+        "p1:generator": _agent(
+            project_a,
+            CARD_GENERATOR.name,
+            CARD_GENERATOR.description,
+            CARD_GENERATOR.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+        ),
+        "p1:implementer": _agent(
+            project_a,
+            "Implementador",
+            "Implementa o card no branch do épico, com código e testes.",
+            _IMPLEMENTER_PROMPT,
+            can_write=True,
+            model_id=context.models["sonnet"].id,
+            effort="high",
+        ),
+        "p1:reviewer": _agent(
+            project_a,
+            "Revisor",
+            "Revisa o PR do card contra o handoff e os critérios de aceite.",
+            _REVIEWER_PROMPT,
+            can_write=False,
+            model_id=context.models["haiku"].id,
+            effort="medium",
+        ),
+        "p2:discover": _agent(
+            project_b,
+            "Discover",
+            DEFAULT_DISCOVER_AGENT.description,
+            DEFAULT_DISCOVER_AGENT.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+        ),
+        "p2:technical": _agent(
+            project_b,
+            TECHNICAL_ARCHITECT.name,
+            TECHNICAL_ARCHITECT.description,
+            TECHNICAL_ARCHITECT.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+        ),
+        "p2:generator": _agent(
+            project_b,
+            CARD_GENERATOR.name,
+            CARD_GENERATOR.description,
+            CARD_GENERATOR.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+        ),
+        "p2:implementer": _agent(
+            project_b,
+            "Implementador",
+            "Implementa o card no branch do épico, com código e testes.",
+            _IMPLEMENTER_PROMPT,
+            can_write=True,
+            model_id=context.models["sonnet"].id,
+            effort="high",
+        ),
+        "p2:reviewer": _agent(
+            project_b,
+            "Revisor",
+            "Revisa o PR do card contra o handoff e os critérios de aceite.",
+            _REVIEWER_PROMPT,
+            can_write=False,
+            model_id=context.models["haiku"].id,
+            effort="medium",
+        ),
+    }
+    session.add_all(agents.values())
+    await session.flush()
+    context.agents = agents
+
+    session.add_all(
+        [
+            # Pipelines de projeto: um agente em cada etapa de nível de projeto.
+            PipelineStep(
+                project_id=project_a.id,
+                scope=PipelineScope.DISCOVER,
+                target=DISCOVER_TARGET,
+                position=0,
+                agent_id=agents["p1:discover"].id,
+            ),
+            PipelineStep(
+                project_id=project_a.id,
+                scope=PipelineScope.TECHNICAL,
+                target=TECHNICAL_TARGET,
+                position=0,
+                agent_id=agents["p1:technical"].id,
+            ),
+            PipelineStep(
+                project_id=project_a.id,
+                scope=PipelineScope.CARD_GENERATION,
+                target=CARD_GENERATION_TARGET,
+                position=0,
+                agent_id=agents["p1:generator"].id,
+            ),
+            PipelineStep(
+                project_id=project_b.id,
+                scope=PipelineScope.DISCOVER,
+                target=DISCOVER_TARGET,
+                position=0,
+                agent_id=agents["p2:discover"].id,
+            ),
+            PipelineStep(
+                project_id=project_b.id,
+                scope=PipelineScope.TECHNICAL,
+                target=TECHNICAL_TARGET,
+                position=0,
+                agent_id=agents["p2:technical"].id,
+            ),
+            PipelineStep(
+                project_id=project_b.id,
+                scope=PipelineScope.CARD_GENERATION,
+                target=CARD_GENERATION_TARGET,
+                position=0,
+                agent_id=agents["p2:generator"].id,
+            ),
+            # Pipelines de coluna: quem roda ao entrar em cada coluna.
+            PipelineStep(
+                project_id=project_a.id,
+                board_id=boards["p1-main"].id,
+                scope=PipelineScope.COLUMN,
+                target="todo",
+                position=0,
+                agent_id=agents["p1:implementer"].id,
+            ),
+            PipelineStep(
+                project_id=project_a.id,
+                board_id=boards["p1-main"].id,
+                scope=PipelineScope.COLUMN,
+                target="review",
+                position=0,
+                agent_id=agents["p1:reviewer"].id,
+            ),
+            PipelineStep(
+                project_id=project_a.id,
+                board_id=boards["p1-bugs"].id,
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                position=0,
+                agent_id=agents["p1:implementer"].id,
+            ),
+            PipelineStep(
+                project_id=project_b.id,
+                board_id=boards["p2-main"].id,
+                scope=PipelineScope.COLUMN,
+                target="todo",
+                position=0,
+                agent_id=agents["p2:implementer"].id,
+            ),
+            PipelineStep(
+                project_id=project_b.id,
+                board_id=boards["p2-main"].id,
+                scope=PipelineScope.COLUMN,
+                target="review",
+                position=0,
+                agent_id=agents["p2:reviewer"].id,
+            ),
+        ]
+    )
+
+    ana = context.member(SEED_MARKER_EMAIL)
+    epics = {
+        "e1": Epic(
+            project_id=project_a.id,
+            title="Kanban com handoffs",
+            objective="Permitir que uma coluna deixe um resumo estruturado para a próxima.",
+            status=EpicStatus.EXECUTING,
+            requested_by_id=ana.id,
+            prd=_PRD_KANBAN,
+            prd_approved_at=now - timedelta(days=20),
+            prd_approved_by_id=ana.id,
+            technical_summary="Handoffs versionados por coluna, validados no backend.",
+            technical_revision=2,
+            approved_at=now - timedelta(days=18),
+            approved_by_id=ana.id,
+            approved_revision=2,
+            target_board_id=boards["p1-main"].id,
+            feature_branch="epic/kanban-handoffs",
+            feature_pr_url="https://github.com/acme/agentic-dev/pull/42",
+            feature_pr_state=FeaturePrState.OPEN,
+            cards_generated_revision=2,
+        ),
+        "e2": Epic(
+            project_id=project_a.id,
+            title="Busca global de cards",
+            objective="Encontrar cards de qualquer quadro por título e descrição.",
+            status=EpicStatus.PREPARING,
+            requested_by_id=context.member("bruno.lima@example.com").id,
+            prd=_PRD_SEARCH,
+            prd_approved_at=now - timedelta(days=6),
+            prd_approved_by_id=ana.id,
+            technical_summary="Índice único por projeto, com debounce no cliente.",
+            technical_revision=1,
+            approved_at=now - timedelta(days=4),
+            approved_by_id=ana.id,
+            approved_revision=1,
+            target_board_id=boards["p1-main"].id,
+            feature_branch="epic/busca-global",
+        ),
+        "e3": Epic(
+            project_id=project_b.id,
+            title="Checkout em uma etapa",
+            objective="Fechar a compra sem cadastro, com pagamento e endereço na mesma tela.",
+            status=EpicStatus.COMPLETED,
+            requested_by_id=context.member("bruno.lima@example.com").id,
+            prd=_PRD_CHECKOUT,
+            prd_approved_at=now - timedelta(days=60),
+            prd_approved_by_id=ana.id,
+            technical_summary="Checkout expresso com um único formulário e cartão tokenizado.",
+            technical_revision=1,
+            approved_at=now - timedelta(days=55),
+            approved_by_id=ana.id,
+            approved_revision=1,
+            target_board_id=boards["p2-main"].id,
+            feature_branch="epic/checkout-expresso",
+            feature_pr_url="https://github.com/acme/loja-virtual/pull/17",
+            feature_pr_state=FeaturePrState.MERGED,
+            completed_at=now - timedelta(days=30),
+        ),
+        "e4": Epic(
+            project_id=project_a.id,
+            title="Relatório de uso (arquivado)",
+            objective="Exemplo de épico concluído e arquivado, com o relatório congelado.",
+            status=EpicStatus.COMPLETED,
+            requested_by_id=ana.id,
+            prd=_PRD_REPORT,
+            prd_approved_at=now - timedelta(days=90),
+            prd_approved_by_id=ana.id,
+            technical_summary="Relatório gerado a partir dos registros de consumo.",
+            technical_revision=1,
+            approved_at=now - timedelta(days=88),
+            approved_by_id=ana.id,
+            approved_revision=1,
+            target_board_id=boards["p1-main"].id,
+            feature_branch="epic/relatorio-uso",
+            feature_pr_state=FeaturePrState.MERGED,
+            completed_at=now - timedelta(days=40),
+            archived_at=now - timedelta(days=35),
+            archived_by=context.root.github_login,
+            archived_by_id=context.root.id,
+            archive_reason="Exemplo de arquivamento para a tela de épicos arquivados.",
+            report_snapshot={"summary": "Relatório de uso entregue.", "cards": 2},
+        ),
+    }
+    session.add_all(epics.values())
+    await session.flush()
+    context.epics = epics
+
+    rounds = {
+        "r1": TechRound(
+            epic_id=epics["e1"].id,
+            kind=TechRoundKind.INITIAL,
+            seq=1,
+            scope=[],
+            changed_outside_scope=[],
+            started_at=now - timedelta(days=19),
+            started_by_id=ana.id,
+            closed_at=now - timedelta(days=18),
+            summary_snapshot="Primeira versão do refinamento técnico.",
+        ),
+        "r2": TechRound(
+            epic_id=epics["e1"].id,
+            kind=TechRoundKind.REVIEW,
+            seq=2,
+            scope=[{"key": "D1", "comment": "Preferir WebSocket em vez de polling."}],
+            changed_outside_scope=[],
+            started_at=now - timedelta(days=17),
+            started_by_id=ana.id,
+            closed_at=now - timedelta(days=16),
+            summary_snapshot="Rodada de revisão da decisão de transporte.",
+        ),
+        "r3": TechRound(
+            epic_id=epics["e2"].id,
+            kind=TechRoundKind.INITIAL,
+            seq=1,
+            scope=[],
+            changed_outside_scope=[],
+            started_at=now - timedelta(days=5),
+            started_by_id=ana.id,
+            closed_at=now - timedelta(days=4),
+            summary_snapshot="Busca com índice no projeto e debounce no cliente.",
+        ),
+    }
+    session.add_all(rounds.values())
+    await session.flush()
+
+    decisions = {
+        "e1-d1": TechDecision(
+            epic_id=epics["e1"].id,
+            key="D1",
+            position=0,
+            current_version=2,
+            review_state=DecisionReviewState.APPROVED,
+            changed_in_round_seq=2,
+        ),
+        "e1-d2": TechDecision(
+            epic_id=epics["e1"].id,
+            key="D2",
+            position=1,
+            current_version=1,
+            review_state=DecisionReviewState.APPROVED,
+        ),
+        "e1-d3": TechDecision(
+            epic_id=epics["e1"].id,
+            key="D3",
+            position=2,
+            current_version=1,
+            review_state=DecisionReviewState.REVIEW,
+            review_comment="A paginação pode ficar para um card separado.",
+        ),
+        "e2-d1": TechDecision(
+            epic_id=epics["e2"].id,
+            key="D1",
+            position=0,
+            current_version=1,
+            review_state=DecisionReviewState.APPROVED,
+        ),
+    }
+    session.add_all(decisions.values())
+    await session.flush()
+
+    versions = [
+        TechDecisionVersion(
+            decision_id=decisions["e1-d1"].id,
+            version=1,
+            round_id=rounds["r1"].id,
+            title="Atualizações por polling",
+            description="O cliente consultava o servidor a cada 10 segundos.",
+            requirement_refs=["RF-01"],
+            cross_cutting=False,
+            tradeoffs="Simples, mas com latência e carga desnecessária.",
+            impacts="frontend/src/api e o endpoint de listagem de cards.",
+            created_at=now - timedelta(days=19),
+        ),
+        TechDecisionVersion(
+            decision_id=decisions["e1-d1"].id,
+            version=2,
+            round_id=rounds["r2"].id,
+            title="Atualizações por WebSocket",
+            description="O servidor empurra as mudanças de cards pelo canal já aberto.",
+            requirement_refs=["RF-01", "RNF-01"],
+            tradeoffs="Mais complexo que polling; elimina a espera entre colunas.",
+            impacts="app/services/connection_manager.py e o hook de WebSocket no frontend.",
+            adr="# ADR-0001: WebSocket para o Kanban\n\n## Contexto\nPolling gerava atraso.\n",
+            created_at=now - timedelta(days=17),
+        ),
+        TechDecisionVersion(
+            decision_id=decisions["e1-d2"].id,
+            version=1,
+            round_id=rounds["r1"].id,
+            title="Filtro no cliente",
+            description="Os cards já vêm no payload do quadro e são filtrados na interface.",
+            requirement_refs=["RF-02"],
+            cross_cutting=False,
+            tradeoffs="Menos chamadas, mas o payload cresce com o quadro.",
+            impacts="frontend/src/components/Board.",
+            created_at=now - timedelta(days=19),
+        ),
+        TechDecisionVersion(
+            decision_id=decisions["e1-d3"].id,
+            version=1,
+            round_id=rounds["r1"].id,
+            title="Paginação de cards arquivados",
+            description="Os cards arquivados são paginados no backend.",
+            requirement_refs=["RF-03"],
+            cross_cutting=False,
+            tradeoffs="Mais um endpoint; evita carregar o histórico inteiro.",
+            impacts="app/api/cards.py e o painel de arquivados.",
+            created_at=now - timedelta(days=19),
+        ),
+        TechDecisionVersion(
+            decision_id=decisions["e2-d1"].id,
+            version=1,
+            round_id=rounds["r3"].id,
+            title="Debounce no cliente",
+            description="A busca espera 300 ms após a última tecla antes de chamar a API.",
+            requirement_refs=["RF-10", "US-02"],
+            cross_cutting=False,
+            tradeoffs="Uma chamada por pausa em vez de uma por tecla.",
+            impacts="frontend/src/components/SearchField.",
+            created_at=now - timedelta(days=5),
+        ),
+    ]
+    session.add_all(versions)
+
+    session.add_all(
+        [
+            EpicArchiveEvent(
+                epic_id=epics["e4"].id,
+                action=EpicArchiveAction.ARCHIVE,
+                reason=epics["e4"].archive_reason,
+                actor=context.root.github_login or context.root.email,
+                actor_id=context.root.id,
+                status=EpicStatus.COMPLETED.value,
+                created_at=now - timedelta(days=35),
+            ),
+            EpicDeletion(
+                epic_id=uuid.uuid4(),
+                project_id=project_b.id,
+                title="Relatório antigo (exemplo)",
+                deleted_by=ana.name or ana.email,
+                deleted_by_id=ana.id,
+                deleted_at=now - timedelta(days=50),
+            ),
+        ]
+    )
+
+    await _seed_discover(session, context, now)
+
+
+async def _seed_discover(session: AsyncSession, context: _Context, now: datetime) -> None:
+    """Conversas de Discover: refinamento em andamento, PRD fechado, técnico e recomeço."""
+    ana = context.member(SEED_MARKER_EMAIL)
+    bruno = context.member("bruno.lima@example.com")
+
+    refining = DiscoverIdea(
+        project_id=context.projects["p1"].id,
+        kind=IdeaKind.PRODUCT,
+        title="Melhorar o onboarding",
+        initial_text="Quero que quem chega pela primeira vez entenda o fluxo sem ler a documentação.",
+        status=IdeaStatus.REFINING,
+        created_by_id=ana.id,
+        agent_session_id="sess-seed-onboarding",
+    )
+    session.add(refining)
+    await session.flush()
+    refining_messages = [
+        DiscoverMessage(
+            idea_id=refining.id,
+            seq=1,
+            author=DiscoverAuthor.USER,
+            kind=DiscoverMessageKind.TEXT,
+            body="Quero que quem chega pela primeira vez entenda o fluxo sem ler a documentação.",
+            created_at=now - timedelta(days=2),
+        ),
+        DiscoverMessage(
+            idea_id=refining.id,
+            seq=2,
+            author=DiscoverAuthor.AGENT,
+            kind=DiscoverMessageKind.QUESTIONS,
+            body="Antes de propor o fluxo, preciso de duas decisões.",
+            payload={
+                "questions": [
+                    {
+                        "question": "O onboarding deve ser um tour guiado ou uma tela de exemplo?",
+                        "header": "Formato",
+                        "multiSelect": False,
+                        "options": [
+                            {"label": "Tour guiado", "description": "Passo a passo sobre a interface.", "recommended": True},
+                            {"label": "Projeto de exemplo", "description": "Dados prontos para explorar."},
+                        ],
+                    }
+                ],
+                "answered": False,
+            },
+            state=DiscoverMessageState.NORMAL,
+            created_at=now - timedelta(days=2),
+        ),
+    ]
+    session.add_all(refining_messages)
+    await session.flush()
+    refining_turn = await _turn(
+        session,
+        context,
+        refining,
+        "p1:discover",
+        kind=DiscoverTurnKind.CHAT,
+        trigger=refining_messages[0],
+        requested_by=ana,
+        output='{"type":"questions","text":"Antes de propor o fluxo, preciso de duas decisões."}',
+        started_at=now - timedelta(days=2),
+    )
+    refining_messages[0].turn_id = refining_turn.id
+    refining_messages[1].turn_id = refining_turn.id
+
+    closed = DiscoverIdea(
+        project_id=context.projects["p1"].id,
+        kind=IdeaKind.PRODUCT,
+        title="Kanban com handoffs",
+        initial_text="As colunas deveriam trocar um resumo do que foi feito.",
+        status=IdeaStatus.CLOSED,
+        created_by_id=ana.id,
+        agent_session_id="sess-seed-handoffs",
+        epic_id=context.epics["e1"].id,
+        draft_title=context.epics["e1"].title,
+        draft_objective=context.epics["e1"].objective,
+        draft_prd=_PRD_KANBAN,
+        drafted_at=now - timedelta(days=21),
+        closed_at=now - timedelta(days=20),
+    )
+    session.add(closed)
+    await session.flush()
+    closed_messages = [
+        DiscoverMessage(
+            idea_id=closed.id,
+            seq=1,
+            author=DiscoverAuthor.USER,
+            kind=DiscoverMessageKind.TEXT,
+            body="As colunas deveriam trocar um resumo do que foi feito.",
+            created_at=now - timedelta(days=22),
+        ),
+        DiscoverMessage(
+            idea_id=closed.id,
+            seq=2,
+            author=DiscoverAuthor.AGENT,
+            kind=DiscoverMessageKind.TEXT,
+            body="Consolidei a conversa no PRD do épico.",
+            created_at=now - timedelta(days=21),
+        ),
+        DiscoverMessage(
+            idea_id=closed.id,
+            seq=3,
+            author=DiscoverAuthor.SYSTEM,
+            kind=DiscoverMessageKind.PRD_STATUS,
+            body="PRD aprovado.",
+            payload={"status": "closed"},
+            created_at=now - timedelta(days=20),
+        ),
+    ]
+    session.add_all(closed_messages)
+    await session.flush()
+    closed_turn = await _turn(
+        session,
+        context,
+        closed,
+        "p1:discover",
+        kind=DiscoverTurnKind.CLOSE,
+        trigger=closed_messages[0],
+        requested_by=ana,
+        output='{"type":"prd","title":"Kanban com handoffs","objective":"Resumo entre colunas."}',
+        started_at=now - timedelta(days=21),
+    )
+    for message in closed_messages:
+        message.turn_id = closed_turn.id
+
+    technical = DiscoverIdea(
+        project_id=context.projects["p1"].id,
+        kind=IdeaKind.TECHNICAL,
+        title="Refinamento técnico — Kanban com handoffs",
+        initial_text=tech_start_message(context.epics["e1"].title, context.epics["e1"].objective),
+        status=IdeaStatus.CLOSED,
+        created_by_id=ana.id,
+        agent_session_id="sess-seed-tech-handoffs",
+        epic_id=context.epics["e1"].id,
+        closed_at=now - timedelta(days=16),
+    )
+    session.add(technical)
+    await session.flush()
+    technical_messages = [
+        DiscoverMessage(
+            idea_id=technical.id,
+            seq=1,
+            author=DiscoverAuthor.SYSTEM,
+            kind=DiscoverMessageKind.TEXT,
+            body=tech_start_message(context.epics["e1"].title, context.epics["e1"].objective),
+            created_at=now - timedelta(days=19),
+        ),
+        DiscoverMessage(
+            idea_id=technical.id,
+            seq=2,
+            author=DiscoverAuthor.AGENT,
+            kind=DiscoverMessageKind.TEXT,
+            body="O código muda em connection_manager, nos serviços de cards e no frontend.",
+            created_at=now - timedelta(days=19),
+        ),
+        DiscoverMessage(
+            idea_id=technical.id,
+            seq=3,
+            author=DiscoverAuthor.USER,
+            kind=DiscoverMessageKind.TEXT,
+            body="Prefiro WebSocket a polling.",
+            created_at=now - timedelta(days=17),
+        ),
+    ]
+    session.add_all(technical_messages)
+    await session.flush()
+    technical_turn = await _turn(
+        session,
+        context,
+        technical,
+        "p1:technical",
+        kind=DiscoverTurnKind.TECH_CLOSE,
+        trigger=technical_messages[0],
+        requested_by=ana,
+        output='{"type":"decisions","summary":"Handoffs por WebSocket.","decisions":[]}',
+        started_at=now - timedelta(days=17),
+    )
+    for message in technical_messages:
+        message.turn_id = technical_turn.id
+
+    discarded = DiscoverIdea(
+        project_id=context.projects["p2"].id,
+        kind=IdeaKind.PRODUCT,
+        title="Programa de fidelidade",
+        initial_text="Pontos por compra e troca por desconto.",
+        status=IdeaStatus.DISCARDED,
+        created_by_id=bruno.id,
+        discarded_at=now - timedelta(days=12),
+    )
+    session.add(discarded)
+
+    restarted = DiscoverIdea(
+        project_id=context.projects["p1"].id,
+        kind=IdeaKind.TECHNICAL,
+        title="Refinamento técnico — Busca global de cards",
+        initial_text=tech_start_message(context.epics["e2"].title, context.epics["e2"].objective),
+        status=IdeaStatus.REFINING,
+        created_by_id=ana.id,
+        epic_id=context.epics["e2"].id,
+        agent_session_id="sess-seed-tech-search",
+    )
+    session.add(restarted)
+    await session.flush()
+    restart_messages = [
+        DiscoverMessage(
+            idea_id=restarted.id,
+            seq=1,
+            author=DiscoverAuthor.SYSTEM,
+            kind=DiscoverMessageKind.TEXT,
+            body=tech_start_message(context.epics["e2"].title, context.epics["e2"].objective),
+            created_at=now - timedelta(days=5),
+        ),
+        DiscoverMessage(
+            idea_id=restarted.id,
+            seq=2,
+            author=DiscoverAuthor.AGENT,
+            kind=DiscoverMessageKind.TEXT,
+            body="Proposta inicial descartada por um recomeço.",
+            created_at=now - timedelta(days=5),
+        ),
+    ]
+    session.add_all(restart_messages)
+    await session.flush()
+    await _turn(
+        session,
+        context,
+        restarted,
+        "p1:technical",
+        kind=DiscoverTurnKind.CHAT,
+        trigger=restart_messages[0],
+        requested_by=ana,
+        output='{"type":"text","text":"Proposta inicial."}',
+        started_at=now - timedelta(days=5),
+    )
+    restart = DiscoverRestart(
+        idea_id=restarted.id,
+        message_id=restart_messages[1].id,
+        actor_id=ana.id,
+        impact={"messages_count": 1, "draft_discarded": False},
+        created_at=now - timedelta(days=5),
+    )
+    session.add(restart)
+    await session.flush()
+    restart_messages[1].archived_at = now - timedelta(days=5)
+    restart_messages[1].restart_id = restart.id
+    restarted.restart_id = restart.id
+    restart_messages.append(
+        DiscoverMessage(
+            idea_id=restarted.id,
+            seq=3,
+            author=DiscoverAuthor.AGENT,
+            kind=DiscoverMessageKind.TEXT,
+            body="Recomeçando: a busca fica num endpoint único por projeto.",
+            created_at=now - timedelta(days=4),
+        )
+    )
+    session.add(restart_messages[-1])
+
+    context.ideas = {
+        "refining": refining,
+        "closed": closed,
+        "technical": technical,
+        "discarded": discarded,
+        "restarted": restarted,
+    }
+    context.turns = {
+        "refining": refining_turn,
+        "closed": closed_turn,
+        "technical": technical_turn,
+    }
+
+
+async def _turn(
+    session: AsyncSession,
+    context: _Context,
+    idea: DiscoverIdea,
+    agent_key: str,
+    *,
+    kind: DiscoverTurnKind,
+    trigger: DiscoverMessage,
+    requested_by: User,
+    output: str,
+    started_at: datetime,
+) -> DiscoverTurn:
+    agent = context.agent(agent_key)
+    turn = DiscoverTurn(
+        idea_id=idea.id,
+        job_id=uuid.uuid4(),
+        kind=kind,
+        trigger_message_id=trigger.id,
+        requested_by_id=requested_by.id,
+        status=DiscoverTurnStatus.SUCCEEDED,
+        agent_id=agent.id,
+        agent_snapshot=await _snapshot(session, agent.id),
+        output=output,
+        started_at=started_at,
+        finished_at=started_at + timedelta(minutes=2),
+    )
+    session.add(turn)
+    await session.flush()
+    return turn
+
+
+async def _snapshot(session: AsyncSession, agent_id: uuid.UUID) -> dict[str, Any]:
+    agent = await session.scalar(select(Agent).where(Agent.id == agent_id))
+    assert agent is not None
+    return agent.snapshot()
+
+
+def _agent(
+    project: Project,
+    name: str,
+    description: str,
+    prompt: str,
+    *,
+    can_write: bool,
+    model_id: uuid.UUID,
+    effort: str | None = None,
+) -> Agent:
+    return Agent(
+        project_id=project.id,
+        name=name,
+        description=description,
+        prompt=prompt,
+        model_id=model_id,
+        skills=[],
+        command=None,
+        can_write=can_write,
+        effort=effort,
+    )
+
+
+def _columns(*, handoff: bool) -> list[BoardColumn]:
+    last = len(DEFAULT_COLUMNS) - 1
+    columns: list[BoardColumn] = []
+    for position, (key, name) in enumerate(DEFAULT_COLUMNS):
+        role = ColumnRole.INITIAL if position == 0 else ColumnRole.FINAL if position == last else ColumnRole.FREE
+        columns.append(
+            BoardColumn(
+                key=key,
+                name=name,
+                position=position,
+                role=role,
+                auto_advance=role != ColumnRole.FINAL and _AUTO_ADVANCE.get(key, False),
+                handoff_produces=handoff and key == "doing",
+                handoff_consumes=handoff and key == "review",
+            )
+        )
+    return columns
 
 
 def _print_result(result: SeedResult) -> None:

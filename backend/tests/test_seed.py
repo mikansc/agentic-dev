@@ -9,13 +9,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import Base, db
 from app.models import (
+    Agent,
     AppSettings,
     AuditEvent,
+    BoardColumn,
+    DiscoverIdea,
+    DiscoverMessage,
+    DiscoverRestart,
+    DiscoverTurn,
+    Epic,
+    EpicArchiveEvent,
+    EpicDeletion,
     GitHubAuthorization,
+    KanbanBoard,
     ModelCatalogEntry,
     PersonalAccessToken,
+    PipelineStep,
     Project,
     ProviderProfile,
+    TechDecision,
+    TechDecisionVersion,
+    TechRound,
     User,
     UserSession,
     UserRole,
@@ -185,12 +199,12 @@ def test_reset_discards_and_reseeds(fresh_database: str) -> None:
             await session.commit()
 
     asyncio.run(add_project())
-    assert count(Project) == 1
+    assert count(Project) == 3
 
     result = run_seed(fresh_database, reset=True)
 
     assert result.status == "created"
-    assert count(Project) == 0
+    assert count(Project) == 2
     assert count(User) == 4
     assert count(UserSession) == 1
 
@@ -217,3 +231,79 @@ def test_reuses_the_root_admin_created_by_the_backend(fresh_database: str) -> No
     root = scalar(select(User).where(User.email == "root@example.com"))
     assert root.status == UserStatus.ACTIVE
     assert root.github_id is not None
+
+
+def test_seed_creates_projects_boards_and_agents(fresh_database: str) -> None:
+    result = run_seed(fresh_database)
+
+    assert result.counts["projects"] == 2
+    assert result.counts["kanban_boards"] == 3
+    assert result.counts["board_columns"] == 18
+    assert result.counts["agents"] == 10
+    assert result.counts["pipeline_steps"] == 11
+    assert result.counts["tech_rounds"] == 3
+    assert result.counts["tech_decisions"] == 4
+    assert result.counts["tech_decision_versions"] == 5
+    assert result.counts["discover_ideas"] == 5
+    assert result.counts["discover_turns"] == 4
+    assert result.counts["discover_messages"] == 11
+    assert result.counts["discover_restarts"] == 1
+    assert result.counts["epic_archive_events"] == 1
+    assert result.counts["epic_deletions"] == 1
+
+    async def board_shape() -> tuple[list[int], list[int]]:
+        async with db.session() as session:
+            columns = (
+                await session.execute(select(BoardColumn.board_id, func.count()).group_by(BoardColumn.board_id))
+            ).all()
+            defaults = (
+                await session.execute(
+                    select(KanbanBoard.project_id, func.count())
+                    .where(KanbanBoard.is_default.is_(True))
+                    .group_by(KanbanBoard.project_id)
+                )
+            ).all()
+            return [row[1] for row in columns], [row[1] for row in defaults]
+
+    column_counts, default_counts = asyncio.run(board_shape())
+    assert column_counts == [6, 6, 6]
+    assert sorted(default_counts) == [1, 1]
+
+
+def test_seed_creates_epics_with_decisions_and_discover(fresh_database: str) -> None:
+    run_seed(fresh_database)
+    assert count(Epic) == 4
+    epic = scalar(select(Epic).where(Epic.title == "Kanban com handoffs"))
+    assert epic.status.value == "executing"
+    assert epic.target_board_id is not None
+    assert epic.feature_pr_state.value == "open"
+    assert count(TechDecision) == 4
+    assert count(TechDecisionVersion) == 5
+
+    async def decisions_of_epic() -> list[str]:
+        async with db.session() as session:
+            rows = await session.scalars(
+                select(TechDecision).where(TechDecision.epic_id == epic.id).order_by(TechDecision.position)
+            )
+            return [row.key for row in rows]
+
+    assert asyncio.run(decisions_of_epic()) == ["D1", "D2", "D3"]
+
+    technical = scalar(
+        select(DiscoverIdea).where(DiscoverIdea.title == "Refinamento técnico — Kanban com handoffs")
+    )
+    assert technical.epic_id == epic.id
+    assert technical.kind.value == "technical"
+
+
+def test_seed_records_a_discover_restart(fresh_database: str) -> None:
+    run_seed(fresh_database)
+    restart = scalar(select(DiscoverRestart))
+    assert restart is not None
+    message = scalar(select(DiscoverMessage).where(DiscoverMessage.id == restart.message_id))
+    assert message.archived_at is not None
+    assert message.restart_id == restart.id
+    idea = scalar(select(DiscoverIdea).where(DiscoverIdea.id == restart.idea_id))
+    assert idea.restart_id == restart.id
+    assert count(DiscoverTurn) == 4
+
