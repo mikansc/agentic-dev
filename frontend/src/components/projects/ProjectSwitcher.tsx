@@ -19,7 +19,7 @@ const Anchor = styled(MenuAnchor)`
 // Shared trigger with the navbar's compact chrome; the fixed width keeps the centered group from
 // shifting, and the narrow layout lets it fill the available room.
 const NavbarTrigger = styled(MenuTrigger)`
-  padding: 6px 10px;
+  padding: ${({ theme }) => `${theme.space(1.5)} ${theme.space(2.5)}`};
   min-height: 0;
   ${down('xs')} { width: 100%; }
 `;

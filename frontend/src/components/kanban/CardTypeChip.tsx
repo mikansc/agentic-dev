@@ -4,7 +4,7 @@ import { CARD_TYPE_LABELS, type CardType } from '../../types/api';
 const Chip = styled.span<{ $type: CardType }>`
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: ${({ theme }) => `${theme.space(0.25)} ${theme.space(1.75)}`};
   border-radius: ${({ theme }) => theme.radii.pill};
   background: ${({ theme, $type }) => theme.colors.cardType[$type].background};
   color: ${({ theme, $type }) => theme.colors.cardType[$type].text};

@@ -27,8 +27,8 @@ const AvatarTrigger = styled(MenuTrigger)`
 const Who = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: ${({ theme }) => theme.space(0.5)};
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   strong { font-size: ${({ theme }) => theme.fontSize.md}; }
   span { font-size: ${({ theme }) => theme.fontSize.sm}; color: ${({ theme }) => theme.colors.textMuted}; }
 `;

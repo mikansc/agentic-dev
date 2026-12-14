@@ -26,7 +26,7 @@ import { formatDate } from '../tokens/TokenList';
 import { ROLE_LABELS } from './UserForm';
 
 const RootBadge = styled(Badge)`
-  margin-left: 6px;
+  margin-left: ${({ theme }) => theme.space(1.5)};
 `;
 
 export const STATUS_LABELS: Record<UserStatus, string> = {

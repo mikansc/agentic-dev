@@ -21,7 +21,7 @@ import type { StepDraft } from './StepEditor';
 const CardRow = styled.ol`
   list-style: none;
   margin: 0;
-  padding: 2px 2px ${({ theme }) => theme.space(2)};
+  padding: ${({ theme }) => `${theme.space(0.5)} ${theme.space(0.5)} ${theme.space(2)}`};
   display: flex;
   flex-wrap: nowrap;
   align-items: flex-start;
@@ -38,7 +38,7 @@ const Card = styled(InsetCard)<{ $pending?: boolean }>`
 
 const LockIcon = styled.span`
   display: inline-flex;
-  padding: 2px;
+  padding: ${({ theme }) => theme.space(0.5)};
   color: ${({ theme }) => theme.colors.textMuted};
 `;
 

@@ -12,7 +12,7 @@ const RestartButton = styled(Button)`
 `;
 
 const ErrorIcon = styled(AlertTriangle)`
-  margin-top: 2px;
+  margin-top: ${({ theme }) => theme.space(0.5)};
 `;
 
 const PrdStatusRow = styled(Row)`
@@ -22,7 +22,7 @@ const PrdStatusRow = styled(Row)`
 const PrdStatusText = styled(Muted)`
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: ${({ theme }) => theme.space(1.5)};
 `;
 
 const QuestionsStack = styled(Stack)`
@@ -34,7 +34,7 @@ const StatusBadgeEnd = styled(Badge)`
 `;
 
 const RetryButton = styled(Button)`
-  margin-left: 6px;
+  margin-left: ${({ theme }) => theme.space(1.5)};
 `;
 
 interface Props {

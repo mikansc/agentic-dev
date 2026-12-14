@@ -28,7 +28,7 @@ const Steps = styled.ol`
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: ${({ theme }) => theme.space(1.5)};
 `;
 
 const Step = styled.li`
@@ -36,11 +36,11 @@ const Step = styled.li`
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surfaceRaised};
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
+  gap: ${({ theme }) => theme.space(1)};
+  font-size: ${({ theme }) => theme.fontSize.md};
 `;
 
 const Tools = styled.ul`
@@ -48,7 +48,7 @@ const Tools = styled.ul`
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: ${({ theme }) => theme.space(1.5)};
   li { list-style: none; }
 `;
 
