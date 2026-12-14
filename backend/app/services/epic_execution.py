@@ -184,7 +184,11 @@ async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> d
         "existing_cards": [],
     }
     if scope == "changed":
-        cards = await session.scalars(select(TaskCard).where(TaskCard.epic_id == epic.id).order_by(TaskCard.created_at))
+        cards = await session.scalars(
+            select(TaskCard)
+            .where(TaskCard.epic_id == epic.id, TaskCard.type != CardType.EPIC)
+            .order_by(TaskCard.created_at)
+        )
         context["existing_cards"] = [
             {"title": c.title, "requirement_refs": list(c.requirement_refs), "decision_keys": list(c.decision_keys)}
             for c in cards.all()
