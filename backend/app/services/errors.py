@@ -147,6 +147,12 @@ class EpicCardAlreadyExistsError(ConflictError):
     code = "epic_card_already_exists"
 
 
+class EpicCompletionBlockedError(ConflictError):
+    """Moving or archiving an epic controller card while its epic is not executing or still has active child cards (D5)."""
+
+    code = "epic_completion_blocked"
+
+
 class ProductInReviewError(ConflictError):
     """A technical action or the approval while the epic's product conversation is reopened (recomeçar, D6)."""
 
