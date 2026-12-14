@@ -16,6 +16,7 @@ import * as segmented from './segmented';
 import * as selectMenu from './select-menu';
 import * as table from './table';
 import * as tabs from './tabs';
+import * as toast from './toast';
 import * as tooltip from './tooltip';
 import * as typography from './typography';
 
@@ -32,6 +33,7 @@ const MODULES = {
   modal,
   badge,
   notice,
+  toast,
   table,
   'data-display': dataDisplay,
   tooltip,
@@ -89,10 +91,10 @@ const GROUPS: Record<string, readonly string[]> = {
 };
 
 describe('components/ui barrel', () => {
-  it('reexports all 15 modules without changing identity', () => {
+  it('reexports all 16 modules without changing identity', () => {
     const barrel = ui as Record<string, unknown>;
 
-    expect(Object.keys(MODULES)).toHaveLength(15);
+    expect(Object.keys(MODULES)).toHaveLength(16);
     for (const [moduleName, moduleExports] of Object.entries(MODULES)) {
       for (const [name, value] of Object.entries(moduleExports)) {
         expect(barrel[name], `${moduleName}.${name}`).toBe(value);

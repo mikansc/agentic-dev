@@ -1,7 +1,8 @@
 import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
-import { Button, SmartLink, Text } from '../ui';
+import { Button, SmartLink } from './button';
+import { Text } from './typography';
 
 /** Action of a toast: a focusable link to the place it announces. */
 export interface ToastAction {

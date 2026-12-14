@@ -10,9 +10,7 @@ import {
   type BoardColumn,
   type TaskCard,
 } from '../../types/api';
-import { useToast } from '../common/Toast';
-import { Modal } from '../layout/Modal';
-import { Button, ErrorText, Label, Muted, Notice, Row, Select, Stack } from '../ui';
+import { Button, ErrorText, Label, Modal, Muted, Notice, Row, Select, Stack, useToast } from '../ui';
 
 /** Columns that can receive a card from another board: every active one but the final (D7). */
 export function targetColumns(columns: BoardColumn[]): BoardColumn[] {

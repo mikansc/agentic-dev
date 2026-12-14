@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
-import { useToast } from '../common/Toast';
+import { useToast } from '../ui';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
