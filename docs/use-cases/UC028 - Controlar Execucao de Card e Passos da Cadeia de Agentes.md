@@ -12,7 +12,7 @@
 - **Pré-condições de Permissão:** `run`, `retry` e `steps/{idx}/restart` exigem acesso ao repositório via GitHub App (`require_dispatch_access`) e executam nos runners do usuário que acionou; todas as mutações exigem escopo `write` em PAT/MCP.
 
 ## 3. Pré-condições
-- Card não está arquivado e seu épico (se houver) está ativo.
+- Card não está arquivado, seu épico (se houver) está ativo e `card.type != "epic"` (cards do tipo Épico têm bloqueio total de execução de agentes).
 - Para `run`: card em `status = "idle"` em coluna com pelo menos 1 agente.
 - Para `retry`: card em `failed`, `runner_disconnected`, `cancelled` ou `queued`.
 - Para `cancel`: card em `running` ou `waiting_clone`.
@@ -52,10 +52,11 @@
 | `409 chain_changed` | `agent_id` na posição `step_index` mudou na configuração do quadro | Recusa restart solicitando atualizar a visão do card. |
 | `409 previous_step_not_done` | Tentativa de reiniciar passo cujo passo anterior não terminou com `success` | Recusa restart parando na validação de dependência. |
 | `409 agent_not_running` | `stop_step` chamado quando o passo não está mais `running` | Recusa sem alterar estado. |
+| `409 epic_card_agent_forbidden` | `run`, `retry`, `restart_step` ou `set_agentic_execution(enabled=true)` em card `type = "epic"` | Bloqueia incondicionalmente (também reflete `can_restart = false` em `GET /cards/{id}/chain` e oculta controles no `LogViewer`). |
 | `409 card_not_restartable` | `restart_step` em card `idle` ou arquivado | Recusa restart. |
 
 ## 8. Regras de Negócio
-- **RN01:** O parâmetro `agentic_execution` controla apenas disparos **automáticos** (entrada em coluna e `auto_advance`); `run`, `retry` e `restart_step` executam normalmente mesmo com a flag desligada.
+- **RN01:** O parâmetro `agentic_execution` controla apenas disparos **automáticos** (entrada em coluna e `auto_advance`); `run`, `retry` e `restart_step` executam normalmente mesmo com a flag desligada — **exceto** para cards `type = "epic"`, nos quais todo disparo (automático ou manual) e `set_agentic_execution(enabled=true)` são proibidos.
 - **RN02:** Reiniciar a partir do passo `N > 0` preserva o histórico e consumo dos passos `0..N-1`, reusa a resposta do passo `N-1` (se encadeado) e utiliza a definição mais recente do agente no catálogo (incluindo `model_id`, `effort`, `prompt`, `skills`, `command` e `can_write`).
 - **RN03:** O runner nunca recebe o handoff da coluna anterior em restarts parciais (`start_index > 0`), pois o handoff é entregue apenas ao passo `0`.
 
@@ -63,4 +64,4 @@
 - **Endpoints / Tools / Comandos / Mensagens WS:** `PATCH /api/v1/cards/{card_id}/agentic-execution`, `POST /api/v1/cards/{card_id}/run`, `POST /api/v1/cards/{card_id}/retry`, `POST /api/v1/cards/{card_id}/cancel`, `POST /api/v1/cards/{card_id}/steps/{step_index}/restart`, `POST /api/v1/cards/{card_id}/steps/{step_index}/stop`, MCP `set_card_agentic_execution`, `run_card`, `retry_card`, `cancel_card`, `restart_card_agent`, `stop_card_agent`, WS `JOB_DISPATCH`, `JOB_CANCEL`, `CARD_UPDATED`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`.
 - **Modelos / Tabelas Principais:** `task_cards`, `agent_runs`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/orchestrator.py`, `backend/app/services/card_chain.py`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/components/runs/CardChain.tsx`.
-- **Specs e ADRs Relacionados:** `specs/016-agent-run-retry-stop/spec.md`, `specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`.
+- **Specs e ADRs Relacionados:** `specs/016-agent-run-retry-stop/spec.md`, `specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`.

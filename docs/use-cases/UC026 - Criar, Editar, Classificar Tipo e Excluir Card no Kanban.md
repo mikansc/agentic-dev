@@ -13,21 +13,21 @@
 
 ## 3. Pré-condições
 - Projeto e quadro de destino existem (se `board_id` omitido, usa o quadro padrão).
-- Se `epic_id` for informado, o épico deve pertencer ao mesmo projeto e estar ativo (não arquivado).
+- Se `epic_id` for informado, o épico deve pertencer ao mesmo projeto e estar ativo (não arquivado); para cards `type = "epic"`, o épico também não pode estar `completed` nem possuir outro card `type = "epic"` vinculado.
 - Para edição de `title`, `description`, `epic_id` ou exclusão: card não arquivado, na coluna inicial `backlog`, sem execução em fila ou andamento (`idle`, `failed`, `cancelled`, `runner_disconnected`, `ready_for_review`).
-- Para edição **isolada** de `type` (`PATCH` contendo apenas `type`): permitida em qualquer coluna e status (inclusive `running`), e também em card arquivado via REST/MCP (exceto se o card não estiver arquivado mas seu épico pai estiver arquivado).
+- Para edição **isolada** de `type` (`PATCH` contendo apenas `type`): permitida em qualquer coluna e status (inclusive `running`), e também em card arquivado via REST/MCP — exceto: (a) card não arquivado cujo épico pai esteja arquivado; ou (b) conversão para `type = "epic"` em card já arquivado ou com job ativo/em fila (`ACTIVE_CARD_STATUSES` ou `waiting_clone`).
 
 ## 4. Pós-condições
 - **Em caso de sucesso (criação):**
   - Número sequencial alocado atomicamente em `kanban_boards.next_card_number` gerando chave `<PREFIXO>-<N>`.
-  - `TaskCard` persistido no fim de `backlog` com `type` (`task` padrão), `status = "idle"`, `agentic_execution` (padrão `true`) e `requested_by_id = NULL` (na criação manual via REST/MCP).
-  - `orchestrator.trigger_column` avaliado: se Backlog tiver agentes e `agentic_execution = true`, entra em `queued` (aguardando que um usuário dispare `retry`/`move`/`run` para definir `requested_by_id`).
+  - `TaskCard` persistido no fim de `backlog` com `type` (`task` padrão), `status = "idle"`, `agentic_execution` (padrão `true`, ou forçado para `false` quando `type = "epic"`) e `requested_by_id = NULL` (na criação manual via REST/MCP).
+  - `orchestrator.trigger_column` avaliado: se Backlog tiver agentes, `agentic_execution = true` e `type != "epic"`, entra em `queued` (aguardando que um usuário dispare `retry`/`move`/`run` para definir `requested_by_id`); cards `type = "epic"` permanecem `idle`.
   - Evento `CARD_UPDATED` emitido.
 - **Em caso de sucesso (edição / classificação de tipo):**
-  - Campos atualizados atomicamente; edição isolada de `type` não dispara orquestração, não interrompe job nem altera coluna/fila.
+  - Campos atualizados atomicamente; edição isolada de `type` não dispara orquestração, não interrompe job nem altera coluna/fila (ao converter para `type = "epic"`, `agentic_execution` é normalizado para `false`).
   - Evento `CARD_UPDATED` emitido.
 - **Em caso de sucesso (exclusão):**
-  - Card, `agent_runs` e `agent_run_logs` removidos permanentemente; eventos `CARD_DELETED` e `WORKTREE_RELEASE` emitidos; `epic_execution.on_card_closed` avaliado caso fosse o último card ativo do épico.
+  - Card, `agent_runs` e `agent_run_logs` removidos permanentemente; eventos `CARD_DELETED` e `WORKTREE_RELEASE` emitidos (sem recriação automática caso seja um card controlador `type = "epic"`).
 - **Em caso de falha:**
   - Payload misto inválido (`type` + `title` fora do Backlog) é rejeitado atomicamente com `409` sem aplicar nenhum campo.
 
@@ -53,16 +53,19 @@
 |---|---|---|
 | `404 card_not_found` / `board_not_found` | Card, chave, projeto ou quadro inexistente | Retorna erro de não encontrado. |
 | `409 epic_archived` | Vínculo a épico arquivado, ou edição de card não arquivado cujo épico foi arquivado | Bloqueia operação mantendo imutabilidade do épico arquivado. |
-| `409 card_not_editable` | Edição de título/descrição/épico ou exclusão fora de `backlog`, em card arquivado ou com job ativo/em fila | Bloqueia edição/exclusão sem mutar nenhum campo (mesmo se `type` vier junto). |
+| `409 epic_state` | Tentativa de criar, vincular ou reclassificar card `type = "epic"` para épico já `completed` | Bloqueia operação preservando integridade do épico concluído. |
+| `409 epic_card_already_exists` | Tentativa de criar, vincular ou reclassificar um segundo card `type = "epic"` no mesmo `epic_id` | Rejeita na validação de serviço ou via fallback de `IntegrityError` em `uq_task_cards_epic_controller`. |
+| `409 card_not_editable` | Edição de título/descrição/épico ou exclusão fora de `backlog`, card arquivado ou job ativo/em fila; ou reclassificação isolada para `epic` em card arquivado/ativo | Bloqueia edição/exclusão sem mutar nenhum campo (mesmo se `type` vier junto). |
 | `422 validation_error` | Título vazio/em branco, `type` nulo/vazio/desconhecido, campo extra no payload ou `PATCH` vazio | Rejeita com `422`. |
 
 ## 8. Regras de Negócio
 - **RN01:** Os quatro tipos válidos são fixos na plataforma (`task` = `Tarefa`, `epic` = `Épico`, `bug` = `Bug`, `study` = `Estudo`); o padrão é sempre `task` (inclusive nos cards gerados automaticamente por épicos).
 - **RN02:** Na criação manual via REST/MCP, `requested_by_id` nasce `NULL` (AD-137), impedindo que um card recém-criado rode silenciosamente no runner de outro colega caso o Backlog tenha agentes; o primeiro `retry`/`move`/`run` humano assume a posse de execução.
-- **RN03:** Edição isolada de `type` é o único caso que dispensa o card estar no `backlog` ou ocioso (`ensure_editable`), não acionando nenhuma regra de orquestração.
+- **RN03:** Edição isolada de `type` é o único caso que dispensa o card estar no `backlog` ou ocioso (`ensure_editable`), não acionando nenhuma regra de orquestração (salvo normalização de `agentic_execution = false` e bloqueio de conversão para `epic` em card arquivado ou com execução ativa).
+- **RN04:** Um épico pode ter no máximo um card `type = "epic"` vinculado (`uq_task_cards_epic_controller`); não há bloqueios especiais para editar, desvincular ou excluir esse card no Backlog (`RF-04`).
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}/board`, `GET /api/v1/projects/{project_id}/cards/by-key/{key}`, `POST /api/v1/projects/{project_id}/cards`, `POST /api/v1/epics/{epic_id}/cards`, `GET/PATCH/DELETE /api/v1/cards/{card_id}`, MCP `get_kanban_board`, `get_card`, `create_card`, `update_card`, `delete_card`, WS `CARD_UPDATED`, `CARD_DELETED`, `WORKTREE_RELEASE`.
 - **Modelos / Tabelas Principais:** `task_cards` (`CardType`), `kanban_boards`, `agent_runs`, `agent_run_logs`.
-- **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/cards.py`, `backend/app/schemas/task_card.py`, `backend/app/models/enums.py`, `frontend/src/components/kanban/CardFormDialog.tsx`, `frontend/src/components/kanban/Card.tsx`, `frontend/src/components/kanban/CardTypeChip.tsx`, `frontend/src/components/terminal/LogViewer.tsx`.
-- **Specs e ADRs Relacionados:** `specs/014-standalone-cards/spec.md`, `specs/014-standalone-cards/adr-0010-standalone-cards.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/0e59abf6-D2-contrato-rest-do-tipo-e-edicao-isolada-n.md`, `docs/adr/0e59abf6-D4-contrato-mcp-de-criacao-edicao-e-leitura.md`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/cards.py`, `backend/app/services/errors.py`, `backend/app/models/task_card.py`, `backend/app/schemas/task_card.py`, `backend/app/models/enums.py`, `frontend/src/components/kanban/CardFormDialog.tsx`, `frontend/src/components/kanban/Card.tsx`, `frontend/src/components/kanban/CardTypeChip.tsx`, `frontend/src/components/terminal/LogViewer.tsx`.
+- **Specs e ADRs Relacionados:** `specs/014-standalone-cards/spec.md`, `specs/014-standalone-cards/adr-0010-standalone-cards.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/0e59abf6-D2-contrato-rest-do-tipo-e-edicao-isolada-n.md`, `docs/adr/0e59abf6-D4-contrato-mcp-de-criacao-edicao-e-leitura.md`, `docs/adr/fefb9785-D2-unicidade-do-card-epico-por-epico-e-regr.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`.
