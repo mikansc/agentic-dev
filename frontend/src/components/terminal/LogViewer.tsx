@@ -19,6 +19,7 @@ import {
 } from '../../types/api';
 import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
+import { CardIssueRef } from '../kanban/CardIssueRef';
 import { CardRefs } from '../kanban/CardRefs';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { MoveCardDialog } from '../kanban/MoveCardDialog';
@@ -146,6 +147,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
             {card.pr_merged_at ? 'Pull request (mergeado)' : 'Pull request'}
           </a>
         )}
+        <CardIssueRef issueNumber={card.github_issue_number} />
         {card.branch_name && (
           <Muted>
             Branch: <InlineCode>{card.branch_name}</InlineCode>
