@@ -7,6 +7,7 @@ import { useCurrentUserId } from '../../hooks/useCurrentUsername';
 import { down } from '../../styles/theme';
 import { Button, ErrorText, InsetCard, Row, Text, Tooltip } from '../ui';
 import type { TaskCard } from '../../types/api';
+import { CardIssueRef } from './CardIssueRef';
 import { CardTypeChip } from './CardTypeChip';
 import { MoveCardDialog } from './MoveCardDialog';
 import { StatusBadge } from './StatusBadge';
@@ -145,6 +146,7 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
           <GitPullRequest size={11} aria-hidden /> {card.pr_merged_at ? 'PR mergeado' : 'PR aberto'}
         </Meta>
       )}
+      <CardIssueRef issueNumber={card.github_issue_number} />
       {card.merge_conflict_at && <Conflict role="status">{MERGE_CONFLICT_TEXT}</Conflict>}
       {card.last_error && <Error>{card.last_error}</Error>}
     </>
@@ -170,7 +172,7 @@ export function Card({
    * sensor available for moving the card between columns.
    */
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if ((event.target as HTMLElement).closest('button')) return;
+    if ((event.target as HTMLElement).closest('button, a')) return;
     const opens = event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar';
     if (opens && !event.shiftKey) {
       event.preventDefault();

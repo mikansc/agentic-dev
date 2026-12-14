@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
-import { makeBoard, makeBoardColumns, makeCard, makeMe, renderWithProviders, setupUser } from '../../test/utils';
+import { ProjectContext } from '../layout/ProjectContext';
+import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject, renderWithProviders, setupUser } from '../../test/utils';
 import type { CardType } from '../../types/api';
 import { Card, CardContent } from './Card';
 
@@ -156,6 +157,49 @@ describe('CardContent', () => {
     renderWithProviders(<CardContent card={makeCard({ epic_id: null })} />, client());
     expect(screen.queryByRole('button', { name: 'Mover para outro quadro' })).not.toBeInTheDocument();
   });
+
+  it('shows Closes #XXX as an external GitHub issue link when the project uses GitHub (D6)', () => {
+    renderWithProviders(
+      <ProjectContext.Provider
+        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+      >
+        <CardContent card={makeCard({ epic_id: null, github_issue_number: 123 })} />
+      </ProjectContext.Provider>,
+      client(),
+    );
+
+    const link = screen.getByRole('link', { name: 'Closes #123' });
+    expect(link).toHaveAttribute('href', 'https://github.com/acme/demo/issues/123');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('shows Closes #XXX as plain text without a link when the project repo is not GitHub (D6)', () => {
+    renderWithProviders(
+      <ProjectContext.Provider
+        value={{ project: makeProject({ repo_url: 'https://gitlab.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+      >
+        <CardContent card={makeCard({ epic_id: null, github_issue_number: 45 })} />
+      </ProjectContext.Provider>,
+      client(),
+    );
+
+    expect(screen.getByText('Closes #45')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Closes #45' })).not.toBeInTheDocument();
+  });
+
+  it('shows no Closes reference when github_issue_number is null', () => {
+    renderWithProviders(
+      <ProjectContext.Provider
+        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+      >
+        <CardContent card={makeCard({ epic_id: null, github_issue_number: null })} />
+      </ProjectContext.Provider>,
+      client(),
+    );
+
+    expect(screen.queryByText(/Closes #/)).not.toBeInTheDocument();
+  });
 });
 
 describe('Card action', () => {
@@ -203,5 +247,39 @@ describe('Card action', () => {
 
     expect(onOpen).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Mover para outro quadro' })).toBeInTheDocument();
+  });
+
+  it('does not open the card, toggle selection, or start drag when interacting with the Closes #XXX link', async () => {
+    const onOpen = vi.fn();
+    const onToggle = vi.fn();
+    const pointerDownSpy = vi.fn();
+    renderWithProviders(
+      <ProjectContext.Provider
+        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+      >
+        <div onPointerDown={pointerDownSpy}>
+          <Card
+            card={makeCard({ epic_id: null, github_issue_number: 77 })}
+            onOpen={onOpen}
+            selection={{ selected: false, onToggle }}
+          />
+        </div>
+      </ProjectContext.Provider>,
+    );
+
+    const link = screen.getByRole('link', { name: 'Closes #77' });
+
+    fireEvent.pointerDown(link);
+    expect(pointerDownSpy).not.toHaveBeenCalled();
+
+    await user.click(link);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onToggle).not.toHaveBeenCalled();
+
+    link.focus();
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onToggle).not.toHaveBeenCalled();
   });
 });
