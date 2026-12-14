@@ -4,9 +4,8 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { authorLabel } from '../../services/authorship';
-import { Button, ErrorText, Markdown, Muted, Panel, Row, TextArea } from '../ui';
+import { Button, CopyButton, ErrorText, Markdown, Muted, Panel, Row, TextArea } from '../ui';
 import type { Epic } from '../../types/api';
-import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { ProductReviewNotice } from './ProductReviewNotice';
 
 function formatDate(iso: string | null): string {
@@ -37,7 +36,9 @@ export function ProductTab({ epic }: { epic: Epic }) {
             : 'PRD ainda não aprovado'}
         </Muted>
         <Row>
-          {draft === null && epic.prd && <CopyMarkdownButton text={epic.prd} />}
+          {draft === null && epic.prd && (
+            <CopyButton value={epic.prd} label="Copiar markdown" ariaLabel="Copiar markdown do PRD" />
+          )}
           {editable && draft === null && (
             <Button onClick={() => setDraft(epic.prd)}>
               <Pencil size={14} /> Editar PRD
