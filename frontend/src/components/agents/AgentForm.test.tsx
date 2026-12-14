@@ -43,7 +43,7 @@ describe('AgentForm', () => {
       expect(screen.getByRole('dialog', { name: 'Duplicar agente — [downstream] Desenvolvedor' })).toBeInTheDocument();
       expect(screen.getByLabelText('Nome')).toHaveValue('[downstream] Desenvolvedor - duplicado');
       expect(screen.getByLabelText('Descrição')).toHaveValue('Implementa a tarefa');
-      expect(screen.getByLabelText('Prompt')).toHaveValue('Implemente a tarefa do card');
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Implemente a tarefa do card');
       expect(screen.getByLabelText(/skills/i)).toHaveValue('code, git');
       expect(screen.getByLabelText('Modelo')).toHaveValue('opus');
       expect(screen.getByLabelText('Pode gravar no repositório')).toBeChecked();
@@ -166,7 +166,7 @@ describe('AgentForm', () => {
       expect(screen.queryByRole('option', { name: /Gemini Flash/ })).not.toBeInTheDocument();
 
       await user.type(screen.getByLabelText('Nome'), 'Coder Agy');
-      await user.type(screen.getByLabelText('Prompt'), 'Implemente o card');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Implemente o card');
       await user.selectOptions(select, 'neon');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -186,7 +186,7 @@ describe('AgentForm', () => {
 
     async function fillRequiredFields() {
       await user.type(screen.getByLabelText('Nome'), 'Analista');
-      await user.type(screen.getByLabelText('Prompt'), 'Analise o card');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Analise o card');
     }
 
     it('lists the default option plus the levels of the chosen model and sends the effort', async () => {
