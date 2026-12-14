@@ -17,3 +17,8 @@
   - Gerenciadores de pacote: `rtk pnpm`, `rtk npm`, `rtk bun`, `rtk cargo`
   - Containers e infra: `rtk docker`, `rtk kubectl`
   - Use `rtk bypass <comando>` apenas se a saída crua for estritamente necessária.
+
+## 3. Design System do Frontend (`frontend/`)
+- É obrigatório reutilizar os primitivos de `frontend/src/components/ui/` e os tokens de `frontend/src/styles/theme.ts` antes de criar qualquer componente visual ou estilo; siga a ordem **consultar → compor/estender → validar** (`npm run lint`).
+- É proibido criar `styled-components` redundantes fora de `frontend/src/components/ui/` ou usar valores CSS brutos (cores, `px` literais, `@media` com largura hardcoded) fora de `frontend/src/styles/theme.ts`.
+- Consulte as diretrizes completas em [.agents/rules/frontend-design-system.md](./.agents/rules/frontend-design-system.md).
