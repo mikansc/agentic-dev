@@ -18,32 +18,49 @@ export default defineConfig({
     },
   },
   test: {
-    environment: 'jsdom',
-    // Keeps per-file isolation while creating the jsdom environment once per worker,
-    // instead of once per test file (138+ environments per run).
-    pool: 'vmThreads',
-    globals: true,
-    setupFiles: ['./src/test/setup.ts'],
-    css: false,
-    deps: {
-      // Pre-bundles the heaviest UI dependencies once per cache, instead of letting every
-      // worker resolve and transform them on each test run. styled-components,
-      // react-markdown and remark-gfm are left out: their CJS build loses named exports
-      // (`css`) or depends on Node's `util` once pre-bundled.
-      optimizer: {
-        client: {
-          enabled: true,
-          include: [
-            '@dnd-kit/core',
-            '@dnd-kit/sortable',
-            '@dnd-kit/utilities',
-            '@tanstack/react-query',
-            'lucide-react',
-            'react-router',
-            'recharts',
-          ],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'frontend',
+          include: ['src/**/*.{test,spec}.{ts,tsx}'],
+          environment: 'jsdom',
+          // Keeps per-file isolation while creating the jsdom environment once per worker,
+          // instead of once per test file (138+ environments per run).
+          pool: 'vmThreads',
+          globals: true,
+          setupFiles: ['./src/test/setup.ts'],
+          css: false,
+          deps: {
+            // Pre-bundles the heaviest UI dependencies once per cache, instead of letting every
+            // worker resolve and transform them on each test run. styled-components,
+            // react-markdown and remark-gfm are left out: their CJS build loses named exports
+            // (`css`) or depends on Node's `util` once pre-bundled.
+            optimizer: {
+              client: {
+                enabled: true,
+                include: [
+                  '@dnd-kit/core',
+                  '@dnd-kit/sortable',
+                  '@dnd-kit/utilities',
+                  '@tanstack/react-query',
+                  'lucide-react',
+                  'react-router',
+                  'recharts',
+                ],
+              },
+            },
+          },
         },
       },
-    },
+      {
+        test: {
+          name: 'eslint',
+          include: ['eslint/**/*.test.js'],
+          environment: 'node',
+          globals: true,
+        },
+      },
+    ],
   },
 });
