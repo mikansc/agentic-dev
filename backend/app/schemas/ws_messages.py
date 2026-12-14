@@ -30,9 +30,11 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # the `projects` of RUNNER_RESCAN, `worktrees_size_bytes` of REPO_STATS and `error_code = "clone_missing"`
 # (epic 2866c246, D1); v9/v10 runners stay connected and simply do not support deletion. v12 adds the
 # optional `effort` to StepSpec (epic f075e931, D7): it is additive, so runners 9 to 11 stay connected and
-# ignore the unknown key, running with the CLI default; the minimum remains 9.
+# ignore the unknown key, running with the CLI default; the minimum remains 9. v13 adds optional
+# `github_issue_number` to JobDispatch (epic ebeccf26, D3): additive, so runners 9 to 12 stay connected
+# and ignore the unknown key; the minimum remains 9.
 MIN_RUNNER_PROTOCOL_VERSION = 9
-RUNNER_PROTOCOL_VERSION = 12
+RUNNER_PROTOCOL_VERSION = 13
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -466,6 +468,8 @@ class JobDispatch(_Msg):
     setup_command: str | None = None
     # Feature 029: the card's epic, when it has one.
     epic: DispatchEpic | None = None
+    # Epic ebeccf26 (D3): optional GitHub issue number for `Closes #XXX` in the card PR body.
+    github_issue_number: int | None = None
 
 
 class JobCancel(_Msg):
