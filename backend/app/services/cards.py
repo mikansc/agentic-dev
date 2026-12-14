@@ -105,6 +105,8 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
     if data.type == CardType.EPIC and epic is not None:
         _ensure_epic_accepts_controller(epic)
         await _ensure_unique_epic_controller(session, epic.id)
+    issue_number = data.github_issue_number
+    assert issue_number is None or isinstance(issue_number, int)
     card = TaskCard(
         project_id=project_id,
         board=board,
@@ -116,6 +118,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         column=INITIAL_KEY,
         position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
         agentic_execution=False if data.type == CardType.EPIC else data.agentic_execution,
+        github_issue_number=issue_number,
     )
     session.add(card)
     await _commit_card_change(session)
@@ -174,6 +177,9 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
         # Set the key, not the relationship: removing the card from Epic.cards would delete it
         # as an orphan.
         card.epic_id = data.epic_id
+    if "github_issue_number" in fields:
+        assert data.github_issue_number is None or isinstance(data.github_issue_number, int)
+        card.github_issue_number = data.github_issue_number
     await _commit_card_change(session)
     await session.refresh(card, ["epic"])
     await orchestrator.broadcast_card(card)

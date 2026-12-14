@@ -234,3 +234,28 @@ def test_0033_adds_the_clone_lifecycle_columns_to_runner_repo_stats(tmp_path: Pa
     with sqlite3.connect(db) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(runner_repo_stats)")}
         assert not columns & {"worktrees_size_bytes", "last_used_at", "removed_externally_at", "removal_reason"}
+
+
+def test_0037_adds_nullable_github_issue_number(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0036")
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO task_cards (id, project_id, board_id, number, type, title, description, \"column\", "
+            "position, status, agentic_execution, is_archived, requirement_refs, decision_keys, created_at, updated_at) "
+            "VALUES ('c1', 'p1', 'b1', 1, 'task', 'Existing', '', 'backlog', 0, 'idle', 1, 0, '[]', '[]', "
+            "'2026-12-14 00:00:00', '2026-12-14 00:00:00')"
+        )
+
+    command.upgrade(cfg, "0037")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(task_cards)")}
+        assert columns["github_issue_number"][3] == 0  # nullable
+        assert conn.execute("SELECT github_issue_number FROM task_cards WHERE id = 'c1'").fetchone() == (None,)
+
+    command.downgrade(cfg, "0036")
+    with sqlite3.connect(db) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(task_cards)")}
+        assert "github_issue_number" not in columns
+        assert conn.execute("SELECT id FROM task_cards WHERE id = 'c1'").fetchone() == ("c1",)
