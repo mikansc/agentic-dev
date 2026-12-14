@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
@@ -239,5 +240,36 @@ describe('CardFormDialog (edit)', () => {
     await user.type(screen.getByLabelText(/título/i), '!');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Only cards in Backlog');
+  });
+
+  it('displays the 409 detail when creating or editing hits an epic controller conflict', async () => {
+    const conflict = new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409,
+      statusText: 'Conflict',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: { code: 'epic_card_already_exists', detail: 'Epic already has an epic controller card' },
+    });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'd1', title: 'Auth' })]);
+    vi.spyOn(api, 'createProjectCard').mockRejectedValue(conflict);
+    const onClose = vi.fn();
+
+    const first = renderWithProviders(<CardFormDialog projectId="p1" onClose={onClose} />);
+    await user.type(screen.getByLabelText(/título/i), 'Controller');
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'epic');
+    await user.selectOptions(screen.getByLabelText(/épico/i), 'd1');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Epic already has an epic controller card');
+    expect(onClose).not.toHaveBeenCalled();
+    first.unmount();
+
+    vi.spyOn(api, 'updateCard').mockRejectedValue(conflict);
+    renderWithProviders(<CardFormDialog projectId="p1" card={makeCard({ epic_id: 'd1' })} onClose={onClose} />);
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'epic');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Epic already has an epic controller card');
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

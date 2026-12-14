@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -284,6 +285,27 @@ describe('LogViewer', () => {
     });
     for (const jobAction of [retry, cancel, runCard, archive]) expect(jobAction).not.toHaveBeenCalled();
     expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('displays the 409 detail and keeps the previous type when reclassifying to epic fails', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const card = makeCard({ column: 'backlog', status: 'idle', type: 'task' });
+    vi.spyOn(api, 'updateCard').mockRejectedValue(
+      new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 409,
+        statusText: 'Conflict',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: { code: 'epic_card_already_exists', detail: 'Epic already has an epic controller card' },
+      }),
+    );
+    renderWithProviders(<LogViewer card={card} onClose={() => {}} />);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tipo' }), 'epic');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Epic already has an epic controller card');
+    expect(screen.getByRole('combobox', { name: 'Tipo' })).toHaveValue('task');
   });
 
   it('offers Executar agentes for an idle card whose column has agents and the flag is off (D6, D12)', async () => {

@@ -41,6 +41,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Cria um card no Backlog de um quadro Kanban do projeto (board_id; omitido, o quadro padrão). Informe "
             "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso. O tipo do card "
             f"vem em type: {TYPE_VALUES}; omitido, a API cria task (Tarefa). "
+            "Um épico ativo (não arquivado e status diferente de completed) aceita no máximo um card type=epic "
+            "(conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído), mas é "
+            "permitido criar um card type=epic avulso para vincular depois. "
             "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
             "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada."
         ),
@@ -83,8 +86,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Edita título, descrição, tipo e o vínculo com um épico ativo (cria, troca ou remove). O tipo vem em "
             f"type: {TYPE_VALUES}. Um payload só com type reclassifica o card em qualquer coluna e status, inclusive "
-            "card arquivado, sem confirm; com type e outro campo, vale "
-            f"{NOT_EDITABLE}. Envie só o que muda."
+            "card arquivado, sem confirm — exceto para type=epic, que é recusado em card arquivado ou com job "
+            "ativo/em fila (permitido em card idle no Backlog). Cada épico ativo (não concluído) aceita no máximo um "
+            "card type=epic (conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído); "
+            f"com type e outro campo, vale {NOT_EDITABLE}. Envie só o que muda."
         ),
     )
     async def update_card(

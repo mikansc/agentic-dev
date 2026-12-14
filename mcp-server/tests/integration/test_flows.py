@@ -495,6 +495,25 @@ async def test_us3_invalid_type_is_validacao_and_does_not_change_the_card(env: E
     assert [c["id"] for c in board["items"]] == [card["id"]]
 
 
+async def test_us3_epic_controller_uniqueness_and_manual_link_via_mcp(env: Env) -> None:
+    project = await env.project()
+    epic = await env.epic(project["id"])
+    controller = epic["cards"][0]
+
+    duplicate = await env.write.fail(
+        "create_card", project_id=project["id"], epic_id=epic["id"], title="Outro controlador", type="epic"
+    )
+    assert (duplicate.categoria, duplicate.payload["code"]) == ("conflito", "epic_card_already_exists")
+
+    # Removing the original controller in Backlog allows linking a standalone epic card manually.
+    await env.write.call("delete_card", card_id=controller["id"], confirm=True)
+    standalone_epic = await env.write.call(
+        "create_card", project_id=project["id"], title="Controlador manual", type="epic"
+    )
+    linked = await env.write.call("update_card", card_id=standalone_epic["id"], epic_id=epic["id"])
+    assert (linked["type"], linked["epic_id"]) == ("epic", epic["id"])
+
+
 async def test_us3_set_card_agentic_execution_turns_the_flag_on_and_off(env: Env) -> None:
     _, card = await _card_with_doing_agent(env)
     queued = await env.write.call("move_card", card_id=card["id"], column="doing")

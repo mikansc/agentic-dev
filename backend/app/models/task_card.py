@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import inspect
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -23,6 +23,14 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     __table_args__ = (
         UniqueConstraint("board_id", "number", name="uq_task_cards_board_number"),
         Index("ix_task_cards_project_queued", "project_id", "queued_at"),
+        # At most one controller card (type='epic') per epic (ADR fefb9785-D2, RF-03, RNF-01).
+        Index(
+            "uq_task_cards_epic_controller",
+            "epic_id",
+            unique=True,
+            sqlite_where=text("type = 'epic' AND epic_id IS NOT NULL"),
+            postgresql_where=text("type = 'epic' AND epic_id IS NOT NULL"),
+        ),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
