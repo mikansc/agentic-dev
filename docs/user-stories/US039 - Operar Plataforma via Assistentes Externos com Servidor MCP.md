@@ -22,14 +22,14 @@
 - **Então** o servidor autentica a identidade do usuário dono do token, permite uso concorrente por múltiplos usuários e recusa cookies de sessão web (`401` `WWW-Authenticate: Bearer`) e tokens de escopo `runner` (`403`).
 
 ### CA02 - Paridade de fluxo entre as 58 tools com endereçamento amigável e limites de contexto
-- **Dado** um assistente conectado operando descoberta (`get_current_user`, `list_projects`, `get_kanban_board`, `list_epics`, `list_models`), Discover, Épicos, Kanban (incluindo `type` em cards e `set_column_handoff`) e configuração,
+- **Dado** um assistente conectado operando descoberta (`get_current_user`, `list_projects`, `get_kanban_board`, `list_epics`, `list_models`), Discover (`confirm_idea` com `board_id` opcional), Épicos (`create_epic` com `board_id` opcional e criação automática do card controlador `type = "epic"`), Kanban (incluindo `type` em cards, regras do card `epic` e `set_column_handoff`) e configuração,
 - **Quando** chama as tools referenciando quadros por UUID ou prefixo (`SPEC`) e cards por UUID ou chave (`SPEC-7`),
 - **Então** listas retornam paginadas (50 padrão, máx. 200; logs até 2000), textos longos truncam com segurança em 20.000 chars (`truncated: true`, `truncated_note`), campos de segredo/hash nunca são expostos, e `set_column_handoff` em `review` sem `PR writer` retorna `warning` orientativo.
 
 ### CA03 - Proteção de escrita por escopo `read`, confirmação em destrutivas e erros semânticos
 - **Dado** um token `read` tentando mutação, uma chamada destrutiva (`archive_epic`, `delete_agent`, `delete_card`, `discard_idea`) sem `confirm=true`, ou erro de domínio/validação na API,
 - **Quando** a tool executa,
-- **Então** token `read` é recusado, tools destrutivas exigem `confirm=true` explícito e falhas HTTP são traduzidas em `ToolError` semântico `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`, `conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`).
+- **Então** token `read` é recusado, tools destrutivas exigem `confirm=true` explícito e falhas HTTP são traduzidas em `ToolError` semântico `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`, `conflito` — incluindo `epic_card_already_exists`, `epic_card_agent_forbidden`, `epic_completion_blocked` e `epic_state`, `sem_permissao`, `nao_autenticado`, `indisponivel`).
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Todas as 58 tools delegam integralmente às rotas REST `/api/v1/*` (em processo via `ASGITransport` no modo HTTP ou HTTPS no `stdio`), garantindo 100% de consistência com regras de negócio, permissões do dono e validações.
@@ -43,4 +43,4 @@
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Modos HTTP `/mcp` e `stdio`, isolamento `read`/`write`/`runner`/cookie, 58 tools funcionais, paginação, truncamento em 20k chars, `confirm=true` e tradução de erros semânticos.
 - **Referências no Código:** `mcp-server/agentic_mcp/server.py`, `mcp-server/agentic_mcp/http.py`, `mcp-server/agentic_mcp/cli.py`, `mcp-server/agentic_mcp/results.py`, `mcp-server/agentic_mcp/tools/` (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `config.py`), `backend/app/main.py`.
-- **Specs e ADRs Associados:** `specs/010-agentic-dev-mcp-server/spec.md`, `specs/011-remote-mcp-endpoint/spec.md`, `specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md`, `docs/adr/0e59abf6-D4-contrato-mcp-de-criacao-edicao-e-leitura.md`, `docs/adr/dbea89f9-D6-tool-mcp-set-column-handoff-com-aviso-ca.md`.
+- **Specs e ADRs Associados:** `specs/010-agentic-dev-mcp-server/spec.md`, `specs/011-remote-mcp-endpoint/spec.md`, `specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md`, `docs/adr/0e59abf6-D4-contrato-mcp-de-criacao-edicao-e-leitura.md`, `docs/adr/dbea89f9-D6-tool-mcp-set-column-handoff-com-aviso-ca.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`, `docs/adr/fefb9785-D2-unicidade-do-card-epico-por-epico-e-regr.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`, `docs/adr/fefb9785-D5-conclusao-do-epico-na-entrada-do-card-ep.md`.
