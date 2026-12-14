@@ -80,7 +80,9 @@ async def list_epic_cards(epic_id: uuid.UUID, session: SessionDep, include_archi
 
 @router.post("/projects/{project_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
 async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
-    """New card in the Backlog of `board_id` (default board when omitted); `epic_id` is optional."""
+    """New card in the Backlog of `board_id` (default board when omitted); `epic_id` and
+    `github_issue_number` (positive int, `#N`, or GitHub issue URL) are optional.
+    """
     return await card_service.create_card(session, project_id, data)
 
 
@@ -109,6 +111,7 @@ async def get_card_by_key(project_id: uuid.UUID, key: str, session: SessionDep) 
 
 @router.post("/epics/{epic_id}/cards", response_model=TaskCardRead, status_code=status.HTTP_201_CREATED)
 async def create_card(epic_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
+    """New card linked to `epic_id`; `github_issue_number` (positive int, `#N`, or GitHub issue URL) is optional."""
     epic = await epic_service.get_epic(session, epic_id)
     return await card_service.create_card(session, epic.project_id, data.model_copy(update={"epic_id": epic.id}))
 
@@ -128,8 +131,9 @@ async def read_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
 async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: SessionDep) -> TaskCard:
     """Edit a card's fields; it keeps its column, position, board, number and key (D2).
 
-    `title`, `description` and `epic_id` stay restricted to a card idle in the Backlog, not archived,
-    of an active epic; `epic_id: null` is rejected with 422 when the resulting card type is `epic`.
+    `title`, `description`, `epic_id` and `github_issue_number` (positive int, `#N`, GitHub issue URL,
+    or `null` to unlink) stay restricted to a card idle in the Backlog, not archived, of an active
+    epic; `epic_id: null` is rejected with 422 when the resulting card type is `epic`.
     A payload with only `type` edits the type in any column and status, including a running job, and
     on an archived card; a card that is not archived stays read-only while its epic is archived. A
     payload mixing `type` with another field follows the Backlog rule and applies nothing when

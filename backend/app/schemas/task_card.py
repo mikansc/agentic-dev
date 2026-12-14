@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime
 from typing import Any
@@ -6,12 +7,37 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CardType, LogStream
 
+_GITHUB_ISSUE_PLAIN_RE = re.compile(r"^#?([1-9][0-9]*)$")
+_GITHUB_ISSUE_URL_RE = re.compile(
+    r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/([1-9][0-9]*)(?:/)?(?:[?#].*)?$"
+)
+
 
 def _clean_title(title: str) -> str:
     title = title.strip()
     if not title:
         raise ValueError("must not be blank")
     return title
+
+
+def _parse_github_issue_number(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("github_issue_number must be a positive integer or GitHub issue URL")
+    if isinstance(value, int):
+        if value <= 0:
+            raise ValueError("github_issue_number must be a positive integer")
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        match = _GITHUB_ISSUE_PLAIN_RE.match(text) or _GITHUB_ISSUE_URL_RE.match(text)
+        if match is not None:
+            return int(match.group(1))
+        raise ValueError("github_issue_number must be a positive integer, '#123', or a GitHub issue URL")
+    raise ValueError("github_issue_number must be a positive integer or GitHub issue URL")
 
 
 class TaskCardCreate(BaseModel):
@@ -27,16 +53,24 @@ class TaskCardCreate(BaseModel):
     board_id: uuid.UUID | None = None
     # Automatic dispatches run agents unless the card opts out; retry and restart always run (D10).
     agentic_execution: bool = True
+    # Optional GitHub issue number (accepts positive int, '#N', or issue URL; blank/null -> None).
+    github_issue_number: int | str | None = None
 
     @field_validator("title")
     @classmethod
     def _title(cls, title: str) -> str:
         return _clean_title(title)
 
+    @field_validator("github_issue_number", mode="before")
+    @classmethod
+    def _github_issue_number(cls, value: Any) -> int | None:
+        return _parse_github_issue_number(value)
+
 
 class TaskCardUpdate(BaseModel):
     """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card unless the
-    resulting `type` is `epic` (which requires a linked epic).
+    resulting `type` is `epic` (which requires a linked epic), and `github_issue_number: null`
+    clears the linked GitHub issue.
 
     `type` alone edits any card (D2); `null`, blank or unknown values are a 422.
     """
@@ -47,11 +81,17 @@ class TaskCardUpdate(BaseModel):
     description: str | None = None
     type: CardType | None = None
     epic_id: uuid.UUID | None = None
+    github_issue_number: int | str | None = None
 
     @field_validator("title")
     @classmethod
     def _title(cls, title: str | None) -> str | None:
         return None if title is None else _clean_title(title)
+
+    @field_validator("github_issue_number", mode="before")
+    @classmethod
+    def _github_issue_number(cls, value: Any) -> int | None:
+        return _parse_github_issue_number(value)
 
     @model_validator(mode="after")
     def _not_empty(self) -> "TaskCardUpdate":
@@ -117,6 +157,7 @@ class TaskCardRead(BaseModel):
     # Feature 029: traceability to the epic and the card's pull request.
     requirement_refs: list[str] = []
     decision_keys: list[str] = []
+    github_issue_number: int | None = None
     pr_url: str | None = None
     pr_merged_at: datetime | None = None
     merge_conflict_at: datetime | None = None
