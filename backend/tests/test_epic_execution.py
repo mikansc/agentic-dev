@@ -101,7 +101,7 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
         assert [s["name"] for s in generate["steps"]] == ["Gerador de cards"]
         assert [d["key"] for d in generate["context"]["decisions"]] == ["D1", "D2", "D3"]
         assert generate["context"]["prd"]
-        assert [c for c in generate["context"]["existing_cards"] if c["title"] != epic["title"]] == []
+        assert generate["context"]["existing_cards"] == []
         assert finish(runner, generate, output="```json\n" + json.dumps(CARDS) + "\n```") == []
 
     body = client.get(epic_url(epic)).json()
@@ -263,7 +263,7 @@ def test_reapproval_updates_the_adrs_and_cards_come_for_the_changes(client: Test
 
     assert changed["action"] == "generate_cards" and changed["context"]["scope"] == "changed"
     assert [d["key"] for d in changed["context"]["decisions"]] == ["D3"]
-    assert {c["title"] for c in changed["context"]["existing_cards"] if c["title"] != epic["title"]} == {
+    assert {c["title"] for c in changed["context"]["existing_cards"]} == {
         "Login com GitHub",
         "Logs",
     }

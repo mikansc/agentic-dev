@@ -24,7 +24,7 @@ def test_new_epic_has_its_prd_approved_by_the_creator(client: TestClient) -> Non
     assert epic["technical_revision"] == 0
     assert epic["decisions"] == [] and epic["open_round"] is None
     assert epic["target_board_id"] == default_board(client, project["id"])["id"]
-    assert epic["cards_total"] == 1 and len(epic["cards"]) == 1
+    assert epic["cards_total"] == 0 and epic["cards_done"] == 0 and len(epic["cards"]) == 1
     controller = epic["cards"][0]
     assert controller["type"] == "epic"
     assert controller["title"] == epic["title"]
@@ -33,6 +33,15 @@ def test_new_epic_has_its_prd_approved_by_the_creator(client: TestClient) -> Non
     assert controller["status"] == "idle"
     assert controller["agentic_execution"] is False
     assert controller["board_id"] == epic["target_board_id"]
+    # Controller card stays visible on the board and in /epics/{id}/cards, while progress ignores it.
+    listed = client.get(f"/api/v1/projects/{project['id']}/epics").json()
+    assert listed[0]["cards_total"] == 0 and listed[0]["cards_done"] == 0
+    progress = client.get(f"{_base(project['id'], epic)}/progress").json()
+    assert progress == {"total": 0, "done": 0, "by_column": []}
+    board_cards = client.get(f"/api/v1/projects/{project['id']}/board").json()
+    assert [c["id"] for c in board_cards] == [controller["id"]]
+    epic_cards = client.get(f"/api/v1/epics/{epic['id']}/cards").json()
+    assert [c["id"] for c in epic_cards] == [controller["id"]]
 
 
 def test_list_epics_and_project_scoping(client: TestClient) -> None:
@@ -93,14 +102,18 @@ def test_epic_cards_on_any_board_and_progress(client: TestClient) -> None:
     set_card(second["id"], column="doing")
 
     progress = client.get(f"{_base(pid, epic)}/progress").json()
-    assert progress["total"] == 4 and progress["done"] == 1
+    assert progress["total"] == 3 and progress["done"] == 1
     by_column = {(c["board_id"], c["column"]): c for c in progress["by_column"]}
+    assert (default["id"], "backlog") not in by_column
     assert by_column[(default["id"], "doing")]["count"] == 1
     assert by_column[(default["id"], "doing")]["column_name"] == "Doing"
     assert by_column[(other_board["id"], "backlog")]["count"] == 1
 
     summary = client.get(f"/api/v1/projects/{pid}/epics").json()[0]
-    assert summary["cards_total"] == 4 and summary["cards_done"] == 1
+    assert summary["cards_total"] == 3 and summary["cards_done"] == 1
+    detail = client.get(_base(pid, epic)).json()
+    assert detail["cards_total"] == 3 and detail["cards_done"] == 1
+    assert any(c["type"] == "epic" for c in detail["cards"])
 
 
 def test_board_filters_cards_by_epic(client: TestClient) -> None:

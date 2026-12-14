@@ -202,7 +202,7 @@ def test_create_card_linked_to_an_active_epic_in_any_phase(client: TestClient) -
     assert card["epic_id"] == epic["id"]
     listed = client.get(f"{API}/epics/{epic['id']}/cards").json()
     assert [c["id"] for c in listed if c["type"] != "epic"] == [card["id"]]
-    assert _report_card_ids(client, project_id, epic["id"]) == {epic["cards"][0]["id"], card["id"]}
+    assert _report_card_ids(client, project_id, epic["id"]) == {card["id"]}
 
 
 def test_create_card_in_archived_epic_is_refused(client: TestClient) -> None:
@@ -276,11 +276,11 @@ def test_link_switch_and_unlink_a_card(client: TestClient) -> None:
 
     linked = _patch(client, card["id"], epic_id=first["id"]).json()
     assert linked["epic_id"] == first["id"]
-    assert _report_card_ids(client, project_id, first["id"]) == {first["cards"][0]["id"], card["id"]}
+    assert _report_card_ids(client, project_id, first["id"]) == {card["id"]}
 
     switched = _patch(client, card["id"], epic_id=second["id"]).json()
     assert switched["epic_id"] == second["id"]
-    assert _report_card_ids(client, project_id, first["id"]) == {first["cards"][0]["id"]}
+    assert _report_card_ids(client, project_id, first["id"]) == set()
     assert [c["id"] for c in client.get(f"{API}/epics/{second['id']}/cards").json() if c["type"] != "epic"] == [
         card["id"]
     ]
