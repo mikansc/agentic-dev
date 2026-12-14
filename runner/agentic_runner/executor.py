@@ -31,6 +31,7 @@ import contextlib
 import functools
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -229,6 +230,17 @@ def render_epic_context(epic: dict[str, Any], base_branch: str) -> str:
         lines.append("Decisões técnicas que este card implementa:")
         lines += [f"- {d['key']}: {d.get('title', '')}" for d in decisions]
     return "\n".join(lines)
+
+
+def build_pr_body(description: str, github_issue_number: int | None) -> str:
+    """Appends `Closes #<N>` to the card PR body when linked to an issue, without duplicating it (D3)."""
+    if github_issue_number is None:
+        return description
+    if re.search(rf"^\s*closes\s+#{github_issue_number}\b", description, re.IGNORECASE | re.MULTILINE):
+        return description
+    if not description.strip():
+        return f"Closes #{github_issue_number}"
+    return f"{description.rstrip()}\n\nCloses #{github_issue_number}"
 
 
 def build_card_prompt(
@@ -1116,7 +1128,8 @@ class Executor:
         (final column of an epic card with a feature branch, research R9). Returns the JOB_FINISHED fields."""
         actions = job.get("actions", [])
         branch, base = job["branch_name"], job["base_branch"]
-        title, body = job["title"], job.get("description", "")
+        title = job["title"]
+        body = build_pr_body(job.get("description") or "", job.get("github_issue_number"))
         out: dict[str, Any] = {}
         try:
             if "ensure_pull_request" in actions:
