@@ -2,15 +2,27 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ChevronRight, Link2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge, HarnessBadge } from '../agents/AgentCatalog';
-import { Badge, CodeBlock, Notice, StatusDotBadge, type StatusTone } from '../ui';
+import {
+  Badge,
+  Button,
+  CodeBlock,
+  ErrorText,
+  InsetCard,
+  Muted,
+  Notice,
+  PlainList,
+  Row,
+  Stack,
+  StatusDotBadge,
+  Text,
+  type StatusTone,
+} from '../ui';
 
 export const RUN_STATUS_LABELS: Record<AgentRunStatus, string> = {
   pending: 'Na fila',
@@ -41,39 +53,6 @@ export function Status({ $status, ...rest }: { $status: ChainStepStatus } & Reac
   return <StatusDotBadge $tone={statusTone($status)} $pulse={$status === 'running'} {...rest} />;
 }
 
-const Jobs = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-`;
-
-const Steps = styled.ol`
-  margin: 4px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-`;
-
-const Step = styled.li`
-  list-style: none;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-`;
-
-/** Agent output keeps the Void Ink surface of `CodeBlock`, with wrapping for long answers. */
-const Answer = styled(CodeBlock)`
-  max-height: 360px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-`;
-
 export const WARNING_TEXT: Record<string, string> = {
   write_attempt: 'O agente tentou alterar o repositório sem permissão; as alterações foram desfeitas.',
   chain_input_truncated: 'A resposta do passo anterior era longa demais e foi truncada.',
@@ -85,12 +64,6 @@ export const WARNING_TEXT: Record<string, string> = {
   envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
   effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
 };
-
-const UsageLine = styled.span`
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.textMuted};
-  font-variant-numeric: tabular-nums;
-`;
 
 const USAGE_TAGS: Partial<Record<RunUsage['state'], string>> = { partial: 'consumo parcial', none: 'sem dados de uso' };
 
@@ -111,10 +84,16 @@ function RunUsageLine({ usage }: { usage: RunUsage }) {
   ].join('\n');
   return (
     <Row $gap={2}>
-      <UsageLine data-testid="run-usage" title={usage.state === 'none' ? undefined : detail}>
+      <Text
+        data-testid="run-usage"
+        $size="sm"
+        $tone="muted"
+        $numeric
+        title={usage.state === 'none' ? undefined : detail}
+      >
         {usage.cost_usd !== null && `${formatUsd(usage.cost_usd)} · `}
         {usage.state !== 'none' && `${formatTokens(runTokens(usage))} tokens`}
-      </UsageLine>
+      </Text>
       {tag && <Badge $tone="warning">{tag}</Badge>}
     </Row>
   );
@@ -128,11 +107,11 @@ function CardUsageTotal({ runs }: { runs: AgentRun[] }) {
   const cost = costs.reduce((sum, u) => sum + (u.cost_usd ?? 0), 0);
   const tokens = usages.reduce((sum, u) => sum + runTokens(u), 0);
   return (
-    <UsageLine data-testid="card-usage-total" title="Custo estimado (preço de API)">
+    <Text data-testid="card-usage-total" $size="sm" $tone="muted" $numeric title="Custo estimado (preço de API)">
       Total do card: {costs.length > 0 && `${formatUsd(cost)} · `}
       {formatTokens(tokens)} tokens
       {usages.some((u) => u.state === 'partial') && ' (inclui consumo parcial)'}
-    </UsageLine>
+    </Text>
   );
 }
 
@@ -140,7 +119,7 @@ function Collapsible({ label, children, initiallyOpen = false }: { label: string
   const [open, setOpen] = useState(initiallyOpen);
   return (
     <div>
-      <Button $variant="ghost" type="button" onClick={() => setOpen(!open)} style={{ padding: '2px 0' }} aria-expanded={open}>
+      <Button $variant="ghost" $size="sm" type="button" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {label}
       </Button>
       {open && children}
@@ -151,7 +130,7 @@ function Collapsible({ label, children, initiallyOpen = false }: { label: string
 function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: boolean; projectId?: string }) {
   const { agent_snapshot: agent } = run;
   return (
-    <Step data-testid={`run-step-${run.step_index}`}>
+    <InsetCard as="li" $gap={2} $radius="sm" $padding={2} data-testid={`run-step-${run.step_index}`}>
       <Row $gap={2}>
         <strong>
           {run.step_index + 1}. {agent.name}
@@ -181,17 +160,19 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
       {run.skills_called.length > 0 && <Muted>Skills chamadas: {run.skills_called.join(', ')}</Muted>}
       {run.chained_input !== null && (
         <Collapsible label="Entrada recebida do passo anterior">
-          <Answer>
+          <CodeBlock $maxHeight={360} $wrap>
             <Link2 size={11} /> {run.chained_input || '(vazia)'}
-          </Answer>
+          </CodeBlock>
         </Collapsible>
       )}
       {run.status === 'success' || run.output ? (
         <Collapsible label="Resposta" initiallyOpen>
-          <Answer data-testid="run-output">{run.output || '(resposta vazia)'}</Answer>
+          <CodeBlock data-testid="run-output" $maxHeight={360} $wrap>
+            {run.output || '(resposta vazia)'}
+          </CodeBlock>
         </Collapsible>
       ) : null}
-    </Step>
+    </InsetCard>
   );
 }
 
@@ -221,7 +202,7 @@ export function AgentRunList({
   const ordered = [...jobs.values()].map((list) => [...list].sort((a, b) => a.step_index - b.step_index));
 
   return (
-    <Jobs data-testid="agent-runs">
+    <Stack $gap={3} data-testid="agent-runs">
       {showUsage && <CardUsageTotal runs={runs} />}
       {ordered.map((list, i) => {
         const board = boardLabel(list[0]!);
@@ -233,15 +214,15 @@ export function AgentRunList({
               {board ? ` · ${board}` : ''}
               {startedAt(list) ? ` · ${new Date(startedAt(list)!).toLocaleString()}` : ''}
             </Muted>
-            <Steps>
+            <PlainList as="ol" $gap={2}>
               {list.map((run) => (
                 <RunStep key={run.id} run={run} showUsage={showUsage} projectId={projectId} />
               ))}
-            </Steps>
+            </PlainList>
           </section>
         );
       })}
-    </Jobs>
+    </Stack>
   );
 }
 

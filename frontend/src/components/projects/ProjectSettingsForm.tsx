@@ -2,20 +2,21 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { ExternalLink, Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, type ApiErrorBody } from '../../services/api';
 import { repoWebUrl } from '../../services/repoUrl';
 import {
   Button,
+  DividedSection,
   ErrorText,
+  IconLink,
   Input,
   Label,
   Muted,
   Panel,
   Row,
   SectionHeader,
-  SmartLink,
+  Stack,
   TextArea,
 } from '../ui';
 import type { Project, ProjectUpdate } from '../../types/api';
@@ -24,46 +25,6 @@ import { ProjectMachines } from './ProjectMachines';
 const NAME_MAX = 200;
 const SETUP_MAX = 2000;
 const SETUP_PLACEHOLDER = 'npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .';
-
-const Form = styled.form`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-  max-width: 640px;
-`;
-
-const Field = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`;
-
-const Section = styled.section`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-  padding-top: ${({ theme }) => theme.space(3)};
-  border-top: 1px solid ${({ theme }) => theme.colors.border};
-`;
-
-const RepoRow = styled.div`
-  display: flex;
-  gap: ${({ theme }) => theme.space(2)};
-  > input { flex: 1; min-width: 0; color: ${({ theme }) => theme.colors.textMuted}; }
-`;
-
-const LinkButton = styled(SmartLink)`
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 36px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  color: ${({ theme }) => theme.colors.textMuted};
-  &:hover { border-color: ${({ theme }) => theme.colors.primary}; color: ${({ theme }) => theme.colors.text}; }
-`;
 
 function normalizeDescription(value: string): string | null {
   return value.trim() ? value : null;
@@ -202,9 +163,9 @@ export function ProjectSettingsForm({ project }: Props) {
 
   return (
     <Panel>
-      <Form onSubmit={submit} noValidate>
+      <Stack as="form" $gap={3} $maxWidth={640} onSubmit={submit} noValidate>
         <SectionHeader title="Configurações do projeto" />
-        <Field>
+        <Stack $gap={1}>
           <Label>
             Nome
             <Input
@@ -220,7 +181,7 @@ export function ProjectSettingsForm({ project }: Props) {
             />
           </Label>
           {showError && <ErrorText id={errorId}>{error}</ErrorText>}
-        </Field>
+        </Stack>
         <Label>
           Descrição
           <TextArea
@@ -233,25 +194,25 @@ export function ProjectSettingsForm({ project }: Props) {
             }}
           />
         </Label>
-        <Field>
+        <Stack $gap={1}>
           <Label htmlFor={repoId}>Repositório</Label>
-          <RepoRow>
+          <Row $gap={2} $wrap={false}>
             {/* readOnly, not disabled: the URL stays focusable and copyable. */}
-            <Input id={repoId} readOnly $mono value={project.repo_url} />
-            <LinkButton
+            <Input id={repoId} readOnly $mono value={project.repo_url} style={{ flex: 1, minWidth: 0 }} />
+            <IconLink
               href={repoWebUrl(project.repo_url)}
-              target="_blank"
-              rel="noopener noreferrer"
               aria-label="Abrir repositório em nova aba"
               title="Abrir repositório em nova aba"
+              $tone="muted"
+              $size="md"
             >
               <ExternalLink size={16} aria-hidden />
-            </LinkButton>
-          </RepoRow>
-        </Field>
-        <Section aria-label="Execução no runner">
+            </IconLink>
+          </Row>
+        </Stack>
+        <DividedSection aria-label="Execução no runner">
           <SectionHeader title="Execução no runner" level={3} />
-          <Field>
+          <Stack $gap={1}>
             <Label>
               Comando de setup da cópia de trabalho
               <TextArea
@@ -273,9 +234,9 @@ export function ProjectSettingsForm({ project }: Props) {
               Executado dentro de cada cópia nova, antes dos agentes. Se falhar, o job falha e o setup roda de novo na
               próxima tentativa. Limite de 30 minutos.
             </Muted>
-          </Field>
-        </Section>
-        <Field>
+          </Stack>
+        </DividedSection>
+        <Stack $gap={1}>
           <Label>
             Diretório de ADRs
             <Input
@@ -296,7 +257,7 @@ export function ProjectSettingsForm({ project }: Props) {
             Onde as ADRs das decisões técnicas são gravadas na feature branch ao aprovar um épico. Caminho relativo ao
             repositório.
           </Muted>
-        </Field>
+        </Stack>
         <Row>
           <Button type="submit" $variant="primary" disabled={!dirty || invalid || save.isPending}>
             <Save size={14} /> Salvar
@@ -307,7 +268,7 @@ export function ProjectSettingsForm({ project }: Props) {
           <Muted role="status">{justSaved ? 'Alterações salvas' : ''}</Muted>
         </Row>
         {generalError && <ErrorText role="alert">{generalError}</ErrorText>}
-      </Form>
+      </Stack>
       <ProjectMachines project={project} />
     </Panel>
   );

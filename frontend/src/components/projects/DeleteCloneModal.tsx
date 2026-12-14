@@ -1,6 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorField, errorMessage } from '../../services/api';
 import type { CloneActiveJob, CloneGitIssue } from '../../types/api';
@@ -20,10 +19,6 @@ export const DELETE_CLONE_LABEL = 'Excluir clone';
 export const FORCE_DELETE_LABEL = 'Forçar exclusão';
 export const DATA_KEPT_TEXT =
   'Nada é apagado na nuvem: o repositório e os dados do projeto continuam disponíveis, e o clone pode ser feito de novo depois.';
-
-const Path = styled(InlineCode)`
-  word-break: break-all;
-`;
 
 export interface DeleteCloneTarget {
   projectId: string;
@@ -68,7 +63,8 @@ function gitBlock(issues: CloneGitIssue[]) {
       <ul>
         {issues.map((issue) => (
           <li key={`${issue.scope}:${issue.path}`}>
-            <Path>{issue.path}</Path> ({issue.scope === 'clone' ? 'clone' : 'worktree'}): {gitIssueText(issue)}
+            <InlineCode $breakAll>{issue.path}</InlineCode> ({issue.scope === 'clone' ? 'clone' : 'worktree'}):{' '}
+            {gitIssueText(issue)}
           </li>
         ))}
       </ul>
@@ -140,7 +136,7 @@ export function DeleteCloneModal({ target, onClose }: Props) {
         description={
           <>
             Excluir o clone de <strong>{repoName ?? 'repositório'}</strong> em{' '}
-            <strong>{target.runnerName}</strong>? Serão apagados <Path>{path}</Path> e as cópias de trabalho (worktrees)
+            <strong>{target.runnerName}</strong>? Serão apagados <InlineCode $breakAll>{path}</InlineCode> e as cópias de trabalho (worktrees)
             dos jobs deste projeto nesta máquina.
           </>
         }
@@ -173,7 +169,8 @@ export function DeleteCloneModal({ target, onClose }: Props) {
         Excluir o clone de <strong>{repoName ?? 'repositório'}</strong> em <strong>{target.runnerName}</strong>?
       </Muted>
       <Muted style={{ fontSize: 13 }}>
-        Serão apagados <Path>{path}</Path> e as cópias de trabalho (worktrees) dos jobs deste projeto nesta máquina.
+        Serão apagados <InlineCode $breakAll>{path}</InlineCode> e as cópias de trabalho (worktrees) dos jobs deste
+        projeto nesta máquina.
       </Muted>
       <Muted style={{ fontSize: 13 }}>{DATA_KEPT_TEXT}</Muted>
       {activeJobs !== null && jobsBlock(activeJobs)}

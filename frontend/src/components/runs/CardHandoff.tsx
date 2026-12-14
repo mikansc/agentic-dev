@@ -1,11 +1,26 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Minus, Pencil, Plus } from 'lucide-react';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { CardHandoff as Handoff, HandoffContent, TaskCard } from '../../types/api';
-import { Badge, Button, CodeBlock, ErrorText, Input, Label, Muted, Notice, Row, Select, TextArea } from '../ui';
+import {
+  Badge,
+  BulletList,
+  Button,
+  CodeBlock,
+  DividedSection,
+  ErrorText,
+  Input,
+  Label,
+  Muted,
+  Notice,
+  Row,
+  Select,
+  Stack,
+  Text,
+  TextArea,
+} from '../ui';
 
 type ListField = 'decisions' | 'pending' | 'risks';
 
@@ -20,33 +35,6 @@ export const EMPTY_NO_PRODUCERS = 'Nenhuma coluna deste quadro produz handoff.';
 export const EMPTY_NO_HANDOFF = 'Nenhum handoff ainda.';
 
 const EMPTY: HandoffContent = { summary: '', decisions: [], pending: [], risks: [] };
-
-const Box = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-`;
-
-const Section = styled.section`
-  h4 {
-    margin: 0 0 4px;
-    font-size: 13px;
-  }
-  p,
-  ul {
-    margin: 0;
-    white-space: pre-wrap;
-  }
-  ul {
-    padding-left: 18px;
-  }
-`;
-
-/** The raw handoff keeps the Void Ink surface of `CodeBlock`, scrollable inside the tab. */
-const Raw = styled(CodeBlock)`
-  max-height: 320px;
-  overflow: auto;
-`;
 
 /** Who and when, e.g. "v3 · humano · Ana · 30/10 14:02". */
 export function versionLabel(handoff: Pick<Handoff, 'version' | 'origin' | 'created_at'> & Partial<Handoff>): string {
@@ -64,26 +52,32 @@ export function versionLabel(handoff: Pick<Handoff, 'version' | 'origin' | 'crea
 
 function Formatted({ content }: { content: HandoffContent }) {
   return (
-    <Box>
-      <Section>
-        <h4>Resumo</h4>
-        <p>{content.summary}</p>
-      </Section>
+    <Stack $gap={2}>
+      <DividedSection $gap={1}>
+        <Text as="h4" $size="md" $weight={600} style={{ margin: 0 }}>
+          Resumo
+        </Text>
+        <Text as="p" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+          {content.summary}
+        </Text>
+      </DividedSection>
       {SECTIONS.map(({ field, title }) => (
-        <Section key={field}>
-          <h4>{title}</h4>
+        <DividedSection key={field} $gap={1}>
+          <Text as="h4" $size="md" $weight={600} style={{ margin: 0 }}>
+            {title}
+          </Text>
           {content[field].length === 0 ? (
             <Muted>Nenhum</Muted>
           ) : (
-            <ul>
+            <BulletList $gap={1} style={{ whiteSpace: 'pre-wrap' }}>
               {content[field].map((item, i) => (
                 <li key={i}>{item}</li>
               ))}
-            </ul>
+            </BulletList>
           )}
-        </Section>
+        </DividedSection>
       ))}
-    </Box>
+    </Stack>
   );
 }
 
@@ -131,7 +125,7 @@ function HandoffForm({
   };
 
   return (
-    <Box as="form" aria-label="Editar handoff" onSubmit={(e) => (e.preventDefault(), void submit())}>
+    <Stack as="form" $gap={2} aria-label="Editar handoff" onSubmit={(e) => (e.preventDefault(), void submit())}>
       {columns && (
         <Label>
           Coluna
@@ -189,7 +183,7 @@ function HandoffForm({
           Salvar
         </Button>
       </Row>
-    </Box>
+    </Stack>
   );
 }
 
@@ -263,7 +257,7 @@ export function CardHandoff({ card }: { card: TaskCard }) {
   };
 
   return (
-    <Box data-testid="card-handoff">
+    <Stack $gap={2} data-testid="card-handoff">
       <Row $justify="space-between">
         <Row>
           <Select
@@ -304,7 +298,13 @@ export function CardHandoff({ card }: { card: TaskCard }) {
           Versão antiga (somente leitura).
         </Notice>
       )}
-      {raw ? <Raw data-testid="handoff-json">{JSON.stringify(shown.content, null, 2)}</Raw> : <Formatted content={shown.content} />}
+      {raw ? (
+        <CodeBlock data-testid="handoff-json" $maxHeight={320} $wrap>
+          {JSON.stringify(shown.content, null, 2)}
+        </CodeBlock>
+      ) : (
+        <Formatted content={shown.content} />
+      )}
       <div>
         <Button type="button" $variant="ghost" aria-expanded={showVersions} onClick={() => setShowVersions((v) => !v)}>
           Versões ({column.versions.length})
@@ -321,6 +321,6 @@ export function CardHandoff({ card }: { card: TaskCard }) {
           </ul>
         )}
       </div>
-    </Box>
+    </Stack>
   );
 }

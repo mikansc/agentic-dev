@@ -1,12 +1,4 @@
-import styled from 'styled-components';
-import { StatusDotBadge } from '../ui';
-
-const Chip = styled.span`
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-`;
+import { Row, StatusDotBadge } from '../ui';
 
 interface Props {
   running: number;
@@ -22,13 +14,13 @@ interface Props {
 export function ProjectStatusChip({ running, queued, failed }: Props) {
   if (running === 0 && queued === 0 && failed === 0) {
     return (
-      <Chip>
+      <Row $gap={1}>
         <StatusDotBadge $tone="neutral">Sem atividade</StatusDotBadge>
-      </Chip>
+      </Row>
     );
   }
   return (
-    <Chip aria-label="Estado do projeto">
+    <Row $gap={1} aria-label="Estado do projeto">
       {running > 0 && (
         <StatusDotBadge $tone="info" $pulse>
           {running} em execução
@@ -36,6 +28,6 @@ export function ProjectStatusChip({ running, queued, failed }: Props) {
       )}
       {queued > 0 && <StatusDotBadge $tone="warning">{queued} na fila</StatusDotBadge>}
       {failed > 0 && <StatusDotBadge $tone="danger">{failed} com falha</StatusDotBadge>}
-    </Chip>
+    </Row>
   );
 }

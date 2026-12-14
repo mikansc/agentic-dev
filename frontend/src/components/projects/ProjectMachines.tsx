@@ -1,18 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import styled from 'styled-components';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import {
   Button,
+  DividedSection,
   EmptyState,
   ErrorText,
   InlineCode,
+  InsetCard,
   Muted,
   Notice,
+  PlainList,
   ProgressBar,
+  Row,
   SectionHeader,
+  Stack,
+  Text,
 } from '../ui';
 import type { MachineClone, Project } from '../../types/api';
 import { removalReasonText } from '../../utils/clone';
@@ -20,37 +25,6 @@ import { formatBytes } from '../../utils/formatBytes';
 import { DeleteCloneModal } from './DeleteCloneModal';
 
 export { formatBytes };
-
-const Section = styled.section`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-  padding-top: ${({ theme }) => theme.space(3)};
-  margin-top: ${({ theme }) => theme.space(3)};
-  border-top: 1px solid ${({ theme }) => theme.colors.border};
-  max-width: 640px;
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: ${({ theme }) => theme.space(2)}; }
-`;
-
-const Machine = styled.li`
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: ${({ theme }) => theme.space(2)};
-  padding: ${({ theme }) => theme.space(2)};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  font-size: 13px;
-  > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  strong { font-size: 14px; }
-`;
-
-const Actions = styled.span`
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: ${({ theme }) => theme.space(1)};
-`;
 
 function isActive(machine: MachineClone): boolean {
   return machine.clone?.status === 'pending' || machine.clone?.status === 'cloning';
@@ -172,58 +146,60 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
   const removal = removalWarning(machine);
   const size = cloneSizeText(machine);
   return (
-    <Machine aria-label={machine.runner_name}>
-      <div>
-        <strong>
-          {machine.runner_name} {!machine.online && <Muted>(offline)</Muted>}
-        </strong>
-        <InlineCode>{machine.path ?? 'pasta raiz desconhecida'}</InlineCode>
-        <span>{cloneStatusText(machine)}</span>
-        {cloning && machine.clone?.percent !== null && machine.clone?.percent !== undefined && (
-          <ProgressBar value={machine.clone.percent} label={`Progresso do clone em ${machine.runner_name}`} />
-        )}
-        {machine.cloned && size && (
-          <Muted>
-            {size}
-            {machine.measured_at && `, medido em ${new Date(machine.measured_at).toLocaleString('pt-BR')}`}
-          </Muted>
-        )}
-        {removal && (
-          <Notice $tone="warning" role="status">
-            {removal}
-          </Notice>
-        )}
-        {warnings.length > 0 && (
-          <Notice $tone="warning" role="status">
-            {warnings.join(' ')} Os cards rodam normalmente, em worktrees próprias.
-          </Notice>
-        )}
-        {failed && <ErrorText>{failed}</ErrorText>}
-        {!machine.online && !machine.cloned && <Muted>Ligue o runner dessa máquina para clonar o projeto.</Muted>}
-        {clone.error && <ErrorText role="alert">{errorMessage(clone.error)}</ErrorText>}
-        {rescan.isSuccess && !machine.cloned && <Muted role="status">{RESCAN_SENT_TEXT}</Muted>}
-        {rescan.error && <ErrorText role="alert">{errorMessage(rescan.error)}</ErrorText>}
-        {machine.online && machine.cloned && !machine.can_delete && (
-          <Muted>Atualize o runner desta máquina para excluir o clone.</Muted>
-        )}
-      </div>
-      {machine.online && !cloning && (
-        <Actions>
-          {machine.can_clone && (
-            <Button type="button" disabled={clone.isPending} onClick={() => clone.mutate()}>
-              <Download size={14} aria-hidden /> Clonar
-            </Button>
+    <InsetCard as="li" $gap={2} $padding={2} aria-label={machine.runner_name}>
+      <Row $justify="space-between" $align="flex-start" $gap={2}>
+        <Stack $gap={1} $minWidth={0}>
+          <Text as="strong" $size="base" $weight={600}>
+            {machine.runner_name} {!machine.online && <Muted>(offline)</Muted>}
+          </Text>
+          <InlineCode>{machine.path ?? 'pasta raiz desconhecida'}</InlineCode>
+          <Text>{cloneStatusText(machine)}</Text>
+          {cloning && machine.clone?.percent !== null && machine.clone?.percent !== undefined && (
+            <ProgressBar value={machine.clone.percent} label={`Progresso do clone em ${machine.runner_name}`} />
           )}
-          <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
-            <RefreshCw size={14} aria-hidden /> {RESCAN_LABEL}
-          </Button>
-          {machine.can_delete && (
-            <Button type="button" $variant="danger" onClick={() => setDeleting(true)}>
-              <Trash2 size={14} aria-hidden /> Excluir clone
-            </Button>
+          {machine.cloned && size && (
+            <Muted>
+              {size}
+              {machine.measured_at && `, medido em ${new Date(machine.measured_at).toLocaleString('pt-BR')}`}
+            </Muted>
           )}
-        </Actions>
-      )}
+          {removal && (
+            <Notice $tone="warning" role="status">
+              {removal}
+            </Notice>
+          )}
+          {warnings.length > 0 && (
+            <Notice $tone="warning" role="status">
+              {warnings.join(' ')} Os cards rodam normalmente, em worktrees próprias.
+            </Notice>
+          )}
+          {failed && <ErrorText>{failed}</ErrorText>}
+          {!machine.online && !machine.cloned && <Muted>Ligue o runner dessa máquina para clonar o projeto.</Muted>}
+          {clone.error && <ErrorText role="alert">{errorMessage(clone.error)}</ErrorText>}
+          {rescan.isSuccess && !machine.cloned && <Muted role="status">{RESCAN_SENT_TEXT}</Muted>}
+          {rescan.error && <ErrorText role="alert">{errorMessage(rescan.error)}</ErrorText>}
+          {machine.online && machine.cloned && !machine.can_delete && (
+            <Muted>Atualize o runner desta máquina para excluir o clone.</Muted>
+          )}
+        </Stack>
+        {machine.online && !cloning && (
+          <Row $gap={1} $justify="flex-end">
+            {machine.can_clone && (
+              <Button type="button" disabled={clone.isPending} onClick={() => clone.mutate()}>
+                <Download size={14} aria-hidden /> Clonar
+              </Button>
+            )}
+            <Button type="button" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
+              <RefreshCw size={14} aria-hidden /> {RESCAN_LABEL}
+            </Button>
+            {machine.can_delete && (
+              <Button type="button" $variant="danger" onClick={() => setDeleting(true)}>
+                <Trash2 size={14} aria-hidden /> Excluir clone
+              </Button>
+            )}
+          </Row>
+        )}
+      </Row>
       {deleting && (
         <DeleteCloneModal
           target={{
@@ -236,7 +212,7 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
           onClose={() => setDeleting(false)}
         />
       )}
-    </Machine>
+    </InsetCard>
   );
 }
 
@@ -253,7 +229,7 @@ export function ProjectMachines({ project }: { project: Project }) {
   });
   useRescanOnOpen(project.id, machines.data);
   return (
-    <Section aria-label="Máquinas">
+    <DividedSection $maxWidth={640} aria-label="Máquinas">
       <SectionHeader title="Máquinas" level={3} />
       {machines.error && <ErrorText role="alert">{errorMessage(machines.error)}</ErrorText>}
       {machines.data?.length === 0 && (
@@ -263,12 +239,12 @@ export function ProjectMachines({ project }: { project: Project }) {
         />
       )}
       {machines.data && machines.data.length > 0 && (
-        <ul>
+        <PlainList $gap={2}>
           {machines.data.map((machine) => (
             <MachineRow key={machine.runner_id} project={project} machine={machine} />
           ))}
-        </ul>
+        </PlainList>
       )}
-    </Section>
+    </DividedSection>
   );
 }
