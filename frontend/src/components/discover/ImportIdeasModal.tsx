@@ -42,7 +42,7 @@ export function ImportIdeasModal({
               $radius="sm"
               $surface="surface"
             >
-              <Stack $gap={0} style={{ flex: 1, minWidth: 0 }}>
+              <Stack $gap={0} $flex={1} $minWidth={0}>
                 <Text $weight={600}>{item.label}</Text>
                 <Muted>{item.description}</Muted>
               </Stack>

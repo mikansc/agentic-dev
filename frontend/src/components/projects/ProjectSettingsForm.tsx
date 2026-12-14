@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { ExternalLink, Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, type ApiErrorBody } from '../../services/api';
 import { repoWebUrl } from '../../services/repoUrl';
@@ -23,6 +24,11 @@ import type { Project, ProjectUpdate } from '../../types/api';
 import { ProjectMachines } from './ProjectMachines';
 
 const NAME_MAX = 200;
+
+const RepoUrlInput = styled(Input)`
+  flex: 1;
+  min-width: 0;
+`;
 const SETUP_MAX = 2000;
 const SETUP_PLACEHOLDER = 'npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .';
 
@@ -198,7 +204,7 @@ export function ProjectSettingsForm({ project }: Props) {
           <Label htmlFor={repoId}>Repositório</Label>
           <Row $gap={2} $wrap={false}>
             {/* readOnly, not disabled: the URL stays focusable and copyable. */}
-            <Input id={repoId} readOnly $mono value={project.repo_url} style={{ flex: 1, minWidth: 0 }} />
+            <RepoUrlInput id={repoId} readOnly $mono value={project.repo_url} />
             <IconLink
               href={repoWebUrl(project.repo_url)}
               aria-label="Abrir repositório em nova aba"

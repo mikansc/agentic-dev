@@ -15,6 +15,10 @@ export interface StackProps {
   $maxWidth?: string | number;
   /** Largura mínima da pilha; números são interpretados como pixels. */
   $minWidth?: string | number;
+  /** Fator de crescimento flexível quando usado dentro de um container flex. */
+  $flex?: number | string;
+  /** Altura mínima da pilha; números são interpretados como pixels. */
+  $minHeight?: string | number;
 }
 
 /** Pilha vertical em flex-column usada para organizar blocos de conteúdo. */
@@ -33,6 +37,16 @@ export const Stack = styled.div<StackProps>`
     css`
       min-width: ${cssLength($minWidth)};
     `}
+  ${({ $flex }) =>
+    $flex !== undefined &&
+    css`
+      flex: ${$flex};
+    `}
+  ${({ $minHeight }) =>
+    $minHeight !== undefined &&
+    css`
+      min-height: ${cssLength($minHeight)};
+    `}
 `;
 
 export interface RowProps {
@@ -46,6 +60,10 @@ export interface RowProps {
   $wrap?: boolean;
   /** Largura mínima da linha; números são interpretados como pixels. */
   $minWidth?: string | number;
+  /** Fator de crescimento flexível quando usado dentro de um container flex. */
+  $flex?: number | string;
+  /** Faz a linha ocupar 100% da largura disponível. */
+  $fullWidth?: boolean;
 }
 
 /** Linha flexível com gap, alinhamento e quebra de linha configuráveis. */
@@ -59,6 +77,16 @@ export const Row = styled.div<RowProps>`
     $minWidth !== undefined &&
     css`
       min-width: ${cssLength($minWidth)};
+    `}
+  ${({ $flex }) =>
+    $flex !== undefined &&
+    css`
+      flex: ${$flex};
+    `}
+  ${({ $fullWidth }) =>
+    $fullWidth &&
+    css`
+      width: 100%;
     `}
 `;
 

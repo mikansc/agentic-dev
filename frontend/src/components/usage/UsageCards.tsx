@@ -28,7 +28,7 @@ export function UsageCards({ totals }: { totals: UsageTotals }) {
     <Grid>
       <Panel aria-label="Custo estimado" $gap={2}>
         <Row $gap={1} $wrap={false}>
-          <Text as="h2" $size="sm" $tone="muted" $weight={500} style={{ margin: 0 }}>
+          <Text as="h2" $size="sm" $tone="muted" $weight={500}>
             Custo estimado
           </Text>
           <EstimateHint />
@@ -40,7 +40,7 @@ export function UsageCards({ totals }: { totals: UsageTotals }) {
         {totals.mixed_cost_sources && <Muted>{MIXED_TOTAL_NOTE}</Muted>}
       </Panel>
       <Panel aria-label="Tokens" $gap={2}>
-        <Text as="h2" $size="sm" $tone="muted" $weight={500} style={{ margin: 0 }}>
+        <Text as="h2" $size="sm" $tone="muted" $weight={500}>
           Tokens
         </Text>
         <Text as="strong" $size="base" $weight={700} $numeric>
@@ -52,7 +52,7 @@ export function UsageCards({ totals }: { totals: UsageTotals }) {
         </Muted>
       </Panel>
       <Panel aria-label="Runs" $gap={2}>
-        <Text as="h2" $size="sm" $tone="muted" $weight={500} style={{ margin: 0 }}>
+        <Text as="h2" $size="sm" $tone="muted" $weight={500}>
           Runs
         </Text>
         <Text as="strong" $size="base" $weight={700} $numeric>
@@ -62,7 +62,7 @@ export function UsageCards({ totals }: { totals: UsageTotals }) {
       </Panel>
       <Panel aria-label="Custo médio por run" $gap={2}>
         <Row $gap={1} $wrap={false}>
-          <Text as="h2" $size="sm" $tone="muted" $weight={500} style={{ margin: 0 }}>
+          <Text as="h2" $size="sm" $tone="muted" $weight={500}>
             Custo médio por run
           </Text>
           <EstimateHint />

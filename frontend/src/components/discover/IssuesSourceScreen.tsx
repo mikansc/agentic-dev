@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ExternalLink, MessageSquare } from 'lucide-react';
 import { useState } from 'react';
+import styled from 'styled-components';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, isGitHubAuthorizationRequired } from '../../services/api';
@@ -28,6 +29,11 @@ import { LabelsDropdown } from './LabelsDropdown';
 
 export const SEARCH_DEBOUNCE_MS = 400;
 const ISSUES_STALE_MS = 60_000;
+
+const SearchLabel = styled(Label)`
+  flex: 1;
+  min-width: 0;
+`;
 const LABELS_STALE_MS = 5 * 60_000;
 // Same limits as the API (github_issues.py).
 const MAX_TERM_LENGTH = 128;
@@ -91,14 +97,14 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
     <>
       <Muted>Os comentários das issues não são importados.</Muted>
       <Row $gap={2} $align="flex-end">
-        <Label style={{ flex: 1, minWidth: 0 }}>
+        <SearchLabel>
           Buscar por palavras do título
           <SearchInput
             maxLength={MAX_TERM_LENGTH}
             value={search.term}
             onValueChange={(term) => setSearch({ ...search, term })}
           />
-        </Label>
+        </SearchLabel>
         <Label>
           Ordenar
           <Select value={order} onChange={(event) => setOrder(event.target.value as GitHubIssueOrder)}>
@@ -141,7 +147,7 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
               $radius="sm"
               $surface="surface"
             >
-              <Text $weight={600} style={{ overflowWrap: 'anywhere' }}>
+              <Text $weight={600} $overflowWrap="anywhere">
                 {issue.title}
               </Text>
               {issue.labels.length > 0 && (

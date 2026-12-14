@@ -1,3 +1,4 @@
+import styled from 'styled-components';
 import { CheckboxField, Fieldset, Input, Label, Muted, Row, Select } from '../../components/ui';
 import type { UsageEpicOption } from '../../hooks/useUsageEpics';
 import type { UsageFilters as Filters, UsagePeriod } from '../../hooks/useUsageFilters';
@@ -18,7 +19,13 @@ const STATUS_LABELS: Record<UsageRunStatus, string> = { success: 'Sucesso', fail
  * Controles de data e seleção encolhem dentro da barra sem estourar a linha:
  * o `min-width: 0` que a `Bar` aplicava aos campos agora vive em cada controle.
  */
-const shrink = { minWidth: 0 } as const;
+const ShrinkSelect = styled(Select)`
+  min-width: 0;
+`;
+
+const ShrinkInput = styled(Input)`
+  min-width: 0;
+`;
 
 interface Props {
   filters: Filters;
@@ -37,8 +44,7 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
     <Row role="search" aria-label="Filtros de consumo" $gap={3} $align="flex-end">
       <Label>
         <Muted>Período</Muted>
-        <Select
-          style={shrink}
+        <ShrinkSelect
           value={filters.period}
           onChange={(e) => {
             const period = e.target.value as UsagePeriod;
@@ -51,14 +57,13 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
               {PERIOD_LABELS[p]}
             </option>
           ))}
-        </Select>
+        </ShrinkSelect>
       </Label>
       {filters.period === 'custom' && (
         <>
           <Label>
             <Muted>De</Muted>
-            <Input
-              style={shrink}
+            <ShrinkInput
               type="date"
               value={filters.from}
               max={filters.to}
@@ -67,8 +72,7 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
           </Label>
           <Label>
             <Muted>Até</Muted>
-            <Input
-              style={shrink}
+            <ShrinkInput
               type="date"
               value={filters.to}
               min={filters.from}
@@ -79,18 +83,18 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
       )}
       <Label>
         <Muted>Agente</Muted>
-        <Select style={shrink} value={filters.agent ?? ''} onChange={(e) => onChange({ agent: e.target.value || null })}>
+        <ShrinkSelect value={filters.agent ?? ''} onChange={(e) => onChange({ agent: e.target.value || null })}>
           <option value="">Todos os agentes</option>
           {agents.map((a) => (
             <option key={a.key} value={a.key}>
               {agentLabel(a)}
             </option>
           ))}
-        </Select>
+        </ShrinkSelect>
       </Label>
       <Label>
         <Muted>Épico</Muted>
-        <Select style={shrink} value={filters.epic ?? ''} onChange={(e) => onChange({ epic: e.target.value || null })}>
+        <ShrinkSelect value={filters.epic ?? ''} onChange={(e) => onChange({ epic: e.target.value || null })}>
           <option value="">Todos os épicos</option>
           <option value="none">Sem épico</option>
           {epics.map((e) => (
@@ -101,12 +105,11 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
           {filters.epic && filters.epic !== 'none' && !epics.some((e) => e.id === filters.epic) && (
             <option value={filters.epic}>Épico não encontrado</option>
           )}
-        </Select>
+        </ShrinkSelect>
       </Label>
       <Label>
         <Muted>Origem</Muted>
-        <Select
-          style={shrink}
+        <ShrinkSelect
           value={filters.source ?? ''}
           onChange={(e) => onChange({ source: (e.target.value || null) as UsageSource | null })}
         >
@@ -116,7 +119,7 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
               {SOURCE_LABELS[s]}
             </option>
           ))}
-        </Select>
+        </ShrinkSelect>
       </Label>
       <Fieldset>
         <legend>

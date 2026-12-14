@@ -59,8 +59,9 @@ export function ProjectLayout() {
               as="p"
               $size="base"
               $tone="muted"
+              $whiteSpace="pre-line"
+              $overflowWrap="anywhere"
               data-testid="project-description"
-              style={{ margin: 0, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}
             >
               {loaded.description}
             </Text>

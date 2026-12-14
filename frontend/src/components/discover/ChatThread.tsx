@@ -22,7 +22,7 @@ export function ChatThread({ messages, renderMessage, children }: Props) {
   }, [last, tail]);
 
   return (
-    <Stack role="log" aria-label="Conversa com o agente" aria-live="polite" $gap={3} style={{ minHeight: 200 }}>
+    <Stack role="log" aria-label="Conversa com o agente" aria-live="polite" $gap={3} $minHeight={200}>
       {sorted.map((m) => (
         <Fragment key={m.id}>{renderMessage(m)}</Fragment>
       ))}

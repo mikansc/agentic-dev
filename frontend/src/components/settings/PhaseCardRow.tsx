@@ -162,11 +162,15 @@ function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, di
   );
 }
 
+const MoreMenuAnchor = styled.div`
+  position: relative;
+`;
+
 function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boolean; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <div style={{ position: 'relative' }}>
+    <MoreMenuAnchor>
       <Button
         ref={trigger}
         type="button"
@@ -198,7 +202,7 @@ function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boo
           <Trash2 size={14} /> Remover
         </DropdownItem>
       </DropdownMenu>
-    </div>
+    </MoreMenuAnchor>
   );
 }
 
@@ -231,7 +235,7 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...step
         >
           <GripVertical size={14} aria-hidden />
         </DragHandle>
-        <Text as="strong" $truncate title={phase.name} style={{ flex: 1 }}>
+        <Text as="strong" $truncate title={phase.name} $flex={1}>
           {phase.name}
         </Text>
         <AutoAdvanceIcon phase={phase} />
@@ -261,7 +265,7 @@ function FixedCard({
         <LockIcon role="img" aria-label={fixedLabel} title={fixedLabel}>
           <Lock size={14} aria-hidden />
         </LockIcon>
-        <Text as="strong" $truncate title={phase.name} style={{ flex: 1 }}>
+        <Text as="strong" $truncate title={phase.name} $flex={1}>
           {phase.name}
         </Text>
         <AutoAdvanceIcon phase={phase} />

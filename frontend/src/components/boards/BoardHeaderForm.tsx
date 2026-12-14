@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type KeyboardEvent } from 'react';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { Board } from '../../types/api';
@@ -7,6 +8,10 @@ import { Badge, ErrorText, Input, Label, Muted, Row, Stack, TextArea } from '../
 import { BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX } from './NewBoardDialog';
 
 type Field = 'name' | 'description';
+
+const TitleLabel = styled(Label)`
+  flex: 1;
+`;
 
 /**
  * Title and description of a board, edited in place and saved on blur or Enter; Esc puts back the saved
@@ -57,7 +62,7 @@ export function BoardHeaderForm({ board }: { board: Board }) {
   return (
     <Stack $gap={2}>
       <Row $justify="space-between">
-        <Label style={{ flex: 1 }}>
+        <TitleLabel>
           Título
           <Input
             value={name}
@@ -66,7 +71,7 @@ export function BoardHeaderForm({ board }: { board: Board }) {
             onBlur={() => commit('name')}
             onKeyDown={keys('name')}
           />
-        </Label>
+        </TitleLabel>
         <Label>
           Prefixo
           <Badge $mono aria-label={`Prefixo ${board.prefix}`}>

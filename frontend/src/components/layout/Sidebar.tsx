@@ -106,12 +106,16 @@ interface Props {
   onToggle: () => void;
 }
 
+const SidebarNav = styled.nav`
+  display: contents;
+`;
+
 /** Collapsible navigation column: icons and names, or icons only with native tooltips. */
 export function Sidebar({ items, ariaLabel, listId, collapsed, onToggle }: Props) {
   const toggleLabel = collapsed ? 'Expandir menu' : 'Recolher menu';
   return (
     <Aside $collapsed={collapsed}>
-      <nav aria-label={ariaLabel} style={{ display: 'contents' }}>
+      <SidebarNav aria-label={ariaLabel}>
         <List id={listId}>
           {items.map(({ to, label, icon: Icon, end }) => (
             <li key={label}>
@@ -128,7 +132,7 @@ export function Sidebar({ items, ariaLabel, listId, collapsed, onToggle }: Props
             </li>
           ))}
         </List>
-      </nav>
+      </SidebarNav>
       <Toggle type="button" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} aria-controls={listId} onClick={onToggle}>
         {collapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
         {!collapsed && <span>Recolher</span>}

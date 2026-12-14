@@ -1,5 +1,6 @@
 import { Send } from 'lucide-react';
 import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import styled from 'styled-components';
 import { Button, Row, Stack, Text, TextArea } from '../ui';
 
 interface Props {
@@ -8,6 +9,10 @@ interface Props {
   blockedReason?: ReactNode;
   pending?: boolean;
 }
+
+const GrowTextArea = styled(TextArea)`
+  flex: 1;
+`;
 
 /** Free-text reply to the agent: Enter sends, Shift+Enter breaks the line. */
 export function ChatInput({ onSend, blockedReason = null, pending = false }: Props) {
@@ -36,7 +41,7 @@ export function ChatInput({ onSend, blockedReason = null, pending = false }: Pro
   return (
     <Stack as="form" $gap={2} onSubmit={submit}>
       <Row $gap={2} $align="flex-end">
-        <TextArea
+        <GrowTextArea
           $mono={false}
           rows={3}
           aria-label="Mensagem para o agente"
@@ -46,7 +51,6 @@ export function ChatInput({ onSend, blockedReason = null, pending = false }: Pro
           onKeyDown={onKeyDown}
           disabled={blocked}
           aria-describedby={blocked ? 'chat-input-blocked' : undefined}
-          style={{ flex: 1 }}
         />
         <Button type="submit" $variant="primary" disabled={!canSend}>
           <Send size={14} aria-hidden /> Enviar

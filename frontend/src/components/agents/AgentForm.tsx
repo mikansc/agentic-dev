@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import styled from 'styled-components';
 import { useHarnesses, useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
@@ -22,6 +23,10 @@ import {
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
 import { duplicateEffort, duplicateName } from './agentDuplicate';
+
+const CommandLabel = styled(Label)`
+  margin-top: ${({ theme }) => theme.space(2)};
+`;
 
 const empty: AgentInput = {
   name: '',
@@ -180,14 +185,14 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Avançado
             </Button>
             {advanced && (
-              <Label style={{ marginTop: 8 }}>
+              <CommandLabel>
                 Comando (opcional, substitui o agente LLM)
                 <Input
                   value={form.command ?? ''}
                   onChange={(e) => set('command', e.target.value || null)}
                   placeholder="make test"
                 />
-              </Label>
+              </CommandLabel>
             )}
           </div>
           {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
