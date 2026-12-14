@@ -39,10 +39,18 @@ from app.models import (
     INITIAL_KEY,
     TECHNICAL_TARGET,
     Agent,
+    AgentRun,
+    AgentRunLog,
+    AgentRunStatus,
     AppSettings,
     AuditEvent,
     AuditEventType,
     BoardColumn,
+    CardHandoff,
+    CardStatus,
+    CardType,
+    CloneRequest,
+    CloneStatus,
     ColumnRole,
     DEFAULT_COLUMNS,
     DecisionReviewState,
@@ -62,9 +70,11 @@ from app.models import (
     EpicStatus,
     FeaturePrState,
     GitHubAuthorization,
+    HandoffOrigin,
     IdeaKind,
     IdeaStatus,
     KanbanBoard,
+    LogStream,
     ModelCatalogEntry,
     ModelHarness,
     PersonalAccessToken,
@@ -73,11 +83,21 @@ from app.models import (
     Project,
     ProviderKind,
     ProviderProfile,
+    Runner,
+    RunnerRepoStat,
+    TaskCard,
     TechDecision,
     TechDecisionVersion,
     TechRound,
     TechRoundKind,
     TokenScope,
+    UsageRecord,
+    UsageRecordModel,
+    UsageRecordStep,
+    UsageSource,
+    UsageState,
+    UsageTriage,
+    UsageTriageDecision,
     User,
     UserRole,
     UserSession,
@@ -182,6 +202,7 @@ class SeedResult:
     admin_email: str
     session_cookie: str | None = None
     personal_token: str | None = None
+    read_token: str | None = None
     runner_tokens: dict[str, str] = field(default_factory=dict)
 
 
@@ -388,6 +409,7 @@ class _Context:
     models: dict[str, ModelCatalogEntry]
     session_cookie: str
     personal_token: str
+    read_token: str
     runner_tokens: dict[str, str] = field(default_factory=dict)
     projects: dict[str, Project] = field(default_factory=dict)
     boards: dict[str, KanbanBoard] = field(default_factory=dict)
@@ -395,6 +417,8 @@ class _Context:
     epics: dict[str, Epic] = field(default_factory=dict)
     ideas: dict[str, DiscoverIdea] = field(default_factory=dict)
     turns: dict[str, DiscoverTurn] = field(default_factory=dict)
+    cards: dict[str, TaskCard] = field(default_factory=dict)
+    runs: dict[str, AgentRun] = field(default_factory=dict)
 
     def agent(self, key: str) -> Agent:
         return self.agents[key]
@@ -452,6 +476,7 @@ async def seed_database(
             )
         context = await _seed_identity(session, email)
         await _seed_workspace(session, context)
+        await _seed_activity(session, context)
         await session.commit()
         counts = await _counts(session)
         return SeedResult(
@@ -460,6 +485,7 @@ async def seed_database(
             context.root.email,
             context.session_cookie,
             context.personal_token,
+            context.read_token,
             dict(context.runner_tokens),
         )
 
@@ -640,6 +666,7 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
         models={"sonnet": sonnet, "haiku": haiku, "deepseek": deepseek, "agy": agy},
         session_cookie=cookie,
         personal_token=password_token,
+        read_token=read_token,
     )
 
 
@@ -1538,6 +1565,669 @@ def _columns(*, handoff: bool) -> list[BoardColumn]:
     return columns
 
 
+async def _seed_activity(session: AsyncSession, context: _Context) -> None:
+    """Cards, handoffs, execuções, consumo, runners e clones."""
+    now = utcnow()
+    bruno = context.member("bruno.lima@example.com")
+    ana = context.member(SEED_MARKER_EMAIL)
+    carla = context.member("carla.mendes@example.com")
+
+    main = context.boards["p1-main"]
+    bugs = context.boards["p1-bugs"]
+    store = context.boards["p2-main"]
+    epic_handoff = context.epics["e1"]
+    epic_search = context.epics["e2"]
+    epic_checkout = context.epics["e3"]
+    implementing_job = uuid.uuid4()
+
+    cards = {
+        "ade-1": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_handoff.id,
+            board_id=main.id,
+            number=1,
+            type=CardType.TASK,
+            title="Criar endpoint de handoff",
+            description="## Objetivo\nPermitir que a coluna produtora grave o handoff (RF-01).",
+            column=FINAL_KEY,
+            position=0,
+            status=CardStatus.SUCCESS,
+            requested_by_id=bruno.id,
+            requirement_refs=["RF-01", "US-01"],
+            decision_keys=["D1"],
+            branch_name="card/ade-1-handoff-endpoint",
+            commit_hash="a1b2c3d4",
+            pr_url="https://github.com/acme/agentic-dev/pull/51",
+            pr_merged_at=now - timedelta(days=3),
+            last_summary="Endpoint e validação do conteúdo entregues.",
+            is_archived=True,
+            archived_at=now - timedelta(days=3),
+        ),
+        "ade-2": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_handoff.id,
+            board_id=main.id,
+            number=2,
+            type=CardType.TASK,
+            title="Editar handoff pela interface",
+            description="## Objetivo\nCriar uma nova versão humana do handoff (RF-02).",
+            column="review",
+            position=0,
+            status=CardStatus.READY_FOR_REVIEW,
+            requested_by_id=ana.id,
+            requirement_refs=["RF-02"],
+            decision_keys=["D2"],
+            branch_name="card/ade-2-editar-handoff",
+            commit_hash="b2c3d4e5",
+            pr_url="https://github.com/acme/agentic-dev/pull/52",
+            last_summary="Formulário de edição pronto para revisão.",
+        ),
+        "ade-3": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_handoff.id,
+            board_id=main.id,
+            number=3,
+            type=CardType.TASK,
+            title="Exibir handoffs no card",
+            description="## Objetivo\nMostrar o histórico de handoffs no painel do card (RF-03).",
+            column="doing",
+            position=0,
+            status=CardStatus.RUNNING,
+            requested_by_id=bruno.id,
+            requirement_refs=["RF-03"],
+            decision_keys=["D1"],
+            branch_name="card/ade-3-exibir-handoffs",
+            current_job_id=implementing_job,
+            queued_at=now - timedelta(minutes=12),
+        ),
+        "ade-4": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_search.id,
+            board_id=main.id,
+            number=4,
+            type=CardType.TASK,
+            title="Índice de busca no backend",
+            description="## Objetivo\nBuscar cards por título e descrição em todos os quadros (RF-10).",
+            column="todo",
+            position=0,
+            status=CardStatus.QUEUED,
+            requested_by_id=ana.id,
+            requirement_refs=["RF-10"],
+            decision_keys=["D1"],
+            branch_name="card/ade-4-busca",
+            queued_at=now - timedelta(minutes=5),
+        ),
+        "ade-5": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=None,
+            board_id=main.id,
+            number=5,
+            type=CardType.BUG,
+            title="Corrigir card preso em Executando",
+            description="Um card permanece em Executando quando o runner cai no meio do job.",
+            column=INITIAL_KEY,
+            position=0,
+            status=CardStatus.IDLE,
+            requested_by_id=context.root.id,
+            agentic_execution=False,
+        ),
+        "adb-1": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_handoff.id,
+            board_id=bugs.id,
+            number=1,
+            type=CardType.BUG,
+            title="Contador de versão duplicado",
+            description="Duas edições seguidas geram a mesma versão do handoff.",
+            column="doing",
+            position=0,
+            status=CardStatus.FAILED,
+            requested_by_id=bruno.id,
+            requirement_refs=["RF-02"],
+            decision_keys=["D2"],
+            branch_name="card/adb-1-versao",
+            last_error="Os testes falharam: timeout ao subir o banco de teste.",
+        ),
+        "adb-2": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=None,
+            board_id=bugs.id,
+            number=2,
+            type=CardType.STUDY,
+            title="Avaliar cache de consultas",
+            description="Estudo de um cache para as consultas do quadro.",
+            column=INITIAL_KEY,
+            position=0,
+            status=CardStatus.IDLE,
+            requested_by_id=context.root.id,
+        ),
+        "lve-1": TaskCard(
+            project_id=context.projects["p2"].id,
+            epic_id=epic_checkout.id,
+            board_id=store.id,
+            number=1,
+            type=CardType.TASK,
+            title="Checkout expresso",
+            description="## Objetivo\nFechar a compra numa única tela (RF-20, RNF-02).",
+            column=FINAL_KEY,
+            position=0,
+            status=CardStatus.SUCCESS,
+            requested_by_id=bruno.id,
+            requirement_refs=["RF-20", "RNF-02"],
+            branch_name="card/lve-1-checkout",
+            commit_hash="c3d4e5f6",
+            pr_url="https://github.com/acme/loja-virtual/pull/21",
+            pr_merged_at=now - timedelta(days=31),
+            last_summary="Checkout em uma etapa entregue.",
+            is_archived=True,
+            archived_at=now - timedelta(days=31),
+        ),
+        "lve-2": TaskCard(
+            project_id=context.projects["p2"].id,
+            epic_id=epic_checkout.id,
+            board_id=store.id,
+            number=2,
+            type=CardType.BUG,
+            title="Cupom não aplicado no checkout",
+            description="O desconto some ao voltar para a tela de pagamento.",
+            column="todo",
+            position=0,
+            status=CardStatus.IDLE,
+            requested_by_id=carla.id,
+            agentic_execution=True,
+        ),
+    }
+    session.add_all(cards.values())
+    await session.flush()
+    context.cards = cards
+
+    implementer = context.agent("p1:implementer")
+    reviewer = context.agent("p1:reviewer")
+    generator = context.agent("p1:generator")
+    handoff_content = {
+        "summary": "Endpoint de handoff criado com validação do conteúdo.",
+        "decisions": ["Handoff versionado por coluna.", "Conteúdo validado no backend."],
+        "pending": ["Cobrir o caso de edição concorrente."],
+        "risks": ["Índice único (card, coluna, versão) pode gerar conflito em edições simultâneas."],
+    }
+    review_content = {
+        "summary": "Interface de edição revisada contra o handoff da coluna anterior.",
+        "decisions": ["Edição humana cria uma nova versão."],
+        "pending": [],
+        "risks": [],
+    }
+    runs = {
+        "ade-1": AgentRun(
+            project_id=context.projects["p1"].id,
+            job_id=uuid.uuid4(),
+            card_id=cards["ade-1"].id,
+            board_id=main.id,
+            scope=PipelineScope.COLUMN,
+            target="production",
+            step_index=0,
+            agent_id=implementer.id,
+            agent_snapshot=await _snapshot(session, implementer.id),
+            output="Endpoint e testes do handoff implementados.",
+            skills_called=[],
+            status=AgentRunStatus.SUCCESS,
+            produced_handoff=handoff_content,
+            started_at=now - timedelta(days=4),
+            finished_at=now - timedelta(days=4) + timedelta(minutes=9),
+        ),
+        "ade-2": AgentRun(
+            project_id=context.projects["p1"].id,
+            job_id=uuid.uuid4(),
+            card_id=cards["ade-2"].id,
+            board_id=main.id,
+            scope=PipelineScope.COLUMN,
+            target="review",
+            step_index=0,
+            agent_id=reviewer.id,
+            agent_snapshot=await _snapshot(session, reviewer.id),
+            output="Revisão concluída sem bloqueios; PR liberado para merge.",
+            skills_called=[],
+            status=AgentRunStatus.SUCCESS,
+            started_at=now - timedelta(hours=6),
+            finished_at=now - timedelta(hours=6) + timedelta(minutes=4),
+        ),
+        "ade-3": AgentRun(
+            project_id=context.projects["p1"].id,
+            job_id=implementing_job,
+            card_id=cards["ade-3"].id,
+            board_id=main.id,
+            scope=PipelineScope.COLUMN,
+            target="doing",
+            step_index=0,
+            agent_id=implementer.id,
+            agent_snapshot=await _snapshot(session, implementer.id),
+            output="",
+            skills_called=[],
+            status=AgentRunStatus.RUNNING,
+            started_at=now - timedelta(minutes=10),
+        ),
+        "ade-4": AgentRun(
+            project_id=context.projects["p1"].id,
+            job_id=uuid.uuid4(),
+            card_id=cards["ade-4"].id,
+            board_id=main.id,
+            scope=PipelineScope.COLUMN,
+            target="todo",
+            step_index=0,
+            agent_id=implementer.id,
+            agent_snapshot=await _snapshot(session, implementer.id),
+            output="",
+            skills_called=[],
+            status=AgentRunStatus.FAILED,
+            error="O runner perdeu a conexão durante a execução.",
+            started_at=now - timedelta(hours=2),
+            finished_at=now - timedelta(hours=2) + timedelta(minutes=1),
+        ),
+        "e1-cards": AgentRun(
+            project_id=context.projects["p1"].id,
+            job_id=uuid.uuid4(),
+            epic_id=epic_handoff.id,
+            scope=PipelineScope.CARD_GENERATION,
+            target=CARD_GENERATION_TARGET,
+            step_index=0,
+            agent_id=generator.id,
+            agent_snapshot=await _snapshot(session, generator.id),
+            output="Três cards gerados a partir das decisões aprovadas.",
+            skills_called=[],
+            status=AgentRunStatus.SUCCESS,
+            started_at=now - timedelta(days=15),
+            finished_at=now - timedelta(days=15) + timedelta(minutes=3),
+        ),
+    }
+    session.add_all(runs.values())
+    await session.flush()
+    context.runs = runs
+
+    session.add_all(
+        [
+            CardHandoff(
+                project_id=context.projects["p1"].id,
+                card_id=cards["ade-3"].id,
+                board_id=main.id,
+                column_key="doing",
+                version=1,
+                content=handoff_content,
+                origin=HandoffOrigin.AGENT,
+                agent_run_id=runs["ade-3"].id,
+                created_at=now - timedelta(minutes=8),
+            ),
+            CardHandoff(
+                project_id=context.projects["p1"].id,
+                card_id=cards["ade-2"].id,
+                board_id=main.id,
+                column_key="review",
+                version=1,
+                content=review_content,
+                origin=HandoffOrigin.HUMAN,
+                edited_by=ana.id,
+                created_at=now - timedelta(hours=5),
+            ),
+            CardHandoff(
+                project_id=context.projects["p2"].id,
+                card_id=cards["lve-1"].id,
+                board_id=store.id,
+                column_key="production",
+                version=1,
+                content={
+                    "summary": "Checkout expresso entregue e mergeado.",
+                    "decisions": ["Cartão tokenizado antes de chegar ao backend."],
+                    "pending": [],
+                    "risks": [],
+                },
+                origin=HandoffOrigin.AGENT,
+                created_at=now - timedelta(days=31),
+            ),
+        ]
+    )
+    await session.flush()
+    runs["ade-2"].consumed_handoff_id = await session.scalar(
+        select(CardHandoff.id).where(
+            CardHandoff.card_id == cards["ade-3"].id, CardHandoff.column_key == "doing"
+        )
+    )
+
+    session.add_all(
+        [
+            AgentRunLog(
+                card_id=cards["ade-3"].id,
+                job_id=implementing_job,
+                board_id=main.id,
+                column="doing",
+                seq=0,
+                stream=LogStream.SYSTEM,
+                chunk="Worktree preparada; agente iniciado.",
+                created_at=now - timedelta(minutes=10),
+            ),
+            AgentRunLog(
+                card_id=cards["ade-3"].id,
+                job_id=implementing_job,
+                board_id=main.id,
+                column="doing",
+                seq=1,
+                stream=LogStream.STDOUT,
+                chunk="Lendo o handoff e os critérios de aceite…",
+                created_at=now - timedelta(minutes=9),
+            ),
+            AgentRunLog(
+                card_id=cards["ade-3"].id,
+                job_id=implementing_job,
+                board_id=main.id,
+                column="doing",
+                seq=2,
+                stream=LogStream.STDOUT,
+                chunk="Escrevendo o componente de histórico de handoffs.",
+                created_at=now - timedelta(minutes=7),
+            ),
+            AgentRunLog(
+                card_id=cards["ade-4"].id,
+                job_id=runs["ade-4"].job_id,
+                board_id=main.id,
+                column="todo",
+                seq=0,
+                stream=LogStream.STDOUT,
+                chunk="Rodando os testes do backend…",
+                created_at=now - timedelta(hours=2),
+            ),
+            AgentRunLog(
+                card_id=cards["ade-4"].id,
+                job_id=runs["ade-4"].job_id,
+                board_id=main.id,
+                column="todo",
+                seq=1,
+                stream=LogStream.STDERR,
+                chunk="Conexão com o runner encerrada.",
+                created_at=now - timedelta(hours=2) + timedelta(minutes=1),
+            ),
+        ]
+    )
+
+    usage_run = UsageRecord(
+        agent_run_id=runs["ade-1"].id,
+        project_id=context.projects["p1"].id,
+        epic_id=epic_handoff.id,
+        source=UsageSource.CARD,
+        agent_id=implementer.id,
+        agent_name=implementer.name,
+        agent_version=implementer.version,
+        run_status=AgentRunStatus.SUCCESS.value,
+        occurred_at=now - timedelta(days=4),
+        state=UsageState.COMPLETE,
+        input_tokens=12_400,
+        output_tokens=3_800,
+        cache_read_tokens=2_000,
+        cache_write_tokens=600,
+        cost_usd=Decimal("0.045"),
+        cost_source="cli",
+        duration_ms=540_000,
+        num_turns=9,
+        stage_kind="column",
+        stage_key="production",
+        stage_label="Production",
+        output_chars=4_200,
+        output_kind="markdown",
+        tool_signature="claude-sonnet-5-5",
+        steps_reported=True,
+        steps_count=2,
+        mechanical_steps=1,
+        tool_call_count=5,
+    )
+    epic_usage = UsageRecord(
+        agent_run_id=runs["e1-cards"].id,
+        project_id=context.projects["p1"].id,
+        epic_id=epic_handoff.id,
+        source=UsageSource.EPIC,
+        agent_id=generator.id,
+        agent_name=generator.name,
+        agent_version=generator.version,
+        run_status=AgentRunStatus.SUCCESS.value,
+        occurred_at=now - timedelta(days=15),
+        state=UsageState.COMPLETE,
+        input_tokens=8_100,
+        output_tokens=2_650,
+        cost_usd=Decimal("0.031"),
+        duration_ms=180_000,
+        num_turns=4,
+        stage_kind="card_generation",
+        stage_key=CARD_GENERATION_TARGET,
+        stage_label="Geração de cards",
+        output_kind="json",
+    )
+    partial_usage = UsageRecord(
+        discover_turn_id=context.turns["refining"].id,
+        project_id=context.projects["p1"].id,
+        source=UsageSource.DISCOVER,
+        agent_id=context.agent("p1:discover").id,
+        agent_name=context.agent("p1:discover").name,
+        agent_version=context.agent("p1:discover").version,
+        run_status="succeeded",
+        occurred_at=now - timedelta(days=2),
+        state=UsageState.PARTIAL,
+        input_tokens=4_500,
+        output_tokens=900,
+        cost_usd=None,
+        duration_ms=95_000,
+        stage_kind="discover",
+        stage_key=DISCOVER_TARGET,
+        stage_label="Discover",
+    )
+    backend_usage = UsageRecord(
+        project_id=context.projects["p1"].id,
+        source=UsageSource.BACKEND,
+        agent_name="Normalização (plataforma)",
+        run_status="success",
+        occurred_at=now - timedelta(days=1),
+        state=UsageState.NONE,
+        input_tokens=0,
+        output_tokens=0,
+        cost_usd=None,
+        stage_kind="backend",
+        stage_key="structured_output",
+        stage_label="Structured output",
+        output_kind="json",
+    )
+    session.add_all([usage_run, epic_usage, partial_usage, backend_usage])
+    await session.flush()
+
+    session.add_all(
+        [
+            UsageRecordModel(
+                usage_record_id=usage_run.id,
+                model=context.models["sonnet"].identifier,
+                input_tokens=12_400,
+                output_tokens=3_800,
+                cache_read_tokens=2_000,
+                cache_write_tokens=600,
+                cost_usd=Decimal("0.045"),
+            ),
+            UsageRecordModel(
+                usage_record_id=epic_usage.id,
+                model=context.models["sonnet"].identifier,
+                input_tokens=8_100,
+                output_tokens=2_650,
+                cost_usd=Decimal("0.031"),
+            ),
+            UsageRecordStep(
+                usage_record_id=usage_run.id,
+                position=0,
+                model=context.models["sonnet"].identifier,
+                input_tokens=7_000,
+                output_tokens=2_000,
+                cache_read_tokens=1_500,
+                text_chars=2_400,
+                tools=[{"name": "Read", "count": 3}],
+            ),
+            UsageRecordStep(
+                usage_record_id=usage_run.id,
+                position=1,
+                model=context.models["sonnet"].identifier,
+                input_tokens=5_400,
+                output_tokens=1_800,
+                cache_read_tokens=500,
+                text_chars=1_800,
+                tools=[{"name": "Bash", "count": 2}],
+            ),
+            UsageTriage(
+                project_id=context.projects["p1"].id,
+                stage_kind="column",
+                stage_key="production",
+                agent_id=implementer.id,
+                agent_name=implementer.name,
+                agent_version=implementer.version,
+                decision=UsageTriageDecision.KEEP,
+                note="Execução dentro do esperado para um card médio.",
+                decided_by_id=ana.id,
+                decided_at=now - timedelta(days=3),
+            ),
+            UsageTriage(
+                project_id=context.projects["p1"].id,
+                stage_kind="discover",
+                stage_key=DISCOVER_TARGET,
+                agent_id=context.agent("p1:discover").id,
+                agent_name=context.agent("p1:discover").name,
+                agent_version=context.agent("p1:discover").version,
+                decision=UsageTriageDecision.SMALLER_MODEL,
+                note="As perguntas de refinamento podem usar um modelo menor.",
+                decided_by_id=context.root.id,
+                decided_at=now - timedelta(days=1),
+            ),
+        ]
+    )
+
+    runner_one_token, runner_one_digest, runner_one_prefix = generate_personal_token()
+    runner_two_token, runner_two_digest, runner_two_prefix = generate_personal_token()
+    session.add_all(
+        [
+            PersonalAccessToken(
+                owner_id=context.root.id,
+                name="Seed runner 1",
+                scope=TokenScope.RUNNER,
+                token_hash=runner_one_digest,
+                token_prefix=runner_one_prefix,
+                created_at=now,
+                updated_at=now,
+            ),
+            PersonalAccessToken(
+                owner_id=ana.id,
+                name="Seed runner 2",
+                scope=TokenScope.RUNNER,
+                token_hash=runner_two_digest,
+                token_prefix=runner_two_prefix,
+                created_at=now,
+                updated_at=now,
+            ),
+        ]
+    )
+    await session.flush()
+    runner_tokens = {
+        "Seed runner 1": runner_one_token,
+        "Seed runner 2": runner_two_token,
+    }
+    runner_one = Runner(
+        owner_id=context.root.id,
+        token_id=(
+            await session.scalar(
+                select(PersonalAccessToken.id).where(PersonalAccessToken.token_hash == runner_one_digest)
+            )
+        ),
+        name="Runner local 1",
+        max_parallel=4,
+        version="0.9.0",
+        system_info={"os": "macOS", "arch": "arm64", "python": "3.12"},
+        online=True,
+        last_seen_at=now,
+    )
+    runner_two = Runner(
+        owner_id=ana.id,
+        token_id=(
+            await session.scalar(
+                select(PersonalAccessToken.id).where(PersonalAccessToken.token_hash == runner_two_digest)
+            )
+        ),
+        name="Runner local 2",
+        max_parallel=2,
+        version="0.9.0",
+        system_info={"os": "Linux", "arch": "x86_64", "python": "3.12"},
+        online=False,
+        last_seen_at=now - timedelta(hours=2),
+    )
+    session.add_all([runner_one, runner_two])
+    await session.flush()
+
+    session.add_all(
+        [
+            RunnerRepoStat(
+                runner_id=runner_one.id,
+                project_id=context.projects["p1"].id,
+                size_bytes=125_000_000,
+                worktrees_size_bytes=35_000_000,
+                measured_at=now,
+                dirty=False,
+                branch="main",
+                last_used_at=now - timedelta(minutes=10),
+            ),
+            RunnerRepoStat(
+                runner_id=runner_one.id,
+                project_id=context.projects["p2"].id,
+                size_bytes=80_000_000,
+                worktrees_size_bytes=12_000_000,
+                measured_at=now - timedelta(hours=1),
+                dirty=True,
+                branch="feature/checkout",
+                last_used_at=now - timedelta(days=2),
+            ),
+            RunnerRepoStat(
+                runner_id=runner_two.id,
+                project_id=context.projects["p1"].id,
+                size_bytes=121_500_000,
+                worktrees_size_bytes=0,
+                measured_at=now - timedelta(hours=2),
+                dirty=False,
+                branch="main",
+                last_used_at=now - timedelta(hours=3),
+            ),
+            CloneRequest(
+                project_id=context.projects["p1"].id,
+                runner_id=runner_one.id,
+                requested_by_id=context.root.id,
+                status=CloneStatus.SUCCEEDED,
+                phase="Concluído",
+                percent=100,
+                attempt=1,
+                progress_at=now - timedelta(days=2),
+                finished_at=now - timedelta(days=2),
+            ),
+            CloneRequest(
+                project_id=context.projects["p2"].id,
+                runner_id=runner_one.id,
+                requested_by_id=context.root.id,
+                status=CloneStatus.CLONING,
+                phase="Receiving objects",
+                percent=42,
+                attempt=1,
+                progress_at=now - timedelta(minutes=3),
+            ),
+            CloneRequest(
+                project_id=context.projects["p1"].id,
+                runner_id=runner_two.id,
+                requested_by_id=ana.id,
+                status=CloneStatus.FAILED,
+                phase="Clonando",
+                percent=0,
+                category="destination_conflict",
+                message="A pasta de destino já existe e não é um clone deste repositório.",
+                attempt=2,
+                progress_at=now - timedelta(hours=4),
+                finished_at=now - timedelta(hours=4),
+            ),
+        ]
+    )
+    context.runner_tokens = runner_tokens
+
+
 def _print_result(result: SeedResult) -> None:
     total = sum(result.counts.values())
     print(f"Seed {result.status}: {len(result.counts)} tabelas, {total} registros.")
@@ -1549,6 +2239,8 @@ def _print_result(result: SeedResult) -> None:
         print(f"Cookie de sessão: {sessions.SESSION_COOKIE}={result.session_cookie}")
     if result.personal_token is not None:
         print(f"Token pessoal (write): {result.personal_token}")
+    if result.read_token is not None:
+        print(f"Token pessoal de leitura (Ana): {result.read_token}")
     for name, token in result.runner_tokens.items():
         print(f"Token do runner {name!r}: {token}")
 

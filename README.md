@@ -72,6 +72,30 @@ merge** no repositório: ele cria a feature branch do épico, abre e mergeia os 
 juntos: o runner fala o protocolo 8 (uma conexão por máquina, com os repositórios da raiz) e runners
 antigos (v7 ou anterior) são recusados.
 
+### Seed para testes locais
+
+`backend/app/seed.py` popula um banco **local** com dados de exemplo em todas as 34 tabelas da aplicação:
+usuários, projetos, quadros, agentes, épicos, Discover, cards, handoffs, execuções, consumo do Claude,
+runners e clones. A partir de `backend/`, com as migrações aplicadas e o `.env` preenchido:
+
+```bash
+uv run python -m app.seed            # popula o banco
+uv run python -m app.seed --reset    # apaga as tabelas da aplicação e popula de novo
+uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
+```
+
+O seed recusa um banco que não seja SQLite, `localhost`, `127.0.0.1`, `::1` ou um Unix socket, a menos que
+`--force` seja passado: o `--reset` apaga todas as tabelas da aplicação. Sem `--reset`, o seed não altera
+nada se já tiver sido aplicado (o marcador é a conta `ana.souza@example.com`) e recusa um banco com dados de
+aplicação. Ao final ele imprime o **cookie de sessão** do administrador raiz (para usar em
+`http://localhost:5173`) e os tokens: um token pessoal de escrita, um de leitura e dois de escopo **runner**
+(um por máquina de exemplo). Os tokens só aparecem nessa execução; `--reset` gera novos.
+
+Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos em estágios diferentes
+(um em execução, um preparando, um concluído e um arquivado), cinco ideias no Discover, nove cards com
+status variados, três handoffs, execuções com logs, registros de consumo e dois runners. O teste em
+`backend/tests/test_seed.py` garante que o seed cobre todas as tabelas e é idempotente.
+
 ## Épicos: da ideia à main
 
 Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<id>/epics`), com três abas:
