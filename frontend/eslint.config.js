@@ -1,5 +1,6 @@
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
+import designSystem from './eslint/design-system/index.js';
 
 const LEGACY_IMPORT_MESSAGE =
   'Import legado bloqueado: componha usando os primitivos de components/ui/.';
@@ -23,6 +24,7 @@ export default [
     plugins: {
       '@typescript-eslint': tseslint.plugin,
       'react-hooks': reactHooks,
+      'design-system': designSystem,
     },
     rules: {
       // Regras gerais de TS e React Hooks iniciam desativadas para manter o baseline em zero (RNF-03).
@@ -30,6 +32,10 @@ export default [
       '@typescript-eslint/no-unused-vars': 'off',
       'react-hooks/rules-of-hooks': 'off',
       'react-hooks/exhaustive-deps': 'off',
+
+      // Gates de Design System com baseline zero (RF-04, RF-07).
+      'design-system/no-ui-name-collision': 'error',
+      'design-system/no-disallowed-css-effects': 'error',
 
       // Gate de imports legados (RF-02).
       'no-restricted-imports': [
@@ -73,6 +79,13 @@ export default [
           ],
         },
       ],
+    },
+  },
+  {
+    files: ['src/components/ui/**'],
+    rules: {
+      'design-system/no-ui-name-collision': 'off',
+      'design-system/no-disallowed-css-effects': 'off',
     },
   },
 ];
