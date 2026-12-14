@@ -61,17 +61,21 @@ describe('theme tokens', () => {
     });
   });
 
-  it('exposes the three breakpoint tokens (D2)', () => {
-    expect(theme.breakpoints).toEqual({ sm: 640, md: 720, lg: 900 });
+  it('exposes the five breakpoint tokens (D2, D7)', () => {
+    expect(theme.breakpoints).toEqual({ xs: 520, sm: 640, md: 720, lg: 900, xl: 1100 });
   });
 
   it('down() and up() build the full media at-rules (D11)', () => {
+    expect(down('xs')).toBe('@media (max-width: 520px)');
     expect(down('sm')).toBe('@media (max-width: 640px)');
     expect(down('md')).toBe('@media (max-width: 720px)');
     expect(down('lg')).toBe('@media (max-width: 900px)');
+    expect(down('xl')).toBe('@media (max-width: 1100px)');
+    expect(up('xs')).toBe('@media (min-width: 520px)');
     expect(up('sm')).toBe('@media (min-width: 640px)');
     expect(up('md')).toBe('@media (min-width: 720px)');
     expect(up('lg')).toBe('@media (min-width: 900px)');
+    expect(up('xl')).toBe('@media (min-width: 1100px)');
   });
 
   it('exposes z-index, transition and chart tokens', () => {
