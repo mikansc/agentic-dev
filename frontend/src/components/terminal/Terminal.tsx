@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import styled from 'styled-components';
 import type { LogLine } from '../../hooks/logStore';
+import { Text } from '../ui';
 
 const Screen = styled.pre`
   margin: 0;
@@ -18,13 +19,14 @@ const Screen = styled.pre`
   word-break: break-word;
 `;
 
-const Chunk = styled.span<{ $stream: LogLine['stream'] }>`
+const Chunk = styled(Text)<{ $stream: LogLine['stream'] }>`
+  font-size: inherit;
   color: ${({ $stream, theme }) =>
     $stream === 'stderr' ? theme.colors.danger : $stream === 'system' ? theme.colors.info : theme.colors.text};
 `;
 
-const Empty = styled.span`
-  color: ${({ theme }) => theme.colors.textMuted};
+const Empty = styled(Text).attrs({ $tone: 'muted' })`
+  font-size: inherit;
 `;
 
 /** Read-only terminal that sticks to the bottom while the user hasn't scrolled up. */

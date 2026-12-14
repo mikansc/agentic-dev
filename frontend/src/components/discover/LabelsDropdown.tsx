@@ -7,8 +7,8 @@ import { CheckboxField, MenuAnchor, MenuTrigger, Popover, usePopoverDismiss } fr
 const Anchor = styled(MenuAnchor)`
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
+  gap: ${({ theme }) => theme.space(1)};
+  font-size: ${({ theme }) => theme.fontSize.sm};
   color: ${({ theme }) => theme.colors.textMuted};
 `;
 

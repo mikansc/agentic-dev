@@ -11,7 +11,7 @@ import { isRunnerPath, isSettingsPath, parseProjectPath, RUNNER_PATH } from '../
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { OperationsStrip } from '../operations/OperationsStrip';
-import { PageContainer } from '../ui';
+import { PageContainer, Row } from '../ui';
 import { CommandPalette } from './CommandPalette';
 import { Navbar } from './Navbar';
 import { ShellContext, type CommandAction, type ProjectStatus } from './ShellContext';
@@ -24,9 +24,7 @@ const Shell = styled.div`
   min-width: 0;
 `;
 
-const OpsBar = styled.div`
-  display: flex;
-  align-items: center;
+const OpsBar = styled(Row).attrs({ $gap: 0, $wrap: false })`
   padding: ${({ theme }) => theme.space(2)} ${({ theme }) => theme.space(4)};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.surface};

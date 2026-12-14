@@ -6,6 +6,7 @@ import { useCurrentUsername } from '../../hooks/useCurrentUsername';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView, type AgentCatalogView } from '../../services/preferences';
+import { down } from '../../styles/theme';
 import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
 import {
   Badge,
@@ -36,10 +37,10 @@ const List = styled.ul<{ $view: ViewMode }>`
   flex-direction: column;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: ${({ theme }) => theme.space(2)};
-  @media (max-width: 1100px) {
+  ${down('xl')} {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  @media (max-width: 760px) {
+  ${down('md')} {
     grid-template-columns: minmax(0, 1fr);
   }
 `;
@@ -60,6 +61,12 @@ export function HarnessBadge({ children, ...rest }: { children: ReactNode } & Re
     </Badge>
   );
 }
+
+const AgentInfoStack = styled(Stack)`
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+`;
 
 function AgentItem({
   agent,
@@ -88,7 +95,7 @@ function AgentItem({
       $gap={3}
       $radius="sm"
     >
-      <Stack $gap={1} style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+      <AgentInfoStack $gap={1}>
         <Row $gap={2}>
           <strong>{agent.name}</strong>
           {agent.can_write && <CanWriteBadge />}
@@ -109,7 +116,7 @@ function AgentItem({
             Não é possível excluir: usado em {blockedBy.map(usageLabel).join(', ')}. Remova-o desses pipelines primeiro.
           </ErrorText>
         )}
-      </Stack>
+      </AgentInfoStack>
       <Row $gap={1} $wrap={false} $justify="flex-end">
         <Button $variant="ghost" onClick={onEdit} aria-label={`Editar ${agent.name}`}>
           <Pencil size={14} />

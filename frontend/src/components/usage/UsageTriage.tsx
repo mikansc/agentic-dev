@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
+import styled from 'styled-components';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row, Select, Text } from '../../components/ui';
 import { TRIAGE_NOTE_MAX, type AgentCallGroup, type TriageDecision, type TriageDecisionInput } from '../../types/api';
@@ -13,6 +14,11 @@ export const TRIAGE_LABELS: Record<TriageDecision, string> = {
 
 /** Who decided, as the audit trail names people: GitHub login, else the email. */
 const decider = (by: { email: string; github_login: string | null } | null) => (by ? (by.github_login ?? by.email) : null);
+
+const NoteLabel = styled(Label)`
+  flex: 1;
+  min-width: 200px;
+`;
 
 /** The current decision of a group, with the form to replace it (RF-18, RF-19). */
 export function UsageTriage({ group, projectId }: { group: AgentCallGroup; projectId: string }) {
@@ -50,7 +56,7 @@ export function UsageTriage({ group, projectId }: { group: AgentCallGroup; proje
   return (
     <form onSubmit={submit} aria-label="Triagem do grupo">
       {triage && (
-        <Text as="p" data-testid="current-triage" style={{ margin: 0 }}>
+        <Text as="p" data-testid="current-triage">
           <strong>Decisão atual: {TRIAGE_LABELS[triage.decision]}</strong>
           <Muted>
             {' '}
@@ -60,7 +66,7 @@ export function UsageTriage({ group, projectId }: { group: AgentCallGroup; proje
         </Text>
       )}
       {triage && group.agent_changed && (
-        <Text as="p" $size="sm" $tone="warning" role="status" style={{ margin: 0 }}>
+        <Text as="p" $size="sm" $tone="warning" role="status">
           O agente mudou de versão desde esta decisão
           {triage.agent_version !== null ? ` (decidida na v${triage.agent_version})` : ''}. Revise a triagem.
         </Text>
@@ -77,7 +83,7 @@ export function UsageTriage({ group, projectId }: { group: AgentCallGroup; proje
             ))}
           </Select>
         </Label>
-        <Label style={{ flex: 1, minWidth: 200 }}>
+        <NoteLabel>
           Nota
           <Input
             value={note}
@@ -86,7 +92,7 @@ export function UsageTriage({ group, projectId }: { group: AgentCallGroup; proje
             onChange={(e) => setNote(e.target.value)}
             placeholder="Por quê (opcional)"
           />
-        </Label>
+        </NoteLabel>
         <Button type="submit" disabled={save.isPending || unchanged}>
           {save.isPending ? 'Salvando…' : 'Salvar triagem'}
         </Button>

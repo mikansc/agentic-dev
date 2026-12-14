@@ -29,7 +29,7 @@ export const Table = styled.table`
 
 /** Estilos compartilhados pelo cabeçalho simples (`Th`) e pelo ordenável (`SortableTh`). */
 const headerCellStyles = css`
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
   color: ${({ theme }) => theme.colors.textMuted};
   font-size: ${({ theme }) => theme.fontSize.sm};
@@ -65,7 +65,7 @@ export interface TdProps extends TdHTMLAttributes<HTMLTableCellElement> {
  * obter a leitura esperada em colunas de valores.
  */
 export const Td = styled.td<TdProps>`
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
   color: ${({ theme }) => theme.colors.text};
   text-align: ${({ $align = 'left' }) => $align};
@@ -80,7 +80,7 @@ export const Td = styled.td<TdProps>`
 const SortButton = styled.button`
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: ${({ theme }) => theme.space(1)};
   margin: 0;
   padding: 0;
   border: 0;

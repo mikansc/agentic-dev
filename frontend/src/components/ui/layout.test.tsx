@@ -100,6 +100,44 @@ describe('layout primitives', () => {
     expect(row).not.toHaveAttribute('$align');
   });
 
+  it('Stack supports $flex and $minHeight without leaking DOM attributes', () => {
+    const css = cssOf(
+      <Stack $flex={1} $minHeight={200}>
+        conteúdo
+      </Stack>,
+    );
+    expect(css).toContain('flex:1');
+    expect(css).toContain('min-height:200px');
+
+    const { container } = renderWithTheme(
+      <Stack $flex={1} $minHeight={200}>
+        conteúdo
+      </Stack>,
+    );
+    const stack = container.firstElementChild as HTMLElement;
+    expect(stack).not.toHaveAttribute('$flex');
+    expect(stack).not.toHaveAttribute('$minHeight');
+  });
+
+  it('Row supports $flex and $fullWidth without leaking DOM attributes', () => {
+    const css = cssOf(
+      <Row $flex={1} $fullWidth>
+        conteúdo
+      </Row>,
+    );
+    expect(css).toContain('flex:1');
+    expect(css).toContain('width:100%');
+
+    const { container } = renderWithTheme(
+      <Row $flex={1} $fullWidth>
+        conteúdo
+      </Row>,
+    );
+    const row = container.firstElementChild as HTMLElement;
+    expect(row).not.toHaveAttribute('$flex');
+    expect(row).not.toHaveAttribute('$fullWidth');
+  });
+
   it('PageContainer is a 1280px-wide centered flex column that fills the available height', () => {
     const css = cssOf(<PageContainer>conteúdo</PageContainer>);
     expect(css).toContain('display:flex');

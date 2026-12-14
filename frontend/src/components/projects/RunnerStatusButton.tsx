@@ -2,11 +2,11 @@ import { Bot } from 'lucide-react';
 import styled from 'styled-components';
 import { useMyRunners } from '../../hooks/useMyRunners';
 import { RUNNER_PATH } from '../../routes/paths';
+import { down } from '../../styles/theme';
 import { ButtonLink, StatusDotBadge } from '../ui';
-import { NAVBAR_COMPACT_MAX } from '../layout/navbarLayout';
 
 const StatusButton = styled(ButtonLink)`
-  @media (max-width: ${NAVBAR_COMPACT_MAX}px) {
+  ${down('lg')} {
     .label { display: none; }
   }
 `;

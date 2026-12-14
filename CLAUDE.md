@@ -4,6 +4,7 @@ When opening a PR, commit any pending changes under `graphify-out/` (`graph.json
 Consulte e siga todas as diretrizes definidas em [AGENTS.md](./AGENTS.md):
 - Uso obrigatório do `graphify` para consultas de arquitetura e contexto do código.
 - Uso obrigatório do `rtk` para otimização e execução de comandos de terminal.
+- Design System em `frontend/`: reutilize obrigatoriamente `frontend/src/components/ui/` e os tokens de `frontend/src/styles/theme.ts` conforme [.agents/rules/frontend-design-system.md](./.agents/rules/frontend-design-system.md); é proibido criar `styled-components` redundantes ou usar valores CSS brutos (validado por `npm run lint`).
 
 <!-- rtk-instructions v2 -->
 # Command output

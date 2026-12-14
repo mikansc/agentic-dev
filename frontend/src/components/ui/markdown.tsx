@@ -26,7 +26,7 @@ const Root = styled.div`
   code {
     font-family: ${({ theme }) => theme.font.mono};
     font-size: ${({ theme }) => theme.fontSize.sm};
-    padding: 1px ${({ theme }) => theme.space(1)};
+    padding: ${({ theme }) => `${theme.space(0.25)} ${theme.space(1)}`};
     border-radius: 4px;
     background: ${({ theme }) => theme.colors.surfaceRaised};
   }

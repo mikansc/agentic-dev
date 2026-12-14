@@ -6,6 +6,7 @@ import { useOpenProject } from '../../hooks/useOpenProject';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { down } from '../../styles/theme';
 import { normalize } from '../../utils/text';
 import {
   Badge,
@@ -27,9 +28,13 @@ const ProjectTable = styled(Table)`
   table-layout: fixed;
   tbody tr { cursor: pointer; }
   tbody tr:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; }
-  @media (max-width: 760px) {
+  ${down('md')} {
     th:nth-child(2), td:nth-child(2) { display: none; }
   }
+`;
+
+const CreateProjectButton = styled(Button)`
+  flex-shrink: 0;
 `;
 
 interface Props {
@@ -69,9 +74,9 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
           onValueChange={setQuery}
           autoFocus
         />
-        <Button type="button" onClick={onCreateProject} style={{ flexShrink: 0 }}>
+        <CreateProjectButton type="button" onClick={onCreateProject}>
           <Plus size={14} /> Novo projeto
-        </Button>
+        </CreateProjectButton>
       </Row>
       {projects.error && <ErrorText>{errorMessage(projects.error)}</ErrorText>}
       {projects.isPending ? (

@@ -146,18 +146,18 @@ export const DescriptionList = styled.dl<DescriptionListProps>`
         display: flex;
         flex-wrap: wrap;
         align-items: baseline;
-        gap: 4px ${theme.space(3)};
+        gap: ${theme.space(1)} ${theme.space(3)};
         & > div {
           display: inline-flex;
           align-items: baseline;
-          gap: 4px;
+          gap: ${theme.space(1)};
         }
       `;
     }
     return css`
       display: grid;
       grid-template-columns: max-content 1fr;
-      gap: 4px ${theme.space(4)};
+      gap: ${theme.space(1)} ${theme.space(4)};
     `;
   }}
 `;
@@ -307,7 +307,7 @@ export function Avatar({ src, alt = '', $size = 'md', role, ...rest }: AvatarPro
 const ProgressRoot = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: ${({ theme }) => theme.space(1)};
   width: 100%;
 `;
 

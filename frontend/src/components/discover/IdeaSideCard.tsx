@@ -1,5 +1,6 @@
 import { ExternalLink, FileCheck2, FileText, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import styled from 'styled-components';
 import { epicPath, ideaReviewPath } from '../../routes/paths';
 import type { Idea } from '../../types/api';
 import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText, Panel, Row } from '../ui';
@@ -16,6 +17,15 @@ interface Props {
 }
 
 /** Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the epic). */
+const SideCardPanel = styled(Panel)`
+  grid-area: side;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: calc(100dvh - 52px - 40px);
+  overflow-y: auto;
+`;
+
 export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, discardError }: Props) {
   const [confirming, setConfirming] = useState(false);
   const refining = idea.status === 'refining';
@@ -26,19 +36,7 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
   // The dialog stays outside the sticky card: sticky creates a stacking context that would trap the overlay.
   return (
     <>
-      <Panel
-        as="aside"
-        aria-label="Detalhes da ideia"
-        $gap={3}
-        style={{
-          gridArea: 'side',
-          position: 'sticky',
-          top: 0,
-          alignSelf: 'start',
-          maxHeight: 'calc(100dvh - 52px - 40px)',
-          overflowY: 'auto',
-        }}
-      >
+      <SideCardPanel as="aside" aria-label="Detalhes da ideia" $gap={3}>
         <IdeaStatusBadge status={idea.status} />
         <DescriptionList>
           <dt>Criada em</dt>
@@ -84,7 +82,7 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
           </Row>
         )}
         {!confirming && discardError && <ErrorText role="alert">{discardError}</ErrorText>}
-      </Panel>
+      </SideCardPanel>
       {confirming && (
         <ConfirmDialog
           title="Descartar ideia?"

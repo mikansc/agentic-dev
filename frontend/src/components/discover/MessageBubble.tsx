@@ -1,10 +1,41 @@
 import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
+import styled from 'styled-components';
 import { Badge, BulletList, Button, Markdown, Muted, Notice, Row, Stack, Text } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
 import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
+
+const RestartButton = styled(Button)`
+  align-self: flex-start;
+`;
+
+const ErrorIcon = styled(AlertTriangle)`
+  margin-top: ${({ theme }) => theme.space(0.5)};
+`;
+
+const PrdStatusRow = styled(Row)`
+  align-self: center;
+`;
+
+const PrdStatusText = styled(Muted)`
+  display: inline-flex;
+  align-items: center;
+  gap: ${({ theme }) => theme.space(1.5)};
+`;
+
+const QuestionsStack = styled(Stack)`
+  align-self: stretch;
+`;
+
+const StatusBadgeEnd = styled(Badge)`
+  align-self: flex-end;
+`;
+
+const RetryButton = styled(Button)`
+  margin-left: ${({ theme }) => theme.space(1.5)};
+`;
 
 interface Props {
   message: IdeaMessage;
@@ -52,16 +83,15 @@ export function MessageBubble({
 }: Props) {
   const { author, kind, body, state } = message;
   const restart = onRestart && isRestartable(message) && (
-    <Button
+    <RestartButton
       type="button"
       $variant="ghost"
       $size="sm"
       onClick={onRestart}
       data-testid="restart-from"
-      style={{ alignSelf: 'flex-start' }}
     >
       <History size={12} aria-hidden /> Recomeçar daqui
-    </Button>
+    </RestartButton>
   );
 
   if (kind === 'error') {
@@ -70,7 +100,7 @@ export function MessageBubble({
         $tone="danger"
         role="alert"
         data-testid="message-error"
-        icon={<AlertTriangle size={14} aria-hidden style={{ marginTop: 2 }} />}
+        icon={<ErrorIcon size={14} aria-hidden />}
         action={
           canRetryTurn && onRetryTurn ? (
             <Button type="button" $variant="ghost" onClick={onRetryTurn} disabled={retryingTurn}>
@@ -79,7 +109,7 @@ export function MessageBubble({
           ) : undefined
         }
       >
-        <span style={{ whiteSpace: 'pre-wrap' }}>{body}</span>
+        <Text $whiteSpace="pre-wrap">{body}</Text>
       </Notice>
     );
   }
@@ -87,8 +117,8 @@ export function MessageBubble({
   if (kind === 'prd_status') {
     const status = prdStatusOf(message) ?? 'generating';
     return (
-      <Row $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status} style={{ alignSelf: 'center' }}>
-        <Muted style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <PrdStatusRow $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status}>
+        <PrdStatusText>
           <FileText size={13} aria-hidden />
           {statusText[status]}
           {status === 'failed' && body && body !== statusText.failed && <span>({body})</span>}
@@ -98,8 +128,8 @@ export function MessageBubble({
               <Link to={reviewHref}>Revisar</Link>
             </>
           )}
-        </Muted>
-      </Row>
+        </PrdStatusText>
+      </PrdStatusRow>
     );
   }
 
@@ -126,7 +156,7 @@ export function MessageBubble({
   if (kind === 'questions') {
     const payload = questionsOf(message);
     return (
-      <Stack $gap={2} $maxWidth={760} style={{ alignSelf: 'stretch' }} data-testid="message-questions">
+      <QuestionsStack $gap={2} $maxWidth={760} data-testid="message-questions">
         {body?.trim() && (
           <ChatBubbleSurface $mine={false}>
             <Markdown>{body}</Markdown>
@@ -143,7 +173,7 @@ export function MessageBubble({
           />
         )}
         {restart}
-      </Stack>
+      </QuestionsStack>
     );
   }
 
@@ -153,7 +183,7 @@ export function MessageBubble({
       <ChatBubbleSurface $mine={mine} data-testid={`message-${kind}`} data-author={author}>
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
         {mine || author === 'system' ? (
-          <Text as="div" $size="base" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          <Text as="div" $size="base" $whiteSpace="pre-wrap" $overflowWrap="anywhere">
             {body}
           </Text>
         ) : (
@@ -162,19 +192,19 @@ export function MessageBubble({
       </ChatBubbleSurface>
       {restart}
       {mine && state === 'interrupted' && (
-        <Badge $tone="warning" $variant="outline" style={{ alignSelf: 'flex-end' }}>
+        <StatusBadgeEnd $tone="warning" $variant="outline">
           interrompida
-        </Badge>
+        </StatusBadgeEnd>
       )}
       {mine && state === 'failed' && (
-        <Badge $tone="danger" $variant="outline" style={{ alignSelf: 'flex-end' }}>
+        <StatusBadgeEnd $tone="danger" $variant="outline">
           falhou
           {canRetry && onRetry && (
-            <Button type="button" $variant="ghost" onClick={onRetry} disabled={retrying} style={{ marginLeft: 6 }}>
+            <RetryButton type="button" $variant="ghost" onClick={onRetry} disabled={retrying}>
               <RotateCcw size={12} aria-hidden /> Reenviar
-            </Button>
+            </RetryButton>
           )}
-        </Badge>
+        </StatusBadgeEnd>
       )}
     </>
   );

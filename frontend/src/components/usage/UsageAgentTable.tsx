@@ -1,14 +1,22 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, useState } from 'react';
-import { useTheme } from 'styled-components';
+import styled from 'styled-components';
 import { Button, Muted, Panel, Table, TableContainer, Td, Th } from '../../components/ui';
 import type { UsageAgentRow } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
 import { agentLabel } from './labels';
 
+const VersionsCell = styled(Td)`
+  background: ${({ theme }) => theme.colors.bg};
+`;
+
+const VersionsTable = styled(Table)`
+  width: auto;
+  margin-left: ${({ theme }) => theme.space(7)};
+`;
+
 export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
-  const theme = useTheme();
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (key: string) =>
     setOpen((current) => {
@@ -72,8 +80,8 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
                   </tr>
                   {expanded && (
                     <tr>
-                      <Td colSpan={8} style={{ background: theme.colors.bg }}>
-                        <Table aria-label={`Versões de ${agent.name}`} style={{ width: 'auto', marginLeft: 28 }}>
+                      <VersionsCell colSpan={8}>
+                        <VersionsTable aria-label={`Versões de ${agent.name}`}>
                           <thead>
                             <tr>
                               <Th>Versão</Th>
@@ -90,8 +98,8 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
                               </tr>
                             ))}
                           </tbody>
-                        </Table>
-                      </Td>
+                        </VersionsTable>
+                      </VersionsCell>
                     </tr>
                   )}
                 </Fragment>

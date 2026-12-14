@@ -6,8 +6,10 @@ import {
   DescriptionList,
   ErrorText,
   InlineCode,
+  InsetCard,
   Muted,
   Panel,
+  PlainList,
   Row,
   Table,
   TableContainer,
@@ -23,33 +25,17 @@ import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage
 import { callStateTag } from './UsageCallList';
 import { callStatusLabel, ESTIMATE_LABEL, STATE_LABELS } from './labels';
 
-const Steps = styled.ol`
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-`;
+const Steps = styled(PlainList).attrs({ as: 'ol', $gap: 1.5 })``;
 
-const Step = styled.li`
+const Step = styled(InsetCard).attrs({ as: 'li', $radius: 'sm', $gap: 1 })`
   list-style: none;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
+  font-size: ${({ theme }) => theme.fontSize.md};
 `;
 
-const Tools = styled.ul`
-  margin: 0;
-  padding: 0;
-  display: flex;
+const Tools = styled(PlainList).attrs({ $inline: true, $gap: 1.5 })`
   flex-wrap: wrap;
-  gap: 6px;
-  li { list-style: none; }
+
 `;
 
 const breakdown = (t: TokenTotals) =>
@@ -81,16 +67,24 @@ function StepItem({ step }: { step: AgentCallStep }) {
   );
 }
 
+const SummaryHeading = styled.h2`
+  margin: 0;
+`;
+
+const StepsHeading = styled.h3`
+  margin: 0;
+`;
+
 export function CallDetailView({ call, projectId }: { call: AgentCallDetail; projectId: string }) {
   const tag = callStateTag(call.state);
   return (
     <>
       <Panel aria-label="Resumo da chamada">
         <Row $gap={2}>
-          <h2 style={{ margin: 0 }}>
+          <SummaryHeading>
             {call.agent_name}
             {call.agent_version !== null && ` v${call.agent_version}`}
-          </h2>
+          </SummaryHeading>
           {tag}
         </Row>
         <DescriptionList $layout="grid">
@@ -134,12 +128,12 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
           </div>
         </DescriptionList>
         {call.state === 'partial' && (
-          <Text as="p" $tone="warning" role="status" style={{ margin: 0 }}>
+          <Text as="p" $tone="warning" role="status">
             Chamada interrompida antes do resultado final: os passos coletados estão abaixo e o custo não foi calculado.
           </Text>
         )}
         {call.state === 'none' && (
-          <Text as="p" $tone="warning" role="status" style={{ margin: 0 }}>
+          <Text as="p" $tone="warning" role="status">
             Esta chamada não tem dados de consumo.
           </Text>
         )}
@@ -175,7 +169,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
         </Panel>
       )}
       <Panel aria-label="Passos">
-        <h3 style={{ margin: 0 }}>Passos</h3>
+        <StepsHeading>Passos</StepsHeading>
         {!call.steps_reported ? (
           <Muted>sem detalhe por passo</Muted>
         ) : call.steps.length === 0 ? (

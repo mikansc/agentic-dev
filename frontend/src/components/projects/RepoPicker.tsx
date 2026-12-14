@@ -75,7 +75,7 @@ export function RepoPicker({ value, onChange }: Props) {
                   $selected={selected}
                   onClick={() => onChange(repo)}
                 >
-                  <Row $wrap={false} $justify="space-between" style={{ width: '100%' }}>
+                  <Row $wrap={false} $justify="space-between" $fullWidth>
                     <span>{repo.full_name}</span>
                     {repo.private && (
                       <Badge $tone="neutral" $size="sm">

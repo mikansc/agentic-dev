@@ -223,7 +223,7 @@ export function ReportView({ report }: { report: Report }) {
         {report.cards.map((card) => (
           <InsetCard key={card.id} as="article" aria-label={`Tarefa ${card.title}`} $gap={1} $padding={3}>
             <Row>
-              <Text as="h4" $weight={600} style={{ margin: 0 }}>
+              <Text as="h4" $weight={600}>
                 {card.title}
               </Text>
               <Muted>{card.column_name ?? columnLabel(card.column)}</Muted>

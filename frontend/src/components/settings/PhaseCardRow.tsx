@@ -14,19 +14,15 @@ import { FastForward, FileInput, FileOutput, GripVertical, Lock, MoreHorizontal,
 import { useRef, useState } from 'react';
 import styled from 'styled-components';
 import type { Agent } from '../../types/api';
-import { Button, ConfirmDialog, DragHandle, DropdownItem, DropdownMenu, InsetCard, Muted, Row, Text } from '../ui';
+import { Button, ConfirmDialog, DragHandle, DropdownItem, DropdownMenu, InsetCard, Muted, PlainList, Row, Text } from '../ui';
 import { StepList } from './PipelineBox';
 import type { StepDraft } from './StepEditor';
 
-const CardRow = styled.ol`
-  list-style: none;
-  margin: 0;
-  padding: 2px 2px ${({ theme }) => theme.space(2)};
-  display: flex;
+const CardRow = styled(PlainList).attrs({ as: 'ol', $inline: true, $gap: 2 })`
+  padding: ${({ theme }) => `${theme.space(0.5)} ${theme.space(0.5)} ${theme.space(2)}`};
   flex-wrap: nowrap;
   align-items: flex-start;
   overflow-x: auto;
-  gap: ${({ theme }) => theme.space(2)};
 `;
 
 const Card = styled(InsetCard)<{ $pending?: boolean }>`
@@ -36,10 +32,9 @@ const Card = styled(InsetCard)<{ $pending?: boolean }>`
   opacity: ${({ $pending }) => ($pending ? 0.7 : 1)};
 `;
 
-const LockIcon = styled.span`
+const LockIcon = styled(Text).attrs({ $tone: 'muted' })`
   display: inline-flex;
-  padding: 2px;
-  color: ${({ theme }) => theme.colors.textMuted};
+  padding: ${({ theme }) => theme.space(0.5)};
 `;
 
 /** An item of the row: a board column (feature 026). The row was first written for the delivery phases,
@@ -167,11 +162,15 @@ function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, di
   );
 }
 
+const MoreMenuAnchor = styled.div`
+  position: relative;
+`;
+
 function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boolean; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <div style={{ position: 'relative' }}>
+    <MoreMenuAnchor>
       <Button
         ref={trigger}
         type="button"
@@ -203,7 +202,7 @@ function MoreMenu({ phase, disabled, onRemove }: { phase: RowItem; disabled: boo
           <Trash2 size={14} /> Remover
         </DropdownItem>
       </DropdownMenu>
-    </div>
+    </MoreMenuAnchor>
   );
 }
 
@@ -236,7 +235,7 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...step
         >
           <GripVertical size={14} aria-hidden />
         </DragHandle>
-        <Text as="strong" $truncate title={phase.name} style={{ flex: 1 }}>
+        <Text as="strong" $truncate title={phase.name} $flex={1}>
           {phase.name}
         </Text>
         <AutoAdvanceIcon phase={phase} />
@@ -266,7 +265,7 @@ function FixedCard({
         <LockIcon role="img" aria-label={fixedLabel} title={fixedLabel}>
           <Lock size={14} aria-hidden />
         </LockIcon>
-        <Text as="strong" $truncate title={phase.name} style={{ flex: 1 }}>
+        <Text as="strong" $truncate title={phase.name} $flex={1}>
           {phase.name}
         </Text>
         <AutoAdvanceIcon phase={phase} />

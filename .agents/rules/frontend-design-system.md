@@ -1,0 +1,42 @@
+---
+trigger: always_on
+description: Diretrizes obrigatórias do Design System em frontend/ (consultar components/ui/, usar tokens de styles/theme.ts e validar com npm run lint).
+---
+
+# Design System do Frontend (`frontend/`)
+
+Aplicam-se a todo código em `frontend/src/`.
+
+## Fluxo obrigatório (Consultar → Compor/Estender → Validar)
+1. **Consultar** `frontend/src/components/ui/index.ts` e `frontend/src/styles/theme.ts` antes de criar qualquer componente visual, bloco de layout ou `styled-component`.
+2. **Compor ou estender** os primitivos de `components/ui/`:
+   - Prefira compor primitivos existentes (`Stack`, `Row`, `Text`, `Panel`, etc.) diretamente nas páginas e features.
+   - Se faltar uma variante ou comportamento reutilizável, estenda o primitivo em `frontend/src/components/ui/` em vez de criar um `styled-component` local fora de `ui/`.
+   - É proibido criar `styled-components` redundantes ou usar valores CSS brutos fora de `components/ui/` e `styles/theme.ts`.
+3. **Validar** rodando `npm run lint` em `frontend/` (gate bloqueante no CI em `.github/workflows/tests.yml`).
+
+## Módulos públicos de `frontend/src/components/ui/index.ts`
+O barrel público expõe os 17 módulos abaixo:
+- Layout e listas: `layout`, `list`
+- Tipografia e conteúdo: `typography`, `markdown`, `data-display`
+- Ações e navegação: `button`, `segmented`, `tabs`, `dropdown`, `select-menu`
+- Formulários: `form`
+- Sobreposições e feedback: `modal`, `notice`, `toast`, `tooltip`, `badge`
+- Dados tabulares: `table`
+
+## Tokens de `frontend/src/styles/theme.ts`
+Sempre consuma o tema via `theme` (ou props de `styled-components` tipadas com `AppTheme`) em vez de literais CSS:
+- `theme.colors` (incluindo `cardType`)
+- `theme.space(n)` (múltiplos de `4px`)
+- `theme.fontSize`, `theme.font`
+- `theme.radii`, `theme.shadow`, `theme.transition`, `theme.zIndex`, `theme.chart`
+- `theme.breakpoints` (`xs: 520`, `sm: 640`, `md: 720`, `lg: 900`, `xl: 1100`) e os helpers `down(breakpoint)` / `up(breakpoint)` para `@media`.
+
+## Gates determinísticos do ESLint (`frontend/eslint.config.js`)
+As 6 regras abaixo rodam em `npm run lint` com baseline zero:
+1. `design-system/no-ui-name-collision`: proíbe declarar fora de `components/ui/` componentes com o mesmo nome dos primitivos de `ui/`.
+2. `design-system/no-disallowed-css-effects`: bloqueia efeitos CSS não permitidos fora de `components/ui/`.
+3. `design-system/no-redundant-styled`: proíbe `styled-components` redundantes fora de `components/ui/` (e arquivos de teste).
+4. `design-system/no-static-inline-style`: proíbe objetos `style={{ ... }}` estáticos em JSX.
+5. `design-system/no-raw-css-tokens`: proíbe valores CSS brutos (cores, `px` literais, `@media` com largura literal) fora de `styles/theme.ts` e testes.
+6. `no-restricted-imports`: bloqueia imports legados (`styles/ui`, `components/layout/RouteTabs`, `components/layout/Modal`, `components/common/ConfirmDialog`).

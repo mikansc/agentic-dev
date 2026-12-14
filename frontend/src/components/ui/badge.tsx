@@ -94,7 +94,7 @@ export interface StatusDotBadgeProps extends HTMLAttributes<HTMLSpanElement> {
 export const StatusDotBadge = styled.span<StatusDotBadgeProps>`
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: ${({ theme }) => theme.space(1.25)};
   color: ${({ $tone = 'neutral', theme }) => toneColor($tone, theme)};
   font-size: ${({ theme }) => theme.fontSize.xs};
   font-weight: 500;
@@ -135,8 +135,9 @@ export interface BadgeStyleProps {
 const BadgeRoot = styled.span<BadgeStyleProps>`
   display: inline-flex;
   align-items: center;
-  gap: ${({ $size = 'sm' }) => ($size === 'md' ? '6px' : '4px')};
-  padding: ${({ $size = 'sm' }) => ($size === 'md' ? '3px 10px' : '2px 8px')};
+  gap: ${({ $size = 'sm', theme }) => ($size === 'md' ? theme.space(1.5) : theme.space(1))};
+  padding: ${({ $size = 'sm', theme }) =>
+    $size === 'md' ? `${theme.space(0.75)} ${theme.space(2.5)}` : `${theme.space(0.5)} ${theme.space(2)}`};
   border-radius: ${({ theme }) => theme.radii.pill};
   border: 1px solid ${({ $tone = 'neutral', $variant = 'subtle', theme }) => badgeBorder($tone, $variant, theme)};
   background: ${({ $tone = 'neutral', $variant = 'subtle', theme }) => badgeBackground($tone, $variant, theme)};
@@ -174,7 +175,7 @@ const RemoveButton = styled.button`
   align-items: center;
   justify-content: center;
   flex: none;
-  margin: -2px -2px -2px 0;
+  margin: ${({ theme }) => `${theme.space(-0.5)} ${theme.space(-0.5)} ${theme.space(-0.5)} 0`};
   padding: 0;
   border: 0;
   border-radius: ${({ theme }) => theme.radii.full};
