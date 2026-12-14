@@ -32,15 +32,16 @@
 - **Então** desligar a flag na fila retira o card imediatamente voltando a `idle`; `run` reivindica `idle -> queued` via CAS sem ligar disparos automáticos futuros; e `retry` reexecuta a cadeia desde `0` limpando qualquer `resume_step_index`.
 
 ## 5. Regras e Restrições de Negócio
-- **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry` e `restart_step` executam sempre que solicitados pelo usuário.
+- **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry` e `restart_step` executam sempre que solicitados pelo usuário, **exceto** em cards `type = "epic"` (vinculados ou avulsos), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false` e controles ocultos no `LogViewer`).
 - **RN02:** Reinícios parciais (`start_index > 0`) nunca reenviam o handoff da coluna anterior, pois este pertence exclusivamente ao passo `0`.
 - **RN03:** Compare-and-set no banco impede dois jobs simultâneos para o mesmo card (`409 card_busy`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Cadeia alterada antes do restart (`409 chain_changed`) ou passo anterior incompleto (`409 previous_step_not_done`):** Operação recusada claramente antes de despachar; em reinícios enfileirados cuja cadeia mudou enquanto aguardavam vaga, o card falha orientando **Tentar novamente**.
 - **CB02 - Permissão de acesso ao repositório:** `run`, `retry` e `restart_step` validam `require_dispatch_access` no GitHub App e rodam nos Runners do usuário que acionou.
+- **CB03 - Card do tipo Épico (`409 epic_card_agent_forbidden`):** Tentativas via API/MCP de executar (`run`, `retry`, `restart_step`) ou ativar `agentic_execution = true` em card `type = "epic"` são rejeitadas com `409 epic_card_agent_forbidden`; na UI, `LogViewer` oculta **Execução Agêntica**, **Executar agentes**, **Tentar novamente** e `CardChain`.
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Flag `agentic_execution` na fila/em execução, CAS em `run`, `retry` completo, `stop_step`/`cancel`, e `restart_step` preservando `0..idx-1` e versão mais recente.
 - **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/orchestrator.py`, `backend/app/services/card_chain.py`, `frontend/src/components/runs/CardChain.tsx`, `frontend/src/components/terminal/LogViewer.tsx`.
-- **Specs e ADRs Associados:** `specs/016-agent-run-retry-stop/spec.md`, `specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`.
+- **Specs e ADRs Associados:** `specs/016-agent-run-retry-stop/spec.md`, `specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`.

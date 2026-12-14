@@ -24,7 +24,7 @@
 ### CA02 - Consulta de relatório imutável e exportação PDF
 - **Dado** um épico na aba **Arquivo** (`/projects/:id/epics/archive`) ou relatório consultado via API/MCP (`GET .../report` / `get_epic_report`),
 - **Quando** aberto,
-- **Então** `EpicReport` renderiza motivo, quem/quando arquivou, PRD (com botão **Copiar Markdown**), decisões técnicas, resumo de execuções, último resultado de cada agente (exibindo o `effort` do snapshot em `RunResult` quando presente e eventual aviso `effort_ignored`) e lista de cards diretamente de `report_snapshot`, oferecendo botão **Imprimir** (`window.print()`) para PDF.
+- **Então** `EpicReport` renderiza motivo, quem/quando arquivou, PRD (com botão **Copiar Markdown**), decisões técnicas, resumo de execuções, último resultado de cada agente (exibindo o `effort` do snapshot em `RunResult` quando presente e eventual aviso `effort_ignored`) e lista de cards filhos (`type != "epic"`) diretamente de `report_snapshot`, oferecendo botão **Imprimir** (`window.print()`) para PDF.
 
 ### CA03 - Impossibilidade absoluta de desarquivamento
 - **Dado** qualquer usuário (inclusive administrador) chamando `POST .../epics/{epic_id}/unarchive`,
@@ -38,9 +38,9 @@
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Produto em revisão (`product_in_review = true`):** Botão **Arquivar** bloqueado na UI e recusa no backend para não deixar conversa reaberta órfã.
-- **CB02 - Épicos arquivados legados sem snapshot prévio:** Ao abrir `GET .../report`, o sistema realiza preenchimento único (`WHERE report_snapshot IS NULL`) com `backfilled: true` sem sobrescrever snapshots existentes.
+- **CB02 - Épicos arquivados legados sem snapshot prévio ou com status histórico:** Ao abrir `GET .../report`, o sistema realiza preenchimento único (`WHERE report_snapshot IS NULL`) com `backfilled: true` sem sobrescrever snapshots existentes, e o adaptador `SNAPSHOT_SCHEMAS[2]` normaliza `epic.status == "ready_for_merge"` legado para `"executing"` na leitura.
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Snapshot transacional atômico, bloqueios `epic_busy`/`product_in_review`/`epic_archive_permanent`, modo PDF imprimível e liberação de worktrees.
-- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_archive.py`, `backend/app/services/epic_report.py`, `frontend/src/components/epic/ArchiveDialog.tsx`, `frontend/src/components/epic/EpicReport.tsx`.
-- **Specs e ADRs Associados:** `specs/004-archive-delete-deliveries/spec.md`, `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md`, `specs/029-epics-replace-deliveries/spec.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.
+- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_archive.py`, `backend/app/services/epic_report.py`, `backend/app/schemas/epic_report.py`, `frontend/src/components/epic/ArchiveDialog.tsx`, `frontend/src/components/epic/EpicReport.tsx`.
+- **Specs e ADRs Associados:** `specs/004-archive-delete-deliveries/spec.md`, `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md`, `specs/029-epics-replace-deliveries/spec.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/fefb9785-D6-remocao-de-ready-for-merge-e-polling-de.md`, `docs/adr/fefb9785-D7-exclusao-do-card-epico-de-metricas-progr.md`.

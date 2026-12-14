@@ -29,14 +29,14 @@
 1. No cabeçalho do épico (`EpicHeader`), o usuário clica em **Arquivar**, abrindo `ArchiveDialog` para informar o motivo do arquivamento.
 2. Ao confirmar, o frontend envia `POST /api/v1/projects/{project_id}/epics/{epic_id}/archive` com `{reason}`.
 3. O backend valida `ensure_active` e `_ensure_idle` (verificando ausência de `AgentRun` pendentes/em curso e cards em `running`/`queued`/`waiting_slot`).
-4. O backend executa atualização condicional (`WHERE archived_at IS NULL`), insere evento em `epic_archive_events`, constrói o relatório completo (`epic_report.build_report`), grava o JSON em `epics.report_snapshot` e comita tudo na mesma transação.
+4. O backend executa atualização condicional (`WHERE archived_at IS NULL`), insere evento em `epic_archive_events`, constrói o relatório completo (`epic_report.build_report`, filtrando `TaskCard.type != CardType.EPIC` para `cards`, `cards_total`, `cards_done` e seleção de `card_ids`), grava o JSON em `epics.report_snapshot` e comita tudo na mesma transação.
 5. O backend emite `EPIC_UPDATED` (`archived: true`) e envia `WORKTREE_RELEASE` aos runners para remover worktrees do épico e dos seus cards.
 6. Ao abrir um épico na aba **Arquivo** (`/projects/:id/epics/archive` → `/epics/:epicId`), `EpicPage` renderiza `EpicReport` com motivo, PRD, épico técnico, resumo das execuções, último resultado de cada agente (incluindo eventual `effort` do snapshot em `RunResult` e aviso `effort_ignored`) e lista de cards, oferecendo botão **Imprimir** (`window.print()`) para geração de PDF pelo navegador.
 
 ## 6. Fluxos Alternativos
 - **FA01 - Consulta de relatório de épico ainda ativo vs arquivado (`GET .../report`):**
   1. Para épico ativo, `epic_report.build_report` monta os dados em tempo real.
-  2. Para épico já arquivado, o relatório é lido exclusivamente de `epic.report_snapshot` (garantindo imutabilidade mesmo que agentes ou configurações mudem depois); se o snapshot estiver ausente por legado, é preenchido via `backfilled: true` uma única vez.
+  2. Para épico já arquivado, o relatório é lido exclusivamente de `epic.report_snapshot` (garantindo imutabilidade mesmo que agentes ou configurações mudem depois); o adaptador `SNAPSHOT_SCHEMAS[2]` normaliza eventual `epic.status == "ready_for_merge"` legado para `"executing"` na leitura; se o snapshot estiver ausente por legado, é preenchido via `backfilled: true` uma única vez.
 - **FA02 - Tentativa de desarquivamento (`POST .../unarchive`):**
   1. Qualquer tentativa de desarquivar (inclusive por administradores) responde imediatamente `409 epic_archive_permanent`.
 
@@ -51,10 +51,11 @@
 ## 8. Regras de Negócio
 - **RN01:** O arquivamento de épicos é permanente e irreversível; o histórico de desarquivamentos antigos (`unarchive`) continua legível apenas em eventos antigos.
 - **RN02:** Na UI, o botão **Arquivar** fica bloqueado quando `product_in_review = true` para evitar deixar a conversa de produto reaberta sem épico ativo.
-- **RN03:** O `report_snapshot` é imutável (`WHERE report_snapshot IS NULL`) e nunca é reescrito após gravado.
+- **RN03:** O `report_snapshot` é imutável (`WHERE report_snapshot IS NULL`) e nunca é reescrito após gravado; a compatibilidade com snapshots históricos ocorre na leitura via `SNAPSHOT_SCHEMAS`.
+- **RN04:** O relatório exclui o card controlador `type = "epic"` das contagens e da lista de cards entregues.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}/epics/archived`, `GET .../report`, `POST .../archive`, `POST .../unarchive`, MCP `list_epics`, `get_epic_report`, `archive_epic`, WS `EPIC_UPDATED`, `WORKTREE_RELEASE`.
 - **Modelos / Tabelas Principais:** `epics` (`report_snapshot`), `epic_archive_events`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_archive.py`, `backend/app/services/epic_report.py`, `backend/app/schemas/epic_report.py`, `frontend/src/components/epic/ArchiveDialog.tsx`, `frontend/src/components/epic/EpicReport.tsx`, `frontend/src/components/epic/EpicActions.tsx`.
-- **Specs e ADRs Relacionados:** `specs/004-archive-delete-deliveries/spec.md`, `specs/004-archive-delete-deliveries/adr-0003-delivery-archive-and-permissions.md`, `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md`, `specs/029-epics-replace-deliveries/spec.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.
+- **Specs e ADRs Relacionados:** `specs/004-archive-delete-deliveries/spec.md`, `specs/004-archive-delete-deliveries/adr-0003-delivery-archive-and-permissions.md`, `specs/007-editable-delivery-phases/adr-0005-editable-delivery-phases.md`, `specs/029-epics-replace-deliveries/spec.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/fefb9785-D6-remocao-de-ready-for-merge-e-polling-de.md`, `docs/adr/fefb9785-D7-exclusao-do-card-epico-de-metricas-progr.md`.

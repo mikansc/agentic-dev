@@ -18,7 +18,7 @@
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Aprovação com seleção de quadro Kanban e preparação no Runner
 - **Dado** um épico ativo em `planning`, sem `product_in_review` nem rodada aberta, com todas as decisões ativas aprovadas e `revision` atualizada,
-- **Quando** o usuário aciona **Aprovar épico**, escolhe o quadro destino no `ApproveDialog` e confirma (`POST .../approve`),
+- **Quando** o usuário aciona **Aprovar épico**, confirma ou ajusta o quadro destino no `ApproveDialog` (pré-selecionado em `epic.target_board_id` definido na criação do épico, ou no quadro padrão) e confirma (`POST .../approve`),
 - **Então** o épico vai para `preparing`, os runners do aprovador criam a worktree `/epics/<epic_id>`, a branch `epic/<id8>-<slug>`, gravam deterministicamente as ADRs em `<adr_dir>/<id8>-<key>-<slug>.md`, abrem o PR draft via `gh` e disparam `generate_cards` (`scope = "all"`, levando `StepSpec.effort` e registrando `effort` no `agent_snapshot` do `AgentRun`).
 
 ### CA02 - Geração automática de cards rastreáveis no Backlog
@@ -29,7 +29,7 @@
 ### CA03 - Recuperação de falha (`prepare_failed`) e geração incremental após revisão
 - **Dado** falha no `prepare`/`update_adrs`/`generate_cards`, ou reaprovação após revisão de decisões (`cards_generated_revision < approved_revision`),
 - **Quando** o usuário aciona **Tentar de novo** (`POST .../prepare/retry`) ou **Gerar cards para as mudanças** (`POST .../cards/generate`),
-- **Então** a etapa exata que falhou é re-enfileirada, ou novos cards são gerados com `scope = "changed"` considerando `existing_cards` para evitar duplicatas.
+- **Então** a etapa exata que falhou é re-enfileirada, ou novos cards são gerados com `scope = "changed"` considerando `existing_cards` (apenas cards filhos `type != "epic"`, excluindo o card controlador do épico) para evitar duplicatas.
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** As ADRs são escritas pelo Runner exatamente com o texto das versões aprovadas das decisões, nunca reinterpretadas pelo agente.
@@ -44,4 +44,4 @@
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Fluxo completo `approve -> prepare -> generate_cards -> executing`, ADRs determinísticas em `adr_dir`, `prepare/retry`, geração incremental `scope = "changed"`, `effort` em `EPIC_DISPATCH`/`agent_snapshot` e `type = "task"`.
 - **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/services/epic_execution.py`, `runner/agentic_runner/executor.py`, `frontend/src/components/epic/ApproveDialog.tsx`, `frontend/src/components/epic/TasksTab.tsx`.
-- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.
+- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`, `docs/adr/fefb9785-D7-exclusao-do-card-epico-de-metricas-progr.md`.
