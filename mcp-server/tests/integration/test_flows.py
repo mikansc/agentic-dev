@@ -505,13 +505,32 @@ async def test_us3_epic_controller_uniqueness_and_manual_link_via_mcp(env: Env) 
     )
     assert (duplicate.categoria, duplicate.payload["code"]) == ("conflito", "epic_card_already_exists")
 
-    # Removing the original controller in Backlog allows linking a standalone epic card manually.
-    await env.write.call("delete_card", card_id=controller["id"], confirm=True)
-    standalone_epic = await env.write.call(
-        "create_card", project_id=project["id"], title="Controlador manual", type="epic"
+    # Creating a standalone epic card without epic_id is rejected.
+    standalone_fail = await env.write.fail(
+        "create_card", project_id=project["id"], title="Controlador avulso", type="epic"
     )
-    linked = await env.write.call("update_card", card_id=standalone_epic["id"], epic_id=epic["id"])
-    assert (linked["type"], linked["epic_id"]) == ("epic", epic["id"])
+    assert (standalone_fail.categoria, standalone_fail.payload["status"]) == ("validacao", 422)
+
+    # Removing the original controller in Backlog allows creating a linked epic card manually.
+    await env.write.call("delete_card", card_id=controller["id"], confirm=True)
+    manual_epic = await env.write.call(
+        "create_card", project_id=project["id"], epic_id=epic["id"], title="Controlador manual", type="epic"
+    )
+    assert (manual_epic["type"], manual_epic["epic_id"]) == ("epic", epic["id"])
+
+    # Unlinking an epic card without changing its type is rejected.
+    unlink_fail = await env.write.fail("update_card", card_id=manual_epic["id"], unlink=True)
+    assert (unlink_fail.categoria, unlink_fail.payload["status"]) == ("validacao", 422)
+
+    # Unlinking and reclassifying to task together succeeds; reclassifying back requires epic_id.
+    unlinked = await env.write.call("update_card", card_id=manual_epic["id"], type="task", unlink=True)
+    assert (unlinked["type"], unlinked["epic_id"]) == ("task", None)
+
+    retype_fail = await env.write.fail("update_card", card_id=unlinked["id"], type="epic")
+    assert (retype_fail.categoria, retype_fail.payload["status"]) == ("validacao", 422)
+
+    relinked = await env.write.call("update_card", card_id=unlinked["id"], type="epic", epic_id=epic["id"])
+    assert (relinked["type"], relinked["epic_id"]) == ("epic", epic["id"])
 
 
 async def test_us3_set_card_agentic_execution_turns_the_flag_on_and_off(env: Env) -> None:
