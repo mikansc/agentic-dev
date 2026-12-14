@@ -350,6 +350,8 @@ export interface TaskCard {
   pr_merged_at?: string | null;
   /** Merging the card's PR into the epic's feature branch conflicted; the agent is resolving it (US5). */
   merge_conflict_at?: string | null;
+  /** Optional linked GitHub issue number; null when unlinked. */
+  github_issue_number: number | null;
   is_archived: boolean;
   archived_at: string | null;
   created_at: string;
@@ -366,6 +368,8 @@ export interface CardInput {
   epic_id: string | null;
   /** Board of a new card (feature 026); omitted = the default board. */
   board_id?: string;
+  /** Optional GitHub issue number; null clears the link on update or omits on create. */
+  github_issue_number?: number | null;
 }
 
 // ---------- epics (feature 029) ----------
