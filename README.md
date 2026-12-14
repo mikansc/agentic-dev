@@ -5,6 +5,16 @@ ideia do PRD à main (Discover → épico técnico com decisões aprovadas uma a
 cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas colunas disparam agentes num
 **Local Runner** conectado por WebSocket reverso.
 
+## Metadados do repositório
+
+| Métrica | Valor (até 14/12/2026) |
+| --- | --- |
+| Criado em | 23/10/2026 |
+| Linhas (arquivos rastreados no Git) | 222.135 |
+| Commits | 1.051 |
+| Pull Requests | 243 |
+| Issues fechadas | 19 |
+
 | Diretório   | Stack                                                        |
 | ----------- | ------------------------------------------------------------ |
 | `backend/`  | FastAPI, SQLAlchemy 2.0 async, Alembic, PostgreSQL 16        |

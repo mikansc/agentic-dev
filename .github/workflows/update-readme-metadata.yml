@@ -1,0 +1,92 @@
+name: Update README Repository Metadata
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: read
+  issues: read
+
+jobs:
+  update-metadata:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute and update README metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          import re
+          import subprocess
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          def run(cmd):
+              return subprocess.check_output(cmd, text=True).strip()
+
+          def fmt(n: int) -> str:
+              return f"{n:,}".replace(",", ".")
+
+          created_at = run(["git", "log", "--max-parents=0", "--format=%ad", "--date=format:%d/%m/%Y"]).splitlines()[0]
+          commits = int(run(["git", "rev-list", "--count", "HEAD"]))
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
+          total_lines = 0
+          for f in files:
+              if not f:
+                  continue
+              try:
+                  with open(f, "rb") as fp:
+                      total_lines += sum(1 for _ in fp)
+              except (OSError, IsADirectoryError):
+                  pass
+
+          prs = int(run(["gh", "api", "repos/{owner}/{repo}/pulls?state=all&per_page=1", "--jq", "length"]) if False else
+                    run(["gh", "pr", "list", "--state", "all", "--limit", "10000", "--json", "number", "--jq", "length"]))
+          closed_issues = int(run(["gh", "issue", "list", "--state", "closed", "--limit", "10000", "--json", "number", "--jq", "length"]))
+
+          today = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y")
+
+          new_section = (
+              "## Metadados do repositório\n\n"
+              f"| Métrica | Valor (até {today}) |\n"
+              "| --- | --- |\n"
+              f"| Criado em | {created_at} |\n"
+              f"| Linhas (arquivos rastreados no Git) | {fmt(total_lines)} |\n"
+              f"| Commits | {fmt(commits)} |\n"
+              f"| Pull Requests | {fmt(prs)} |\n"
+              f"| Issues fechadas | {fmt(closed_issues)} |"
+          )
+
+          with open("README.md", "r", encoding="utf-8") as fp:
+              content = fp.read()
+
+          pattern = r"## Metadados do repositório\n\n\| Métrica \| Valor \(até [^)]+\) \|\n\| --- \| --- \|\n(?:\| [^\n]+\n)+"
+          updated, count = re.subn(pattern, new_section + "\n", content, count=1)
+          if count == 0:
+              raise RuntimeError("Seção '## Metadados do repositório' não encontrada no README.md")
+
+          if updated != content:
+              with open("README.md", "w", encoding="utf-8") as fp:
+                  fp.write(updated)
+          EOF
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet README.md; then
+            git add README.md
+            git commit -m "chore: update README repository metadata [skip ci]"
+            git push
+          fi
