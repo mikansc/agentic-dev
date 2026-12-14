@@ -87,7 +87,7 @@ const DismissButton = styled.button`
   align-items: center;
   justify-content: center;
   flex: none;
-  padding: 2px;
+  padding: ${({ theme }) => theme.space(0.5)};
   border: 0;
   border-radius: ${({ theme }) => theme.radii.full};
   background: transparent;

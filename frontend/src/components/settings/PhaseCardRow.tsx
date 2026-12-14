@@ -19,7 +19,7 @@ import { StepList } from './PipelineBox';
 import type { StepDraft } from './StepEditor';
 
 const CardRow = styled(PlainList).attrs({ as: 'ol', $inline: true, $gap: 2 })`
-  padding: 2px 2px ${({ theme }) => theme.space(2)};
+  padding: ${({ theme }) => `${theme.space(0.5)} ${theme.space(0.5)} ${theme.space(2)}`};
   flex-wrap: nowrap;
   align-items: flex-start;
   overflow-x: auto;
@@ -34,7 +34,7 @@ const Card = styled(InsetCard)<{ $pending?: boolean }>`
 
 const LockIcon = styled(Text).attrs({ $tone: 'muted' })`
   display: inline-flex;
-  padding: 2px;
+  padding: ${({ theme }) => theme.space(0.5)};
 `;
 
 /** An item of the row: a board column (feature 026). The row was first written for the delivery phases,

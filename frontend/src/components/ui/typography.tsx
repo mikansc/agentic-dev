@@ -99,7 +99,7 @@ export interface InlineCodeProps {
 
 /** Código inline com fundo elevado, raio pequeno e fonte monoespaçada. */
 export const InlineCode = styled.code<InlineCodeProps>`
-  padding: 1px 4px;
+  padding: ${({ theme }) => `${theme.space(0.25)} ${theme.space(1)}`};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surfaceRaised};
   color: ${({ theme }) => theme.colors.text};

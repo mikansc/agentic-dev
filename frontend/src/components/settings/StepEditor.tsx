@@ -32,7 +32,7 @@ const AgentSelectBox = styled.div`
 `;
 
 const StepMetaRow = styled(Row)`
-  padding-left: 40px;
+  padding-left: ${({ theme }) => theme.space(10)};
 `;
 
 export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgent, disabled = false }: Props) {

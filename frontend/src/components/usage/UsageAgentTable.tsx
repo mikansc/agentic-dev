@@ -13,7 +13,7 @@ const VersionsCell = styled(Td)`
 
 const VersionsTable = styled(Table)`
   width: auto;
-  margin-left: 28px;
+  margin-left: ${({ theme }) => theme.space(7)};
 `;
 
 export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {

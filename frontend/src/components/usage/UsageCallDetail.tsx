@@ -29,12 +29,13 @@ const Steps = styled(PlainList).attrs({ as: 'ol', $gap: 1.5 })``;
 
 const Step = styled(InsetCard).attrs({ as: 'li', $radius: 'sm', $gap: 1 })`
   list-style: none;
-  padding: 8px 10px;
-  font-size: 13px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
+  font-size: ${({ theme }) => theme.fontSize.md};
 `;
 
 const Tools = styled(PlainList).attrs({ $inline: true, $gap: 1.5 })`
   flex-wrap: wrap;
+
 `;
 
 const breakdown = (t: TokenTotals) =>

@@ -1,10 +1,10 @@
 /**
- * Breakpoints responsivos das páginas, em pixels (D2).
+ * Breakpoints responsivos das páginas, em pixels (D2, D7).
  *
- * Mantém apenas os três cortes usados de fato pelo produto: `sm` (640px),
- * `md` (720px) e `lg` (900px). Não há escala nominal completa.
+ * Mantém os cinco cortes usados pelo produto: `xs` (520px), `sm` (640px),
+ * `md` (720px), `lg` (900px) e `xl` (1100px).
  */
-const breakpoints = { sm: 640, md: 720, lg: 900 } as const;
+const breakpoints = { xs: 520, sm: 640, md: 720, lg: 900, xl: 1100 } as const;
 
 /** Chave de breakpoint aceita por `down()` e `up()`. */
 export type Breakpoint = keyof typeof breakpoints;
@@ -71,7 +71,7 @@ export type AppTheme = typeof theme;
  * At-rule de largura máxima para um breakpoint do tema.
  *
  * Devolve a media query completa (`@media (max-width: Npx)`) para interpolar
- * em styled-components como `@media ${down('sm')}`.
+ * em styled-components como `${down('sm')}`.
  */
 export function down(breakpoint: Breakpoint): string {
   return `@media (max-width: ${breakpoints[breakpoint]}px)`;
@@ -81,7 +81,7 @@ export function down(breakpoint: Breakpoint): string {
  * At-rule de largura mínima para um breakpoint do tema.
  *
  * Devolve a media query completa (`@media (min-width: Npx)`) para interpolar
- * em styled-components como `@media ${up('lg')}`.
+ * em styled-components como `${up('lg')}`.
  */
 export function up(breakpoint: Breakpoint): string {
   return `@media (min-width: ${breakpoints[breakpoint]}px)`;

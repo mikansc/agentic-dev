@@ -95,10 +95,10 @@ export const Dialog = styled.div<DialogProps>`
 const Header = styled.header`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: ${({ theme }) => theme.space(2)};
   padding: ${({ theme }) => theme.space(4)};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-  h2 { margin: 0; font-size: 16px; flex: 1; }
+  h2 { margin: 0; font-size: ${({ theme }) => theme.fontSize.xl}; flex: 1; }
 `;
 
 const Body = styled.div`

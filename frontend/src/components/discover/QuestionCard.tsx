@@ -45,11 +45,11 @@ const QuestionFieldset = styled(Stack)`
 
 const QuestionLegend = styled(Text)`
   padding: 0;
-  margin-bottom: 6px;
+  margin-bottom: ${({ theme }) => theme.space(1.5)};
 `;
 
 const RecommendedBadge = styled(Badge)`
-  margin-left: 6px;
+  margin-left: ${({ theme }) => theme.space(1.5)};
 `;
 
 const OtherRow = styled(Row)`

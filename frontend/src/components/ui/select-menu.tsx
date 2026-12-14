@@ -58,11 +58,11 @@ export interface MenuTriggerProps {
 export const MenuTrigger = styled.button<MenuTriggerProps>`
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: ${({ theme }) => theme.space(2)};
   width: ${({ $fullWidth, $width }) =>
     $fullWidth ? '100%' : $width !== undefined ? cssLength($width) : 'auto'};
   max-width: 100%;
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surfaceRaised};
@@ -91,7 +91,7 @@ const Menu = styled.div`
   min-width: 100%;
   max-height: 320px;
   overflow-y: auto;
-  padding: 4px;
+  padding: ${({ theme }) => theme.space(1)};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surface};
@@ -100,15 +100,15 @@ const Menu = styled.div`
 
 const Empty = styled.span`
   display: block;
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   color: ${({ theme }) => theme.colors.textMuted};
   font-size: ${({ theme }) => theme.fontSize.sm};
 `;
 
 const SearchBox = styled.input`
   width: 100%;
-  margin-bottom: 4px;
-  padding: 6px 8px;
+  margin-bottom: ${({ theme }) => theme.space(1)};
+  padding: ${({ theme }) => `${theme.space(1.5)} ${theme.space(2)}`};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surfaceRaised};
@@ -132,9 +132,9 @@ export interface ListboxOptionProps {
 export const ListboxOption = styled.button<ListboxOptionProps>`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: ${({ theme }) => theme.space(2)};
   width: 100%;
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   border: 0;
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme, $active = false }) => ($active ? theme.colors.primaryMuted : 'transparent')};

@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { useUserMutations } from '../../hooks/useUsers';
 import { errorCode, errorMessage } from '../../services/api';
+import { down } from '../../styles/theme';
 import { Button, ErrorText, Input, Label, Muted, Select } from '../../components/ui';
 import type { UserRole } from '../../types/api';
 
@@ -13,7 +14,7 @@ const Form = styled.form`
   grid-template-columns: minmax(200px, 2fr) minmax(140px, 1fr) auto;
   gap: ${({ theme }) => theme.space(3)};
   align-items: end;
-  @media (max-width: 640px) { grid-template-columns: 1fr; }
+  ${down('sm')} { grid-template-columns: 1fr; }
 `;
 
 /** Pre-registers a person by the email they use on GitHub; no email is sent (FR-020). */

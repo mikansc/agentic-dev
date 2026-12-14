@@ -23,8 +23,8 @@ export interface SegmentedControlProps extends Omit<HTMLAttributes<HTMLDivElemen
 
 const SegmentedGroup = styled.div`
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
+  gap: ${({ theme }) => theme.space(0.5)};
+  padding: ${({ theme }) => theme.space(0.5)};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.bg};
@@ -38,8 +38,8 @@ const SegmentButton = styled.button<SegmentButtonProps>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 4px 10px;
+  gap: ${({ theme }) => theme.space(1)};
+  padding: ${({ theme }) => `${theme.space(1)} ${theme.space(2.5)}`};
   border-radius: ${({ theme }) => theme.radii.sm};
   border: 1px solid transparent;
   background: transparent;

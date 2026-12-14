@@ -2,11 +2,11 @@ import { Bot, Plus } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
+import { down } from '../../styles/theme';
 import { Button, Row } from '../ui';
 import { UserMenu } from '../auth/UserMenu';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
-import { NAVBAR_COMPACT_MAX, NAVBAR_NARROW_MAX } from './navbarLayout';
 
 // Equal side columns keep the center column exactly centered whatever the sides hold (specs/017 R1).
 // Below NAVBAR_NARROW_MAX that no longer fits, so the group centers in the free space instead (R4).
@@ -21,7 +21,7 @@ const Bar = styled.header`
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
   z-index: ${({ theme }) => theme.zIndex.navbar};
   min-width: 0;
-  @media (max-width: ${NAVBAR_NARROW_MAX}px) {
+  ${down('xs')} {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: ${({ theme }) => theme.space(2)};
     padding: 0 ${({ theme }) => theme.space(2)};
@@ -30,7 +30,7 @@ const Bar = styled.header`
 
 const Center = styled(Row).attrs({ $gap: 3, $wrap: false })`
   min-width: 0;
-  @media (max-width: ${NAVBAR_NARROW_MAX}px) {
+  ${down('xs')} {
     justify-self: center;
     gap: ${({ theme }) => theme.space(2)};
   }
@@ -55,7 +55,7 @@ const Brand = styled(Link)`
   white-space: nowrap;
   svg { flex-shrink: 0; }
   span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  @media (max-width: ${NAVBAR_COMPACT_MAX}px) { span { display: none; } }
+  ${down('lg')} { span { display: none; } }
 `;
 
 /** The product's brand mark: a small cobalt-tinted tile around the bot glyph (feature 037, FR-023). */
@@ -70,7 +70,7 @@ const Mark = styled(Row).attrs({ as: 'span', $justify: 'center', $gap: 0, $wrap:
 `;
 
 const NewLabel = styled.span`
-  @media (max-width: ${NAVBAR_COMPACT_MAX}px) { display: none; }
+  ${down('lg')} { display: none; }
 `;
 
 interface Props {

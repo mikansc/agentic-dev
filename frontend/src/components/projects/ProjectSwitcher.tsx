@@ -7,20 +7,21 @@ import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { down } from '../../styles/theme';
 import { DropdownItem, DropdownMenu, DropdownSeparator, MenuAnchor, MenuTrigger } from '../ui';
-import { NAVBAR_NARROW_MAX, PROJECT_SWITCHER_WIDTH } from '../layout/navbarLayout';
+import { PROJECT_SWITCHER_WIDTH } from '../layout/navbarLayout';
 
 /** Navbar chrome: the selector may shrink when the narrow layout runs out of room (specs/017 R4/R5). */
 const Anchor = styled(MenuAnchor)`
-  @media (max-width: ${NAVBAR_NARROW_MAX}px) { flex: 0 1 ${PROJECT_SWITCHER_WIDTH}px; }
+  ${down('xs')} { flex: 0 1 ${PROJECT_SWITCHER_WIDTH}px; }
 `;
 
 // Shared trigger with the navbar's compact chrome; the fixed width keeps the centered group from
 // shifting, and the narrow layout lets it fill the available room.
 const NavbarTrigger = styled(MenuTrigger)`
-  padding: 6px 10px;
+  padding: ${({ theme }) => `${theme.space(1.5)} ${theme.space(2.5)}`};
   min-height: 0;
-  @media (max-width: ${NAVBAR_NARROW_MAX}px) { width: 100%; }
+  ${down('xs')} { width: 100%; }
 `;
 
 const Name = styled.span`
