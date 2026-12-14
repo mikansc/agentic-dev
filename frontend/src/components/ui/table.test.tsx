@@ -69,7 +69,6 @@ describe('table primitives', () => {
         <SampleTable />
       </TableContainer>,
     );
-    expect(css).toContain('overflow-x:auto');
     expect(css).toContain('width:100%');
   });
 

@@ -16,7 +16,6 @@ export type TdAlign = 'left' | 'right' | 'center';
  */
 export const TableContainer = styled.div`
   width: 100%;
-  overflow-x: auto;
 `;
 
 /** Tabela base do Design System: 100% de largura, 13px e bordas colapsadas. */
