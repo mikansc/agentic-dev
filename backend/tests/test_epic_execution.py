@@ -805,7 +805,7 @@ def test_standalone_epic_card_archives_in_production_without_completing_epic(cli
     assert done["column"] == "production"
 
 
-def test_production_pipeline_blocks_completion_when_child_card_exists_on_finish(client: TestClient) -> None:
+def test_production_pipeline_does_not_run_on_controller_card_and_completes_epic(client: TestClient) -> None:
     project = make_project(client)
     deploy_agent = make_agent(client, project["id"], name="Deployer")
     with runner_online(client, project) as runner:
@@ -820,21 +820,14 @@ def test_production_pipeline_blocks_completion_when_child_card_exists_on_finish(
                 f"/api/v1/cards/{controller['id']}/agentic-execution",
                 json={"agentic_execution": True},
             ).status_code
-            == 200
+            == 409
         )
         move(client, controller, "production")
-        [deploy_job] = job_dispatches(runner)
+        assert job_dispatches(runner) == []
 
-        # A new child card appears while the production pipeline is running.
-        child_res = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Late child"})
-        assert child_res.status_code == 201, child_res.text
-
-        card_finished(runner, deploy_job)
-
-    failed_ctrl = client.get(f"/api/v1/cards/{controller['id']}").json()
-    assert failed_ctrl["status"] == "failed"
-    assert failed_ctrl["is_archived"] is False
-    assert failed_ctrl["last_error"] and "ativo" in failed_ctrl["last_error"]
-    assert client.get(epic_url(epic)).json()["status"] == "executing"
+    archived_ctrl = client.get(f"/api/v1/cards/{controller['id']}").json()
+    assert archived_ctrl["status"] == "success"
+    assert archived_ctrl["is_archived"] is True
+    assert client.get(epic_url(epic)).json()["status"] == "completed"
 
 
