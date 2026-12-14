@@ -354,6 +354,20 @@ KANBAN_CALLS = [
         f"/projects/{P}/cards",
         body={"title": "Parado", "agentic_execution": False},
     ),
+    Call(
+        "create_card",
+        {"project_id": P, "title": "Login", "github_issue_number": 123},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Login", "github_issue_number": 123},
+    ),
+    Call(
+        "create_card",
+        {"project_id": P, "title": "Login", "github_issue_number": "#123"},
+        "POST",
+        f"/projects/{P}/cards",
+        body={"title": "Login", "github_issue_number": "#123"},
+    ),
     Call("update_card", {"card_id": C, "title": "Novo"}, "PATCH", f"/cards/{C}", body={"title": "Novo"}),
     Call(
         "update_card",
@@ -371,6 +385,21 @@ KANBAN_CALLS = [
         body={"title": "Novo", "type": "study"},
     ),
     Call("update_card", {"card_id": C, "unlink": True}, "PATCH", f"/cards/{C}", body={"epic_id": None}),
+    Call(
+        "update_card",
+        {"card_id": C, "github_issue_number": "https://github.com/acme/demo/issues/42"},
+        "PATCH",
+        f"/cards/{C}",
+        body={"github_issue_number": "https://github.com/acme/demo/issues/42"},
+    ),
+    Call("update_card", {"card_id": C, "clear_github_issue": True}, "PATCH", f"/cards/{C}", body={"github_issue_number": None}),
+    Call(
+        "update_card",
+        {"card_id": C, "unlink": True, "clear_github_issue": True},
+        "PATCH",
+        f"/cards/{C}",
+        body={"epic_id": None, "github_issue_number": None},
+    ),
     Call("delete_card", {"card_id": C, "confirm": True}, "DELETE", f"/cards/{C}", response=None),
     Call("move_card", {"card_id": C, "column": "doing"}, "POST", f"/cards/{C}/move", body={"column": "doing", "force": False}),
     Call(
@@ -950,6 +979,13 @@ async def test_instructions_explain_the_type_exception() -> None:
     assert "Título, descrição, vínculo de épico e `delete_card` só valem para cards no Backlog" in INSTRUCTIONS
 
 
+async def test_instructions_mention_github_issue_number() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    assert "github_issue_number" in INSTRUCTIONS
+    assert "clear_github_issue" in INSTRUCTIONS
+
+
 @pytest.mark.parametrize("confirm", [None, False])
 async def test_delete_agent_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
     arguments: dict[str, Any] = {"project_id": P, "agent_id": A}
@@ -984,7 +1020,15 @@ async def test_delete_card_requires_confirmation(mcp: Client, mock_api: MockApi,
 
 
 @pytest.mark.parametrize(
-    "arguments", [{"card_id": C}, {"card_id": C, "unlink": True, "epic_id": E}], ids=["nothing", "unlink+epic"]
+    "arguments",
+    [
+        {"card_id": C},
+        {"card_id": C, "unlink": True, "epic_id": E},
+        {"card_id": C, "clear_github_issue": True, "github_issue_number": 123},
+        {"card_id": C, "clear_github_issue": True, "github_issue_number": "#123"},
+        {"card_id": C, "github_issue_number": None},
+    ],
+    ids=["nothing", "unlink+epic", "clear+issue-int", "clear+issue-str", "issue-null"],
 )
 async def test_update_card_refuses_invalid_combinations(mcp: Client, mock_api: MockApi, arguments: dict[str, Any]) -> None:
     is_error, text = await call(mcp, "update_card", arguments)
@@ -1042,8 +1086,53 @@ async def test_epic_card_without_epic_422_becomes_validacao(mcp: Client, mock_ap
 async def test_update_card_type_null_alone_is_refused_as_omitted(mcp: Client, mock_api: MockApi) -> None:
     is_error, text = await call(mcp, "update_card", {"card_id": C, "type": None})
     assert is_error
-    assert text.startswith("validacao: informe ao menos um de title, description, type, epic_id ou unlink=true")
+    assert text.startswith(
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number ou clear_github_issue=true"
+    )
     assert mock_api.requests == []
+
+
+async def test_github_issue_number_is_documented_and_422_becomes_validacao(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    for name in ("create_card", "update_card"):
+        assert "github_issue_number" in (catalog[name].description or ""), name
+        assert "github_issue_number" in catalog[name].input_schema["properties"], name
+    assert "clear_github_issue" in (catalog["update_card"].description or "")
+    assert "clear_github_issue" in catalog["update_card"].input_schema["properties"]
+
+    mock_api.respond(
+        f"POST /projects/{P}/cards",
+        {
+            "detail": [
+                {
+                    "loc": ["body", "github_issue_number"],
+                    "msg": "github_issue_number must be a positive integer",
+                    "type": "value_error",
+                }
+            ]
+        },
+        status=422,
+    )
+    is_error, text = await call(mcp, "create_card", {"project_id": P, "title": "T", "github_issue_number": 0})
+    assert is_error and text.startswith("validacao: ")
+    assert mock_api.last.body == {"title": "T", "github_issue_number": 0}
+
+    mock_api.respond(
+        f"PATCH /cards/{C}",
+        {
+            "detail": [
+                {
+                    "loc": ["body", "github_issue_number"],
+                    "msg": "github_issue_number must be a positive integer, '#123', or a GitHub issue URL",
+                    "type": "value_error",
+                }
+            ]
+        },
+        status=422,
+    )
+    is_error, text = await call(mcp, "update_card", {"card_id": C, "github_issue_number": "bad"})
+    assert is_error and text.startswith("validacao: ")
+    assert mock_api.last.body == {"github_issue_number": "bad"}
 
 
 @pytest.mark.parametrize("value", ["spike", ""])
