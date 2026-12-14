@@ -4,7 +4,7 @@ import userEvent, { type Options } from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ThemeProvider } from 'styled-components';
-import { ToastProvider } from '../components/common/Toast';
+import { ToastProvider } from '../components/ui';
 import { ProjectContext } from '../components/layout/ProjectContext';
 import { theme } from '../styles/theme';
 import type { Project, TaskCard } from '../types/api';

@@ -261,9 +261,9 @@ export interface ConfirmDialogProps {
 /**
  * Confirmação simples de uma ação, com mensagem, erro e botões de ação.
  *
- * Mantém todas as props históricas de `components/common/ConfirmDialog` e usa
- * `$size="sm"` (440px) para uma proporção mais ergonômica. `children` permite
- * detalhar a mensagem e `confirmIcon` acompanha o rótulo do botão principal.
+ * Mantém a compatibilidade das props do componente e usa `$size="sm"` (440px)
+ * para uma proporção mais ergonômica. `children` permite detalhar a mensagem e
+ * `confirmIcon` acompanha o rótulo do botão principal.
  */
 export function ConfirmDialog({
   title,

@@ -9,6 +9,7 @@ import {
   ErrorText,
   InsetCard,
   Label,
+  Markdown,
   Muted,
   PlainList,
   ResetButton,
@@ -18,7 +19,6 @@ import {
   TextArea,
 } from '../ui';
 import type { TechDecision, TechDecisionVersion, TechRound } from '../../types/api';
-import { Markdown } from '../common/Markdown';
 import { DecisionDiff } from './DecisionDiff';
 
 /** The requirements a version serves, or "Transversal". */

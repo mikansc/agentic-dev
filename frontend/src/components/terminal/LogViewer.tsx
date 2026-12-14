@@ -6,7 +6,7 @@ import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, CheckboxField, ErrorText, InlineCode, Label, Muted, Notice, Row, Select, Tabs } from '../ui';
+import { Button, CheckboxField, ErrorText, InlineCode, Label, Markdown, Modal, Muted, Notice, Row, Select, Tabs } from '../ui';
 import {
   CARD_TYPE_LABELS,
   columnLabel,
@@ -17,7 +17,6 @@ import {
   type PipelineStep,
   type TaskCard,
 } from '../../types/api';
-import { Markdown } from '../common/Markdown';
 import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
 import { CardRefs } from '../kanban/CardRefs';
@@ -27,7 +26,6 @@ import { StatusBadge } from '../kanban/StatusBadge';
 import { CardRuns } from '../runs/AgentRunList';
 import { CardChain } from '../runs/CardChain';
 import { CardHandoff } from '../runs/CardHandoff';
-import { Modal } from '../layout/Modal';
 import { Terminal } from './Terminal';
 
 // `waiting_slot` and `waiting_clone` stay out: the card starts on its own when a slot frees (feature 028) or the clone

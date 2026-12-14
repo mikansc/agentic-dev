@@ -347,13 +347,14 @@
   ],
   "narrative": {
     "northStar": "The Spec-Driven Workbench",
-    "overview": "Agentic Dev behaves like a nocturnal drafting bench for software engineers orchestrating GitHub repositories, numbered PRDs, versioned ADRs, reactive Kanban boards, and live CLI agent streams. Its posture is technical, dense, calm, and instrumental: cool dark-slate planes step predictably in luminance, `1px` borders divide space with blueprint clarity, and color stays quiet until focus or live runner telemetry demands attention.\\n\\nThe system rejects \"AI glow\", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components: tokens come from `frontend/src/styles/theme.ts` and `frontend/src/styles/GlobalStyles.ts`, while every UI primitive is exported by the canonical barrel `frontend/src/components/ui/` (`frontend/src/styles/ui.ts` remains a compatibility re-export). All UI copy is in direct Brazilian Portuguese (`pt-BR`).",
+    "overview": "Agentic Dev behaves like a nocturnal drafting bench for software engineers orchestrating GitHub repositories, numbered PRDs, versioned ADRs, reactive Kanban boards, and live CLI agent streams. Its posture is technical, dense, calm, and instrumental: cool dark-slate planes step predictably in luminance, `1px` borders divide space with blueprint clarity, and color stays quiet until focus or live runner telemetry demands attention.\\n\\nThe system rejects \"AI glow\", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components: tokens come from `frontend/src/styles/theme.ts` and `frontend/src/styles/GlobalStyles.ts`, while every UI primitive is exported by the canonical barrel `frontend/src/components/ui/`. All UI copy is in direct Brazilian Portuguese (`pt-BR`).",
     "keyCharacteristics": [
       "Five-step dark slate luminance ladder (`Void Ink` to `Elevated Card`) framed by `1px` `Drafting Rule` borders.",
       "Tactile, high-signal controls with compact metrics and crisp `150ms` border-shift feedback.",
       "Dual-voice typography pairing `Inter` (`12px–20px`) for UI chrome with `JetBrains Mono` (`10px–13px`) for keys, git refs, specs, and logs.",
       "Strict color semantics: `Blueprint Cobalt` marks focus and primary action; four telemetry hues report live execution, queue, and stream state.",
-      "Flat-at-rest surfaces across the workspace, reserving one structural shadow exclusively for floating overlays."
+      "Flat-at-rest surfaces across the workspace, reserving one structural shadow exclusively for floating overlays.",
+      "Every UI primitive is exported from the canonical barrel `frontend/src/components/ui/`, with no compatibility re-export shims."
     ],
     "rules": [
       {
@@ -393,7 +394,7 @@
       "**Do** use `JetBrains Mono` (`10px–13px`) for card keys, git branches, PR refs, prompt/Markdown editors, inline code, and terminal logs.",
       "**Do** signal hover, focus, and active states via `1px` `Blueprint Cobalt` borders and `Blueprint Cobalt Wash` tints while honoring `prefers-reduced-motion: reduce`.",
       "**Do** write all UI labels, statuses, tooltips, empty states, and errors in direct, technical `pt-BR`.",
-      "**Do** import primitives from the canonical barrel `frontend/src/components/ui/` (`frontend/src/styles/ui.ts` remains a compatibility re-export)."
+      "**Do** import primitives from the canonical barrel `frontend/src/components/ui/`; no compatibility re-export shims exist."
     ],
     "donts": [
       "**Don't** use Tailwind CSS classes or utility stylesheets anywhere in `frontend/`.",

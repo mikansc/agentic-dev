@@ -1,7 +1,7 @@
 import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { Toast, ToastProvider, useToast, type ToastContent } from './Toast';
+import { Toast, ToastProvider, useToast, type ToastContent } from './toast';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -46,7 +46,7 @@ describe('Toast', () => {
   });
 
   it('stays visible until the close button is pressed (D7)', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     renderWithProviders(
       <ToastProvider>
         <Trigger />

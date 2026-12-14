@@ -3,7 +3,7 @@ import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api, errorMessage, isGitHubAuthorizationRequired } from '../../services/api';
 import type { GitHubRepository } from '../../types/api';
-import { GitHubReauthorize } from '../common/GitHubReauthorize';
+import { GitHubReauthorize } from '../auth/GitHubReauthorize';
 import {
   Badge,
   Button,
