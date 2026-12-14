@@ -1005,8 +1005,11 @@ async def test_card_type_is_documented_and_forwarded(mcp: Client, mock_api: Mock
     update = catalog["update_card"].description or ""
     # The exception is explicit: type alone edits archived cards without confirm; the rest stays
     # restricted to an idle Backlog card.
-    for term in ("qualquer coluna", "arquivado", "sem confirm", "Backlog"):
+    for term in ("qualquer coluna", "arquivado", "sem confirm", "Backlog", "epic_card_already_exists", "type=epic"):
         assert term in update, term
+    create = catalog["create_card"].description or ""
+    for term in ("epic_card_already_exists", "avulso", "type=epic"):
+        assert term in create, term
 
     is_error, text = await call(mcp, "update_card", {"card_id": C, "type": "bug"})
     assert not is_error, text
