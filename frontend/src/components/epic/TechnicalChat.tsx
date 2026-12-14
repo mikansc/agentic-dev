@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { ErrorText, Muted } from '../../styles/ui';
+import { ErrorText, Muted } from '../ui';
 import type { DiscoverAnswer, Idea, PrdStatus } from '../../types/api';
 import { ChatInput } from '../discover/ChatInput';
 import { ChatThread } from '../discover/ChatThread';
