@@ -466,3 +466,18 @@ def test_moving_the_card_back_does_not_link_runs(client: TestClient) -> None:
         job = moved.json()["current_job_id"]
     assert job is not None
     assert set(_retry_of(job).values()) == {None}
+
+
+def test_epic_card_retry_and_restart_return_409(client: TestClient) -> None:
+    project = make_project(client)
+    agents = make_chain(client, project["id"], ("Coder",), column="doing")
+    card = chain_card(client, project["id"], "failed")
+    set_card(card["id"], type="epic", status="failed")
+
+    retried = client.post(f"{API}/cards/{card['id']}/retry")
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["code"] == "epic_card_agent_forbidden"
+
+    restarted = _restart(client, card["id"], 0, agents[0]["id"])
+    assert restarted.status_code == 409, restarted.text
+    assert restarted.json()["code"] == "epic_card_agent_forbidden"

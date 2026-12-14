@@ -153,6 +153,12 @@ class EpicCompletionBlockedError(ConflictError):
     code = "epic_completion_blocked"
 
 
+class EpicCardAgentForbiddenError(ConflictError):
+    """Epic control cards never run agents, automatically or manually (RF-05, US-03, D3)."""
+
+    code = "epic_card_agent_forbidden"
+
+
 class ProductInReviewError(ConflictError):
     """A technical action or the approval while the epic's product conversation is reopened (recomeçar, D6)."""
 

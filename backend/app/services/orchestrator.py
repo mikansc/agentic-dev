@@ -99,6 +99,7 @@ from app.services.errors import (
     CardNotEditableError,
     ConflictError,
     DiscoverAgentMissingError,
+    EpicCardAgentForbiddenError,
     EpicCompletionBlockedError,
     JobRunningError,
     NotFoundError,
@@ -610,6 +611,8 @@ class Orchestrator:
         """
         if card.is_archived:
             raise CardNotEditableError("Archived cards cannot be edited")
+        if card.type == CardType.EPIC and enabled:
+            raise EpicCardAgentForbiddenError("Cards do tipo Épico não permitem execução de agentes.")
         card.agentic_execution = enabled
         if not enabled and card.status in QUEUE_CARD_STATUSES:
             # D4: turning it off while the card waits cancels the wait; it goes idle in the current
@@ -639,6 +642,12 @@ class Orchestrator:
         `idle` in its column (and leaves the queue, if it was in it). Manual retry, restart and the queue
         drain pass `origin="manual"` and keep running agents (D3, D17).
         """
+        if card.type == CardType.EPIC:
+            if card.column == FINAL_KEY:
+                await self.archive_card(session, card)
+            else:
+                await self._skip_automatic_execution(session, card)
+            return
         if card.resume_step_index is not None:
             if origin == "auto" and not card.agentic_execution:
                 await self._skip_automatic_execution(session, card)
@@ -1185,6 +1194,8 @@ class Orchestrator:
     async def retry_card(
         self, session: AsyncSession, card: TaskCard, *, requested_by: uuid.UUID | None = None
     ) -> TaskCard:
+        if card.type == CardType.EPIC:
+            raise EpicCardAgentForbiddenError(card_chain.CARD_EPIC_FORBIDDEN)
         if card.status not in RETRYABLE:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
         if requested_by is not None:
@@ -1203,6 +1214,8 @@ class Orchestrator:
         regardless of the card's agentic flag, which is left as it is. Only an idle card in a column
         with agents qualifies; the compare-and-set on `idle` keeps two clicks from dispatching twice.
         """
+        if card.type == CardType.EPIC:
+            raise EpicCardAgentForbiddenError(card_chain.CARD_EPIC_FORBIDDEN)
         if card.is_archived:
             raise ConflictError("Archived cards cannot run agents")
         if card.status != CardStatus.IDLE:

@@ -205,3 +205,66 @@ def test_manual_run_refuses_an_archived_card(client: TestClient) -> None:
     stored = client.get(f"{API}/cards/{card['id']}").json()
     assert stored["is_archived"] is True
     assert _runs(card["id"]) == []
+
+
+def test_epic_card_move_to_agent_column_stays_idle_without_job_or_queue(client: TestClient) -> None:
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = _create(client, project["id"], type="epic")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        moved = client.post(f"{API}/cards/{card['id']}/move", json={"column": "doing"})
+        assert moved.status_code == 200, moved.text
+        messages = sync_runner(runner)
+
+    assert _dispatches(messages) == []
+    stored = moved.json()
+    assert stored["column"] == "doing"
+    assert stored["status"] == "idle"
+    assert stored["current_job_id"] is None
+    assert _runs(card["id"]) == []
+
+
+def test_epic_card_move_to_final_column_archives_without_pr_merge(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"], type="epic")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        moved = client.post(f"{API}/cards/{card['id']}/move", json={"column": "production"})
+        assert moved.status_code == 200, moved.text
+        messages = sync_runner(runner)
+
+    assert _dispatches(messages) == []
+    stored = moved.json()
+    assert stored["column"] == "production"
+    assert stored["is_archived"] is True
+    assert stored["status"] == "success"
+    assert _runs(card["id"]) == []
+
+
+def test_epic_card_manual_run_returns_409(client: TestClient) -> None:
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = _create(client, project["id"], type="epic")
+    set_card(card["id"], column="doing", status="idle")
+
+    response = client.post(f"{API}/cards/{card['id']}/run")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "epic_card_agent_forbidden"
+    assert _runs(card["id"]) == []
+
+
+def test_epic_card_agentic_execution_patch_rejects_true_and_allows_false(client: TestClient) -> None:
+    project = make_project(client)
+    card = _create(client, project["id"], type="epic")
+
+    enable = client.patch(f"{API}/cards/{card['id']}/agentic-execution", json={"agentic_execution": True})
+    assert enable.status_code == 409, enable.text
+    assert enable.json()["code"] == "epic_card_agent_forbidden"
+
+    disable = client.patch(f"{API}/cards/{card['id']}/agentic-execution", json={"agentic_execution": False})
+    assert disable.status_code == 200, disable.text
+    assert disable.json()["agentic_execution"] is False
