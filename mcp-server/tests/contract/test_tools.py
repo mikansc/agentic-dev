@@ -234,6 +234,13 @@ EPIC_CALLS = [
     ),
     Call("create_epic", {"project_id": P, "title": "Auth"}, "POST", f"/projects/{P}/epics", body={"title": "Auth"}),
     Call(
+        "create_epic",
+        {"project_id": P, "title": "Auth", "board_id": "b1"},
+        "POST",
+        f"/projects/{P}/epics",
+        body={"title": "Auth", "board_id": "b1"},
+    ),
+    Call(
         "archive_epic",
         {"project_id": P, "epic_id": E, "reason": "Substituído", "confirm": True},
         "POST",
@@ -590,6 +597,14 @@ DISCOVER_CALLS = [
         "POST",
         f"/ideas/{I}/confirm",
         body={"title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login"},
+        response={"idea": {}, "epic_id": E},
+    ),
+    Call(
+        "confirm_idea",
+        {"idea_id": I, "title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login", "board_id": "b1"},
+        "POST",
+        f"/ideas/{I}/confirm",
+        body={"title": "Login", "objective": "Entrar com GitHub.", "prd": "# Login", "board_id": "b1"},
         response={"idea": {}, "epic_id": E},
     ),
     Call("discard_idea", {"idea_id": I, "confirm": True}, "POST", f"/ideas/{I}/discard"),

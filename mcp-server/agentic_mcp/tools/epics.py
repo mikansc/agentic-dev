@@ -61,7 +61,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria um épico no projeto com o PRD informado, que fica aprovado por quem cria (o primeiro gate). "
+            "Cria um épico no projeto com o PRD informado, que fica aprovado por quem cria (o primeiro gate), "
+            "e cria o card controlador (type='epic') no Backlog do quadro informado (ou do quadro padrão). "
             "Para partir de uma ideia, prefira o Discover (confirm_idea), que cria o épico com o PRD revisado. "
             "Devolve o épico criado, com o id usado nas outras operações."
         ),
@@ -71,10 +72,12 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         title: Annotated[str, Field(description="Título do épico (1 a 300 caracteres).")],
         objective: Annotated[str | None, Field(description="Objetivo do épico, em texto livre.")] = None,
         prd: Annotated[str | None, Field(description="PRD do épico em markdown.")] = None,
+        board_id: BoardRef = None,
     ) -> dict[str, Any]:
-        result: dict[str, Any] = await client.post(
-            f"/projects/{project_id}/epics", json={"title": title, "objective": objective, "prd": prd}
-        )
+        body: dict[str, Any] = {"title": title, "objective": objective, "prd": prd}
+        if board_id is not None:
+            body["board_id"] = await resolve_board(client, project_id, board_id)
+        result: dict[str, Any] = await client.post(f"/projects/{project_id}/epics", json=body)
         return result
 
     @tool(
