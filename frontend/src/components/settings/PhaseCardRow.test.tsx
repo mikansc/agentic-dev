@@ -62,3 +62,31 @@ describe('PhaseCardRow handoff icons (feature 027)', () => {
     expect(iconNames('done')).toEqual(['Coluna fixa', 'Avança automaticamente', 'Produz handoff', 'Consome handoff']);
   });
 });
+
+describe('PhaseCardRow drag handle', () => {
+  it('exposes the reorder handle on free columns only', () => {
+    setup([item('backlog', true), item('doing', false), item('done', true)]);
+    const handle = card('doing').getByRole('button', { name: 'Reordenar doing' });
+    expect(handle).toHaveAttribute('aria-disabled', 'false');
+    expect(card('backlog').queryByRole('button', { name: /Reordenar/ })).not.toBeInTheDocument();
+  });
+
+  it('disables the handle when the structure is locked', () => {
+    renderWithProviders(
+      <PhaseCardRow
+        phases={[item('doing', false)]}
+        noun={COLUMN_NOUN}
+        disabledStructure
+        pendingKeys={new Set()}
+        stepsByKey={{}}
+        agents={[]}
+        onEdit={vi.fn()}
+        onRemove={vi.fn()}
+        onMove={vi.fn()}
+        onStepsChange={vi.fn()}
+        onOpenAgents={vi.fn()}
+      />,
+    );
+    expect(card('doing').getByRole('button', { name: 'Reordenar doing' })).toHaveAttribute('aria-disabled', 'true');
+  });
+});
