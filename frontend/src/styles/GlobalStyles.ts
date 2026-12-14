@@ -8,7 +8,7 @@ export const GlobalStyles = createGlobalStyle`
     background: ${({ theme }) => theme.colors.bg};
     color: ${({ theme }) => theme.colors.text};
     font-family: ${({ theme }) => theme.font.body};
-    font-size: 14px;
+    font-size: ${({ theme }) => theme.fontSize.base};
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }

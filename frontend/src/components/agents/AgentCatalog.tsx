@@ -6,6 +6,7 @@ import { useCurrentUsername } from '../../hooks/useCurrentUsername';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView, type AgentCatalogView } from '../../services/preferences';
+import { down } from '../../styles/theme';
 import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
 import {
   Badge,
@@ -36,10 +37,10 @@ const List = styled.ul<{ $view: ViewMode }>`
   flex-direction: column;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: ${({ theme }) => theme.space(2)};
-  @media (max-width: 1100px) {
+  ${down('xl')} {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  @media (max-width: 760px) {
+  ${down('md')} {
     grid-template-columns: minmax(0, 1fr);
   }
 `;

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { Search, X } from 'lucide-react';
 import styled, { css } from 'styled-components';
+import { down } from '../../styles/theme';
 
 /** Props puramente de estilo compartilhadas pelos campos de texto. */
 export interface FieldStyleProps {
@@ -275,7 +276,7 @@ export const FormGrid = styled.div<FormGridProps>`
   display: grid;
   grid-template-columns: repeat(${({ $columns = 2 }) => $columns}, minmax(0, 1fr));
   gap: ${({ theme }) => theme.space(3)};
-  @media (max-width: 640px) {
+  ${down('sm')} {
     grid-template-columns: 1fr;
   }
 `;
