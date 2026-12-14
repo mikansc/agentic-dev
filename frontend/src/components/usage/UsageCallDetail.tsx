@@ -81,16 +81,24 @@ function StepItem({ step }: { step: AgentCallStep }) {
   );
 }
 
+const SummaryHeading = styled.h2`
+  margin: 0;
+`;
+
+const StepsHeading = styled.h3`
+  margin: 0;
+`;
+
 export function CallDetailView({ call, projectId }: { call: AgentCallDetail; projectId: string }) {
   const tag = callStateTag(call.state);
   return (
     <>
       <Panel aria-label="Resumo da chamada">
         <Row $gap={2}>
-          <h2 style={{ margin: 0 }}>
+          <SummaryHeading>
             {call.agent_name}
             {call.agent_version !== null && ` v${call.agent_version}`}
-          </h2>
+          </SummaryHeading>
           {tag}
         </Row>
         <DescriptionList $layout="grid">
@@ -134,12 +142,12 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
           </div>
         </DescriptionList>
         {call.state === 'partial' && (
-          <Text as="p" $tone="warning" role="status" style={{ margin: 0 }}>
+          <Text as="p" $tone="warning" role="status">
             Chamada interrompida antes do resultado final: os passos coletados estão abaixo e o custo não foi calculado.
           </Text>
         )}
         {call.state === 'none' && (
-          <Text as="p" $tone="warning" role="status" style={{ margin: 0 }}>
+          <Text as="p" $tone="warning" role="status">
             Esta chamada não tem dados de consumo.
           </Text>
         )}
@@ -175,7 +183,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
         </Panel>
       )}
       <Panel aria-label="Passos">
-        <h3 style={{ margin: 0 }}>Passos</h3>
+        <StepsHeading>Passos</StepsHeading>
         {!call.steps_reported ? (
           <Muted>sem detalhe por passo</Muted>
         ) : call.steps.length === 0 ? (

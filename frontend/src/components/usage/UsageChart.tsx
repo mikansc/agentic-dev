@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { useTheme } from 'styled-components';
+import styled, { useTheme } from 'styled-components';
 import { Panel, SectionHeader, SegmentedControl } from '../../components/ui';
 import type { UsageAgentRow, UsageGranularity, UsageSummary } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
@@ -16,6 +16,11 @@ function bucketLabel(start: string, granularity: UsageGranularity): string {
   }
   return granularity === 'week' ? `sem. ${day}/${month}` : `${day}/${month}`;
 }
+
+const ChartContainer = styled.div`
+  width: 100%;
+  height: 280px;
+`;
 
 /** Cost (or tokens) per day, week or month, stacked by the period's top five agents plus "Outros". */
 export default function UsageChart({ summary }: { summary: UsageSummary }) {
@@ -46,7 +51,7 @@ export default function UsageChart({ summary }: { summary: UsageSummary }) {
           />
         }
       />
-      <div style={{ width: '100%', height: 280 }}>
+      <ChartContainer>
         <ResponsiveContainer>
           <BarChart data={data} margin={{ top: 16, right: 8, left: 8, bottom: 0 }}>
             <CartesianGrid stroke={theme.colors.border} vertical={false} />
@@ -73,7 +78,7 @@ export default function UsageChart({ summary }: { summary: UsageSummary }) {
             ))}
           </BarChart>
         </ResponsiveContainer>
-      </div>
+      </ChartContainer>
     </Panel>
   );
 }

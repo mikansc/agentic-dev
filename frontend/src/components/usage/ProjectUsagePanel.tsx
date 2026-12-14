@@ -48,11 +48,11 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
       )}
       {data && data.data_since !== null && (
         <>
-          <Muted as="p" style={{ margin: 0 }}>
+          <Muted as="p">
             Dados disponíveis desde {formatDay(data.data_since)}.
           </Muted>
           {data.totals.no_data_runs > 0 && (
-            <Text as="p" $size="sm" $tone="warning" role="status" style={{ margin: 0 }}>
+            <Text as="p" $size="sm" $tone="warning" role="status">
               {data.totals.no_data_runs === 1
                 ? '1 execução sem dados de uso'
                 : `${data.totals.no_data_runs} execuções sem dados de uso`}{' '}
