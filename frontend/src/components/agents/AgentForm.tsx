@@ -10,14 +10,18 @@ import {
   Button,
   ChoiceCard,
   ErrorText,
+  Fieldset,
   FormGrid,
   Input,
+  InsetCard,
   Label,
+  Markdown,
   Modal,
   Muted,
   Row,
   Select,
   Stack,
+  Tabs,
   TextArea,
 } from '../ui';
 import { isCliHarness } from '../settings/modelRules';
@@ -96,13 +100,14 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
     },
   });
 
+  const invalid = !form.name.trim() || !form.prompt.trim();
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (invalid) return;
     const skills = skillsText.split(',').map((s) => s.trim()).filter(Boolean);
     // Without a model the API rejects an effort, so the field also saves empty (D12).
     save.mutate({ ...form, skills, name: form.name.trim(), effort: selectedModel ? form.effort : null });
   };
-  const invalid = !form.name.trim() || !form.prompt.trim();
   const title = agent ? `${duplicate ? 'Duplicar' : 'Editar'} agente — ${agent.name}` : 'Novo agente';
 
   return (
@@ -153,10 +158,41 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               placeholder="O que este agente faz"
             />
           </Label>
-          <Label>
-            Prompt
-            <TextArea rows={8} value={form.prompt} onChange={(e) => set('prompt', e.target.value)} required />
-          </Label>
+          <Fieldset>
+            <legend>Prompt</legend>
+            <Tabs
+              label="Modo do prompt"
+              panelId="agent-prompt-panel"
+              tabs={[
+                {
+                  id: 'prompt',
+                  label: 'Prompt',
+                  content: (
+                    <TextArea
+                      aria-label="Prompt"
+                      rows={8}
+                      value={form.prompt}
+                      onChange={(e) => set('prompt', e.target.value)}
+                      required
+                    />
+                  ),
+                },
+                {
+                  id: 'preview',
+                  label: 'Preview',
+                  content: (
+                    <InsetCard data-testid="agent-prompt-preview" $minHeight={180}>
+                      {form.prompt.trim() ? (
+                        <Markdown>{form.prompt}</Markdown>
+                      ) : (
+                        <Muted>Nenhum prompt informado.</Muted>
+                      )}
+                    </InsetCard>
+                  ),
+                },
+              ]}
+            />
+          </Fieldset>
           <Label>
             Skills (separadas por vírgula)
             <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />

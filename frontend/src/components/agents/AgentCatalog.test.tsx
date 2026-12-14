@@ -93,7 +93,7 @@ describe('AgentCatalog', () => {
     await user.click(await screen.findByRole('button', { name: /novo agente/i }));
     expect(screen.getByLabelText('Pode gravar no repositório')).not.toBeChecked();
     await user.type(screen.getByLabelText('Nome'), 'Analyst');
-    await user.type(screen.getByLabelText('Prompt'), 'Gather requirements');
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Gather requirements');
     await user.type(screen.getByLabelText(/skills/i), 'docs, search');
     await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -143,7 +143,7 @@ describe('AgentCatalog', () => {
 
       await user.click(await screen.findByRole('button', { name: /novo agente/i }));
       await user.type(screen.getByLabelText('Nome'), 'Analyst');
-      await user.type(screen.getByLabelText('Prompt'), 'x');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'x');
       await screen.findByRole('option', { name: 'Opus Principal · claude' });
       await user.selectOptions(screen.getByLabelText('Modelo'), 'opus');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
@@ -172,7 +172,7 @@ describe('AgentCatalog', () => {
 
       await user.click(await screen.findByRole('button', { name: /novo agente/i }));
       await user.type(screen.getByLabelText('Nome'), 'Analyst');
-      await user.type(screen.getByLabelText('Prompt'), 'x');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'x');
       await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
       await user.selectOptions(screen.getByLabelText('Modelo'), 'sonnet');
       expect(screen.getByRole('status')).toBeInTheDocument();
@@ -258,7 +258,7 @@ describe('AgentCatalog', () => {
       expect(screen.getByRole('dialog', { name: 'Duplicar agente — [downstream] Desenvolvedor' })).toBeInTheDocument();
       expect(screen.getByLabelText('Nome')).toHaveValue('[downstream] Desenvolvedor - duplicado');
       expect(screen.getByLabelText('Descrição')).toHaveValue('Implementa a tarefa');
-      expect(screen.getByLabelText('Prompt')).toHaveValue('Implemente a tarefa do card');
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Implemente a tarefa do card');
       expect(screen.getByLabelText(/skills/i)).toHaveValue('code, git');
       expect(screen.getByLabelText('Modelo')).toHaveValue('opus');
       expect(screen.getByLabelText('Pode gravar no repositório')).toBeChecked();
@@ -304,7 +304,7 @@ describe('AgentCatalog', () => {
 
     await user.click(await screen.findByRole('button', { name: /novo agente/i }));
     await user.type(screen.getByLabelText('Nome'), 'Reviewer');
-    await user.type(screen.getByLabelText('Prompt'), 'x');
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'x');
     await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
     expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Agent name already in use');

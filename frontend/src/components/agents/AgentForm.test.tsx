@@ -43,7 +43,7 @@ describe('AgentForm', () => {
       expect(screen.getByRole('dialog', { name: 'Duplicar agente — [downstream] Desenvolvedor' })).toBeInTheDocument();
       expect(screen.getByLabelText('Nome')).toHaveValue('[downstream] Desenvolvedor - duplicado');
       expect(screen.getByLabelText('Descrição')).toHaveValue('Implementa a tarefa');
-      expect(screen.getByLabelText('Prompt')).toHaveValue('Implemente a tarefa do card');
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Implemente a tarefa do card');
       expect(screen.getByLabelText(/skills/i)).toHaveValue('code, git');
       expect(screen.getByLabelText('Modelo')).toHaveValue('opus');
       expect(screen.getByLabelText('Pode gravar no repositório')).toBeChecked();
@@ -166,7 +166,7 @@ describe('AgentForm', () => {
       expect(screen.queryByRole('option', { name: /Gemini Flash/ })).not.toBeInTheDocument();
 
       await user.type(screen.getByLabelText('Nome'), 'Coder Agy');
-      await user.type(screen.getByLabelText('Prompt'), 'Implemente o card');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Implemente o card');
       await user.selectOptions(select, 'neon');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -186,7 +186,7 @@ describe('AgentForm', () => {
 
     async function fillRequiredFields() {
       await user.type(screen.getByLabelText('Nome'), 'Analista');
-      await user.type(screen.getByLabelText('Prompt'), 'Analise o card');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Analise o card');
     }
 
     it('lists the default option plus the levels of the chosen model and sends the effort', async () => {
@@ -281,6 +281,69 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'restricted', effort: null });
+    });
+  });
+
+  describe('preview em markdown do prompt', () => {
+    it('starts on the Prompt tab and renders Markdown when switching to Preview', async () => {
+      const agent = makeAgent({
+        name: 'Revisor',
+        prompt: '# Instruções\n\nRevise **todos** os arquivos:\n\n- Segurança\n- Testes',
+      });
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />);
+
+      const promptTab = screen.getByRole('tab', { name: 'Prompt' });
+      const previewTab = screen.getByRole('tab', { name: 'Preview' });
+      expect(promptTab).toHaveAttribute('aria-selected', 'true');
+      expect(previewTab).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toBeInTheDocument();
+      expect(screen.queryByTestId('agent-prompt-preview')).not.toBeInTheDocument();
+
+      await user.click(previewTab);
+
+      expect(previewTab).toHaveAttribute('aria-selected', 'true');
+      expect(promptTab).toHaveAttribute('aria-selected', 'false');
+      expect(screen.queryByRole('textbox', { name: 'Prompt' })).not.toBeInTheDocument();
+      const preview = screen.getByTestId('agent-prompt-preview');
+      expect(preview).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Instruções' })).toBeInTheDocument();
+      expect(screen.getByText('todos').tagName).toBe('STRONG');
+      expect(screen.getByText('Segurança')).toBeInTheDocument();
+    });
+
+    it('shows an empty-state message in Preview when the prompt is blank and disables submit', async () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+
+      await user.type(screen.getByLabelText('Nome'), 'Novo agente');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), '   ');
+      await user.click(screen.getByRole('tab', { name: 'Preview' }));
+
+      expect(screen.getByTestId('agent-prompt-preview')).toHaveTextContent('Nenhum prompt informado.');
+      expect(screen.queryByTestId('markdown')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /salvar agente/i })).toBeDisabled();
+    });
+
+    it('preserves the edited prompt when switching between Prompt and Preview and saves from Preview', async () => {
+      const agent = makeAgent({ id: 'a1', name: 'Coder', prompt: 'Prompt inicial' });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={onClose} />);
+
+      const textarea = screen.getByRole('textbox', { name: 'Prompt' });
+      await user.clear(textarea);
+      await user.type(textarea, '## Novo prompt');
+
+      await user.click(screen.getByRole('tab', { name: 'Preview' }));
+      expect(screen.getByRole('heading', { level: 2, name: 'Novo prompt' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('tab', { name: 'Prompt' }));
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('## Novo prompt');
+
+      await user.click(screen.getByRole('tab', { name: 'Preview' }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', 'a1', expect.objectContaining({ prompt: '## Novo prompt' }));
+      expect(onClose).toHaveBeenCalled();
     });
   });
 });
