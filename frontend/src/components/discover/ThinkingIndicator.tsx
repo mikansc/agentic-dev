@@ -2,7 +2,7 @@ import { Square } from 'lucide-react';
 import styled, { keyframes } from 'styled-components';
 import { useDiscoverLog } from '../../hooks/useDiscoverLog';
 import type { IdeaTurn, IdeaTurnKind } from '../../types/api';
-import { Button, Disclosure, Row } from '../ui';
+import { Button, Disclosure, Row, Text } from '../ui';
 import { HarnessBadge } from '../agents/AgentCatalog';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
 
@@ -11,9 +11,7 @@ const blink = keyframes`
   40% { opacity: 1; }
 `;
 
-const Thinking = styled.span`
-  color: ${({ theme }) => theme.colors.textMuted};
-  font-size: ${({ theme }) => theme.fontSize.md};
+const Thinking = styled(Text).attrs({ $tone: 'muted', $size: 'md' })`
   span {
     display: inline-block;
     animation: ${blink} 1.4s infinite both;

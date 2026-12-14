@@ -14,19 +14,15 @@ import { FastForward, FileInput, FileOutput, GripVertical, Lock, MoreHorizontal,
 import { useRef, useState } from 'react';
 import styled from 'styled-components';
 import type { Agent } from '../../types/api';
-import { Button, ConfirmDialog, DragHandle, DropdownItem, DropdownMenu, InsetCard, Muted, Row, Text } from '../ui';
+import { Button, ConfirmDialog, DragHandle, DropdownItem, DropdownMenu, InsetCard, Muted, PlainList, Row, Text } from '../ui';
 import { StepList } from './PipelineBox';
 import type { StepDraft } from './StepEditor';
 
-const CardRow = styled.ol`
-  list-style: none;
-  margin: 0;
+const CardRow = styled(PlainList).attrs({ as: 'ol', $inline: true, $gap: 2 })`
   padding: 2px 2px ${({ theme }) => theme.space(2)};
-  display: flex;
   flex-wrap: nowrap;
   align-items: flex-start;
   overflow-x: auto;
-  gap: ${({ theme }) => theme.space(2)};
 `;
 
 const Card = styled(InsetCard)<{ $pending?: boolean }>`
@@ -36,10 +32,9 @@ const Card = styled(InsetCard)<{ $pending?: boolean }>`
   opacity: ${({ $pending }) => ($pending ? 0.7 : 1)};
 `;
 
-const LockIcon = styled.span`
+const LockIcon = styled(Text).attrs({ $tone: 'muted' })`
   display: inline-flex;
   padding: 2px;
-  color: ${({ theme }) => theme.colors.textMuted};
 `;
 
 /** An item of the row: a board column (feature 026). The row was first written for the delivery phases,

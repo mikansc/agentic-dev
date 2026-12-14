@@ -7,7 +7,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { LOGIN_PATH, SETTINGS_LABEL, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
 import { redirectTo } from '../../services/navigation';
-import { Avatar, DropdownItem, DropdownMenu, DropdownSeparator, MenuAnchor, MenuTrigger } from '../ui';
+import { Avatar, DropdownItem, DropdownMenu, DropdownSeparator, MenuAnchor, MenuTrigger, Stack } from '../ui';
 
 /** Navbar chrome: the avatar anchor must not shrink along with the account name. */
 const Anchor = styled(MenuAnchor)`
@@ -24,9 +24,7 @@ const AvatarTrigger = styled(MenuTrigger)`
   &:hover { border-color: transparent; }
 `;
 
-const Who = styled.div`
-  display: flex;
-  flex-direction: column;
+const Who = styled(Stack)`
   gap: 2px;
   padding: 8px 10px;
   strong { font-size: ${({ theme }) => theme.fontSize.md}; }

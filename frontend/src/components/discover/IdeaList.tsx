@@ -10,7 +10,7 @@ import { IdeaStatusBadge } from './IdeaStatusBadge';
 
 const PAGE = 50;
 
-const IdeasHeading = styled.h2`
+const IdeasHeading = styled(Text).attrs({ as: 'h2' })`
   margin: 0 0 ${({ theme }) => theme.space(2)};
   font-size: ${({ theme }) => theme.fontSize.lg};
 `;

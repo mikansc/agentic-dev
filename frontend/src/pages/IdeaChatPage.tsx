@@ -42,12 +42,9 @@ const Layout = styled.div`
   }
 `;
 
-const ChatColumn = styled.div`
+const ChatColumn = styled(Stack).attrs({ $gap: 4 })`
   grid-area: chat;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(4)};
 `;
 
 const CONFLICT_TEXT: Record<string, string> = {

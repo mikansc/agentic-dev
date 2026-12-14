@@ -2,14 +2,12 @@ import { useDroppable } from '@dnd-kit/core';
 import { Bot, FastForward } from 'lucide-react';
 import styled from 'styled-components';
 import type { BoardColumn, PipelineStep, TaskCard } from '../../types/api';
-import { Badge, Muted, PlainList, Row, Text, Tooltip } from '../ui';
+import { Badge, Muted, PlainList, Row, Stack, Text, Tooltip } from '../ui';
 import { Card } from './Card';
 
-const Wrapper = styled.div<{ $over: boolean }>`
+const Wrapper = styled(Stack).attrs({ $gap: 0 })<{ $over: boolean }>`
   flex: 1 0 220px;
   min-width: 220px;
-  display: flex;
-  flex-direction: column;
   background: ${({ theme, $over }) => ($over ? theme.colors.primaryMuted : theme.colors.surface)};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.md};

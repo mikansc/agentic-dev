@@ -22,12 +22,7 @@ import { down } from '../styles/theme';
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
 
 /** One row, one primary action: the board selector on the left, "Novo card" as the single focal action (F7). */
-const HeaderRow = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(3)};
+const HeaderRow = styled(Row).attrs({ $justify: 'space-between', $gap: 3 })`
   /* On phones, pin the primary action to the bottom of the viewport so it sits in the thumb zone (F17). */
   ${down('sm')} {
     position: sticky;

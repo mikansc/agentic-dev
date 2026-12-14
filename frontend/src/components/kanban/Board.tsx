@@ -17,7 +17,7 @@ import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { ColumnKey, TaskCard } from '../../types/api';
-import { Button, ConfirmDialog, ErrorText, LoadingState } from '../ui';
+import { Button, ConfirmDialog, ErrorText, LoadingState, Row } from '../ui';
 import { useShell, type CommandAction } from '../layout/ShellContext';
 import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
@@ -27,18 +27,14 @@ const DragOverlayCard = styled(CardBox)`
   cursor: grabbing;
 `;
 
-const Columns = styled.div`
-  display: flex;
-  gap: ${({ theme }) => theme.space(3)};
+const Columns = styled(Row).attrs({ $gap: 3, $align: 'stretch', $wrap: false })`
   overflow-x: auto;
   padding-bottom: ${({ theme }) => theme.space(2)};
   /* Compact enough that an idle board reads as healthy, not as a wall of empty columns (feature 037, F6). */
   min-height: 320px;
 `;
 
-const SelectionBar = styled.div`
-  display: flex;
-  justify-content: flex-end;
+const SelectionBar = styled(Row).attrs({ $justify: 'flex-end' })`
   margin-bottom: ${({ theme }) => theme.space(2)};
 `;
 
