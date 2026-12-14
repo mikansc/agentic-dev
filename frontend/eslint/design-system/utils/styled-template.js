@@ -95,6 +95,46 @@ export function isStyledBaseExpression(expr, imports) {
   return false;
 }
 
+const HELPER_CHAIN_METHODS = new Set(['attrs', 'withConfig', 'shouldForwardProp']);
+
+/**
+ * Retorna o nome da tag HTML quando a expressão é `styled.<tag>` (incluindo
+ * `.attrs(...)`, `.withConfig(...)` e `.shouldForwardProp(...)`), ou `null`
+ * para `styled(Component)` e outras expressões.
+ *
+ * @param {import('estree').Expression | null | undefined} expr
+ * @param {{ styledNames: Set<string> }} imports
+ * @returns {string | null}
+ */
+export function getStyledHtmlTag(expr, imports) {
+  if (!expr) {
+    return null;
+  }
+
+  if (expr.type === 'MemberExpression') {
+    if (
+      !expr.computed &&
+      expr.object.type === 'Identifier' &&
+      imports.styledNames.has(expr.object.name) &&
+      expr.property.type === 'Identifier'
+    ) {
+      return expr.property.name.toLowerCase();
+    }
+    return null;
+  }
+
+  if (
+    expr.type === 'CallExpression' &&
+    expr.callee.type === 'MemberExpression' &&
+    expr.callee.property.type === 'Identifier' &&
+    HELPER_CHAIN_METHODS.has(expr.callee.property.name)
+  ) {
+    return getStyledHtmlTag(expr.callee.object, imports);
+  }
+
+  return null;
+}
+
 /**
  * Classifica a tag de um `TaggedTemplateExpression` do `styled-components`.
  *
@@ -225,14 +265,17 @@ export function stripCssComments(cssText) {
  * respeitando blocos aninhados (`&:hover { ... }`, `@media { ... }`), parênteses e strings.
  *
  * @param {string} rawCssText
+ * @param {{ rootOnly?: boolean }} [options]
  * @returns {Array<{ property: string, value: string, start: number, end: number }>}
  */
-export function scanCssDeclarations(rawCssText) {
+export function scanCssDeclarations(rawCssText, options = {}) {
+  const { rootOnly = false } = options;
   const clean = stripCssComments(rawCssText);
   const declarations = [];
 
   let statementStart = 0;
   let parenDepth = 0;
+  let braceDepth = 0;
   let quote = null;
 
   const flushStatement = (endIdx) => {
@@ -297,14 +340,51 @@ export function scanCssDeclarations(rawCssText) {
       continue;
     }
 
-    if (parenDepth === 0 && (ch === ';' || ch === '{' || ch === '}')) {
-      flushStatement(i);
+    if (parenDepth === 0) {
+      if (ch === '{') {
+        if (rootOnly) {
+          statementStart = i + 1;
+        } else {
+          flushStatement(i);
+        }
+        braceDepth += 1;
+        continue;
+      }
+
+      if (ch === '}') {
+        if (!rootOnly || braceDepth === 0) {
+          flushStatement(i);
+        } else {
+          statementStart = i + 1;
+        }
+        braceDepth = Math.max(0, braceDepth - 1);
+        continue;
+      }
+
+      if (ch === ';') {
+        if (!rootOnly || braceDepth === 0) {
+          flushStatement(i);
+        } else {
+          statementStart = i + 1;
+        }
+      }
     }
   }
 
-  if (statementStart < clean.length) {
+  if (statementStart < clean.length && (!rootOnly || braceDepth === 0)) {
     flushStatement(clean.length);
   }
 
   return declarations;
+}
+
+/**
+ * Extrai apenas declarações CSS no escopo raiz (`braceDepth === 0`),
+ * ignorando declarações dentro de seletores filhos ou `@media`.
+ *
+ * @param {string} rawCssText
+ * @returns {Array<{ property: string, value: string, start: number, end: number }>}
+ */
+export function scanRootCssDeclarations(rawCssText) {
+  return scanCssDeclarations(rawCssText, { rootOnly: true });
 }

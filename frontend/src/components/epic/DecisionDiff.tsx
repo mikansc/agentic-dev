@@ -1,11 +1,12 @@
 import styled from 'styled-components';
 import type { TechDecisionVersion } from '../../types/api';
 import { lineDiff } from '../../utils/lineDiff';
-import { CodeBlock } from '../ui';
+import { CodeBlock, Text } from '../ui';
 
-const Line = styled.span<{ $type: 'same' | 'add' | 'del' }>`
+const Line = styled(Text)<{ $type: 'same' | 'add' | 'del' }>`
   display: block;
   white-space: pre-wrap;
+  font-size: inherit;
   color: ${({ $type, theme }) =>
     $type === 'add' ? theme.colors.success : $type === 'del' ? theme.colors.danger : theme.colors.textMuted};
 `;

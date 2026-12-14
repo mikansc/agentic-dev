@@ -1800,9 +1800,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/auth/UserMenu.tsx": {
-    "mtime": 1797252611.7821941,
-    "seen": 1797252672.7061481,
-    "ast_hash": "7d416fe9837e450ef74a249d105969bb",
+    "mtime": 1797252948.155721,
+    "seen": 1797253004.35332,
+    "ast_hash": "3f0d521e47bc8eba1a4d62e5ab0d9a3e",
     "semantic_hash": ""
   },
   "frontend/src/components/boards/BoardColumnsEditor.tsx": {
@@ -1872,9 +1872,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/discover/IdeaList.tsx": {
-    "mtime": 1797252100.9322257,
-    "seen": 1797252672.706157,
-    "ast_hash": "c48b392a36957d3bc881c59e43677dd8",
+    "mtime": 1797252923.1454468,
+    "seen": 1797253004.353579,
+    "ast_hash": "448461c125089c4b274f52807a3c95b8",
     "semantic_hash": ""
   },
   "frontend/src/components/discover/IdeaSideCard.tsx": {
@@ -1968,9 +1968,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/discover/ThinkingIndicator.tsx": {
-    "mtime": 1797252100.9357882,
-    "seen": 1797252672.7061691,
-    "ast_hash": "d0e31b19f3c7ba7a4d7c625668d6c7b0",
+    "mtime": 1797252923.1456811,
+    "seen": 1797253004.353927,
+    "ast_hash": "fc96854552fbedda37f86c0e7ed02de6",
     "semantic_hash": ""
   },
   "frontend/src/components/discover/formatIssueIdea.test.ts": {
@@ -2040,9 +2040,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/epic/DecisionDiff.tsx": {
-    "mtime": 1797252100.9379697,
-    "seen": 1797252672.706178,
-    "ast_hash": "cdc7195c620d2f1e101f61e4019dc5c4",
+    "mtime": 1797252923.145936,
+    "seen": 1797253004.354207,
+    "ast_hash": "2b0438536c590d87baae0fb0ca9cf618",
     "semantic_hash": ""
   },
   "frontend/src/components/epic/DecisionList.tsx": {
@@ -2184,9 +2184,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/Board.tsx": {
-    "mtime": 1797252100.9445665,
-    "seen": 1797252672.7062001,
-    "ast_hash": "e1fd72668b705b305ba3524eff253eb8",
+    "mtime": 1797252923.1468532,
+    "seen": 1797253004.3548858,
+    "ast_hash": "5567b81b63f64bc4cf819472607d26ef",
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/BoardSelector.tsx": {
@@ -2202,9 +2202,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/Card.tsx": {
-    "mtime": 1797252100.945369,
-    "seen": 1797252672.706203,
-    "ast_hash": "b638578951e422e1b2b221c6bb336bc9",
+    "mtime": 1797252923.1471312,
+    "seen": 1797253004.354957,
+    "ast_hash": "9642f94e56b3ff309f1866b3fd553d15",
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/CardFormDialog.test.tsx": {
@@ -2232,9 +2232,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/Column.tsx": {
-    "mtime": 1797252100.9467468,
-    "seen": 1797252672.706208,
-    "ast_hash": "e0a6442a7636186fa4ec27ea15229869",
+    "mtime": 1797252923.1474438,
+    "seen": 1797253004.355074,
+    "ast_hash": "0fbabcc7f3d38cfea2ef3238f86a7109",
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/DeleteCardDialog.tsx": {
@@ -2286,9 +2286,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/layout/AppShell.tsx": {
-    "mtime": 1797252100.950583,
-    "seen": 1797252672.706215,
-    "ast_hash": "3918e9c2f3d113f343c331b4081ce554",
+    "mtime": 1797252923.1476235,
+    "seen": 1797253004.35531,
+    "ast_hash": "11811d9f64c5f6517ae8cf65a27d9294",
     "semantic_hash": ""
   },
   "frontend/src/components/layout/Navbar.test.tsx": {
@@ -2298,9 +2298,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/layout/Navbar.tsx": {
-    "mtime": 1797252521.956038,
-    "seen": 1797252672.7062201,
-    "ast_hash": "115fcd3783aea9f2e58525a08ca5db6c",
+    "mtime": 1797252948.174425,
+    "seen": 1797253004.355405,
+    "ast_hash": "3fb289a173f290ea6fad9dcf52ee977a",
     "semantic_hash": ""
   },
   "frontend/src/components/layout/ProjectLayout.test.tsx": {
@@ -2550,9 +2550,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PhaseCardRow.tsx": {
-    "mtime": 1797252611.6670396,
-    "seen": 1797252672.706259,
-    "ast_hash": "e6d6308a9cd312d183558a84d866369d",
+    "mtime": 1797252948.1329744,
+    "seen": 1797253004.356628,
+    "ast_hash": "618b81b9c748787bfae0be5561a515a9",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PhaseFormModal.test.tsx": {
@@ -2688,9 +2688,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/terminal/Terminal.tsx": {
-    "mtime": 1797252100.974376,
-    "seen": 1797252672.7062762,
-    "ast_hash": "d0ac7819217b3b6727a31a51da10dc48",
+    "mtime": 1797252923.1484663,
+    "seen": 1797253004.3571699,
+    "ast_hash": "9d695e8b072227a10cc138ad495b9cd2",
     "semantic_hash": ""
   },
   "frontend/src/components/tokens/CreateTokenDialog.tsx": {
@@ -2748,9 +2748,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/usage/UsageCallDetail.tsx": {
-    "mtime": 1797252620.9975193,
-    "seen": 1797252672.706311,
-    "ast_hash": "743eaa0b51d917688bac0a3c646cb54c",
+    "mtime": 1797252948.1928985,
+    "seen": 1797253004.35825,
+    "ast_hash": "c03f00aca47ec058ddfbd5922fd6bdd9",
     "semantic_hash": ""
   },
   "frontend/src/components/usage/UsageCallList.test.tsx": {
@@ -3090,9 +3090,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/BoardPage.tsx": {
-    "mtime": 1797252101.0005267,
-    "seen": 1797252672.706357,
-    "ast_hash": "8879a4a813888d18fe938cd5dfa7ae4e",
+    "mtime": 1797252923.1489508,
+    "seen": 1797253004.359616,
+    "ast_hash": "59ffb335e4d554cb7cb4de2c3096253b",
     "semantic_hash": ""
   },
   "frontend/src/pages/BoardsSettingsPage.test.tsx": {
@@ -3156,9 +3156,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/IdeaChatPage.tsx": {
-    "mtime": 1797252101.004804,
-    "seen": 1797252672.706366,
-    "ast_hash": "fa1e6af6028a564fedad7d408ef1b9b9",
+    "mtime": 1797252923.1491961,
+    "seen": 1797253004.359877,
+    "ast_hash": "bdbebf66b6ce56af439d15535effc29b",
     "semantic_hash": ""
   },
   "frontend/src/pages/IdeaReviewPage.test.tsx": {
@@ -7002,9 +7002,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/discover/ChatBubbleSurface.tsx": {
-    "mtime": 1797252100.930244,
-    "seen": 1797252672.706152,
-    "ast_hash": "bdaab57e0cda4095e692b6fba298b45b",
+    "mtime": 1797252923.1452076,
+    "seen": 1797253004.353416,
+    "ast_hash": "ac3c1602b50e41d6396a4b37aa155d6d",
     "semantic_hash": ""
   },
   "frontend/src/components/tokens/TokenRevealDialog.test.tsx": {
@@ -7398,9 +7398,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/layout/CommandPalette.tsx": {
-    "mtime": 1797252620.9275196,
-    "seen": 1797252672.706217,
-    "ast_hash": "fc5e93845a54695a517ed3be1c079ca2",
+    "mtime": 1797252923.1477737,
+    "seen": 1797253004.3553338,
+    "ast_hash": "09fedaa169038fd6efa4dd1de8195719",
     "semantic_hash": ""
   },
   "frontend/src/components/layout/LocationBar.test.tsx": {
@@ -7680,9 +7680,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/kanban/CardTypeChip.tsx": {
-    "mtime": 1797252621.0242317,
-    "seen": 1797252672.7062058,
-    "ast_hash": "39cd9c9fa381c101f618357270ab3329",
+    "mtime": 1797252948.2114742,
+    "seen": 1797253004.35505,
+    "ast_hash": "9b2658dfe2f222456e939f36943e8b45",
     "semantic_hash": ""
   },
   "docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md": {
@@ -8418,15 +8418,15 @@
     "semantic_hash": ""
   },
   "frontend/eslint.config.js": {
-    "mtime": 1797252653.2891865,
-    "seen": 1797252672.706124,
-    "ast_hash": "91d4cc54d607d16684fdbb5498449905",
+    "mtime": 1797252948.0936556,
+    "seen": 1797253004.3527281,
+    "ast_hash": "48a489201ed2b562383799d9f058714c",
     "semantic_hash": ""
   },
   "frontend/eslint/design-system/index.js": {
-    "mtime": 1797252493.160275,
-    "seen": 1797252672.706125,
-    "ast_hash": "c6b2bba164ff50fd9f87a0ef9597f113",
+    "mtime": 1797252948.1125207,
+    "seen": 1797253004.352729,
+    "ast_hash": "28fccf85a1a51bcb34f1afb6b930ff20",
     "semantic_hash": ""
   },
   "frontend/eslint/design-system/rules/no-disallowed-css-effects.js": {
@@ -8454,15 +8454,15 @@
     "semantic_hash": ""
   },
   "frontend/eslint/design-system/utils/styled-template.js": {
-    "mtime": 1797252100.921431,
-    "seen": 1797252672.706134,
-    "ast_hash": "f45969c6b1c6d0c542b5c9333f95de95",
+    "mtime": 1797252923.1443326,
+    "seen": 1797253004.352927,
+    "ast_hash": "1baf11e7636440d5b5a7f602c123ba63",
     "semantic_hash": ""
   },
   "frontend/eslint/design-system/utils/styled-template.test.js": {
-    "mtime": 1797252100.9215953,
-    "seen": 1797252672.706135,
-    "ast_hash": "5c79cd1fbe0396b8c12b9269f39bcb6a",
+    "mtime": 1797252923.144655,
+    "seen": 1797253004.352928,
+    "ast_hash": "8b2784f263a32da6f1864f5bc7b672e3",
     "semantic_hash": ""
   },
   "frontend/eslint/design-system/utils/ui-exports.js": {
@@ -8541,6 +8541,18 @@
     "mtime": 1797252493.1819327,
     "seen": 1797252672.7061288,
     "ast_hash": "da3d132c177534b57722b3cd6e393099",
+    "semantic_hash": ""
+  },
+  "frontend/eslint/design-system/rules/no-redundant-styled.js": {
+    "mtime": 1797252923.1436734,
+    "seen": 1797253004.35283,
+    "ast_hash": "bc6c912cb8593d9a6b594a4ac5e8a458",
+    "semantic_hash": ""
+  },
+  "frontend/eslint/design-system/rules/no-redundant-styled.test.js": {
+    "mtime": 1797252923.143859,
+    "seen": 1797253004.352831,
+    "ast_hash": "e6d5af6c098af10ac922541688f2dfc7",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

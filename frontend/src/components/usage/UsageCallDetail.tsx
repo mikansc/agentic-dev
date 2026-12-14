@@ -6,8 +6,10 @@ import {
   DescriptionList,
   ErrorText,
   InlineCode,
+  InsetCard,
   Muted,
   Panel,
+  PlainList,
   Row,
   Table,
   TableContainer,
@@ -23,33 +25,17 @@ import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage
 import { callStateTag } from './UsageCallList';
 import { callStatusLabel, ESTIMATE_LABEL, STATE_LABELS } from './labels';
 
-const Steps = styled.ol`
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(1.5)};
-`;
+const Steps = styled(PlainList).attrs({ as: 'ol', $gap: 1.5 })``;
 
-const Step = styled.li`
+const Step = styled(InsetCard).attrs({ as: 'li', $radius: 'sm', $gap: 1 })`
   list-style: none;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
   padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(1)};
   font-size: ${({ theme }) => theme.fontSize.md};
 `;
 
-const Tools = styled.ul`
-  margin: 0;
-  padding: 0;
-  display: flex;
+const Tools = styled(PlainList).attrs({ $inline: true, $gap: 1.5 })`
   flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(1.5)};
-  li { list-style: none; }
+
 `;
 
 const breakdown = (t: TokenTotals) =>

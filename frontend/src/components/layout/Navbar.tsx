@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router';
 import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
 import { down } from '../../styles/theme';
-import { Button } from '../ui';
+import { Button, Row } from '../ui';
 import { UserMenu } from '../auth/UserMenu';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
@@ -28,10 +28,7 @@ const Bar = styled.header`
   }
 `;
 
-const Center = styled.div`
-  display: flex;
-  align-items: center;
-  gap: ${({ theme }) => theme.space(3)};
+const Center = styled(Row).attrs({ $gap: 3, $wrap: false })`
   min-width: 0;
   ${down('xs')} {
     justify-self: center;
@@ -39,10 +36,7 @@ const Center = styled.div`
   }
 `;
 
-const End = styled.div`
-  display: flex;
-  align-items: center;
-  gap: ${({ theme }) => theme.space(3)};
+const End = styled(Row).attrs({ $gap: 3, $wrap: false })`
   justify-self: end;
   min-width: 0;
 `;
@@ -65,10 +59,8 @@ const Brand = styled(Link)`
 `;
 
 /** The product's brand mark: a small cobalt-tinted tile around the bot glyph (feature 037, FR-023). */
-const Mark = styled.span`
+const Mark = styled(Row).attrs({ as: 'span', $justify: 'center', $gap: 0, $wrap: false })`
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
   width: 24px;
   height: 24px;

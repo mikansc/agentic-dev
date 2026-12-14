@@ -1,9 +1,9 @@
 import styled from 'styled-components';
 import { CARD_TYPE_LABELS, type CardType } from '../../types/api';
+import { Row } from '../ui';
 
-const Chip = styled.span<{ $type: CardType }>`
+const Chip = styled(Row).attrs({ as: 'span', $gap: 0, $wrap: false })<{ $type: CardType }>`
   display: inline-flex;
-  align-items: center;
   padding: ${({ theme }) => `${theme.space(0.25)} ${theme.space(1.75)}`};
   border-radius: ${({ theme }) => theme.radii.pill};
   background: ${({ theme, $type }) => theme.colors.cardType[$type].background};
