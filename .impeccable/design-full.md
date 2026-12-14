@@ -121,7 +121,7 @@ components:
 
 Agentic Dev behaves like a nocturnal drafting bench for software engineers orchestrating GitHub repositories, numbered PRDs, versioned ADRs, reactive Kanban boards, and live CLI agent streams. Its posture is technical, dense, calm, and instrumental: cool dark-slate planes step predictably in luminance, `1px` borders divide space with blueprint clarity, and color stays quiet until focus or live runner telemetry demands attention.
 
-The system rejects "AI glow", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components: tokens come from `frontend/src/styles/theme.ts` and `frontend/src/styles/GlobalStyles.ts`, while every UI primitive is exported by the canonical barrel `frontend/src/components/ui/` (`frontend/src/styles/ui.ts` remains a compatibility re-export). All UI copy is in direct Brazilian Portuguese (`pt-BR`).
+The system rejects "AI glow", neon gradients, glassmorphism, resting drop shadows, oversized hero type, and airy marketing whitespace. Styling lives exclusively in React 19 and Styled Components: tokens come from `frontend/src/styles/theme.ts` and `frontend/src/styles/GlobalStyles.ts`, while every UI primitive is exported by the canonical barrel `frontend/src/components/ui/`. All UI copy is in direct Brazilian Portuguese (`pt-BR`).
 
 **Key Characteristics:**
 - Five-step dark slate luminance ladder (`Void Ink` to `Elevated Card`) framed by `1px` `Drafting Rule` borders.
@@ -129,6 +129,7 @@ The system rejects "AI glow", neon gradients, glassmorphism, resting drop shadow
 - Dual-voice typography pairing `Inter` (`12px–20px`) for UI chrome with `JetBrains Mono` (`10px–13px`) for keys, git refs, specs, and logs.
 - Strict color semantics: `Blueprint Cobalt` marks focus and primary action; four telemetry hues report live execution, queue, and stream state.
 - Flat-at-rest surfaces across the workspace, reserving one structural shadow exclusively for floating overlays.
+- Every UI primitive is exported from the canonical barrel `frontend/src/components/ui/`, with no compatibility re-export shims.
 
 ## Colors
 
@@ -218,7 +219,7 @@ Depth is stratified and flat at rest across five dark planes: `Void Ink` termina
 **Tactile, high-signal controls** — firm `1px` contours, compact height, recessed fields, and crisp `0.15s` transitions. Pages and domains compose these primitives from the canonical barrel `frontend/src/components/ui/` instead of redeclaring local styled components.
 
 ### Buttons
-- **Shape:** Compact rectangle (`6px` radius, `padding: 6px 12px`, `gap: 6px`, `0.5` disabled opacity in `frontend/src/styles/ui.ts`).
+- **Shape:** Compact rectangle (`6px` radius, `padding: 6px 12px`, `gap: 6px`, `0.5` disabled opacity in `frontend/src/components/ui/button.tsx`).
 - **Primary:** Solid `Blueprint Cobalt` fill/border with dark ink at `font-weight: 600`.
 - **Hover / Focus:** Default and danger shift border (`0.15s`) with zero lift; `:focus-visible` uses a `2px` `Blueprint Cobalt` outline.
 - **Default / Ghost / Danger:** Default uses `Elevated Card` + `Drafting Rule` (`Blueprint Cobalt` hover); Ghost is transparent (`Slate Ash` → `Parchment Ice`); Danger uses `Crimson Alert` ink and hover border.
