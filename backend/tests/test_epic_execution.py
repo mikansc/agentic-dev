@@ -6,12 +6,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.models import CardType
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
     default_board,
     make_agent,
     make_project,
     runner_online,
+    set_card,
     set_column_pipelines,
     set_machine_limit,
     sync_runner,
@@ -763,10 +765,13 @@ def test_standalone_epic_card_archives_in_production_without_completing_epic(cli
     project = make_project(client)
     created = client.post(
         f"/api/v1/projects/{project['id']}/cards",
-        json={"title": "Épico avulso", "type": "epic"},
+        json={"title": "Épico avulso", "type": "task"},
     )
     assert created.status_code == 201, created.text
     card = created.json()
+    # Legacy epic card without epic_id (D8): cannot be created via API anymore, simulated directly in DB.
+    set_card(card["id"], type=CardType.EPIC)
+    card = client.get(f"/api/v1/cards/{card['id']}").json()
     assert card["type"] == "epic" and card["epic_id"] is None
 
     res = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "production"})

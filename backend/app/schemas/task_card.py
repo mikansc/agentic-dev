@@ -35,7 +35,8 @@ class TaskCardCreate(BaseModel):
 
 
 class TaskCardUpdate(BaseModel):
-    """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card.
+    """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card unless the
+    resulting `type` is `epic` (which requires a linked epic).
 
     `type` alone edits any card (D2); `null`, blank or unknown values are a 422.
     """

@@ -129,10 +129,11 @@ async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: Session
     """Edit a card's fields; it keeps its column, position, board, number and key (D2).
 
     `title`, `description` and `epic_id` stay restricted to a card idle in the Backlog, not archived,
-    of an active epic. A payload with only `type` edits the type in any column and status, including
-    a running job, and on an archived card; a card that is not archived stays read-only while its
-    epic is archived. A payload mixing `type` with another field follows the Backlog rule and applies
-    nothing when refused.
+    of an active epic; `epic_id: null` is rejected with 422 when the resulting card type is `epic`.
+    A payload with only `type` edits the type in any column and status, including a running job, and
+    on an archived card; a card that is not archived stays read-only while its epic is archived. A
+    payload mixing `type` with another field follows the Backlog rule and applies nothing when
+    refused.
     """
     return await card_service.update_card(session, await get_card(session, card_id), data)
 
