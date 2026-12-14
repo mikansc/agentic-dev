@@ -1,5 +1,6 @@
 import { Send } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import styled from 'styled-components';
 import {
   Badge,
   Button,
@@ -21,6 +22,43 @@ interface Draft {
 }
 
 const isAnswered = (d: Draft) => d.selected.length > 0 || d.other.trim().length > 0;
+
+const QuestionTitle = styled(Text)`
+  margin-bottom: ${({ theme }) => theme.space(1)};
+`;
+
+const HeaderBadge = styled(Badge)`
+  margin-right: ${({ theme }) => theme.space(2)};
+`;
+
+const AnswersList = styled(PlainList)`
+  padding-left: 1.2em;
+  font-size: ${({ theme }) => theme.fontSize.md};
+`;
+
+const QuestionFieldset = styled(Stack)`
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+`;
+
+const QuestionLegend = styled(Text)`
+  padding: 0;
+  margin-bottom: 6px;
+`;
+
+const RecommendedBadge = styled(Badge)`
+  margin-left: 6px;
+`;
+
+const OtherRow = styled(Row)`
+  padding: 0 ${({ theme }) => theme.space(2)};
+`;
+
+const OtherInput = styled(Input)`
+  flex: 1;
+`;
 
 interface Props {
   questions: DiscoverQuestion[];
@@ -52,16 +90,16 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
           const chosen = [...(answer?.selected ?? []), ...(answer?.other?.trim() ? [`Outro: ${answer.other.trim()}`] : [])];
           return (
             <Stack key={index} $gap={1}>
-              <Text as="div" $weight={600} $size="base" style={{ marginBottom: 4 }}>
-                <Badge $tone="primary" style={{ marginRight: 8 }}>{q.header}</Badge>
+              <QuestionTitle as="div" $weight={600} $size="base">
+                <HeaderBadge $tone="primary">{q.header}</HeaderBadge>
                 {q.question}
-              </Text>
+              </QuestionTitle>
               {chosen.length > 0 ? (
-                <PlainList $bullets $gap={0} style={{ paddingLeft: '1.2em', fontSize: 13 }}>
+                <AnswersList $bullets $gap={0}>
                   {chosen.map((c) => (
                     <li key={c}>{c}</li>
                   ))}
-                </PlainList>
+                </AnswersList>
               ) : (
                 <Muted>Respondida.</Muted>
               )}
@@ -89,16 +127,11 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
         const draft = drafts[index]!;
         const group = `${name}-${index}`;
         return (
-          <Stack
-            as="fieldset"
-            key={index}
-            $gap={1}
-            style={{ margin: 0, padding: 0, border: 'none', minWidth: 0 }}
-          >
-            <Text as="legend" $weight={600} $size="base" style={{ padding: 0, marginBottom: 6 }}>
-              <Badge $tone="primary" style={{ marginRight: 8 }}>{q.header}</Badge>
+          <QuestionFieldset as="fieldset" key={index} $gap={1}>
+            <QuestionLegend as="legend" $weight={600} $size="base">
+              <HeaderBadge $tone="primary">{q.header}</HeaderBadge>
               {q.question}
-            </Text>
+            </QuestionLegend>
             {q.options.map((option) => {
               const checked = draft.selected.includes(option.label);
               const toggle = () => {
@@ -114,9 +147,9 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
                 <>
                   <strong>{option.label}</strong>
                   {option.recommended && (
-                    <Badge $tone="success" style={{ marginLeft: 6 }}>
+                    <RecommendedBadge $tone="success">
                       Recomendada
-                    </Badge>
+                    </RecommendedBadge>
                   )}
                   {option.description && (
                     <>
@@ -147,19 +180,18 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
                 />
               );
             })}
-            <Row $gap={2} style={{ padding: '0 8px' }}>
+            <OtherRow $gap={2}>
               <Muted>Outro</Muted>
-              <Input
+              <OtherInput
                 aria-label={`Outro — ${q.header}`}
                 value={draft.other}
                 placeholder="Escreva outra resposta"
                 onChange={(e) =>
                   set(index, { selected: q.multiSelect ? draft.selected : [], other: e.target.value })
                 }
-                style={{ flex: 1 }}
               />
-            </Row>
-          </Stack>
+            </OtherRow>
+          </QuestionFieldset>
         );
       })}
       <Button type="submit" $variant="primary" disabled={!complete || disabled}>
