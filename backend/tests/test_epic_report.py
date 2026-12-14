@@ -87,7 +87,9 @@ def test_report_of_a_new_epic(client: TestClient) -> None:
     assert report["project"]["id"] == project_id
     assert (report["prd"], report["technical_summary"], report["decisions"]) == ("# PRD", None, [])
     assert report["run_summary"] == []
-    assert [c["title"] for c in report["cards"]] == ["Auth"]
+    assert report["cards"] == []
+    assert report["epic"]["cards_total"] == 0
+    assert report["epic"]["cards_done"] == 0
     assert report["archive"] is None
     assert report["archive_history"] == []
 
@@ -151,6 +153,22 @@ def test_cards_carry_their_latest_runs_per_column(client: TestClient) -> None:
     assert latest == {("doing", "Dev"): "try 2", ("review", "Reviewer"): "ok"}
     summary = {(s["scope"], s["target"]): s["total"] for s in report["run_summary"]}
     assert summary == {("column", "doing"): 2, ("column", "review"): 1}
+
+
+def test_report_ignores_epic_controller_card_and_its_runs(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    controller_id = epic["cards"][0]["id"]
+    child = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Child delivery"}).json()
+    _add(
+        _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=controller_id, target="backlog", name="Bot", output="ignored"),
+        _run(project_id, AgentRunStatus.SUCCESS, 1, card_id=child["id"], target="doing", name="Dev", output="done"),
+    )
+    report = _report(client, project_id, epic["id"])
+
+    assert report["epic"]["cards_total"] == 1
+    assert report["epic"]["cards_done"] == 0
+    assert [c["id"] for c in report["cards"]] == [child["id"]]
+    assert [(s["scope"], s["target"], s["total"]) for s in report["run_summary"]] == [("column", "doing", 1)]
 
 
 def test_latest_runs_carry_the_snapshot_effort_and_omit_it_when_absent(client: TestClient) -> None:

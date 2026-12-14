@@ -14,6 +14,7 @@ from app.models import (
     AgentRun,
     AgentRunStatus,
     BoardColumn,
+    CardType,
     Epic,
     EpicArchiveAction,
     PipelineScope,
@@ -147,7 +148,9 @@ async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
         raise NotFoundError("Epic not found")
     cards = (
         await session.scalars(
-            select(TaskCard).where(TaskCard.epic_id == epic_id).order_by(TaskCard.created_at, TaskCard.position)
+            select(TaskCard)
+            .where(TaskCard.epic_id == epic_id, TaskCard.type != CardType.EPIC)
+            .order_by(TaskCard.created_at, TaskCard.position)
         )
     ).all()
     card_ids = [card.id for card in cards]
