@@ -55,6 +55,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
   const [view, setView] = useState<View>('answers');
   const [dialog, setDialog] = useState<'edit' | 'delete' | 'move' | null>(null);
   const key = taskLogKey(card.id);
+  const isEpic = card.type === 'epic';
 
   // Live lines from before opening are already part of the persisted history.
   useEffect(() => logStore.clear(key), [key]);
@@ -177,7 +178,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
           </Label>
         </Row>
       )}
-      {!card.is_archived && (
+      {!card.is_archived && !isEpic && (
         <Row>
           <CheckboxField
             label="Execução Agêntica"
@@ -195,7 +196,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       {card.description && <Markdown>{card.description}</Markdown>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}
-      <CardChain cardId={card.id} />
+      {!isEpic && <CardChain cardId={card.id} />}
       <Tabs
         label="Detalhes do card"
         panelId="card-detail"
@@ -237,7 +238,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
             </Button>
           </>
         )}
-        {canRunAgents(card, columnSteps) && (
+        {!isEpic && canRunAgents(card, columnSteps) && (
           <Button onClick={() => run.mutate()} disabled={run.isPending}>
             <Play size={14} /> Executar agentes
           </Button>
@@ -253,7 +254,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
             <Square size={14} /> Cancelar espera
           </Button>
         )}
-        {RETRYABLE.has(card.status) && (
+        {!isEpic && RETRYABLE.has(card.status) && (
           <Button onClick={() => action.mutate('retry')} disabled={action.isPending}>
             <RotateCcw size={14} /> Tentar novamente
           </Button>
