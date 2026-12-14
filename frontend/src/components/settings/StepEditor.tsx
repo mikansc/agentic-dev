@@ -1,6 +1,7 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ExternalLink, GripVertical, Link2, Trash2 } from 'lucide-react';
+import styled from 'styled-components';
 import { modelLabel, type Agent } from '../../types/api';
 import { Button, CheckboxField, DragHandle, InsetCard, Muted, Row, Select, Text } from '../ui';
 import { CanWriteBadge } from '../agents/AgentCatalog';
@@ -21,6 +22,19 @@ interface Props {
   disabled?: boolean;
 }
 
+const StepIndex = styled(Text)`
+  min-width: 18px;
+`;
+
+const AgentSelectBox = styled.div`
+  flex: 1;
+  min-width: 0;
+`;
+
+const StepMetaRow = styled(Row)`
+  padding-left: 40px;
+`;
+
 export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgent, disabled = false }: Props) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: step.uid, disabled });
   const agent = agents.find((a) => a.id === step.agent_id);
@@ -39,10 +53,10 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
         <DragHandle as="span" {...attributes} {...listeners} aria-label={`Reordenar ${label}`}>
           <GripVertical size={14} />
         </DragHandle>
-        <Text $size="xs" $tone="muted" $numeric style={{ minWidth: 18 }}>
+        <StepIndex $size="xs" $tone="muted" $numeric>
           {index + 1}.
-        </Text>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        </StepIndex>
+        <AgentSelectBox>
           <Select
             $fullWidth
             aria-label={`Agente do passo ${index + 1}`}
@@ -61,7 +75,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
               </option>
             ))}
           </Select>
-        </div>
+        </AgentSelectBox>
         <Button $variant="ghost" type="button" onClick={onOpenAgent} aria-label={`Abrir ${label}`} title="Abrir em Propriedades → Agentes">
           <ExternalLink size={14} />
         </Button>
@@ -69,7 +83,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
           <Trash2 size={14} />
         </Button>
       </Row>
-      <Row $gap={2} style={{ paddingLeft: 40 }}>
+      <StepMetaRow $gap={2}>
         {agent && (
           <Muted>
             {modelLabel(agent.model)}
@@ -91,7 +105,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             onChange={(e) => onChange({ ...step, chain_previous: e.target.checked })}
           />
         )}
-      </Row>
+      </StepMetaRow>
     </InsetCard>
   );
 }

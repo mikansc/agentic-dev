@@ -33,6 +33,10 @@ const Name = styled.span`
   font-weight: 600;
 `;
 
+const ProjectItemName = styled(Name)`
+  font-weight: 400;
+`;
+
 /** Navbar project selector: the five most recently opened projects plus "Visualizar todos". */
 export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
   const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
@@ -88,7 +92,7 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
             title={project.name}
             onClick={() => select(project.id)}
           >
-            <Name style={{ fontWeight: 400 }}>{project.name}</Name>
+            <ProjectItemName>{project.name}</ProjectItemName>
           </DropdownItem>
         ))}
         {listed.length > 0 && <DropdownSeparator />}

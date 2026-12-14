@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { epicPath, type EpicsTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
@@ -27,17 +28,21 @@ import type { EpicSummary } from '../../types/api';
 import { EpicRowActions } from './EpicRowActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
 
+const ProgressRow = styled(Row)`
+  white-space: nowrap;
+`;
+
 export function EpicProgressBar({ done, total }: { done: number; total: number }) {
   if (total === 0) return <Muted>Sem cards</Muted>;
   return (
-    <Row $gap={1} $wrap={false} style={{ whiteSpace: 'nowrap' }}>
+    <ProgressRow $gap={1} $wrap={false}>
       <Stack $minWidth={64}>
         <ProgressBar value={done} max={total} label={`${done} de ${total} cards concluídos`} />
       </Stack>
       <Text $size="sm" aria-hidden>
         {done}/{total}
       </Text>
-    </Row>
+    </ProgressRow>
   );
 }
 

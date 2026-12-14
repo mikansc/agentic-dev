@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Minus, Pencil, Plus } from 'lucide-react';
 import { useState } from 'react';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { CardHandoff as Handoff, HandoffContent, TaskCard } from '../../types/api';
@@ -23,6 +24,10 @@ import {
 } from '../ui';
 
 type ListField = 'decisions' | 'pending' | 'risks';
+
+const PreBulletList = styled(BulletList)`
+  white-space: pre-wrap;
+`;
 
 export const SECTIONS: { field: ListField; title: string }[] = [
   { field: 'decisions', title: 'Decisões' },
@@ -54,26 +59,26 @@ function Formatted({ content }: { content: HandoffContent }) {
   return (
     <Stack $gap={2}>
       <DividedSection $gap={1}>
-        <Text as="h4" $size="md" $weight={600} style={{ margin: 0 }}>
+        <Text as="h4" $size="md" $weight={600}>
           Resumo
         </Text>
-        <Text as="p" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+        <Text as="p" $whiteSpace="pre-wrap">
           {content.summary}
         </Text>
       </DividedSection>
       {SECTIONS.map(({ field, title }) => (
         <DividedSection key={field} $gap={1}>
-          <Text as="h4" $size="md" $weight={600} style={{ margin: 0 }}>
+          <Text as="h4" $size="md" $weight={600}>
             {title}
           </Text>
           {content[field].length === 0 ? (
             <Muted>Nenhum</Muted>
           ) : (
-            <BulletList $gap={1} style={{ whiteSpace: 'pre-wrap' }}>
+            <PreBulletList $gap={1}>
               {content[field].map((item, i) => (
                 <li key={i}>{item}</li>
               ))}
-            </BulletList>
+            </PreBulletList>
           )}
         </DividedSection>
       ))}

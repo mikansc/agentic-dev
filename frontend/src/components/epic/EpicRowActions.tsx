@@ -1,9 +1,15 @@
 import { Archive, MoreHorizontal } from 'lucide-react';
 import { useRef, useState } from 'react';
+import styled from 'styled-components';
 import type { EpicSummary } from '../../types/api';
 import { Button, DropdownItem, DropdownMenu } from '../ui';
 import { ArchiveDialog } from './ArchiveDialog';
 import { ARCHIVE_IN_REVIEW_TEXT } from './EpicActions';
+
+const ActionsAnchor = styled.div`
+  position: relative;
+  display: inline-flex;
+`;
 
 /** Row menu of the active epic list; archiving opens the same dialog used by the epic header. */
 export function EpicRowActions({ epic }: { epic: EpicSummary }) {
@@ -12,7 +18,7 @@ export function EpicRowActions({ epic }: { epic: EpicSummary }) {
   const trigger = useRef<HTMLButtonElement>(null);
 
   return (
-    <div style={{ position: 'relative', display: 'inline-flex' }}>
+    <ActionsAnchor>
       <Button
         ref={trigger}
         type="button"
@@ -46,6 +52,6 @@ export function EpicRowActions({ epic }: { epic: EpicSummary }) {
         </DropdownItem>
       </DropdownMenu>
       {archiving && <ArchiveDialog epic={epic} onClose={() => setArchiving(false)} />}
-    </div>
+    </ActionsAnchor>
   );
 }

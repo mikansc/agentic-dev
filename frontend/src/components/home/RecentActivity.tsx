@@ -40,7 +40,7 @@ export function RecentActivity({ items }: Props) {
       {items.map((item) => (
         <li key={item.id}>
           <InsetCard as={SmartLink} to={projectPath(item.project_id)} $interactive $row $align="center" $gap={3}>
-            <Stack $gap={1} style={{ flex: 1, minWidth: 0 }}>
+            <Stack $gap={1} $flex={1} $minWidth={0}>
               <Text $size="base" $weight={600} $truncate>
                 {item.title}
               </Text>

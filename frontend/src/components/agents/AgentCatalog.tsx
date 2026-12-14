@@ -61,6 +61,12 @@ export function HarnessBadge({ children, ...rest }: { children: ReactNode } & Re
   );
 }
 
+const AgentInfoStack = styled(Stack)`
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+`;
+
 function AgentItem({
   agent,
   onEdit,
@@ -88,7 +94,7 @@ function AgentItem({
       $gap={3}
       $radius="sm"
     >
-      <Stack $gap={1} style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+      <AgentInfoStack $gap={1}>
         <Row $gap={2}>
           <strong>{agent.name}</strong>
           {agent.can_write && <CanWriteBadge />}
@@ -109,7 +115,7 @@ function AgentItem({
             Não é possível excluir: usado em {blockedBy.map(usageLabel).join(', ')}. Remova-o desses pipelines primeiro.
           </ErrorText>
         )}
-      </Stack>
+      </AgentInfoStack>
       <Row $gap={1} $wrap={false} $justify="flex-end">
         <Button $variant="ghost" onClick={onEdit} aria-label={`Editar ${agent.name}`}>
           <Pencil size={14} />

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { CloneConfirmation, CloneMachineOption } from '../../types/api';
-import { Button, ChoiceCard, ErrorText, Fieldset, InlineCode, Modal, Muted, Row } from '../ui';
+import { Button, ChoiceCard, ErrorText, Fieldset, InlineCode, Modal, Muted, Row, Text } from '../ui';
 
 export const CLONE_MODAL_TITLE = 'Clonar o repositório?';
 
@@ -41,10 +41,10 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
   const [only] = machines;
   return (
     <Modal title={CLONE_MODAL_TITLE} onClose={onClose}>
-      <Muted style={{ fontSize: 13 }}>
+      <Text $size="md" $tone="muted">
         Os cards deste projeto aguardam o clone de <strong>{confirmation.repo}</strong>, que não está em nenhuma das suas
         máquinas online. Eles começam sozinhos quando o clone terminar.
-      </Muted>
+      </Text>
       {machines.length > 1 && (
         // More than one machine online: the user picks, the least busy pre-selected (RF-06).
         <Fieldset>
@@ -66,9 +66,9 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
       )}
       {machines.length === 1 && only && (
         // A single machine: only the confirmation (RF-07).
-        <Muted style={{ fontSize: 13 }} data-testid="clone-single-machine">
+        <Text $size="md" $tone="muted" data-testid="clone-single-machine">
           O clone vai para <strong>{only.runner_name}</strong>, em <InlineCode $breakAll>{pathOf(only)}</InlineCode>.
-        </Muted>
+        </Text>
       )}
       {machines.length === 0 && (
         <ErrorText role="status">Nenhuma máquina sua está online para clonar agora. Ligue o runner e tente de novo.</ErrorText>

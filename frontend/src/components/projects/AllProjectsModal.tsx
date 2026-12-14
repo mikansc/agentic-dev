@@ -32,6 +32,10 @@ const ProjectTable = styled(Table)`
   }
 `;
 
+const CreateProjectButton = styled(Button)`
+  flex-shrink: 0;
+`;
+
 interface Props {
   onClose: () => void;
   onCreateProject: () => void;
@@ -69,9 +73,9 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
           onValueChange={setQuery}
           autoFocus
         />
-        <Button type="button" onClick={onCreateProject} style={{ flexShrink: 0 }}>
+        <CreateProjectButton type="button" onClick={onCreateProject}>
           <Plus size={14} /> Novo projeto
-        </Button>
+        </CreateProjectButton>
       </Row>
       {projects.error && <ErrorText>{errorMessage(projects.error)}</ErrorText>}
       {projects.isPending ? (
