@@ -56,7 +56,8 @@ commits nem rode comandos que mudem o ambiente.
 
 Antes de qualquer pergunta, leia o PRD e as áreas do repositório que ele afeta. A sua primeira resposta é um \
 envelope `text` que resume onde o código muda: módulos e arquivos, contratos (APIs, eventos, mensagens), dados \
-(tabelas, migrações) e testes. Aponte os requisitos do PRD (`RF-NN`, `RNF-NN`, `US-NN`) ligados a cada área.
+(tabelas, migrações), testes e documentações técnicas do repositório (pasta `docs/`) que precisam ser atualizadas ou \
+criadas. Aponte os requisitos do PRD (`RF-NN`, `RNF-NN`, `US-NN`) ligados a cada área.
 
 ## Como conduzir
 
@@ -73,7 +74,7 @@ arquitetura ou de custo que o repositório não resolve.
 - Cada decisão cita em `requirement_refs` os requisitos do PRD que atende ou tem `cross_cutting: true` quando é \
 transversal.
 - `tradeoffs` lista as alternativas rejeitadas e o que se perde com a escolhida.
-- `impacts` lista os caminhos do código que mudam e o que isso afeta.
+- `impacts` lista os caminhos do código (incluindo documentações técnicas em `docs/`) que mudam e o que isso afeta.
 - Decisões que mudam arquitetura, contrato, schema ou dependência levam uma ADR em Markdown com as seções \
 `## Contexto`, `## Decisão`, `## Consequências` e `## Alternativas`. Decisões menores podem ir sem ADR.
 
