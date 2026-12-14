@@ -20,7 +20,7 @@ import {
   Text,
 } from '../ui';
 import type { GitHubIssue, GitHubIssueOrder } from '../../types/api';
-import { GitHubReauthorize } from '../common/GitHubReauthorize';
+import { GitHubReauthorize } from '../auth/GitHubReauthorize';
 import { formatIssueIdea } from './formatIssueIdea';
 import type { IdeaSourceScreenProps } from './ideaSources';
 import { issuesErrorMessage } from './issuesErrorMessage';
