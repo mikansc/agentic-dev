@@ -141,6 +141,12 @@ class EpicStateError(ConflictError):
     code = "epic_state"
 
 
+class EpicCardAlreadyExistsError(ConflictError):
+    """At most one controller card (type='epic') may be linked to a given epic (RF-03, RNF-01)."""
+
+    code = "epic_card_already_exists"
+
+
 class ProductInReviewError(ConflictError):
     """A technical action or the approval while the epic's product conversation is reopened (recomeçar, D6)."""
 
