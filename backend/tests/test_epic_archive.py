@@ -236,7 +236,9 @@ def test_archived_epic_is_read_only(client: TestClient) -> None:
 
     after = client.get(base).json()
     assert after["prd"] == "Scope"
-    assert [(c["id"], c["column"], c["type"]) for c in after["cards"]] == [(card["id"], "backlog", "task")]
+    assert [(c["id"], c["column"], c["type"]) for c in after["cards"] if c["type"] != "epic"] == [
+        (card["id"], "backlog", "task")
+    ]
 
     for url in (
         base,
@@ -272,7 +274,8 @@ def test_board_hides_cards_of_archived_epics(client: TestClient) -> None:
     assert _archive(client, project_id, archived["id"]).status_code == 200
 
     board = client.get(f"/api/v1/projects/{project_id}/board").json()
-    assert [c["id"] for c in board] == [shown["id"]]
+    assert [c["id"] for c in board if c["type"] != "epic"] == [shown["id"]]
+    assert {c["id"] for c in board} == {active["cards"][0]["id"], shown["id"]}
     filtered = client.get(f"/api/v1/projects/{project_id}/board", params={"epic_id": archived["id"]}).json()
     assert filtered == []
     assert hidden["id"] not in {c["id"] for c in board}

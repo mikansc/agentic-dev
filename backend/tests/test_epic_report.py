@@ -87,7 +87,7 @@ def test_report_of_a_new_epic(client: TestClient) -> None:
     assert report["project"]["id"] == project_id
     assert (report["prd"], report["technical_summary"], report["decisions"]) == ("# PRD", None, [])
     assert report["run_summary"] == []
-    assert report["cards"] == []
+    assert [c["title"] for c in report["cards"]] == ["Auth"]
     assert report["archive"] is None
     assert report["archive_history"] == []
 
@@ -127,7 +127,8 @@ def test_agents_removed_from_the_catalog_keep_their_snapshot_name(client: TestCl
         _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=card["id"], target="doing", name="Old reviewer", output="a"),
         _run(project_id, AgentRunStatus.FAILED, 1, card_id=card["id"], target="doing", name="Writer", output="b"),
     )
-    latest = _report(client, project_id, epic["id"])["cards"][0]["latest_runs"]
+    cards = [c for c in _report(client, project_id, epic["id"])["cards"] if c["id"] == card["id"]]
+    latest = cards[0]["latest_runs"]
     assert sorted((r["agent_id"], r["agent_name"], r["output"]) for r in latest) == [
         (None, "Old reviewer", "a"),
         (None, "Writer", "b"),
@@ -144,8 +145,9 @@ def test_cards_carry_their_latest_runs_per_column(client: TestClient) -> None:
     )
     report = _report(client, project_id, epic["id"])
 
-    assert [(c["id"], c["title"], c["column"]) for c in report["cards"]] == [(card["id"], "Login page", "backlog")]
-    latest = {(r["target"], r["agent_name"]): r["output"] for r in report["cards"][0]["latest_runs"]}
+    task_cards = [c for c in report["cards"] if c["id"] == card["id"]]
+    assert [(c["id"], c["title"], c["column"]) for c in task_cards] == [(card["id"], "Login page", "backlog")]
+    latest = {(r["target"], r["agent_name"]): r["output"] for r in task_cards[0]["latest_runs"]}
     assert latest == {("doing", "Dev"): "try 2", ("review", "Reviewer"): "ok"}
     summary = {(s["scope"], s["target"]): s["total"] for s in report["run_summary"]}
     assert summary == {("column", "doing"): 2, ("column", "review"): 1}
@@ -159,10 +161,8 @@ def test_latest_runs_carry_the_snapshot_effort_and_omit_it_when_absent(client: T
         _run(project_id, AgentRunStatus.SUCCESS, 0, card_id=card["id"], target="doing", name="Dev", effort="high"),
         _run(project_id, AgentRunStatus.SUCCESS, 1, card_id=card["id"], target="review", name="Reviewer"),
     )
-    latest = {
-        (r["target"], r["agent_name"]): r["effort"]
-        for r in _report(client, project_id, epic["id"])["cards"][0]["latest_runs"]
-    }
+    task_card = [c for c in _report(client, project_id, epic["id"])["cards"] if c["id"] == card["id"]][0]
+    latest = {(r["target"], r["agent_name"]): r["effort"] for r in task_card["latest_runs"]}
     assert latest == {("doing", "Dev"): "high", ("review", "Reviewer"): None}
 
 
@@ -255,8 +255,9 @@ def test_runs_and_archive_history_carry_names(client: TestClient) -> None:
         ("card_generation", "card_generation"),
         ("doing", "Doing"),
     }
-    assert report["cards"][0]["latest_runs"][0]["target_name"] == "Doing"
-    assert (report["cards"][0]["column"], report["cards"][0]["column_name"]) == ("backlog", "Backlog")
+    task_card = [c for c in report["cards"] if c["id"] == card["id"]][0]
+    assert task_card["latest_runs"][0]["target_name"] == "Doing"
+    assert (task_card["column"], task_card["column_name"]) == ("backlog", "Backlog")
     assert [e["status"] for e in report["archive_history"]] == ["planning"]
 
 

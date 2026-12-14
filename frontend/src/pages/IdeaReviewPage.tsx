@@ -3,6 +3,7 @@ import { ArrowLeft, Check } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { useProjectContext } from '../components/layout/ProjectContext';
+import { defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaPath, SECTION_LABELS } from '../routes/paths';
@@ -19,6 +20,7 @@ import {
   Panel,
   Row,
   SectionHeader,
+  Select,
   Stack,
   Tabs,
   TextArea,
@@ -34,14 +36,24 @@ const CONFIRM_ERRORS: Record<string, string> = {
 function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const boards = useBoards(idea.project_id);
   const [title, setTitle] = useState(draft.title);
   const [objective, setObjective] = useState(draft.objective);
   const [prd, setPrd] = useState(draft.prd);
+  const [chosenBoardId, setChosenBoardId] = useState<string | null>(null);
   const [tab, setTab] = useState<'edit' | 'preview'>('edit');
   const chat = ideaPath(idea.project_id, idea.id);
+  const showBoardSelect = idea.epic_id === null;
+  const boardId = chosenBoardId ?? defaultBoard(boards.data)?.id ?? '';
 
   const confirm = useMutation({
-    mutationFn: () => api.confirmIdea(idea.id, { title: title.trim(), objective: objective.trim(), prd }),
+    mutationFn: () =>
+      api.confirmIdea(idea.id, {
+        title: title.trim(),
+        objective: objective.trim(),
+        prd,
+        ...(showBoardSelect && boardId ? { board_id: boardId } : {}),
+      }),
     onSuccess: ({ idea: closed, epic_id }) => {
       // Leave first: the closed idea would otherwise redirect this page back to the chat.
       void navigate(epicPath(idea.project_id, epic_id));
@@ -66,6 +78,24 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
           Título
           <Input value={title} onChange={(e) => setTitle(e.target.value)} />
         </Label>
+        {showBoardSelect && (
+          <Label>
+            Quadro dos cards
+            <Select
+              $fullWidth
+              value={boardId}
+              onChange={(e) => setChosenBoardId(e.target.value)}
+              disabled={!boards.data}
+            >
+              {(boards.data ?? []).map((board) => (
+                <option key={board.id} value={board.id}>
+                  {board.name}
+                  {board.is_default ? ' (padrão)' : ''}
+                </option>
+              ))}
+            </Select>
+          </Label>
+        )}
         <Label>
           Objetivo
           <TextArea rows={3} $mono={false} value={objective} onChange={(e) => setObjective(e.target.value)} />

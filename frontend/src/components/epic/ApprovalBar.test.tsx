@@ -44,6 +44,23 @@ describe('ApprovalBar (feature 029, US3)', () => {
     await waitFor(() => expect(onSent).toHaveBeenCalled());
   });
 
+  it('preselects epic.target_board_id in ApproveDialog when already set', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard(),
+      makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
+    ]);
+    const approve = vi.spyOn(api, 'approveEpic').mockResolvedValue(makeEpic({ status: 'preparing' }));
+    const onSent = vi.fn();
+    renderWithProviders(<ApprovalBar epic={{ ...refined, target_board_id: 'b2' }} inReview={[]} onSent={onSent} />);
+
+    await user.click(screen.getByRole('button', { name: 'Aprovar épico' }));
+    const select = await screen.findByLabelText('Quadro dos cards');
+    await waitFor(() => expect(select).toHaveValue('b2'));
+    await user.click(screen.getAllByRole('button', { name: /aprovar épico/i }).at(-1)!);
+    expect(approve).toHaveBeenCalledWith('p1', 'e1', 2, 'b2');
+    await waitFor(() => expect(onSent).toHaveBeenCalled());
+  });
+
   it('sends the decisions marked Revisar', async () => {
     const review = vi.spyOn(api, 'reviewTechnical').mockResolvedValue(refined);
     const onSent = vi.fn();

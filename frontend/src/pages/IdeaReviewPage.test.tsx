@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeIdea, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { makeBoard, makeIdea, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
 import type { Idea } from '../types/api';
 import { IdeaReviewPage } from './IdeaReviewPage';
 
@@ -116,5 +116,49 @@ describe('IdeaReviewPage', () => {
   it('redirects to the chat when there is no draft', async () => {
     renderPage(makeIdea({ draft: null }));
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/projects\/p1\/discover\/i1$/));
+  });
+
+  it('preselects the default board and sends board_id when creating a new epic from PRD', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard(),
+      makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
+    ]);
+    const confirm = vi
+      .spyOn(api, 'confirmIdea')
+      .mockResolvedValue({ idea: makeIdea({ status: 'closed', epic_id: 'd9', draft }), epic_id: 'd9' });
+    renderPage(makeIdea({ draft, epic_id: null }));
+
+    const select = await screen.findByLabelText('Quadro dos cards');
+    await vi.waitFor(() => expect(select).toHaveValue('b1'));
+    await user.selectOptions(select, 'b2');
+    await user.click(screen.getByRole('button', { name: /criar épico/i }));
+
+    expect(confirm).toHaveBeenCalledWith('i1', {
+      title: draft.title,
+      objective: draft.objective,
+      prd: draft.prd,
+      board_id: 'b2',
+    });
+  });
+
+  it('hides the board selector and omits board_id when reconfirming an existing epic PRD', async () => {
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard(),
+      makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
+    ]);
+    const confirm = vi
+      .spyOn(api, 'confirmIdea')
+      .mockResolvedValue({ idea: makeIdea({ status: 'closed', epic_id: 'e1', draft }), epic_id: 'e1' });
+    renderPage(makeIdea({ draft, epic_id: 'e1' }));
+
+    await screen.findByLabelText('Título');
+    expect(screen.queryByLabelText('Quadro dos cards')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /criar épico/i }));
+
+    expect(confirm).toHaveBeenCalledWith('i1', {
+      title: draft.title,
+      objective: draft.objective,
+      prd: draft.prd,
+    });
   });
 });

@@ -496,8 +496,9 @@ def test_review_after_approval_invalidates_it_and_keeps_cards(client: TestClient
     assert response.status_code == 202, response.text
     assert body["status"] == "planning"
     assert (body["approved_at"], body["approved_by"], body["approved_revision"]) == (None, None, None)
-    assert [c["id"] for c in body["cards"]] == [cards[0]["id"]]
-    assert body["cards"][0]["column"] == cards[0]["column"] and body["target_board_id"] is not None
+    task_cards = [c for c in body["cards"] if c["type"] != "epic"]
+    assert [c["id"] for c in task_cards] == [cards[0]["id"]]
+    assert task_cards[0]["column"] == cards[0]["column"] and body["target_board_id"] is not None
 
 
 # ---------- archived technical epic (recomeçar conversas, D8) ----------
@@ -631,12 +632,9 @@ def test_reconfirm_replaces_the_prd_and_archives_the_technical_epic(client: Test
     assert (body["title"], body["objective"], body["prd"]) == tuple(NEW_PRD.values())
     assert body["prd_approved_at"] != epic["prd_approved_at"] and body["prd_approved_by"] == ADMIN_LOGIN
     assert body["status"] == "planning"
-    assert (body["approved_at"], body["approved_by"], body["approved_revision"], body["target_board_id"]) == (
-        None,
-        None,
-        None,
-        None,
-    )
+    assert (body["approved_at"], body["approved_by"], body["approved_revision"]) == (None, None, None)
+    assert body["target_board_id"] == default_board(client, project["id"])["id"]
+    assert sum(1 for c in body["cards"] if c["type"] == "epic") == 1
     assert body["source_idea_id"] == idea_id
     # Técnico não iniciado (CA-09), with the revision kept.
     assert body["technical_conversation_id"] is None and body["technical_summary"] is None

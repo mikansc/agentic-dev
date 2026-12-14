@@ -23,7 +23,16 @@ def test_new_epic_has_its_prd_approved_by_the_creator(client: TestClient) -> Non
     assert epic["product_in_review"] is False
     assert epic["technical_revision"] == 0
     assert epic["decisions"] == [] and epic["open_round"] is None
-    assert epic["cards"] == [] and epic["cards_total"] == 0
+    assert epic["target_board_id"] == default_board(client, project["id"])["id"]
+    assert epic["cards_total"] == 1 and len(epic["cards"]) == 1
+    controller = epic["cards"][0]
+    assert controller["type"] == "epic"
+    assert controller["title"] == epic["title"]
+    assert controller["description"] == epic["objective"]
+    assert controller["column"] == "backlog"
+    assert controller["status"] == "idle"
+    assert controller["agentic_execution"] is False
+    assert controller["board_id"] == epic["target_board_id"]
 
 
 def test_list_epics_and_project_scoping(client: TestClient) -> None:
@@ -84,14 +93,14 @@ def test_epic_cards_on_any_board_and_progress(client: TestClient) -> None:
     set_card(second["id"], column="doing")
 
     progress = client.get(f"{_base(pid, epic)}/progress").json()
-    assert progress["total"] == 3 and progress["done"] == 1
+    assert progress["total"] == 4 and progress["done"] == 1
     by_column = {(c["board_id"], c["column"]): c for c in progress["by_column"]}
     assert by_column[(default["id"], "doing")]["count"] == 1
     assert by_column[(default["id"], "doing")]["column_name"] == "Doing"
     assert by_column[(other_board["id"], "backlog")]["count"] == 1
 
     summary = client.get(f"/api/v1/projects/{pid}/epics").json()[0]
-    assert summary["cards_total"] == 3 and summary["cards_done"] == 1
+    assert summary["cards_total"] == 4 and summary["cards_done"] == 1
 
 
 def test_board_filters_cards_by_epic(client: TestClient) -> None:
@@ -101,11 +110,11 @@ def test_board_filters_cards_by_epic(client: TestClient) -> None:
     make_epic_cards(client, pid, epic["id"], ["Epic card"])
     client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Standalone"})
     filtered = client.get(f"/api/v1/projects/{pid}/board", params={"epic_id": epic["id"]}).json()
-    assert [c["title"] for c in filtered] == ["Epic card"]
+    assert [c["title"] for c in filtered if c["type"] != "epic"] == ["Epic card"]
     standalone = client.get(f"/api/v1/projects/{pid}/board", params={"standalone": True}).json()
     assert [c["title"] for c in standalone] == ["Standalone"]
     cards = client.get(f"/api/v1/epics/{epic['id']}/cards").json()
-    assert [c["title"] for c in cards] == ["Epic card"]
+    assert [c["title"] for c in cards if c["type"] != "epic"] == ["Epic card"]
 
 
 def test_epic_routes_of_the_removed_delivery_flow_are_gone(client: TestClient) -> None:
@@ -134,4 +143,69 @@ def test_reconfirmed_prd_keeps_one_epic_with_its_cards(client: TestClient) -> No
     assert [(e["id"], e["title"]) for e in listed] == [(epic["id"], NEW_PRD["title"])]
     body = client.get(_base(project["id"], epic)).json()
     # The cards already generated stay with the epic; only the technical epic is archived.
-    assert [c["id"] for c in body["cards"]] == [cards[0]["id"]] and body["decisions"] == []
+    assert [c["id"] for c in body["cards"] if c["type"] != "epic"] == [cards[0]["id"]] and body["decisions"] == []
+    assert sum(1 for c in body["cards"] if c["type"] == "epic") == 1
+
+
+def test_create_epic_with_board_id_and_ws_events_and_no_sync(client: TestClient) -> None:
+    from tests.conftest import runner_online, sync_runner
+
+    project = make_project(client)
+    pid = project["id"]
+    other_board = client.post(f"/api/v1/projects/{pid}/boards", json={"name": "Specs", "prefix": "SPEC"}).json()
+    other_project = make_project(client, name="Other")
+    other_project_board = default_board(client, other_project["id"])
+
+    with (
+        runner_online(client, project) as runner,
+        client.websocket_connect(f"/ws/clients?project_id={pid}") as browser,
+    ):
+        assert browser.receive_json()["type"] == "RUNNER_STATUS"
+        res = client.post(
+            f"/api/v1/projects/{pid}/epics",
+            json={"title": "Auth", "objective": "Login flow", "prd": "# PRD", "board_id": other_board["id"]},
+        )
+        assert res.status_code == 201, res.text
+        epic = res.json()
+        assert epic["target_board_id"] == other_board["id"]
+        assert len(epic["cards"]) == 1
+        card = epic["cards"][0]
+        assert card["type"] == "epic"
+        assert card["board_id"] == other_board["id"]
+        assert card["column"] == "backlog"
+        assert card["status"] == "idle"
+        assert card["agentic_execution"] is False
+        assert card["title"] == "Auth"
+        assert card["description"] == "Login flow"
+
+        events = [browser.receive_json(), browser.receive_json()]
+        assert {e["type"] for e in events} == {"EPIC_UPDATED", "CARD_UPDATED"}
+
+        # No JOB_DISPATCH sent to runner (controller card is idle, not triggered).
+        assert all(m["type"] != "JOB_DISPATCH" for m in sync_runner(runner))
+
+    # D4: editing epic title/objective does not sync to the controller card.
+    patched = client.patch(
+        _base(pid, epic),
+        json={"title": "Auth renamed", "objective": "Updated objective"},
+    )
+    assert patched.status_code == 200
+    card_after = [c for c in patched.json()["cards"] if c["type"] == "epic"][0]
+    assert card_after["title"] == "Auth"
+    assert card_after["description"] == "Login flow"
+
+    # Invalid or cross-project board_id returns 404.
+    assert (
+        client.post(
+            f"/api/v1/projects/{pid}/epics",
+            json={"title": "Bad", "board_id": str(uuid.uuid4())},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/projects/{pid}/epics",
+            json={"title": "Cross", "board_id": other_project_board["id"]},
+        ).status_code
+        == 404
+    )

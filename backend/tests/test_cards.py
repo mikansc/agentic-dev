@@ -118,9 +118,9 @@ def test_every_card_read_returns_the_type(client: TestClient) -> None:
     card = _create(client, project_id, type="bug", epic_id=epic["id"])
 
     board = client.get(f"{API}/projects/{project_id}/board").json()
-    assert [(c["id"], c["type"]) for c in board] == [(card["id"], "bug")]
+    assert [(c["id"], c["type"]) for c in board if c["type"] != "epic"] == [(card["id"], "bug")]
     listed = client.get(f"{API}/epics/{epic['id']}/cards").json()
-    assert [(c["id"], c["type"]) for c in listed] == [(card["id"], "bug")]
+    assert [(c["id"], c["type"]) for c in listed if c["type"] != "epic"] == [(card["id"], "bug")]
     assert client.get(f"{API}/cards/{card['id']}").json()["type"] == "bug"
     by_key = client.get(f"{API}/projects/{project_id}/cards/by-key/{card['key']}").json()
     assert by_key["type"] == "bug"
@@ -201,8 +201,8 @@ def test_create_card_linked_to_an_active_epic_in_any_phase(client: TestClient) -
 
     assert card["epic_id"] == epic["id"]
     listed = client.get(f"{API}/epics/{epic['id']}/cards").json()
-    assert [c["id"] for c in listed] == [card["id"]]
-    assert _report_card_ids(client, project_id, epic["id"]) == {card["id"]}
+    assert [c["id"] for c in listed if c["type"] != "epic"] == [card["id"]]
+    assert _report_card_ids(client, project_id, epic["id"]) == {epic["cards"][0]["id"], card["id"]}
 
 
 def test_create_card_in_archived_epic_is_refused(client: TestClient) -> None:
@@ -276,17 +276,19 @@ def test_link_switch_and_unlink_a_card(client: TestClient) -> None:
 
     linked = _patch(client, card["id"], epic_id=first["id"]).json()
     assert linked["epic_id"] == first["id"]
-    assert _report_card_ids(client, project_id, first["id"]) == {card["id"]}
+    assert _report_card_ids(client, project_id, first["id"]) == {first["cards"][0]["id"], card["id"]}
 
     switched = _patch(client, card["id"], epic_id=second["id"]).json()
     assert switched["epic_id"] == second["id"]
-    assert _report_card_ids(client, project_id, first["id"]) == set()
-    assert [c["id"] for c in client.get(f"{API}/epics/{second['id']}/cards").json()] == [card["id"]]
+    assert _report_card_ids(client, project_id, first["id"]) == {first["cards"][0]["id"]}
+    assert [c["id"] for c in client.get(f"{API}/epics/{second['id']}/cards").json() if c["type"] != "epic"] == [
+        card["id"]
+    ]
 
     unlinked = _patch(client, card["id"], epic_id=None).json()
     assert unlinked["epic_id"] is None
     assert (unlinked["column"], unlinked["position"]) == (card["column"], card["position"])
-    assert client.get(f"{API}/epics/{second['id']}/cards").json() == []
+    assert [c for c in client.get(f"{API}/epics/{second['id']}/cards").json() if c["type"] != "epic"] == []
 
 
 def test_unlinking_a_epic_card_keeps_it(client: TestClient) -> None:
@@ -516,9 +518,14 @@ def test_board_filters_standalone_and_archived_cards(client: TestClient) -> None
     _set_card(hidden["id"], column="todo")
     _archive_epic(client, project_id, archived["id"])
 
-    assert _board_ids(client, project_id) == {linked["id"], standalone["id"]}
+    assert _board_ids(client, project_id) == {active["cards"][0]["id"], linked["id"], standalone["id"]}
     assert _board_ids(client, project_id, standalone="true") == {standalone["id"]}
-    assert _board_ids(client, project_id, include_archived="true") == {linked["id"], standalone["id"], shipped["id"]}
+    assert _board_ids(client, project_id, include_archived="true") == {
+        active["cards"][0]["id"],
+        linked["id"],
+        standalone["id"],
+        shipped["id"],
+    }
     assert _board_ids(client, project_id, standalone="true", include_archived="true") == {standalone["id"], shipped["id"]}
 
 
