@@ -775,3 +775,158 @@ def test_create_and_reclassify_epic_card_normalizes_agentic_execution_false(clie
     assert reclassified.status_code == 200, reclassified.text
     assert reclassified.json()["type"] == "epic"
     assert reclassified.json()["agentic_execution"] is False
+
+
+# ---------- github_issue_number (D1, D2, RF-01..RF-03, RNF-03) ----------
+
+
+def test_create_card_without_github_issue_persists_null(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+    standalone = _create(client, project_id)
+    linked = _epic_card(client, epic["id"])
+
+    assert standalone["github_issue_number"] is None
+    assert linked["github_issue_number"] is None
+    assert client.get(f"{API}/cards/{standalone['id']}").json()["github_issue_number"] is None
+    assert client.get(f"{API}/cards/{linked['id']}").json()["github_issue_number"] is None
+
+
+@pytest.mark.parametrize(
+    "raw_issue",
+    [
+        123,
+        "123",
+        "#123",
+        "  #123  ",
+        "https://github.com/org/repo/issues/123",
+        "https://github.com/org/repo/issues/123/",
+        "https://github.com/org/repo/issues/123?utm_source=test",
+        "https://github.com/org/repo/issues/123#issuecomment-456",
+    ],
+)
+def test_github_issue_number_normalizes_valid_inputs(client: TestClient, raw_issue: int | str) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+
+    via_project = _create(client, project_id, github_issue_number=raw_issue)
+    assert via_project["github_issue_number"] == 123
+
+    via_epic_res = client.post(
+        f"{API}/epics/{epic['id']}/cards", json={"title": "Epic task", "github_issue_number": raw_issue}
+    )
+    assert via_epic_res.status_code == 201, via_epic_res.text
+    assert via_epic_res.json()["github_issue_number"] == 123
+
+    target = _create(client, project_id)
+    patched = _patch(client, target["id"], github_issue_number=raw_issue)
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["github_issue_number"] == 123
+    assert client.get(f"{API}/cards/{target['id']}").json()["github_issue_number"] == 123
+
+
+@pytest.mark.parametrize("blank_issue", [None, "", "   "])
+def test_github_issue_number_blank_or_null_normalizes_to_none(
+    client: TestClient, blank_issue: str | None
+) -> None:
+    project_id = _project(client)
+    created = _create(client, project_id, github_issue_number=blank_issue)
+    assert created["github_issue_number"] is None
+
+    with_issue = _create(client, project_id, github_issue_number=42)
+    cleared = _patch(client, with_issue["id"], github_issue_number=blank_issue)
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["github_issue_number"] is None
+
+
+@pytest.mark.parametrize(
+    "invalid_issue",
+    [
+        0,
+        -1,
+        True,
+        False,
+        12.5,
+        "0",
+        "-1",
+        "#0",
+        "org/repo#123",
+        "https://github.com/org/repo/pull/123",
+        "http://github.com/org/repo/issues/123",
+        "https://github.com/org/repo/issues/123/extra",
+        "not-an-issue",
+    ],
+)
+def test_github_issue_number_rejects_invalid_values(client: TestClient, invalid_issue: Any) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+    card = _create(client, project_id)
+
+    assert (
+        client.post(
+            f"{API}/projects/{project_id}/cards", json={"title": "T", "github_issue_number": invalid_issue}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"{API}/epics/{epic['id']}/cards", json={"title": "T", "github_issue_number": invalid_issue}
+        ).status_code
+        == 422
+    )
+    assert _patch(client, card["id"], github_issue_number=invalid_issue).status_code == 422
+
+
+def test_patch_github_issue_number_null_clears_and_omitted_preserves(client: TestClient) -> None:
+    card = _create(client, _project(client), github_issue_number=42)
+
+    preserved = _patch(client, card["id"], title="Renamed")
+    assert preserved.status_code == 200, preserved.text
+    assert preserved.json()["github_issue_number"] == 42
+
+    cleared = _patch(client, card["id"], github_issue_number=None)
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["github_issue_number"] is None
+    assert client.get(f"{API}/cards/{card['id']}").json()["github_issue_number"] is None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"column": "todo"},
+        {"status": CardStatus.RUNNING},
+        {"status": CardStatus.QUEUED},
+        {"is_archived": True},
+    ],
+)
+def test_github_issue_number_edit_and_clear_require_idle_backlog(
+    client: TestClient, state: dict[str, Any]
+) -> None:
+    card = _create(client, _project(client), github_issue_number=42)
+    _set_card(card["id"], **state)
+
+    edit = _patch(client, card["id"], github_issue_number=99)
+    assert edit.status_code == 409 and edit.json()["code"] == "card_not_editable"
+
+    clear = _patch(client, card["id"], github_issue_number=None)
+    assert clear.status_code == 409 and clear.json()["code"] == "card_not_editable"
+
+    mixed = _patch(client, card["id"], type="bug", github_issue_number=99)
+    assert mixed.status_code == 409 and mixed.json()["code"] == "card_not_editable"
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert stored["github_issue_number"] == 42 and stored["type"] == "task"
+
+
+def test_github_issue_number_edit_rejected_for_archived_epic(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _epic(client, project_id)
+    card = _create(client, project_id, epic_id=epic["id"], github_issue_number=42)
+    _archive_epic(client, project_id, epic["id"])
+
+    edit = _patch(client, card["id"], github_issue_number=99)
+    assert edit.status_code == 409 and edit.json()["code"] == "epic_archived"
+
+    clear = _patch(client, card["id"], github_issue_number=None)
+    assert clear.status_code == 409 and clear.json()["code"] == "epic_archived"
+    assert client.get(f"{API}/cards/{card['id']}").json()["github_issue_number"] == 42
