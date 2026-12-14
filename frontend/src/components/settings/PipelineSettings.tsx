@@ -4,9 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import type { PipelinesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, EmptyState, ErrorText, Label, Muted, Panel, Row, SectionHeader, Select, Stack } from '../ui';
+import { Button, EmptyState, ErrorText, Label, Muted, Panel, Row, SectionHeader, Select, Stack, TabPanel, tabElementId } from '../ui';
 import type { Agent } from '../../types/api';
-import { tabElementId, TabPanel } from '../layout/RouteTabs';
 
 /** Discover agents only read the repository and run the platform's own command (feature 019, R10). */
 export const isDiscoverCompatible = (agent: Agent) => !agent.can_write && !agent.command;
