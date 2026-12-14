@@ -31,6 +31,7 @@ from app.models import (
     BoardColumn,
     CardHandoff,
     CardStatus,
+    CardType,
     CloneStatus,
     ColumnRole,
     DiscoverIdea,
@@ -98,6 +99,7 @@ from app.services.errors import (
     CardNotEditableError,
     ConflictError,
     DiscoverAgentMissingError,
+    EpicCompletionBlockedError,
     JobRunningError,
     NotFoundError,
     ProviderProfileUnavailableError,
@@ -531,6 +533,8 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_card(card)
             return card
+        if column == FINAL_KEY:
+            await epic_execution.validate_epic_completion(session, card)
         if card.status == CardStatus.RUNNING:
             if not force:
                 raise JobRunningError(
@@ -770,7 +774,12 @@ class Orchestrator:
     @staticmethod
     async def _merges_into_feature(session: AsyncSession, card: TaskCard) -> bool:
         """Epic cards with a feature branch merge their PR into it on reaching the final column (R9)."""
-        if card.column != FINAL_KEY or card.epic_id is None or card.pr_merged_at is not None:
+        if (
+            card.column != FINAL_KEY
+            or card.epic_id is None
+            or card.type == CardType.EPIC
+            or card.pr_merged_at is not None
+        ):
             return False
         epic = await session.get(Epic, card.epic_id)
         return epic is not None and bool(epic.feature_branch)
@@ -1257,6 +1266,7 @@ class Orchestrator:
         return await self._cancel_running(session, card)
 
     async def archive_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
+        completed_epic = await epic_execution.validate_epic_completion(session, card)
         was_waiting = card.status == CardStatus.WAITING_SLOT
         card.is_archived = True
         card.archived_at = utcnow()
@@ -1264,13 +1274,21 @@ class Orchestrator:
             card.status = CardStatus.SUCCESS
         card.current_job_id = None
         card.queued_at = None
+        if completed_epic is not None:
+            completed_epic.status = EpicStatus.COMPLETED
+            completed_epic.completed_at = utcnow()
         await session.commit()
         await self.broadcast_card(card)
+        if completed_epic is not None:
+            await self.broadcast_epic(completed_epic)
         if was_waiting:
             await self.broadcast_slot_queue(card.project_id)
         # The card ended its cycle: its worktree goes away, the branch stays (FR-036).
         await self.release_worktree(card.project_id, "card", card.id)
-        await self.on_card_closed(session, card.epic_id)
+        if completed_epic is not None:
+            await self.release_worktree(completed_epic.project_id, "epic", completed_epic.id)
+        else:
+            await self.on_card_closed(session, card.epic_id)
         return card
 
     # ---------- runner lifecycle ----------
@@ -1730,7 +1748,14 @@ class Orchestrator:
             card.status = CardStatus.SUCCESS
             if card.column == FINAL_KEY:
                 # Successful pipeline in the final column == deploy confirmed.
-                await self.archive_card(session, card)
+                try:
+                    await self.archive_card(session, card)
+                except EpicCompletionBlockedError as exc:
+                    logger.warning("Epic completion blocked on final column for card %s: %s", card.id, exc.detail)
+                    card.status = CardStatus.FAILED
+                    card.last_error = exc.detail
+                    await session.commit()
+                    await self.broadcast_card(card)
                 return
             following = await board_service.next_column(session, card.board_id, card.column)
             # D4: with the flag off a successful job ends in `ready_for_review` in the current column;

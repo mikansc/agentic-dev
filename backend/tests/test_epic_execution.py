@@ -684,3 +684,157 @@ def test_generate_cards_unrecoverable_output_fails_prepare_with_zero_cards(
     assert len(usages) == 1
     assert usages[0].epic_id == uuid.UUID(epic["id"])
 
+
+# ---------- epic controller card completion (card 2971a8da, D5/D9-D14) ----------
+
+
+def test_moving_controller_card_to_production_is_blocked_while_epic_not_executing(client: TestClient) -> None:
+    project = make_project(client)
+    # 1) planning
+    created = client.post(
+        f"/api/v1/projects/{project['id']}/epics", json={"title": "Auth", "prd": "PRD"}
+    ).json()
+    controller = next(c for c in created["cards"] if c["type"] == "epic")
+    res_planning = client.post(f"/api/v1/cards/{controller['id']}/move", json={"column": "production"})
+    assert res_planning.status_code == 409
+    assert res_planning.json()["code"] == "epic_completion_blocked"
+    assert client.get(f"/api/v1/cards/{controller['id']}").json()["column"] == "backlog"
+
+    # 2) preparing and 3) prepare_failed
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        ctrl = next(c for c in epic["cards"] if c["type"] == "epic")
+        res_preparing = client.post(f"/api/v1/cards/{ctrl['id']}/move", json={"column": "production"})
+        assert res_preparing.status_code == 409
+        assert res_preparing.json()["code"] == "epic_completion_blocked"
+
+        assert finish(runner, prepare, status="failed", error="git failed") == []
+        assert client.get(epic_url(epic)).json()["status"] == "prepare_failed"
+        res_failed = client.post(f"/api/v1/cards/{ctrl['id']}/move", json={"column": "production"})
+        assert res_failed.status_code == 409
+        assert res_failed.json()["code"] == "epic_completion_blocked"
+        still = client.get(f"/api/v1/cards/{ctrl['id']}").json()
+        assert still["column"] == "backlog" and not still["is_archived"]
+
+
+def test_moving_controller_card_to_production_is_blocked_with_active_children(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = executing_epic(client, project, runner)
+        controller = next(c for c in epic["cards"] if c["type"] == "epic")
+        res = client.post(f"/api/v1/cards/{controller['id']}/move", json={"column": "production"})
+        assert res.status_code == 409
+        body = res.json()
+        assert body["code"] == "epic_completion_blocked"
+        assert "ativo" in body["detail"]
+        still = client.get(f"/api/v1/cards/{controller['id']}").json()
+        assert still["column"] == "backlog" and not still["is_archived"]
+        assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+
+def test_moving_controller_card_to_production_completes_executing_epic_and_releases_worktree(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        runner_online(client, project) as runner,
+    ):
+        epic, _ = executing_epic(client, project, runner)
+        controller = next(c for c in epic["cards"] if c["type"] == "epic")
+        for child in (c for c in epic["cards"] if c["type"] != "epic"):
+            move(client, child, "production")
+            [merge] = job_dispatches(runner)
+            card_finished(runner, merge, pr_merged=True)
+        assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+        # Drain prior browser events before moving controller card to production.
+        # Move controller card: must NOT dispatch merge_pull_request (D9), must archive & complete epic.
+        res = client.post(f"/api/v1/cards/{controller['id']}/move", json={"column": "production"})
+        assert res.status_code == 200, res.text
+        archived_ctrl = res.json()
+        assert archived_ctrl["is_archived"] is True
+        assert archived_ctrl["status"] == "success"
+        assert archived_ctrl["column"] == "production"
+
+        released = [m for m in sync_runner(runner) if m["type"] == "WORKTREE_RELEASE"]
+        assert {"type": "WORKTREE_RELEASE", "project_id": project["id"], "kind": "epic", "id": epic["id"]} in released
+        assert not any(m["type"] == "JOB_DISPATCH" for m in sync_runner(runner))
+
+        events: list[dict[str, Any]] = []
+        for _ in range(50):
+            msg = browser.receive_json()
+            events.append(msg)
+            if any(
+                e["type"] == "EPIC_UPDATED" and e["epic_id"] == epic["id"] and e["status"] == "completed"
+                for e in events
+            ) and any(
+                e["type"] == "CARD_UPDATED" and e["card"]["id"] == controller["id"] and e["card"]["is_archived"]
+                for e in events
+            ):
+                break
+        assert any(
+            e["type"] == "CARD_UPDATED" and e["card"]["id"] == controller["id"] and e["card"]["is_archived"]
+            for e in events
+        )
+        assert any(
+            e["type"] == "EPIC_UPDATED" and e["epic_id"] == epic["id"] and e["status"] == "completed"
+            for e in events
+        )
+
+    completed = client.get(epic_url(epic)).json()
+    assert completed["status"] == "completed"
+    assert completed["completed_at"] is not None
+
+
+def test_standalone_epic_card_archives_in_production_without_completing_epic(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(
+        f"/api/v1/projects/{project['id']}/cards",
+        json={"title": "Épico avulso", "type": "epic"},
+    )
+    assert created.status_code == 201, created.text
+    card = created.json()
+    assert card["type"] == "epic" and card["epic_id"] is None
+
+    res = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "production"})
+    assert res.status_code == 200, res.text
+    done = res.json()
+    assert done["is_archived"] is True
+    assert done["status"] == "success"
+    assert done["column"] == "production"
+
+
+def test_production_pipeline_blocks_completion_when_child_card_exists_on_finish(client: TestClient) -> None:
+    project = make_project(client)
+    deploy_agent = make_agent(client, project["id"], name="Deployer")
+    with runner_online(client, project) as runner:
+        epic, _ = executing_epic(client, project, runner)
+        controller = next(c for c in epic["cards"] if c["type"] == "epic")
+        for child in (c for c in epic["cards"] if c["type"] != "epic"):
+            assert client.request("DELETE", f"/api/v1/cards/{child['id']}").status_code == 204
+
+        set_column_pipelines(client, project["id"], {"production": ([{"agent_id": deploy_agent["id"]}], False)})
+        assert (
+            client.patch(
+                f"/api/v1/cards/{controller['id']}/agentic-execution",
+                json={"agentic_execution": True},
+            ).status_code
+            == 200
+        )
+        move(client, controller, "production")
+        [deploy_job] = job_dispatches(runner)
+
+        # A new child card appears while the production pipeline is running.
+        child_res = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Late child"})
+        assert child_res.status_code == 201, child_res.text
+
+        card_finished(runner, deploy_job)
+
+    failed_ctrl = client.get(f"/api/v1/cards/{controller['id']}").json()
+    assert failed_ctrl["status"] == "failed"
+    assert failed_ctrl["is_archived"] is False
+    assert failed_ctrl["last_error"] and "ativo" in failed_ctrl["last_error"]
+    assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+
