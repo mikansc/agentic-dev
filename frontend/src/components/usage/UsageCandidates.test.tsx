@@ -22,6 +22,9 @@ describe('UsageCandidates', () => {
     render();
     const cards = await screen.findAllByTestId('candidate');
     expect(cards).toHaveLength(1);
+    const region = screen.getByRole('region', { name: 'Candidatos à economia' });
+    expect(within(region).getByRole('heading', { name: 'Candidatos à economia', level: 3 })).toBeInTheDocument();
+    expect(cards[0]!.tagName).toBe('ARTICLE');
     expect(cards[0]).toHaveTextContent('Implementer');
     expect(cards[0]).toHaveTextContent('Doing');
     expect(cards[0]).toHaveTextContent('12');
@@ -54,6 +57,7 @@ describe('UsageCandidates', () => {
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [makeAgentCallGroup()] });
     render();
     const card = await screen.findByTestId('candidate');
+    expect(within(card).getByRole('list', { name: 'Sinais de economia' })).toBeInTheDocument();
     expect(within(card).getByText('Passos mecânicos')).toBeInTheDocument();
     expect(card).toHaveTextContent('Trocar por um script');
     expect(card).not.toHaveTextContent('Contexto inflado');

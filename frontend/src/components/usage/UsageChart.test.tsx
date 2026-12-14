@@ -42,12 +42,15 @@ describe('UsageChart', () => {
       },
     });
     renderWithProviders(<UsageChart summary={summary} />);
+    expect(screen.getByRole('region', { name: 'Consumo no período' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Custo estimado por agente' })).toBeInTheDocument();
     expect(screen.getAllByTestId('bar').map((b) => b.textContent)).toEqual(['a1', 'others']);
     expect(screen.getByTestId('legend')).toHaveTextContent('Implementer · Alpha|Outros');
     const points = () => JSON.parse(screen.getByTestId('chart').dataset.points ?? '[]');
     expect(points()).toEqual([{ label: '01/10', a1: 1.5, others: 0.5 }]);
     await user.click(screen.getByRole('radio', { name: 'Tokens' }));
     expect(screen.getByRole('radio', { name: 'Tokens' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('heading', { level: 2, name: 'Tokens por agente' })).toBeInTheDocument();
     expect(points()).toEqual([{ label: '01/10', a1: 100, others: 50 }]);
   });
 

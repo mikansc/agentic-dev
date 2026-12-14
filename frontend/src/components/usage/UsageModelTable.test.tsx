@@ -15,6 +15,9 @@ describe('UsageModelTable', () => {
       />,
     );
     expect(screen.getByText('opus')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Consumo por modelo' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Modelo' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Tokens' })).toBeInTheDocument();
     expect(screen.getAllByTestId('model-share').map((s) => s.dataset.ratio)).toEqual(['1.00', '0.25']);
     expect(screen.getByText('US$ 0,50')).toBeInTheDocument();
   });
