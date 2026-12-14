@@ -32,13 +32,6 @@ const ProjectTable = styled(Table)`
   }
 `;
 
-const Ellipsis = styled(Text)`
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
 interface Props {
   onClose: () => void;
   onCreateProject: () => void;
@@ -119,9 +112,9 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
                     )}
                   </Td>
                   <Td title={project.repo_url}>
-                    <Ellipsis $mono $tone="muted">
+                    <Text as="div" $mono $tone="muted" $truncate>
                       {project.repo_url}
-                    </Ellipsis>
+                    </Text>
                   </Td>
                 </tr>
               ))}
