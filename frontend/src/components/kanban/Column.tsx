@@ -2,7 +2,7 @@ import { useDroppable } from '@dnd-kit/core';
 import { Bot, FastForward } from 'lucide-react';
 import styled from 'styled-components';
 import type { BoardColumn, PipelineStep, TaskCard } from '../../types/api';
-import { Tooltip } from '../ui';
+import { Badge, Muted, PlainList, Row, Text, Tooltip } from '../ui';
 import { Card } from './Card';
 
 const Wrapper = styled.div<{ $over: boolean }>`
@@ -13,49 +13,26 @@ const Wrapper = styled.div<{ $over: boolean }>`
   background: ${({ theme, $over }) => ($over ? theme.colors.primaryMuted : theme.colors.surface)};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.md};
-  transition: background 0.15s;
+  transition: background ${({ theme }) => theme.transition.fast};
 `;
 
-const Header = styled.header`
-  display: flex;
-  align-items: center;
-  gap: ${({ theme }) => theme.space(2)};
+const Header = styled(Row).attrs({ $gap: 2, $wrap: false })`
   padding: ${({ theme }) => theme.space(3)};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
 `;
 
-const HeaderTop = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
+const HeaderTop = styled(Row).attrs({ $gap: 2, $wrap: false })`
   min-width: 0;
   font-weight: 600;
 `;
 
-const Name = styled.span`
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-`;
-
-const Count = styled.span`
-  font-size: 11px;
-  padding: 0 7px;
-  border-radius: ${({ theme }) => theme.radii.pill};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
 /** The column's behavior, icon-only: the agent chain and auto-advance, named by tooltips. */
-const Meta = styled.div`
+const Meta = styled(Row).attrs({ $gap: 2.5, $wrap: false })`
   margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
   color: ${({ theme }) => theme.colors.textMuted};
 `;
 
-const MetaItem = styled.span`
+const MetaItem = styled(Text).attrs({ $tone: 'muted' })`
   display: inline-flex;
   transition: color ${({ theme }) => theme.transition.fast};
 
@@ -70,21 +47,20 @@ const MetaItem = styled.span`
   }
 `;
 
-const List = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+const List = styled(PlainList).attrs({ $gap: 2 })`
   padding: ${({ theme }) => theme.space(2)};
   min-height: 120px;
   flex: 1;
   overflow-y: auto;
 `;
 
-const Empty = styled.p`
-  margin: auto;
+const Empty = styled(Muted)`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 120px;
   padding: ${({ theme }) => theme.space(4)};
-  color: ${({ theme }) => theme.colors.textMuted};
-  font-size: ${({ theme }) => theme.fontSize.sm};
   text-align: center;
 `;
 
@@ -104,12 +80,12 @@ export function Column({ column, cards, steps, onOpenCard, queuePositionOf, sele
   const chain = steps.map((s) => s.agent?.name ?? '?').join(' → ');
   return (
     <Wrapper ref={setNodeRef} $over={isOver} data-testid={`column-${column.key}`}>
-      <Header>
+      <Header as="header">
         <HeaderTop>
           <Tooltip content={column.description}>
-            <Name>{column.name}</Name>
+            <Text $size="base" $truncate>{column.name}</Text>
           </Tooltip>
-          <Count>{cards.length}</Count>
+          <Badge>{cards.length}</Badge>
         </HeaderTop>
         {(steps.length > 0 || column.auto_advance) && (
           <Meta>
@@ -130,21 +106,22 @@ export function Column({ column, cards, steps, onOpenCard, queuePositionOf, sele
           </Meta>
         )}
       </Header>
-      <List>
-        {cards.length === 0 ? (
-          <Empty>Sem cards</Empty>
-        ) : (
-          cards.map((card) => (
-            <Card
-              key={card.id}
-              card={card}
-              onOpen={onOpenCard}
-              queuePosition={queuePositionOf?.(card.id)}
-              selection={selection ? { selected: selection.isSelected(card.id), onToggle: selection.onToggle } : undefined}
-            />
-          ))
-        )}
-      </List>
+      {cards.length === 0 ? (
+        <Empty>Sem cards</Empty>
+      ) : (
+        <List>
+          {cards.map((card) => (
+            <li key={card.id}>
+              <Card
+                card={card}
+                onOpen={onOpenCard}
+                queuePosition={queuePositionOf?.(card.id)}
+                selection={selection ? { selected: selection.isSelected(card.id), onToggle: selection.onToggle } : undefined}
+              />
+            </li>
+          ))}
+        </List>
+      )}
     </Wrapper>
   );
 }
