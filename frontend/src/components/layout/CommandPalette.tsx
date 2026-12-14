@@ -5,7 +5,7 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectPath, RUNNER_PATH, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
-import { Backdrop, Dialog, ListboxOption } from '../ui';
+import { Backdrop, Dialog, ListboxOption, Text } from '../ui';
 import { useShell } from './ShellContext';
 
 interface PaletteItem {
@@ -36,23 +36,13 @@ const List = styled.ul`
   overflow-y: auto;
 `;
 
-const Hint = styled.span`
-  font-size: ${({ theme }) => theme.fontSize.sm};
-  color: ${({ theme }) => theme.colors.textMuted};
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
+const Hint = styled(Text).attrs({ $size: 'sm', $tone: 'muted', $truncate: true })``;
 
-const Kind = styled.span`
-  font-size: ${({ theme }) => theme.fontSize.xs};
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
+const Kind = styled(Text).attrs({ $size: 'xs', $tone: 'muted' })``;
 
-const Empty = styled.li`
+const Empty = styled(Text).attrs({ as: 'li', $tone: 'muted', $size: 'md' })`
+  display: block;
   padding: ${({ theme }) => theme.space(3)};
-  color: ${({ theme }) => theme.colors.textMuted};
-  font-size: ${({ theme }) => theme.fontSize.md};
 `;
 
 interface Props {

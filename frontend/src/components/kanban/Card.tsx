@@ -5,22 +5,20 @@ import { useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
 import { down } from '../../styles/theme';
-import { Button, ErrorText, Row, Text, Tooltip } from '../ui';
+import { Button, ErrorText, InsetCard, Row, Text, Tooltip } from '../ui';
 import type { TaskCard } from '../../types/api';
 import { CardTypeChip } from './CardTypeChip';
 import { MoveCardDialog } from './MoveCardDialog';
 import { StatusBadge } from './StatusBadge';
 
-export const CardBox = styled.article<{ $dragging?: boolean }>`
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  padding: ${({ theme }) => theme.space(3)};
+export const CardBox = styled(InsetCard).attrs({
+  as: 'article',
+  $radius: 'sm',
+  $gap: 1.5,
+  $padding: 3,
+})<{ $dragging?: boolean }>`
   cursor: grab;
   opacity: ${({ $dragging }) => ($dragging ? 0.4 : 1)};
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(1.5)};
   &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
 `;
 
