@@ -1,8 +1,7 @@
 import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
-import { Badge, BulletList, Button, Muted, Notice, Row, Stack, Text } from '../ui';
+import { Badge, BulletList, Button, Markdown, Muted, Notice, Row, Stack, Text } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
-import { Markdown } from '../common/Markdown';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
 import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';

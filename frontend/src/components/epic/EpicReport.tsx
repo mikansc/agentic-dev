@@ -11,6 +11,7 @@ import {
   ErrorText,
   InlineCode,
   InsetCard,
+  Markdown,
   Muted,
   PageHeader,
   Panel,
@@ -26,7 +27,6 @@ import {
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
 import { HarnessBadge } from '../agents/AgentCatalog';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
-import { Markdown } from '../common/Markdown';
 import { StatusBadge } from '../kanban/StatusBadge';
 import { RUN_STATUS_LABELS, WARNING_TEXT } from '../runs/AgentRunList';
 import { EpicActions } from './EpicActions';

@@ -4,10 +4,9 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { authorLabel } from '../../services/authorship';
-import { Button, ErrorText, Muted, Panel, Row, TextArea } from '../ui';
+import { Button, ErrorText, Markdown, Muted, Panel, Row, TextArea } from '../ui';
 import type { Epic } from '../../types/api';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
-import { Markdown } from '../common/Markdown';
 import { ProductReviewNotice } from './ProductReviewNotice';
 
 function formatDate(iso: string | null): string {
