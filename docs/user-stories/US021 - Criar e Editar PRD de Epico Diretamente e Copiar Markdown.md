@@ -4,7 +4,7 @@
 - **ID:** US021
 - **Épico / Domínio:** Ciclo de Vida de Épicos
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`/projects/:projectId/epics`, `/projects/:projectId/epics/:epicId/produto`, `ProductTab`, `CopyMarkdownButton`), API REST (`POST/GET /api/v1/projects/{project_id}/epics`, `GET/PATCH /api/v1/projects/{project_id}/epics/{epic_id}`), MCP (`create_epic`, `list_epics`, `get_epic`), WebSocket (`EPIC_UPDATED`)
+- **Superfícies:** Interface Web (`/projects/:projectId/epics`, `/projects/:projectId/epics/:epicId/produto`, `EpicsView` / `NewEpic`, `ProductTab`, `CopyMarkdownButton`), API REST (`POST/GET /api/v1/projects/{project_id}/epics`, `GET/PATCH /api/v1/projects/{project_id}/epics/{epic_id}`), MCP (`create_epic`, `list_epics`, `get_epic`), WebSocket (`EPIC_UPDATED`, `CARD_UPDATED`)
 - **Casos de Uso Relacionados:** [UC019](../use-cases/UC019%20-%20Criar%20e%20Editar%20PRD%20de%20Epico%20Diretamente.md), [UC023](../use-cases/UC023%20-%20Consultar%20Relatorio%20e%20Arquivar%20Epico%20Permanentemente.md)
 
 ## 2. História de Usuário
@@ -17,10 +17,10 @@
 - Adicionalmente, usuários em andamento ou consultando arquivos precisam copiar o Markdown bruto do PRD sem entrar em modo de edição (`specs/031-copy-epic-prd-markdown`).
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
-### CA01 - Criação direta com aprovação automática de PRD
-- **Dado** um usuário em **Épicos** (`/projects/:id/epics`) ou cliente MCP (`create_epic`),
-- **Quando** preenche título, objetivo opcional e PRD em Markdown e confirma **Criar épico**,
-- **Então** o épico nasce com `status = "planning"`, `prd_approved_at` e `prd_approved_by_id` gravados em nome do criador, emite `EPIC_UPDATED` e abre a aba **Produto**.
+### CA01 - Criação direta com aprovação automática de PRD e card controlador
+- **Dado** um usuário em **Épicos** (`/projects/:id/epics`, formulário `NewEpic` de `EpicsView`) ou cliente MCP (`create_epic`),
+- **Quando** preenche título, objetivo opcional, PRD em Markdown, escolhe opcionalmente o quadro no seletor **Quadro dos cards** (`board_id`, padrão: quadro default do projeto) e confirma **Criar épico**,
+- **Então** o épico nasce com `status = "planning"`, `target_board_id`, `prd_approved_at` e `prd_approved_by_id` gravados em nome do criador, um card controlador `type = "epic"` nasce atomicamente no `Backlog` desse quadro (`status = "idle"`, `agentic_execution = false`, sem disparo de `trigger_column`), emite `EPIC_UPDATED` e `CARD_UPDATED` e abre a aba **Produto**.
 
 ### CA02 - Edição controlada do PRD em planejamento
 - **Dado** um épico ativo em `status = "planning"`,
@@ -41,6 +41,6 @@
 - **CB02 - Título vazio ou inválido:** Rejeitado com `422 validation_error`.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Criação direta REST/MCP, trava de edição do `prd` após `planning`, cópia Markdown em ativos e arquivados, e aviso `ProductReviewNotice`.
-- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `frontend/src/pages/EpicsPage.tsx`, `frontend/src/components/epic/ProductTab.tsx`, `frontend/src/components/common/CopyMarkdownButton.tsx`.
-- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/031-copy-epic-prd-markdown/spec.md`.
+- **Critérios de Verificação:** Criação direta REST/MCP com `board_id` opcional e criação atômica do card `type = "epic"` no Backlog, trava de edição do `prd` após `planning`, cópia Markdown em ativos e arquivados, e aviso `ProductReviewNotice`.
+- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/schemas/epic.py`, `backend/app/services/epics.py`, `frontend/src/pages/EpicsPage.tsx`, `frontend/src/components/epic/EpicsView.tsx`, `frontend/src/components/epic/ProductTab.tsx`, `frontend/src/components/common/CopyMarkdownButton.tsx`, `mcp-server/agentic_mcp/tools/epics.py`.
+- **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/031-copy-epic-prd-markdown/spec.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`.

@@ -30,7 +30,7 @@
 
 ## 5. Fluxo Principal
 1. Com todas as decisões em **Aprovado**, o usuário clica em **Aprovar épico** na `ApprovalBar`.
-2. O modal `ApproveDialog` lista os quadros Kanban do projeto (pré-selecionando `target_board_id` anterior ou o quadro padrão) e o usuário confirma.
+2. O modal `ApproveDialog` lista os quadros Kanban do projeto (pré-selecionando `epic.target_board_id` já definido na criação do épico, ou o quadro padrão) e o usuário confirma.
 3. O frontend envia `POST /api/v1/projects/{project_id}/epics/{epic_id}/approve` com `{revision, board_id}`.
 4. O backend valida pré-condições, grava aprovação, muda status para `preparing`, define `job_action = "prepare"` (ou `"update_adrs"` se `epic.feature_branch` já existir) e enfileira o job no orquestrador (ocupando slot em `max_parallel` e aguardando na fila do projeto se necessário).
 5. Quando há runner compatível com clone e vaga livre, o backend envia `EPIC_DISPATCH` (`prepare`). O runner cria a worktree em `<data-dir>/worktrees/<project_id>/epics/<epic_id>`, executa `worktree_setup_command` (se configurado), cria a branch `epic/<id8>-<slug>`, grava as ADRs em `adr_dir`, comita, faz push, cria o PR draft via `gh` e devolve `EPIC_FINISHED` (transmitindo `EPIC_LOG` ao vivo).
@@ -42,7 +42,7 @@
   1. Se `prepare`, `update_adrs` ou `generate_cards` falhar (`prepare_failed`), a aba **Tarefas** exibe o motivo (`prepare_error`) e o botão **Tentar de novo**, que re-enfileira exatamente a etapa que falhou nas máquinas de quem acionou.
 - **FA02 - Reaprovação e geração incremental de cards (`POST .../cards/generate`):**
   1. Após nova rodada de revisão e reaprovação, `update_adrs` atualiza apenas as ADRs e marca o épico como `executing` com `cards_generated_revision < approved_revision`.
-  2. Na aba **Tarefas**, aparece o botão **Gerar cards para as mudanças**, disparando `generate_cards` com `scope = "changed"` e lista de `existing_cards` para evitar duplicação.
+  2. Na aba **Tarefas**, aparece o botão **Gerar cards para as mudanças**, disparando `generate_cards` com `scope = "changed"` e lista de `existing_cards` (filtrando `type != "epic"` para excluir o card controlador do épico) para evitar duplicação.
 - **FA03 - Falta de clone ou vaga no runner durante preparação:**
   1. Os jobs `prepare`, `update_adrs` e `generate_cards` participam da fila global de vagas do projeto (`waiting_slot` / `queued`) e da detecção automática de clone ausente (`waiting_clone`, abrindo o modal de confirmação de clone `UC032`).
 
@@ -64,4 +64,4 @@
 - **Endpoints / Tools / Comandos / Mensagens WS:** `POST /api/v1/projects/{project_id}/epics/{epic_id}/approve`, `POST .../prepare/retry`, `POST .../cards/generate`, MCP `approve_epic`, `retry_epic_preparation`, `generate_epic_cards_for_changes`, WS `EPIC_DISPATCH`, `EPIC_FINISHED`, `EPIC_LOG`, `EPIC_UPDATED`, `SLOT_QUEUE`.
 - **Modelos / Tabelas Principais:** `epics`, `tech_decisions`, `tech_decision_versions`, `task_cards`, `agent_runs`, `usage_records`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/services/epic_execution.py`, `backend/app/services/orchestrator.py`, `runner/agentic_runner/executor.py`, `frontend/src/components/epic/ApprovalBar.tsx`, `frontend/src/components/epic/ApproveDialog.tsx`, `frontend/src/components/epic/TasksTab.tsx`.
-- **Specs e ADRs Relacionados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.
+- **Specs e ADRs Relacionados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`, `docs/adr/fefb9785-D7-exclusao-do-card-epico-de-metricas-progr.md`.

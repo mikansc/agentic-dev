@@ -14,7 +14,7 @@
 ## 3. Pré-condições
 - Épico está ativo (não arquivado) e sem produto em revisão (`product_in_review = false`).
 - Para iniciar (`technical/start`): épico em `status = "planning"` e sem conversa técnica ativa ainda.
-- Para abrir rodada de revisão (`technical/review`): épico em estado revisável (`planning`, `executing`, `ready_for_merge`, `prepare_failed`), nenhuma rodada aberta e `revision` enviada igual a `epic.technical_revision`.
+- Para abrir rodada de revisão (`technical/review`): épico em estado revisável (`planning`, `executing`, `prepare_failed`), nenhuma rodada aberta e `revision` enviada igual a `epic.technical_revision`.
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
@@ -35,7 +35,7 @@
 8. Ao fechar a rodada de revisão, decisões no escopo ganham nova versão; se o agente alterar alguma decisão **fora do escopo**, ela recebe sinalização `"alterada nesta rodada"` e o diff (`DecisionDiff`) para ciência do revisor.
 
 ## 6. Fluxos Alternativos
-- **FA01 - Revisão em épico já aprovado/em execução (`executing`, `ready_for_merge`, `prepare_failed`):**
+- **FA01 - Revisão em épico já aprovado/em execução (`executing`, `prepare_failed`):**
   1. Enviar decisões para revisão quando o épico já tinha aprovação limpa `approved_at`/`approved_by`/`approved_revision`, retorna `epic.status` para `planning` e mantém os cards existentes no Kanban intactos.
 - **FA02 - Recomeçar conversa técnica (UC016):**
   1. Enquanto o épico está em `planning` e sem `product_in_review`, o usuário pode expandir **Ver conversa** e recomeçar a partir de uma resposta do agente, revertendo rodadas e versões posteriores àquele ponto.
@@ -60,4 +60,4 @@
 - **Endpoints / Tools / Comandos / Mensagens WS:** `POST /api/v1/projects/{project_id}/epics/{epic_id}/technical/start`, `POST .../technical/close`, `POST .../technical/review`, `GET .../decisions/{key}/versions`, endpoints `/api/v1/ideas/{technical_conversation_id}/*`, MCP `start_technical_refinement`, `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`, WS `DISCOVER_DISPATCH`, `DISCOVER_FINISHED`, `EPIC_UPDATED`.
 - **Modelos / Tabelas Principais:** `epics`, `tech_rounds`, `tech_decisions`, `tech_decision_versions`, `discover_ideas`, `discover_messages`, `discover_turns`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_technical.py`, `backend/app/models/tech_decision.py`, `backend/app/schemas/tech_decision.py`, `frontend/src/components/epic/TechnicalTab.tsx`, `frontend/src/components/epic/TechnicalChat.tsx`, `frontend/src/components/epic/DecisionList.tsx`, `frontend/src/components/epic/DecisionRow.tsx`, `frontend/src/components/epic/DecisionDiff.tsx`, `frontend/src/components/epic/ApprovalBar.tsx`.
-- **Specs e ADRs Relacionados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/030-default-epic-agents/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/a9894e58-D8-arquivar-o-tecnico-preservando-a-unicida.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.
+- **Specs e ADRs Relacionados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/030-default-epic-agents/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/a9894e58-D8-arquivar-o-tecnico-preservando-a-unicida.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/fefb9785-D6-remocao-de-ready-for-merge-e-polling-de.md`.
