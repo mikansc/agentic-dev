@@ -41,8 +41,8 @@ export const buttonStyles = css<ButtonStyleProps>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: ${({ theme }) => theme.space(1.5)};
+  padding: ${({ theme }) => `${theme.space(1.5)} ${theme.space(3)}`};
   border-radius: ${({ theme }) => theme.radii.sm};
   border: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.surfaceRaised};
@@ -55,8 +55,8 @@ export const buttonStyles = css<ButtonStyleProps>`
   ${({ $size = 'md', theme }) => {
     if ($size === 'sm') {
       return css`
-        gap: 4px;
-        padding: 2px 8px;
+        gap: ${theme.space(1)};
+        padding: ${theme.space(0.5)} ${theme.space(2)};
         font-size: ${theme.fontSize.sm};
       `;
     }
@@ -204,7 +204,7 @@ const dragHandleStyles = css`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 2px;
+  padding: ${({ theme }) => theme.space(0.5)};
   border: 0;
   background: transparent;
   color: ${({ theme }) => theme.colors.textMuted};

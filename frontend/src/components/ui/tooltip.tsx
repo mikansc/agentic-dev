@@ -24,7 +24,7 @@ const Bubble = styled.span`
   position: fixed;
   z-index: ${({ theme }) => theme.zIndex.tooltip};
   max-width: 280px;
-  padding: 6px ${({ theme }) => theme.space(2)};
+  padding: ${({ theme }) => `${theme.space(1.5)} ${theme.space(2)}`};
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surfaceRaised};

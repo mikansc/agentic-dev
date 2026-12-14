@@ -13,8 +13,8 @@ import styled, { css } from 'styled-components';
 export const tabStyles = css`
   display: inline-flex;
   align-items: center;
-  padding: 8px 12px;
-  margin-bottom: -1px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(3)}`};
+  margin-bottom: ${({ theme }) => theme.space(-0.25)};
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -33,7 +33,7 @@ export const tabStyles = css`
 /** Lista horizontal de abas com o divisor inferior do Design System. */
 export const TabList = styled.div`
   display: flex;
-  gap: 4px;
+  gap: ${({ theme }) => theme.space(1)};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
 `;
 

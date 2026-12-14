@@ -44,7 +44,7 @@ export const Popover = styled.div<PopoverProps>`
   z-index: ${({ theme }) => theme.zIndex.dropdown};
   max-height: ${({ $maxHeight = '280px' }) => $maxHeight};
   overflow-y: auto;
-  padding: 4px;
+  padding: ${({ theme }) => theme.space(1)};
   display: flex;
   flex-direction: column;
   background: ${({ theme }) => theme.colors.surface};
@@ -78,9 +78,9 @@ export interface DropdownItemProps {
 export const DropdownItem = styled.button.attrs({ role: 'menuitem' })<DropdownItemProps>`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: ${({ theme }) => theme.space(2)};
   width: 100%;
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   border: none;
   border-radius: ${({ theme }) => theme.radii.sm};
   background: transparent;
@@ -96,7 +96,7 @@ export const DropdownItem = styled.button.attrs({ role: 'menuitem' })<DropdownIt
 /** Separador horizontal entre grupos de itens de um `DropdownMenu`. */
 export const DropdownSeparator = styled.hr`
   width: 100%;
-  margin: 4px 0;
+  margin: ${({ theme }) => theme.space(1)} 0;
   border: none;
   border-top: 1px solid ${({ theme }) => theme.colors.border};
 `;

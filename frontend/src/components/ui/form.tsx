@@ -23,7 +23,7 @@ export interface FieldStyleProps {
 /** Estilo recuado comum aos campos de formulário. */
 const fieldStyles = css`
   width: 100%;
-  padding: 8px 10px;
+  padding: ${({ theme }) => `${theme.space(2)} ${theme.space(2.5)}`};
   border-radius: ${({ theme }) => theme.radii.sm};
   border: 1px solid ${({ theme }) => theme.colors.border};
   background: ${({ theme }) => theme.colors.bg};
@@ -87,7 +87,7 @@ export const Select = styled.select<SelectStyleProps>`
   ${({ $size = 'md', theme }) =>
     $size === 'sm'
       ? css`
-          padding: 4px 8px;
+          padding: ${theme.space(1)} ${theme.space(2)};
           font-size: ${theme.fontSize.sm};
         `
       : css`
@@ -128,8 +128,8 @@ const SearchIcon = styled.span`
 `;
 
 const SearchField = styled(Input)<{ $hasClear: boolean }>`
-  padding-left: 34px;
-  padding-right: ${({ $hasClear }) => ($hasClear ? '34px' : '10px')};
+  padding-left: ${({ theme }) => theme.space(8.5)};
+  padding-right: ${({ $hasClear, theme }) => ($hasClear ? theme.space(8.5) : theme.space(2.5))};
 `;
 
 const ClearButton = styled.button`
@@ -231,7 +231,7 @@ export function SearchInput({
 export const Label = styled.label`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: ${({ theme }) => theme.space(1)};
   font-size: ${({ theme }) => theme.fontSize.sm};
   color: ${({ theme }) => theme.colors.textMuted};
 `;
@@ -283,7 +283,7 @@ export const FormGrid = styled.div<FormGridProps>`
 
 const FieldHint = styled.span`
   display: block;
-  margin-top: 2px;
+  margin-top: ${({ theme }) => theme.space(0.5)};
   font-size: ${({ theme }) => theme.fontSize.sm};
   color: ${({ theme }) => theme.colors.textMuted};
 `;
@@ -302,7 +302,7 @@ const CheckboxInput = styled.input.attrs({ type: 'checkbox' })`
   flex-shrink: 0;
   width: 15px;
   height: 15px;
-  margin: 1px 0 0;
+  margin: ${({ theme }) => theme.space(0.25)} 0 0;
   accent-color: ${({ theme }) => theme.colors.primary};
   cursor: pointer;
   &:focus-visible {
@@ -342,7 +342,7 @@ const RadioInput = styled.input.attrs({ type: 'radio' })`
   flex-shrink: 0;
   width: 15px;
   height: 15px;
-  margin: 1px 0 0;
+  margin: ${({ theme }) => theme.space(0.25)} 0 0;
   accent-color: ${({ theme }) => theme.colors.primary};
   cursor: pointer;
   &:focus-visible {
@@ -376,7 +376,7 @@ const RadioFieldLabel = styled(ChoiceFieldLabel)<RadioFieldStyleProps>`
   ${({ $selected, theme }) =>
     $selected !== undefined &&
     css`
-      padding: 4px 6px;
+      padding: ${theme.space(1)} ${theme.space(1.5)};
       border: 1px solid ${$selected ? theme.colors.primary : 'transparent'};
       border-radius: ${theme.radii.sm};
       transition: border-color ${theme.transition.fast};
