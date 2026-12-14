@@ -45,7 +45,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "(conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído), e "
             "cards type=epic exigem epic_id válido vinculado (validacao se omitido). "
             "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
-            "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada."
+            "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada. "
+            "Opcionalmente, informe github_issue_number (inteiro positivo, '#123' ou URL da issue do GitHub) para "
+            "vincular uma issue ao card."
         ),
     )
     async def create_card(
@@ -74,6 +76,15 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 )
             ),
         ] = None,
+        github_issue_number: Annotated[
+            int | str | None,
+            Field(
+                description=(
+                    "Número da issue do GitHub associada ao card (inteiro positivo, '#123' ou URL da issue); "
+                    "omitido, sem vínculo."
+                )
+            ),
+        ] = None,
         board_id: BoardRef = None,
     ) -> dict[str, Any]:
         # Omitted, the API uses the default board.
@@ -84,6 +95,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "type": type,
             "epic_id": epic_id,
             "agentic_execution": agentic_execution,
+            "github_issue_number": github_issue_number,
             "board_id": board,
         }
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/cards", json=body)
@@ -93,7 +105,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Edita título, descrição, tipo e o vínculo com um épico ativo (cria, troca ou remove). O tipo vem em "
+            "Edita título, descrição, tipo, vínculo com issue do GitHub (github_issue_number ou "
+            "clear_github_issue=true) e o vínculo com um épico ativo (cria, troca ou remove). O tipo vem em "
             f"type: {TYPE_VALUES}. Um payload só com type reclassifica o card em qualquer coluna e status, inclusive "
             "card arquivado, sem confirm — exceto para type=epic, que é recusado em card arquivado ou com job "
             "ativo/em fila (permitido em card idle no Backlog). Cada épico ativo (não concluído) aceita no máximo um "
@@ -124,6 +137,14 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             bool,
             Field(description="true para desvincular o card do épico (vira card avulso; recusado se o tipo resultante for epic)."),
         ] = False,
+        github_issue_number: Annotated[
+            int | str | None,
+            Field(description="Número da issue do GitHub associada ao card (inteiro positivo, '#123' ou URL da issue)."),
+        ] = None,
+        clear_github_issue: Annotated[
+            bool,
+            Field(description="true para remover o vínculo com a issue do GitHub (envia github_issue_number=null)."),
+        ] = False,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
         if unlink and epic_id is not None:
@@ -132,18 +153,37 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "use epic_id ou unlink=true, não os dois",
                 detalhes={"campos": [{"campo": "unlink", "regra": "não combina com epic_id"}]},
             )
-        body: dict[str, Any] = {"title": title, "description": description, "type": type, "epic_id": epic_id}
-        if unlink:
-            body["epic_id"] = None
-        if not unlink and all(value is None for value in body.values()):
+        if clear_github_issue and github_issue_number is not None:
             raise ToolError(
                 "validacao",
-                "informe ao menos um de title, description, type, epic_id ou unlink=true",
+                "use github_issue_number ou clear_github_issue=true, não os dois",
+                detalhes={"campos": [{"campo": "clear_github_issue", "regra": "não combina com github_issue_number"}]},
+            )
+        body: dict[str, Any] = {
+            "title": title,
+            "description": description,
+            "type": type,
+            "epic_id": epic_id,
+            "github_issue_number": github_issue_number,
+        }
+        if unlink:
+            body["epic_id"] = None
+        if clear_github_issue:
+            body["github_issue_number"] = None
+        if not unlink and not clear_github_issue and all(value is None for value in body.values()):
+            raise ToolError(
+                "validacao",
+                "informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number ou clear_github_issue=true",
                 detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
             )
+        keep_null: list[str] = []
+        if unlink:
+            keep_null.append("epic_id")
+        if clear_github_issue:
+            keep_null.append("github_issue_number")
         card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.patch(
-            f"/cards/{card_id}", json=body, keep_null=("epic_id",) if unlink else ()
+            f"/cards/{card_id}", json=body, keep_null=keep_null
         )
         return result
 
