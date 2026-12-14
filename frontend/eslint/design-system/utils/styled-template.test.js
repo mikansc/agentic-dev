@@ -4,8 +4,10 @@ import {
   classifyStyledTag,
   collectStyledImports,
   flattenTemplateLiteral,
+  getStyledHtmlTag,
   isStyledBaseExpression,
   scanCssDeclarations,
+  scanRootCssDeclarations,
   stripCssComments,
 } from './styled-template.js';
 
@@ -95,5 +97,40 @@ describe('styled-template utils', () => {
       'backdrop-filter',
     ]);
     expect(decls[2].value).toBe('linear-gradient(90deg, #000, #fff)');
+  });
+
+  it('extracts HTML tag only for styled.<tag> and chained helpers, returning null for styled(Comp)', () => {
+    const ast = parseProgram(`
+      import sc from 'styled-components';
+      const A = sc.div\`display: flex;\`;
+      const B = sc.Section.attrs({ role: 'region' }).withConfig({ displayName: 'B' })\`gap: 8px;\`;
+      const C = sc(Stack)\`padding: 4px;\`;
+      const D = other.div\`color: red;\`;
+    `);
+    const imports = collectStyledImports(ast);
+    const tags = ast.body
+      .slice(1)
+      .map((stmt) => getStyledHtmlTag(stmt.declarations[0].init.tag, imports));
+
+    expect(tags).toEqual(['div', 'section', null, null]);
+  });
+
+  it('scans only root-level CSS declarations when using scanRootCssDeclarations', () => {
+    const css = `
+      display: flex;
+      div:hover {
+        color: red;
+        font-size: 12px;
+      }
+      @media (max-width: 600px) {
+        padding: 8px;
+      }
+      gap: 8px;
+    `;
+    const decls = scanRootCssDeclarations(css);
+    expect(decls.map((d) => [d.property, d.value])).toEqual([
+      ['display', 'flex'],
+      ['gap', '8px'],
+    ]);
   });
 });
