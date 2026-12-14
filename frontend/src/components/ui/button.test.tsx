@@ -480,6 +480,8 @@ describe('clipboard primitives', () => {
   });
 
   describe('CopyButton', () => {
+    const RAW_MARKDOWN = '# Título\n\n- item  com espaços duplos\n- **negrito**\n\n';
+
     it('copies the exact value once and announces success', async () => {
       const user = setupClipboardUser();
       renderUi(<CopyButton value="npm run build" />);
@@ -577,6 +579,42 @@ describe('clipboard primitives', () => {
       unmount();
 
       expect(clearTimeoutSpy).toHaveBeenCalled();
+    });
+
+    it('keeps a single notice and restarts the delay on a second click', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = setupClipboardUser({ advanceTimers: vi.advanceTimersByTime });
+      renderUi(<CopyButton value={RAW_MARKDOWN} />);
+      const button = screen.getByRole('button');
+
+      await user.click(button);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await user.click(button);
+      expect(await screen.findAllByRole('status')).toHaveLength(1);
+
+      act(() => {
+        vi.advanceTimersByTime(COPY_FEEDBACK_MS - 500);
+      });
+      expect(screen.getByRole('status')).toHaveTextContent('Copiado!');
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(screen.queryByText('Copiado!')).not.toBeInTheDocument();
+    });
+
+    it('copies with the keyboard', async () => {
+      const user = setupClipboardUser();
+      renderUi(<CopyButton value={RAW_MARKDOWN} />);
+
+      await user.tab();
+      const button = screen.getByRole('button');
+      expect(button).toHaveFocus();
+      await user.keyboard('{Enter}');
+
+      expect(writeText).toHaveBeenCalledWith(RAW_MARKDOWN);
+      expect(screen.getByRole('status')).toHaveTextContent('Copiado!');
     });
   });
 
