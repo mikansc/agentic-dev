@@ -1,0 +1,440 @@
+"""Seed local: guardas, reset e dados de exemplo em todas as tabelas."""
+
+import asyncio
+from typing import Any
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import Base, db
+from app.models import (
+    Agent,
+    AgentRun,
+    AppSettings,
+    AuditEvent,
+    BoardColumn,
+    CardHandoff,
+    CloneRequest,
+    DiscoverIdea,
+    DiscoverMessage,
+    DiscoverRestart,
+    DiscoverTurn,
+    Epic,
+    EpicArchiveEvent,
+    EpicDeletion,
+    GitHubAuthorization,
+    KanbanBoard,
+    ModelCatalogEntry,
+    PersonalAccessToken,
+    PipelineStep,
+    Project,
+    ProviderProfile,
+    TaskCard,
+    TechDecision,
+    TechDecisionVersion,
+    TechRound,
+    TokenScope,
+    UsageRecord,
+    User,
+    UserSession,
+    UserRole,
+    UserStatus,
+)
+from app.seed import (
+    RESET_ORDER,
+    SEED_MARKER_EMAIL,
+    ExistingDataError,
+    NonLocalDatabaseError,
+    SeedResult,
+    is_local_database_url,
+    seed_database,
+)
+from app.services import personal_tokens
+from tests.conftest import reset_database
+
+
+@pytest.fixture
+def fresh_database(database_url: str) -> str:
+    """Schema vazio, como depois de `alembic upgrade head` num banco novo."""
+    reset_database(database_url)
+    return database_url
+
+
+def run_seed(database_url: str, **kwargs: Any) -> SeedResult:
+    async def work() -> SeedResult:
+        return await seed_database(db.session, database_url=database_url, **kwargs)
+
+    return asyncio.run(work())
+
+
+def scalar(statement: Any) -> Any:
+    async def work() -> Any:
+        async with db.session() as session:
+            return await session.scalar(statement)
+
+    return asyncio.run(work())
+
+
+def count(model: type[Base]) -> int:
+    return int(scalar(select(func.count()).select_from(model)) or 0)
+
+
+def emails() -> list[str]:
+    async def work() -> list[str]:
+        async with db.session() as session:
+            return list((await session.scalars(select(User.email))).all())
+
+    return asyncio.run(work())
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("sqlite+aiosqlite:///./seed.db", True),
+        ("postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_dev", True),
+        ("postgresql+asyncpg://agentic:agentic@127.0.0.1:5432/agentic_dev", True),
+        ("postgresql+asyncpg://agentic:agentic@[::1]:5432/agentic_dev", True),
+        ("postgresql+asyncpg:///agentic_dev", True),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False),
+        ("postgresql+asyncpg://agentic:agentic@10.0.0.5/agentic_dev", False),
+    ],
+)
+def test_is_local_database_url(url: str, expected: bool) -> None:
+    assert is_local_database_url(url) is expected
+
+
+def test_remote_database_is_refused_without_force() -> None:
+    def never_called() -> AsyncSession:
+        raise AssertionError("nenhuma sessão deveria ser aberta")
+
+    with pytest.raises(NonLocalDatabaseError):
+        asyncio.run(
+            seed_database(
+                never_called,
+                database_url="postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev",
+            )
+        )
+
+
+def test_reset_order_covers_every_table() -> None:
+    assert set(RESET_ORDER) == set(Base.metadata.tables)
+    assert len(RESET_ORDER) == len(set(RESET_ORDER))
+
+
+def test_seed_creates_identity_and_configuration(fresh_database: str) -> None:
+    result = run_seed(fresh_database)
+
+    assert result.status == "created"
+    assert result.admin_email == "root@example.com"
+    assert result.session_cookie is not None
+    assert result.personal_token is not None
+
+    assert count(User) == 4
+    assert sorted(emails()) == [
+        "ana.souza@example.com",
+        "bruno.lima@example.com",
+        "carla.mendes@example.com",
+        "root@example.com",
+    ]
+    assert count(UserSession) == 1
+    assert count(GitHubAuthorization) == 1
+    assert count(PersonalAccessToken) == 4
+    assert count(ProviderProfile) == 2
+    assert count(ModelCatalogEntry) == 4
+    assert count(AppSettings) == 1
+    assert count(AuditEvent) == 5
+
+    row = scalar(select(AppSettings))
+    assert row is not None
+    assert row.structured_output_model_id is not None
+    model = scalar(select(ModelCatalogEntry).where(ModelCatalogEntry.id == row.structured_output_model_id))
+    assert model.harness == "claude"
+    assert model.provider_profile_id is not None
+
+    pending = scalar(select(User).where(User.email == "carla.mendes@example.com"))
+    assert pending.status == UserStatus.PENDING
+    ana = scalar(select(User).where(User.email == SEED_MARKER_EMAIL))
+    assert ana.role == UserRole.ADMIN
+
+
+def test_printed_token_authenticates_the_root_admin(fresh_database: str) -> None:
+    result = run_seed(fresh_database)
+    assert result.personal_token is not None
+
+    async def authenticate() -> tuple[Any, User] | None:
+        async with db.session() as session:
+            return await personal_tokens.authenticate(session, result.personal_token)
+
+    authenticated = asyncio.run(authenticate())
+    assert authenticated is not None
+    _token, user = authenticated
+    assert user.email == result.admin_email
+    assert user.is_root is True
+
+    assert result.read_token is not None
+
+    async def authenticate_read() -> tuple[Any, User] | None:
+        async with db.session() as session:
+            return await personal_tokens.authenticate(session, result.read_token or "")
+
+    read = asyncio.run(authenticate_read())
+    assert read is not None
+    token, reader = read
+    assert token.scope == TokenScope.READ
+    assert reader.email == "ana.souza@example.com"
+
+
+def test_running_twice_is_a_no_op(fresh_database: str) -> None:
+    run_seed(fresh_database)
+    result = run_seed(fresh_database)
+
+    assert result.status == "already_seeded"
+    assert result.session_cookie is None
+    assert result.personal_token is None
+    assert result.read_token is None
+    assert result.runner_tokens == {}
+    assert count(User) == 4
+    assert count(PersonalAccessToken) == 4
+
+
+def test_existing_data_without_the_marker_is_refused(fresh_database: str) -> None:
+    async def add_project() -> None:
+        async with db.session() as session:
+            session.add(Project(name="Outro projeto", repo_url="https://github.com/acme/outro"))
+            await session.commit()
+
+    asyncio.run(add_project())
+    with pytest.raises(ExistingDataError):
+        run_seed(fresh_database)
+    assert count(User) == 0
+
+
+def test_reset_discards_and_reseeds(fresh_database: str) -> None:
+    run_seed(fresh_database)
+
+    async def add_project() -> None:
+        async with db.session() as session:
+            session.add(Project(name="Projeto extra", repo_url="https://github.com/acme/extra"))
+            await session.commit()
+
+    asyncio.run(add_project())
+    assert count(Project) == 3
+
+    result = run_seed(fresh_database, reset=True)
+
+    assert result.status == "created"
+    assert count(Project) == 2
+    assert count(User) == 4
+    assert count(UserSession) == 1
+
+
+def test_reuses_the_root_admin_created_by_the_backend(fresh_database: str) -> None:
+    async def add_root() -> None:
+        async with db.session() as session:
+            session.add(
+                User(
+                    email="root@example.com",
+                    role=UserRole.ADMIN,
+                    status=UserStatus.PENDING,
+                    is_root=True,
+                )
+            )
+            await session.commit()
+
+    asyncio.run(add_root())
+    result = run_seed(fresh_database)
+
+    assert result.status == "created"
+    assert result.admin_email == "root@example.com"
+    assert count(User) == 4
+    root = scalar(select(User).where(User.email == "root@example.com"))
+    assert root.status == UserStatus.ACTIVE
+    assert root.github_id is not None
+
+
+def test_seed_creates_projects_boards_and_agents(fresh_database: str) -> None:
+    result = run_seed(fresh_database)
+
+    assert result.counts["projects"] == 2
+    assert result.counts["kanban_boards"] == 3
+    assert result.counts["board_columns"] == 18
+    assert result.counts["agents"] == 10
+    assert result.counts["pipeline_steps"] == 11
+    assert result.counts["tech_rounds"] == 3
+    assert result.counts["tech_decisions"] == 4
+    assert result.counts["tech_decision_versions"] == 5
+    assert result.counts["discover_ideas"] == 5
+    assert result.counts["discover_turns"] == 4
+    assert result.counts["discover_messages"] == 11
+    assert result.counts["discover_restarts"] == 1
+    assert result.counts["epic_archive_events"] == 1
+    assert result.counts["epic_deletions"] == 1
+
+    async def board_shape() -> tuple[list[int], list[int]]:
+        async with db.session() as session:
+            columns = (
+                await session.execute(select(BoardColumn.board_id, func.count()).group_by(BoardColumn.board_id))
+            ).all()
+            defaults = (
+                await session.execute(
+                    select(KanbanBoard.project_id, func.count())
+                    .where(KanbanBoard.is_default.is_(True))
+                    .group_by(KanbanBoard.project_id)
+                )
+            ).all()
+            return [row[1] for row in columns], [row[1] for row in defaults]
+
+    column_counts, default_counts = asyncio.run(board_shape())
+    assert column_counts == [6, 6, 6]
+    assert sorted(default_counts) == [1, 1]
+
+
+def test_seed_creates_epics_with_decisions_and_discover(fresh_database: str) -> None:
+    run_seed(fresh_database)
+    assert count(Epic) == 4
+    epic = scalar(select(Epic).where(Epic.title == "Kanban com handoffs"))
+    assert epic.status.value == "executing"
+    assert epic.target_board_id is not None
+    assert epic.feature_pr_state.value == "open"
+    assert count(TechDecision) == 4
+    assert count(TechDecisionVersion) == 5
+
+    async def decisions_of_epic() -> list[str]:
+        async with db.session() as session:
+            rows = await session.scalars(
+                select(TechDecision).where(TechDecision.epic_id == epic.id).order_by(TechDecision.position)
+            )
+            return [row.key for row in rows]
+
+    assert asyncio.run(decisions_of_epic()) == ["D1", "D2", "D3"]
+
+    technical = scalar(
+        select(DiscoverIdea).where(DiscoverIdea.title == "Refinamento técnico — Kanban com handoffs")
+    )
+    assert technical.epic_id == epic.id
+    assert technical.kind.value == "technical"
+
+
+def test_seed_records_a_discover_restart(fresh_database: str) -> None:
+    run_seed(fresh_database)
+    restart = scalar(select(DiscoverRestart))
+    assert restart is not None
+    message = scalar(select(DiscoverMessage).where(DiscoverMessage.id == restart.message_id))
+    assert message.archived_at is not None
+    assert message.restart_id == restart.id
+    idea = scalar(select(DiscoverIdea).where(DiscoverIdea.id == restart.idea_id))
+    assert idea.restart_id == restart.id
+    assert count(DiscoverTurn) == 4
+
+
+def test_every_table_gets_example_data(fresh_database: str) -> None:
+    result = run_seed(fresh_database)
+
+    assert set(result.counts) == set(Base.metadata.tables)
+    empty = sorted(name for name, value in result.counts.items() if value == 0)
+    assert empty == []
+
+
+def test_seed_creates_cards_handoffs_and_runs(fresh_database: str) -> None:
+    result = run_seed(fresh_database)
+
+    assert result.counts["task_cards"] == 9
+    assert result.counts["agent_runs"] == 5
+    assert result.counts["agent_run_logs"] == 5
+    assert result.counts["card_handoffs"] == 3
+
+    async def cards_per_board() -> dict[str, int]:
+        async with db.session() as session:
+            rows = await session.execute(
+                select(KanbanBoard.prefix, func.count())
+                .join(TaskCard, TaskCard.board_id == KanbanBoard.id)
+                .group_by(KanbanBoard.prefix)
+            )
+            return {prefix: value for prefix, value in rows.all()}
+
+    assert asyncio.run(cards_per_board()) == {"ADE": 5, "ADB": 2, "LVE": 2}
+
+    async def review_card() -> tuple[str, str]:
+        async with db.session() as session:
+            card = await session.scalar(
+                select(TaskCard).where(TaskCard.title == "Editar handoff pela interface")
+            )
+            assert card is not None
+            handoff = await session.scalar(select(CardHandoff).where(CardHandoff.card_id == card.id))
+            assert handoff is not None
+            run = await session.scalar(select(AgentRun).where(AgentRun.card_id == card.id))
+            assert run is not None
+            assert run.consumed_handoff_id is not None
+            consumed = await session.scalar(
+                select(CardHandoff).where(CardHandoff.id == run.consumed_handoff_id)
+            )
+            assert consumed is not None
+            return card.status.value + "|" + card.column, handoff.origin.value + "|" + consumed.column_key
+
+    assert asyncio.run(review_card()) == ("ready_for_review|review", "human|doing")
+
+    async def doing_handoff() -> tuple[str, list[str]]:
+        async with db.session() as session:
+            handoff = await session.scalar(select(CardHandoff).where(CardHandoff.column_key == "doing"))
+            assert handoff is not None
+            return handoff.origin.value, sorted(handoff.content)
+
+    assert asyncio.run(doing_handoff()) == ("agent", ["decisions", "pending", "risks", "summary"])
+
+    async def epic_run() -> Any:
+        async with db.session() as session:
+            return await session.scalar(select(AgentRun).where(AgentRun.epic_id.is_not(None)))
+
+    run = asyncio.run(epic_run())
+    assert run is not None
+    assert run.card_id is None
+    assert run.scope.value == "card_generation"
+
+
+def test_seed_creates_usage_runners_and_clones(fresh_database: str) -> None:
+    result = run_seed(fresh_database)
+
+    assert result.counts["usage_records"] == 4
+    assert result.counts["usage_record_models"] == 2
+    assert result.counts["usage_record_steps"] == 2
+    assert result.counts["usage_triages"] == 2
+    assert result.counts["runners"] == 2
+    assert result.counts["runner_repo_stats"] == 3
+    assert result.counts["clone_requests"] == 3
+    assert len(result.runner_tokens) == 2
+
+    async def usage() -> dict[str, tuple[str, Any]]:
+        async with db.session() as session:
+            rows = await session.scalars(select(UsageRecord))
+            return {row.source.value: (row.state.value, row.cost_usd) for row in rows}
+
+    usage_rows = asyncio.run(usage())
+    assert usage_rows["card"][0] == "complete"
+    assert usage_rows["card"][1] is not None
+    assert usage_rows["discover"] == ("partial", None)
+    assert usage_rows["backend"] == ("none", None)
+
+    async def runner_scopes() -> list[str]:
+        async with db.session() as session:
+            rows = await session.scalars(
+                select(PersonalAccessToken.scope).where(PersonalAccessToken.scope == TokenScope.RUNNER)
+            )
+            return [scope.value for scope in rows]
+
+    assert asyncio.run(runner_scopes()) == ["runner", "runner"]
+
+    async def authenticate_runner(raw: str) -> str:
+        async with db.session() as session:
+            token, owner = await personal_tokens.runner_identity(session, raw)
+            return f"{token.scope.value}:{owner.email}"
+
+    assert asyncio.run(authenticate_runner(result.runner_tokens["Seed runner 1"])) == "runner:root@example.com"
+
+    async def clone_statuses() -> list[str]:
+        async with db.session() as session:
+            return sorted(row.value for row in await session.scalars(select(CloneRequest.status)))
+
+    assert asyncio.run(clone_statuses()) == ["cloning", "failed", "succeeded"]
+
+
