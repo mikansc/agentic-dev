@@ -17,7 +17,7 @@ import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { ColumnKey, TaskCard } from '../../types/api';
-import { Button, ConfirmDialog, ErrorText, LoadingState, Row } from '../ui';
+import { Button, ConfirmDialog, ErrorText, LoadingState, Notice, Row } from '../ui';
 import { useShell, type CommandAction } from '../layout/ShellContext';
 import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
@@ -60,6 +60,7 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
   const [active, setActive] = useState<TaskCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [batchPending, setBatchPending] = useState(false);
+  const [batchNotice, setBatchNotice] = useState<string | null>(null);
   const selection = useCardSelection(`${boardId}:${epicId ?? ''}`);
   const selectedCards = useMemo(
     () => (board.data ?? []).filter((card) => selection.selectedIds.has(card.id)),
@@ -140,11 +141,12 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
   };
 
   /** Runs one action over every selected card, then clears the selection and refreshes the board (FR-016). */
-  const runBatch = async (action: (id: string) => Promise<TaskCard>) => {
+  const runBatch = async (action: (id: string) => Promise<TaskCard>, cards = selectedCards) => {
     setBatchPending(true);
     setError(null);
+    setBatchNotice(null);
     try {
-      await Promise.all(selectedCards.map((card) => action(card.id)));
+      await Promise.all(cards.map((card) => action(card.id)));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -154,6 +156,18 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
     }
   };
 
+  /** Runs agents only on non-epic selected cards, warning when none are eligible (D3, D13, D14). */
+  const runSelected = () => {
+    const eligible = selectedCards.filter((card) => card.type !== 'epic');
+    if (eligible.length === 0) {
+      setError(null);
+      setBatchNotice('Nenhum card elegível selecionado para execução (cards do tipo Épico não executam agentes).');
+      selection.stop();
+      return;
+    }
+    void runBatch(api.runCard, eligible);
+  };
+
   const moveSelected = (columnKey: string) =>
     void runBatch((id) => api.moveCard(id, columnKey as ColumnKey, { force: false }));
 
@@ -161,11 +175,13 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
   // only re-registers when the selection count changes (never on every render).
   const runBatchRef = useRef(runBatch);
   runBatchRef.current = runBatch;
+  const runSelectedRef = useRef(runSelected);
+  runSelectedRef.current = runSelected;
   useEffect(() => {
     if (selection.count === 0) return;
     const hint = `${selection.count} card(s)`;
     const actions: CommandAction[] = [
-      { id: 'selection:run', label: 'Executar seleção', hint, run: () => void runBatchRef.current(api.runCard) },
+      { id: 'selection:run', label: 'Executar seleção', hint, run: () => runSelectedRef.current() },
       { id: 'selection:cancel', label: 'Cancelar seleção', hint, run: () => void runBatchRef.current(api.cancelCard) },
       { id: 'selection:move', label: 'Mover seleção…', hint, run: () => targetColumnRef.current?.focus() },
     ];
@@ -178,6 +194,11 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
   return (
     <>
       {error && <ErrorText role="alert">{error}</ErrorText>}
+      {batchNotice && (
+        <Notice $tone="warning" role="status">
+          {batchNotice}
+        </Notice>
+      )}
       {pendingInterrupt && (
         <ConfirmDialog
           title="Interromper execução"
@@ -200,7 +221,7 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
           columns={columns.data?.columns ?? []}
           pending={batchPending}
           onConfirmMove={moveSelected}
-          onRun={() => void runBatch(api.runCard)}
+          onRun={runSelected}
           onCancel={() => void runBatch(api.cancelCard)}
           onClear={selection.clear}
           onSelectAll={() => selection.selectAll((board.data ?? []).map((card) => card.id))}

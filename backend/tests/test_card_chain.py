@@ -162,3 +162,22 @@ def test_previous_output_for(client: TestClient) -> None:
         return [card_chain.previous_output_for(steps, latest, n) for n in range(3)]
 
     assert run_db(work) == [None, "plan", None]
+
+
+def test_epic_card_chain_exposes_can_restart_false(client: TestClient) -> None:
+    project_id = make_project(client)["id"]
+    agents = make_chain(client, project_id, ("Planner", "Coder"))
+    card = chain_card(client, project_id, "failed")
+    add_card_run(card, 0, agents[0]["id"], "success")
+
+    async def make_epic(session: AsyncSession) -> None:
+        stored = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert stored is not None
+        stored.type = "epic"
+
+    run_db(make_epic)
+    chain = _chain(client, card["id"])
+    assert len(chain["steps"]) == 2
+    for step in chain["steps"]:
+        assert step["can_restart"] is False
+        assert step["restart_blocked_reason"] == "epic_card_agent_forbidden"

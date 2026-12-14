@@ -371,6 +371,7 @@ def test_seed_creates_cards_handoffs_and_runs(fresh_database: str) -> None:
                 )
                 assert len(controllers) == 1
                 assert controllers[0].board_id == epic.target_board_id
+                assert controllers[0].agentic_execution is False
                 out.append((epic.title, len(controllers), str(controllers[0].board_id)))
             return out
 
