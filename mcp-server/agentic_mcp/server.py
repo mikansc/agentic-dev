@@ -25,7 +25,9 @@ junto com `project_id`. Cards são criados direto no Kanban com `create_card`, a
 ativo (`epic_id`, em qualquer quadro), com o tipo em `type` (`task`=Tarefa, `epic`=Épico, `bug`=Bug, \
 `study`=Estudo; omitido, Tarefa). `update_card` aceita `type`: um payload só com `type` reclassifica o card em \
 qualquer coluna e status, inclusive arquivado, sem confirmação. Título, descrição, vínculo de épico e \
-`delete_card` só valem para cards no Backlog sem execução. Mover um card de coluna dispara os agentes daquela \
+`delete_card` só valem para cards no Backlog sem execução. Ambos `create_card` e `update_card` aceitam \
+`github_issue_number` (número, `#123` ou URL) para vincular uma issue do GitHub ao card (também sujeito à regra \
+do Backlog na edição; `clear_github_issue=true` remove o vínculo). Mover um card de coluna dispara os agentes daquela \
 coluna no runner local do projeto; com `board_id` \
 de outro quadro, o card muda de quadro com nova chave e número, sem disparar agentes e com a Execução Agêntica \
 (`agentic_execution`) desligada. A flag controla só os disparos automáticos: `set_card_agentic_execution` liga ou \
