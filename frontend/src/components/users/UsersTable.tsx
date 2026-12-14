@@ -1,6 +1,5 @@
 import { Pencil, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import styled from 'styled-components';
 import {
   Avatar,
   Badge,
@@ -13,11 +12,12 @@ import {
   Muted,
   Row,
   Select,
+  Stack,
   Table,
   TableContainer,
   Td,
   Th,
-} from '../../components/ui';
+} from '../ui';
 import { useUserMutations } from '../../hooks/useUsers';
 import { errorMessage } from '../../services/api';
 import type { User, UserRole, UserStatus } from '../../types/api';
@@ -35,13 +35,6 @@ function statusTone(status: UserStatus): 'success' | 'warning' | 'neutral' {
   if (status === 'pending') return 'warning';
   return 'neutral';
 }
-
-const Who = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  div { display: flex; flex-direction: column; }
-`;
 
 function EmailDialog({ user, onClose }: { user: User; onClose: () => void }) {
   const { update } = useUserMutations();
@@ -117,9 +110,9 @@ export function UsersTable({ users, currentUserId }: { users: User[]; currentUse
               {users.map((user) => (
                 <tr key={user.id} aria-label={user.email}>
                   <Td>
-                    <Who>
+                    <Row $gap={2} $wrap={false}>
                       <Avatar src={user.avatar_url} alt={user.name ?? user.github_login ?? ''} $size="sm" />
-                      <div>
+                      <Stack $gap={0}>
                         <span>
                           {user.name ?? user.github_login ?? '—'}
                           {user.is_root && (
@@ -129,8 +122,8 @@ export function UsersTable({ users, currentUserId }: { users: User[]; currentUse
                           )}
                         </span>
                         {user.github_login && <Muted>@{user.github_login}</Muted>}
-                      </div>
-                    </Who>
+                      </Stack>
+                    </Row>
                   </Td>
                   <Td>
                     {user.email}

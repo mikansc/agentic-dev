@@ -1,8 +1,7 @@
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Plus } from 'lucide-react';
-import styled from 'styled-components';
-import { Button, Muted } from '../ui';
+import { Button, Muted, PlainList } from '../ui';
 import type { Agent } from '../../types/api';
 import { StepEditor, type StepDraft } from './StepEditor';
 
@@ -12,14 +11,6 @@ export const nextStepUid = () => `a${++uidCounter}`;
 /** The first step has no previous answer to chain from. */
 const normalize = (entries: StepDraft[]): StepDraft[] =>
   entries.map((e, i) => (i === 0 && e.chain_previous ? { ...e, chain_previous: false } : e));
-
-const Agents = styled.ol`
-  margin: 8px 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-`;
 
 /** Steps of one pipeline or column; every change (add, swap, reorder, chain, remove) calls `onChange` once. */
 export function StepList({
@@ -48,7 +39,7 @@ export function StepList({
     <>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={entries.map((e) => e.uid)} strategy={verticalListSortingStrategy} disabled={disabled}>
-          <Agents>
+          <PlainList as="ol" $gap={2}>
             {entries.map((entry, index) => (
               <StepEditor
                 key={entry.uid}
@@ -61,7 +52,7 @@ export function StepList({
                 onOpenAgent={onOpenAgents}
               />
             ))}
-          </Agents>
+          </PlainList>
         </SortableContext>
       </DndContext>
       {entries.length === 0 && <Muted>Nenhum passo — a etapa não dispara execução.</Muted>}

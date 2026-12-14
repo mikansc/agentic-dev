@@ -1,0 +1,30 @@
+import { screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { makeModelUsage, renderWithProviders } from '../../test/utils';
+import { ModelUsageList } from './ModelUsageList';
+
+describe('ModelUsageList', () => {
+  it('groups the agents by project, keeping the order of the API', () => {
+    renderWithProviders(
+      <ModelUsageList
+        usages={[
+          makeModelUsage({ project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev' }),
+          makeModelUsage({ project_id: 'p2', project_name: 'Beta', agent_id: 'a2', agent_name: 'Docs' }),
+          makeModelUsage({ project_id: 'p1', project_name: 'Alpha', agent_id: 'a3', agent_name: 'Reviewer' }),
+        ]}
+      />,
+    );
+
+    const list = screen.getByRole('list', { name: 'Agentes afetados' });
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Alpha: Dev, Reviewer',
+      'Beta: Docs',
+    ]);
+  });
+
+  it('renders nothing inside the list without usages', () => {
+    renderWithProviders(<ModelUsageList usages={[]} />);
+
+    expect(screen.getByRole('list', { name: 'Agentes afetados' })).toBeEmptyDOMElement();
+  });
+});
