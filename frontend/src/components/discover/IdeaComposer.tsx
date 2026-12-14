@@ -2,23 +2,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Download, Lightbulb } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Label, Panel, Row, TextArea } from '../../styles/ui';
+import { Button, ErrorText, Label, Panel, Row, Stack, TextArea } from '../ui';
 import { AgentMissingNotice, isAgentMissing, useDiscoverAgentMissing } from './DiscoverNotices';
 import type { IdeaSource } from './ideaSources';
 import { ImportIdeasModal } from './ImportIdeasModal';
 
 export const MAX_IDEA_LENGTH = 20_000;
-
-const Form = styled.form`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-  textarea { font-family: ${({ theme }) => theme.font.body}; font-size: 14px; }
-`;
 
 /** Starts a new idea: the text becomes the first message and the agent's first turn starts right away. */
 export function IdeaComposer({ projectId, sources }: { projectId: string; sources?: IdeaSource[] }) {
@@ -46,10 +38,11 @@ export function IdeaComposer({ projectId, sources }: { projectId: string; source
 
   return (
     <Panel>
-      <Form onSubmit={submit}>
+      <Stack as="form" $gap={3} onSubmit={submit}>
         <Label>
           Descreva sua ideia
           <TextArea
+            $mono={false}
             rows={5}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -71,7 +64,7 @@ export function IdeaComposer({ projectId, sources }: { projectId: string; source
             <Lightbulb size={14} aria-hidden /> Iniciar refinamento
           </Button>
         </Row>
-      </Form>
+      </Stack>
       {importing && (
         <ImportIdeasModal
           projectId={projectId}
