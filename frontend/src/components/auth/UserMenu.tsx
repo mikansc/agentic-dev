@@ -7,24 +7,21 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { LOGIN_PATH, SETTINGS_LABEL, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
 import { redirectTo } from '../../services/navigation';
-import { Avatar, DropdownItem, DropdownMenu, DropdownSeparator } from '../ui';
+import { Avatar, DropdownItem, DropdownMenu, DropdownSeparator, MenuAnchor, MenuTrigger } from '../ui';
 
-const Wrapper = styled.div`
-  position: relative;
+/** Navbar chrome: the avatar anchor must not shrink along with the account name. */
+const Anchor = styled(MenuAnchor)`
   flex-shrink: 0;
 `;
 
-const Trigger = styled.button`
-  display: inline-flex;
+/** Shared menu trigger reduced to a bare avatar button. */
+const AvatarTrigger = styled(MenuTrigger)`
   padding: 0;
   border: 0;
   border-radius: ${({ theme }) => theme.radii.full};
   background: transparent;
-  cursor: pointer;
-  &:focus-visible {
-    outline: 2px solid ${({ theme }) => theme.colors.primary};
-    outline-offset: 2px;
-  }
+  min-height: 0;
+  &:hover { border-color: transparent; }
 `;
 
 const Who = styled.div`
@@ -55,8 +52,8 @@ export function UserMenu() {
   };
 
   return (
-    <Wrapper>
-      <Trigger
+    <Anchor>
+      <AvatarTrigger
         ref={triggerRef}
         type="button"
         aria-label={`Conta de ${me.github_login}`}
@@ -66,7 +63,7 @@ export function UserMenu() {
         onClick={() => setOpen((value) => !value)}
       >
         <Avatar src={me.avatar_url} alt="" $size="md" />
-      </Trigger>
+      </AvatarTrigger>
       <DropdownMenu
         open={open}
         onDismiss={() => setOpen(false)}
@@ -89,6 +86,6 @@ export function UserMenu() {
           <LogOut size={14} aria-hidden /> Sair
         </DropdownItem>
       </DropdownMenu>
-    </Wrapper>
+    </Anchor>
   );
 }

@@ -7,33 +7,19 @@ import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { DropdownItem, DropdownMenu, DropdownSeparator } from '../ui';
+import { DropdownItem, DropdownMenu, DropdownSeparator, MenuAnchor, MenuTrigger } from '../ui';
 import { NAVBAR_NARROW_MAX, PROJECT_SWITCHER_WIDTH } from '../layout/navbarLayout';
 
-const Wrapper = styled.div`
-  position: relative;
-  min-width: 0;
+/** Navbar chrome: the selector may shrink when the narrow layout runs out of room (specs/017 R4/R5). */
+const Anchor = styled(MenuAnchor)`
   @media (max-width: ${NAVBAR_NARROW_MAX}px) { flex: 0 1 ${PROJECT_SWITCHER_WIDTH}px; }
 `;
 
-// Fixed width so switching projects never shifts the centered navbar group; it only shrinks when
-// the narrow layout runs out of room (specs/017 R4/R5).
-const Trigger = styled.button`
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: ${PROJECT_SWITCHER_WIDTH}px;
+// Shared trigger with the navbar's compact chrome; the fixed width keeps the centered group from
+// shifting, and the narrow layout lets it fill the available room.
+const NavbarTrigger = styled(MenuTrigger)`
   padding: 6px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  cursor: pointer;
-  &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
-  &:focus-visible {
-    outline: 2px solid ${({ theme }) => theme.colors.primary};
-    outline-offset: 2px;
-  }
-  svg { flex-shrink: 0; }
+  min-height: 0;
   @media (max-width: ${NAVBAR_NARROW_MAX}px) { width: 100%; }
 `;
 
@@ -46,8 +32,6 @@ const Name = styled.span`
   white-space: nowrap;
   font-weight: 600;
 `;
-
-const MenuWidth = { width: 280, maxWidth: 'calc(100vw - 32px)' } as const;
 
 /** Navbar project selector: the five most recently opened projects plus "Visualizar todos". */
 export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
@@ -75,10 +59,11 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
 
   const label = current?.name ?? 'Nenhum projeto';
   return (
-    <Wrapper>
-      <Trigger
+    <Anchor>
+      <NavbarTrigger
         ref={triggerRef}
         type="button"
+        $width={PROJECT_SWITCHER_WIDTH}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Projeto atual: ${label}`}
@@ -88,13 +73,13 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
         <FolderGit2 size={15} />
         <Name>{label}</Name>
         <ChevronDown size={14} />
-      </Trigger>
+      </NavbarTrigger>
       <DropdownMenu
         open={open}
         onDismiss={() => setOpen(false)}
         triggerRef={triggerRef}
         label="Projetos recentes"
-        style={MenuWidth}
+        width={280}
       >
         {listed.map((project) => (
           <DropdownItem
@@ -111,6 +96,6 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
           <List size={14} /> Visualizar todos
         </DropdownItem>
       </DropdownMenu>
-    </Wrapper>
+    </Anchor>
   );
 }

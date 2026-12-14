@@ -13,8 +13,10 @@ import * as list from './list';
 import * as modal from './modal';
 import * as notice from './notice';
 import * as segmented from './segmented';
+import * as selectMenu from './select-menu';
 import * as table from './table';
 import * as tabs from './tabs';
+import * as tooltip from './tooltip';
 import * as typography from './typography';
 
 const MODULES = {
@@ -26,11 +28,13 @@ const MODULES = {
   segmented,
   tabs,
   dropdown,
+  'select-menu': selectMenu,
   modal,
   badge,
   notice,
   table,
   'data-display': dataDisplay,
+  tooltip,
 } as const;
 
 const GROUPS: Record<string, readonly string[]> = {
@@ -51,11 +55,28 @@ const GROUPS: Record<string, readonly string[]> = {
     'ChoiceCard',
     'SegmentedControl',
   ],
-  Modais: ['Modal', 'ConfirmDialog', 'TypedConfirmDialog', 'TYPED_CONFIRM_BLOCKED_MESSAGE'],
+  Modais: [
+    'Modal',
+    'ConfirmDialog',
+    'TypedConfirmDialog',
+    'TYPED_CONFIRM_BLOCKED_MESSAGE',
+    'Backdrop',
+    'Dialog',
+  ],
   Avisos: ['Notice'],
   Selos: ['StatusDotBadge', 'Badge'],
   Abas: ['TabList', 'TabPanel', 'Tabs', 'RouteTabs', 'tabStyles', 'tabElementId'],
-  Menus: ['Popover', 'DropdownMenu', 'DropdownItem', 'DropdownSeparator', 'usePopoverDismiss'],
+  Menus: [
+    'Popover',
+    'DropdownMenu',
+    'DropdownItem',
+    'DropdownSeparator',
+    'usePopoverDismiss',
+    'SelectMenu',
+    'MenuAnchor',
+    'MenuTrigger',
+    'ListboxOption',
+  ],
   Tabelas: ['TableContainer', 'Table', 'Th', 'Td', 'SortableTh', 'PaginationBar'],
   'Estados vazios e de carregamento': ['EmptyState', 'LoadingState'],
   'Listas de descrição': ['DescriptionList'],
@@ -68,10 +89,10 @@ const GROUPS: Record<string, readonly string[]> = {
 };
 
 describe('components/ui barrel', () => {
-  it('reexports all 13 modules without changing identity', () => {
+  it('reexports all 15 modules without changing identity', () => {
     const barrel = ui as Record<string, unknown>;
 
-    expect(Object.keys(MODULES)).toHaveLength(13);
+    expect(Object.keys(MODULES)).toHaveLength(15);
     for (const [moduleName, moduleExports] of Object.entries(MODULES)) {
       for (const [name, value] of Object.entries(moduleExports)) {
         expect(barrel[name], `${moduleName}.${name}`).toBe(value);
@@ -96,5 +117,13 @@ describe('components/ui barrel', () => {
     expect(LegacyModal).toBe(ui.Modal);
     expect(LegacyRouteTabs).toBe(ui.RouteTabs);
     expect(LegacyConfirmDialog).toBe(ui.ConfirmDialog);
+  });
+
+  it('propagates the promoted primitives to the legacy styles/ui barrel', () => {
+    expect(legacyUi.MenuAnchor).toBe(ui.MenuAnchor);
+    expect(legacyUi.MenuTrigger).toBe(ui.MenuTrigger);
+    expect(legacyUi.ListboxOption).toBe(ui.ListboxOption);
+    expect(legacyUi.Backdrop).toBe(ui.Backdrop);
+    expect(legacyUi.Dialog).toBe(ui.Dialog);
   });
 });

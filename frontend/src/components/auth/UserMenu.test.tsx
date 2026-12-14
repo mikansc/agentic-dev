@@ -17,6 +17,17 @@ beforeEach(() => {
 describe('UserMenu', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('uses the shared menu trigger with only avatar chrome', async () => {
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+    renderWithProviders(<UserMenu />, { route: '/' });
+
+    const trigger = await screen.findByRole('button', { name: /Conta de/ });
+    const styles = getComputedStyle(trigger);
+    expect(styles.padding).toBe('0px');
+    expect(styles.borderTopWidth).toBe('0px');
+    expect(styles.backgroundImage).toBe('none');
+  });
+
   it('shows who is signed in', async () => {
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ github_login: 'octocat', name: 'Mona Lisa' }));
     renderWithProviders(<UserMenu />, { route: '/' });
