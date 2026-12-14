@@ -7,10 +7,12 @@ import { api, errorMessage } from '../../services/api';
 import {
   Button,
   CodeBlock,
+  CopyButton,
   DescriptionList,
   ErrorText,
   InlineCode,
   InsetCard,
+  Markdown,
   Muted,
   PageHeader,
   Panel,
@@ -25,8 +27,6 @@ import {
 } from '../ui';
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
 import { HarnessBadge } from '../agents/AgentCatalog';
-import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
-import { Markdown } from '../common/Markdown';
 import { StatusBadge } from '../kanban/StatusBadge';
 import { RUN_STATUS_LABELS, WARNING_TEXT } from '../runs/AgentRunList';
 import { EpicActions } from './EpicActions';
@@ -160,9 +160,9 @@ export function ReportView({ report }: { report: Report }) {
           level={3}
           actions={
             report.prd ? (
-              <div data-no-print>
-                <CopyMarkdownButton text={report.prd} />
-              </div>
+              <Row data-no-print>
+                <CopyButton value={report.prd} label="Copiar markdown" ariaLabel="Copiar markdown do PRD" />
+              </Row>
             ) : undefined
           }
         />

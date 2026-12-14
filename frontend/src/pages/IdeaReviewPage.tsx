@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import { Markdown } from '../components/common/Markdown';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
@@ -15,6 +14,7 @@ import {
   InsetCard,
   Label,
   LoadingState,
+  Markdown,
   Muted,
   Panel,
   Row,
