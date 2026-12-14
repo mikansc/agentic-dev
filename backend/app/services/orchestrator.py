@@ -1126,6 +1126,7 @@ class Orchestrator:
             base_branch=feature_branch or project.default_branch,
             title=card.title,
             description=card.description,
+            github_issue_number=card.github_issue_number,
             steps=specs,
             actions=actions,
             epic=await self._dispatch_epic(session, card, epic),

@@ -159,8 +159,8 @@ def test_protocol_3_runner_is_refused(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("version", range(MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION + 1))
-def test_runner_protocols_from_9_to_12_are_accepted(client: TestClient, version: int) -> None:
-    """v12 is additive: the minimum stays 9 and runners 9 to 12 all register (D7)."""
+def test_runner_protocols_from_9_to_13_are_accepted(client: TestClient, version: int) -> None:
+    """v13 is additive: the minimum stays 9 and runners 9 to 13 all register (D3)."""
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
         assert "project_id" not in register(ws, project["runner_token"], protocol_version=version)
@@ -746,3 +746,24 @@ def test_saving_the_pipeline_notifies_clients(client: TestClient) -> None:
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
         put_inline_pipeline(client, project["id"], columns={"doing": {"agents": [AGENT]}})
         receive_until(browser, lambda m: m["type"] == "AGENTS_CHANGED" and m["project_id"] == project["id"])
+
+
+def test_job_dispatch_serializes_optional_github_issue_number() -> None:
+    """D3: JobDispatch carries github_issue_number when set and defaults to None."""
+    step = StepSpec(step_index=0, agent_id=uuid.uuid4(), version=1, name="Dev", prompt="Do it")
+    base = {
+        "project_id": uuid.uuid4(),
+        "repo_url": "https://github.com/acme/demo",
+        "task_id": uuid.uuid4(),
+        "job_id": uuid.uuid4(),
+        "column": "doing",
+        "branch_name": "feature/x",
+        "base_branch": "main",
+        "title": "T",
+        "description": "Body",
+        "steps": [step],
+    }
+    assert JobDispatch(**base).model_dump(mode="json")["github_issue_number"] is None
+    with_issue = JobDispatch(**base, github_issue_number=123).model_dump(mode="json")
+    assert with_issue["github_issue_number"] == 123
+    assert with_issue["description"] == "Body"

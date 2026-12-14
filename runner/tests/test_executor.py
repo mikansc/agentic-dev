@@ -22,6 +22,7 @@ from agentic_runner.executor import (
     Executor,
     build_card_prompt,
     build_discover_prompt,
+    build_pr_body,
     render_command,
     render_discover_command,
 )
@@ -1825,3 +1826,56 @@ async def test_worktree_release_and_sync_do_not_touch_the_inhibitor(repo: Path) 
     await asyncio.wait_for(task, 10)
     await asyncio.wait_for(executor.sync_worktrees(PROJECT_ID, [], []), 10)
     assert (inhibitor.acquired, inhibitor.released) == (0, 0)
+
+
+def test_build_pr_body_formats_closes_directive_without_duplicates() -> None:
+    assert build_pr_body("Implement auth", None) == "Implement auth"
+    assert build_pr_body("", None) == ""
+    assert build_pr_body("Implement auth\n", 123) == "Implement auth\n\nCloses #123"
+    assert build_pr_body("", 123) == "Closes #123"
+    assert build_pr_body("   \n", 123) == "Closes #123"
+    assert build_pr_body("Implement auth\n\nCloses #123", 123) == "Implement auth\n\nCloses #123"
+    assert build_pr_body("  closes #123\nDetails", 123) == "  closes #123\nDetails"
+    assert build_pr_body("Closes #1230", 123) == "Closes #1230\n\nCloses #123"
+
+
+async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ensure_bodies: list[str] = []
+    merge_bodies: list[str] = []
+
+    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str) -> str:
+        ensure_bodies.append(body)
+        return "https://example.com/pr/1"
+
+    async def fake_merge(path: Path, branch: str, base: str, title: str = "", body: str = "") -> str:
+        merge_bodies.append(body)
+        return "https://example.com/pr/1"
+
+    monkeypatch.setattr("agentic_runner.executor.github.ensure_pull_request", fake_ensure)
+    monkeypatch.setattr("agentic_runner.executor.github.merge_pull_request", fake_merge)
+
+    rec = Recorder()
+    executor = Executor(repo.parent, rec)
+
+    with_issue = card_job(
+        [{"name": "A", "command": "echo ok"}],
+        description="Original description",
+        actions=["ensure_pull_request", "merge_pull_request"],
+        github_issue_number=123,
+    )
+    assert "Closes #123" not in build_card_prompt(with_issue, with_issue["steps"][0])
+    await executor.run_card_job(with_issue)
+
+    without_issue = card_job(
+        [{"name": "A", "command": "echo ok"}],
+        description="Plain description",
+        actions=["ensure_pull_request"],
+        job_id="job-2",
+        github_issue_number=None,
+    )
+    await executor.run_card_job(without_issue)
+
+    assert ensure_bodies == ["Original description\n\nCloses #123", "Plain description"]
+    assert merge_bodies == ["Original description\n\nCloses #123"]

@@ -159,3 +159,36 @@ def test_type_only_edit_does_not_dispatch_the_column_agents(client: TestClient) 
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert (stored["column"], stored["status"], stored["type"]) == ("doing", "idle", "bug")
     assert client.get(f"/api/v1/cards/{card['id']}/runs").json() == []
+
+
+def test_job_dispatch_carries_github_issue_number_or_null(client: TestClient) -> None:
+    """D3: card dispatch includes github_issue_number when linked, null otherwise, leaving description intact."""
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev")
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    with_issue = client.post(
+        f"/api/v1/projects/{project['id']}/cards",
+        json={"title": "Linked", "description": "Original body", "github_issue_number": 123},
+    ).json()
+    without_issue = client.post(
+        f"/api/v1/projects/{project['id']}/cards",
+        json={"title": "Plain", "description": "Plain body"},
+    ).json()
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{with_issue['id']}/move", json={"column": "doing"})
+        dispatch_with = runner.receive_json()
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": with_issue["id"], "job_id": dispatch_with["job_id"], "status": "success"}
+        )
+        sync_runner(runner)
+        client.post(f"/api/v1/cards/{without_issue['id']}/move", json={"column": "doing"})
+        dispatch_without = runner.receive_json()
+
+    assert dispatch_with["type"] == "JOB_DISPATCH"
+    assert dispatch_with["github_issue_number"] == 123
+    assert dispatch_with["description"] == "Original body"
+    assert dispatch_without["type"] == "JOB_DISPATCH"
+    assert dispatch_without["github_issue_number"] is None
+    assert dispatch_without["description"] == "Plain body"
