@@ -759,7 +759,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             name="Kanban - Agentic Dev Exemplo",
             description="Entrega dos épicos do produto.",
             is_default=True,
-            next_card_number=6,
+            next_card_number=9,
             columns=_columns(handoff=True),
         ),
         "p1-bugs": KanbanBoard(
@@ -777,7 +777,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             name="Kanban - Loja Virtual Exemplo",
             description="Fluxo principal da loja.",
             is_default=True,
-            next_card_number=3,
+            next_card_number=4,
             columns=_columns(handoff=True),
         ),
     }
@@ -1578,6 +1578,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
     epic_handoff = context.epics["e1"]
     epic_search = context.epics["e2"]
     epic_checkout = context.epics["e3"]
+    epic_report = context.epics["e4"]
     implementing_job = uuid.uuid4()
 
     cards = {
@@ -1735,6 +1736,66 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             status=CardStatus.IDLE,
             requested_by_id=carla.id,
             agentic_execution=True,
+        ),
+        "ade-6": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_handoff.id,
+            board_id=main.id,
+            number=6,
+            type=CardType.EPIC,
+            title=epic_handoff.title,
+            description=epic_handoff.objective,
+            column="doing",
+            position=1,
+            status=CardStatus.IDLE,
+            requested_by_id=epic_handoff.requested_by_id,
+            agentic_execution=False,
+        ),
+        "ade-7": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_search.id,
+            board_id=main.id,
+            number=7,
+            type=CardType.EPIC,
+            title=epic_search.title,
+            description=epic_search.objective,
+            column=INITIAL_KEY,
+            position=1,
+            status=CardStatus.IDLE,
+            requested_by_id=epic_search.requested_by_id,
+            agentic_execution=False,
+        ),
+        "ade-8": TaskCard(
+            project_id=context.projects["p1"].id,
+            epic_id=epic_report.id,
+            board_id=main.id,
+            number=8,
+            type=CardType.EPIC,
+            title=epic_report.title,
+            description=epic_report.objective,
+            column=FINAL_KEY,
+            position=1,
+            status=CardStatus.SUCCESS,
+            requested_by_id=epic_report.requested_by_id,
+            agentic_execution=False,
+            is_archived=True,
+            archived_at=epic_report.completed_at,
+        ),
+        "lve-3": TaskCard(
+            project_id=context.projects["p2"].id,
+            epic_id=epic_checkout.id,
+            board_id=store.id,
+            number=3,
+            type=CardType.EPIC,
+            title=epic_checkout.title,
+            description=epic_checkout.objective,
+            column=FINAL_KEY,
+            position=1,
+            status=CardStatus.SUCCESS,
+            requested_by_id=epic_checkout.requested_by_id,
+            agentic_execution=False,
+            is_archived=True,
+            archived_at=epic_checkout.completed_at,
         ),
     }
     session.add_all(cards.values())

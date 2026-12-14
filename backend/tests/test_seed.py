@@ -339,7 +339,7 @@ def test_every_table_gets_example_data(fresh_database: str) -> None:
 def test_seed_creates_cards_handoffs_and_runs(fresh_database: str) -> None:
     result = run_seed(fresh_database)
 
-    assert result.counts["task_cards"] == 9
+    assert result.counts["task_cards"] == 13
     assert result.counts["agent_runs"] == 5
     assert result.counts["agent_run_logs"] == 5
     assert result.counts["card_handoffs"] == 3
@@ -353,7 +353,28 @@ def test_seed_creates_cards_handoffs_and_runs(fresh_database: str) -> None:
             )
             return {prefix: value for prefix, value in rows.all()}
 
-    assert asyncio.run(cards_per_board()) == {"ADE": 5, "ADB": 2, "LVE": 2}
+    assert asyncio.run(cards_per_board()) == {"ADE": 8, "ADB": 2, "LVE": 3}
+
+    async def epic_controllers() -> list[tuple[str, int, str | None]]:
+        from app.models import CardType, Epic
+
+        async with db.session() as session:
+            epics = list((await session.scalars(select(Epic).order_by(Epic.title))).all())
+            out: list[tuple[str, int, str | None]] = []
+            for epic in epics:
+                controllers = list(
+                    (
+                        await session.scalars(
+                            select(TaskCard).where(TaskCard.epic_id == epic.id, TaskCard.type == CardType.EPIC)
+                        )
+                    ).all()
+                )
+                assert len(controllers) == 1
+                assert controllers[0].board_id == epic.target_board_id
+                out.append((epic.title, len(controllers), str(controllers[0].board_id)))
+            return out
+
+    assert len(asyncio.run(epic_controllers())) == 4
 
     async def review_card() -> tuple[str, str]:
         async with db.session() as session:
