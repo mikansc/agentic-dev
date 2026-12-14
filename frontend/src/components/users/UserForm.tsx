@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { useUserMutations } from '../../hooks/useUsers';
 import { errorCode, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted } from '../../components/ui';
+import { Button, ErrorText, Input, Label, Muted, Select } from '../../components/ui';
 import type { UserRole } from '../../types/api';
 
 export const ROLE_LABELS: Record<UserRole, string> = { admin: 'Administrador', member: 'Membro' };
@@ -14,12 +14,6 @@ const Form = styled.form`
   gap: ${({ theme }) => theme.space(3)};
   align-items: end;
   @media (max-width: 640px) { grid-template-columns: 1fr; }
-  select {
-    padding: 8px 10px;
-    border-radius: ${({ theme }) => theme.radii.sm};
-    border: 1px solid ${({ theme }) => theme.colors.border};
-    background: ${({ theme }) => theme.colors.bg};
-  }
 `;
 
 /** Pre-registers a person by the email they use on GitHub; no email is sent (FR-020). */
@@ -57,10 +51,10 @@ export function UserForm() {
         </Label>
         <Label>
           Papel
-          <select value={role} onChange={(event) => setRole(event.target.value as UserRole)}>
+          <Select $fullWidth value={role} onChange={(event) => setRole(event.target.value as UserRole)}>
             <option value="member">{ROLE_LABELS.member}</option>
             <option value="admin">{ROLE_LABELS.admin}</option>
-          </select>
+          </Select>
         </Label>
         <Button type="submit" $variant="primary" disabled={create.isPending || !email.trim()}>
           <UserPlus size={14} /> Cadastrar

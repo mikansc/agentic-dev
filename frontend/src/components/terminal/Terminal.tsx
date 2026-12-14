@@ -12,7 +12,7 @@ const Screen = styled.pre`
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.sm};
   font-family: ${({ theme }) => theme.font.mono};
-  font-size: 12px;
+  font-size: ${({ theme }) => theme.fontSize.sm};
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;

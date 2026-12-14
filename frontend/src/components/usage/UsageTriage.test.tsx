@@ -80,7 +80,10 @@ describe('UsageTriage', () => {
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [makeAgentCallGroup({ triage: triage({ agent_version: 2 }), agent_changed: true })] });
     render();
     expect(await screen.findByTestId('current-triage')).toHaveTextContent('Usar cache');
-    expect(screen.getByText(/O agente mudou de versão desde esta decisão \(decidida na v2\)/)).toHaveAttribute('role', 'status');
+    const warning = screen.getByText(/O agente mudou de versão desde esta decisão \(decidida na v2\)/);
+    expect(warning).toHaveAttribute('role', 'status');
+    expect(warning.tagName).toBe('P');
+    expect(warning).toHaveStyle({ color: '#e3a940' });
   });
 
   it('shows no warning when the agent did not change', async () => {

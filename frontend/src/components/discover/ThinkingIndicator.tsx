@@ -1,8 +1,8 @@
 import { Square } from 'lucide-react';
 import styled, { keyframes } from 'styled-components';
 import { useDiscoverLog } from '../../hooks/useDiscoverLog';
-import { Button, Row } from '../../styles/ui';
 import type { IdeaTurn, IdeaTurnKind } from '../../types/api';
+import { Button, Disclosure, Row } from '../ui';
 import { HarnessBadge } from '../agents/AgentCatalog';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
 
@@ -13,7 +13,7 @@ const blink = keyframes`
 
 const Thinking = styled.span`
   color: ${({ theme }) => theme.colors.textMuted};
-  font-size: 13px;
+  font-size: ${({ theme }) => theme.fontSize.md};
   span {
     display: inline-block;
     animation: ${blink} 1.4s infinite both;
@@ -25,15 +25,14 @@ const Thinking = styled.span`
   }
 `;
 
-const Activity = styled.details`
-  font-size: 12px;
+const Activity = styled(Disclosure)`
+  font-size: ${({ theme }) => theme.fontSize.sm};
   color: ${({ theme }) => theme.colors.textMuted};
-  summary { cursor: pointer; }
   pre {
-    margin: 6px 0 0;
+    margin: ${({ theme }) => theme.space(1.5)} 0 0;
     max-height: 200px;
     overflow: auto;
-    padding: 8px;
+    padding: ${({ theme }) => theme.space(2)};
     border-radius: ${({ theme }) => theme.radii.sm};
     background: ${({ theme }) => theme.colors.terminalBg};
     font-family: ${({ theme }) => theme.font.mono};
@@ -82,8 +81,7 @@ export function ThinkingIndicator({ ideaId, turn, onCancel, cancelling = false }
         </Button>
       </Row>
       {lines.length > 0 && (
-        <Activity>
-          <summary>Atividade ({lines.length})</summary>
+        <Activity summary={`Atividade (${lines.length})`}>
           <pre>{lines.map((l) => l.chunk).join('')}</pre>
         </Activity>
       )}

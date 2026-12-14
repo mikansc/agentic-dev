@@ -7,7 +7,12 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
+
+/** Converte um valor numérico de comprimento em pixels; strings passam intactas. */
+function cssLength(value: string | number): string {
+  return typeof value === 'number' ? `${value}px` : value;
+}
 
 /** Alinhamento horizontal do `Popover` em relação ao elemento que o abre. */
 export type PopoverAlign = 'left' | 'right';
@@ -18,6 +23,11 @@ export interface PopoverProps {
   $align?: PopoverAlign;
   /** Altura máxima antes de o conteúdo rolar internamente. Padrão: `280px`. */
   $maxHeight?: string;
+  /**
+   * Largura do popover; números são interpretados como pixels. Sempre limitada a
+   * `calc(100vw - 32px)` para não ultrapassar a viewport. Omitida, ajusta ao conteúdo.
+   */
+  $width?: string | number;
 }
 
 /**
@@ -41,6 +51,12 @@ export const Popover = styled.div<PopoverProps>`
   border: 1px solid ${({ theme }) => theme.colors.border};
   border-radius: ${({ theme }) => theme.radii.md};
   box-shadow: ${({ theme }) => theme.shadow};
+  ${({ $width }) =>
+    $width !== undefined &&
+    css`
+      width: ${cssLength($width)};
+      max-width: calc(100vw - 32px);
+    `}
 `;
 
 /** Props puramente de estilo de `DropdownItem`. */
@@ -164,6 +180,11 @@ export interface DropdownMenuProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   align?: PopoverAlign;
   /** Altura máxima antes do scroll interno. Padrão: `280px`. */
   maxHeight?: string;
+  /**
+   * Largura do menu; números são interpretados como pixels. Repassada ao
+   * `Popover`, que a limita a `calc(100vw - 32px)`. Omitida, ajusta ao conteúdo.
+   */
+  width?: string | number;
   /** Handler adicional de teclado, executado depois da navegação de itens. */
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   children?: ReactNode;
@@ -190,6 +211,7 @@ export function DropdownMenu({
   label,
   align,
   maxHeight,
+  width,
   onKeyDown,
   children,
   ...rest
@@ -240,6 +262,7 @@ export function DropdownMenu({
       aria-label={label}
       $align={align}
       $maxHeight={maxHeight}
+      $width={width}
       onKeyDown={handleKeyDown}
       {...rest}
     >

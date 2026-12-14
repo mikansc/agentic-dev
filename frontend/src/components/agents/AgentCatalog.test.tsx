@@ -483,6 +483,15 @@ describe('AgentCatalog', () => {
   });
 
   describe('view mode', () => {
+    it('renders every agent as a list item of the catalog list', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      expect(item.tagName).toBe('LI');
+      expect(item.closest('ul')).not.toBeNull();
+    });
+
     it('toggles between list and grid, defaulting to list', async () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
       renderWithProviders(<AgentCatalog projectId="p1" />);

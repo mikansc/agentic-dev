@@ -1,25 +1,6 @@
 import { useState, type RefObject } from 'react';
-import styled from 'styled-components';
 import type { BoardColumn } from '../../types/api';
-import { Button, ConfirmDialog, Select } from '../ui';
-
-const Bar = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(2)};
-  padding: ${({ theme }) => theme.space(2)} ${({ theme }) => theme.space(3)};
-  margin-bottom: ${({ theme }) => theme.space(2)};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-`;
-
-const Count = styled.span`
-  font-size: ${({ theme }) => theme.fontSize.md};
-  font-weight: 600;
-  color: ${({ theme }) => theme.colors.text};
-`;
+import { Button, ConfirmDialog, Panel, Row, Select, Text } from '../ui';
 
 interface Props {
   count: number;
@@ -45,38 +26,40 @@ export function BatchActionBar({ count, columns, pending, onConfirmMove, onRun, 
   if (count === 0) return null;
 
   return (
-    <Bar role="toolbar" aria-label="Ações em lote">
-      <Count>{count} selecionado(s)</Count>
-      {onSelectAll && (
-        <Button $variant="ghost" onClick={onSelectAll}>
-          Selecionar todos
+    <Panel role="toolbar" aria-label="Ações em lote">
+      <Row $gap={2} $align="center">
+        <Text $weight={600}>{count} selecionado(s)</Text>
+        {onSelectAll && (
+          <Button $variant="ghost" onClick={onSelectAll}>
+            Selecionar todos
+          </Button>
+        )}
+        <Select
+          ref={targetSelectRef}
+          aria-label="Coluna de destino"
+          value={target}
+          onChange={(event) => setTarget(event.target.value)}
+        >
+          <option value="">Mover para…</option>
+          {columns.map((column) => (
+            <option key={column.key} value={column.key}>
+              {column.name}
+            </option>
+          ))}
+        </Select>
+        <Button $variant="ghost" disabled={!target || pending} onClick={() => setConfirming(true)}>
+          Mover
         </Button>
-      )}
-      <Select
-        ref={targetSelectRef}
-        aria-label="Coluna de destino"
-        value={target}
-        onChange={(event) => setTarget(event.target.value)}
-      >
-        <option value="">Mover para…</option>
-        {columns.map((column) => (
-          <option key={column.key} value={column.key}>
-            {column.name}
-          </option>
-        ))}
-      </Select>
-      <Button $variant="ghost" disabled={!target || pending} onClick={() => setConfirming(true)}>
-        Mover
-      </Button>
-      <Button $variant="ghost" disabled={pending} onClick={onRun}>
-        Executar
-      </Button>
-      <Button $variant="ghost" disabled={pending} onClick={onCancel}>
-        Cancelar
-      </Button>
-      <Button $variant="ghost" onClick={onClear}>
-        Limpar
-      </Button>
+        <Button $variant="ghost" disabled={pending} onClick={onRun}>
+          Executar
+        </Button>
+        <Button $variant="ghost" disabled={pending} onClick={onCancel}>
+          Cancelar
+        </Button>
+        <Button $variant="ghost" onClick={onClear}>
+          Limpar
+        </Button>
+      </Row>
       {confirming && (
         <ConfirmDialog
           title="Mover cards"
@@ -90,6 +73,6 @@ export function BatchActionBar({ count, columns, pending, onConfirmMove, onRun, 
           pending={pending}
         />
       )}
-    </Bar>
+    </Panel>
   );
 }

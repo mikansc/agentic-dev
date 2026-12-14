@@ -1,39 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link2, RotateCcw, Square } from 'lucide-react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
 import type { ChainStep, ChainStepStatus } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
+import { Button, ErrorText, InsetCard, Muted, PlainList, Row } from '../ui';
 import { RUN_STATUS_LABELS, Status } from './AgentRunList';
 
 const CHAIN_STATUS_LABELS: Record<ChainStepStatus, string> = { ...RUN_STATUS_LABELS, not_run: 'Não executado' };
-
-const Steps = styled.ol`
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`;
-
-const Step = styled.li`
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: ${({ theme }) => theme.space(2)};
-  min-height: 30px;
-  padding: 2px 4px 2px 10px;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-`;
-
-const IconButton = styled(Button)`
-  padding: 4px 6px;
-`;
 
 type StepAction = { kind: 'restart' | 'stop'; step: ChainStep };
 
@@ -58,53 +32,64 @@ export function CardChain({ cardId }: { cardId: string }) {
 
   return (
     <section aria-label="Cadeia de agentes">
-      <Steps aria-label="Agentes da coluna">
+      <PlainList as="ol" $gap={1} aria-label="Agentes da coluna">
         {data.steps.map((step) => {
           const ranVersion = step.latest_run?.agent_snapshot.version;
           return (
-            <Step key={step.step_index} data-testid={`chain-step-${step.step_index}`}>
-              <Row $gap={2}>
-                {step.chain_previous && (
-                  <span title="Recebe a resposta do agente anterior">
-                    <Link2 size={12} aria-hidden />
-                  </span>
-                )}
-                <strong>
-                  {step.step_index + 1}. {step.agent.name}
-                </strong>
-                <Muted>v{step.agent_version}</Muted>
-                {ranVersion !== undefined && ranVersion !== step.agent_version && (
-                  <Muted title="O próximo reinício usará a versão atual">última execução: v{ranVersion}</Muted>
-                )}
-                {step.agent.can_write && <CanWriteBadge />}
-                <Status $status={step.status} data-status={step.status}>
-                  {CHAIN_STATUS_LABELS[step.status]}
-                </Status>
+            <InsetCard
+              as="li"
+              key={step.step_index}
+              $padding={1}
+              $radius="sm"
+              data-testid={`chain-step-${step.step_index}`}
+            >
+              <Row $justify="space-between" $gap={2}>
+                <Row $gap={2} $minWidth={0}>
+                  {step.chain_previous && (
+                    <span title="Recebe a resposta do agente anterior">
+                      <Link2 size={12} aria-hidden />
+                    </span>
+                  )}
+                  <strong>
+                    {step.step_index + 1}. {step.agent.name}
+                  </strong>
+                  <Muted>v{step.agent_version}</Muted>
+                  {ranVersion !== undefined && ranVersion !== step.agent_version && (
+                    <Muted title="O próximo reinício usará a versão atual">última execução: v{ranVersion}</Muted>
+                  )}
+                  {step.agent.can_write && <CanWriteBadge />}
+                  <Status $status={step.status} data-status={step.status}>
+                    {CHAIN_STATUS_LABELS[step.status]}
+                  </Status>
+                </Row>
+                {step.can_stop ? (
+                  <Button
+                    $variant="danger"
+                    $size="sm"
+                    aria-label="Parar agente"
+                    title="Parar agente"
+                    disabled={action.isPending}
+                    onClick={() => action.mutate({ kind: 'stop', step })}
+                  >
+                    <Square size={13} />
+                  </Button>
+                ) : step.can_restart ? (
+                  <Button
+                    $variant="ghost"
+                    $size="sm"
+                    aria-label="Reiniciar agente"
+                    title="Reiniciar agente"
+                    disabled={action.isPending}
+                    onClick={() => action.mutate({ kind: 'restart', step })}
+                  >
+                    <RotateCcw size={13} />
+                  </Button>
+                ) : null}
               </Row>
-              {step.can_stop ? (
-                <IconButton
-                  $variant="danger"
-                  aria-label="Parar agente"
-                  title="Parar agente"
-                  disabled={action.isPending}
-                  onClick={() => action.mutate({ kind: 'stop', step })}
-                >
-                  <Square size={13} />
-                </IconButton>
-              ) : step.can_restart ? (
-                <IconButton
-                  aria-label="Reiniciar agente"
-                  title="Reiniciar agente"
-                  disabled={action.isPending}
-                  onClick={() => action.mutate({ kind: 'restart', step })}
-                >
-                  <RotateCcw size={13} />
-                </IconButton>
-              ) : null}
-            </Step>
+            </InsetCard>
           );
         })}
-      </Steps>
+      </PlainList>
       {resumeAt && <Muted>Na fila: retoma a partir de {resumeAt.agent.name} quando o runner conectar.</Muted>}
       {action.error && <ErrorText role="alert">{errorMessage(action.error)}</ErrorText>}
     </section>

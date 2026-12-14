@@ -49,6 +49,13 @@ describe('AllProjectsModal', () => {
     expect(within(rows()[0]!).getByText('Atual')).toBeInTheDocument();
   });
 
+  it('truncates the repository URL on a single line', async () => {
+    renderModal();
+    const url = await screen.findByText('https://github.com/acme/agil');
+    expect(url.tagName).toBe('DIV');
+    expect(url).toHaveStyle({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
+  });
+
   it('keeps the focus on the search once the list arrives', async () => {
     renderModal();
     await screen.findByText('Ágil Board');

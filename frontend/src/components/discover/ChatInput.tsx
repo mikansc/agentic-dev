@@ -1,25 +1,6 @@
 import { Send } from 'lucide-react';
 import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import styled from 'styled-components';
-import { Button, TextArea } from '../../styles/ui';
-
-const Form = styled.form`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-`;
-
-const Blocked = styled.div`
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-const Bar = styled.div`
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-  textarea { flex: 1; font-family: ${({ theme }) => theme.font.body}; font-size: 14px; }
-`;
+import { Button, Row, Stack, Text, TextArea } from '../ui';
 
 interface Props {
   onSend: (text: string) => Promise<unknown>;
@@ -53,9 +34,10 @@ export function ChatInput({ onSend, blockedReason = null, pending = false }: Pro
   };
 
   return (
-    <Form onSubmit={submit}>
-      <Bar>
+    <Stack as="form" $gap={2} onSubmit={submit}>
+      <Row $gap={2} $align="flex-end">
         <TextArea
+          $mono={false}
           rows={3}
           aria-label="Mensagem para o agente"
           placeholder={blocked ? undefined : 'Responda ao agente… (Enter envia, Shift+Enter quebra a linha)'}
@@ -64,16 +46,24 @@ export function ChatInput({ onSend, blockedReason = null, pending = false }: Pro
           onKeyDown={onKeyDown}
           disabled={blocked}
           aria-describedby={blocked ? 'chat-input-blocked' : undefined}
+          style={{ flex: 1 }}
         />
         <Button type="submit" $variant="primary" disabled={!canSend}>
           <Send size={14} aria-hidden /> Enviar
         </Button>
-      </Bar>
+      </Row>
       {blocked && (
-        <Blocked id="chat-input-blocked" role="status" data-testid="chat-input-blocked">
+        <Text
+          as="div"
+          $size="sm"
+          $tone="muted"
+          id="chat-input-blocked"
+          role="status"
+          data-testid="chat-input-blocked"
+        >
           {blockedReason}
-        </Blocked>
+        </Text>
       )}
-    </Form>
+    </Stack>
   );
 }

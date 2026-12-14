@@ -20,6 +20,8 @@ export interface TextProps {
   $clamp?: boolean | number;
   /** Trunca em uma única linha com elipse, sem quebrar o texto. */
   $truncate?: boolean;
+  /** Alinha dígitos com `font-variant-numeric: tabular-nums`, útil em tabelas e métricas. */
+  $numeric?: boolean;
 }
 
 /** Texto de interface com escala, tom, monoespaçada e truncamento configuráveis. */
@@ -57,19 +59,35 @@ export const Text = styled.span<TextProps>`
       white-space: nowrap;
       min-width: 0;
     `}
+  ${({ $numeric }) =>
+    $numeric &&
+    css`
+      font-variant-numeric: tabular-nums;
+    `}
 `;
 
 /** Especialização retrocompatível de `Text`: 12px na cor de texto secundário. */
 export const Muted = styled(Text).attrs({ $size: 'sm', $tone: 'muted' } as const)``;
 
+/** Props puramente de estilo de `InlineCode`. */
+export interface InlineCodeProps {
+  /** Força a quebra de palavras longas com `word-break: break-all` (ex.: hashes e caminhos). */
+  $breakAll?: boolean;
+}
+
 /** Código inline com fundo elevado, raio pequeno e fonte monoespaçada. */
-export const InlineCode = styled.code`
+export const InlineCode = styled.code<InlineCodeProps>`
   padding: 1px 4px;
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surfaceRaised};
   color: ${({ theme }) => theme.colors.text};
   font-family: ${({ theme }) => theme.font.mono};
   font-size: ${({ theme }) => theme.fontSize.sm};
+  ${({ $breakAll }) =>
+    $breakAll &&
+    css`
+      word-break: break-all;
+    `}
 `;
 
 /** Mensagem de erro em 13px, na cor `danger`, sem margem. */

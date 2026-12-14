@@ -2,13 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useParams } from 'react-router';
-import styled from 'styled-components';
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { useProjectStatusSync } from '../../hooks/useProjectStatusSync';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { parseProjectPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { ErrorText, LoadingState, Notice } from '../ui';
+import { ErrorText, LoadingState, Notice, Text } from '../ui';
 import type { TaskCard } from '../../types/api';
 import { ToastProvider } from '../common/Toast';
 import { CloneConfirmationModal } from '../projects/CloneConfirmationModal';
@@ -16,13 +15,6 @@ import { ProjectNotFound } from '../projects/ProjectNotFound';
 import { LogViewer } from '../terminal/LogViewer';
 import { LocationBar } from './LocationBar';
 import { ProjectContext } from './ProjectContext';
-
-const ProjectDescription = styled.p`
-  margin: 0;
-  color: ${({ theme }) => theme.colors.textMuted};
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-`;
 
 /** Loads the project in the URL, keeps its WebSocket open and hosts the log viewer for every page. */
 export function ProjectLayout() {
@@ -64,7 +56,15 @@ export function ProjectLayout() {
         <header>
           <LocationBar project={loaded} section={parseProjectPath(pathname)?.section ?? 'board'} />
           {loaded.description?.trim() && (
-            <ProjectDescription data-testid="project-description">{loaded.description}</ProjectDescription>
+            <Text
+              as="p"
+              $size="base"
+              $tone="muted"
+              data-testid="project-description"
+              style={{ margin: 0, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}
+            >
+              {loaded.description}
+            </Text>
           )}
         </header>
         {repoAccess.data === 'denied' && (

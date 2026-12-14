@@ -15,6 +15,7 @@ describe('UsageAgentTable', () => {
       <UsageAgentTable agents={[makeUsageAgent(), makeUsageAgent({ key: 'd', agent_id: null, name: 'Old', deleted: true, no_data_runs: 2 })]} />,
     );
     const rows = screen.getAllByRole('row');
+    expect(screen.getByRole('region', { name: 'Consumo por agente' })).toBeInTheDocument();
     expect(rows[1]).toHaveTextContent('Implementer · Alpha');
     expect(rows[1]).toHaveTextContent('US$ 7,10');
     expect(rows[2]).toHaveTextContent('Old · Alpha (excluído)');
@@ -25,6 +26,8 @@ describe('UsageAgentTable', () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const versions = screen.getByRole('table', { name: 'Versões de Implementer' });
+    expect(versions.closest('td')).toHaveAttribute('colspan', '8');
+    expect(versions.closest('td')).toHaveStyle({ backgroundColor: '#0d1015' });
     expect(within(versions).getAllByRole('row').map((r) => r.textContent)).toEqual([
       'VersãoRunsCusto médio',
       'v325US$ 0,16',

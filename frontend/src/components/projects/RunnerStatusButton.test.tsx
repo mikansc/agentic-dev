@@ -23,6 +23,7 @@ describe('RunnerStatusButton', () => {
     vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
     renderButton();
     expect(await screen.findByText('Runner online')).toBeInTheDocument();
+    expect(screen.getByTestId('runner-status').querySelector('.label')).toHaveTextContent('Runner online');
   });
 
   it('counts the machines online', async () => {

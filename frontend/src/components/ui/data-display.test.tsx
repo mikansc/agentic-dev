@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
@@ -7,6 +7,7 @@ import {
   Avatar,
   CodeBlock,
   DescriptionList,
+  Disclosure,
   EmptyState,
   LoadingState,
   ProgressBar,
@@ -138,6 +139,82 @@ describe('CodeBlock', () => {
     expect(css).toContain('font-size:12px');
     expect(css).toContain('white-space:pre');
     expect(css).toContain('overflow-x:auto');
+  });
+
+  it('$maxHeight accepts pixels and CSS strings and scrolls beyond the limit', () => {
+    const numeric = cssOf(<CodeBlock $maxHeight={240}>const value = 1;</CodeBlock>);
+    expect(numeric).toContain('max-height:240px');
+    expect(numeric).toContain('overflow:auto');
+
+    expect(cssOf(<CodeBlock $maxHeight="50vh">const value = 1;</CodeBlock>)).toContain('max-height:50vh');
+
+    const unlimited = cssOf(<CodeBlock $maxHeight="none">const value = 1;</CodeBlock>);
+    expect(unlimited).not.toContain('max-height');
+    expect(unlimited).not.toContain('overflow:auto');
+  });
+
+  it('$wrap replaces the literal line with pre-wrap and word breaking', () => {
+    const css = cssOf(<CodeBlock $wrap>{'linha muito longa'}</CodeBlock>);
+    expect(css).toContain('white-space:pre-wrap');
+    expect(css).toContain('word-break:break-word');
+
+    const plain = cssOf(<CodeBlock>linha muito longa</CodeBlock>);
+    expect(plain).not.toContain('white-space:pre-wrap');
+    expect(plain).not.toContain('word-break');
+  });
+
+  it('does not leak $maxHeight or $wrap to the DOM', () => {
+    render(themed(<CodeBlock data-testid="code" $maxHeight={240} $wrap>codigo</CodeBlock>));
+
+    const code = screen.getByTestId('code');
+    expect(code).not.toHaveAttribute('$maxHeight');
+    expect(code).not.toHaveAttribute('$wrap');
+  });
+});
+
+describe('Disclosure', () => {
+  it('renders native details/summary elements around the content', () => {
+    render(themed(<Disclosure summary="Avançado">conteúdo revelado</Disclosure>));
+
+    const summary = screen.getByText('Avançado');
+    expect(summary.tagName).toBe('SUMMARY');
+    expect(summary.closest('details')).not.toBeNull();
+    expect(screen.getByText('conteúdo revelado')).toBeInTheDocument();
+  });
+
+  it('starts closed and honors the native open attribute', () => {
+    const { container, rerender } = render(themed(<Disclosure summary="Ver">conteúdo</Disclosure>));
+    expect(container.querySelector('details')).not.toHaveAttribute('open');
+
+    rerender(themed(<Disclosure summary="Ver" open>conteúdo</Disclosure>));
+    expect(container.querySelector('details')).toHaveAttribute('open');
+  });
+
+  it('keeps the native onToggle handler wired', () => {
+    const onToggle = vi.fn();
+    const { container } = render(
+      themed(<Disclosure summary="Ver" onToggle={onToggle}>conteúdo</Disclosure>),
+    );
+
+    fireEvent(container.querySelector('details') as HTMLDetailsElement, new Event('toggle', { bubbles: true }));
+
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('styles the summary with a pointer cursor, muted tone and sm/md sizes', () => {
+    const small = cssOf(<Disclosure summary="Ver">conteúdo</Disclosure>);
+    expect(small).toContain('cursor:pointer');
+    expect(small).toContain('color:#8b95a5');
+    expect(small).toContain('font-size:12px');
+
+    expect(cssOf(<Disclosure summary="Ver" $size="md">conteúdo</Disclosure>)).toContain('font-size:13px');
+  });
+
+  it('does not leak $size to the DOM', () => {
+    const { container } = render(themed(<Disclosure summary="Ver" $size="md">conteúdo</Disclosure>));
+
+    expect(container.querySelector('details')).not.toHaveAttribute('$size');
+    expect(container.querySelector('summary')).not.toHaveAttribute('$size');
   });
 });
 

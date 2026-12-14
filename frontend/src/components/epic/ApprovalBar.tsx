@@ -1,21 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode } from '../../services/api';
-import { Button, ErrorText, Muted, Notice, Row } from '../ui';
+import { Button, DividedSection, ErrorText, Muted, Notice, Row } from '../ui';
 import type { Epic, EpicStatus, ReviewItem } from '../../types/api';
 import { ApproveDialog } from './ApproveDialog';
 import { technicalError } from './TechnicalChat';
-
-const Bar = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-  padding-top: ${({ theme }) => theme.space(3)};
-  border-top: 1px solid ${({ theme }) => theme.colors.border};
-`;
 
 /** Statuses an epic can be sent back to review from (FR-020). */
 export const REVIEWABLE: EpicStatus[] = ['planning', 'executing', 'ready_for_merge', 'prepare_failed'];
@@ -79,7 +70,7 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
   const blocked = epic.product_in_review;
 
   return (
-    <Bar aria-label="Aprovação do épico técnico">
+    <DividedSection $gap={2} aria-label="Aprovação do épico técnico">
       {epic.approved_at && epic.approved_by && (
         <Muted>
           Aprovado por {epic.approved_by} em {new Date(epic.approved_at).toLocaleString('pt-BR')}
@@ -130,6 +121,6 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
           onClose={() => setApproving(false)}
         />
       )}
-    </Bar>
+    </DividedSection>
   );
 }

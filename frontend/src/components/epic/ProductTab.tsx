@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { authorLabel } from '../../services/authorship';
-import { Button, ErrorText, Muted, Panel, Row, TextArea } from '../../styles/ui';
+import { Button, ErrorText, Muted, Panel, Row, TextArea } from '../ui';
 import type { Epic } from '../../types/api';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
 import { Markdown } from '../common/Markdown';

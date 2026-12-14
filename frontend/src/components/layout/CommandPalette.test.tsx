@@ -85,6 +85,17 @@ describe('CommandPalette', () => {
     expect(input).toHaveFocus();
   });
 
+  it('uses the top-aligned shared backdrop and lists the results as listbox items', async () => {
+    renderPalette();
+    await user.keyboard('{Meta>}k{/Meta}');
+    const dialog = await screen.findByRole('dialog', { name: 'Paleta de comandos' });
+    const backdrop = dialog.parentElement!;
+
+    expect(getComputedStyle(backdrop).paddingTop).toBe('12vh');
+    expect(getComputedStyle(dialog).maxWidth).toBe('560px');
+    expect(within(dialog).getAllByRole('option')[0]!.tagName).toBe('LI');
+  });
+
   it('closes on Escape', async () => {
     renderPalette();
     await user.click(screen.getByRole('button', { name: 'abrir' }));

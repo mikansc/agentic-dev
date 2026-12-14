@@ -1,8 +1,7 @@
 import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Link, useInRouterContext } from 'react-router';
-import styled, { css } from 'styled-components';
-import { Button, Text } from '../ui';
+import styled from 'styled-components';
+import { Button, SmartLink, Text } from '../ui';
 
 /** Action of a toast: a focusable link to the place it announces. */
 export interface ToastAction {
@@ -32,7 +31,7 @@ const Container = styled.div`
   position: fixed;
   right: ${({ theme }) => theme.space(4)};
   bottom: ${({ theme }) => theme.space(4)};
-  z-index: 60;
+  z-index: ${({ theme }) => theme.zIndex.toast};
   display: flex;
   align-items: center;
   gap: ${({ theme }) => theme.space(3)};
@@ -44,31 +43,18 @@ const Container = styled.div`
   box-shadow: ${({ theme }) => theme.shadow};
 `;
 
-const actionCss = css`
+const Action = styled(SmartLink)`
   color: ${({ theme }) => theme.colors.primary};
-  font-size: 13px;
+  font-size: ${({ theme }) => theme.fontSize.md};
   white-space: nowrap;
 `;
-
-const ActionLink = styled(Link)`${actionCss}`;
-const ActionAnchor = styled.a`${actionCss}`;
-
-/** Same fallback as CardRefs: a link when a router is available, a plain anchor otherwise. */
-function ToastLink({ action }: { action: ToastAction }) {
-  const inRouter = useInRouterContext();
-  return inRouter ? (
-    <ActionLink to={action.to}>{action.label}</ActionLink>
-  ) : (
-    <ActionAnchor href={action.to}>{action.label}</ActionAnchor>
-  );
-}
 
 /** The visible toast (D12): announced as a status, with a focusable action and a close button. */
 export function Toast({ toast, onClose }: { toast: ToastContent; onClose: () => void }) {
   return (
     <Container role="status" data-testid="toast">
       <Text>{toast.message}</Text>
-      {toast.action && <ToastLink action={toast.action} />}
+      {toast.action && <Action to={toast.action.to}>{toast.action.label}</Action>}
       <Button type="button" $variant="ghost" aria-label="Fechar toast" onClick={onClose}>
         <X size={14} />
       </Button>

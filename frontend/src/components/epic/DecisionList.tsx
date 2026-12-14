@@ -1,17 +1,8 @@
 import { useEffect } from 'react';
-import styled from 'styled-components';
 import type { DecisionDraft } from '../../hooks/useApprovalDraft';
 import type { Epic } from '../../types/api';
+import { PlainList } from '../ui';
 import { DecisionRow } from './DecisionRow';
-
-const List = styled.ol`
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-`;
 
 interface Props {
   epic: Epic;
@@ -29,7 +20,7 @@ export function DecisionList({ epic, choiceOf, onChange }: Props) {
     if (hasDecisions && /^D\d+$/.test(key)) document.getElementById(key)?.scrollIntoView?.({ block: 'start' });
   }, [hasDecisions]);
   return (
-    <List aria-label="Decisões técnicas">
+    <PlainList as="ol" aria-label="Decisões técnicas" $gap={3}>
       {epic.decisions.map((decision) => (
         <DecisionRow
           key={decision.key}
@@ -41,6 +32,6 @@ export function DecisionList({ epic, choiceOf, onChange }: Props) {
           onChange={onChange ? (change) => onChange(decision.key, change) : undefined}
         />
       ))}
-    </List>
+    </PlainList>
   );
 }

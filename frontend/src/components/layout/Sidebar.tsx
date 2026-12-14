@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { NavLink } from 'react-router';
 import styled from 'styled-components';
+import { PlainList, ResetButton } from '../ui';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import {
@@ -53,26 +54,20 @@ const Aside = styled.aside<{ $collapsed: boolean }>`
   flex-direction: column;
   gap: ${({ theme }) => theme.space(2)};
   overflow: hidden;
-  transition: width 150ms ease;
+  transition: width ${({ theme }) => theme.transition.fast};
   @media (prefers-reduced-motion: reduce) { transition: none; }
 `;
 
-const List = styled.ul`
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+const List = styled(PlainList).attrs({ $gap: 0.5 })`
   flex: 1;
 `;
 
 const Item = styled(NavLink)`
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: ${({ theme }) => theme.space(2.5)};
   height: 36px;
-  padding: 0 11px;
+  padding: 0 ${({ theme }) => theme.space(2.75)};
   border-radius: ${({ theme }) => theme.radii.sm};
   color: ${({ theme }) => theme.colors.textMuted};
   text-decoration: none;
@@ -82,17 +77,14 @@ const Item = styled(NavLink)`
   &[aria-current='page'] { background: ${({ theme }) => theme.colors.primaryMuted}; color: ${({ theme }) => theme.colors.text}; }
 `;
 
-const Toggle = styled.button`
+const Toggle = styled(ResetButton)`
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: ${({ theme }) => theme.space(2.5)};
   height: 36px;
-  padding: 0 11px;
-  border: none;
+  padding: 0 ${({ theme }) => theme.space(2.75)};
   border-radius: ${({ theme }) => theme.radii.sm};
-  background: transparent;
   color: ${({ theme }) => theme.colors.textMuted};
-  cursor: pointer;
   white-space: nowrap;
   svg { flex-shrink: 0; }
   &:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; color: ${({ theme }) => theme.colors.text}; }

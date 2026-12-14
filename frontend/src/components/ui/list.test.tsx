@@ -3,7 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render } from '@testing-library/react';
 import { theme } from '../../styles/theme';
-import { PlainList } from './list';
+import { BulletList, PlainList } from './list';
 
 /** Renderiza no servidor e devolve as tags `<style data-styled>` emitidas. */
 function cssOf(ui: ReactElement) {
@@ -107,5 +107,57 @@ describe('PlainList primitive', () => {
     expect(list).not.toHaveAttribute('$inline');
     expect(list).not.toHaveAttribute('$bullets');
     expect(list).not.toHaveAttribute('$maxHeight');
+  });
+});
+
+describe('BulletList primitive', () => {
+  it('keeps the ul semantics and accepts as="ol"', () => {
+    const { container: unordered } = renderWithTheme(
+      <BulletList>
+        <li>item</li>
+      </BulletList>,
+    );
+    expect(unordered.firstElementChild?.tagName).toBe('UL');
+
+    const { container: ordered } = renderWithTheme(
+      <BulletList as="ol">
+        <li>item</li>
+      </BulletList>,
+    );
+    expect(ordered.firstElementChild?.tagName).toBe('OL');
+  });
+
+  it('keeps native markers inside the container with an explicit indent', () => {
+    const css = cssOf(<BulletList><li>item</li></BulletList>);
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('list-style:revert');
+    expect(css).toContain('list-style-position:outside');
+    expect(css).toContain('margin:0');
+    expect(css).toContain('padding-left:16px');
+  });
+
+  it('translates $gap into theme.space steps and omits it by default', () => {
+    expect(cssOf(<BulletList $gap={2}><li>item</li></BulletList>)).toContain('gap:8px');
+    expect(cssOf(<BulletList><li>item</li></BulletList>)).not.toContain('gap:');
+  });
+
+  it('$tone reuses the Text tone map and inherits when omitted', () => {
+    expect(cssOf(<BulletList $tone="muted"><li>item</li></BulletList>)).toContain('color:#8b95a5');
+    expect(cssOf(<BulletList $tone="default"><li>item</li></BulletList>)).toContain('color:#e6e9ef');
+    expect(cssOf(<BulletList $tone="danger"><li>item</li></BulletList>)).toContain('color:#ef5f5f');
+    expect(cssOf(<BulletList><li>item</li></BulletList>)).not.toContain('color:');
+  });
+
+  it('does not leak the $ props to the DOM', () => {
+    const { container } = renderWithTheme(
+      <BulletList $gap={2} $tone="muted">
+        <li>item</li>
+      </BulletList>,
+    );
+    const list = container.firstElementChild as HTMLElement;
+    expect(list.tagName).toBe('UL');
+    expect(list).not.toHaveAttribute('$gap');
+    expect(list).not.toHaveAttribute('$tone');
   });
 });

@@ -59,6 +59,16 @@ describe('ProjectSwitcher', () => {
     expect(trigger).toHaveTextContent(longName);
   });
 
+  it('uses the shared navbar trigger at the fixed selector width and the 280px menu', async () => {
+    renderSwitcher();
+    const trigger = await screen.findByRole('button', { name: /Projeto atual/ });
+    expect(getComputedStyle(trigger).width).toBe('180px');
+    expect(getComputedStyle(trigger).minHeight).toBe('0px');
+
+    await user.click(trigger);
+    expect(getComputedStyle(screen.getByRole('menu', { name: 'Projetos recentes' })).width).toBe('280px');
+  });
+
   it('switches project keeping the section and tab', async () => {
     touchAll(recentOrder);
     renderSwitcher();

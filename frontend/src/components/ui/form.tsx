@@ -337,6 +337,72 @@ export function CheckboxField({ label, description, ...rest }: CheckboxFieldProp
   );
 }
 
+const RadioInput = styled.input.attrs({ type: 'radio' })`
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin: 1px 0 0;
+  accent-color: ${({ theme }) => theme.colors.primary};
+  cursor: pointer;
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.primary};
+    outline-offset: 2px;
+  }
+  &:disabled { cursor: not-allowed; }
+`;
+
+/** Props puramente de estilo de `RadioField`. */
+export interface RadioFieldStyleProps {
+  /**
+   * Ativa o visual de opção de `QuestionCard`: quando definido (inclusive
+   * `false`), reserva a borda e o padding; `true` pinta a borda de
+   * `Blueprint Cobalt`. Quando omitido, o campo espelha `CheckboxField`.
+   */
+  $selected?: boolean;
+}
+
+/** Props de `RadioField`; aceita os atributos nativos de `<input type="radio">`. */
+export interface RadioFieldProps
+  extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>,
+    RadioFieldStyleProps {
+  /** Texto principal exibido ao lado do botão de rádio. */
+  label: ReactNode;
+  /** Ajuda opcional abaixo do rótulo, em 12px na cor secundária. */
+  description?: ReactNode;
+}
+
+const RadioFieldLabel = styled(ChoiceFieldLabel)<RadioFieldStyleProps>`
+  ${({ $selected, theme }) =>
+    $selected !== undefined &&
+    css`
+      padding: 4px 6px;
+      border: 1px solid ${$selected ? theme.colors.primary : 'transparent'};
+      border-radius: ${theme.radii.sm};
+      transition: border-color ${theme.transition.fast};
+    `}
+`;
+
+/**
+ * Botão de rádio nativo com rótulo clicável e dica opcional.
+ *
+ * Espelha `CheckboxField`/`SwitchField` e mantém `getByRole('radio')`, o
+ * agrupamento por `name`, a seleção por clique e `Space`, além do foco visível
+ * em `Blueprint Cobalt`. `$selected` é apenas visual: o consumidor informa o
+ * estado marcado via `checked` e usa `$selected` para pintar a borda de opção
+ * do `QuestionCard`.
+ */
+export function RadioField({ label, description, $selected, ...rest }: RadioFieldProps) {
+  return (
+    <RadioFieldLabel $selected={$selected}>
+      <RadioInput {...rest} />
+      <span>
+        {label}
+        {description && <FieldHint>{description}</FieldHint>}
+      </span>
+    </RadioFieldLabel>
+  );
+}
+
 const SwitchInput = styled.input.attrs({ type: 'checkbox', role: 'switch' })`
   appearance: none;
   -webkit-appearance: none;
@@ -422,8 +488,9 @@ export type ChoiceCardProps = ButtonHTMLAttributes<HTMLButtonElement> & ChoiceCa
  * de CTA.
  *
  * `$tone` colore apenas a borda; `$selected` troca o fundo para `primaryMuted`
- * e a borda para `Blueprint Cobalt`. Aceita `as` para renderizar como link,
- * mantendo o comportamento de botão quando usado como padrão.
+ * e a borda para `Blueprint Cobalt`. Aceita `as={Link}` para renderizar como
+ * link sem herdar o sublinhado global e mantém o comportamento de botão quando
+ * usado como padrão.
  */
 export const ChoiceCard = styled.button<ChoiceCardStyleProps>`
   display: flex;
@@ -439,6 +506,7 @@ export const ChoiceCard = styled.button<ChoiceCardStyleProps>`
   color: ${({ theme }) => theme.colors.text};
   font: inherit;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: border-color ${({ theme }) => theme.transition.fast}, background ${({ theme }) => theme.transition.fast};
   &:hover:not(:disabled) {

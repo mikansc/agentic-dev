@@ -67,7 +67,13 @@ describe('UsersPage', () => {
     const create = vi.spyOn(api, 'createUser').mockResolvedValue(PENDING);
     renderWithProviders(<UsersPage />, { route: '/settings/users' });
     await user.type(await screen.findByLabelText('Email do GitHub'), 'new@example.com');
-    await user.selectOptions(screen.getByLabelText('Papel'), 'admin');
+    const role = screen.getByLabelText('Papel');
+    expect(role.tagName).toBe('SELECT');
+    expect(within(role).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Membro',
+      'Administrador',
+    ]);
+    await user.selectOptions(role, 'admin');
     await user.click(screen.getByRole('button', { name: /Cadastrar$/ }));
     expect(create).toHaveBeenCalledWith({ email: 'new@example.com', role: 'admin' });
     expect(screen.getByText(/O sistema não envia email/)).toBeInTheDocument();

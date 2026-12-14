@@ -3,9 +3,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
-import { Button, ErrorText, Input, Label, Row, Stack, TextArea } from '../../styles/ui';
+import { Button, ErrorText, Input, Label, Modal, Row, Stack, TextArea } from '../ui';
 import { CARD_TYPE_LABELS, type CardInput, type CardType, type TaskCard } from '../../types/api';
-import { Modal } from '../layout/Modal';
 
 const TITLE_MAX = 300;
 

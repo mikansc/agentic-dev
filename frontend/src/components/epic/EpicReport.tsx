@@ -1,10 +1,28 @@
 import { useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 import { useState } from 'react';
-import styled, { createGlobalStyle } from 'styled-components';
+import { createGlobalStyle } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, CodeBlock, DescriptionList, ErrorText, InlineCode, Muted, PageHeader, Panel, Row, Table, TableContainer, Td, Th } from '../ui';
+import {
+  Button,
+  CodeBlock,
+  DescriptionList,
+  ErrorText,
+  InlineCode,
+  InsetCard,
+  Muted,
+  PageHeader,
+  Panel,
+  Row,
+  SectionHeader,
+  Stack,
+  Table,
+  TableContainer,
+  Td,
+  Text,
+  Th,
+} from '../ui';
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
 import { HarnessBadge } from '../agents/AgentCatalog';
 import { CopyMarkdownButton } from '../common/CopyMarkdownButton';
@@ -33,29 +51,6 @@ const PrintStyles = createGlobalStyle`
   }
 `;
 
-const Section = styled.section`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-  h3 { margin: 0; font-size: 15px; }
-  h4 { margin: 0; font-size: 13px; }
-`;
-
-const Pre = styled(CodeBlock)<{ $collapsed: boolean }>`
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: ${({ $collapsed }) => ($collapsed ? '20em' : 'none')};
-  overflow: ${({ $collapsed }) => ($collapsed ? 'hidden' : 'auto')};
-`;
-
-const Item = styled.article`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 0;
-  border-top: 1px solid ${({ theme }) => theme.colors.border};
-`;
-
 function formatDate(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
 }
@@ -79,13 +74,15 @@ function LongText({ text, label }: { text: string; label: string }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <>
-      <Pre aria-label={label} $collapsed={long && !expanded}>
+      <CodeBlock aria-label={label} $wrap $maxHeight={long && !expanded ? '20em' : 'none'}>
         {text}
-      </Pre>
+      </CodeBlock>
       {long && !expanded && (
-        <Button $variant="ghost" data-no-print onClick={() => setExpanded(true)}>
-          Mostrar tudo
-        </Button>
+        <Row>
+          <Button $variant="ghost" data-no-print onClick={() => setExpanded(true)}>
+            Mostrar tudo
+          </Button>
+        </Row>
       )}
     </>
   );
@@ -96,7 +93,13 @@ function RunResults({ runs }: { runs: RunResult[] }) {
   return (
     <>
       {runs.map((run) => (
-        <Item key={`${run.target}-${run.agent_id ?? run.agent_name}`} aria-label={`Última execução de ${run.agent_name}`}>
+        <InsetCard
+          key={`${run.target}-${run.agent_id ?? run.agent_name}`}
+          as="article"
+          aria-label={`Última execução de ${run.agent_name}`}
+          $gap={1}
+          $padding={3}
+        >
           <Row>
             <strong>{run.agent_name}</strong>
             <Muted>
@@ -112,7 +115,7 @@ function RunResults({ runs }: { runs: RunResult[] }) {
             </Muted>
           ))}
           {run.skills_called.length > 0 && <Muted>Skills chamadas: {run.skills_called.join(', ')}</Muted>}
-        </Item>
+        </InsetCard>
       ))}
     </>
   );
@@ -151,20 +154,23 @@ export function ReportView({ report }: { report: Report }) {
         <dd>{epic.archive_reason ?? '—'}</dd>
       </DescriptionList>
 
-      <Section aria-labelledby="report-prd">
-        <Row $justify="space-between">
-          <h3 id="report-prd">PRD</h3>
-          {report.prd && (
-            <div data-no-print>
-              <CopyMarkdownButton text={report.prd} />
-            </div>
-          )}
-        </Row>
+      <Stack as="section" $gap={2} aria-label="PRD">
+        <SectionHeader
+          title="PRD"
+          level={3}
+          actions={
+            report.prd ? (
+              <div data-no-print>
+                <CopyMarkdownButton text={report.prd} />
+              </div>
+            ) : undefined
+          }
+        />
         {report.prd ? <Markdown>{report.prd}</Markdown> : <Muted>Sem PRD.</Muted>}
-      </Section>
+      </Stack>
 
-      <Section aria-labelledby="report-technical">
-        <h3 id="report-technical">Épico técnico</h3>
+      <Stack as="section" $gap={2} aria-label="Épico técnico">
+        <SectionHeader title="Épico técnico" level={3} />
         {report.technical_summary && <Markdown>{report.technical_summary}</Markdown>}
         {report.decisions.map((decision) => (
           <Muted key={decision.key}>
@@ -173,15 +179,15 @@ export function ReportView({ report }: { report: Report }) {
           </Muted>
         ))}
         {!report.technical_summary && report.decisions.length === 0 && <Muted>Sem épico técnico.</Muted>}
-      </Section>
+      </Stack>
 
-      <Section aria-labelledby="report-summary">
-        <h3 id="report-summary">Resumo de execuções</h3>
+      <Stack as="section" $gap={2} aria-label="Resumo de execuções">
+        <SectionHeader title="Resumo de execuções" level={3} />
         {report.run_summary.length === 0 ? (
           <Muted>Nenhuma execução.</Muted>
         ) : (
           <TableContainer data-table-scroll>
-            <Table aria-labelledby="report-summary">
+            <Table aria-label="Resumo de execuções">
               <thead>
                 <tr>
                   <Th>Coluna / job</Th>
@@ -209,15 +215,17 @@ export function ReportView({ report }: { report: Report }) {
             </Table>
           </TableContainer>
         )}
-      </Section>
+      </Stack>
 
-      <Section aria-labelledby="report-cards">
-        <h3 id="report-cards">Tarefas</h3>
+      <Stack as="section" $gap={2} aria-label="Tarefas">
+        <SectionHeader title="Tarefas" level={3} />
         {report.cards.length === 0 && <Muted>Nenhuma tarefa.</Muted>}
         {report.cards.map((card) => (
-          <Item key={card.id} aria-label={`Tarefa ${card.title}`}>
+          <InsetCard key={card.id} as="article" aria-label={`Tarefa ${card.title}`} $gap={1} $padding={3}>
             <Row>
-              <h4>{card.title}</h4>
+              <Text as="h4" $weight={600} style={{ margin: 0 }}>
+                {card.title}
+              </Text>
               <Muted>{card.column_name ?? columnLabel(card.column)}</Muted>
               <StatusBadge status={card.status} />
             </Row>
@@ -235,15 +243,15 @@ export function ReportView({ report }: { report: Report }) {
               </Muted>
             )}
             <RunResults runs={card.latest_runs} />
-          </Item>
+          </InsetCard>
         ))}
-      </Section>
+      </Stack>
 
       {report.archive_history.length > 0 && (
-        <Section aria-labelledby="report-history">
-          <h3 id="report-history">Histórico de arquivamento</h3>
+        <Stack as="section" $gap={2} aria-label="Histórico de arquivamento">
+          <SectionHeader title="Histórico de arquivamento" level={3} />
           <TableContainer data-table-scroll>
-            <Table aria-labelledby="report-history">
+            <Table aria-label="Histórico de arquivamento">
               <tbody>
                 {report.archive_history.map((event, i) => (
                   <tr key={i}>
@@ -256,7 +264,7 @@ export function ReportView({ report }: { report: Report }) {
               </tbody>
             </Table>
           </TableContainer>
-        </Section>
+        </Stack>
       )}
     </Panel>
   );

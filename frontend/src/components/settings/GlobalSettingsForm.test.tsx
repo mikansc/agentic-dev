@@ -57,6 +57,16 @@ describe('GlobalSettingsForm', () => {
     expect(discardButton()).toBeDisabled();
   });
 
+  it('keeps the fields and the action footer inside the form', async () => {
+    await setupEditable();
+
+    const form = nameInput().closest('form');
+    expect(form).not.toBeNull();
+    expect(within(form!).getByRole('switch', { name: 'Backlog' })).toBeInTheDocument();
+    expect(within(form!).getByRole('button', { name: /Salvar/ })).toBeInTheDocument();
+    expect(within(form!).getByRole('button', { name: 'Restaurar padrões' })).toBeInTheDocument();
+  });
+
   it('does not count spaces around the name as a change', async () => {
     const { user } = await setupEditable();
     await user.type(nameInput(), '  ');

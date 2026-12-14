@@ -1,18 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
-import styled from 'styled-components';
 import { invalidateProviderProfiles } from '../../hooks/useProviderProfiles';
 import { api } from '../../services/api';
 import type { ProviderProfile, ProviderProfileModelRef } from '../../types/api';
-import { TypedConfirmDialog } from '../ui';
+import { BulletList, InlineCode, Text, TypedConfirmDialog } from '../ui';
 import { profileDeleteError, profileInUseModels } from './providerRules';
-
-const List = styled.ul`
-  margin: 0;
-  padding-left: 20px;
-  font-size: 13px;
-  code { font-family: ${({ theme }) => theme.font.mono}; font-size: 12px; }
-`;
 
 /** Deletes a profile. A 409 keeps it and lists the models that use it, which must be unlinked first (D3). */
 export function ProviderProfileDeleteDialog({ profile, onClose }: { profile: ProviderProfile; onClose: () => void }) {
@@ -42,13 +34,13 @@ export function ProviderProfileDeleteDialog({ profile, onClose }: { profile: Pro
       blockedMessage={blocked ? profileDeleteError(remove.error) : undefined}
     >
       {blocked && (
-        <List aria-label="Modelos que usam o perfil">
+        <BulletList aria-label="Modelos que usam o perfil">
           {models.map((model) => (
-            <li key={model.id}>
-              {model.title} (<code>{model.identifier}</code>)
-            </li>
+            <Text as="li" key={model.id}>
+              {model.title} (<InlineCode>{model.identifier}</InlineCode>)
+            </Text>
           ))}
-        </List>
+        </BulletList>
       )}
     </TypedConfirmDialog>
   );

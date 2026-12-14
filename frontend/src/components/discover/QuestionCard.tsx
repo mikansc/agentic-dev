@@ -1,62 +1,19 @@
 import { Send } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import styled from 'styled-components';
-import { Badge, Button, Input, Muted } from '../../styles/ui';
+import {
+  Badge,
+  Button,
+  CheckboxField,
+  Input,
+  Muted,
+  Panel,
+  PlainList,
+  RadioField,
+  Row,
+  Stack,
+  Text,
+} from '../ui';
 import type { DiscoverAnswer, DiscoverQuestion } from '../../types/api';
-
-const Card = styled.form`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(4)};
-  padding: ${({ theme }) => theme.space(3)};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  background: ${({ theme }) => theme.colors.surface};
-`;
-
-const Question = styled.fieldset`
-  margin: 0;
-  padding: 0;
-  border: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  legend { padding: 0; margin-bottom: 6px; font-weight: 600; font-size: 14px; }
-`;
-
-const Option = styled.label<{ $chosen?: boolean }>`
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 6px 8px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ $chosen, theme }) => ($chosen ? theme.colors.primary : 'transparent')};
-  cursor: pointer;
-  font-size: 13px;
-  &:hover { background: ${({ theme }) => theme.colors.surfaceRaised}; }
-  input { margin-top: 3px; }
-`;
-
-const Recommended = styled.span`
-  margin-left: 6px;
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.success};
-`;
-
-const Other = styled.label`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  font-size: 13px;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
-
-const Chosen = styled.ul`
-  margin: 0;
-  padding-left: 1.2em;
-  font-size: 13px;
-`;
 
 interface Draft {
   selected: string[];
@@ -83,29 +40,35 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
 
   if (answered) {
     return (
-      <Card as="div" aria-label="Perguntas respondidas" data-testid="question-card-answered">
+      <Panel
+        as="div"
+        aria-label="Perguntas respondidas"
+        data-testid="question-card-answered"
+        $gap={4}
+        $padding={3}
+      >
         {questions.map((q, index) => {
           const answer = answers?.find((a) => a.index === index);
           const chosen = [...(answer?.selected ?? []), ...(answer?.other?.trim() ? [`Outro: ${answer.other.trim()}`] : [])];
           return (
-            <div key={index}>
-              <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
+            <Stack key={index} $gap={1}>
+              <Text as="div" $weight={600} $size="base" style={{ marginBottom: 4 }}>
                 <Badge $tone="primary" style={{ marginRight: 8 }}>{q.header}</Badge>
                 {q.question}
-              </div>
+              </Text>
               {chosen.length > 0 ? (
-                <Chosen>
+                <PlainList $bullets $gap={0} style={{ paddingLeft: '1.2em', fontSize: 13 }}>
                   {chosen.map((c) => (
                     <li key={c}>{c}</li>
                   ))}
-                </Chosen>
+                </PlainList>
               ) : (
                 <Muted>Respondida.</Muted>
               )}
-            </div>
+            </Stack>
           );
         })}
-      </Card>
+      </Panel>
     );
   }
 
@@ -121,16 +84,21 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
   };
 
   return (
-    <Card onSubmit={submit} aria-label="Perguntas do agente" data-testid="question-card">
+    <Panel as="form" onSubmit={submit} aria-label="Perguntas do agente" data-testid="question-card" $gap={4} $padding={3}>
       {questions.map((q, index) => {
         const draft = drafts[index]!;
         const group = `${name}-${index}`;
         return (
-          <Question key={index}>
-            <legend>
+          <Stack
+            as="fieldset"
+            key={index}
+            $gap={1}
+            style={{ margin: 0, padding: 0, border: 'none', minWidth: 0 }}
+          >
+            <Text as="legend" $weight={600} $size="base" style={{ padding: 0, marginBottom: 6 }}>
               <Badge $tone="primary" style={{ marginRight: 8 }}>{q.header}</Badge>
               {q.question}
-            </legend>
+            </Text>
             {q.options.map((option) => {
               const checked = draft.selected.includes(option.label);
               const toggle = () => {
@@ -142,30 +110,45 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
                   set(index, { selected: [option.label], other: '' });
                 }
               };
-              return (
-                <Option key={option.label} $chosen={checked}>
-                  <input
-                    type={q.multiSelect ? 'checkbox' : 'radio'}
-                    name={group}
-                    checked={checked}
-                    onChange={toggle}
-                    aria-label={option.label}
-                  />
-                  <span>
-                    <strong>{option.label}</strong>
-                    {option.recommended && <Recommended>Recomendada</Recommended>}
-                    {option.description && (
-                      <>
-                        <br />
-                        <Muted>{option.description}</Muted>
-                      </>
-                    )}
-                  </span>
-                </Option>
+              const label = (
+                <>
+                  <strong>{option.label}</strong>
+                  {option.recommended && (
+                    <Badge $tone="success" style={{ marginLeft: 6 }}>
+                      Recomendada
+                    </Badge>
+                  )}
+                  {option.description && (
+                    <>
+                      <br />
+                      <Muted>{option.description}</Muted>
+                    </>
+                  )}
+                </>
+              );
+              return q.multiSelect ? (
+                <CheckboxField
+                  key={option.label}
+                  name={group}
+                  checked={checked}
+                  onChange={toggle}
+                  aria-label={option.label}
+                  label={label}
+                />
+              ) : (
+                <RadioField
+                  key={option.label}
+                  name={group}
+                  checked={checked}
+                  onChange={toggle}
+                  aria-label={option.label}
+                  label={label}
+                  $selected={checked}
+                />
               );
             })}
-            <Other>
-              Outro
+            <Row $gap={2} style={{ padding: '0 8px' }}>
+              <Muted>Outro</Muted>
               <Input
                 aria-label={`Outro — ${q.header}`}
                 value={draft.other}
@@ -173,16 +156,15 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
                 onChange={(e) =>
                   set(index, { selected: q.multiSelect ? draft.selected : [], other: e.target.value })
                 }
+                style={{ flex: 1 }}
               />
-            </Other>
-          </Question>
+            </Row>
+          </Stack>
         );
       })}
-      <div>
-        <Button type="submit" $variant="primary" disabled={!complete || disabled}>
-          <Send size={14} aria-hidden /> Enviar respostas
-        </Button>
-      </div>
-    </Card>
+      <Button type="submit" $variant="primary" disabled={!complete || disabled}>
+        <Send size={14} aria-hidden /> Enviar respostas
+      </Button>
+    </Panel>
   );
 }

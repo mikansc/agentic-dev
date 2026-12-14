@@ -8,6 +8,8 @@ export interface SelectMenuOption {
   label: string;
   /** Secondary text (e.g. "padrão"), shown next to the label. */
   description?: string | null;
+  /** Stays visible while searching, so an "all"/default option never disappears (D5). */
+  pinned?: boolean;
 }
 
 interface Props {
@@ -18,21 +20,47 @@ interface Props {
   placeholder?: string;
   /** Show a filter field above the options (for long lists). */
   searchable?: boolean;
+  /** Placeholder of the filter field. */
+  searchPlaceholder?: string;
+  /** Message shown when no non-pinned option matches, announced as status. */
+  emptyMessage?: string;
   leading?: ReactNode;
   /** Fixed trigger width, so switching never shifts the header. */
   width?: number;
 }
 
-const Wrapper = styled.div`
+/** Converte um comprimento numérico em pixels; strings passam intactas. */
+function cssLength(value: string | number): string {
+  return typeof value === 'number' ? `${value}px` : value;
+}
+
+/** Contêiner posicionado que ancora um `MenuTrigger` e o menu que ele abre. */
+export const MenuAnchor = styled.div`
   position: relative;
   min-width: 0;
 `;
 
-const Trigger = styled.button<{ $width?: number }>`
+/** Props puramente de estilo de `MenuTrigger`. */
+export interface MenuTriggerProps {
+  /** Largura fixa do trigger; números são interpretados como pixels. Omitida, ajusta ao conteúdo. */
+  $width?: string | number;
+  /** Ocupa toda a largura do contêiner, ignorando `$width`. */
+  $fullWidth?: boolean;
+}
+
+/**
+ * Trigger de menu do Design System: botão com borda, fundo elevado e foco
+ * visível, pronto para abrir um `DropdownMenu` ou um listbox.
+ *
+ * Aceita `$width` (número em pixels ou string CSS) para não deslocar o layout
+ * ao trocar o conteúdo, e `$fullWidth` para ocupar a largura do `MenuAnchor`.
+ */
+export const MenuTrigger = styled.button<MenuTriggerProps>`
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  width: ${({ $width }) => ($width ? `${$width}px` : 'auto')};
+  width: ${({ $fullWidth, $width }) =>
+    $fullWidth ? '100%' : $width !== undefined ? cssLength($width) : 'auto'};
   max-width: 100%;
   padding: 8px 10px;
   border: 1px solid ${({ theme }) => theme.colors.border};
@@ -70,6 +98,13 @@ const Menu = styled.div`
   box-shadow: ${({ theme }) => theme.shadow};
 `;
 
+const Empty = styled.span`
+  display: block;
+  padding: 8px 10px;
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ theme }) => theme.fontSize.sm};
+`;
+
 const SearchBox = styled.input`
   width: 100%;
   margin-bottom: 4px;
@@ -82,7 +117,19 @@ const SearchBox = styled.input`
   outline: none;
 `;
 
-const Option = styled.button<{ $active: boolean }>`
+/** Props puramente de estilo de `ListboxOption`. */
+export interface ListboxOptionProps {
+  /** Destaca a opção sob o cursor ou o foco de navegação. Padrão: `false`. */
+  $active?: boolean;
+}
+
+/**
+ * Opção de listbox do Design System, polimórfica: renderiza `button` por
+ * padrão e aceita `as="li"` quando o menu usa uma lista semântica.
+ *
+ * `$active` é opcional e pinta o fundo com `theme.colors.primaryMuted`.
+ */
+export const ListboxOption = styled.button<ListboxOptionProps>`
   display: flex;
   align-items: center;
   gap: 8px;
@@ -90,7 +137,7 @@ const Option = styled.button<{ $active: boolean }>`
   padding: 8px 10px;
   border: 0;
   border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme, $active }) => ($active ? theme.colors.primaryMuted : 'transparent')};
+  background: ${({ theme, $active = false }) => ($active ? theme.colors.primaryMuted : 'transparent')};
   color: ${({ theme }) => theme.colors.text};
   text-align: left;
   cursor: pointer;
@@ -129,6 +176,8 @@ export function SelectMenu({
   ariaLabel,
   placeholder = 'Selecionar',
   searchable = false,
+  searchPlaceholder = 'Buscar…',
+  emptyMessage = 'Nada encontrado',
   leading,
   width,
 }: Props) {
@@ -147,7 +196,14 @@ export function SelectMenu({
   const dismiss = usePopoverDismiss({ open, onDismiss: close, popoverRef: menuRef, triggerRef });
 
   const selected = options.find((option) => option.value === value);
-  const filtered = query ? options.filter((option) => normalize(option.label).includes(normalize(query))) : options;
+  const term = normalize(query.trim());
+  // A pinned option ignores the search term (D5), so "all"/default stays reachable while filtering.
+  const filtered = term
+    ? options.filter((option) => option.pinned || normalize(option.label).includes(term))
+    : options;
+  // The empty state only reports unmatched non-pinned options, never the pinned one that remains.
+  const matched = options.filter((option) => !option.pinned && normalize(option.label).includes(term));
+  const empty = filtered.length === 0 || (term !== '' && matched.length === 0);
 
   useEffect(() => {
     if (!open) return;
@@ -161,12 +217,27 @@ export function SelectMenu({
     triggerRef.current?.focus();
   };
 
-  const move = (delta: number) => {
-    setActive((current) => {
-      const next = Math.min(filtered.length - 1, Math.max(0, current + delta));
-      menuRef.current?.querySelectorAll<HTMLElement>('[data-option]')[next]?.focus();
-      return next;
-    });
+  const focusOption = (index: number) => {
+    setActive(index);
+    menuRef.current?.querySelectorAll<HTMLElement>('[data-option]')[index]?.focus();
+  };
+
+  // Arrow keys follow the rendered options: from the search field they start at the first/last option,
+  // wrap at the edges, and ArrowUp on the first returns to the search field (D13).
+  const move = (delta: 1 | -1) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[data-option]') ?? []);
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    if (current === -1) {
+      focusOption(delta > 0 ? 0 : items.length - 1);
+      return;
+    }
+    if (delta < 0 && current === 0 && searchable) {
+      setActive(0);
+      searchRef.current?.focus();
+      return;
+    }
+    focusOption((current + delta + items.length) % items.length);
   };
 
   const onMenuKeyDown = (event: KeyboardEvent) => {
@@ -180,14 +251,15 @@ export function SelectMenu({
   };
 
   return (
-    <Wrapper>
-      <Trigger
+    <MenuAnchor>
+      <MenuTrigger
         ref={triggerRef}
         type="button"
         $width={width}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        title={selected?.label ?? placeholder}
         onClick={() => (open ? close() : setOpen(true))}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' && !open) {
@@ -199,7 +271,7 @@ export function SelectMenu({
         {leading}
         <Name>{selected?.label ?? placeholder}</Name>
         <ChevronDown size={16} aria-hidden />
-      </Trigger>
+      </MenuTrigger>
       {open && (
         <Menu
           ref={menuRef}
@@ -214,8 +286,9 @@ export function SelectMenu({
           {searchable && (
             <SearchBox
               ref={searchRef}
+              type="search"
               value={query}
-              placeholder="Buscar…"
+              placeholder={searchPlaceholder}
               aria-label={`Buscar em ${ariaLabel}`}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -223,28 +296,29 @@ export function SelectMenu({
               }}
             />
           )}
-          {filtered.length === 0 ? (
-            <Description>Nada encontrado</Description>
-          ) : (
-            filtered.map((option, index) => (
-              <Option
-                key={option.value}
-                type="button"
-                role="option"
-                data-option
-                aria-selected={option.value === value}
-                $active={index === active}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => choose(option.value)}
-              >
-                <Check size={14} aria-hidden style={{ visibility: option.value === value ? 'visible' : 'hidden' }} />
-                <Label>{option.label}</Label>
-                {option.description && <Description>{option.description}</Description>}
-              </Option>
-            ))
+          {filtered.map((option, index) => (
+            <ListboxOption
+              key={option.value}
+              type="button"
+              role="option"
+              data-option
+              aria-selected={option.value === value}
+              $active={index === active}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => choose(option.value)}
+            >
+              <Check size={14} aria-hidden style={{ visibility: option.value === value ? 'visible' : 'hidden' }} />
+              <Label>{option.label}</Label>
+              {option.description && <Description>{option.description}</Description>}
+            </ListboxOption>
+          ))}
+          {empty && (
+            <Empty role="status">
+              {emptyMessage}
+            </Empty>
           )}
         </Menu>
       )}
-    </Wrapper>
+    </MenuAnchor>
   );
 }
