@@ -6,7 +6,7 @@ import { ProductTab } from './ProductTab';
 
 const PRD = '# Login\n\n- RF-01';
 const COPY = 'Copiar markdown do PRD';
-const NOT_EDITABLE: EpicStatus[] = ['preparing', 'prepare_failed', 'executing', 'ready_for_merge', 'completed'];
+const NOT_EDITABLE: EpicStatus[] = ['preparing', 'prepare_failed', 'executing', 'completed'];
 
 describe('ProductTab', () => {
   let writeText: ReturnType<typeof vi.fn>;

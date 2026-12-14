@@ -139,10 +139,16 @@ def test_dispatch_messages_shape() -> None:
 def test_runner_messages_of_v7() -> None:
     job_id, epic_id, task_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     finished = runner_message_adapter.validate_python(
-        {"type": "EPIC_FINISHED", "epic_id": str(epic_id), "job_id": str(job_id), "action": "check_pr",
-         "status": "success", "pr_state": "merged"}
+        {"type": "EPIC_FINISHED", "epic_id": str(epic_id), "job_id": str(job_id), "action": "prepare",
+         "status": "success", "pr_state": "open"}
     )
-    assert isinstance(finished, EpicFinished) and finished.pr_state == "merged"
+    assert isinstance(finished, EpicFinished) and finished.pr_state == "open"
+    for removed_action in ("finalize_pr", "check_pr"):
+        with pytest.raises(ValueError):
+            runner_message_adapter.validate_python(
+                {"type": "EPIC_FINISHED", "epic_id": str(epic_id), "job_id": str(job_id),
+                 "action": removed_action, "status": "success"}
+            )
     conflict = runner_message_adapter.validate_python(
         {"type": "JOB_FINISHED", "task_id": str(task_id), "job_id": str(job_id), "status": "failed",
          "error_code": "merge_conflict", "pr_url": "https://github.com/acme/demo/pull/7"}

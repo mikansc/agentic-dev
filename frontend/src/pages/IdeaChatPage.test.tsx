@@ -405,7 +405,7 @@ describe('IdeaChatPage', () => {
       expect(api.getEpic).toHaveBeenCalledWith('p1', 'd7');
     });
 
-    it.each(['preparing', 'prepare_failed', 'executing', 'ready_for_merge', 'completed'] as const)(
+    it.each(['preparing', 'prepare_failed', 'executing', 'completed'] as const)(
       'hides it on a closed idea whose epic is %s',
       async (status) => {
         renderPage(makeIdea({ messages: conversation(), status: 'closed', epic_id: 'd7' }), {

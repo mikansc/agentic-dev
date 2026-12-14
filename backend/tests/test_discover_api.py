@@ -1112,7 +1112,7 @@ def test_reconfirming_the_reopened_product_ends_the_review(client: TestClient) -
     assert body["product_in_review"] is False and body["prd"] == "# PRD v2"
 
 
-@pytest.mark.parametrize("status", ["preparing", "prepare_failed", "executing", "ready_for_merge", "completed"])
+@pytest.mark.parametrize("status", ["preparing", "prepare_failed", "executing", "completed"])
 def test_restart_of_an_epic_out_of_planning_is_a_conflict(client: TestClient, status: str) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
