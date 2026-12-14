@@ -21,8 +21,8 @@ function render(epic: Epic) {
 describe('EpicHeader feature PR (feature 029, US5)', () => {
   it.each([
     [{ status: 'executing', feature_pr_state: 'open' }, 'PR em rascunho'],
-    [{ status: 'ready_for_merge', feature_pr_state: 'open' }, 'PR pronto para merge'],
-    [{ status: 'ready_for_merge', feature_pr_state: 'closed' }, 'PR fechado sem merge'],
+    [{ status: 'executing', feature_pr_state: 'closed' }, 'PR fechado sem merge'],
+    [{ status: 'completed', feature_pr_state: 'open' }, 'PR pronto para merge'],
     [{ status: 'completed', feature_pr_state: 'merged' }, 'PR mergeado'],
   ] as const)('labels the PR for %o', (state, label) => {
     render(makeEpic({ ...state, feature_pr_url: PR, feature_branch: 'epic/1a2b3c4d-auth' }));
@@ -33,9 +33,9 @@ describe('EpicHeader feature PR (feature 029, US5)', () => {
     );
   });
 
-  it('shows the waiting state and the completion date', () => {
-    const { unmount } = render(makeEpic({ status: 'ready_for_merge', feature_pr_url: PR, feature_pr_state: 'open' }));
-    expect(screen.getByText('Aguardando merge')).toBeInTheDocument();
+  it('shows the executing state and the completion date', () => {
+    const { unmount } = render(makeEpic({ status: 'executing', feature_pr_url: PR, feature_pr_state: 'open' }));
+    expect(screen.getByText('Em execução')).toBeInTheDocument();
     unmount();
     render(
       makeEpic({ status: 'completed', feature_pr_url: PR, feature_pr_state: 'merged', completed_at: '2026-11-03T12:00:00Z' }),

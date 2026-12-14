@@ -6,7 +6,6 @@ export const EPIC_STATUS_LABELS: Record<EpicStatus, string> = {
   preparing: 'Preparando',
   prepare_failed: 'Falha na preparação',
   executing: 'Em execução',
-  ready_for_merge: 'Aguardando merge',
   completed: 'Concluído',
 };
 
@@ -15,7 +14,6 @@ const TONES: Record<EpicStatus, { $tone: BadgeTone; $variant: BadgeVariant }> = 
   preparing: { $tone: 'primary', $variant: 'subtle' },
   prepare_failed: { $tone: 'danger', $variant: 'outline' },
   executing: { $tone: 'primary', $variant: 'subtle' },
-  ready_for_merge: { $tone: 'primary', $variant: 'subtle' },
   completed: { $tone: 'success', $variant: 'outline' },
 };
 

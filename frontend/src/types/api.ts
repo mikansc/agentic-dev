@@ -370,10 +370,10 @@ export interface CardInput {
 
 // ---------- epics (feature 029) ----------
 
-export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executing' | 'ready_for_merge' | 'completed';
+export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executing' | 'completed';
 export type FeaturePrState = 'open' | 'closed' | 'merged';
 /** The epic job pending or in flight on a runner (feature 029, US4). */
-export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards' | 'finalize_pr' | 'check_pr';
+export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards';
 export type EpicJobState = 'queued' | 'waiting_clone' | 'running';
 
 export interface EpicSummary {

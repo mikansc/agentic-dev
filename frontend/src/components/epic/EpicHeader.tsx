@@ -16,7 +16,7 @@ export function featurePrLabel(epic: Epic): string {
   const state: FeaturePrState | null | undefined = epic.feature_pr_state;
   if (state === 'merged') return 'PR mergeado';
   if (state === 'closed') return 'PR fechado sem merge';
-  if (epic.status === 'ready_for_merge' || epic.status === 'completed') return 'PR pronto para merge';
+  if (epic.status === 'completed') return 'PR pronto para merge';
   return 'PR em rascunho';
 }
 
