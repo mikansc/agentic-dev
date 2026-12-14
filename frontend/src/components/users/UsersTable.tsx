@@ -1,5 +1,6 @@
 import { Pencil, UserRound } from 'lucide-react';
 import { useState } from 'react';
+import styled from 'styled-components';
 import {
   Avatar,
   Badge,
@@ -23,6 +24,10 @@ import { errorMessage } from '../../services/api';
 import type { User, UserRole, UserStatus } from '../../types/api';
 import { formatDate } from '../tokens/TokenList';
 import { ROLE_LABELS } from './UserForm';
+
+const RootBadge = styled(Badge)`
+  margin-left: 6px;
+`;
 
 export const STATUS_LABELS: Record<UserStatus, string> = {
   pending: 'Pendente',
@@ -116,9 +121,9 @@ export function UsersTable({ users, currentUserId }: { users: User[]; currentUse
                         <span>
                           {user.name ?? user.github_login ?? '—'}
                           {user.is_root && (
-                            <Badge $tone="primary" style={{ marginLeft: 6 }}>
+                            <RootBadge $tone="primary">
                               root
-                            </Badge>
+                            </RootBadge>
                           )}
                         </span>
                         {user.github_login && <Muted>@{user.github_login}</Muted>}

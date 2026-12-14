@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
@@ -8,6 +9,15 @@ import { relativeTime } from './ideaState';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
 
 const PAGE = 50;
+
+const IdeasHeading = styled.h2`
+  margin: 0 0 ${({ theme }) => theme.space(2)};
+  font-size: ${({ theme }) => theme.fontSize.lg};
+`;
+
+const LoadMoreButton = styled(Button)`
+  margin-top: ${({ theme }) => theme.space(2)};
+`;
 
 /** The project's ideas, most recent activity first. */
 export function IdeaList({ projectId }: { projectId: string }) {
@@ -24,7 +34,7 @@ export function IdeaList({ projectId }: { projectId: string }) {
 
   return (
     <Panel>
-      <h2 style={{ margin: '0 0 8px', fontSize: 15 }}>Ideias</h2>
+      <IdeasHeading>Ideias</IdeasHeading>
       {items.length === 0 ? (
         <Muted data-testid="ideas-empty">
           Nenhuma ideia ainda. Descreva uma ideia acima: o agente faz perguntas sobre ela até virar um PRD, que você
@@ -45,7 +55,7 @@ export function IdeaList({ projectId }: { projectId: string }) {
                 $surface="surface"
                 $interactive
               >
-                <Text $truncate style={{ flex: 1 }}>
+                <Text $truncate $flex={1}>
                   {idea.title}
                 </Text>
                 {idea.has_active_turn && <Muted>Pensando…</Muted>}
@@ -57,9 +67,9 @@ export function IdeaList({ projectId }: { projectId: string }) {
         </PlainList>
       )}
       {ideas.hasNextPage && (
-        <Button type="button" style={{ marginTop: 8 }} onClick={() => void ideas.fetchNextPage()} disabled={ideas.isFetchingNextPage}>
+        <LoadMoreButton type="button" onClick={() => void ideas.fetchNextPage()} disabled={ideas.isFetchingNextPage}>
           Carregar mais
-        </Button>
+        </LoadMoreButton>
       )}
     </Panel>
   );

@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
+import styled from 'styled-components';
 import { BoardColumnsEditor } from '../components/boards/BoardColumnsEditor';
 import { BoardHeaderForm } from '../components/boards/BoardHeaderForm';
 import { useProjectContext } from '../components/layout/ProjectContext';
@@ -13,6 +14,12 @@ import { boardPath, projectSettingsPath, PROPERTIES_LABELS } from '../routes/pat
 import { api, errorMessage } from '../services/api';
 import type { Board } from '../types/api';
 import type { BoardsLocationState } from './BoardsSettingsPage';
+
+const BackLink = styled(Link)`
+  display: inline-flex;
+  align-items: center;
+  gap: ${({ theme }) => theme.space(1)};
+`;
 
 /** Why the board cannot be deleted, or null when it can (FR-006). */
 export function deleteBlockedReason(board: Board): string | null {
@@ -58,9 +65,9 @@ export function BoardEditPage() {
 
   return (
     <Stack $gap={4}>
-      <Link to={listPath} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <BackLink to={listPath}>
         <ArrowLeft size={14} /> {PROPERTIES_LABELS.boards}
-      </Link>
+      </BackLink>
       <Panel $gap={3}>
         <BoardHeaderForm key={board.id} board={board} />
         <Row $justify="space-between">

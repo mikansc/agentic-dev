@@ -33,9 +33,10 @@ export default [
       'react-hooks/rules-of-hooks': 'off',
       'react-hooks/exhaustive-deps': 'off',
 
-      // Gates de Design System com baseline zero (RF-04, RF-07).
+      // Gates de Design System com baseline zero (RF-03, RF-04, RF-07).
       'design-system/no-ui-name-collision': 'error',
       'design-system/no-disallowed-css-effects': 'error',
+      'design-system/no-static-inline-style': 'error',
 
       // Gate de imports legados (RF-02).
       'no-restricted-imports': [

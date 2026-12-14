@@ -3,7 +3,7 @@ import { History } from 'lucide-react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { Idea } from '../../types/api';
-import { ConfirmDialog, Muted, Stack } from '../ui';
+import { ConfirmDialog, Muted, Stack, Text } from '../ui';
 
 export function archivedText(count: number): string {
   return count === 1 ? '1 mensagem será arquivada' : `${count} mensagens serão arquivadas`;
@@ -69,21 +69,21 @@ export function RestartDialog({
         <Stack $gap={1} data-testid="restart-impact">
           <strong>{archivedText(impact.messages_count)}.</strong>
           {impact.draft_discarded && (
-            <p style={{ margin: 0 }} data-testid="restart-draft-warning">
+            <Text as="p" data-testid="restart-draft-warning">
               O rascunho do PRD gerado nesta parte da conversa será descartado.
-            </p>
+            </Text>
           )}
           {impact.rounds_reverted.length > 0 && (
-            <p style={{ margin: 0 }} data-testid="restart-reverts-warning">
+            <Text as="p" data-testid="restart-reverts-warning">
               {revertedText(impact.rounds_reverted, impact.decisions_reverted)} A rodada da resposta volta a ficar
               aberta, as decisões criadas depois deixam de valer e a aprovação técnica é retirada.
-            </p>
+            </Text>
           )}
           {impact.reopens_product && (
-            <p style={{ margin: 0 }} data-testid="restart-reopens-warning">
+            <Text as="p" data-testid="restart-reopens-warning">
               A ideia volta para refinamento e o épico fica com o produto em revisão: o refinamento técnico e a
               aprovação ficam bloqueados até você confirmar o PRD novo. O PRD aprovado continua no épico até lá.
-            </p>
+            </Text>
           )}
         </Stack>
       )}

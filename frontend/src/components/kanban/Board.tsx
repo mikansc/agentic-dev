@@ -23,6 +23,10 @@ import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
 
+const DragOverlayCard = styled(CardBox)`
+  cursor: grabbing;
+`;
+
 const Columns = styled.div`
   display: flex;
   gap: ${({ theme }) => theme.space(3)};
@@ -223,9 +227,9 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
         </Columns>
         <DragOverlay>
           {active && (
-            <CardBox style={{ cursor: 'grabbing' }}>
+            <DragOverlayCard>
               <CardContent card={active} queuePosition={positionOfCard(active.id)} />
-            </CardBox>
+            </DragOverlayCard>
           )}
         </DragOverlay>
       </DndContext>

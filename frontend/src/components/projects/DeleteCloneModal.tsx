@@ -11,6 +11,7 @@ import {
   Muted,
   Notice,
   Row,
+  Text,
   TypedConfirmDialog,
 } from '../ui';
 
@@ -165,14 +166,14 @@ export function DeleteCloneModal({ target, onClose }: Props) {
 
   return (
     <Modal title={DELETE_CLONE_TITLE} onClose={onClose}>
-      <Muted style={{ fontSize: 13 }}>
+      <Text $size="md" $tone="muted">
         Excluir o clone de <strong>{repoName ?? 'repositório'}</strong> em <strong>{target.runnerName}</strong>?
-      </Muted>
-      <Muted style={{ fontSize: 13 }}>
+      </Text>
+      <Text $size="md" $tone="muted">
         Serão apagados <InlineCode $breakAll>{path}</InlineCode> e as cópias de trabalho (worktrees) dos jobs deste
         projeto nesta máquina.
-      </Muted>
-      <Muted style={{ fontSize: 13 }}>{DATA_KEPT_TEXT}</Muted>
+      </Text>
+      <Text $size="md" $tone="muted">{DATA_KEPT_TEXT}</Text>
       {activeJobs !== null && jobsBlock(activeJobs)}
       {otherError && <ErrorText role="alert">{otherError}</ErrorText>}
       <Row $justify="flex-end">

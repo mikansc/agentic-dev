@@ -1,12 +1,17 @@
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Plus } from 'lucide-react';
+import styled from 'styled-components';
 import { Button, Muted, PlainList } from '../ui';
 import type { Agent } from '../../types/api';
 import { StepEditor, type StepDraft } from './StepEditor';
 
 let uidCounter = 0;
 export const nextStepUid = () => `a${++uidCounter}`;
+
+const AddStepRow = styled.div`
+  margin-top: ${({ theme }) => theme.space(2)};
+`;
 
 /** The first step has no previous answer to chain from. */
 const normalize = (entries: StepDraft[]): StepDraft[] =>
@@ -56,7 +61,7 @@ export function StepList({
         </SortableContext>
       </DndContext>
       {entries.length === 0 && <Muted>Nenhum passo — a etapa não dispara execução.</Muted>}
-      <div style={{ marginTop: 8 }}>
+      <AddStepRow>
         <Button
           type="button"
           disabled={disabled || !first}
@@ -64,7 +69,7 @@ export function StepList({
         >
           <Plus size={14} /> Passo
         </Button>
-      </div>
+      </AddStepRow>
     </>
   );
 }

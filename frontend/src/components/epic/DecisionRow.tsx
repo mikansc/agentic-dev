@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { DecisionDraft } from '../../hooks/useApprovalDraft';
@@ -20,6 +21,14 @@ import {
 } from '../ui';
 import type { TechDecision, TechDecisionVersion, TechRound } from '../../types/api';
 import { DecisionDiff } from './DecisionDiff';
+
+const DecisionCard = styled(InsetCard)`
+  scroll-margin-top: 80px;
+`;
+
+const DecisionControl = styled(SegmentedControl)`
+  margin-left: auto;
+`;
 
 /** The requirements a version serves, or "Transversal". */
 export function RequirementChips({ version }: { version: TechDecisionVersion }) {
@@ -84,13 +93,12 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
   const changedInLast = lastRound != null && previous != null && current.round_id === lastRound.id;
   const reviewing = choice?.state === 'review';
   return (
-    <InsetCard
+    <DecisionCard
       as="li"
       id={decision.key}
       aria-label={`Decisão ${decision.key}`}
       $gap={2}
       $padding={3}
-      style={{ scrollMarginTop: 80 }}
     >
       <Row $align="baseline" $gap={2}>
         <Text $mono $size="sm" $tone="muted">
@@ -102,7 +110,7 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
         {!changedOutside && changedInLast && <Badge $tone="primary" $variant="outline">revisada nesta rodada</Badge>}
         {decision.review_state === 'review' && <Badge $tone="warning" $variant="outline">em revisão</Badge>}
         {onChange && (
-          <SegmentedControl
+          <DecisionControl
             role="radiogroup"
             aria-label={`Escolha para ${decision.key}`}
             options={[
@@ -111,7 +119,6 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
             ]}
             value={reviewing ? 'review' : 'approved'}
             onChange={(next) => onChange({ state: next === 'review' ? 'review' : 'approved' })}
-            style={{ marginLeft: 'auto' }}
           />
         )}
       </Row>
@@ -152,6 +159,6 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
           {historyOpen && <VersionHistory projectId={projectId} epicId={epicId} decision={decision} />}
         </Disclosure>
       )}
-    </InsetCard>
+    </DecisionCard>
   );
 }

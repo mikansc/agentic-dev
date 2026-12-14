@@ -4,7 +4,7 @@ import styled, { css } from 'styled-components';
 import { Button } from './button';
 import { Input, Label } from './form';
 import { Row } from './layout';
-import { ErrorText, Muted } from './typography';
+import { ErrorText, Text } from './typography';
 
 /** Larguras de `Modal` em pixels, por chave de `$size`. */
 const MODAL_WIDTHS = { sm: '440px', md: '600px', lg: '960px' } as const;
@@ -279,7 +279,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   return (
     <Modal title={title} onClose={onCancel} $size="sm">
-      <Muted style={{ fontSize: 13 }}>{message}</Muted>
+      <Text $size="md" $tone="muted">{message}</Text>
       {children}
       {error && <ErrorText role="alert">{error}</ErrorText>}
       <Row $justify="flex-end">
@@ -356,7 +356,7 @@ export function TypedConfirmDialog({
 
   return (
     <Modal title={title} onClose={onCancel} $size="sm">
-      {description && <Muted style={{ fontSize: 13 }}>{description}</Muted>}
+      {description && <Text $size="md" $tone="muted">{description}</Text>}
       {children}
       {blocked ? (
         <ErrorText role="status">{blockedMessage ?? TYPED_CONFIRM_BLOCKED_MESSAGE}</ErrorText>

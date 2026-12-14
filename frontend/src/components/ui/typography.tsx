@@ -22,10 +22,17 @@ export interface TextProps {
   $truncate?: boolean;
   /** Alinha dígitos com `font-variant-numeric: tabular-nums`, útil em tabelas e métricas. */
   $numeric?: boolean;
+  /** Fator de crescimento flexível quando usado dentro de um container flex. */
+  $flex?: number | string;
+  /** Controle de quebra de espaço em branco (`white-space`). */
+  $whiteSpace?: 'normal' | 'nowrap' | 'pre' | 'pre-wrap' | 'pre-line';
+  /** Controle de quebra de palavras longas (`overflow-wrap`). */
+  $overflowWrap?: 'normal' | 'break-word' | 'anywhere';
 }
 
 /** Texto de interface com escala, tom, monoespaçada e truncamento configuráveis. */
 export const Text = styled.span<TextProps>`
+  margin: 0;
   font-size: ${({ $size = 'md', theme }) => theme.fontSize[$size]};
   color: ${({ $tone = 'default', theme }) => {
     if ($tone === 'default') return theme.colors.text;
@@ -63,6 +70,21 @@ export const Text = styled.span<TextProps>`
     $numeric &&
     css`
       font-variant-numeric: tabular-nums;
+    `}
+  ${({ $flex }) =>
+    $flex !== undefined &&
+    css`
+      flex: ${$flex};
+    `}
+  ${({ $whiteSpace }) =>
+    $whiteSpace !== undefined &&
+    css`
+      white-space: ${$whiteSpace};
+    `}
+  ${({ $overflowWrap }) =>
+    $overflowWrap !== undefined &&
+    css`
+      overflow-wrap: ${$overflowWrap};
     `}
 `;
 

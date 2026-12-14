@@ -103,7 +103,18 @@ describe('typography primitives', () => {
 
   it('Text forwards style props via CSS only, not DOM attributes', () => {
     const { container } = renderWithTheme(
-      <Text $size="base" $tone="danger" $weight={600} $mono $clamp $truncate $numeric>
+      <Text
+        $size="base"
+        $tone="danger"
+        $weight={600}
+        $mono
+        $clamp
+        $truncate
+        $numeric
+        $flex={1}
+        $whiteSpace="pre-wrap"
+        $overflowWrap="anywhere"
+      >
         falhou
       </Text>,
     );
@@ -115,6 +126,21 @@ describe('typography primitives', () => {
     expect(text).not.toHaveAttribute('$clamp');
     expect(text).not.toHaveAttribute('$truncate');
     expect(text).not.toHaveAttribute('$numeric');
+    expect(text).not.toHaveAttribute('$flex');
+    expect(text).not.toHaveAttribute('$whiteSpace');
+    expect(text).not.toHaveAttribute('$overflowWrap');
+  });
+
+  it('Text resets margin to 0 and supports $flex, $whiteSpace and $overflowWrap', () => {
+    expect(cssOf(<Text as="p">parágrafo</Text>)).toContain('margin:0');
+    const styled = cssOf(
+      <Text $flex={1} $whiteSpace="pre-wrap" $overflowWrap="anywhere">
+        conteúdo
+      </Text>,
+    );
+    expect(styled).toContain('flex:1');
+    expect(styled).toContain('white-space:pre-wrap');
+    expect(styled).toContain('overflow-wrap:anywhere');
   });
 
   it('Muted remains a 12px span in the muted text color', () => {
