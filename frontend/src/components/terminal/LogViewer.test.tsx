@@ -455,4 +455,28 @@ describe('LogViewer', () => {
     act(() => client.setQueryData(queryKeys.board('p1', 'b1'), []));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('hides agentic checkbox, run/retry buttons, and agent chain for epic cards (D3)', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const getChain = vi.spyOn(api, 'getCardChain');
+    withColumnAgents();
+
+    renderWithProviders(
+      <LogViewer card={makeCard({ type: 'epic', column: 'doing', status: 'failed' })} onClose={() => {}} />,
+      pipelineClient({ doing: columnAgents }),
+    );
+
+    expect(screen.queryByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /executar agentes/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tentar novamente/i })).not.toBeInTheDocument();
+    expect(getChain).not.toHaveBeenCalled();
+
+    renderWithProviders(
+      <LogViewer card={makeCard({ id: 'card-2', type: 'epic', column: 'doing', status: 'idle' })} onClose={() => {}} />,
+      pipelineClient({ doing: columnAgents }),
+    );
+
+    expect(screen.queryByRole('button', { name: /executar agentes/i })).not.toBeInTheDocument();
+  });
 });

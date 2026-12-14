@@ -389,4 +389,32 @@ describe('Board', () => {
     expect(within(screen.getByTestId('column-backlog')).getByText('Épico Auth')).toBeInTheDocument();
     expect(within(screen.getByTestId('column-production')).queryByText('Épico Auth')).not.toBeInTheDocument();
   });
+
+  it('excludes epic cards from Executar seleção and warns when none are eligible (D3, D13, D14)', async () => {
+    const epicCard = makeCard({ id: 'epic-card', type: 'epic', title: 'Épico Auth', column: 'doing' });
+    const taskCard = makeCard({ id: 'task-card', type: 'task', title: 'Implementar Auth', column: 'doing' });
+    vi.spyOn(api, 'getBoard').mockResolvedValue([epicCard, taskCard]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    const runCard = vi.spyOn(api, 'runCard').mockResolvedValue(taskCard);
+
+    renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
+    await screen.findByText('Épico Auth');
+
+    await user.click(screen.getByRole('button', { name: 'Selecionar cards' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Épico Auth' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Implementar Auth' }));
+    await user.click(within(screen.getByRole('toolbar', { name: 'Ações em lote' })).getByRole('button', { name: 'Executar' }));
+
+    await waitFor(() => expect(runCard).toHaveBeenCalledTimes(1));
+    expect(runCard).toHaveBeenCalledWith('task-card');
+
+    runCard.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Selecionar cards' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Épico Auth' }));
+    await user.click(within(screen.getByRole('toolbar', { name: 'Ações em lote' })).getByRole('button', { name: 'Executar' }));
+
+    expect(runCard).not.toHaveBeenCalled();
+    expect(await screen.findByRole('status')).toHaveTextContent(/nenhum card elegível/i);
+  });
 });

@@ -14,7 +14,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, PipelineStep, TaskCard
+from app.models import AgentRun, AgentRunStatus, CardStatus, CardType, PipelineScope, PipelineStep, TaskCard
 from app.schemas.agents import AgentRunRead, AgentSummary
 from app.schemas.card_chain import CardChainRead, ChainStepRead
 from app.services import boards as board_service
@@ -24,6 +24,7 @@ from app.services.errors import (
     CardNotRestartableError,
     ChainChangedError,
     ConflictError,
+    EpicCardAgentForbiddenError,
     PreviousStepNotDoneError,
 )
 
@@ -46,6 +47,7 @@ CARD_BUSY = "Já existe uma execução em andamento neste card."
 AGENT_NOT_RUNNING = "Este agente não está em execução."
 CARD_IDLE = "Nenhuma execução desta coluna para retomar."
 CARD_ARCHIVED = "Cards arquivados não podem ser executados."
+CARD_EPIC_FORBIDDEN = "Cards do tipo Épico não podem executar agentes."
 
 # Latest run of each step index, whatever its agent.
 LatestRuns = dict[int, AgentRun]
@@ -84,6 +86,8 @@ def valid_run(steps: list[PipelineStep], latest: LatestRuns, i: int) -> AgentRun
 
 def restart_blocker(card: TaskCard) -> ConflictError | None:
     """Card-level reason why no step can restart, if any."""
+    if card.type == CardType.EPIC:
+        return EpicCardAgentForbiddenError(CARD_EPIC_FORBIDDEN)
     if card.is_archived:
         return CardNotRestartableError(CARD_ARCHIVED)
     if card.status == CardStatus.RUNNING:

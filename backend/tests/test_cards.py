@@ -723,3 +723,17 @@ def test_type_only_patch_to_epic_allows_idle_backlog_card(client: TestClient) ->
     assert response.status_code == 200, response.text
     assert response.json()["type"] == "epic"
     assert response.json()["epic_id"] == epic["id"]
+
+
+def test_create_and_reclassify_epic_card_normalizes_agentic_execution_false(client: TestClient) -> None:
+    project_id = _project(client)
+    created = _create(client, project_id, title="Epic card", type="epic", agentic_execution=True)
+    assert created["type"] == "epic"
+    assert created["agentic_execution"] is False
+
+    task_card = _create(client, project_id, title="Task card", type="task", agentic_execution=True)
+    assert task_card["agentic_execution"] is True
+    reclassified = _patch(client, task_card["id"], type="epic")
+    assert reclassified.status_code == 200, reclassified.text
+    assert reclassified.json()["type"] == "epic"
+    assert reclassified.json()["agentic_execution"] is False

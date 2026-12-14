@@ -100,7 +100,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         description=data.description,
         column=INITIAL_KEY,
         position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
-        agentic_execution=data.agentic_execution,
+        agentic_execution=False if data.type == CardType.EPIC else data.agentic_execution,
     )
     session.add(card)
     await _commit_card_change(session)
@@ -148,6 +148,8 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
     if "type" in fields:
         assert data.type is not None  # the schema refuses `type: null`
         card.type = data.type
+        if data.type == CardType.EPIC:
+            card.agentic_execution = False
     if "title" in fields and data.title is not None:
         card.title = data.title
     if "description" in fields and data.description is not None:
