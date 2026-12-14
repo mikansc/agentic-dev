@@ -469,6 +469,7 @@ export interface EpicInput {
   title: string;
   objective?: string;
   prd?: string;
+  board_id?: string;
 }
 
 export interface EpicProgress {
@@ -1236,6 +1237,7 @@ export interface IdeaConfirm {
   title: string;
   objective: string;
   prd: string;
+  board_id?: string;
 }
 
 export interface IdeaConfirmed {

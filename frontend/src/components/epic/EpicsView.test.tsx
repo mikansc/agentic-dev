@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeEpic, makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard, makeEpic, makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
 import type { Epic } from '../../types/api';
 import { EpicsView } from './EpicsView';
 
@@ -42,6 +42,30 @@ describe('EpicsView', () => {
     await user.click(screen.getByRole('button', { name: /criar épico/i }));
     expect(create).toHaveBeenCalledWith('p1', { title: 'Exportar PDF', objective: '', prd: '# PRD' });
     expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/epics/e9');
+  });
+
+  it('preselects the default board and sends the chosen board_id when creating an epic', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard(),
+      makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
+    ]);
+    const create = vi.spyOn(api, 'createEpic').mockResolvedValue(makeEpic({ id: 'e9' }));
+    renderWithProviders(<EpicsView projectId="p1" tab="active" />, ROUTE);
+
+    await user.click(await screen.findByRole('button', { name: /novo épico/i }));
+    const select = await screen.findByLabelText('Quadro dos cards');
+    await vi.waitFor(() => expect(select).toHaveValue('b1'));
+    await user.selectOptions(select, 'b2');
+    await user.type(screen.getByLabelText('Título do épico'), 'Exportar PDF');
+    await user.click(screen.getByRole('button', { name: /criar épico/i }));
+
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Exportar PDF',
+      objective: '',
+      prd: '',
+      board_id: 'b2',
+    });
   });
 
   it('archives an active epic from the row menu', async () => {
