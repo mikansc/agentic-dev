@@ -1,72 +1,18 @@
-import { ChevronDown } from 'lucide-react';
-import { useRef, useState, type KeyboardEvent } from 'react';
-import styled from 'styled-components';
 import type { EpicSummary } from '../../types/api';
-import { DropdownItem, Popover, SearchInput, usePopoverDismiss } from '../ui';
-import { searchEpics } from './epicFilter';
+import { SelectMenu } from '../ui';
 
 /** Fixed width (D6) so switching epics never shifts the header; the title is cut by CSS, never truncated. */
 const EPIC_FILTER_WIDTH = 240;
 
-const Wrapper = styled.div`
-  position: relative;
-  min-width: 0;
-  max-width: calc(100vw - 32px);
-`;
-
-const Trigger = styled.button`
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: ${EPIC_FILTER_WIDTH}px;
-  max-width: 100%;
-  padding: 8px 10px;
-  border-radius: ${({ theme }) => theme.radii.sm};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  color: ${({ theme }) => theme.colors.text};
-  cursor: pointer;
-  &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
-  &:focus-visible {
-    outline: 2px solid ${({ theme }) => theme.colors.primary};
-    outline-offset: 2px;
-  }
-  svg { flex-shrink: 0; }
-`;
-
-const Name = styled.span`
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-`;
-
-const FilterPopover = styled(Popover)`
-  width: 280px;
-  max-width: calc(100vw - 32px);
-`;
-
-/** Search field and empty message stay outside `role="menu"` (D11); only the options are menuitems. */
-const MenuList = styled.div`
-  display: flex;
-  flex-direction: column;
-`;
-
-const Empty = styled.p`
-  margin: 0;
-  padding: 8px 10px;
-  color: ${({ theme }) => theme.colors.textMuted};
-  font-size: 13px;
-`;
+/** Sentinela da opção fixada: o SelectMenu trabalha com string e a página com `epicId` opcional. */
+const ALL_EPICS = '';
 
 /**
- * Epic filter of the board (D1): its own component, following the ProjectSwitcher menu pattern. The menu
- * lists "Todos os épicos" plus the epics the caller already filtered as active (D2). A filtered epic that
- * left the list keeps its title through `title`, resolved by the page (D5). The search field filters the
- * already-loaded list in memory by title (D2), never refetching the epics.
+ * Epic filter of the board (D5): the shared `SelectMenu` with the "Todos os épicos" option pinned (D5),
+ * so it stays reachable while searching. The menu lists the epics the caller already filtered as active
+ * (D2). A filtered epic that left the list keeps its title through the `title`/placeholder fallback,
+ * resolved by the page. The search filters the already-loaded list in memory by title (D2), never
+ * refetching the epics.
  */
 export function EpicFilterSelect({
   epics,
@@ -79,100 +25,21 @@ export function EpicFilterSelect({
   title: string;
   onSelect: (epicId: string | undefined) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const trigger = useRef<HTMLButtonElement>(null);
-  const popover = useRef<HTMLDivElement>(null);
-
-  const close = () => setOpen(false);
-  const dismiss = usePopoverDismiss({ open, onDismiss: close, popoverRef: popover, triggerRef: trigger });
-
-  const focusSearch = () => popover.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
-
-  const toggle = () => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    // A fresh search per opening (D14), so the previous term never hides the list unexpectedly.
-    setQuery('');
-    setOpen(true);
-  };
-
-  // Only the rendered menuitems are navigable (D17): the search filters the list, so hidden epics are
-  // absent from the DOM and the arrow keys wrap over the visible options.
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    dismiss.onKeyDown(event);
-    if (event.defaultPrevented) return;
-    const visible = Array.from(
-      popover.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [],
-    );
-    const index = visible.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      if (index === -1) visible[0]?.focus();
-      else visible[(index + 1) % visible.length]?.focus();
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      // Going up from the first item returns to the search field, closing the field/item loop (D13).
-      if (index === -1) visible[visible.length - 1]?.focus();
-      else if (index === 0) focusSearch();
-      else visible[index - 1]?.focus();
-    }
-  };
-
-  const select = (id: string | undefined) => {
-    setOpen(false);
-    onSelect(id);
-  };
-
-  const matched = searchEpics(epics, query);
-  const label = epicId ? title : 'Todos';
+  const label = epicId ? title : 'Todos os épicos';
   return (
-    <Wrapper>
-      <Trigger
-        ref={trigger}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`Épico: ${label}`}
-        title={label}
-        onClick={toggle}
-      >
-        <Name>{label}</Name>
-        <ChevronDown size={14} aria-hidden="true" />
-      </Trigger>
-      {open && (
-        <FilterPopover ref={popover} onKeyDown={onKeyDown} $maxHeight="320px">
-          <SearchInput
-            autoFocus
-            aria-label="Buscar épico"
-            placeholder="Buscar épico"
-            value={query}
-            onValueChange={setQuery}
-            // Closing here keeps a typed term from being swallowed by the input's own Escape-to-clear first.
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') dismiss.onKeyDown(event);
-            }}
-          />
-          <MenuList role="menu" aria-label="Épicos">
-            <DropdownItem aria-current={epicId ? undefined : 'true'} onClick={() => select(undefined)}>
-              <Name style={{ fontWeight: 400 }}>Todos os épicos</Name>
-            </DropdownItem>
-            {matched.map((epic) => (
-              <DropdownItem
-                key={epic.id}
-                aria-current={epic.id === epicId ? 'true' : undefined}
-                title={epic.title}
-                onClick={() => select(epic.id)}
-              >
-                <Name style={{ fontWeight: 400 }}>{epic.title}</Name>
-              </DropdownItem>
-            ))}
-          </MenuList>
-          {query.trim() !== '' && matched.length === 0 && <Empty role="status">Nenhum épico encontrado</Empty>}
-        </FilterPopover>
-      )}
-    </Wrapper>
+    <SelectMenu
+      ariaLabel={`Épico: ${label}`}
+      value={epicId ?? ALL_EPICS}
+      options={[
+        { value: ALL_EPICS, label: 'Todos os épicos', pinned: true },
+        ...epics.map((epic) => ({ value: epic.id, label: epic.title })),
+      ]}
+      onChange={(next) => onSelect(next === ALL_EPICS ? undefined : next)}
+      placeholder={title}
+      searchable
+      searchPlaceholder="Buscar épico"
+      emptyMessage="Nenhum épico encontrado"
+      width={EPIC_FILTER_WIDTH}
+    />
   );
 }
