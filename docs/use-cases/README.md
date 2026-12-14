@@ -94,7 +94,7 @@ Todos os arquivos `UCXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | UC019 | Criar e Editar PRD de Épico Diretamente | [UC019 - Criar e Editar PRD de Epico Diretamente.md](./UC019%20-%20Criar%20e%20Editar%20PRD%20de%20Epico%20Diretamente.md) |
 | UC020 | Conduzir Refinamento Técnico e Rodadas de Revisão do Épico | [UC020 - Conduzir Refinamento Tecnico e Rodadas de Revisao do Epico.md](./UC020%20-%20Conduzir%20Refinamento%20Tecnico%20e%20Rodadas%20de%20Revisao%20do%20Epico.md) |
 | UC021 | Aprovar Épico e Preparar Feature Branch, ADRs e Cards | [UC021 - Aprovar Epico e Preparar Feature Branch, ADRs e Cards.md](./UC021%20-%20Aprovar%20Epico%20e%20Preparar%20Feature%20Branch,%20ADRs%20e%20Cards.md) |
-| UC022 | Acompanhar Progresso e Concluir PR de Feature do Épico | [UC022 - Acompanhar Progresso e Concluir PR de Feature do Epico.md](./UC022%20-%20Acompanhar%20Progresso%20e%20Concluir%20PR%20de%20Feature%20do%20Epico.md) |
+| UC022 | Acompanhar Progresso e Concluir Épico pelo Card Controlador | [UC022 - Acompanhar Progresso e Concluir PR de Feature do Epico.md](./UC022%20-%20Acompanhar%20Progresso%20e%20Concluir%20PR%20de%20Feature%20do%20Epico.md) |
 | UC023 | Consultar Relatório e Arquivar Épico Permanentemente | [UC023 - Consultar Relatorio e Arquivar Epico Permanentemente.md](./UC023%20-%20Consultar%20Relatorio%20e%20Arquivar%20Epico%20Permanentemente.md) |
 | UC024 | Excluir Épico Definitivamente | [UC024 - Excluir Epico Definitivamente.md](./UC024%20-%20Excluir%20Epico%20Definitivamente.md) |
 
