@@ -8,7 +8,7 @@ Um épico passa a ser controlado por um único card `type='epic'` no board (`RF-
 2. Em `services/cards.py` (`create_card` e `update_card`), validar previamente se já existe outro card `type='epic'` no `epic_id` alvo (excluindo o próprio `card.id` no update) e capturar `IntegrityError` no commit para responder `409 Conflict` (`EpicCardAlreadyExistsError`, `code='epic_card_already_exists'`).
 3. Recusar vinculação/criação de card `type='epic'` a um épico com `status == EpicStatus.COMPLETED` (`409 Conflict`, `EpicStateError`).
 4. No fluxo `type_only` de `update_card`, recusar a transição para `type='epic'` quando `card.is_archived` ou `card.status in (*ACTIVE_CARD_STATUSES, CardStatus.WAITING_CLONE)`.
-5. Não adicionar proteções extras contra edição, desvínculo ou exclusão no Backlog (`RF-04`): se o card controlador for excluído, o usuário pode criar/vincular manualmente um substituto.
+5. No Backlog (`RF-04`), o card controlador pode ser editado, reclassificado ou excluído normalmente (se excluído, o usuário pode criar/vincular manualmente um substituto); porém, tanto na criação quanto na edição/reclassificação, um card cujo estado final seja `type='epic'` nunca pode ser salvo sem `epic_id` válido vinculado (`422 validation_error`), impedindo cards `epic` avulsos.
 
 ## Consequências
 - Unicidade garantida tanto em SQLite (testes) quanto em PostgreSQL (produção), mesmo sob concorrência.

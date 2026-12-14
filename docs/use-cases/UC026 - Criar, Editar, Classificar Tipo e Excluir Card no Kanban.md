@@ -13,7 +13,7 @@
 
 ## 3. Pré-condições
 - Projeto e quadro de destino existem (se `board_id` omitido, usa o quadro padrão).
-- Se `epic_id` for informado, o épico deve pertencer ao mesmo projeto e estar ativo (não arquivado); para cards `type = "epic"`, o épico também não pode estar `completed` nem possuir outro card `type = "epic"` vinculado.
+- Se `epic_id` for informado, o épico deve pertencer ao mesmo projeto e estar ativo (não arquivado); para cards cujo estado resultante seja `type = "epic"`, `epic_id` é obrigatório e deve apontar para um épico ativo, não `completed` e que ainda não possua outro card `type = "epic"` vinculado.
 - Para edição de `title`, `description`, `epic_id` ou exclusão: card não arquivado, na coluna inicial `backlog`, sem execução em fila ou andamento (`idle`, `failed`, `cancelled`, `runner_disconnected`, `ready_for_review`).
 - Para edição **isolada** de `type` (`PATCH` contendo apenas `type`): permitida em qualquer coluna e status (inclusive `running`), e também em card arquivado via REST/MCP — exceto: (a) card não arquivado cujo épico pai esteja arquivado; ou (b) conversão para `type = "epic"` em card já arquivado ou com job ativo/em fila (`ACTIVE_CARD_STATUSES` ou `waiting_clone`).
 
@@ -33,7 +33,7 @@
 
 ## 5. Fluxo Principal
 1. No Kanban (`/projects/:id/board`), o usuário clica em **+ Novo card** (ou usa a paleta de comandos), abrindo `CardFormDialog` (que mantém rascunho local por projeto/quadro).
-2. O usuário preenche **Título** (1–300 chars), escolhe **Tipo** (`Tarefa` / `task`, `Épico` / `epic`, `Bug` / `bug`, `Estudo` / `study`, padrão `Tarefa`), informa **Descrição** Markdown e vincula opcionalmente um **Épico** ativo (padrão `Nenhum` = card avulso).
+2. O usuário preenche **Título** (1–300 chars), escolhe **Tipo** (`Tarefa` / `task`, `Épico` / `epic`, `Bug` / `bug`, `Estudo` / `study`, padrão `Tarefa`), informa **Descrição** Markdown e seleciona **Épico** (para `task`/`bug`/`study`, padrão `Nenhum` = card avulso; para `Épico` / `type = "epic"`, a opção `Nenhum` e épicos `completed` não são aceitos, exigindo um épico ativo válido tanto na criação quanto na edição).
 3. Ao salvar, o frontend envia `POST /api/v1/projects/{project_id}/cards`.
 4. O backend valida schema, projeto, quadro e épico ativo, reserva o próximo número do quadro (`UPDATE ... RETURNING`), calcula `position` ao final de `backlog`, grava `TaskCard` e comita, chamando `orchestrator.trigger_column` e transmitindo `CARD_UPDATED`.
 5. No card exibido na coluna (`Card.tsx`), aparece a chave (`KAN-12`), o chip categórico do tipo (`CardTypeChip`), o título e o ícone de pacote (quando vinculado a épico).
@@ -56,13 +56,13 @@
 | `409 epic_state` | Tentativa de criar, vincular ou reclassificar card `type = "epic"` para épico já `completed` | Bloqueia operação preservando integridade do épico concluído. |
 | `409 epic_card_already_exists` | Tentativa de criar, vincular ou reclassificar um segundo card `type = "epic"` no mesmo `epic_id` | Rejeita na validação de serviço ou via fallback de `IntegrityError` em `uq_task_cards_epic_controller`. |
 | `409 card_not_editable` | Edição de título/descrição/épico ou exclusão fora de `backlog`, card arquivado ou job ativo/em fila; ou reclassificação isolada para `epic` em card arquivado/ativo | Bloqueia edição/exclusão sem mutar nenhum campo (mesmo se `type` vier junto). |
-| `422 validation_error` | Título vazio/em branco, `type` nulo/vazio/desconhecido, campo extra no payload ou `PATCH` vazio | Rejeita com `422`. |
+| `422 validation_error` | Título vazio/em branco, `type` nulo/vazio/desconhecido, campo extra no payload, `PATCH` vazio ou tentativa de salvar `type = "epic"` sem `epic_id` válido | Rejeita com `422`. |
 
 ## 8. Regras de Negócio
 - **RN01:** Os quatro tipos válidos são fixos na plataforma (`task` = `Tarefa`, `epic` = `Épico`, `bug` = `Bug`, `study` = `Estudo`); o padrão é sempre `task` (inclusive nos cards gerados automaticamente por épicos).
 - **RN02:** Na criação manual via REST/MCP, `requested_by_id` nasce `NULL` (AD-137), impedindo que um card recém-criado rode silenciosamente no runner de outro colega caso o Backlog tenha agentes; o primeiro `retry`/`move`/`run` humano assume a posse de execução.
 - **RN03:** Edição isolada de `type` é o único caso que dispensa o card estar no `backlog` ou ocioso (`ensure_editable`), não acionando nenhuma regra de orquestração (salvo normalização de `agentic_execution = false` e bloqueio de conversão para `epic` em card arquivado ou com execução ativa).
-- **RN04:** Um épico pode ter no máximo um card `type = "epic"` vinculado (`uq_task_cards_epic_controller`); não há bloqueios especiais para editar, desvincular ou excluir esse card no Backlog (`RF-04`).
+- **RN04:** Um épico pode ter no máximo um card `type = "epic"` vinculado (`uq_task_cards_epic_controller`), e nenhum card `type = "epic"` pode ser salvo (criado ou editado/desvinculado) sem `epic_id` válido; o desvínculo (`epic_id = null`) só é permitido quando o tipo resultante não for `epic`, e a exclusão no Backlog permanece permitida (`RF-04`).
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}/board`, `GET /api/v1/projects/{project_id}/cards/by-key/{key}`, `POST /api/v1/projects/{project_id}/cards`, `POST /api/v1/epics/{epic_id}/cards`, `GET/PATCH/DELETE /api/v1/cards/{card_id}`, MCP `get_kanban_board`, `get_card`, `create_card`, `update_card`, `delete_card`, WS `CARD_UPDATED`, `CARD_DELETED`, `WORKTREE_RELEASE`.

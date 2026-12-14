@@ -1,7 +1,7 @@
 # ADR: Bloqueio incondicional de execução de agentes em cards Épico
 
 ## Contexto
-A flag `agentic_execution` controla apenas disparos automáticos; ações manuais (`run_card`, `retry_card`, `restart_step`) continuam autorizadas mesmo com a flag desligada. O PRD (`RF-05`, `US-03`) exige que nenhum card `type='epic'` (vinculado ou avulso) possa disparar agentes nem automática nem manualmente, tanto na API quanto na UI.
+A flag `agentic_execution` controla apenas disparos automáticos; ações manuais (`run_card`, `retry_card`, `restart_step`) continuam autorizadas mesmo com a flag desligada. O PRD (`RF-05`, `US-03`) exige que nenhum card `type='epic'` (vinculado a um épico ou eventual registro legado com `epic_id IS NULL`) possa disparar agentes nem automática nem manualmente, tanto na API quanto na UI.
 
 ## Decisão
 1. Criar o erro de domínio `EpicCardAgentForbiddenError(ConflictError)` (`409`, `code='epic_card_agent_forbidden'`).

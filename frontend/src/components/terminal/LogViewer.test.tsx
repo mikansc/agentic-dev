@@ -308,6 +308,23 @@ describe('LogViewer', () => {
     expect(screen.getByRole('combobox', { name: 'Tipo' })).toHaveValue('task');
   });
 
+  it('disables the Épico option for standalone cards and enables it when epic_id is present', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const first = renderWithProviders(
+      <LogViewer card={makeCard({ column: 'backlog', status: 'idle', type: 'task', epic_id: null })} onClose={() => {}} />,
+    );
+    const standaloneSelect = screen.getByRole('combobox', { name: 'Tipo' });
+    expect(within(standaloneSelect).getByRole('option', { name: 'Épico' })).toBeDisabled();
+    first.unmount();
+
+    renderWithProviders(
+      <LogViewer card={makeCard({ column: 'backlog', status: 'idle', type: 'task', epic_id: 'e1' })} onClose={() => {}} />,
+    );
+    const linkedSelect = screen.getByRole('combobox', { name: 'Tipo' });
+    expect(within(linkedSelect).getByRole('option', { name: 'Épico' })).toBeEnabled();
+  });
+
   it('offers Executar agentes for an idle card whose column has agents and the flag is off (D6, D12)', async () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);

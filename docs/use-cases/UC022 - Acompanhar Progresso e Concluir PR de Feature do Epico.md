@@ -36,8 +36,8 @@
 6. Após o commit, o backend transmite `CARD_UPDATED` e `EPIC_UPDATED` e envia `WORKTREE_RELEASE` para limpar a worktree `/epics/<epic_id>` nos runners.
 
 ## 6. Fluxos Alternativos
-- **FA01 - Conclusão de card `type = "epic"` avulso (`epic_id IS NULL`):**
-  1. Um card `type = "epic"` sem épico vinculado é apenas arquivado normalmente ao entrar em `production`, sem alterar nenhum épico.
+- **FA01 - Card `type = "epic"` legado sem vínculo (`epic_id IS NULL`):**
+  1. Cards `type = "epic"` não podem ser criados nem editados sem `epic_id` válido (`UC026`); eventuais registros legados sem épico vinculado são apenas arquivados normalmente ao entrar em `production`, sem alterar nenhum épico.
 - **FA02 - Card controlador excluído no Backlog e substituição manual:**
   1. Enquanto o épico não estiver `completed` nem arquivado, se o card controlador tiver sido excluído no Backlog, o usuário pode criar ou vincular manualmente outro card `type = "epic"` (`UC026`) para concluir o épico posteriormente.
 

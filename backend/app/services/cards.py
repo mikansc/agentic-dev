@@ -18,7 +18,13 @@ from app.schemas.ws_messages import CardDeletedEvent
 from app.services import boards as board_service
 from app.services import projects as project_service
 from app.services.epic_archive import ACTIVE_CARD_STATUSES, ensure_active
-from app.services.errors import CardNotEditableError, EpicCardAlreadyExistsError, EpicStateError, NotFoundError
+from app.services.errors import (
+    CardNotEditableError,
+    EpicCardAlreadyExistsError,
+    EpicStateError,
+    NotFoundError,
+    ValidationFailed,
+)
 from app.services.orchestrator import orchestrator
 
 logger = logging.getLogger(__name__)
@@ -56,6 +62,14 @@ def _ensure_epic_accepts_controller(epic: Epic) -> None:
         raise EpicStateError("Completed epic cannot be linked to an epic card")
 
 
+def _ensure_epic_linked_for_epic_type(card_type: CardType, epic_id: uuid.UUID | None) -> None:
+    if card_type == CardType.EPIC and epic_id is None:
+        raise ValidationFailed(
+            "Epic cards must be linked to an epic",
+            errors=[{"loc": ["body", "epic_id"], "msg": "epic_id is required when type is epic"}],
+        )
+
+
 async def _ensure_unique_epic_controller(
     session: AsyncSession, epic_id: uuid.UUID, *, exclude_card_id: uuid.UUID | None = None
 ) -> None:
@@ -87,6 +101,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
     await project_service.get_project(session, project_id)
     board = await board_service.resolve_board(session, project_id, data.board_id)
     epic = await resolve_epic(session, project_id, data.epic_id) if data.epic_id is not None else None
+    _ensure_epic_linked_for_epic_type(data.type, epic.id if epic is not None else None)
     if data.type == CardType.EPIC and epic is not None:
         _ensure_epic_accepts_controller(epic)
         await _ensure_unique_epic_controller(session, epic.id)
@@ -140,6 +155,7 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
 
     target_type = data.type if "type" in fields and data.type is not None else card.type
     target_epic_id = data.epic_id if "epic_id" in fields else card.epic_id
+    _ensure_epic_linked_for_epic_type(target_type, target_epic_id)
     if target_type == CardType.EPIC and target_epic_id is not None:
         if target_epic is not None and (target_type != card.type or target_epic_id != card.epic_id):
             _ensure_epic_accepts_controller(target_epic)

@@ -100,7 +100,13 @@ def test_create_card_without_type_persists_and_returns_task(client: TestClient) 
 
 @pytest.mark.parametrize("card_type", ["task", "epic", "bug", "study"])
 def test_create_card_with_an_explicit_type(client: TestClient, card_type: str) -> None:
-    card = _create(client, _project(client), type=card_type)
+    project_id = _project(client)
+    extra: dict[str, Any] = {}
+    if card_type == "epic":
+        epic = _epic(client, project_id)
+        assert client.delete(f"{API}/cards/{epic['cards'][0]['id']}").status_code == 204
+        extra["epic_id"] = epic["id"]
+    card = _create(client, project_id, type=card_type, **extra)
     assert card["type"] == card_type
     assert client.get(f"{API}/cards/{card['id']}").json()["type"] == card_type
 
@@ -600,8 +606,9 @@ def test_second_epic_card_is_rejected_with_409_on_create_and_update(client: Test
     assert via_epic.status_code == 409, via_epic.text
     assert via_epic.json()["code"] == "epic_card_already_exists"
 
-    standalone_epic = _create(client, project_id, title="Standalone epic", type="epic")
-    link_patch = _patch(client, standalone_epic["id"], epic_id=epic["id"])
+    other_epic = _epic(client, project_id, title="Billing")
+    other_controller = other_epic["cards"][0]
+    link_patch = _patch(client, other_controller["id"], epic_id=epic["id"])
     assert link_patch.status_code == 409, link_patch.text
     assert link_patch.json()["code"] == "epic_card_already_exists"
 
@@ -635,32 +642,58 @@ def test_partial_unique_index_enforces_epic_controller_uniqueness_at_db_level(cl
         run_db(insert_duplicate)
 
 
-def test_manual_standalone_epic_card_link_edit_unlink_and_delete_in_backlog(client: TestClient) -> None:
+def test_manual_epic_card_requires_linked_epic_and_allows_retype_unlink(client: TestClient) -> None:
     project_id = _project(client)
     epic = _epic(client, project_id)
     original_controller = epic["cards"][0]
 
-    # Standard Backlog rules: controller card can be deleted, unlinked or retyped normally.
+    # Standard Backlog rules: controller card can be deleted normally.
     deleted = client.delete(f"{API}/cards/{original_controller['id']}")
     assert deleted.status_code == 204, deleted.text
 
-    standalone_epic = _create(client, project_id, title="Manual controller", type="epic")
-    assert standalone_epic["type"] == "epic" and standalone_epic["epic_id"] is None
+    standalone_attempt = client.post(
+        f"{API}/projects/{project_id}/cards",
+        json={"title": "Manual controller", "type": "epic"},
+    )
+    assert standalone_attempt.status_code == 422, standalone_attempt.text
+    assert standalone_attempt.json()["code"] == "validation_error"
 
-    linked = _patch(client, standalone_epic["id"], epic_id=epic["id"])
-    assert linked.status_code == 200, linked.text
-    assert linked.json()["epic_id"] == epic["id"] and linked.json()["type"] == "epic"
+    manual_epic = _create(client, project_id, title="Manual controller", type="epic", epic_id=epic["id"])
+    assert manual_epic["type"] == "epic" and manual_epic["epic_id"] == epic["id"]
 
-    edited = _patch(client, standalone_epic["id"], title="Updated controller")
+    edited = _patch(client, manual_epic["id"], title="Updated controller")
     assert edited.status_code == 200 and edited.json()["title"] == "Updated controller"
 
-    unlinked = _patch(client, standalone_epic["id"], epic_id=None)
-    assert unlinked.status_code == 200 and unlinked.json()["epic_id"] is None
+    unlink_attempt = _patch(client, manual_epic["id"], epic_id=None)
+    assert unlink_attempt.status_code == 422, unlink_attempt.text
+    assert unlink_attempt.json()["code"] == "validation_error"
 
-    retyped = _patch(client, standalone_epic["id"], type="task")
-    assert retyped.status_code == 200 and retyped.json()["type"] == "task"
+    # Unlinking and reclassifying away from epic together succeeds.
+    retyped_and_unlinked = _patch(client, manual_epic["id"], type="task", epic_id=None)
+    assert retyped_and_unlinked.status_code == 200, retyped_and_unlinked.text
+    assert retyped_and_unlinked.json()["type"] == "task"
+    assert retyped_and_unlinked.json()["epic_id"] is None
 
-    assert client.delete(f"{API}/cards/{standalone_epic['id']}").status_code == 204
+    # Reclassifying a standalone card to epic without epic_id is rejected.
+    retype_standalone = _patch(client, manual_epic["id"], type="epic")
+    assert retype_standalone.status_code == 422, retype_standalone.text
+    assert retype_standalone.json()["code"] == "validation_error"
+
+    # Reclassifying and linking together succeeds.
+    relinked = _patch(client, manual_epic["id"], type="epic", epic_id=epic["id"])
+    assert relinked.status_code == 200, relinked.text
+    assert relinked.json()["type"] == "epic" and relinked.json()["epic_id"] == epic["id"]
+
+    # Legacy epic card without epic_id cannot be edited without linking or reclassifying.
+    _set_card(manual_epic["id"], epic_id=None)
+    legacy_edit = _patch(client, manual_epic["id"], title="Legacy title")
+    assert legacy_edit.status_code == 422, legacy_edit.text
+    assert legacy_edit.json()["code"] == "validation_error"
+
+    legacy_fixed = _patch(client, manual_epic["id"], epic_id=epic["id"], title="Legacy fixed")
+    assert legacy_fixed.status_code == 200 and legacy_fixed.json()["epic_id"] == epic["id"]
+
+    assert client.delete(f"{API}/cards/{manual_epic['id']}").status_code == 204
 
 
 def test_completed_epic_rejects_epic_card_create_link_and_reclassify(client: TestClient) -> None:
@@ -678,8 +711,9 @@ def test_completed_epic_rejects_epic_card_create_link_and_reclassify(client: Tes
     assert created.status_code == 409, created.text
     assert created.json()["code"] == "epic_state"
 
-    standalone_epic = _create(client, project_id, title="Manual controller", type="epic")
-    linked = _patch(client, standalone_epic["id"], epic_id=epic["id"])
+    other_epic = _epic(client, project_id, title="Other")
+    other_controller = other_epic["cards"][0]
+    linked = _patch(client, other_controller["id"], epic_id=epic["id"])
     assert linked.status_code == 409, linked.text
     assert linked.json()["code"] == "epic_state"
 
@@ -727,11 +761,15 @@ def test_type_only_patch_to_epic_allows_idle_backlog_card(client: TestClient) ->
 
 def test_create_and_reclassify_epic_card_normalizes_agentic_execution_false(client: TestClient) -> None:
     project_id = _project(client)
-    created = _create(client, project_id, title="Epic card", type="epic", agentic_execution=True)
+    epic = _epic(client, project_id)
+    assert client.delete(f"{API}/cards/{epic['cards'][0]['id']}").status_code == 204
+
+    created = _create(client, project_id, title="Epic card", type="epic", epic_id=epic["id"], agentic_execution=True)
     assert created["type"] == "epic"
     assert created["agentic_execution"] is False
+    assert client.delete(f"{API}/cards/{created['id']}").status_code == 204
 
-    task_card = _create(client, project_id, title="Task card", type="task", agentic_execution=True)
+    task_card = _create(client, project_id, title="Task card", type="task", epic_id=epic["id"], agentic_execution=True)
     assert task_card["agentic_execution"] is True
     reclassified = _patch(client, task_card["id"], type="epic")
     assert reclassified.status_code == 200, reclassified.text

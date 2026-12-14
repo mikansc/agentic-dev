@@ -42,8 +42,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "epic_id para vinculá-lo a um épico ativo, em qualquer quadro; sem ele, o card é avulso. O tipo do card "
             f"vem em type: {TYPE_VALUES}; omitido, a API cria task (Tarefa). "
             "Um épico ativo (não arquivado e status diferente de completed) aceita no máximo um card type=epic "
-            "(conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído), mas é "
-            "permitido criar um card type=epic avulso para vincular depois. "
+            "(conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído), e "
+            "cards type=epic exigem epic_id válido vinculado (validacao se omitido). "
             "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
             "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada."
         ),
@@ -57,7 +57,13 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             Field(description=f"Tipo do card: {TYPE_VALUES}; omitido, Tarefa (task)."),
         ] = None,
         epic_id: Annotated[
-            str | None, Field(description="Épico ativo do projeto ao qual vincular o card (UUID); omita para card avulso.")
+            str | None,
+            Field(
+                description=(
+                    "Épico ativo do projeto ao qual vincular o card (UUID); obrigatório quando type=epic, "
+                    "omita para card avulso de outros tipos."
+                )
+            ),
         ] = None,
         agentic_execution: Annotated[
             bool | None,
@@ -91,8 +97,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             f"type: {TYPE_VALUES}. Um payload só com type reclassifica o card em qualquer coluna e status, inclusive "
             "card arquivado, sem confirm — exceto para type=epic, que é recusado em card arquivado ou com job "
             "ativo/em fila (permitido em card idle no Backlog). Cada épico ativo (não concluído) aceita no máximo um "
-            "card type=epic (conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído) "
-            "e a conversão para epic desliga agentic_execution; "
+            "card type=epic (conflito/epic_card_already_exists se já houver outro; conflito/epic_state se concluído), "
+            "cards type=epic exigem epic_id válido (unlink=true é recusado enquanto o tipo permanecer epic; "
+            "reclassificar um card avulso para epic exige informar epic_id) e a conversão para epic desliga "
+            "agentic_execution; "
             f"com type e outro campo, vale {NOT_EDITABLE}. Envie só o que muda."
         ),
     )
@@ -113,7 +121,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             str | None, Field(description="Épico ativo do mesmo projeto ao qual vincular o card (UUID).")
         ] = None,
         unlink: Annotated[
-            bool, Field(description="true para desvincular o card do épico (vira card avulso).")
+            bool,
+            Field(description="true para desvincular o card do épico (vira card avulso; recusado se o tipo resultante for epic)."),
         ] = False,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
