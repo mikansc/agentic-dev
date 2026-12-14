@@ -46,6 +46,8 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     # Traceability of epic cards: PRD requirement ids and technical decision keys the card serves.
     requirement_refs: Mapped[list[str]] = mapped_column(JSONType, default=list)
     decision_keys: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    # Optional GitHub issue number linked to the card (ADR ebeccf26-D1, RF-01).
+    github_issue_number: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     # The card's pull request (to the epic's feature branch, or to the base branch) and its merge.
     pr_url: Mapped[str | None] = mapped_column(Text, default=None)
     pr_merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
