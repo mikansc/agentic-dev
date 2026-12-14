@@ -10,6 +10,7 @@ import * as form from './form';
 import * as ui from './index';
 import * as layout from './layout';
 import * as list from './list';
+import * as markdown from './markdown';
 import * as modal from './modal';
 import * as notice from './notice';
 import * as segmented from './segmented';
@@ -24,6 +25,7 @@ const MODULES = {
   layout,
   list,
   typography,
+  markdown,
   button,
   form,
   segmented,
@@ -91,10 +93,10 @@ const GROUPS: Record<string, readonly string[]> = {
 };
 
 describe('components/ui barrel', () => {
-  it('reexports all 16 modules without changing identity', () => {
+  it('reexports all 17 modules without changing identity', () => {
     const barrel = ui as Record<string, unknown>;
 
-    expect(Object.keys(MODULES)).toHaveLength(16);
+    expect(Object.keys(MODULES)).toHaveLength(17);
     for (const [moduleName, moduleExports] of Object.entries(MODULES)) {
       for (const [name, value] of Object.entries(moduleExports)) {
         expect(barrel[name], `${moduleName}.${name}`).toBe(value);
