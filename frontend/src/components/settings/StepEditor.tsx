@@ -1,48 +1,9 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ExternalLink, GripVertical, Link2, Trash2 } from 'lucide-react';
-import styled from 'styled-components';
 import { modelLabel, type Agent } from '../../types/api';
-import { Button, CheckboxField, Muted, Select } from '../ui';
+import { Button, CheckboxField, DragHandle, InsetCard, Muted, Row, Select, Text } from '../ui';
 import { CanWriteBadge } from '../agents/AgentCatalog';
-
-const Item = styled.li`
-  list-style: none;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`;
-
-const Head = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-`;
-
-const Handle = styled.span`
-  cursor: grab;
-  color: ${({ theme }) => theme.colors.textMuted};
-  display: inline-flex;
-  touch-action: none;
-`;
-
-const Order = styled.span`
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.textMuted};
-  min-width: 18px;
-`;
-
-const Details = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-left: 40px;
-`;
 
 export interface StepDraft {
   uid: string;
@@ -66,12 +27,21 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
   const label = agent?.name ?? 'agente';
 
   return (
-    <Item ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}>
-      <Head>
-        <Handle {...attributes} {...listeners} aria-label={`Reordenar ${label}`}>
+    <InsetCard
+      as="li"
+      ref={setNodeRef}
+      $gap={1}
+      $padding={2}
+      $radius="sm"
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+    >
+      <Row $gap={1} $wrap={false}>
+        <DragHandle as="span" {...attributes} {...listeners} aria-label={`Reordenar ${label}`}>
           <GripVertical size={14} />
-        </Handle>
-        <Order>{index + 1}.</Order>
+        </DragHandle>
+        <Text $size="xs" $tone="muted" $numeric style={{ minWidth: 18 }}>
+          {index + 1}.
+        </Text>
         <div style={{ flex: 1, minWidth: 0 }}>
           <Select
             $fullWidth
@@ -98,8 +68,8 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
         <Button $variant="ghost" type="button" onClick={onRemove} disabled={disabled} aria-label={`Remover ${label}`}>
           <Trash2 size={14} />
         </Button>
-      </Head>
-      <Details>
+      </Row>
+      <Row $gap={2} style={{ paddingLeft: 40 }}>
         {agent && (
           <Muted>
             {modelLabel(agent.model)}
@@ -121,7 +91,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             onChange={(e) => onChange({ ...step, chain_previous: e.target.checked })}
           />
         )}
-      </Details>
-    </Item>
+      </Row>
+    </InsetCard>
   );
 }

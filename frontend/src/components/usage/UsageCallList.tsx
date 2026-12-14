@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import styled from 'styled-components';
 import {
   Badge,
   Button,
@@ -14,11 +13,13 @@ import {
   PaginationBar,
   Panel,
   Row,
+  SectionHeader,
   Select,
   SortableTh,
   Table,
   TableContainer,
   Td,
+  Text,
   Th,
 } from '../../components/ui';
 import { CALLS_PAGE_SIZE, type UsageFilters } from '../../hooks/useUsageFilters';
@@ -29,18 +30,6 @@ import type { AgentCall, AgentCallSort, AgentCallStageOption, UsageState } from 
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
 import { callStatusLabel, STATE_LABELS } from './labels';
-
-const Bar = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: ${({ theme }) => theme.space(3)};
-`;
-
-const Breakdown = styled.div`
-  font-size: 11px;
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
 
 export const stageValue = (stage: Pick<AgentCallStageOption, 'stage_kind' | 'stage_key'>) =>
   `${stage.stage_kind}:${stage.stage_key}`;
@@ -69,10 +58,10 @@ export function CallRow({ call, projectId }: { call: AgentCall; projectId: strin
       <Td>{STATE_LABELS[call.state]}</Td>
       <Td $align="right" $numeric>
         {formatTokens(tokens.total)}
-        <Breakdown>
+        <Text as="div" $size="xs" $tone="muted">
           in {formatTokens(tokens.input)} · out {formatTokens(tokens.output)} · cache r {formatTokens(tokens.cache_read)} ·
           cache w {formatTokens(tokens.cache_write)}
-        </Breakdown>
+        </Text>
       </Td>
       <Td $align="right" $numeric>
         {formatUsd(call.cost_usd)}
@@ -129,8 +118,8 @@ export function UsageCallList({ projectId, filters, query, onChange }: Props) {
 
   return (
     <Panel aria-label="Chamadas">
-      <h3 style={{ margin: 0 }}>Chamadas</h3>
-      <Bar role="search" aria-label="Filtros das chamadas">
+      <SectionHeader level={3} title="Chamadas" />
+      <Row role="search" aria-label="Filtros das chamadas" $gap={3} $align="flex-end">
         <Label>
           Etapa
           <Select value={filters.stage ?? ''} onChange={(e) => onChange({ stage: e.target.value || null })}>
@@ -155,7 +144,7 @@ export function UsageCallList({ projectId, filters, query, onChange }: Props) {
             ))}
           </Row>
         </Fieldset>
-      </Bar>
+      </Row>
       {data && (
         <Muted>
           {data.steps_since

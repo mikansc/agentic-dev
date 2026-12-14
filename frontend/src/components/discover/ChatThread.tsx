@@ -1,13 +1,6 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
-import styled from 'styled-components';
 import type { IdeaMessage } from '../../types/api';
-
-const Thread = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-  min-height: 200px;
-`;
+import { Stack } from '../ui';
 
 interface Props {
   messages: IdeaMessage[];
@@ -29,12 +22,12 @@ export function ChatThread({ messages, renderMessage, children }: Props) {
   }, [last, tail]);
 
   return (
-    <Thread role="log" aria-label="Conversa com o agente" aria-live="polite">
+    <Stack role="log" aria-label="Conversa com o agente" aria-live="polite" $gap={3} style={{ minHeight: 200 }}>
       {sorted.map((m) => (
         <Fragment key={m.id}>{renderMessage(m)}</Fragment>
       ))}
       {children}
       <div ref={end} />
-    </Thread>
+    </Stack>
   );
 }

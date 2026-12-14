@@ -1,35 +1,26 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
-import styled from 'styled-components';
 import { browserTimeZone, type UsageFilters } from '../../hooks/useUsageFilters';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, DescriptionList, ErrorText, InlineCode, Muted, Panel, Row } from '../../components/ui';
+import {
+  Button,
+  DescriptionList,
+  ErrorText,
+  InlineCode,
+  InsetCard,
+  Muted,
+  Panel,
+  PlainList,
+  Row,
+  SectionHeader,
+  Text,
+} from '../../components/ui';
 import type { AgentCallGroup } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
 import { stageValue } from './UsageCallList';
 import { UsageTriage } from './UsageTriage';
-
-const Group = styled.article`
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-  padding: ${({ theme }) => theme.space(3)};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-`;
-
-const Signals = styled.ul`
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-`;
 
 /** The agent key the call list filters by: its id, or project + name once the agent was deleted. */
 export const groupAgentKey = (group: Pick<AgentCallGroup, 'agent_id' | 'agent_name'>, projectId: string) =>
@@ -45,13 +36,19 @@ function GroupCard({ group, projectId }: { group: AgentCallGroup; projectId: str
   const active = group.signals.filter((s) => s.active);
 
   return (
-    <Group data-testid="candidate" aria-label={`${group.agent_name} · ${group.stage_label ?? 'Sem etapa'}`}>
+    <InsetCard
+      as="article"
+      data-testid="candidate"
+      aria-label={`${group.agent_name} · ${group.stage_label ?? 'Sem etapa'}`}
+      $gap={2}
+      $radius="sm"
+    >
       <Row $gap={2} $justify="space-between">
-        <strong>
+        <Text $weight={600}>
           {group.agent_name}
           {group.deleted && <Muted> (excluído)</Muted>}
           <Muted> · {group.stage_label ?? group.stage_key ?? 'Sem etapa'}</Muted>
-        </strong>
+        </Text>
         <Link to={{ search: `?${next}` }}>Ver chamadas</Link>
       </Row>
       <DescriptionList $layout="inline">
@@ -96,17 +93,17 @@ function GroupCard({ group, projectId }: { group: AgentCallGroup; projectId: str
       {active.length === 0 ? (
         <Muted>Nenhum sinal de economia ativo.</Muted>
       ) : (
-        <Signals aria-label="Sinais de economia">
+        <PlainList $gap={1} aria-label="Sinais de economia">
           {active.map((s) => (
             <li key={s.key}>
-              <strong>{s.label}</strong>
+              <Text $weight={600}>{s.label}</Text>
               <Muted> — alavanca: {s.lever}</Muted>
             </li>
           ))}
-        </Signals>
+        </PlainList>
       )}
       <UsageTriage key={group.triage ? `${group.triage.decided_at}:${group.triage.decision}` : 'none'} group={group} projectId={projectId} />
-    </Group>
+    </InsetCard>
   );
 }
 
@@ -126,7 +123,7 @@ export function UsageCandidates({ projectId, filters }: Props) {
 
   return (
     <Panel aria-label="Candidatos à economia">
-      <h3 style={{ margin: 0 }}>Candidatos à economia</h3>
+      <SectionHeader level={3} title="Candidatos à economia" />
       <Muted>Chamadas do mesmo agente na mesma etapa, com os sinais de onde dá para gastar menos.</Muted>
       {groups.isPending && <Muted>Carregando candidatos…</Muted>}
       {groups.error && (

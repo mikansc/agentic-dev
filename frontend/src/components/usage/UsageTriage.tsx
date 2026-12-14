@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import styled from 'styled-components';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Input, Label, Muted, Row, Select } from '../../components/ui';
+import { Button, ErrorText, Input, Label, Muted, Row, Select, Text } from '../../components/ui';
 import { TRIAGE_NOTE_MAX, type AgentCallGroup, type TriageDecision, type TriageDecisionInput } from '../../types/api';
 
 export const TRIAGE_LABELS: Record<TriageDecision, string> = {
@@ -11,17 +10,6 @@ export const TRIAGE_LABELS: Record<TriageDecision, string> = {
   cache: 'Usar cache',
   keep: 'Manter como está',
 };
-
-const Warning = styled.p`
-  margin: 0;
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.warning};
-`;
-
-const Current = styled.p`
-  margin: 0;
-  font-size: 13px;
-`;
 
 /** Who decided, as the audit trail names people: GitHub login, else the email. */
 const decider = (by: { email: string; github_login: string | null } | null) => (by ? (by.github_login ?? by.email) : null);
@@ -62,20 +50,20 @@ export function UsageTriage({ group, projectId }: { group: AgentCallGroup; proje
   return (
     <form onSubmit={submit} aria-label="Triagem do grupo">
       {triage && (
-        <Current data-testid="current-triage">
+        <Text as="p" data-testid="current-triage" style={{ margin: 0 }}>
           <strong>Decisão atual: {TRIAGE_LABELS[triage.decision]}</strong>
           <Muted>
             {' '}
             · {decider(triage.decided_by) ?? 'usuário removido'} em {new Date(triage.decided_at).toLocaleDateString('pt-BR')}
           </Muted>
           {triage.note && <Muted> · “{triage.note}”</Muted>}
-        </Current>
+        </Text>
       )}
       {triage && group.agent_changed && (
-        <Warning role="status">
+        <Text as="p" $size="sm" $tone="warning" role="status" style={{ margin: 0 }}>
           O agente mudou de versão desde esta decisão
           {triage.agent_version !== null ? ` (decidida na v${triage.agent_version})` : ''}. Revise a triagem.
-        </Warning>
+        </Text>
       )}
       <Row $gap={2}>
         <Label>

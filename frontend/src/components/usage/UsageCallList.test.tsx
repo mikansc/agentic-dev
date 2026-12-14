@@ -42,6 +42,9 @@ describe('UsageCallList', () => {
     render();
     const rows = await screen.findAllByTestId('call-row');
     expect(rows).toHaveLength(2);
+    const region = screen.getByRole('region', { name: 'Chamadas' });
+    expect(within(region).getByRole('heading', { name: 'Chamadas', level: 3 })).toBeInTheDocument();
+    expect(within(region).getByRole('search', { name: 'Filtros das chamadas' })).toBeInTheDocument();
     expect(lastQuery()).toMatchObject({ sort: 'cost', order: 'desc', limit: 50, offset: 0 });
     expect(within(rows[0]!).getByText('US$ 0,42')).toBeInTheDocument();
     // A call without cost keeps an empty cost cell; the API already put it last.

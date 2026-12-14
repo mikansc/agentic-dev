@@ -62,7 +62,7 @@ describe('UsageCallDetail', () => {
     expect(await screen.findAllByTestId('call-step')).toHaveLength(2);
     expect(screen.getByText('consumo parcial')).toBeInTheDocument();
     expect(screen.getByTestId('call-cost')).toHaveTextContent('—');
-    expect(screen.getByText(/interrompida antes do resultado/)).toBeInTheDocument();
+    expect(screen.getByText(/interrompida antes do resultado/)).toHaveAttribute('role', 'status');
     expect(screen.getByText('Cancelada')).toBeInTheDocument();
   });
 
@@ -82,7 +82,7 @@ describe('UsageCallDetail', () => {
     );
     render();
     expect(await screen.findByText('consumo sem dados')).toBeInTheDocument();
-    expect(screen.getByText('Esta chamada não tem dados de consumo.')).toBeInTheDocument();
+    expect(screen.getByText('Esta chamada não tem dados de consumo.')).toHaveAttribute('role', 'status');
   });
 
   it('shows the error when the call is not found', async () => {

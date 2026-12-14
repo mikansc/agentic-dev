@@ -1,11 +1,24 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ExternalLink, MessageSquare } from 'lucide-react';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, isGitHubAuthorizationRequired } from '../../services/api';
-import { Badge, Button, ErrorText, Label, Muted, Notice, Row, SearchInput, Select } from '../ui';
+import {
+  Badge,
+  Button,
+  ErrorText,
+  IconLink,
+  InsetCard,
+  Label,
+  Muted,
+  Notice,
+  PlainList,
+  Row,
+  SearchInput,
+  Select,
+  Text,
+} from '../ui';
 import type { GitHubIssue, GitHubIssueOrder } from '../../types/api';
 import { GitHubReauthorize } from '../common/GitHubReauthorize';
 import { formatIssueIdea } from './formatIssueIdea';
@@ -19,49 +32,6 @@ const LABELS_STALE_MS = 5 * 60_000;
 // Same limits as the API (github_issues.py).
 const MAX_TERM_LENGTH = 128;
 const MAX_FILTER_LABELS = 10;
-
-const Filters = styled.div`
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: ${({ theme }) => theme.space(2)};
-`;
-
-const List = styled.ul`
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(2)};
-`;
-
-const Item = styled.li`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-`;
-
-const Title = styled.span`
-  font-weight: 600;
-  overflow-wrap: anywhere;
-`;
-
-const Meta = styled(Muted)`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-`;
-
-const IssueLink = styled.a`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: ${({ theme }) => theme.colors.primary};
-`;
 
 /** A new issue shifts the pages already loaded, so the same issue can come back in the next one. */
 function uniqueIssues(issues: GitHubIssue[]): GitHubIssue[] {
@@ -120,8 +90,8 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
   return (
     <>
       <Muted>Os comentários das issues não são importados.</Muted>
-      <Filters>
-        <Label>
+      <Row $gap={2} $align="flex-end">
+        <Label style={{ flex: 1, minWidth: 0 }}>
           Buscar por palavras do título
           <SearchInput
             maxLength={MAX_TERM_LENGTH}
@@ -136,7 +106,7 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
             <option value="asc">Mais antigas primeiro</option>
           </Select>
         </Label>
-      </Filters>
+      </Row>
       {labels.data && labels.data.items.length > 0 && (
         <LabelsDropdown
           options={labels.data.items}
@@ -161,10 +131,19 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
         </Muted>
       )}
       {items.length > 0 && (
-        <List aria-label="Issues abertas">
+        <PlainList aria-label="Issues abertas" $gap={2}>
           {items.map((issue) => (
-            <Item key={issue.number}>
-              <Title>{issue.title}</Title>
+            <InsetCard
+              as="li"
+              key={issue.number}
+              $gap={1}
+              $padding={3}
+              $radius="sm"
+              $surface="surface"
+            >
+              <Text $weight={600} style={{ overflowWrap: 'anywhere' }}>
+                {issue.title}
+              </Text>
               {issue.labels.length > 0 && (
                 <Row $gap={1}>
                   {issue.labels.map((label) => (
@@ -173,13 +152,13 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
                 </Row>
               )}
               <Row $gap={3}>
-                <Meta>Aberta em {new Date(issue.created_at).toLocaleDateString('pt-BR')}</Meta>
-                <Meta aria-label={`Comentários: ${issue.comments}`}>
-                  <MessageSquare size={12} aria-hidden /> {issue.comments}
-                </Meta>
-                <IssueLink href={issue.html_url} target="_blank" rel="noopener noreferrer">
+                <Muted>Aberta em {new Date(issue.created_at).toLocaleDateString('pt-BR')}</Muted>
+                <Row $gap={1} aria-label={`Comentários: ${issue.comments}`}>
+                  <MessageSquare size={12} aria-hidden /> <Muted>{issue.comments}</Muted>
+                </Row>
+                <IconLink href={issue.html_url} $size="sm">
                   #{issue.number} no GitHub <ExternalLink size={12} aria-hidden />
-                </IssueLink>
+                </IconLink>
               </Row>
               <Row $justify="flex-end">
                 <Button
@@ -190,9 +169,9 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
                   Importar
                 </Button>
               </Row>
-            </Item>
+            </InsetCard>
           ))}
-        </List>
+        </PlainList>
       )}
       {failure &&
         (isGitHubAuthorizationRequired(failure) ? (

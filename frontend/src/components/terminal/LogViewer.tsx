@@ -6,7 +6,7 @@ import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, Muted, Row } from '../../styles/ui';
+import { Button, CheckboxField, ErrorText, InlineCode, Label, Muted, Notice, Row, Select, Tabs } from '../ui';
 import {
   CARD_TYPE_LABELS,
   columnLabel,
@@ -28,7 +28,6 @@ import { CardRuns } from '../runs/AgentRunList';
 import { CardChain } from '../runs/CardChain';
 import { CardHandoff } from '../runs/CardHandoff';
 import { Modal } from '../layout/Modal';
-import { CheckboxField, InlineCode, Label, Notice, Select, Tabs } from '../ui';
 import { Terminal } from './Terminal';
 
 // `waiting_slot` and `waiting_clone` stay out: the card starts on its own when a slot frees (feature 028) or the clone

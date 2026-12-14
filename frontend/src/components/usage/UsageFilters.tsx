@@ -1,5 +1,4 @@
-import styled from 'styled-components';
-import { CheckboxField, Fieldset, Input, Label, Row, Select } from '../../components/ui';
+import { CheckboxField, Fieldset, Input, Label, Muted, Row, Select } from '../../components/ui';
 import type { UsageEpicOption } from '../../hooks/useUsageEpics';
 import type { UsageFilters as Filters, UsagePeriod } from '../../hooks/useUsageFilters';
 import type { UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
@@ -15,13 +14,11 @@ const PERIOD_LABELS: Record<UsagePeriod, string> = {
 const SOURCE_LABELS: Record<UsageSource, string> = { card: 'Cards', epic: 'Épicos', discover: 'Discover', backend: 'Plataforma' };
 const STATUS_LABELS: Record<UsageRunStatus, string> = { success: 'Sucesso', failed: 'Falha', cancelled: 'Cancelada' };
 
-const Bar = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: ${({ theme }) => theme.space(3)};
-  select, input { min-width: 0; }
-`;
+/**
+ * Controles de data e seleção encolhem dentro da barra sem estourar a linha:
+ * o `min-width: 0` que a `Bar` aplicava aos campos agora vive em cada controle.
+ */
+const shrink = { minWidth: 0 } as const;
 
 interface Props {
   filters: Filters;
@@ -37,10 +34,11 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
     });
 
   return (
-    <Bar role="search" aria-label="Filtros de consumo">
+    <Row role="search" aria-label="Filtros de consumo" $gap={3} $align="flex-end">
       <Label>
-        Período
+        <Muted>Período</Muted>
         <Select
+          style={shrink}
           value={filters.period}
           onChange={(e) => {
             const period = e.target.value as UsagePeriod;
@@ -58,8 +56,9 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
       {filters.period === 'custom' && (
         <>
           <Label>
-            De
+            <Muted>De</Muted>
             <Input
+              style={shrink}
               type="date"
               value={filters.from}
               max={filters.to}
@@ -67,8 +66,9 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
             />
           </Label>
           <Label>
-            Até
+            <Muted>Até</Muted>
             <Input
+              style={shrink}
               type="date"
               value={filters.to}
               min={filters.from}
@@ -78,8 +78,8 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
         </>
       )}
       <Label>
-        Agente
-        <Select value={filters.agent ?? ''} onChange={(e) => onChange({ agent: e.target.value || null })}>
+        <Muted>Agente</Muted>
+        <Select style={shrink} value={filters.agent ?? ''} onChange={(e) => onChange({ agent: e.target.value || null })}>
           <option value="">Todos os agentes</option>
           {agents.map((a) => (
             <option key={a.key} value={a.key}>
@@ -89,8 +89,8 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
         </Select>
       </Label>
       <Label>
-        Épico
-        <Select value={filters.epic ?? ''} onChange={(e) => onChange({ epic: e.target.value || null })}>
+        <Muted>Épico</Muted>
+        <Select style={shrink} value={filters.epic ?? ''} onChange={(e) => onChange({ epic: e.target.value || null })}>
           <option value="">Todos os épicos</option>
           <option value="none">Sem épico</option>
           {epics.map((e) => (
@@ -104,8 +104,12 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
         </Select>
       </Label>
       <Label>
-        Origem
-        <Select value={filters.source ?? ''} onChange={(e) => onChange({ source: (e.target.value || null) as UsageSource | null })}>
+        <Muted>Origem</Muted>
+        <Select
+          style={shrink}
+          value={filters.source ?? ''}
+          onChange={(e) => onChange({ source: (e.target.value || null) as UsageSource | null })}
+        >
           <option value="">Todas</option>
           {(Object.keys(SOURCE_LABELS) as UsageSource[]).map((s) => (
             <option key={s} value={s}>
@@ -115,7 +119,9 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
         </Select>
       </Label>
       <Fieldset>
-        <legend>Status</legend>
+        <legend>
+          <Muted>Status</Muted>
+        </legend>
         <Row $gap={3}>
           {(Object.keys(STATUS_LABELS) as UsageRunStatus[]).map((s) => (
             <CheckboxField
@@ -127,6 +133,6 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
           ))}
         </Row>
       </Fieldset>
-    </Bar>
+    </Row>
   );
 }

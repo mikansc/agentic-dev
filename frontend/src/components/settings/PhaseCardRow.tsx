@@ -14,14 +14,14 @@ import { FastForward, FileInput, FileOutput, GripVertical, Lock, MoreHorizontal,
 import { useRef, useState } from 'react';
 import styled from 'styled-components';
 import type { Agent } from '../../types/api';
-import { Button, ConfirmDialog, DropdownItem, DropdownMenu, Muted } from '../ui';
+import { Button, ConfirmDialog, DragHandle, DropdownItem, DropdownMenu, InsetCard, Muted, Row, Text } from '../ui';
 import { StepList } from './PipelineBox';
 import type { StepDraft } from './StepEditor';
 
 const CardRow = styled.ol`
   list-style: none;
   margin: 0;
-  padding: 2px 2px 8px;
+  padding: 2px 2px ${({ theme }) => theme.space(2)};
   display: flex;
   flex-wrap: nowrap;
   align-items: flex-start;
@@ -29,54 +29,11 @@ const CardRow = styled.ol`
   gap: ${({ theme }) => theme.space(2)};
 `;
 
-const Card = styled.li<{ $pending?: boolean }>`
+const Card = styled(InsetCard)<{ $pending?: boolean }>`
   flex: 0 0 320px;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  opacity: ${({ $pending }) => ($pending ? 0.7 : 1)};
   position: relative;
-`;
-
-const Head = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-`;
-
-const Title = styled.strong`
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
-const Description = styled(Muted)`
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-`;
-
-const Handle = styled.button`
-  border: none;
-  background: none;
-  padding: 2px;
-  display: inline-flex;
-  color: ${({ theme }) => theme.colors.textMuted};
-  cursor: grab;
-  touch-action: none;
-  &[aria-disabled='true'] {
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
+  opacity: ${({ $pending }) => ($pending ? 0.7 : 1)};
 `;
 
 const LockIcon = styled.span`
@@ -259,27 +216,37 @@ function FreeCard({ phase, disabledStructure, pending, onEdit, onRemove, ...step
   // Horizontal axis only: the y offset is dropped instead of adding @dnd-kit/modifiers.
   const style = { transform: transform ? `translate3d(${transform.x}px, 0, 0)` : undefined, transition };
   return (
-    <Card ref={setNodeRef} style={style} $pending={pending} data-testid={`phase-card-${phase.key}`}>
-      <Head>
-        <Handle
+    <Card
+      as="li"
+      ref={setNodeRef}
+      style={style}
+      $pending={pending}
+      $gap={2}
+      $padding={2}
+      $radius="md"
+      data-testid={`phase-card-${phase.key}`}
+    >
+      <Row $gap={1} $wrap={false} $align="center" $minWidth={0}>
+        <DragHandle
           ref={setActivatorNodeRef}
-          type="button"
           {...attributes}
           {...listeners}
           aria-label={`Reordenar ${phase.name}`}
           aria-disabled={disabled}
         >
           <GripVertical size={14} aria-hidden />
-        </Handle>
-        <Title title={phase.name}>{phase.name}</Title>
+        </DragHandle>
+        <Text as="strong" $truncate title={phase.name} style={{ flex: 1 }}>
+          {phase.name}
+        </Text>
         <AutoAdvanceIcon phase={phase} />
         <HandoffIcons phase={phase} />
         <Button type="button" $variant="ghost" aria-label={`Editar ${phase.name}`} disabled={pending} onClick={() => onEdit(phase)}>
           <Pencil size={14} />
         </Button>
         <MoreMenu phase={phase} disabled={disabled} onRemove={() => onRemove(phase)} />
-      </Head>
-      {phase.description && <Description>{phase.description}</Description>}
+      </Row>
+      {phase.description && <Muted $clamp>{phase.description}</Muted>}
       <PhaseSteps phase={phase} disabled={pending} {...steps} />
     </Card>
   );
@@ -294,19 +261,21 @@ function FixedCard({
 }: StepProps & Pick<CardProps, 'phase' | 'onEdit'> & { noun: RowNoun }) {
   const fixedLabel = `${noun.one[0]!.toUpperCase()}${noun.one.slice(1)} fixa`;
   return (
-    <Card data-testid={`phase-card-${phase.key}`}>
-      <Head>
+    <Card as="li" $gap={2} $padding={2} $radius="md" data-testid={`phase-card-${phase.key}`}>
+      <Row $gap={1} $wrap={false} $align="center" $minWidth={0}>
         <LockIcon role="img" aria-label={fixedLabel} title={fixedLabel}>
           <Lock size={14} aria-hidden />
         </LockIcon>
-        <Title title={phase.name}>{phase.name}</Title>
+        <Text as="strong" $truncate title={phase.name} style={{ flex: 1 }}>
+          {phase.name}
+        </Text>
         <AutoAdvanceIcon phase={phase} />
         <HandoffIcons phase={phase} />
         <Button type="button" $variant="ghost" aria-label={`Editar ${phase.name}`} onClick={() => onEdit(phase)}>
           <Pencil size={14} />
         </Button>
-      </Head>
-      {phase.description && <Description>{phase.description}</Description>}
+      </Row>
+      {phase.description && <Muted $clamp>{phase.description}</Muted>}
       <PhaseSteps phase={phase} disabled={false} {...steps} />
     </Card>
   );

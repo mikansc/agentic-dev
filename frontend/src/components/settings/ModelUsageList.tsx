@@ -1,14 +1,5 @@
-import styled from 'styled-components';
 import type { CatalogModelUsage } from '../../types/api';
-
-const List = styled.ul`
-  margin: 0;
-  padding-left: ${({ theme }) => theme.space(4)};
-  font-size: 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`;
+import { BulletList, Text } from '../ui';
 
 /** The agents of a model grouped by project, in the order of the API. */
 export function ModelUsageList({ usages }: { usages: CatalogModelUsage[] }) {
@@ -19,12 +10,12 @@ export function ModelUsageList({ usages }: { usages: CatalogModelUsage[] }) {
     else projects.set(project_id, { name: project_name, agents: [agent_name] });
   }
   return (
-    <List aria-label="Agentes afetados">
+    <BulletList $gap={1} aria-label="Agentes afetados">
       {[...projects].map(([id, { name, agents }]) => (
-        <li key={id}>
-          <strong>{name}:</strong> {agents.join(', ')}
-        </li>
+        <Text as="li" key={id}>
+          <Text $weight={600}>{name}:</Text> {agents.join(', ')}
+        </Text>
       ))}
-    </List>
+    </BulletList>
   );
 }

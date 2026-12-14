@@ -7,7 +7,19 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView, type AgentCatalogView } from '../../services/preferences';
 import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
-import { Badge, Button, ErrorText, Muted, Panel, Row, SearchInput, SectionHeader, SegmentedControl, Stack } from '../ui';
+import {
+  Badge,
+  Button,
+  ErrorText,
+  InsetCard,
+  Muted,
+  Panel,
+  Row,
+  SearchInput,
+  SectionHeader,
+  SegmentedControl,
+  Stack,
+} from '../ui';
 import { AgentForm } from './AgentForm';
 import { filterAgents } from './agentSearch';
 
@@ -30,23 +42,6 @@ const List = styled.ul<{ $view: ViewMode }>`
   @media (max-width: 760px) {
     grid-template-columns: minmax(0, 1fr);
   }
-`;
-
-const Item = styled.li`
-  display: flex;
-  align-items: flex-start;
-  gap: ${({ theme }) => theme.space(3)};
-  padding: ${({ theme }) => theme.space(3)};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  background: ${({ theme }) => theme.colors.surfaceRaised};
-  > .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
-  &[data-view='grid'] {
-    flex-direction: column;
-    > .info { width: 100%; }
-    > .actions { align-self: flex-end; }
-  }
-  > .actions { display: flex; gap: ${({ theme }) => theme.space(1)}; }
 `;
 
 export function CanWriteBadge() {
@@ -84,8 +79,16 @@ function AgentItem({
   view: ViewMode;
 }) {
   return (
-    <Item data-testid={`agent-${agent.name}`} data-view={view}>
-      <div className="info">
+    <InsetCard
+      as="li"
+      data-testid={`agent-${agent.name}`}
+      data-view={view}
+      $row={view === 'list'}
+      $align={view === 'list' ? 'flex-start' : undefined}
+      $gap={3}
+      $radius="sm"
+    >
+      <Stack $gap={1} style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
         <Row $gap={2}>
           <strong>{agent.name}</strong>
           {agent.can_write && <CanWriteBadge />}
@@ -106,8 +109,8 @@ function AgentItem({
             Não é possível excluir: usado em {blockedBy.map(usageLabel).join(', ')}. Remova-o desses pipelines primeiro.
           </ErrorText>
         )}
-      </div>
-      <div className="actions">
+      </Stack>
+      <Row $gap={1} $wrap={false} $justify="flex-end">
         <Button $variant="ghost" onClick={onEdit} aria-label={`Editar ${agent.name}`}>
           <Pencil size={14} />
         </Button>
@@ -117,8 +120,8 @@ function AgentItem({
         <Button $variant="ghost" onClick={onDelete} disabled={deleting} aria-label={`Excluir ${agent.name}`}>
           <Trash2 size={14} />
         </Button>
-      </div>
-    </Item>
+      </Row>
+    </InsetCard>
   );
 }
 

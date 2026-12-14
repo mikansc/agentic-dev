@@ -1,39 +1,5 @@
-import styled, { css } from 'styled-components';
 import { useOperationsSummary } from '../../hooks/useOperationsSummary';
-import { StatusDotBadge } from '../ui';
-
-const Strip = styled.div<{ $panel?: boolean }>`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(3)};
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-  ${({ $panel, theme }) =>
-    $panel &&
-    css`
-      gap: ${theme.space(5)};
-      padding: ${theme.space(3)} ${theme.space(4)};
-      border: 1px solid ${theme.colors.border};
-      border-radius: ${theme.radii.md};
-      background: ${theme.colors.surface};
-    `}
-`;
-
-/** The figure inside each indicator: bigger than the label, monospaced digits via the parent. */
-const Value = styled.span`
-  font-size: ${({ theme }) => theme.fontSize.base};
-  font-weight: 600;
-  color: ${({ theme }) => theme.colors.text};
-`;
-
-const Tokens = styled.span`
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: ${({ theme }) => theme.fontSize.xs};
-  color: ${({ theme }) => theme.colors.textMuted};
-`;
+import { Panel, Row, StatusDotBadge, Text } from '../ui';
 
 /** Coarse thousand/million formatting so the strip keeps a stable width. */
 export function formatTokens(total: number): string {
@@ -67,31 +33,68 @@ export function OperationsStrip({ projectId, connected, panel = false }: Props) 
   // Reduce non-actionable content: an all-zero board reads as one quiet line, not three loud zeros (FR-015).
   const idle = counts.running === 0 && counts.queued === 0 && counts.failed === 0;
 
-  return (
-    <Strip $panel={panel} role="status" aria-live="polite" aria-atomic="false" aria-label="Estado operacional">
+  const regionProps = {
+    role: 'status' as const,
+    'aria-live': 'polite' as const,
+    'aria-atomic': false,
+    'aria-label': 'Estado operacional',
+  };
+
+  const content = (
+    <>
       {idle ? (
         <StatusDotBadge $tone="neutral">Sem atividade</StatusDotBadge>
       ) : (
         <>
           <StatusDotBadge $tone={counts.running > 0 ? 'info' : 'neutral'} $pulse={counts.running > 0}>
-            <Value>{counts.running}</Value>&nbsp;em execução
+            <Text $size="base" $weight={600} $numeric>
+              {counts.running}
+            </Text>
+            &nbsp;em execução
           </StatusDotBadge>
           <StatusDotBadge $tone={counts.queued > 0 ? 'warning' : 'neutral'}>
-            <Value>{counts.queued}</Value>&nbsp;na fila
+            <Text $size="base" $weight={600} $numeric>
+              {counts.queued}
+            </Text>
+            &nbsp;na fila
           </StatusDotBadge>
           <StatusDotBadge $tone={counts.failed > 0 ? 'danger' : 'neutral'}>
-            <Value>{counts.failed}</Value>&nbsp;com falha
+            <Text $size="base" $weight={600} $numeric>
+              {counts.failed}
+            </Text>
+            &nbsp;com falha
           </StatusDotBadge>
         </>
       )}
-      <Tokens>
-        <Value>{formatTokens(tokens)}</Value> tokens hoje
-      </Tokens>
+      <Row $gap={1} $align="center" $wrap={false}>
+        <Text $size="base" $weight={600} $numeric>
+          {formatTokens(tokens)}
+        </Text>
+        <Text $size="xs" $tone="muted">
+          tokens hoje
+        </Text>
+      </Row>
       {connection !== undefined && (
         <StatusDotBadge $tone={connection ? 'success' : 'warning'}>
           {connection ? 'Ao vivo' : 'Reconectando…'}
         </StatusDotBadge>
       )}
-    </Strip>
+    </>
+  );
+
+  if (panel) {
+    return (
+      <Panel $padding={4} {...regionProps}>
+        <Row $gap={5} $align="center">
+          {content}
+        </Row>
+      </Panel>
+    );
+  }
+
+  return (
+    <Row $gap={3} $align="center" {...regionProps}>
+      {content}
+    </Row>
   );
 }

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import { RecentActivity } from './RecentActivity';
 import type { ActivityItem } from '../../types/api';
@@ -29,10 +29,14 @@ describe('RecentActivity', () => {
     );
     expect(screen.getByText('Add login endpoint')).toBeInTheDocument();
     expect(screen.getByText('Fix timeout')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Add login endpoint/ })).toHaveAttribute('href', '/projects/p1/board');
-    expect(screen.getByRole('link', { name: /Fix timeout/ })).toHaveAttribute('href', '/projects/p2/board');
-    expect(screen.getByText('Em execução')).toBeInTheDocument();
-    expect(screen.getByText('Falhou')).toBeInTheDocument();
+    const running = screen.getByRole('link', { name: /Add login endpoint/ });
+    const failed = screen.getByRole('link', { name: /Fix timeout/ });
+    expect(running).toHaveAttribute('href', '/projects/p1/board');
+    expect(failed).toHaveAttribute('href', '/projects/p2/board');
+    // The whole row is the link, so the state badge stays inside it.
+    expect(within(running).getByText('Em execução')).toBeInTheDocument();
+    expect(within(failed).getByText('Falhou')).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
   });
 
   it('shows an empty state with no activity', () => {
