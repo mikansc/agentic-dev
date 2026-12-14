@@ -497,7 +497,7 @@ async def test_job_without_a_usable_project_fails(repo: Path, field: str, value:
 
 async def test_epic_job_with_a_missing_clone_fails_before_any_git_call(tmp_path: Path) -> None:
     rec = Recorder()
-    await Executor(tmp_path / "code", rec).run_epic_job(epic_job("check_pr"))
+    await Executor(tmp_path / "code", rec).run_epic_job(epic_job("prepare"))
     [finished] = rec.of("EPIC_FINISHED")
     assert finished["status"] == "failed" and finished["error"].startswith("Repositório não encontrado em")
 
@@ -573,7 +573,7 @@ async def test_a_job_without_usable_project_data_is_not_a_clone_removal(
 async def test_an_epic_job_with_the_clone_gone_is_reported_too(tmp_path: Path) -> None:
     rec = Recorder()
     executor, misses = _reporting_executor(tmp_path / "code", rec)
-    await executor.run_epic_job(epic_job("check_pr"))
+    await executor.run_epic_job(epic_job("prepare"))
     assert rec.of("EPIC_FINISHED")[0]["error_code"] == "clone_missing"
     assert [call[2] for call in misses.calls] == ["missing"]
 
@@ -1741,7 +1741,7 @@ def test_ignored_message_does_not_acquire_the_inhibitor(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "job",
-    [pytest.param(card_job([{"name": "A"}]), id="card"), pytest.param(epic_job("check_pr"), id="epic"),
+    [pytest.param(card_job([{"name": "A"}]), id="card"), pytest.param(epic_job("prepare"), id="epic"),
      pytest.param(discover_job(), id="discover")],
 )
 async def test_each_dispatch_kind_acquires_on_the_first_job_and_releases_on_the_last(

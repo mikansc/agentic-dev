@@ -199,55 +199,13 @@ async def test_gh_failure_fails_the_job(repo: Path, remote: Path, tmp_path: Path
     assert result["status"] == "failed" and "Resource not accessible" in result["error"]
 
 
-def feature_pr(fake_gh: FakeGh, state: str = "OPEN", merged_at: str | None = None) -> None:
-    fake_gh.update(
-        prs={
-            BRANCH: {"url": "https://github.com/acme/demo/pull/9", "state": state, "draft": True, "base": "main",
-                     "title": "Épico: Auth", "body": "Rascunho", "mergedAt": merged_at}
-        }
-    )
-
-
-async def test_finalize_pr_edits_the_body_and_marks_ready_without_a_slot(
-    repo: Path, tmp_path: Path, fake_gh: FakeGh
-) -> None:
-    feature_pr(fake_gh)
+@pytest.mark.parametrize("action", ["finalize_pr", "check_pr"])
+async def test_removed_pr_actions_are_rejected(repo: Path, tmp_path: Path, action: str) -> None:
     rec = Recorder()
-    runner = executor(repo, tmp_path, rec)
-    # Every slot is taken: finalize_pr still runs (feature PR bookkeeping takes no slot).
-    await runner.slots.acquire()
-    await asyncio.wait_for(
-        runner.run_epic_job(epic_job("finalize_pr", pr={"title": "Épico: Auth", "body": "## Relatório"})), timeout=10
-    )
+    await executor(repo, tmp_path, rec).run_epic_job(epic_job(action))
     result = finished(rec)
-    assert (result["status"], result["pr_url"], result["pr_state"]) == ("success", "https://github.com/acme/demo/pull/9", "open")
-    pr = fake_gh.prs[BRANCH]
-    assert (pr["body"], pr["draft"]) == ("## Relatório", False)
-    assert not runner.worktrees_of(PROJECT_ID, repo).epic_path("e-1").exists()
-
-
-@pytest.mark.parametrize(
-    ("state", "merged_at", "expected"),
-    [("OPEN", None, "open"), ("CLOSED", None, "closed"), ("MERGED", "2026-11-02T12:00:00Z", "merged")],
-)
-async def test_check_pr_reads_the_feature_pr_state_without_a_worktree(
-    repo: Path, tmp_path: Path, fake_gh: FakeGh, state: str, merged_at: str | None, expected: str
-) -> None:
-    feature_pr(fake_gh, state, merged_at)
-    rec = Recorder()
-    runner = executor(repo, tmp_path, rec)
-    await runner.slots.acquire()
-    await asyncio.wait_for(runner.run_epic_job(epic_job("check_pr")), timeout=10)
-    result = finished(rec)
-    assert (result["status"], result["pr_state"], result["pr_url"]) == ("success", expected, "https://github.com/acme/demo/pull/9")
-    assert not runner.worktrees_of(PROJECT_ID, repo).epic_path("e-1").exists()
-    assert ["pr", "view", BRANCH, "--json", "state,mergedAt,url"] in fake_gh.calls
-
-
-async def test_check_pr_without_a_pr_fails(repo: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
-    rec = Recorder()
-    await executor(repo, tmp_path, rec).run_epic_job(epic_job("check_pr"))
-    assert finished(rec)["status"] == "failed"
+    assert result["status"] == "failed"
+    assert action in str(result["error"])
 
 
 def test_card_generation_prompt() -> None:
@@ -302,22 +260,24 @@ async def test_cancelled_generation_is_reported(repo: Path, remote: Path, tmp_pa
     assert runner.slots.active == 0
 
 
-async def test_epic_actions_ask_for_the_size_after_epic_finished(repo: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
-    """D13: also after the feature PR bookkeeping, which takes no slot."""
-    feature_pr(fake_gh)
+async def test_epic_actions_ask_for_the_size_after_epic_finished(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    """D13: epic actions report clone size after EPIC_FINISHED."""
     rec = Recorder()
     runner = executor(repo, tmp_path, rec)
     calls: list[tuple[str, Path]] = []
     runner.on_clone_used = lambda project_id, clone: calls.append((project_id, clone))
-    await runner.run_epic_job(epic_job("check_pr"))
+    await runner.run_epic_job(prepare_job())
     assert finished(rec)["status"] == "success" and calls == [(PROJECT_ID, repo)]
 
 
-async def test_partial_clone_is_noted_in_the_epic_job_log(repo: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+async def test_partial_clone_is_noted_in_the_epic_job_log(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
     """D14: informative line, the action runs as usual."""
     git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
-    feature_pr(fake_gh)
     rec = Recorder()
-    await executor(repo, tmp_path, rec).run_epic_job(epic_job("check_pr"))
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job())
     assert finished(rec)["status"] == "success"
     assert "Clone parcial (blob:none)" in rec.output()
