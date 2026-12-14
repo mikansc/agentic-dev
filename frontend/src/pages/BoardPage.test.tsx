@@ -174,15 +174,15 @@ describe('BoardPage', () => {
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b2', 'e1'));
     await user.click(screen.getByRole('button', { name: 'Remover filtro do épico' }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
-    expect(await screen.findByRole('button', { name: 'Épico: Todos' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Épico: Todos os épicos' })).toBeInTheDocument();
   });
 
   it('chooses an epic from the selector, writing it to the URL and filtering the board (D3)', async () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render();
-    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
-    await user.click(screen.getByRole('menuitem', { name: auth.title }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos os épicos' }));
+    await user.click(screen.getByRole('option', { name: auth.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
     expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', 'e1'));
@@ -192,17 +192,17 @@ describe('BoardPage', () => {
     const listEpics = vi.spyOn(api, 'listEpics').mockResolvedValue([auth, billing]);
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render();
-    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos os épicos' }));
     expect(listEpics).toHaveBeenCalledTimes(1);
 
-    await user.type(screen.getByRole('searchbox', { name: 'Buscar épico' }), 'github');
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+    await user.type(screen.getByRole('searchbox', { name: 'Buscar em Épico: Todos os épicos' }), 'github');
+    expect(screen.getAllByRole('option').map((item) => item.textContent?.trim())).toEqual([
       'Todos os épicos',
       auth.title,
     ]);
     expect(listEpics).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole('menuitem', { name: auth.title }));
+    await user.click(screen.getByRole('option', { name: auth.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
     expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
     expect(listEpics).toHaveBeenCalledTimes(1);
@@ -213,8 +213,8 @@ describe('BoardPage', () => {
     const planning = makeEpicSummary({ id: 'planning', title: 'Em planejamento', cards_total: 0 });
     vi.spyOn(api, 'listEpics').mockResolvedValue([billing, archived, planning, auth]);
     render();
-    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos os épicos' }));
+    expect(screen.getAllByRole('option').map((item) => item.textContent?.trim())).toEqual([
       'Todos os épicos',
       auth.title,
       billing.title,
@@ -226,9 +226,9 @@ describe('BoardPage', () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
     render('/projects/p1/board?epic=e1');
     await user.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
-    await user.click(screen.getByRole('menuitem', { name: 'Todos os épicos' }));
+    await user.click(screen.getByRole('option', { name: 'Todos os épicos' }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
-    expect(await screen.findByRole('button', { name: 'Épico: Todos' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Épico: Todos os épicos' })).toBeInTheDocument();
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', undefined));
   });
 
@@ -238,12 +238,12 @@ describe('BoardPage', () => {
       makeEpic(id === billing.id ? { id: billing.id, title: billing.title } : { id: auth.id, title: auth.title }),
     );
     renderWithBack();
-    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
-    await user.click(screen.getByRole('menuitem', { name: auth.title }));
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos os épicos' }));
+    await user.click(screen.getByRole('option', { name: auth.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
 
     await user.click(await screen.findByRole('button', { name: `Épico: ${auth.title}` }));
-    await user.click(screen.getByRole('menuitem', { name: billing.title }));
+    await user.click(screen.getByRole('option', { name: billing.title }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e2'));
 
     await user.click(screen.getByRole('button', { name: 'Voltar' }));
@@ -269,8 +269,8 @@ describe('BoardPage', () => {
     const trigger = await screen.findByRole('button', { name: 'Épico: Épico antigo' });
     await waitFor(() => expect(api.getBoard).toHaveBeenCalledWith('p1', 'b1', 'gone'));
     await user.click(trigger);
-    expect(screen.queryByRole('menuitem', { name: 'Épico antigo' })).not.toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Todos os épicos' })).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('option', { name: 'Épico antigo' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Todos os épicos' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('keeps the selector visible with only "Todos os épicos" without active epics', async () => {
@@ -279,8 +279,8 @@ describe('BoardPage', () => {
       makeEpicSummary({ id: 'old', title: 'Arquivado', cards_total: 2, archived_at: '2026-10-25T10:00:00Z' }),
     ]);
     render();
-    await user.click(await screen.findByRole('button', { name: 'Épico: Todos' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Todos os épicos']);
+    await user.click(await screen.findByRole('button', { name: 'Épico: Todos os épicos' }));
+    expect(screen.getAllByRole('option').map((item) => item.textContent?.trim())).toEqual(['Todos os épicos']);
   });
 });
 
