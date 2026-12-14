@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectPath, RUNNER_PATH, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
+import { Backdrop, Dialog, ListboxOption } from '../ui';
 import { useShell } from './ShellContext';
 
 interface PaletteItem {
@@ -15,26 +16,6 @@ interface PaletteItem {
   to?: string;
   run?: () => void;
 }
-
-const Overlay = styled.div`
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 12vh;
-  background: ${({ theme }) => theme.colors.backdrop};
-  z-index: ${({ theme }) => theme.zIndex.modal};
-`;
-
-const Panel = styled.div`
-  width: min(560px, 92vw);
-  overflow: hidden;
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  background: ${({ theme }) => theme.colors.surface};
-  box-shadow: ${({ theme }) => theme.shadow};
-`;
 
 const Search = styled.input`
   width: 100%;
@@ -53,18 +34,6 @@ const List = styled.ul`
   padding: 4px;
   max-height: 320px;
   overflow-y: auto;
-`;
-
-const Item = styled.li<{ $active: boolean }>`
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: ${({ theme }) => theme.space(3)};
-  padding: 8px ${({ theme }) => theme.space(3)};
-  border-radius: ${({ theme }) => theme.radii.sm};
-  cursor: pointer;
-  background: ${({ theme, $active }) => ($active ? theme.colors.primaryMuted : 'transparent')};
-  color: ${({ theme }) => theme.colors.text};
 `;
 
 const Hint = styled.span`
@@ -180,11 +149,12 @@ export function CommandPalette({ open, onClose }: Props) {
   };
 
   return (
-    <Overlay onMouseDown={onClose}>
-      <Panel
+    <Backdrop $placement="top" onMouseDown={onClose}>
+      <Dialog
         role="dialog"
         aria-modal="true"
         aria-label="Paleta de comandos"
+        $maxWidth={560}
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
       >
@@ -207,7 +177,8 @@ export function CommandPalette({ open, onClose }: Props) {
             <Empty>Nada encontrado</Empty>
           ) : (
             filtered.map((item, index) => (
-              <Item
+              <ListboxOption
+                as="li"
                 key={item.id}
                 id={optionId(index)}
                 role="option"
@@ -222,11 +193,11 @@ export function CommandPalette({ open, onClose }: Props) {
                 <span>{item.label}</span>
                 {item.kind === 'project' && <Hint>{item.hint}</Hint>}
                 {item.kind === 'action' && <Kind>comando</Kind>}
-              </Item>
+              </ListboxOption>
             ))
           )}
         </List>
-      </Panel>
-    </Overlay>
+      </Dialog>
+    </Backdrop>
   );
 }

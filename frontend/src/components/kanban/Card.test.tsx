@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
@@ -21,10 +21,14 @@ function client(): QueryClient {
 }
 
 describe('CardContent', () => {
-  it('shows the epic icon with its title as tooltip', () => {
+  it('shows the epic icon with an accessible tooltip instead of the native title', async () => {
     renderWithProviders(<CardContent card={makeCard({ epic_id: 'e1', epic_title: 'Auth' })} />, client());
     const icon = screen.getByLabelText('Épico: Auth');
-    expect(icon).toHaveAttribute('title', 'Épico: Auth');
+    expect(icon).not.toHaveAttribute('title');
+
+    fireEvent.focus(icon.parentElement as HTMLElement);
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Épico: Auth');
   });
 
   it('falls back to a generic label without the epic title', () => {

@@ -9,8 +9,8 @@ export const ChatBubbleSurface = styled.div<{ $mine?: boolean }>`
   max-width: min(720px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
+  gap: ${({ theme }) => theme.space(1.5)};
+  padding: ${({ theme }) => `${theme.space(2.5)} ${theme.space(3.5)}`};
   border-radius: ${({ theme }) => theme.radii.md};
   border: 1px solid ${({ theme }) => theme.colors.border};
   ${({ $mine = false, theme }) =>

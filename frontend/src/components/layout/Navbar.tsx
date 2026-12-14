@@ -19,7 +19,7 @@ const Bar = styled.header`
   padding: 0 ${({ theme }) => theme.space(4)};
   background: ${({ theme }) => theme.colors.surface};
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
-  z-index: 30;
+  z-index: ${({ theme }) => theme.zIndex.navbar};
   min-width: 0;
   @media (max-width: ${NAVBAR_NARROW_MAX}px) {
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -50,12 +50,12 @@ const End = styled.div`
 const Brand = styled(Link)`
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: ${({ theme }) => theme.space(2)};
   justify-self: start;
   min-width: 0;
   max-width: 100%;
   font-weight: 700;
-  font-size: 15px;
+  font-size: ${({ theme }) => theme.fontSize.lg};
   color: ${({ theme }) => theme.colors.text};
   text-decoration: none;
   white-space: nowrap;

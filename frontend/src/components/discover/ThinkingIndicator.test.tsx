@@ -1,10 +1,13 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { discoverLogStore } from '../../hooks/useDiscoverLog';
 import { makeIdeaTurn, renderWithProviders } from '../../test/utils';
 import { ThinkingIndicator } from './ThinkingIndicator';
 
 const render = (turn = makeIdeaTurn()) =>
   renderWithProviders(<ThinkingIndicator ideaId="i1" turn={turn} onCancel={vi.fn()} />);
+
+beforeEach(() => discoverLogStore.clear('i1'));
 
 describe('ThinkingIndicator', () => {
   it('shows the agent thinking while the turn runs', () => {
@@ -30,5 +33,17 @@ describe('ThinkingIndicator', () => {
     expect(status).toHaveTextContent('Aguardando o clone do projeto');
     expect(status).not.toHaveTextContent('Pensando');
     expect(screen.getByRole('button', { name: /Interromper/ })).toBeEnabled();
+  });
+
+  it('keeps the live activity in a native disclosure (D17)', () => {
+    const turn = makeIdeaTurn();
+    discoverLogStore.append('i1', { turn_id: turn.id, chunk: 'linha 1' });
+    const { container } = render(turn);
+
+    const summary = screen.getByText('Atividade (1)');
+    expect(summary.tagName).toBe('SUMMARY');
+    expect(summary.closest('details')).not.toBeNull();
+    expect(container.querySelector('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('linha 1')).toBeInTheDocument();
   });
 });

@@ -1,39 +1,10 @@
 import { ExternalLink, FileCheck2, FileText, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import styled from 'styled-components';
 import { epicPath, ideaReviewPath } from '../../routes/paths';
 import type { Idea } from '../../types/api';
-import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText } from '../ui';
+import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText, Panel, Row } from '../ui';
 import { formatDate } from '../tokens/TokenList';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
-
-const Card = styled.aside`
-  grid-area: side;
-  display: flex;
-  flex-direction: column;
-  gap: ${({ theme }) => theme.space(3)};
-  background: ${({ theme }) => theme.colors.surface};
-  border: 1px solid ${({ theme }) => theme.colors.border};
-  border-radius: ${({ theme }) => theme.radii.md};
-  padding: ${({ theme }) => theme.space(4)};
-  position: sticky;
-  top: 0;
-  align-self: start;
-  max-height: calc(100dvh - 52px - ${({ theme }) => theme.space(10)});
-  overflow-y: auto;
-
-  @media (max-width: 900px) {
-    position: static;
-    max-height: none;
-    overflow-y: visible;
-  }
-`;
-
-const Actions = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(2)};
-`;
 
 interface Props {
   idea: Idea;
@@ -55,7 +26,19 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
   // The dialog stays outside the sticky card: sticky creates a stacking context that would trap the overlay.
   return (
     <>
-      <Card aria-label="Detalhes da ideia">
+      <Panel
+        as="aside"
+        aria-label="Detalhes da ideia"
+        $gap={3}
+        style={{
+          gridArea: 'side',
+          position: 'sticky',
+          top: 0,
+          alignSelf: 'start',
+          maxHeight: 'calc(100dvh - 52px - 40px)',
+          overflowY: 'auto',
+        }}
+      >
         <IdeaStatusBadge status={idea.status} />
         <DescriptionList>
           <dt>Criada em</dt>
@@ -68,7 +51,7 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
           </dd>
         </DescriptionList>
         {hasActions && (
-          <Actions>
+          <Row $gap={2}>
             {refining && idea.draft && (
               <ButtonLink to={ideaReviewPath(idea.project_id, idea.id)}>
                 <FileText size={14} aria-hidden /> Revisar PRD
@@ -98,10 +81,10 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
                 )}
               </>
             )}
-          </Actions>
+          </Row>
         )}
         {!confirming && discardError && <ErrorText role="alert">{discardError}</ErrorText>}
-      </Card>
+      </Panel>
       {confirming && (
         <ConfirmDialog
           title="Descartar ideia?"

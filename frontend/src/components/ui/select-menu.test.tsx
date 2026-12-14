@@ -1,6 +1,10 @@
-import { screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import { type ReactElement, type ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import { ServerStyleSheet, ThemeProvider } from 'styled-components';
+import { theme } from '../../styles/theme';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { SelectMenu } from './select-menu';
+import { ListboxOption, MenuAnchor, MenuTrigger, SelectMenu } from './select-menu';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -18,6 +22,18 @@ const pinnedOptions = [
   { value: 'a', label: 'Kanban' },
   { value: 'b', label: 'Speckit' },
 ];
+
+function cssOf(ui: ReactElement) {
+  const sheet = new ServerStyleSheet();
+  try {
+    renderToString(sheet.collectStyles(<ThemeProvider theme={theme}>{ui}</ThemeProvider>));
+    return sheet.getStyleTags();
+  } finally {
+    sheet.seal();
+  }
+}
+
+const themed = (ui: ReactNode) => <ThemeProvider theme={theme}>{ui}</ThemeProvider>;
 
 describe('SelectMenu', () => {
   it('shows the selected label and opens a listbox on click', async () => {
@@ -146,5 +162,75 @@ describe('SelectMenu', () => {
     expect(search).toHaveFocus();
     await user.keyboard('{ArrowUp}');
     expect(screen.getByRole('option', { name: /Speckit/ })).toHaveFocus();
+  });
+});
+
+describe('MenuAnchor', () => {
+  it('positions the anchor and keeps it from overflowing its container', () => {
+    const css = cssOf(<MenuAnchor>conteúdo</MenuAnchor>);
+
+    expect(css).toContain('position:relative');
+    expect(css).toContain('min-width:0');
+  });
+});
+
+describe('MenuTrigger', () => {
+  it.each([
+    { label: 'automatic width', props: {}, width: 'width:auto' },
+    { label: 'numeric width', props: { $width: 240 }, width: 'width:240px' },
+    { label: 'CSS width', props: { $width: '18rem' }, width: 'width:18rem' },
+    { label: 'full width', props: { $fullWidth: true, $width: 240 }, width: 'width:100%' },
+  ])('renders the $label', ({ props, width }) => {
+    const css = cssOf(<MenuTrigger {...props}>Abrir</MenuTrigger>);
+
+    expect(css).toContain(width);
+  });
+
+  it('does not leak the transient width props to the DOM', () => {
+    render(
+      themed(
+        <MenuTrigger $width={240} $fullWidth>
+          Abrir
+        </MenuTrigger>,
+      ),
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Abrir' });
+    expect(trigger).not.toHaveAttribute('$width');
+    expect(trigger).not.toHaveAttribute('$fullWidth');
+  });
+});
+
+describe('ListboxOption', () => {
+  it('is a button by default and highlights only when $active is set', () => {
+    const inactive = cssOf(<ListboxOption>Opção</ListboxOption>);
+    const active = cssOf(
+      <ListboxOption $active>Opção</ListboxOption>,
+    );
+
+    expect(inactive).toContain('background:transparent');
+    expect(active).toContain('background:rgba(108, 140, 255, 0.14)');
+  });
+
+  it('renders as a list item when the listbox is a semantic list', () => {
+    render(
+      themed(
+        <ul>
+          <ListboxOption as="li" role="option" aria-selected>
+            Opção
+          </ListboxOption>
+        </ul>,
+      ),
+    );
+
+    const option = screen.getByRole('option', { name: 'Opção' });
+    expect(option.tagName).toBe('LI');
+    expect(option).not.toHaveAttribute('type');
+  });
+
+  it('does not leak the transient $active prop to the DOM', () => {
+    render(themed(<ListboxOption $active>Opção</ListboxOption>));
+
+    expect(screen.getByRole('button', { name: 'Opção' })).not.toHaveAttribute('$active');
   });
 });

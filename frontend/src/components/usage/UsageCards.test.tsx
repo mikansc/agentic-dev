@@ -1,8 +1,14 @@
 import { screen } from '@testing-library/react';
-import { renderWithProviders } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeUsageSummary } from '../../test/usage';
-import { MIXED_TOTAL_NOTE } from './labels';
+import { ESTIMATE_HINT, MIXED_TOTAL_NOTE } from './labels';
 import { UsageCards } from './UsageCards';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
 
 describe('UsageCards', () => {
   it('shows a note under the total when CLI and calculated costs are mixed', () => {
@@ -21,5 +27,16 @@ describe('UsageCards', () => {
     const { totals } = makeUsageSummary();
     renderWithProviders(<UsageCards totals={totals} />);
     expect(screen.queryByText(MIXED_TOTAL_NOTE)).not.toBeInTheDocument();
+  });
+
+  it('explains the estimate with the Tooltip instead of a native title', async () => {
+    const { totals } = makeUsageSummary();
+    renderWithProviders(<UsageCards totals={totals} />);
+
+    const icon = screen.getAllByRole('img', { name: ESTIMATE_HINT })[0]!;
+    expect(icon).not.toHaveAttribute('title');
+
+    await user.hover(icon);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(ESTIMATE_HINT);
   });
 });
