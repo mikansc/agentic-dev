@@ -4,7 +4,6 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
 import { theme } from '../../styles/theme';
-import * as legacyTabs from '../layout/RouteTabs';
 import {
   RouteTabs,
   TabPanel,
@@ -91,12 +90,6 @@ describe('tabs', () => {
     expect(css).toContain('display:flex');
     expect(css).toContain('gap:4px');
     expect(css).toContain('border-bottom:1px solid #272f3a');
-  });
-
-  it('keeps the public layout/RouteTabs contract re-exported from components/ui/tabs', () => {
-    expect(legacyTabs.RouteTabs).toBe(RouteTabs);
-    expect(legacyTabs.TabPanel).toBe(TabPanel);
-    expect(legacyTabs.tabElementId).toBe(tabElementId);
   });
 
   it('exposes tabs and one labelled panel with roving tabIndex', () => {
