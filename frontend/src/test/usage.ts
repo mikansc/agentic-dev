@@ -9,6 +9,7 @@ export function makeUsageAgent(overrides: Partial<UsageAgentRow> = {}): UsageAge
     name: 'Implementer',
     project_id: 'p1',
     project_name: 'Alpha',
+    is_global: false,
     deleted: false,
     cost_usd: 7.1,
     tokens: tokens(4000),

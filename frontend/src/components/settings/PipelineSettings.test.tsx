@@ -109,4 +109,88 @@ describe('PipelineSettings', () => {
       expect(save.mock.calls[0]![1].discover).toEqual([]);
     });
   });
+
+  describe('Global agents', () => {
+    const localRev = makeAgent({ id: 'local-rev', name: 'Reviewer', is_global: false });
+    const globalRev = makeAgent({ id: 'global-rev', name: 'Reviewer', is_global: true, project_id: null });
+    const globalWriter = makeAgent({
+      id: 'global-writer',
+      name: 'Global Coder',
+      is_global: true,
+      project_id: null,
+      can_write: true,
+      skills: ['git'],
+    });
+    const globalCmd = makeAgent({
+      id: 'global-cmd',
+      name: 'Global Script',
+      is_global: true,
+      project_id: null,
+      command: 'make check',
+    });
+
+    it('disambiguates local and global homonyms, keeps compatibility filters, and saves global agents', async () => {
+      const save = mockApi(emptyPipeline(), [localRev, globalRev, globalWriter, globalCmd]);
+      renderPage('/projects/p1/settings/pipelines/discover');
+
+      const discoverSelect = await screen.findByLabelText('Agente de Discover');
+      expect(within(discoverSelect).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'Nenhum',
+        'Reviewer',
+        'Reviewer (Global)',
+      ]);
+
+      await user.selectOptions(discoverSelect, 'local-rev');
+      expect(screen.queryByText('Global')).not.toBeInTheDocument();
+
+      await user.selectOptions(discoverSelect, 'global-rev');
+      expect(screen.getByText('Global')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('tab', { name: 'Refinamento técnico' }));
+      const technicalSelect = await screen.findByLabelText('Agente de refinamento técnico');
+      expect(within(technicalSelect).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'Nenhum',
+        'Reviewer',
+        'Reviewer (Global)',
+      ]);
+      await user.selectOptions(technicalSelect, 'global-rev');
+
+      await user.click(screen.getByRole('tab', { name: 'Geração de cards' }));
+      const generationSelect = await screen.findByLabelText('Agente de geração de cards');
+      expect(within(generationSelect).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'Nenhum',
+        'Reviewer',
+        'Reviewer (Global)',
+        'Global Coder (Global)',
+        'Global Script (Global)',
+      ]);
+      await user.selectOptions(generationSelect, 'global-writer');
+      expect(screen.getByText('Global')).toBeInTheDocument();
+      expect(screen.getByText('pode gravar')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /salvar pipeline/i }));
+      expect(save.mock.calls[0]![1]).toEqual({
+        discover: [{ agent_id: 'global-rev' }],
+        technical: [{ agent_id: 'global-rev' }],
+        card_generation: [{ agent_id: 'global-writer' }],
+      });
+    });
+
+    it('formats an incompatible linked global agent with (Global) and (incompatível)', async () => {
+      mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'global-writer', chain_previous: false }] }, [
+        localRev,
+        globalWriter,
+      ]);
+      renderPage('/projects/p1/settings/pipelines/discover');
+
+      const discoverSelect = await screen.findByLabelText('Agente de Discover');
+      expect(within(discoverSelect).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'Nenhum',
+        'Reviewer',
+        'Global Coder (Global) (incompatível)',
+      ]);
+      expect(screen.getByText('Global')).toBeInTheDocument();
+      expect(screen.getByText('pode gravar')).toBeInTheDocument();
+    });
+  });
 });

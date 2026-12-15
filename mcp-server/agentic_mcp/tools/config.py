@@ -38,7 +38,7 @@ class ColumnPipeline(BaseModel):
     )
 
 
-AgentName = Annotated[str, Field(description="Nome do agente, único no projeto.")]
+AgentName = Annotated[str, Field(description="Nome do agente, único no projeto ou globalmente se is_global=true.")]
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
 ModelId = Annotated[
@@ -112,7 +112,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cadastra um agente no catálogo do projeto. Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
+            "Cadastra um agente no catálogo do projeto (ou global para todos os projetos com is_global=true; project_id continua obrigatório na chamada). "
+            "Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
             'can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com harness="claude".'
         ),
     )
@@ -125,6 +126,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         skills: Skills = None,
         command: Command = None,
         can_write: Annotated[bool, Field(description="true para o agente poder escrever no repositório.")] = False,
+        is_global: Annotated[
+            bool,
+            Field(description="true para criar agente global reutilizável em todos os projetos; omitido ou false, fica restrito ao projeto."),
+        ] = False,
     ) -> dict[str, Any]:
         body = {
             "name": name,
@@ -134,6 +139,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "skills": skills,
             "command": command,
             "can_write": can_write,
+            "is_global": is_global,
         }
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/agents", json=body)
         return result
@@ -142,7 +148,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Altera um agente do catálogo; só os campos enviados mudam e as próximas execuções usam a nova versão. "
+            "Altera um agente do catálogo (local ou global, mantendo project_id na chamada); só os campos enviados mudam e as próximas execuções usam a nova versão. "
+            "is_global=true promove um agente local a global de forma unilateral (tentar rebaixar com is_global=false retorna erro de validação 422). "
             'Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com harness="claude"; clear_model=true volta ao padrão do runner.'
         ),
     )
@@ -160,6 +167,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         skills: Skills = None,
         command: Command = None,
         can_write: Annotated[bool | None, Field(description="Permite (true) ou impede (false) a escrita.")] = None,
+        is_global: Annotated[
+            bool | None,
+            Field(description="true promove o agente local a global (irreversível; false em agente global falha com 422); omitido, mantém o escopo atual."),
+        ] = None,
     ) -> dict[str, Any]:
         if clear_model and model_id is not None:
             raise ToolError(
@@ -175,6 +186,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "skills": skills,
             "command": command,
             "can_write": can_write,
+            "is_global": is_global,
         }
         result: dict[str, Any] = await client.patch(
             f"/projects/{project_id}/agents/{agent_id}", json=body, keep_null=("model_id",) if clear_model else ()
@@ -185,8 +197,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=DESTRUCTIVE,
         description=(
-            "Exclui um agente do catálogo (irreversível). Confirme com o usuário e só então chame com confirm=true. "
-            "Um agente em uso em algum pipeline ou coluna não é excluído: a resposta é conflito, com a lista usages."
+            "Exclui um agente do catálogo (local ou global; project_id continua obrigatório na chamada; operação irreversível). "
+            "Confirme com o usuário e só então chame com confirm=true. "
+            "Um agente em uso em algum pipeline ou coluna (inclusive de outros projetos, no caso de agente global) não é excluído: a resposta é conflito, com a lista usages."
         ),
     )
     async def delete_agent(

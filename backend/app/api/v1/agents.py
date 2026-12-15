@@ -13,7 +13,10 @@ from app.services.connection_manager import manager
 router = APIRouter(prefix="/projects/{project_id}/agents", tags=["agents"])
 
 
-async def _notify(project_id: uuid.UUID) -> None:
+async def _notify(project_id: uuid.UUID, *, is_global: bool = False) -> None:
+    if is_global:
+        await manager.broadcast_all_projects(lambda pid: AgentsChanged(project_id=pid))
+        return
     await manager.broadcast(project_id, AgentsChanged(project_id=project_id))
 
 
@@ -27,8 +30,8 @@ async def list_agents(project_id: uuid.UUID, session: SessionDep) -> list[AgentR
 async def create_agent(project_id: uuid.UUID, data: AgentCreate, session: SessionDep) -> AgentDetail:
     await project_service.get_project(session, project_id)
     agent = await service.create_agent(session, project_id, data)
-    await _notify(project_id)
-    return await service.to_detail(session, agent)
+    await _notify(project_id, is_global=agent.is_global)
+    return await service.to_detail(session, agent, project_id)
 
 
 @router.post("/presets/pr-writer", response_model=AgentDetail)
@@ -36,26 +39,31 @@ async def ensure_pr_writer(project_id: uuid.UUID, session: SessionDep) -> AgentD
     """The project's "PR writer" agent, created from the preset if missing (feature 027). Pipelines are untouched."""
     await project_service.get_project(session, project_id)
     agent = await agent_presets.ensure_preset(session, project_id, agent_presets.PR_WRITER)
-    await _notify(project_id)
-    return await service.to_detail(session, agent)
+    await _notify(project_id, is_global=agent.is_global)
+    return await service.to_detail(session, agent, project_id)
 
 
 @router.get("/{agent_id}", response_model=AgentDetail)
 async def get_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: SessionDep) -> AgentDetail:
-    return await service.to_detail(session, await service.get_agent(session, project_id, agent_id))
+    await project_service.get_project(session, project_id)
+    return await service.to_detail(session, await service.get_agent(session, project_id, agent_id), project_id)
 
 
 @router.patch("/{agent_id}", response_model=AgentDetail)
 async def update_agent(
     project_id: uuid.UUID, agent_id: uuid.UUID, data: AgentUpdate, session: SessionDep
 ) -> AgentDetail:
+    await project_service.get_project(session, project_id)
     agent = await service.update_agent(session, await service.get_agent(session, project_id, agent_id), data)
-    await _notify(project_id)
-    return await service.to_detail(session, agent)
+    await _notify(project_id, is_global=agent.is_global)
+    return await service.to_detail(session, agent, project_id)
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: SessionDep) -> Response:
-    await service.delete_agent(session, await service.get_agent(session, project_id, agent_id))
-    await _notify(project_id)
+    await project_service.get_project(session, project_id)
+    agent = await service.get_agent(session, project_id, agent_id)
+    was_global = agent.is_global
+    await service.delete_agent(session, agent)
+    await _notify(project_id, is_global=was_global)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

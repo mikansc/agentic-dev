@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
+import { makeAgentUsage } from '../../test/factories';
 import { makeAgent, makeMe, makeModel, renderWithProviders, setupUser } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
@@ -106,6 +107,7 @@ describe('AgentCatalog', () => {
       command: null,
       can_write: false,
       effort: null,
+      is_global: false,
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -279,6 +281,7 @@ describe('AgentCatalog', () => {
         command: null,
         can_write: true,
         effort: null,
+        is_global: false,
       });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -317,9 +320,9 @@ describe('AgentCatalog', () => {
         detail: 'Agent is used by pipelines',
         code: 'conflict',
         usages: [
-          { scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 },
+          { project_id: 'p1', project_name: 'Demo', scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 },
           // Column usages carry their board (feature 026).
-          { scope: 'column', target: 'review', target_name: 'Review', position: 1, board_name: 'Speckit' },
+          { project_id: 'p1', project_name: 'Demo', scope: 'column', target: 'review', target_name: 'Review', position: 1, board_name: 'Speckit' },
         ],
       }),
     );
@@ -431,7 +434,7 @@ describe('AgentCatalog', () => {
         apiError(409, {
           detail: 'Agent is used by pipelines',
           code: 'conflict',
-          usages: [{ scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 }],
+          usages: [{ project_id: 'p1', project_name: 'Demo', scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 }],
         }),
       );
       const { search } = await renderCatalog();
@@ -547,6 +550,122 @@ describe('AgentCatalog', () => {
 
       const item = await screen.findByTestId('agent-Dev');
       await waitFor(() => expect(item).toHaveAttribute('data-view', 'grid'));
+    });
+  });
+
+  describe('escopo global e bloqueio multi-projeto', () => {
+    it('shows the Global badge only on global agents', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([
+        makeAgent({ id: 'local-1', name: 'LocalOnly', is_global: false }),
+        makeAgent({ id: 'global-1', name: 'GlobalOnly', is_global: true, project_id: null }),
+      ]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const localItem = await screen.findByTestId('agent-LocalOnly');
+      const globalItem = screen.getByTestId('agent-GlobalOnly');
+      expect(within(localItem).queryByText('Global')).not.toBeInTheDocument();
+      expect(within(globalItem).getByText('Global')).toBeInTheDocument();
+    });
+
+    it('renders homonymous local and global agents in API order, distinguished by the Global badge', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([
+        makeAgent({ id: 'local-rev', name: 'Reviewer', is_global: false, description: 'Local version' }),
+        makeAgent({ id: 'global-rev', name: 'Reviewer', is_global: true, project_id: null, description: 'Global version' }),
+      ]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const items = await screen.findAllByTestId('agent-Reviewer');
+      expect(items).toHaveLength(2);
+      expect(within(items[0]!).getByText('Local version')).toBeInTheDocument();
+      expect(within(items[0]!).queryByText('Global')).not.toBeInTheDocument();
+      expect(within(items[1]!).getByText('Global version')).toBeInTheDocument();
+      expect(within(items[1]!).getByText('Global')).toBeInTheDocument();
+    });
+
+    it('filters by scope (Todos, Do projeto, Globais) and combines with text search', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([
+        makeAgent({ id: 'a', name: 'Alpha', is_global: false, skills: ['code'] }),
+        makeAgent({ id: 'b', name: 'Beta', is_global: true, project_id: null, skills: ['review'] }),
+        makeAgent({ id: 'c', name: 'Gamma', is_global: true, project_id: null, skills: ['code'] }),
+      ]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await screen.findByTestId('agent-Alpha');
+      const scopeGroup = screen.getByRole('radiogroup', { name: 'Filtrar escopo dos agentes' });
+      expect(within(scopeGroup).getByRole('radio', { name: 'Todos' })).toBeChecked();
+
+      await user.click(within(scopeGroup).getByRole('radio', { name: 'Do projeto' }));
+      expect(screen.getByTestId('agent-Alpha')).toBeInTheDocument();
+      expect(screen.queryByTestId('agent-Beta')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('agent-Gamma')).not.toBeInTheDocument();
+
+      await user.click(within(scopeGroup).getByRole('radio', { name: 'Globais' }));
+      expect(screen.queryByTestId('agent-Alpha')).not.toBeInTheDocument();
+      expect(screen.getByTestId('agent-Beta')).toBeInTheDocument();
+      expect(screen.getByTestId('agent-Gamma')).toBeInTheDocument();
+
+      const search = screen.getByRole('searchbox', { name: 'Buscar agentes' });
+      await user.type(search, 'code');
+      expect(screen.queryByTestId('agent-Beta')).not.toBeInTheDocument();
+      expect(screen.getByTestId('agent-Gamma')).toBeInTheDocument();
+
+      await user.clear(search);
+      await user.type(search, 'alpha');
+      expect(screen.getByRole('status')).toHaveTextContent('Nenhum agente encontrado para "alpha"');
+
+      await user.click(within(scopeGroup).getByRole('radio', { name: 'Todos' }));
+      expect(screen.getByTestId('agent-Alpha')).toBeInTheDocument();
+    });
+
+    it('shows the scope empty-state message when no agents match the selected scope without search query', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Alpha', is_global: false })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await screen.findByTestId('agent-Alpha');
+      await user.click(screen.getByRole('radio', { name: 'Globais' }));
+      expect(screen.getByRole('status')).toHaveTextContent('Nenhum agente encontrado neste filtro.');
+    });
+
+    it('hides the scope filter when the project has no agents', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+      await screen.findByText(/nenhum agente cadastrado/i);
+      expect(screen.queryByRole('radiogroup', { name: 'Filtrar escopo dos agentes' })).not.toBeInTheDocument();
+    });
+
+    it('lists project name and pipeline for usages in other projects when deletion is blocked', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([
+        makeAgent({ id: 'g1', name: 'GlobalReviewer', is_global: true, project_id: null, usage_count: 2 }),
+      ]);
+      vi.spyOn(api, 'deleteAgent').mockRejectedValue(
+        apiError(409, {
+          detail: 'Agent is used by pipelines',
+          code: 'conflict',
+          usages: [
+            makeAgentUsage({
+              project_id: 'p1',
+              project_name: 'Projeto A',
+              scope: 'technical',
+              target: 'technical',
+              target_name: 'Refinamento técnico',
+            }),
+            makeAgentUsage({
+              project_id: 'p2',
+              project_name: 'Projeto B',
+              scope: 'column',
+              target: 'review',
+              target_name: 'Review',
+              position: 1,
+              board_name: 'Kanban',
+            }),
+          ],
+        }),
+      );
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await user.click(await screen.findByRole('button', { name: 'Excluir GlobalReviewer' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('usado em Refinamento técnico, Projeto B · Kanban · Review #2');
     });
   });
 });

@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.model_catalog import ModelCreate, ModelUpdate
+from app.schemas.model_catalog import ModelCreate, ModelUpdate, ModelUsage
 
 
 def test_identifier_is_trimmed() -> None:
@@ -103,3 +103,15 @@ def test_available_efforts_are_a_list_and_default_to_empty() -> None:
         ModelCreate(title="T", identifier="x", available_efforts="low")  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         ModelUpdate(available_efforts="low")  # type: ignore[arg-type]
+
+
+def test_model_usage_accepts_nullable_project_for_global_agents() -> None:
+    agent_id = uuid.uuid4()
+    global_usage = ModelUsage(project_id=None, project_name=None, agent_id=agent_id, agent_name="GlobalDev")
+    assert global_usage.project_id is None
+    assert global_usage.project_name is None
+
+    project_id = uuid.uuid4()
+    local_usage = ModelUsage(project_id=project_id, project_name="Alpha", agent_id=agent_id, agent_name="LocalDev")
+    assert local_usage.project_id == project_id
+    assert local_usage.project_name == "Alpha"

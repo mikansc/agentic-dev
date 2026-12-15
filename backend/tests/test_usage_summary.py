@@ -220,7 +220,7 @@ def test_deleted_agents_keep_their_snapshot_name(client: TestClient, two_project
     assert (row["key"], row["agent_id"], row["name"], row["deleted"]) == (key, None, "Old bot", True)
     assert summary(client, agent=key)["totals"]["cost_usd"] == 2.0
     assert client.get("/api/v1/usage/agents").json() == [
-        {"key": key, "name": "Old bot", "project_id": a["id"], "project_name": "Alpha", "deleted": True}
+        {"key": key, "name": "Old bot", "project_id": a["id"], "project_name": "Alpha", "is_global": False, "deleted": True}
     ]
 
 
@@ -311,3 +311,95 @@ def test_totals_are_not_mixed_with_a_single_source(client: TestClient, two_proje
     add_record(a["id"], impl["id"], at=NOON, cost="1", models=[("opus", "1")])
     assert summary(client)["totals"]["mixed_cost_sources"] is False
     assert summary(client, "2026-01-01", "2026-01-02")["totals"]["mixed_cost_sources"] is False
+
+
+# ---------- global agents (D7) ----------
+
+
+def test_global_agent_is_consolidated_across_projects_and_scoped_when_filtered(
+    client: TestClient, two_projects: Any
+) -> None:
+    a, b, impl = two_projects["a"], two_projects["b"], two_projects["impl"]
+    created = client.post(
+        f"/api/v1/projects/{a['id']}/agents",
+        json={"name": "Shared Reviewer", "prompt": "Review everything", "is_global": True},
+    )
+    assert created.status_code == 201, created.text
+    global_agent = created.json()
+
+    add_record(a["id"], global_agent["id"], at=NOON, name="Shared Reviewer", version=1, cost="1.5", tokens=(10, 20, 30, 40))
+    add_record(b["id"], global_agent["id"], at=NOON, name="Shared Reviewer", version=2, cost="2.5", tokens=(50, 60, 70, 80))
+    add_record(a["id"], impl["id"], at=NOON, cost="0.5")
+
+    # 1. Multi-project view consolidates the global agent into a single row with null project fields.
+    consolidated = summary(client)
+    by_key = {row["key"]: row for row in consolidated["agents"]}
+    global_row = by_key[global_agent["id"]]
+    assert global_row["name"] == "Shared Reviewer"
+    assert global_row["is_global"] is True
+    assert global_row["project_id"] is None
+    assert global_row["project_name"] is None
+    assert global_row["deleted"] is False
+    assert global_row["runs"] == 2
+    assert global_row["cost_usd"] == 4.0
+    assert global_row["tokens"]["total"] == 360
+    assert [v["version"] for v in global_row["versions"]] == [2, 1]
+    noon_bucket = next(b for b in consolidated["series"]["buckets"] if b["start"] == "2026-10-10")
+    assert noon_bucket["cost_usd"][global_agent["id"]] == 4.0
+
+    local_row = by_key[impl["id"]]
+    assert local_row["is_global"] is False
+    assert local_row["project_id"] == a["id"]
+    assert local_row["project_name"] == "Alpha"
+
+    # 2. `/api/v1/usage/agents` without project filter puts global agents with project_id/project_name None.
+    all_options = client.get("/api/v1/usage/agents").json()
+    opt_by_key = {o["key"]: o for o in all_options}
+    assert opt_by_key[global_agent["id"]] == {
+        "key": global_agent["id"],
+        "name": "Shared Reviewer",
+        "project_id": None,
+        "project_name": None,
+        "is_global": True,
+        "deleted": False,
+    }
+    assert opt_by_key[impl["id"]]["is_global"] is False
+    assert all_options[0]["key"] == global_agent["id"]
+
+    # 3. Filtering by `?agent=<global_id>` returns combined totals; combining with `project_id` scopes to that project.
+    by_agent_all = summary(client, agent=global_agent["id"])
+    assert (by_agent_all["totals"]["runs"], by_agent_all["totals"]["cost_usd"]) == (2, 4.0)
+
+    scoped_b = summary(client, project_id=b["id"])
+    assert len(scoped_b["agents"]) == 1
+    scoped_row = scoped_b["agents"][0]
+    assert scoped_row["key"] == global_agent["id"]
+    assert scoped_row["is_global"] is True
+    assert scoped_row["project_id"] == b["id"]
+    assert scoped_row["project_name"] == "Beta"
+    assert scoped_row["runs"] == 1
+    assert scoped_row["cost_usd"] == 2.5
+
+    scoped_b_options = client.get("/api/v1/usage/agents", params={"project_id": b["id"]}).json()
+    assert scoped_b_options == [
+        {
+            "key": global_agent["id"],
+            "name": "Shared Reviewer",
+            "project_id": b["id"],
+            "project_name": "Beta",
+            "is_global": True,
+            "deleted": False,
+        }
+    ]
+
+
+def test_deleted_global_agent_keeps_per_project_deleted_key(client: TestClient, two_projects: Any) -> None:
+    a, b = two_projects["a"], two_projects["b"]
+    add_record(a["id"], None, at=NOON, name="Ephemeral Global", cost="1.0")
+    add_record(b["id"], None, at=NOON, name="Ephemeral Global", cost="2.0")
+
+    rows = summary(client)["agents"]
+    assert sorted((r["key"], r["project_name"], r["is_global"], r["deleted"]) for r in rows) == sorted([
+        (f"deleted:{a['id']}:Ephemeral Global", "Alpha", False, True),
+        (f"deleted:{b['id']}:Ephemeral Global", "Beta", False, True),
+    ])

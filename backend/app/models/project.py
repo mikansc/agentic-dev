@@ -25,7 +25,8 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
     # Where an approved epic writes its ADRs, relative to the repository root (feature 029).
     adr_dir: Mapped[str] = mapped_column(String(200), default="docs/adr", server_default="docs/adr")
 
-    agents: Mapped[list["Agent"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    # `delete-orphan` is omitted so promoting an agent to global (`project_id = None`) does not delete it (D12).
+    agents: Mapped[list["Agent"]] = relationship(back_populates="project", cascade="all")
     pipeline_steps: Mapped[list["PipelineStep"]] = relationship(cascade="all, delete-orphan")
     boards: Mapped[list["KanbanBoard"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     epics: Mapped[list["Epic"]] = relationship(back_populates="project", cascade="all, delete-orphan")

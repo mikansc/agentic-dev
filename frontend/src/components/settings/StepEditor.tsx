@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import { modelLabel, type Agent } from '../../types/api';
 import { Button, CheckboxField, DragHandle, InsetCard, Muted, Row, Select, Text } from '../ui';
 import { CanWriteBadge } from '../agents/AgentCatalog';
+import { GlobalBadge, agentOptionLabel } from '../agents/GlobalBadge';
 
 export interface StepDraft {
   uid: string;
@@ -71,7 +72,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             )}
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name}
+                {agentOptionLabel(a)}
               </option>
             ))}
           </Select>
@@ -90,6 +91,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             {agent.skills.length > 0 && ` · ${agent.skills.join(', ')}`}
           </Muted>
         )}
+        {agent?.is_global && <GlobalBadge />}
         {agent?.can_write && <CanWriteBadge />}
         {index > 0 && (
           <CheckboxField
