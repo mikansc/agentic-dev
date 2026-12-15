@@ -317,8 +317,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista o catálogo de agentes do projeto: nome, descrição, modelo (model_id e o objeto model, nulos no "
-            "modelo padrão), skills, se pode escrever e quantos usos tem."
+            "Lista o catálogo de agentes disponíveis para o projeto (locais do projeto e agentes globais com is_global=true e project_id nulo; project_id continua obrigatório na chamada): "
+            "nome, descrição, modelo (model_id e o objeto model, nulos no modelo padrão), skills, se pode escrever, is_global, project_id e quantos usos tem no projeto."
         ),
     )
     async def list_agents(project_id: ProjectId, limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
@@ -328,8 +328,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Detalhes de um agente, com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo "
-            "padrão) e onde ele é usado (pipelines do projeto e colunas)."
+            "Detalhes de um agente (local ou global, com is_global e project_id nulo quando global; project_id continua obrigatório na chamada), "
+            "com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo padrão) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
         ),
     )
     async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:
