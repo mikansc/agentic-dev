@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 from app.core.database import db
-from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, TaskCard, User
+from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, PipelineStep, TaskCard, User
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -1076,4 +1076,93 @@ async def test_boards_by_prefix_and_cards_by_key(env: Env) -> None:
     )
     pipeline = await env.read.call("get_pipeline", project_id=project["id"], board_id="SPEC")
     assert pipeline["columns"]["todo"]["auto_advance"] is True
+
+
+async def test_us4_global_agents_create_promote_read_and_delete_conflict(env: Env) -> None:
+    project_a = await env.project(name="Projeto Alpha", repo_url="https://github.com/acme/alpha")
+    project_b = await env.project(name="Projeto Beta", repo_url="https://github.com/acme/beta")
+
+    # 1. Criação local padrão quando is_global é omitido
+    local_agent = await env.write.call(
+        "create_agent", project_id=project_a["id"], name="Local Alpha", prompt="Faça local."
+    )
+    assert (local_agent["is_global"], local_agent["project_id"]) == (False, project_a["id"])
+
+    # 2. update_agent sem is_global mantém escopo local
+    updated_local = await env.write.call(
+        "update_agent", project_id=project_a["id"], agent_id=local_agent["id"], description="Ainda local"
+    )
+    assert (updated_local["is_global"], updated_local["project_id"]) == (False, project_a["id"])
+
+    # 3. Criação direta como agente global
+    global_agent = await env.write.call(
+        "create_agent",
+        project_id=project_a["id"],
+        name="Revisor Global",
+        prompt="Revise tudo.",
+        is_global=True,
+    )
+    assert (global_agent["is_global"], global_agent["project_id"]) == (True, None)
+
+    # 4. update_agent sem is_global em agente global não envia is_global e mantém escopo global
+    updated_global = await env.write.call(
+        "update_agent", project_id=project_a["id"], agent_id=global_agent["id"], description="Continua global"
+    )
+    assert (updated_global["is_global"], updated_global["project_id"]) == (True, None)
+
+    # 5. Promoção unilateral de local -> global via update_agent(is_global=True)
+    promoted = await env.write.call(
+        "update_agent", project_id=project_a["id"], agent_id=local_agent["id"], is_global=True
+    )
+    assert (promoted["is_global"], promoted["project_id"]) == (True, None)
+
+    # 6. Tentativa de rebaixar agente global com is_global=False propaga erro 422 (validacao)
+    failure = await env.write.fail(
+        "update_agent", project_id=project_a["id"], agent_id=global_agent["id"], is_global=False
+    )
+    assert failure.categoria == "validacao"
+
+    # 7. Uso em pipelines de dois projetos, leitura unificada e bloqueio de exclusão com usages entre projetos
+    # Inserção direta via PipelineStep para não depender do card que libera PUT /pipeline para agentes globais.
+    board_a = await _default_board(env, project_a["id"])
+    board_b = await _default_board(env, project_b["id"])
+    async with db.session() as session:
+        session.add_all(
+            [
+                PipelineStep(
+                    project_id=uuid.UUID(project_a["id"]),
+                    board_id=uuid.UUID(board_a["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="review",
+                    position=0,
+                    agent_id=uuid.UUID(global_agent["id"]),
+                ),
+                PipelineStep(
+                    project_id=uuid.UUID(project_b["id"]),
+                    board_id=uuid.UUID(board_b["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    position=0,
+                    agent_id=uuid.UUID(global_agent["id"]),
+                ),
+            ]
+        )
+        await session.commit()
+
+    list_b = await env.read.call("list_agents", project_id=project_b["id"])
+    [listed_in_b] = [a for a in list_b["items"] if a["id"] == global_agent["id"]]
+    assert (listed_in_b["is_global"], listed_in_b["project_id"], listed_in_b["usage_count"]) == (True, None, 1)
+
+    detail = await env.read.call("get_agent", project_id=project_b["id"], agent_id=global_agent["id"])
+    assert (detail["is_global"], detail["project_id"]) == (True, None)
+    assert {u["project_id"] for u in detail["usages"]} == {project_a["id"], project_b["id"]}
+
+    delete_failure = await env.write.fail(
+        "delete_agent", project_id=project_b["id"], agent_id=global_agent["id"], confirm=True
+    )
+    assert delete_failure.categoria == "conflito"
+    assert {u["project_id"] for u in delete_failure.payload["detalhes"]["usages"]} == {
+        project_a["id"],
+        project_b["id"],
+    }
 
