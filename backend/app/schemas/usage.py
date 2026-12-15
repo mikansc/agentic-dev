@@ -68,8 +68,9 @@ class UsageAgentRow(BaseModel):
     key: str
     agent_id: uuid.UUID | None
     name: str
-    project_id: uuid.UUID
-    project_name: str
+    project_id: uuid.UUID | None
+    project_name: str | None
+    is_global: bool = False
     deleted: bool
     cost_usd: float | None
     tokens: TokenTotals
@@ -104,8 +105,9 @@ class UsageSummaryRead(BaseModel):
 class UsageAgentOption(BaseModel):
     key: str
     name: str
-    project_id: uuid.UUID
-    project_name: str
+    project_id: uuid.UUID | None
+    project_name: str | None
+    is_global: bool = False
     deleted: bool
 
 

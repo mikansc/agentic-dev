@@ -1321,8 +1321,9 @@ export interface UsageAgentRow {
   key: string;
   agent_id: string | null;
   name: string;
-  project_id: string;
-  project_name: string;
+  project_id: string | null;
+  project_name: string | null;
+  is_global?: boolean;
   deleted: boolean;
   cost_usd: number | null;
   tokens: TokenTotals;
@@ -1356,8 +1357,9 @@ export interface UsageSummary {
 export interface UsageAgentOption {
   key: string;
   name: string;
-  project_id: string;
-  project_name: string;
+  project_id: string | null;
+  project_name: string | null;
+  is_global?: boolean;
   deleted: boolean;
 }
 

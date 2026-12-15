@@ -652,11 +652,29 @@ def _filters(
 
 
 async def _names(session: AsyncSession, project_ids: set[uuid.UUID], agent_ids: set[uuid.UUID]) -> tuple[
-    dict[uuid.UUID, str], dict[uuid.UUID, str]
+    dict[uuid.UUID, str], dict[uuid.UUID, tuple[str, bool]]
 ]:
     projects = dict((await session.execute(select(Project.id, Project.name).where(Project.id.in_(project_ids)))).all())
-    agents = dict((await session.execute(select(Agent.id, Agent.name).where(Agent.id.in_(agent_ids)))).all())
+    agent_rows = (await session.execute(select(Agent.id, Agent.name, Agent.project_id).where(Agent.id.in_(agent_ids)))).all()
+    agents = {aid: (aname, apid is None) for aid, aname, apid in agent_rows}
     return projects, agents
+
+
+def _resolve_agent_identity(
+    agent_id: uuid.UUID | None,
+    pid: uuid.UUID,
+    fallback_name: str,
+    projects: dict[uuid.UUID, str],
+    agents: dict[uuid.UUID, tuple[str, bool]],
+    filter_project_id: uuid.UUID | None,
+) -> tuple[str, uuid.UUID | None, str | None, bool]:
+    """Resolve display name, project scope, and global flag for a usage agent row or option."""
+    info = agents.get(agent_id) if agent_id is not None else None
+    resolved_name = info[0] if info is not None else fallback_name
+    is_global = info is not None and info[1]
+    if is_global and filter_project_id is None:
+        return resolved_name, None, None, True
+    return resolved_name, pid, projects.get(pid, "?"), is_global
 
 
 async def summarize(
@@ -713,33 +731,38 @@ async def summarize(
         local_day = _utc(row.occurred_at).astimezone(tz).date()
         by_bucket[bucket_start(local_day, granularity)][key].add(row)
 
-    projects, agent_names = await _names(
+    projects, agent_info = await _names(
         session, {p for _, p, _, _ in identity.values()}, {a for a, _, _, _ in identity.values() if a is not None}
     )
-    agents = [
-        UsageAgentRow(
-            key=key,
-            agent_id=agent_id,
-            name=agent_names.get(agent_id, name) if agent_id is not None else name,
-            project_id=pid,
-            project_name=projects.get(pid, "?"),
-            deleted=deleted,
-            cost_usd=_money(acc.cost),
-            tokens=acc.token_totals(),
-            runs=acc.runs,
-            avg_cost_per_run=_ratio(acc.cost, acc.with_cost),
-            avg_duration_ms=round(sum(acc.duration) / len(acc.duration)) if acc.duration else None,
-            avg_num_turns=round(sum(acc.turns) / len(acc.turns), 1) if acc.turns else None,
-            no_data_runs=acc.no_data,
-            versions=[
-                UsageAgentVersion(version=version, runs=v.runs, avg_cost_per_run=_ratio(v.cost, v.with_cost))
-                for version, v in sorted(by_version[key].items(), key=lambda item: -(item[0] or 0))
-                if v.runs
-            ],
+    agents: list[UsageAgentRow] = []
+    for key, acc in by_agent.items():
+        agent_id, pid, name, deleted = identity[key]
+        resolved_name, resolved_pid, resolved_pname, is_global = _resolve_agent_identity(
+            agent_id, pid, name, projects, agent_info, project_id
         )
-        for key, acc in by_agent.items()
-        for agent_id, pid, name, deleted in [identity[key]]
-    ]
+        agents.append(
+            UsageAgentRow(
+                key=key,
+                agent_id=agent_id,
+                name=resolved_name,
+                project_id=resolved_pid,
+                project_name=resolved_pname,
+                is_global=is_global,
+                deleted=deleted,
+                cost_usd=_money(acc.cost),
+                tokens=acc.token_totals(),
+                runs=acc.runs,
+                avg_cost_per_run=_ratio(acc.cost, acc.with_cost),
+                avg_duration_ms=round(sum(acc.duration) / len(acc.duration)) if acc.duration else None,
+                avg_num_turns=round(sum(acc.turns) / len(acc.turns), 1) if acc.turns else None,
+                no_data_runs=acc.no_data,
+                versions=[
+                    UsageAgentVersion(version=version, runs=v.runs, avg_cost_per_run=_ratio(v.cost, v.with_cost))
+                    for version, v in sorted(by_version[key].items(), key=lambda item: -(item[0] or 0))
+                    if v.runs
+                ],
+            )
+        )
     agents.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.name))
 
     ranked = [r.key for r in agents if r.runs]
@@ -831,20 +854,25 @@ async def list_agent_options(session: AsyncSession, project_id: uuid.UUID | None
     for agent_id, pid, name, source in (await session.execute(query)).all():
         is_deleted = agent_id is None and source != UsageSource.BACKEND
         seen.setdefault(AgentKey.of(agent_id, pid, name, source), (agent_id, pid, name, is_deleted))
-    projects, agent_names = await _names(
+    projects, agent_info = await _names(
         session, {p for _, p, _, _ in seen.values()}, {a for a, _, _, _ in seen.values() if a is not None}
     )
-    options = [
-        UsageAgentOption(
-            key=key,
-            name=agent_names.get(agent_id, name) if agent_id is not None else name,
-            project_id=pid,
-            project_name=projects.get(pid, "?"),
-            deleted=deleted,
+    options: list[UsageAgentOption] = []
+    for key, (agent_id, pid, name, deleted) in seen.items():
+        resolved_name, resolved_pid, resolved_pname, is_global = _resolve_agent_identity(
+            agent_id, pid, name, projects, agent_info, project_id
         )
-        for key, (agent_id, pid, name, deleted) in seen.items()
-    ]
-    return sorted(options, key=lambda o: (o.project_name.lower(), o.name.lower(), o.key))
+        options.append(
+            UsageAgentOption(
+                key=key,
+                name=resolved_name,
+                project_id=resolved_pid,
+                project_name=resolved_pname,
+                is_global=is_global,
+                deleted=deleted,
+            )
+        )
+    return sorted(options, key=lambda o: (o.project_name is not None, (o.project_name or "").lower(), o.name.lower(), o.key))
 
 
 # ---------- agent calls of a project (registro de chamadas, D7) ----------

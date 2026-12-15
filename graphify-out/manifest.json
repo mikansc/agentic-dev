@@ -840,9 +840,9 @@
     "semantic_hash": ""
   },
   "backend/app/schemas/usage.py": {
-    "mtime": 1797320890.5293434,
-    "seen": 1797321408.4571562,
-    "ast_hash": "3e0fb50caa44583805a897c98501ce8b",
+    "mtime": 1797321588.4132128,
+    "seen": 1797321617.019226,
+    "ast_hash": "b5cbf02478905fb0cc5b835ff8afbcea",
     "semantic_hash": ""
   },
   "backend/app/schemas/user.py": {
@@ -1086,9 +1086,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/usage.py": {
-    "mtime": 1797320890.5505183,
-    "seen": 1797321408.4571898,
-    "ast_hash": "4f708049033bdc4f512a50177471910f",
+    "mtime": 1797321588.4136312,
+    "seen": 1797321617.020225,
+    "ast_hash": "146f175542cf2c0646f18c0efcb79d44",
     "semantic_hash": ""
   },
   "backend/app/services/users.py": {
@@ -1650,15 +1650,15 @@
     "semantic_hash": ""
   },
   "backend/tests/test_usage_recording.py": {
-    "mtime": 1797320890.5902002,
-    "seen": 1797321408.457273,
-    "ast_hash": "2ebf0da5eed2efcca9e7323f8fe21d28",
+    "mtime": 1797321588.414052,
+    "seen": 1797321617.022602,
+    "ast_hash": "d060c2bbb07f110dc91d9d06c1c4ef79",
     "semantic_hash": ""
   },
   "backend/tests/test_usage_summary.py": {
-    "mtime": 1797320890.5905297,
-    "seen": 1797321408.4572742,
-    "ast_hash": "205f42b54c434a944bfe41acb9bc3c20",
+    "mtime": 1797321588.4145348,
+    "seen": 1797321617.022603,
+    "ast_hash": "4dd9a39b80239d28802d97de9709d450",
     "semantic_hash": ""
   },
   "backend/tests/test_users.py": {
@@ -2730,9 +2730,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/usage/UsageAgentTable.test.tsx": {
-    "mtime": 1797320890.8082616,
-    "seen": 1797321408.457479,
-    "ast_hash": "80752502253a8515dd15381454accf24",
+    "mtime": 1797321588.4161248,
+    "seen": 1797321617.0291378,
+    "ast_hash": "ba575a6002a9d5d4042fb37f831cd17b",
     "semantic_hash": ""
   },
   "frontend/src/components/usage/UsageAgentTable.tsx": {
@@ -2832,9 +2832,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/usage/labels.ts": {
-    "mtime": 1797320890.8132286,
-    "seen": 1797321408.4574919,
-    "ast_hash": "30526b459807c01df9890a40e1d1d5f4",
+    "mtime": 1797321588.41671,
+    "seen": 1797321617.02954,
+    "ast_hash": "555f06d40815e2edf9736af926ead7fc",
     "semantic_hash": ""
   },
   "frontend/src/components/users/AuditLog.tsx": {
@@ -3360,9 +3360,9 @@
     "semantic_hash": ""
   },
   "frontend/src/test/usage.ts": {
-    "mtime": 1797320890.8425963,
-    "seen": 1797321408.457568,
-    "ast_hash": "7a043f1d31533fb02230a8c16cb1894e",
+    "mtime": 1797321588.4179165,
+    "seen": 1797321617.0318642,
+    "ast_hash": "8d8283216dd7b67f63a801e4a0faed61",
     "semantic_hash": ""
   },
   "frontend/src/test/utils.tsx": {
@@ -3372,9 +3372,9 @@
     "semantic_hash": ""
   },
   "frontend/src/types/api.ts": {
-    "mtime": 1797321143.4165182,
-    "seen": 1797321408.457571,
-    "ast_hash": "1ed6515123aff48f32e7ae20cc8bf2d1",
+    "mtime": 1797321588.4182475,
+    "seen": 1797321617.0319319,
+    "ast_hash": "50aa379ededa2476c3081a3fd3fa6481",
     "semantic_hash": ""
   },
   "frontend/src/utils/boardPrefix.test.ts": {
@@ -3510,9 +3510,9 @@
     "semantic_hash": ""
   },
   "mcp-server/agentic_mcp/tools/config.py": {
-    "mtime": 1797320890.885382,
-    "seen": 1797321408.457589,
-    "ast_hash": "3162fbd173ac455117f00cdbfd2ccac4",
+    "mtime": 1797321588.4706483,
+    "seen": 1797321617.032463,
+    "ast_hash": "e838a13cc0fc875525822a0259111158",
     "semantic_hash": ""
   },
   "mcp-server/agentic_mcp/tools/discover.py": {
@@ -3534,9 +3534,9 @@
     "semantic_hash": ""
   },
   "mcp-server/agentic_mcp/tools/read.py": {
-    "mtime": 1797320890.8879106,
-    "seen": 1797321408.457592,
-    "ast_hash": "8a3f80507302e3bb4ff0cb7c5d6be31d",
+    "mtime": 1797321588.4718912,
+    "seen": 1797321617.032532,
+    "ast_hash": "c74bce9072b9c17208f737f50ff1ef32",
     "semantic_hash": ""
   },
   "mcp-server/pyproject.toml": {
@@ -3564,9 +3564,9 @@
     "semantic_hash": ""
   },
   "mcp-server/tests/contract/test_tools.py": {
-    "mtime": 1797320890.8892379,
-    "seen": 1797321408.4575958,
-    "ast_hash": "e09bc8bdd4758b8908a3ee1b4c204b9b",
+    "mtime": 1797321588.4733036,
+    "seen": 1797321617.0326169,
+    "ast_hash": "0d4df303661e76a29a76f08681cf150f",
     "semantic_hash": ""
   },
   "mcp-server/tests/integration/__init__.py": {
@@ -3582,9 +3582,9 @@
     "semantic_hash": ""
   },
   "mcp-server/tests/integration/test_flows.py": {
-    "mtime": 1797320890.8907974,
-    "seen": 1797321408.457598,
-    "ast_hash": "6ba0813f2ad07d01cc61277287ee3144",
+    "mtime": 1797321588.4737577,
+    "seen": 1797321617.032664,
+    "ast_hash": "7748979f8373d0bcdb7cf9a63f9cdf66",
     "semantic_hash": ""
   },
   "mcp-server/tests/unit/__init__.py": {
@@ -7914,9 +7914,9 @@
     "semantic_hash": ""
   },
   "docs/use-cases/UC035 - Analisar Consumo de Tokens e Custos Estimados do Projeto e Epico.md": {
-    "mtime": 1797320890.6801362,
-    "seen": 1797321408.457841,
-    "ast_hash": "a1fb604536fc2416e3d7ee045ae3735a",
+    "mtime": 1797321588.415055,
+    "seen": 1797321617.039716,
+    "ast_hash": "3f077d8748aa664479e04eb7b8ac0054",
     "semantic_hash": ""
   },
   "docs/use-cases/UC036 - Inspecionar Chamadas de Agente e Realizar Triagem de Economia.md": {
@@ -7926,9 +7926,9 @@
     "semantic_hash": ""
   },
   "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md": {
-    "mtime": 1797320890.6807487,
-    "seen": 1797321408.4578428,
-    "ast_hash": "0d25abf37314750ae7da6807540245d2",
+    "mtime": 1797321588.4156492,
+    "seen": 1797321617.0397398,
+    "ast_hash": "84b693127eedd6f7cbf72d8284553e35",
     "semantic_hash": ""
   },
   "docs/user-stories/README.md": {
@@ -8358,9 +8358,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/usage/UsageFilters.test.tsx": {
-    "mtime": 1797320890.8115385,
-    "seen": 1797321408.4574878,
-    "ast_hash": "9d1fa02d881e8f9728f6978cf148254e",
+    "mtime": 1797321588.4164624,
+    "seen": 1797321617.029414,
+    "ast_hash": "557b2bb0739a3391c87f6fe67c9ad42a",
     "semantic_hash": ""
   },
   "docs/adr/3f121a83-D1-estender-panel-insetcard-e-choicecard-pa.md": {

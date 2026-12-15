@@ -36,4 +36,18 @@ describe('UsageAgentTable', () => {
     // Rendering the table under the full suite contends with the other vmThreads workers; the
     // default 5 s is not enough on slower machines even though the test takes ~2 s alone.
   }, 15_000);
+
+  it('shows Global when consolidated and project name when filtered for global agents', () => {
+    renderWithProviders(
+      <UsageAgentTable
+        agents={[
+          makeUsageAgent({ key: 'g1', agent_id: 'g1', name: 'Shared Reviewer', project_id: null, project_name: null, is_global: true }),
+          makeUsageAgent({ key: 'g2', agent_id: 'g2', name: 'Scoped Global', project_id: 'p1', project_name: 'Alpha', is_global: true }),
+        ]}
+      />,
+    );
+    const rows = screen.getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('Shared Reviewer · Global');
+    expect(rows[2]).toHaveTextContent('Scoped Global · Alpha');
+  });
 });
