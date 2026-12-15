@@ -70,6 +70,7 @@ const AgentInfoStack = styled(Stack)`
 
 function AgentItem({
   agent,
+  projectId,
   onEdit,
   onDuplicate,
   onDelete,
@@ -78,6 +79,7 @@ function AgentItem({
   view,
 }: {
   agent: Agent;
+  projectId: string;
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -113,7 +115,7 @@ function AgentItem({
         </Muted>
         {blockedBy && (
           <ErrorText role="alert">
-            Não é possível excluir: usado em {blockedBy.map(usageLabel).join(', ')}. Remova-o desses pipelines primeiro.
+            Não é possível excluir: usado em {blockedBy.map((usage) => usageLabel(usage, projectId)).join(', ')}. Remova-o desses pipelines primeiro.
           </ErrorText>
         )}
       </AgentInfoStack>
@@ -205,6 +207,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
               <AgentItem
                 key={agent.id}
                 agent={agent}
+                projectId={projectId}
                 onEdit={() => setTarget({ kind: 'edit', agent })}
                 onDuplicate={() => setTarget({ kind: 'duplicate', agent })}
                 onDelete={() => remove.mutate(agent)}

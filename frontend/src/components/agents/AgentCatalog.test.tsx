@@ -317,9 +317,9 @@ describe('AgentCatalog', () => {
         detail: 'Agent is used by pipelines',
         code: 'conflict',
         usages: [
-          { scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 },
+          { project_id: 'p1', project_name: 'Demo', scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 },
           // Column usages carry their board (feature 026).
-          { scope: 'column', target: 'review', target_name: 'Review', position: 1, board_name: 'Speckit' },
+          { project_id: 'p1', project_name: 'Demo', scope: 'column', target: 'review', target_name: 'Review', position: 1, board_name: 'Speckit' },
         ],
       }),
     );
@@ -431,7 +431,7 @@ describe('AgentCatalog', () => {
         apiError(409, {
           detail: 'Agent is used by pipelines',
           code: 'conflict',
-          usages: [{ scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 }],
+          usages: [{ project_id: 'p1', project_name: 'Demo', scope: 'technical', target: 'technical', target_name: 'Refinamento técnico', position: 0 }],
         }),
       );
       const { search } = await renderCatalog();
