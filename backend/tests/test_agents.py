@@ -92,11 +92,19 @@ def test_agent_in_use_cannot_be_deleted(client: TestClient) -> None:
     board = default_board(client, pid)
     client.put(f"/api/v1/boards/{board['id']}/pipeline", json={"columns": {"doing": [{"agent_id": agent["id"]}]}})
     detail = client.get(f"/api/v1/projects/{pid}/agents/{agent['id']}").json()
-    project_level = {"board_id": None, "board_prefix": None, "board_name": None}
+    project_level = {
+        "project_id": pid,
+        "project_name": project["name"],
+        "board_id": None,
+        "board_prefix": None,
+        "board_name": None,
+    }
     expected = [
         {"scope": "card_generation", "target": "card_generation", "target_name": "Geração de cards", "position": 0,
          **project_level},
         {
+            "project_id": pid,
+            "project_name": project["name"],
             "scope": "column",
             "target": "doing",
             "target_name": "Doing",
