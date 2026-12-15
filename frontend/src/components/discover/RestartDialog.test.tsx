@@ -126,4 +126,23 @@ describe('RestartDialog', () => {
     expect(onClose).toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
   });
+
+  it('calls onStart immediately when confirming the restart before the request settles', async () => {
+    vi.spyOn(api, 'restartPreview').mockResolvedValue({ message_id: 'a1', messages_count: 1, draft_discarded: false, reopens_product: false, ...NOTHING_REVERTED });
+    let resolveRestart!: (idea: ReturnType<typeof makeIdea>) => void;
+    vi.spyOn(api, 'restartIdea').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRestart = resolve;
+        }),
+    );
+    const onStart = vi.fn();
+    const onClose = vi.fn();
+    renderWithProviders(<RestartDialog ideaId="i1" messageId="a1" onStart={onStart} onClose={onClose} />);
+    await screen.findByText('1 mensagem será arquivada.');
+    await user.click(confirmButton());
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    resolveRestart(makeIdea());
+  });
 });

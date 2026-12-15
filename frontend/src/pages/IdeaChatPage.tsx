@@ -88,17 +88,44 @@ export function IdeaChatPage() {
     queryClient.setQueryData(queryKeys.idea(next.id), next);
     void queryClient.invalidateQueries({ queryKey: queryKeys.ideas(project.id) });
   };
-  const send = useMutation({ mutationFn: (text: string) => api.sendIdeaMessage(ideaId, text), onSuccess: apply });
+  const send = useMutation({
+    mutationFn: (text: string) => api.sendIdeaMessage(ideaId, text),
+    onMutate: () => clearErrors('send'),
+    onSuccess: apply,
+  });
   const answer = useMutation({
     mutationFn: ({ messageId, answers }: { messageId: string; answers: DiscoverAnswer[] }) =>
       api.answerIdeaQuestions(ideaId, messageId, answers),
+    onMutate: () => clearErrors('answer'),
     onSuccess: apply,
   });
-  const retry = useMutation({ mutationFn: (messageId: string) => api.retryIdeaMessage(ideaId, messageId), onSuccess: apply });
-  const retryTurn = useMutation({ mutationFn: (turnId: string) => api.retryIdeaTurn(ideaId, turnId), onSuccess: apply });
-  const cancel = useMutation({ mutationFn: (turnId: string) => api.cancelIdeaTurn(ideaId, turnId), onSuccess: apply });
-  const close = useMutation({ mutationFn: () => api.closeIdea(ideaId), onSuccess: apply });
+  const retry = useMutation({
+    mutationFn: (messageId: string) => api.retryIdeaMessage(ideaId, messageId),
+    onMutate: () => clearErrors('retry'),
+    onSuccess: apply,
+  });
+  const retryTurn = useMutation({
+    mutationFn: (turnId: string) => api.retryIdeaTurn(ideaId, turnId),
+    onMutate: () => clearErrors('retryTurn'),
+    onSuccess: apply,
+  });
+  const cancel = useMutation({
+    mutationFn: (turnId: string) => api.cancelIdeaTurn(ideaId, turnId),
+    onMutate: () => clearErrors('cancel'),
+    onSuccess: apply,
+  });
+  const close = useMutation({
+    mutationFn: () => api.closeIdea(ideaId),
+    onMutate: () => clearErrors('close'),
+    onSuccess: apply,
+  });
   const discard = useMutation({ mutationFn: () => api.discardIdea(ideaId), onSuccess: apply });
+  const clearErrors = (active?: 'send' | 'answer' | 'retry' | 'retryTurn' | 'cancel' | 'close') => {
+    const mutations = { send, answer, retry, retryTurn, cancel, close };
+    for (const [key, mutation] of Object.entries(mutations)) {
+      if (key !== active) mutation.reset();
+    }
+  };
   // The agent reply the restart dialog is open for.
   const [restartFrom, setRestartFrom] = useState<string | null>(null);
 
@@ -204,7 +231,14 @@ export function IdeaChatPage() {
           )}
         </ChatColumn>
       </Layout>
-      {restartFrom && <RestartDialog ideaId={current.id} messageId={restartFrom} onClose={() => setRestartFrom(null)} />}
+      {restartFrom && (
+        <RestartDialog
+          ideaId={current.id}
+          messageId={restartFrom}
+          onStart={() => clearErrors()}
+          onClose={() => setRestartFrom(null)}
+        />
+      )}
     </Stack>
   );
 }

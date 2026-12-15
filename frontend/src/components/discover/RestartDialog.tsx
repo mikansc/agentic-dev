@@ -26,10 +26,12 @@ export function revertedText(rounds: number[], decisions: string[]): string {
 export function RestartDialog({
   ideaId,
   messageId,
+  onStart,
   onClose,
 }: {
   ideaId: string;
   messageId: string;
+  onStart?: () => void;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -41,6 +43,9 @@ export function RestartDialog({
   });
   const restart = useMutation({
     mutationFn: () => api.restartIdea(ideaId, messageId),
+    onMutate: () => {
+      onStart?.();
+    },
     onSuccess: (idea: Idea) => {
       queryClient.setQueryData(queryKeys.idea(idea.id), idea);
       void queryClient.invalidateQueries({ queryKey: queryKeys.idea(idea.id) });
