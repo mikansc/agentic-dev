@@ -6,10 +6,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Epic, EpicStatus
+from app.models import DiscoverAuthor, DiscoverMessage, DiscoverMessageKind, Epic, EpicStatus
 from app.services.discover_defaults import TECH_CLOSE_INSTRUCTION
 from tests.conftest import (
     ADMIN_LOGIN,
@@ -1047,3 +1047,88 @@ def test_technical_restart_needs_planning_without_product_in_review(client: Test
     assert body["technical_revision"] == 2 and body["open_round"] is None
     assert [d["key"] for d in body["decisions"]] == ["D1", "D3", "D4"]
     assert len(agent_replies(client, epic)) == 2
+
+
+def test_close_round_and_submit_review_archive_active_errors(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+        # 1. Failed close_round + cancelled close_round ("Interrompido"), then close_round again.
+        assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, idea, json.dumps({**DECISIONS, "summary": ""}), runner=runner)
+
+        assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+        sync_runner(runner)
+        running = conversation(client, epic)
+        assert client.post(f"/api/v1/ideas/{idea['id']}/turns/{running['active_turn']['id']}/cancel").status_code == 200
+
+        reclosed = client.post(epic_url(epic, "/technical/close"))
+        assert reclosed.status_code == 202, reclosed.text
+        reread = conversation(client, epic)
+        assert [m for m in reread["messages"] if m["kind"] == "error"] == []
+        assert [(m["payload"]["status"], m["body"]) for m in reread["messages"] if m["kind"] == "prd_status"] == [
+            ("generating", "Gerando decisões técnicas…")
+        ]
+        sync_runner(runner)
+        finish_discover_turn(client, idea, DECISIONS, runner=runner)
+
+        # 2. submit_review archives any active error or failed prd_status while keeping ready.
+        async def add_stale_error(session: AsyncSession) -> None:
+            uid = uuid.UUID(idea["id"])
+            seq = int(
+                await session.scalar(
+                    select(func.coalesce(func.max(DiscoverMessage.seq), 0)).where(DiscoverMessage.idea_id == uid)
+                )
+                or 0
+            ) + 1
+            session.add(
+                DiscoverMessage(
+                    idea_id=uid,
+                    seq=seq,
+                    author=DiscoverAuthor.SYSTEM,
+                    kind=DiscoverMessageKind.ERROR,
+                    body="erro residual",
+                )
+            )
+            session.add(
+                DiscoverMessage(
+                    idea_id=uid,
+                    seq=seq + 1,
+                    author=DiscoverAuthor.SYSTEM,
+                    kind=DiscoverMessageKind.PRD_STATUS,
+                    body="Interrompido",
+                    payload={"status": "failed"},
+                )
+            )
+
+        run_db(add_stale_error)
+        review = client.post(
+            epic_url(epic, "/technical/review"),
+            json={"revision": 1, "items": [{"key": "D1", "comment": "Detalhar contrato"}]},
+        )
+        assert review.status_code == 202, review.text
+        reread_review = conversation(client, epic)
+        assert [m for m in reread_review["messages"] if m["kind"] == "error"] == []
+        assert [(m["payload"]["status"], m["body"]) for m in reread_review["messages"] if m["kind"] == "prd_status"] == [
+            ("ready", "Decisões técnicas geradas")
+        ]
+
+
+def test_technical_precondition_failure_preserves_active_errors(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, json.dumps({**DECISIONS, "summary": ""}), runner=runner)
+
+    # Runner is offline: close_round fails precondition before start_turn and preserves errors.
+    offline = client.post(epic_url(epic, "/technical/close"))
+    assert offline.status_code == 409 and offline.json()["code"] == "runner_offline"
+    assert conversation(client, epic)["messages"] == failed["messages"]

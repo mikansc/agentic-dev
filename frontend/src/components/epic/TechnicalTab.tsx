@@ -55,8 +55,18 @@ function StartRefinement({ epic }: { epic: Epic }) {
 
 /** A round is open: the chat, "Fechar refinamento" and the current decisions read-only. */
 function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: string }) {
+  const queryClient = useQueryClient();
+  const applyEpic = useApplyEpic(epic);
   const busy = useConversationBusy(conversationId);
-  const close = useMutation({ mutationFn: () => api.closeTechnical(epic.project_id, epic.id), onSuccess: useApplyEpic(epic) });
+  const [clearErrorsKey, setClearErrorsKey] = useState(0);
+  const close = useMutation({
+    mutationFn: () => api.closeTechnical(epic.project_id, epic.id),
+    onMutate: () => setClearErrorsKey((k) => k + 1),
+    onSuccess: (next) => {
+      applyEpic(next);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.idea(conversationId) });
+    },
+  });
   const blocked = epic.product_in_review;
   return (
     <>
@@ -75,6 +85,8 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
           open
           blockedReason={blocked ? PRODUCT_REVIEW_TEXT : undefined}
           restartable={canRestart(epic)}
+          onActionStart={() => close.reset()}
+          clearErrorsKey={clearErrorsKey}
         />
         {close.error && <ErrorText role="alert">{technicalError(close.error)}</ErrorText>}
       </Stack>

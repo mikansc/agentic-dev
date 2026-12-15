@@ -968,7 +968,8 @@ def test_retry_runs_a_system_trigger_again(client: TestClient) -> None:
     assert dispatch["message"] == first["message"] and dispatch["kind"] == "chat"
 
 
-def test_retry_refuses_close_turns_and_older_turns(client: TestClient) -> None:
+def test_retry_refuses_succeeded_close_turns_cancelled_and_older_turns(client: TestClient) -> None:
+    prd_reply = {"type": "prd", "title": "Exportar", "objective": "Exportar dados", "prd": "# PRD\n\nTexto."}
     project = make_project(client)
     with runner_online(client, project) as runner:
         idea = make_idea(client, project["id"], "Exportar")
@@ -980,15 +981,47 @@ def test_retry_refuses_close_turns_and_older_turns(client: TestClient) -> None:
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
         start_close_turn(client, idea["id"])
         sync_runner(runner)
-        closed = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
-        for turn_id in (failed_turn_id(closed), older):
+        closed = finish_discover_turn(client, idea, prd_reply, runner=runner)
+        for turn_id in (closed["messages"][-1]["turn_id"], older):
             with pytest.raises(NotRetryableError):
                 retry_turn(client, idea["id"], turn_id)
         with pytest.raises(NotFoundError):
             retry_turn(client, idea["id"], str(uuid.uuid4()))
 
-    assert stored_turn(failed_turn_id(closed)).kind == "close"
+    assert stored_turn(closed["messages"][-1]["turn_id"]).kind == "close"
     assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == closed["messages"]
+
+    # Cancelled and older turns remain non-retryable while refining.
+    with runner_online(client, project) as runner:
+        idea2 = make_idea(client, project["id"], "Cancelar")
+        sync_runner(runner)
+        active = get_idea(client, idea2["id"])["active_turn"]["id"]
+        cancelled = client.post(f"/api/v1/ideas/{idea2['id']}/turns/{active}/cancel").json()
+        assert cancelled["retry_turn_id"] is None
+        with pytest.raises(NotRetryableError):
+            retry_turn(client, idea2["id"], active)
+
+
+def test_retry_close_preserves_kind_and_archives_failed_status(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom close")
+        turn_id = failed_turn_id(failed)
+
+        retried = retry_turn(client, idea["id"], turn_id)
+        dispatch = runner.receive_json()
+
+    assert retried["active_turn"]["kind"] == "close"
+    assert retried["active_turn"]["id"] != turn_id
+    assert dispatch["kind"] == "close" and dispatch["message"] == DISCOVER_CLOSE_INSTRUCTION
+    assert [(m["kind"], m["payload"]) for m in retried["messages"] if m["kind"] in ("error", "prd_status")] == [
+        ("prd_status", {"status": "generating"})
+    ]
 
 
 def test_retry_without_runner_changes_nothing(client: TestClient) -> None:
@@ -1427,4 +1460,49 @@ def test_chat_selective_normalization_and_unrecoverable_close_refusal(
 
     assert calls == 3
     assert len(_backend_usage_records(project["id"])) == 3
+
+
+def test_start_turn_archives_active_errors_and_failed_prd_status_and_preserves_ready(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+        # 1. A succeeded close leaves an active prd_status(ready) that must be preserved.
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        finish_discover_turn(client, idea, PRD, runner=runner)
+
+        # 2. A failed close leaves prd_status(failed) + error.
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+
+        # 3. A cancelled close leaves prd_status(failed, body="Interrompido").
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        running = get_idea(client, idea["id"])
+        assert client.post(f"/api/v1/ideas/{idea['id']}/turns/{running['active_turn']['id']}/cancel").status_code == 200
+
+        # Starting any new turn archives every active error and failed prd_status, keeping ready.
+        resp = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Continuar"})
+        assert resp.status_code == 202, resp.text
+        reread = get_idea(client, idea["id"])
+        stored = stored_messages(idea["id"])
+
+    assert [m for m in reread["messages"] if m["kind"] == "error"] == []
+    prd_statuses = [m for m in reread["messages"] if m["kind"] == "prd_status"]
+    assert [(m["payload"]["status"], m["body"]) for m in prd_statuses] == [("ready", "PRD gerado")]
+    archived_errors = [
+        (m.kind, m.body, (m.payload or {}).get("status"), m.archived_at is not None, m.restart_id)
+        for m in stored
+        if m.kind in ("error", "prd_status")
+    ]
+    assert archived_errors == [
+        ("prd_status", "PRD gerado", "ready", False, None),
+        ("prd_status", "Falha ao gerar o PRD", "failed", True, None),
+        ("error", "boom", None, True, None),
+        ("prd_status", "Interrompido", "failed", True, None),
+    ]
 

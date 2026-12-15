@@ -9,9 +9,21 @@ from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import DiscoverIdea, DiscoverMessage, DiscoverRestart, DiscoverTurn, Epic, IdeaKind, UsageRecord, User
+from app.models import (
+    DiscoverAuthor,
+    DiscoverIdea,
+    DiscoverMessage,
+    DiscoverMessageKind,
+    DiscoverRestart,
+    DiscoverTurn,
+    Epic,
+    IdeaKind,
+    TechRound,
+    UsageRecord,
+    User,
+)
 from app.models.mixins import utcnow
-from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
+from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
 from tests.conftest import (
     ADMIN_LOGIN,
@@ -973,18 +985,155 @@ def test_retry_turn_again_after_a_second_failure_keeps_a_single_error(client: Te
     assert again["retry_turn_id"] == again["messages"][-1]["turn_id"] != failed["retry_turn_id"]
 
 
-def test_retry_turn_is_not_offered_for_a_failed_close(client: TestClient) -> None:
+def test_retry_turn_retries_a_failed_close_and_replaces_prd_status(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
         idea = replied_idea(client, project, runner)
         client.post(f"/api/v1/ideas/{idea['id']}/close")
         sync_runner(runner)
         closed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
-        response = client.post(retry_turn_url(idea, closed["messages"][-1]["turn_id"]))
+        failed_turn_id = closed["retry_turn_id"]
+        assert failed_turn_id is not None
 
-    assert closed["retry_turn_id"] is None
-    assert response.status_code == 409 and error_code(response) == "not_retryable"
-    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == closed["messages"]
+        response = client.post(retry_turn_url(idea, failed_turn_id))
+        sent = sync_runner(runner)
+        retried = response.json()
+        assert response.status_code == 202, response.text
+        assert retried["active_turn"]["kind"] == "close"
+        assert retried["active_turn"]["id"] != failed_turn_id
+        assert retried["retry_turn_id"] is None
+        assert sent[-1]["kind"] == "close" and sent[-1]["message"] == DISCOVER_CLOSE_INSTRUCTION
+        assert [(m["kind"], m["payload"]) for m in retried["messages"] if m["kind"] in ("error", "prd_status")] == [
+            ("prd_status", {"status": "generating"})
+        ]
+        assert retried["messages"][-1]["body"] == "Gerando PRD…"
+
+        # A second failure archives the generating status and offers a new retry_turn_id without duplicating errors.
+        again = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom 2")
+
+    assert again["retry_turn_id"] == again["messages"][-1]["turn_id"] != failed_turn_id
+    assert [(m["kind"], m["body"]) for m in again["messages"] if m["kind"] in ("error", "prd_status")] == [
+        ("prd_status", "Falha ao gerar o PRD"),
+        ("error", "boom 2"),
+    ]
+
+    async def stored_statuses(session: AsyncSession) -> list[tuple[str, str | None, bool]]:
+        rows = await session.scalars(
+            select(DiscoverMessage)
+            .where(
+                DiscoverMessage.idea_id == uuid.UUID(idea["id"]),
+                DiscoverMessage.kind.in_((DiscoverMessageKind.ERROR, DiscoverMessageKind.PRD_STATUS)),
+            )
+            .order_by(DiscoverMessage.seq)
+        )
+        return [(m.kind, (m.payload or {}).get("status"), m.archived_at is not None) for m in rows]
+
+    assert run_db(stored_statuses) == [
+        ("prd_status", "failed", True),
+        ("error", None, True),
+        ("prd_status", "failed", False),
+        ("error", None, False),
+    ]
+
+
+def test_retry_turn_retries_a_failed_tech_close_and_replaces_status(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/start")
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        tech_idea = client.get(f"/api/v1/ideas/{first['idea_id']}").json()
+        finish_discover_turn(client, tech_idea, TEXT_REPLY, runner=runner)
+
+        assert client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/close").status_code == 202
+        sync_runner(runner)
+        failed = finish_discover_turn(client, tech_idea, "", runner=runner, status="failed", error="boom tech")
+        failed_turn_id = failed["retry_turn_id"]
+        assert failed_turn_id is not None
+
+        response = client.post(retry_turn_url(tech_idea, failed_turn_id))
+        sent = sync_runner(runner)
+
+    assert response.status_code == 202, response.text
+    retried = response.json()
+    assert retried["active_turn"]["kind"] == "tech_close"
+    assert retried["active_turn"]["id"] != failed_turn_id
+    assert retried["retry_turn_id"] is None
+    assert sent[-1]["kind"] == "tech_close" and sent[-1]["message"] == TECH_CLOSE_INSTRUCTION
+    assert [(m["kind"], m["payload"], m["body"]) for m in retried["messages"] if m["kind"] in ("error", "prd_status")] == [
+        ("prd_status", {"status": "generating"}, "Gerando decisões técnicas…")
+    ]
+
+
+def test_retry_turn_id_is_null_when_conversation_is_not_editable(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/start")
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        tech_idea = client.get(f"/api/v1/ideas/{first['idea_id']}").json()
+        finish_discover_turn(client, tech_idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/close").status_code == 202
+        sync_runner(runner)
+        failed = finish_discover_turn(client, tech_idea, "", runner=runner, status="failed", error="boom tech")
+
+    assert failed["retry_turn_id"] is not None
+    idea_id = uuid.UUID(tech_idea["id"])
+    epic_id = uuid.UUID(epic["id"])
+
+    def db_update(stmt: Any) -> None:
+        async def work(session: AsyncSession) -> None:
+            await session.execute(stmt)
+            await session.commit()
+
+        run_db(work)
+
+    # 1. Product in review hides retry_turn_id.
+    db_update(update(Epic).where(Epic.id == epic_id).values(product_review_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(update(Epic).where(Epic.id == epic_id).values(product_review_at=None))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is not None
+
+    # 2. Archived epic hides retry_turn_id.
+    db_update(
+        update(Epic)
+        .where(Epic.id == epic_id)
+        .values(archived_at=utcnow(), archived_by="admin", archive_reason="cancelado")
+    )
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(
+        update(Epic).where(Epic.id == epic_id).values(archived_at=None, archived_by=None, archive_reason=None)
+    )
+
+    # 3. Closed round hides retry_turn_id.
+    db_update(update(TechRound).where(TechRound.epic_id == epic_id).values(closed_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(update(TechRound).where(TechRound.epic_id == epic_id).values(closed_at=None))
+
+    # 4. Pending questions hide retry_turn_id.
+    async def add_pending_questions(session: AsyncSession) -> uuid.UUID:
+        msg = DiscoverMessage(
+            id=uuid.uuid4(),
+            idea_id=idea_id,
+            seq=99,
+            author=DiscoverAuthor.AGENT,
+            kind=DiscoverMessageKind.QUESTIONS,
+            body="Dúvidas",
+            payload={"questions": QUESTIONS["questions"], "answered": False},
+            created_at=utcnow(),
+        )
+        session.add(msg)
+        await session.commit()
+        return msg.id
+
+    q_id = run_db(add_pending_questions)
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(update(DiscoverMessage).where(DiscoverMessage.id == q_id).values(archived_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is not None
+
+    # 5. Archived technical conversation hides retry_turn_id.
+    db_update(update(DiscoverIdea).where(DiscoverIdea.id == idea_id).values(archived_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
 
 
 def test_retry_turn_refuses_older_running_and_unknown_turns(client: TestClient) -> None:
@@ -1248,3 +1397,143 @@ def test_confirm_is_atomic_when_card_allocation_fails(client: TestClient, monkey
         )
 
     assert run_db(count) == 0
+
+
+def _inject_active_error_and_failed_prd(idea_id: str, *, before_seq: int | None = None) -> None:
+    """Inserts an active error (and optional failed prd_status) for archive-on-turn tests."""
+
+    async def insert(session: AsyncSession) -> None:
+        uid = uuid.UUID(idea_id)
+        if before_seq is not None:
+            # Shift existing messages at or after before_seq to keep (idea_id, seq) unique.
+            rows = (
+                await session.scalars(
+                    select(DiscoverMessage)
+                    .where(DiscoverMessage.idea_id == uid, DiscoverMessage.seq >= before_seq)
+                    .order_by(DiscoverMessage.seq.desc())
+                )
+            ).all()
+            for row in rows:
+                row.seq += 1
+            await session.flush()
+            seq = before_seq
+        else:
+            seq = int(
+                await session.scalar(
+                    select(func.coalesce(func.max(DiscoverMessage.seq), 0)).where(DiscoverMessage.idea_id == uid)
+                )
+                or 0
+            ) + 1
+        session.add(
+            DiscoverMessage(
+                idea_id=uid,
+                seq=seq,
+                author=DiscoverAuthor.SYSTEM,
+                kind=DiscoverMessageKind.ERROR,
+                body="erro anterior",
+            )
+        )
+        if before_seq is None:
+            session.add(
+                DiscoverMessage(
+                    idea_id=uid,
+                    seq=seq + 1,
+                    author=DiscoverAuthor.SYSTEM,
+                    kind=DiscoverMessageKind.PRD_STATUS,
+                    body="Interrompido",
+                    payload={"status": "failed"},
+                )
+            )
+
+    run_db(insert)
+
+
+def test_new_turn_entrypoints_archive_active_errors_and_failed_prd_status(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        # 1. send_message archives failed close + cancelled close ("Interrompido").
+        idea = replied_idea(client, project, runner)
+        assert client.post(f"/api/v1/ideas/{idea['id']}/close").status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        assert client.post(f"/api/v1/ideas/{idea['id']}/close").status_code == 202
+        sync_runner(runner)
+        running_close = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        assert client.post(f"/api/v1/ideas/{idea['id']}/turns/{running_close['active_turn']['id']}/cancel").status_code == 200
+
+        sent = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais detalhes"})
+        assert sent.status_code == 202, sent.text
+        reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        assert [m for m in reread["messages"] if m["kind"] in ("error", "prd_status")] == []
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+        # 2. close_idea archives previous failed/interrupted prd_status and error, keeping new generating.
+        assert client.post(f"/api/v1/ideas/{idea['id']}/close").status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom 2")
+        reclosed = client.post(f"/api/v1/ideas/{idea['id']}/close")
+        assert reclosed.status_code == 202, reclosed.text
+        reread_close = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        assert [m for m in reread_close["messages"] if m["kind"] == "error"] == []
+        assert [(m["payload"]["status"], m["body"]) for m in reread_close["messages"] if m["kind"] == "prd_status"] == [
+            ("generating", "Gerando PRD…")
+        ]
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+        # 3. retry_message archives active error.
+        msg_idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        failed_msg = finish_discover_turn(client, msg_idea, "", runner=runner, status="failed", error="boom msg")
+        user_msg = next(m for m in failed_msg["messages"] if m["author"] == "user")
+        retried_msg = client.post(f"/api/v1/ideas/{msg_idea['id']}/messages/{user_msg['id']}/retry")
+        assert retried_msg.status_code == 202, retried_msg.text
+        reread_msg = client.get(f"/api/v1/ideas/{msg_idea['id']}").json()
+        assert [m for m in reread_msg["messages"] if m["kind"] == "error"] == []
+        finish_discover_turn(client, msg_idea, TEXT_REPLY, runner=runner)
+
+        # 4. answer_questions archives active error and failed prd_status.
+        q_idea, card = questions_idea(client, project, runner)
+        _inject_active_error_and_failed_prd(q_idea["id"])
+        answered = client.post(
+            f"/api/v1/ideas/{q_idea['id']}/answers",
+            json={
+                "question_message_id": card["id"],
+                "answers": [
+                    {"index": 0, "selected": ["PDF"]},
+                    {"index": 1, "selected": ["Todos"]},
+                ],
+            },
+        )
+        assert answered.status_code == 202, answered.text
+        reread_q = client.get(f"/api/v1/ideas/{q_idea['id']}").json()
+        assert [m for m in reread_q["messages"] if m["kind"] in ("error", "prd_status")] == []
+        finish_discover_turn(client, q_idea, TEXT_REPLY, runner=runner)
+
+        # 5. restart_from archives active error positioned before the cut.
+        r_idea = replied_idea(client, project, runner)
+        agent_reply = next(m for m in r_idea["messages"] if m["author"] == "agent")
+        _inject_active_error_and_failed_prd(r_idea["id"], before_seq=agent_reply["seq"])
+        restarted = client.post(f"/api/v1/ideas/{r_idea['id']}/messages/{agent_reply['id']}/restart")
+        assert restarted.status_code == 202, restarted.text
+        reread_r = client.get(f"/api/v1/ideas/{r_idea['id']}").json()
+        assert [m for m in reread_r["messages"] if m["kind"] == "error"] == []
+
+
+def test_failed_precondition_before_start_turn_preserves_active_errors(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Primeira")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"/api/v1/ideas/{idea['id']}/close").status_code == 202
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+
+    # Runner is offline: every entrypoint fails precondition before start_turn and preserves errors.
+    agent_reply = next(m for m in failed["messages"] if m["author"] == "agent")
+    assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Oi"}).status_code == 409
+    assert client.post(f"/api/v1/ideas/{idea['id']}/close").status_code == 409
+    assert client.post(f"/api/v1/ideas/{idea['id']}/messages/{agent_reply['id']}/restart").status_code == 409
+
+    reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert reread["messages"] == failed["messages"]

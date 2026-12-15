@@ -109,7 +109,7 @@ async def cancel_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDe
     "/ideas/{idea_id}/turns/{turn_id}/retry", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED
 )
 async def retry_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDep) -> IdeaRead:
-    """Runs the idea's latest failed chat turn again on the same message (D4)."""
+    """Runs the idea's latest failed turn (chat, close or tech_close) again, preserving its kind."""
     return await service.retry_turn(session, idea_id, turn_id)
 
 

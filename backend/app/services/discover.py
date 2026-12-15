@@ -15,6 +15,7 @@ The orchestrator imports this module to finish turns, so this module reaches it 
 
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select, update
@@ -309,6 +310,26 @@ async def resumed_session_id(session: AsyncSession, idea: DiscoverIdea, snapshot
     return idea.agent_session_id
 
 
+async def archive_active_errors(
+    session: AsyncSession, idea_id: uuid.UUID, *, now: datetime | None = None
+) -> None:
+    """Archives active error messages and failed prd_status rows for an idea before starting a new turn."""
+    timestamp = now or utcnow()
+    rows = (
+        await session.scalars(
+            active(
+                select(DiscoverMessage).where(
+                    DiscoverMessage.idea_id == idea_id,
+                    DiscoverMessage.kind.in_((DiscoverMessageKind.ERROR, DiscoverMessageKind.PRD_STATUS)),
+                )
+            )
+        )
+    ).all()
+    for row in rows:
+        if row.kind == DiscoverMessageKind.ERROR or (row.payload or {}).get("status") == "failed":
+            row.archived_at = timestamp
+
+
 async def start_turn(
     session: AsyncSession,
     idea: DiscoverIdea,
@@ -329,6 +350,7 @@ async def start_turn(
         step = await discover_step(session, idea.project_id, idea.kind)
         if step is None:
             raise DiscoverAgentMissingError(_PIPELINES[idea.kind][2])
+    await archive_active_errors(session, idea.id)
     snapshot = step.agent.snapshot()
     turn = DiscoverTurn(
         id=uuid.uuid4(),
@@ -570,12 +592,28 @@ def idea_draft(idea: DiscoverIdea) -> IdeaDraft | None:
     )
 
 
+async def _can_expose_retry(
+    session: AsyncSession, idea: DiscoverIdea, active: DiscoverTurn | None, latest: DiscoverTurn | None
+) -> bool:
+    """Whether `latest` can be retried from the UI given the conversation's current editability."""
+    if active is not None or idea.status != IdeaStatus.REFINING or not is_retryable_turn(latest):
+        return False
+    if await pending_questions(session, idea.id) is not None:
+        return False
+    if idea.kind == IdeaKind.TECHNICAL:
+        from app.services import epic_technical  # deferred: it imports this module
+
+        return await epic_technical.is_conversation_editable(session, idea)
+    return True
+
+
 async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     """The idea with its ordered messages, active turn and draft (GET /ideas/{id})."""
     idea = await get_idea(session, idea_id)
     messages: Sequence[DiscoverMessage] = await list_messages(session, idea.id)
     active = await session.get(DiscoverTurn, idea.active_turn_id) if idea.active_turn_id else None
     latest = await latest_turn(session, idea.id) if active is None and idea.status == IdeaStatus.REFINING else None
+    can_retry = await _can_expose_retry(session, idea, active, latest)
     return IdeaRead(
         **idea_summary(idea).model_dump(),
         initial_text=idea.initial_text,
@@ -584,7 +622,7 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
         draft=idea_draft(idea),
         closed_at=idea.closed_at,
         discarded_at=idea.discarded_at,
-        retry_turn_id=latest.id if latest is not None and is_retryable_turn(latest) else None,
+        retry_turn_id=latest.id if can_retry and latest is not None else None,
     )
 
 
@@ -886,16 +924,20 @@ async def latest_turn(session: AsyncSession, idea_id: uuid.UUID) -> DiscoverTurn
     )
 
 
+RETRYABLE_TURN_KINDS = (DiscoverTurnKind.CHAT, DiscoverTurnKind.CLOSE, DiscoverTurnKind.TECH_CLOSE)
+
+
 def is_retryable_turn(turn: DiscoverTurn | None) -> bool:
-    """Only a failed chat turn can run again: close and tech_close have their own trigger (D4)."""
-    return turn is not None and turn.status == DiscoverTurnStatus.FAILED and turn.kind == DiscoverTurnKind.CHAT
+    """A failed latest turn of chat, close or tech_close can run again; cancelled turns stay out."""
+    return turn is not None and turn.status == DiscoverTurnStatus.FAILED and turn.kind in RETRYABLE_TURN_KINDS
 
 
 async def retry_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID) -> IdeaRead:
-    """Runs the idea's latest failed chat turn again on the same trigger, user or system message (D4).
+    """Runs the idea's latest failed turn again, preserving its kind (CHAT, CLOSE or TECH_CLOSE).
 
-    Not a restart: no discover_restarts row and the session is kept. Every check runs before anything
-    changes; the failed turn's error message is archived (D1), so failures do not pile up in the chat.
+    For CHAT, reuses the same trigger message (restoring state to NORMAL). For CLOSE and TECH_CLOSE,
+    creates a new `prd_status` (`generating`) trigger so `start_turn` archives the failed error and
+    previous failed status row without duplicating them.
     """
     idea = await lock_idea(session, idea_id)
     turn = await session.get(DiscoverTurn, turn_id)
@@ -905,30 +947,36 @@ async def retry_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UU
     check_refining(idea)
     latest = await latest_turn(session, idea.id)
     trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
+    needs_active_trigger = turn.kind == DiscoverTurnKind.CHAT
     if (
         latest is None
         or latest.id != turn.id
         or not is_retryable_turn(turn)
-        or trigger is None
-        or trigger.archived_at is not None
+        or (needs_active_trigger and (trigger is None or trigger.archived_at is not None))
     ):
         raise NotRetryableError("Só o último turno de conversa que falhou pode ser tentado novamente")
+    if turn.kind == DiscoverTurnKind.CLOSE:
+        check_product(idea)
     # The retried turn runs on the machines of whoever triggered it, or of the idea's author on legacy rows
     # (D09): without that, a turn created with no requester would fail with NO_RUNNER.
     requester = turn.requested_by_id or idea.created_by_id
     step = await check_can_start_turn(session, idea, requested_by=requester)
 
-    await session.execute(
-        update(DiscoverMessage)
-        .where(
-            DiscoverMessage.turn_id == turn.id,
-            DiscoverMessage.kind == DiscoverMessageKind.ERROR,
-            DiscoverMessage.archived_at.is_(None),
+    if turn.kind == DiscoverTurnKind.CHAT:
+        assert trigger is not None
+        trigger.state = DiscoverMessageState.NORMAL
+        next_trigger = trigger
+    else:
+        texts = TECH_STATUS_TEXT if turn.kind == DiscoverTurnKind.TECH_CLOSE else PRD_STATUS_TEXT
+        next_trigger = await add_message(
+            session,
+            idea,
+            author=DiscoverAuthor.SYSTEM,
+            kind=DiscoverMessageKind.PRD_STATUS,
+            body=texts["generating"],
+            payload={"status": "generating"},
         )
-        .values(archived_at=utcnow())
-    )
-    trigger.state = DiscoverMessageState.NORMAL
-    retried = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step, requester)
+    retried = await start_turn(session, idea, turn.kind, next_trigger, step, requester)
     return await _dispatch(session, idea, retried)
 
 
