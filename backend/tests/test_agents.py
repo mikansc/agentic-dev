@@ -567,3 +567,166 @@ def test_global_agent_changes_broadcast_to_all_connected_projects(client: TestCl
         )
         assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
         assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+
+
+def test_global_agent_multi_project_usages_and_scoped_usage_count(client: TestClient) -> None:
+    from app.models import PipelineScope, PipelineStep
+
+    proj_z = make_project(client, name="Zeta")
+    proj_a = make_project(client, name="Alpha")
+    proj_m = make_project(client, name="Middle")
+    board_z = default_board(client, proj_z["id"])
+    board_a = default_board(client, proj_a["id"])
+    board_m = default_board(client, proj_m["id"])
+
+    agent = client.post(
+        f"/api/v1/projects/{proj_z['id']}/agents",
+        json={"name": "GlobalMulti", "prompt": "p", "is_global": True},
+    ).json()
+    aid = uuid.UUID(agent["id"])
+
+    # Insert cross-project steps directly so this test does not depend on PUT /pipeline supporting global agents yet.
+    async def seed_steps(session: AsyncSession) -> None:
+        session.add_all(
+            [
+                PipelineStep(
+                    project_id=uuid.UUID(proj_z["id"]),
+                    board_id=uuid.UUID(board_z["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    position=0,
+                    agent_id=aid,
+                ),
+                PipelineStep(
+                    project_id=uuid.UUID(proj_z["id"]),
+                    scope=PipelineScope.CARD_GENERATION,
+                    target="card_generation",
+                    position=1,
+                    agent_id=aid,
+                ),
+                PipelineStep(
+                    project_id=uuid.UUID(proj_m["id"]),
+                    board_id=uuid.UUID(board_m["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    position=0,
+                    agent_id=aid,
+                ),
+                PipelineStep(
+                    project_id=uuid.UUID(proj_a["id"]),
+                    scope=PipelineScope.DISCOVER,
+                    target="discover",
+                    position=1,
+                    agent_id=aid,
+                ),
+                PipelineStep(
+                    project_id=uuid.UUID(proj_a["id"]),
+                    board_id=uuid.UUID(board_a["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    position=0,
+                    agent_id=aid,
+                ),
+            ]
+        )
+        await session.commit()
+
+    run_db(seed_steps)
+
+    # From Zeta: usage_count is 2 (< 5 total), Zeta usages come first, then Alpha, then Middle.
+    detail_z = client.get(f"/api/v1/projects/{proj_z['id']}/agents/{agent['id']}").json()
+    assert detail_z["usage_count"] == 2
+    assert [(u["project_name"], u["scope"], u["target"]) for u in detail_z["usages"]] == [
+        ("Zeta", "card_generation", "card_generation"),
+        ("Zeta", "column", "doing"),
+        ("Alpha", "discover", "discover"),
+        ("Alpha", "column", "doing"),
+        ("Middle", "column", "doing"),
+    ]
+    assert detail_z["usages"][0]["project_id"] == proj_z["id"]
+    assert detail_z["usages"][3]["board_name"] == board_a["name"]
+
+    # From Middle: usage_count is 1, Middle usages come first, then Alpha, then Zeta.
+    detail_m = client.get(f"/api/v1/projects/{proj_m['id']}/agents/{agent['id']}").json()
+    assert detail_m["usage_count"] == 1
+    assert [(u["project_name"], u["scope"], u["target"]) for u in detail_m["usages"]] == [
+        ("Middle", "column", "doing"),
+        ("Alpha", "discover", "discover"),
+        ("Alpha", "column", "doing"),
+        ("Zeta", "card_generation", "card_generation"),
+        ("Zeta", "column", "doing"),
+    ]
+
+    # Deleting from Middle returns 409 with all usages ordered alphabetically by project_name.
+    blocked = client.delete(f"/api/v1/projects/{proj_m['id']}/agents/{agent['id']}")
+    assert blocked.status_code == 409
+    assert [(u["project_name"], u["scope"], u["target"]) for u in blocked.json()["usages"]] == [
+        ("Alpha", "discover", "discover"),
+        ("Alpha", "column", "doing"),
+        ("Middle", "column", "doing"),
+        ("Zeta", "card_generation", "card_generation"),
+        ("Zeta", "column", "doing"),
+    ]
+
+
+def test_global_agent_used_only_in_other_project_cannot_be_deleted_and_unused_can(client: TestClient) -> None:
+    from sqlalchemy import delete
+
+    from app.models import PipelineScope, PipelineStep
+
+    proj_a = make_project(client, name="Alpha")
+    proj_b = make_project(client, name="Beta")
+    board_b = default_board(client, proj_b["id"])
+
+    agent = client.post(
+        f"/api/v1/projects/{proj_a['id']}/agents",
+        json={"name": "GlobalOtherOnly", "prompt": "p", "is_global": True},
+    ).json()
+    aid = uuid.UUID(agent["id"])
+
+    async def link_in_b(session: AsyncSession) -> None:
+        session.add(
+            PipelineStep(
+                project_id=uuid.UUID(proj_b["id"]),
+                board_id=uuid.UUID(board_b["id"]),
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                position=0,
+                agent_id=aid,
+            )
+        )
+        await session.commit()
+
+    run_db(link_in_b)
+
+    # Viewed from Alpha: usage_count is 0, but usages lists Beta's step.
+    detail_a = client.get(f"/api/v1/projects/{proj_a['id']}/agents/{agent['id']}").json()
+    assert detail_a["usage_count"] == 0
+    assert len(detail_a["usages"]) == 1
+    assert detail_a["usages"][0]["project_id"] == proj_b["id"]
+    assert detail_a["usages"][0]["project_name"] == "Beta"
+
+    # Deleting from Alpha is blocked with 409 and returns Beta's project and board info.
+    blocked = client.delete(f"/api/v1/projects/{proj_a['id']}/agents/{agent['id']}")
+    assert blocked.status_code == 409
+    assert blocked.json()["usages"] == [
+        {
+            "project_id": proj_b["id"],
+            "project_name": "Beta",
+            "scope": "column",
+            "target": "doing",
+            "target_name": "Doing",
+            "position": 0,
+            "board_id": board_b["id"],
+            "board_prefix": board_b["prefix"],
+            "board_name": board_b["name"],
+        }
+    ]
+
+    # Once unused everywhere, deletion succeeds with 204.
+    async def unlink_in_b(session: AsyncSession) -> None:
+        await session.execute(delete(PipelineStep).where(PipelineStep.agent_id == aid))
+        await session.commit()
+
+    run_db(unlink_in_b)
+    assert client.delete(f"/api/v1/projects/{proj_a['id']}/agents/{agent['id']}").status_code == 204
