@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import PROJECT_SCOPE_TARGETS, Agent, PipelineScope, PipelineStep, Project
@@ -99,9 +99,13 @@ def _pipelines(data: PipelineUpdate) -> list[tuple[PipelineScope, list[StepWrite
 
 
 async def _validate_agents(session: AsyncSession, project_id: uuid.UUID, data: PipelineUpdate) -> None:
-    """Every referenced agent must exist in this project (FR-010); reports the offending step locations."""
+    """Every referenced agent must exist in this project or globally (FR-010, RF-05); reports the offending step locations."""
     known = set(
-        (await session.scalars(select(Agent.id).where(Agent.project_id == project_id))).all()
+        (
+            await session.scalars(
+                select(Agent.id).where(or_(Agent.project_id == project_id, Agent.project_id.is_(None)))
+            )
+        ).all()
     )
     errors: list[dict[str, object]] = []
     for scope, steps in _pipelines(data):

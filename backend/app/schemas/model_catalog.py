@@ -142,7 +142,7 @@ class ModelRead(ModelRef):
 
 
 class ModelUsage(BaseModel):
-    project_id: uuid.UUID
-    project_name: str
+    project_id: uuid.UUID | None
+    project_name: str | None
     agent_id: uuid.UUID
     agent_name: str
