@@ -18,6 +18,7 @@ import {
   Markdown,
   Modal,
   Muted,
+  Notice,
   Row,
   Select,
   Stack,
@@ -41,11 +42,12 @@ const empty: AgentInput = {
   command: null,
   can_write: false,
   effort: null,
+  is_global: false,
 };
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
-  const { name, description, model_id, prompt, skills, command, can_write, effort } = agent;
+  const { name, description, model_id, prompt, skills, command, can_write, effort, is_global } = agent;
   return {
     name: duplicate ? duplicateName(name) : name,
     description,
@@ -55,6 +57,7 @@ function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
     command,
     can_write,
     effort: duplicate ? duplicateEffort(effort, agent.model?.available_efforts) : effort,
+    is_global: duplicate ? false : is_global,
   };
 }
 
@@ -90,9 +93,12 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
     });
   };
 
+  const isAlreadyGlobal = Boolean(agent && !duplicate && agent.is_global);
+  const isPromoting = Boolean(agent && !duplicate && !agent.is_global && form.is_global);
+
   const save = useMutation({
-    mutationFn: (body: AgentInput) =>
-      agent && !duplicate ? api.updateAgent(projectId, agent.id, body) : api.createAgent(projectId, body),
+    mutationFn: (body: Partial<AgentInput>) =>
+      agent && !duplicate ? api.updateAgent(projectId, agent.id, body) : api.createAgent(projectId, body as AgentInput),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
@@ -106,7 +112,11 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
     if (invalid) return;
     const skills = skillsText.split(',').map((s) => s.trim()).filter(Boolean);
     // Without a model the API rejects an effort, so the field also saves empty (D12).
-    save.mutate({ ...form, skills, name: form.name.trim(), effort: selectedModel ? form.effort : null });
+    const payload: Partial<AgentInput> = { ...form, skills, name: form.name.trim(), effort: selectedModel ? form.effort : null };
+    if (isAlreadyGlobal) {
+      delete payload.is_global;
+    }
+    save.mutate(payload);
   };
   const title = agent ? `${duplicate ? 'Duplicar' : 'Editar'} agente — ${agent.name}` : 'Novo agente';
 
@@ -216,6 +226,34 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               é desfeito ao final. Ligue apenas para agentes que implementam código (ex.: coluna Doing).
             </Muted>
           </ChoiceCard>
+          <ChoiceCard
+            as="label"
+            $selected={Boolean(form.is_global)}
+            $tone={form.is_global ? 'info' : 'default'}
+            $disabled={isAlreadyGlobal}
+          >
+            <span>
+              <input
+                type="checkbox"
+                aria-label="Agente global"
+                checked={Boolean(form.is_global)}
+                disabled={isAlreadyGlobal}
+                onChange={(e) => set('is_global', e.target.checked)}
+              />{' '}
+              <strong>Agente global</strong>
+            </span>
+            <Muted>
+              {isAlreadyGlobal
+                ? 'Este agente é global e está disponível em todos os projetos. Não é possível convertê-lo de volta para local.'
+                : 'Disponível para reutilização em todos os projetos.'}
+            </Muted>
+          </ChoiceCard>
+          {isPromoting && (
+            <Notice $tone="warning" role="status">
+              A promoção para agente global é irreversível: depois de salvo, o agente não poderá voltar a ser local
+              deste projeto.
+            </Notice>
+          )}
           <div>
             <Button $variant="ghost" type="button" onClick={() => setAdvanced(!advanced)}>
               {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Avançado

@@ -430,4 +430,22 @@ describe('ChoiceCard', () => {
     expect(link.tagName).toBe('A');
     expect(link).toHaveAttribute('href', '/planos');
   });
+
+  it('supports $disabled for polymorphic elements like label without forwarding it to the DOM', () => {
+    const disabledCss = cssOf(<ChoiceCard as="label" $disabled>Global</ChoiceCard>);
+    expect(disabledCss).toContain('opacity:0.5');
+    expect(disabledCss).toContain('cursor:not-allowed');
+    expect(disabledCss).not.toContain(':hover');
+
+    render(
+      <ThemeProvider theme={theme}>
+        <ChoiceCard as="label" $disabled data-testid="disabled-choice">
+          <input type="checkbox" disabled /> Global
+        </ChoiceCard>
+      </ThemeProvider>,
+    );
+    const label = screen.getByTestId('disabled-choice');
+    expect(label.tagName).toBe('LABEL');
+    expect(label).not.toHaveAttribute('$disabled');
+  });
 });
