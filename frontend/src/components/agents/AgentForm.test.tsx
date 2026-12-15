@@ -64,6 +64,7 @@ describe('AgentForm', () => {
         command: null,
         can_write: true,
         effort: null,
+        is_global: false,
       });
       expect(onClose).toHaveBeenCalled();
     });
