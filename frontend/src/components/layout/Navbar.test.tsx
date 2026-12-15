@@ -36,12 +36,13 @@ describe('Navbar', () => {
     expect(selector.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps the selector and the runner status in the center without a project', () => {
+  it('keeps the selector, runner status and notes link in the center without a project', () => {
     renderNavbar('/');
     const center = screen.getByTestId('navbar-center');
     expect(within(center).getByRole('button', { name: /Projeto atual/ })).toBeInTheDocument();
     // The runner status is the user's, not the project's (D12): it shows on every page.
     expect(within(center).getByTestId('runner-status')).toHaveAttribute('href', '/runner');
+    expect(within(center).getByRole('link', { name: 'Notas' })).toHaveAttribute('href', '/notes');
   });
 
   it('hides "Novo projeto" on the home, where the page owns the primary action (FR-002)', () => {

@@ -1,9 +1,10 @@
-import { Bot, Plus } from 'lucide-react';
+import { Bot, Plus, StickyNote } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import styled from 'styled-components';
 import { useAppSettings } from '../../hooks/useAppSettings';
+import { NOTES_LABEL, NOTES_PATH } from '../../routes/paths';
 import { down } from '../../styles/theme';
-import { Button, Row } from '../ui';
+import { Button, ButtonLink, Row } from '../ui';
 import { UserMenu } from '../auth/UserMenu';
 import { ProjectSwitcher } from '../projects/ProjectSwitcher';
 import { RunnerStatusButton } from '../projects/RunnerStatusButton';
@@ -73,6 +74,12 @@ const NewLabel = styled.span`
   ${down('lg')} { display: none; }
 `;
 
+const NotesButton = styled(ButtonLink)`
+  ${down('lg')} {
+    .label { display: none; }
+  }
+`;
+
 interface Props {
   onCreateProject: () => void;
   onViewAll: () => void;
@@ -99,6 +106,16 @@ export function Navbar({ onCreateProject, onViewAll }: Props) {
           </Button>
         )}
         <RunnerStatusButton />
+        <NotesButton
+          to={NOTES_PATH}
+          $size="sm"
+          data-testid="navbar-notes"
+          title={NOTES_LABEL}
+          aria-label={NOTES_LABEL}
+        >
+          <StickyNote size={14} aria-hidden />
+          <span className="label">{NOTES_LABEL}</span>
+        </NotesButton>
       </Center>
       <End data-testid="navbar-end">
         <UserMenu />

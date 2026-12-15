@@ -9,9 +9,12 @@ import {
   ideaPath,
   ideaReviewPath,
   GLOBAL_SETTINGS_PATH,
+  isNotesPath,
   isRunnerPath,
   isSettingsPath,
   MODELS_PATH,
+  NOTES_LABEL,
+  NOTES_PATH,
   parseEpicsTab,
   parseEpicTab,
   parsePipelinesTab,
@@ -182,5 +185,21 @@ describe('runner page', () => {
     expect(isRunnerPath('/runner/x')).toBe(true);
     expect(isRunnerPath('/runners')).toBe(false);
     expect(isRunnerPath('/projects/a/runner')).toBe(false);
+  });
+});
+
+describe('notes page', () => {
+  it('lives at the app level, outside any project', () => {
+    expect(NOTES_PATH).toBe('/notes');
+    expect(NOTES_LABEL).toBe('Notas');
+    expect(parseProjectPath(NOTES_PATH)).toBeNull();
+    expect(Object.keys(SECTION_LABELS)).not.toContain('notes');
+  });
+
+  it('recognizes its address', () => {
+    expect(isNotesPath('/notes')).toBe(true);
+    expect(isNotesPath('/notes/x')).toBe(true);
+    expect(isNotesPath('/notesx')).toBe(false);
+    expect(isNotesPath('/projects/a/notes')).toBe(false);
   });
 });
