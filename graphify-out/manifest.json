@@ -342,9 +342,9 @@
     "semantic_hash": ""
   },
   "backend/app/api/v1/agents.py": {
-    "mtime": 1797318839.2177043,
-    "seen": 1797320271.812265,
-    "ast_hash": "526ad90caaacfa474b30c7637f2c7767",
+    "mtime": 1797320704.288539,
+    "seen": 1797320768.389057,
+    "ast_hash": "fc51e2024caa770dc80be8bbfc5e619e",
     "semantic_hash": ""
   },
   "backend/app/api/v1/auth.py": {
@@ -702,9 +702,9 @@
     "semantic_hash": ""
   },
   "backend/app/schemas/agents.py": {
-    "mtime": 1797318839.2346654,
-    "seen": 1797320271.812321,
-    "ast_hash": "ae0d04db0ba9984b21a4d75e37b937fd",
+    "mtime": 1797320704.2895076,
+    "seen": 1797320768.3911622,
+    "ast_hash": "4ffb63aa2deff4dbf764a49e89cfd303",
     "semantic_hash": ""
   },
   "backend/app/schemas/app_settings.py": {
@@ -864,15 +864,15 @@
     "semantic_hash": ""
   },
   "backend/app/services/agent_presets.py": {
-    "mtime": 1797318839.2443805,
-    "seen": 1797320271.812348,
-    "ast_hash": "a80e3ede65b933f2ca6ec0a579ee2a51",
+    "mtime": 1797320704.2907083,
+    "seen": 1797320768.3921459,
+    "ast_hash": "c28f65e8f5ed4d2b328d96a6679cf766",
     "semantic_hash": ""
   },
   "backend/app/services/agents.py": {
-    "mtime": 1797318839.2450047,
-    "seen": 1797320271.8123488,
-    "ast_hash": "8fbe5b8da52c13650a02127366bb9472",
+    "mtime": 1797320704.2913527,
+    "seen": 1797320768.392148,
+    "ast_hash": "134402748ff79b466e287c1558b2279d",
     "semantic_hash": ""
   },
   "backend/app/services/app_settings.py": {
@@ -900,9 +900,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/boards.py": {
-    "mtime": 1797318839.2465496,
-    "seen": 1797320271.812354,
-    "ast_hash": "670b44aa8c8e1234a21b1c5a10d2c747",
+    "mtime": 1797320704.292245,
+    "seen": 1797320768.392295,
+    "ast_hash": "24b4d7eaa85c8d814eb338a59aa4f7f2",
     "semantic_hash": ""
   },
   "backend/app/services/candidate_signals.py": {
@@ -942,9 +942,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/default_agents.py": {
-    "mtime": 1797318839.2498295,
-    "seen": 1797320271.81236,
-    "ast_hash": "f72deb28043d85d41ab1ef5d5d3123e7",
+    "mtime": 1797320704.292866,
+    "seen": 1797320768.3925009,
+    "ast_hash": "43b680305567b5eb253db21be6840f6c",
     "semantic_hash": ""
   },
   "backend/app/services/discover.py": {
@@ -1044,9 +1044,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/projects.py": {
-    "mtime": 1797318839.258577,
-    "seen": 1797320271.812377,
-    "ast_hash": "13d23ff44364e81d9c45e60eb8e95a6d",
+    "mtime": 1797320704.2934415,
+    "seen": 1797320768.3932748,
+    "ast_hash": "89c274a388ade69c9b07e738b9c552b1",
     "semantic_hash": ""
   },
   "backend/app/services/provider_profiles.py": {
@@ -1152,15 +1152,15 @@
     "semantic_hash": ""
   },
   "backend/tests/test_agent_presets.py": {
-    "mtime": 1797318839.2631235,
-    "seen": 1797320271.812395,
-    "ast_hash": "fd9f05c2aabe4ffc547da6738c148d9f",
+    "mtime": 1797320704.294223,
+    "seen": 1797320768.393835,
+    "ast_hash": "a942544cca50d6bd55542aa04de25df6",
     "semantic_hash": ""
   },
   "backend/tests/test_agents.py": {
-    "mtime": 1797318839.263738,
-    "seen": 1797320271.8123982,
-    "ast_hash": "140570d3725de1f84c4dc63a63fb0b3e",
+    "mtime": 1797320704.2951248,
+    "seen": 1797320768.394051,
+    "ast_hash": "bba1d1f4f5a5e9314b125548e19a0dce",
     "semantic_hash": ""
   },
   "backend/tests/test_app_settings.py": {
@@ -1206,9 +1206,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_boards_api.py": {
-    "mtime": 1797318839.2661598,
-    "seen": 1797320271.812405,
-    "ast_hash": "377c07910cc798e9c3b10840eb9a1c5d",
+    "mtime": 1797320704.2957916,
+    "seen": 1797320768.394578,
+    "ast_hash": "51e2e2bc8106d63e40fea8770161c9c5",
     "semantic_hash": ""
   },
   "backend/tests/test_card_chain.py": {
@@ -1284,9 +1284,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_default_agents.py": {
-    "mtime": 1797318839.2751298,
-    "seen": 1797320271.812424,
-    "ast_hash": "0c0a0e641fc2719ca090196982709055",
+    "mtime": 1797320704.2963548,
+    "seen": 1797320768.396267,
+    "ast_hash": "59592fea5dfc15abff30dad731b803c1",
     "semantic_hash": ""
   },
   "backend/tests/test_discover_api.py": {
@@ -1542,9 +1542,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_projects.py": {
-    "mtime": 1797318839.2973053,
-    "seen": 1797320271.812475,
-    "ast_hash": "66f7cd193d0c889b713c9e09fe99d598",
+    "mtime": 1797320704.2971344,
+    "seen": 1797320768.399829,
+    "ast_hash": "a2206be2c039f1f42a8577dc8b39e46e",
     "semantic_hash": ""
   },
   "backend/tests/test_provider_profile_schemas.py": {
@@ -7776,9 +7776,9 @@
     "semantic_hash": ""
   },
   "docs/use-cases/UC012 - Configurar Propriedades Gerais e Pipelines de Estagio do Projeto.md": {
-    "mtime": 1797318839.3548179,
-    "seen": 1797320271.813177,
-    "ast_hash": "847c1bc2f610403215affb7a21c74ad1",
+    "mtime": 1797320704.2984924,
+    "seen": 1797320768.4297721,
+    "ast_hash": "4e0a3f813e7eb435340032240d6a7850",
     "semantic_hash": ""
   },
   "docs/use-cases/UC013 - Gerenciar Catalogo de Agentes do Projeto.md": {

@@ -83,6 +83,8 @@ class AgentUpdate(BaseModel):
 
 
 class Usage(BaseModel):
+    project_id: uuid.UUID
+    project_name: str
     scope: PipelineScope
     target: str
     # Column name for column pipelines, the scope's label for project-level ones.
