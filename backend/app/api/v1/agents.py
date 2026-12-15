@@ -42,6 +42,7 @@ async def ensure_pr_writer(project_id: uuid.UUID, session: SessionDep) -> AgentD
 
 @router.get("/{agent_id}", response_model=AgentDetail)
 async def get_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: SessionDep) -> AgentDetail:
+    await project_service.get_project(session, project_id)
     return await service.to_detail(session, await service.get_agent(session, project_id, agent_id))
 
 
@@ -49,6 +50,7 @@ async def get_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: Session
 async def update_agent(
     project_id: uuid.UUID, agent_id: uuid.UUID, data: AgentUpdate, session: SessionDep
 ) -> AgentDetail:
+    await project_service.get_project(session, project_id)
     agent = await service.update_agent(session, await service.get_agent(session, project_id, agent_id), data)
     await _notify(project_id)
     return await service.to_detail(session, agent)
@@ -56,6 +58,7 @@ async def update_agent(
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: SessionDep) -> Response:
+    await project_service.get_project(session, project_id)
     await service.delete_agent(session, await service.get_agent(session, project_id, agent_id))
     await _notify(project_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
