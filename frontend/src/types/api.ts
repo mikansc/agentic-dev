@@ -205,11 +205,13 @@ export interface AgentInput {
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
   effort: EffortLevel | null;
+  is_global?: boolean;
 }
 
 export interface Agent extends AgentInput {
   id: string;
-  project_id: string;
+  project_id: string | null;
+  is_global: boolean;
   model: ModelRef | null;
   version: number;
   usage_count: number;
@@ -238,6 +240,7 @@ export interface AgentSummary {
   model: ModelRef | null;
   skills: string[];
   can_write: boolean;
+  is_global?: boolean;
 }
 
 export interface PipelineStep {

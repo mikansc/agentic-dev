@@ -123,6 +123,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
   return {
     id: 'agent-1',
     project_id: 'p1',
+    is_global: false,
     name: 'Reviewer',
     description: '',
     model_id: model?.id ?? null,
