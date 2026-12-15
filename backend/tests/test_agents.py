@@ -285,3 +285,277 @@ def test_snapshot_carries_the_effort(client: TestClient) -> None:
     assert run_db(snapshot)["effort"] == "high"
     client.patch(f"/api/v1/projects/{project['id']}/agents/{agent['id']}", json={"effort": None})
     assert run_db(snapshot)["effort"] is None
+
+
+# ---------- global agents (epic 49b8092f, D1, D2, D5) ----------
+
+
+def test_create_global_agent_visible_across_projects_and_unique_globally(client: TestClient) -> None:
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+
+    created = client.post(
+        f"/api/v1/projects/{proj_a['id']}/agents",
+        json={"name": "Shared Reviewer", "prompt": "Review everything", "is_global": True},
+    )
+    assert created.status_code == 201, created.text
+    global_agent = created.json()
+    assert global_agent["project_id"] is None
+    assert global_agent["is_global"] is True
+
+    # Visible in another project's listing and detail endpoint.
+    listed_b = client.get(f"/api/v1/projects/{proj_b['id']}/agents").json()
+    match_b = [a for a in listed_b if a["id"] == global_agent["id"]]
+    assert len(match_b) == 1
+    assert match_b[0]["project_id"] is None and match_b[0]["is_global"] is True
+    detail_b = client.get(f"/api/v1/projects/{proj_b['id']}/agents/{global_agent['id']}")
+    assert detail_b.status_code == 200
+    assert detail_b.json()["is_global"] is True
+
+    # Two global agents cannot share a name, even when created from different projects.
+    dup_global = client.post(
+        f"/api/v1/projects/{proj_b['id']}/agents",
+        json={"name": "Shared Reviewer", "prompt": "x", "is_global": True},
+    )
+    assert dup_global.status_code == 409
+    assert dup_global.json()["detail"] == "Agent name already in use"
+
+    # A local agent may share a name with a global agent; listing orders global first on exact tie.
+    local_same = client.post(
+        f"/api/v1/projects/{proj_b['id']}/agents",
+        json={"name": "Shared Reviewer", "prompt": "Local override", "is_global": False},
+    )
+    assert local_same.status_code == 201
+    assert local_same.json()["project_id"] == proj_b["id"]
+    assert local_same.json()["is_global"] is False
+
+    listed_b_after = client.get(f"/api/v1/projects/{proj_b['id']}/agents").json()
+    ties = [a for a in listed_b_after if a["name"] == "Shared Reviewer"]
+    assert [a["is_global"] for a in ties] == [True, False]
+
+
+def test_unified_listing_order_and_project_scoped_usage_count(client: TestClient) -> None:
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+
+    global_alpha = client.post(
+        f"/api/v1/projects/{proj_a['id']}/agents",
+        json={"name": "alpha", "prompt": "p", "is_global": True},
+    ).json()
+    local_beta = make_agent(client, proj_a["id"], name="Beta")
+    # Put local_beta into a pipeline in proj_a and check usage_count is 1 in proj_a, 0 in proj_b.
+    client.put(
+        f"/api/v1/projects/{proj_a['id']}/pipeline",
+        json={"card_generation": [{"agent_id": local_beta["id"]}]},
+    )
+
+    listed_a = client.get(f"/api/v1/projects/{proj_a['id']}/agents").json()
+    names_a = [a["name"] for a in listed_a]
+    assert names_a == sorted(names_a, key=lambda n: (n.lower(), n))
+    counts_a = {a["id"]: a["usage_count"] for a in listed_a}
+    assert counts_a[local_beta["id"]] == 1
+    assert counts_a[global_alpha["id"]] == 0
+
+    listed_b = client.get(f"/api/v1/projects/{proj_b['id']}/agents").json()
+    assert global_alpha["id"] in {a["id"] for a in listed_b}
+    assert local_beta["id"] not in {a["id"] for a in listed_b}
+
+
+def test_promote_local_agent_to_global_and_reject_demotion(client: TestClient) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import selectinload
+
+    from app.models import AgentRun, PipelineScope, Project, TaskCard, UsageRecord
+    from app.models.enums import UsageSource, UsageState
+
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+    local_agent = make_agent(client, proj_a["id"], name="Promotable")
+
+    # Seed an AgentRun and UsageRecord referencing this agent to verify both survive promotion intact.
+    async def seed_history(session: AsyncSession) -> tuple[uuid.UUID, uuid.UUID]:
+        board_row = default_board(client, proj_a["id"])
+        card = TaskCard(
+            project_id=uuid.UUID(proj_a["id"]),
+            board_id=uuid.UUID(board_row["id"]),
+            number=1,
+            column="doing",
+            position=0,
+            title="T",
+        )
+        session.add(card)
+        await session.flush()
+        agent_row = await session.get(Agent, uuid.UUID(local_agent["id"]))
+        assert agent_row is not None
+        run = AgentRun(
+            project_id=uuid.UUID(proj_a["id"]),
+            job_id=uuid.uuid4(),
+            card_id=card.id,
+            board_id=uuid.UUID(board_row["id"]),
+            scope=PipelineScope.COLUMN,
+            target="doing",
+            step_index=0,
+            agent_id=agent_row.id,
+            agent_snapshot=agent_row.snapshot(),
+        )
+        usage = UsageRecord(
+            project_id=uuid.UUID(proj_a["id"]),
+            source=UsageSource.CARD,
+            agent_id=agent_row.id,
+            agent_name=agent_row.name,
+            agent_version=agent_row.version,
+            run_status="success",
+            occurred_at=datetime.now(UTC),
+            state=UsageState.COMPLETE,
+        )
+        session.add_all([run, usage])
+        await session.commit()
+        return run.id, usage.id
+
+    run_id, usage_id = run_db(seed_history)
+
+    # Also verify promoting while Project.agents is loaded does not trigger delete-orphan (D12).
+    async def promote_with_project_loaded(session: AsyncSession) -> None:
+        project_row = (
+            await session.scalars(
+                select(Project).where(Project.id == uuid.UUID(proj_a["id"])).options(selectinload(Project.agents))
+            )
+        ).one()
+        assert any(a.id == uuid.UUID(local_agent["id"]) for a in project_row.agents)
+
+    run_db(promote_with_project_loaded)
+
+    promoted = client.patch(
+        f"/api/v1/projects/{proj_a['id']}/agents/{local_agent['id']}",
+        json={"is_global": True},
+    )
+    assert promoted.status_code == 200, promoted.text
+    body = promoted.json()
+    assert body["project_id"] is None
+    assert body["is_global"] is True
+    assert body["version"] == 1  # Promotion alone must not bump version.
+
+    # Demotion back to local is rejected with 422 on body.is_global.
+    demote = client.patch(
+        f"/api/v1/projects/{proj_b['id']}/agents/{local_agent['id']}",
+        json={"is_global": False},
+    )
+    assert demote.status_code == 422
+    assert demote.json()["errors"][0]["loc"] == ["body", "is_global"]
+
+    # Agent, snapshot, AgentRun, and UsageRecord remain intact.
+    async def verify_intact(session: AsyncSession) -> tuple[uuid.UUID | None, uuid.UUID | None, dict[str, Any]]:
+        agent_row = await session.get(Agent, uuid.UUID(local_agent["id"]))
+        run_row = await session.get(AgentRun, run_id)
+        usage_row = await session.get(UsageRecord, usage_id)
+        assert agent_row is not None and run_row is not None and usage_row is not None
+        return run_row.agent_id, usage_row.agent_id, agent_row.snapshot()
+
+    r_agent_id, u_agent_id, snap = run_db(verify_intact)
+    assert r_agent_id == uuid.UUID(local_agent["id"])
+    assert u_agent_id == uuid.UUID(local_agent["id"])
+    assert snap["name"] == "Promotable" and snap["version"] == 1
+
+
+def test_promote_conflict_with_existing_global_name(client: TestClient) -> None:
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+    client.post(
+        f"/api/v1/projects/{proj_a['id']}/agents",
+        json={"name": "Collision", "prompt": "global", "is_global": True},
+    )
+    local = make_agent(client, proj_b["id"], name="Collision")
+
+    conflict = client.patch(
+        f"/api/v1/projects/{proj_b['id']}/agents/{local['id']}",
+        json={"is_global": True},
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"] == "Agent name already in use"
+
+
+def test_deleting_project_removes_local_agents_and_preserves_globals(client: TestClient) -> None:
+    from app.models import Project
+
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+    local_a = make_agent(client, proj_a["id"], name="LocalOnly")
+    global_a = client.post(
+        f"/api/v1/projects/{proj_a['id']}/agents",
+        json={"name": "GlobalFromA", "prompt": "p", "is_global": True},
+    ).json()
+    promoted_a = make_agent(client, proj_a["id"], name="PromotedFromA")
+    client.patch(f"/api/v1/projects/{proj_a['id']}/agents/{promoted_a['id']}", json={"is_global": True})
+
+    async def delete_proj_a(session: AsyncSession) -> None:
+        proj_row = await session.get(Project, uuid.UUID(proj_a["id"]))
+        assert proj_row is not None
+        await session.delete(proj_row)
+        await session.commit()
+
+    run_db(delete_proj_a)
+
+    listed_b = client.get(f"/api/v1/projects/{proj_b['id']}/agents").json()
+    ids_b = {a["id"] for a in listed_b}
+    assert global_a["id"] in ids_b
+    assert promoted_a["id"] in ids_b
+    assert local_a["id"] not in ids_b
+
+
+def test_agent_endpoints_require_existing_project(client: TestClient) -> None:
+    proj = make_project(client, name="Real")
+    global_agent = client.post(
+        f"/api/v1/projects/{proj['id']}/agents",
+        json={"name": "Global", "prompt": "p", "is_global": True},
+    ).json()
+    missing_proj = str(uuid.uuid4())
+
+    assert client.get(f"/api/v1/projects/{missing_proj}/agents/{global_agent['id']}").status_code == 404
+    assert (
+        client.patch(f"/api/v1/projects/{missing_proj}/agents/{global_agent['id']}", json={"name": "X"}).status_code
+        == 404
+    )
+    assert client.delete(f"/api/v1/projects/{missing_proj}/agents/{global_agent['id']}").status_code == 404
+
+
+def test_global_agent_changes_broadcast_to_all_connected_projects(client: TestClient) -> None:
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={proj_a['id']}") as ws_a,
+        client.websocket_connect(f"/ws/clients?project_id={proj_b['id']}") as ws_b,
+    ):
+        ws_a.receive_json()  # RUNNER_STATUS
+        ws_b.receive_json()  # RUNNER_STATUS
+
+        # Creating a global agent in A notifies both A and B.
+        created = client.post(
+            f"/api/v1/projects/{proj_a['id']}/agents",
+            json={"name": "GlobalWS", "prompt": "p", "is_global": True},
+        ).json()
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+
+        # Editing the global agent notifies both A and B.
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"description": "updated"},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+
+        # Deleting the global agent notifies both A and B.
+        client.delete(f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}")
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+
+        # Promoting a local agent from A notifies both A and B.
+        local = make_agent(client, proj_a["id"], name="LocalToPromote")
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{local['id']}",
+            json={"is_global": True},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
