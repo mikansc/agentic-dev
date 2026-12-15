@@ -220,6 +220,8 @@ export interface Agent extends AgentInput {
 }
 
 export interface AgentUsage {
+  project_id: string;
+  project_name: string;
   scope: PipelineScope;
   target: string;
   /** Column name for column pipelines, the scope's label for project-level ones. */
@@ -843,13 +845,17 @@ export interface CardChain {
   steps: ChainStep[];
 }
 
-/** Human label of a pipeline position, e.g. "Discovery #1" or "Doing #2". */
-export function usageLabel(usage: AgentUsage): string {
-  if (usage.scope !== 'column') return usage.target_name;
-  const name = usage.target_name || usage.target;
-  // Columns are per board (feature 026): "Speckit · Doing #2".
-  const board = usage.scope === 'column' && usage.board_name ? `${usage.board_name} · ` : '';
-  return `${board}${name} #${usage.position + 1}`;
+/**
+ * Human label of a pipeline position, e.g. "Discovery #1" or "Speckit · Doing #2".
+ * Prefixes `project_name` when the usage belongs to another project (or when `currentProjectId` is omitted).
+ */
+export function usageLabel(usage: AgentUsage, currentProjectId?: string): string {
+  const base =
+    usage.scope !== 'column'
+      ? usage.target_name
+      : `${usage.board_name ? `${usage.board_name} · ` : ''}${usage.target_name || usage.target} #${usage.position + 1}`;
+  const showProject = Boolean(usage.project_name) && (!currentProjectId || usage.project_id !== currentProjectId);
+  return showProject ? `${usage.project_name} · ${base}` : base;
 }
 
 /** Title of an agent's model; an agent without one runs on the default model. */
