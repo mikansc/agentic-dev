@@ -156,6 +156,7 @@ def test_pipeline_order_is_persisted(client: TestClient) -> None:
         "model": None,
         "skills": ["git"],
         "can_write": True,
+        "is_global": False,
     }
     assert _names(client.get(url).json()["card_generation"]) == ["Analyst"]
     # Partial update leaves other entries untouched.

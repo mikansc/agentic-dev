@@ -269,7 +269,7 @@ async def update_model(
             used_in_settings=used_in_settings,
             adjusted_agents=adjusted_agents,
         ),
-        {a.project_id for a in agents},
+        {a.project_id for a in agents if a.project_id is not None},
     )
 
 
@@ -307,4 +307,4 @@ async def delete_model(
         await session.flush()
     await session.delete(entry)
     await _commit(session)
-    return {a.project_id for a in agents}
+    return {a.project_id for a in agents if a.project_id is not None}

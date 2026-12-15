@@ -309,3 +309,30 @@ async def test_a_draining_machine_takes_no_new_job() -> None:
     assert not manager.has_runner_for(owner, project)
     # Still online: the browsers of the project still see it while its jobs finish.
     assert manager.runners_for(project) == [draining]
+
+
+async def test_broadcast_all_projects_sends_per_project_payload_and_drops_dead_sockets() -> None:
+    from app.schemas.ws_messages import AgentsChanged
+
+    class _RecordingSocket(_NullSocket):
+        def __init__(self, *, fail: bool = False) -> None:
+            self.sent: list[Any] = []
+            self.fail = fail
+
+        async def send_json(self, data: Any) -> None:
+            if self.fail:
+                raise RuntimeError("broken pipe")
+            self.sent.append(data)
+
+    proj_a, proj_b = uuid.uuid4(), uuid.uuid4()
+    sock_a, sock_b, dead_b = _RecordingSocket(), _RecordingSocket(), _RecordingSocket(fail=True)
+    manager = ConnectionManager()
+    await manager.add_client(uuid.uuid4(), proj_a, sock_a)
+    await manager.add_client(uuid.uuid4(), proj_b, sock_b)
+    await manager.add_client(uuid.uuid4(), proj_b, dead_b)
+
+    await manager.broadcast_all_projects(lambda pid: AgentsChanged(project_id=pid))
+
+    assert sock_a.sent == [{"type": "AGENTS_CHANGED", "project_id": str(proj_a)}]
+    assert sock_b.sent == [{"type": "AGENTS_CHANGED", "project_id": str(proj_b)}]
+    assert dead_b not in manager._clients.get(proj_b, set())

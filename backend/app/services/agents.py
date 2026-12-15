@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -31,7 +32,13 @@ async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[Agen
             )
         ).all()
     )
-    agents = (await session.scalars(select(Agent).where(Agent.project_id == project_id).order_by(Agent.name))).all()
+    agents = (
+        await session.scalars(
+            select(Agent)
+            .where(or_(Agent.project_id == project_id, Agent.project_id.is_(None)))
+            .order_by(func.lower(Agent.name), Agent.name, Agent.project_id.is_not(None))
+        )
+    ).all()
     return [AgentRead.model_validate(a).model_copy(update={"usage_count": counts.get(a.id, 0)}) for a in agents]
 
 
@@ -45,7 +52,7 @@ PIPELINE_LABELS = {
 
 async def get_agent(session: AsyncSession, project_id: uuid.UUID, agent_id: uuid.UUID) -> Agent:
     agent = await session.get(Agent, agent_id)
-    if agent is None or agent.project_id != project_id:
+    if agent is None or (agent.project_id is not None and agent.project_id != project_id):
         raise NotFoundError("Agent not found")
     return agent
 
@@ -54,7 +61,11 @@ async def usages_for(session: AsyncSession, agent_id: uuid.UUID) -> list[Usage]:
     steps = (await session.scalars(select(PipelineStep).where(PipelineStep.agent_id == agent_id))).all()
     if not steps:
         return []
-    boards = {b.id: b for b in await board_service.list_boards(session, steps[0].project_id)}
+    boards = {
+        b.id: b
+        for pid in {s.project_id for s in steps}
+        for b in await board_service.list_boards(session, pid)
+    }
     columns = {
         (c.board_id, c.key): c
         for c in (
@@ -97,13 +108,22 @@ async def to_detail(session: AsyncSession, agent: Agent) -> AgentDetail:
 
 
 async def _ensure_name_free(
-    session: AsyncSession, project_id: uuid.UUID, name: str, exclude: uuid.UUID | None = None
+    session: AsyncSession, project_id: uuid.UUID | None, name: str, exclude: uuid.UUID | None = None
 ) -> None:
-    query = select(Agent.id).where(Agent.project_id == project_id, Agent.name == name)
+    scope_filter = Agent.project_id.is_(None) if project_id is None else Agent.project_id == project_id
+    query = select(Agent.id).where(scope_filter, Agent.name == name)
     if exclude is not None:
         query = query.where(Agent.id != exclude)
     if await session.scalar(query) is not None:
         raise ConflictError("Agent name already in use")
+
+
+async def _commit_or_conflict(session: AsyncSession) -> None:
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError("Agent name already in use") from exc
 
 
 async def _find_model(session: AsyncSession, model_id: uuid.UUID | None) -> ModelCatalogEntry | None:
@@ -138,21 +158,32 @@ def _validate_effort(entry: ModelCatalogEntry | None, effort: str | None) -> Non
 
 
 async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
-    await _ensure_name_free(session, project_id, data.name)
+    target_project_id = None if data.is_global else project_id
+    await _ensure_name_free(session, target_project_id, data.name)
     entry = await _find_model(session, data.model_id)
     _validate_effort(entry, data.effort)
-    agent = Agent(project_id=project_id, version=1, model=entry, **data.model_dump())
+    payload = data.model_dump(exclude={"is_global"})
+    agent = Agent(project_id=target_project_id, version=1, model=entry, **payload)
     session.add(agent)
-    await session.commit()
+    await _commit_or_conflict(session)
     return agent
 
 
 async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -> Agent:
     changes = data.model_dump(exclude_unset=True)
+    is_global = changes.pop("is_global", None)
+    if is_global is False and agent.is_global:
+        raise ValidationFailed(
+            "Global agents cannot be demoted to project-scoped",
+            errors=[{"loc": ["body", "is_global"], "msg": "global agents cannot be demoted to project-scoped"}],
+        )
+    promoting = is_global is True and not agent.is_global
     # `None` is meaningful only for the nullable fields; ignore it for the required ones.
     changes = {k: v for k, v in changes.items() if v is not None or k in ("model_id", "command", "effort")}
-    if "name" in changes and changes["name"] != agent.name:
-        await _ensure_name_free(session, agent.project_id, changes["name"], exclude=agent.id)
+    target_project_id = None if promoting else agent.project_id
+    final_name = changes.get("name", agent.name)
+    if promoting or ("name" in changes and changes["name"] != agent.name):
+        await _ensure_name_free(session, target_project_id, final_name, exclude=agent.id)
     model_changed = "model_id" in changes and changes["model_id"] != agent.model_id
     if "model_id" in changes:
         # Assigning the relation too: the session does not expire on commit, so `agent.model` would stay stale.
@@ -169,7 +200,10 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
         agent.version += 1
     for key, value in changes.items():
         setattr(agent, key, value)
-    await session.commit()
+    if promoting:
+        agent.project_id = None
+        agent.project = None
+    await _commit_or_conflict(session)
     return agent
 
 
