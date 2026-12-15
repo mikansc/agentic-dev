@@ -15,6 +15,7 @@ The orchestrator imports this module to finish turns, so this module reaches it 
 
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select, update
@@ -309,6 +310,26 @@ async def resumed_session_id(session: AsyncSession, idea: DiscoverIdea, snapshot
     return idea.agent_session_id
 
 
+async def archive_active_errors(
+    session: AsyncSession, idea_id: uuid.UUID, *, now: datetime | None = None
+) -> None:
+    """Archives active error messages and failed prd_status rows for an idea before starting a new turn."""
+    timestamp = now or utcnow()
+    rows = (
+        await session.scalars(
+            active(
+                select(DiscoverMessage).where(
+                    DiscoverMessage.idea_id == idea_id,
+                    DiscoverMessage.kind.in_((DiscoverMessageKind.ERROR, DiscoverMessageKind.PRD_STATUS)),
+                )
+            )
+        )
+    ).all()
+    for row in rows:
+        if row.kind == DiscoverMessageKind.ERROR or (row.payload or {}).get("status") == "failed":
+            row.archived_at = timestamp
+
+
 async def start_turn(
     session: AsyncSession,
     idea: DiscoverIdea,
@@ -329,6 +350,7 @@ async def start_turn(
         step = await discover_step(session, idea.project_id, idea.kind)
         if step is None:
             raise DiscoverAgentMissingError(_PIPELINES[idea.kind][2])
+    await archive_active_errors(session, idea.id)
     snapshot = step.agent.snapshot()
     turn = DiscoverTurn(
         id=uuid.uuid4(),
@@ -918,15 +940,6 @@ async def retry_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UU
     requester = turn.requested_by_id or idea.created_by_id
     step = await check_can_start_turn(session, idea, requested_by=requester)
 
-    await session.execute(
-        update(DiscoverMessage)
-        .where(
-            DiscoverMessage.turn_id == turn.id,
-            DiscoverMessage.kind == DiscoverMessageKind.ERROR,
-            DiscoverMessage.archived_at.is_(None),
-        )
-        .values(archived_at=utcnow())
-    )
     trigger.state = DiscoverMessageState.NORMAL
     retried = await start_turn(session, idea, DiscoverTurnKind.CHAT, trigger, step, requester)
     return await _dispatch(session, idea, retried)
