@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeEpic, makeIdea, makeIdeaMessage, makeBoard, makeIdeaTurn, makeProject, renderWithProviders, withProject, setupUser } from '../../test/utils';
-import type { Epic, TechDecision, TechRound } from '../../types/api';
+import type { Epic, Idea, TechDecision, TechRound } from '../../types/api';
 import { TechnicalTab } from './TechnicalTab';
 
 let user: ReturnType<typeof setupUser>;
@@ -317,5 +318,217 @@ describe('TechnicalTab restart (recomeçar conversas, D9)', () => {
     renderWithProviders(withProject(<TechnicalTab epic={epic} />, makeProject()), { route: '/' });
     expect(await screen.findByText('Use OAuth.')).toBeInTheDocument();
     expect(screen.queryByTestId('restart-from')).not.toBeInTheDocument();
+  });
+});
+
+describe('TechnicalTab error coordination and TECH_CLOSE retry (D4, D5)', () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  function conflict(code: string) {
+    const config = { headers: new AxiosHeaders() };
+    return new AxiosError('409', 'ERR_BAD_REQUEST', config, null, {
+      status: 409,
+      statusText: 'Conflict',
+      headers: {},
+      config,
+      data: { detail: 'conflito', code },
+    });
+  }
+
+  const RUNNER_OFFLINE_TEXT = 'Runner offline: conecte um runner ao projeto para continuar.';
+  const TURN_IN_PROGRESS_TEXT = 'O agente ainda está respondendo. Aguarde o fim do turno.';
+
+  it('clears close error immediately when starting a chat action and shows a new error if it fails', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    vi.spyOn(api, 'closeTechnical').mockRejectedValueOnce(conflict('runner_offline'));
+    const pendingSend = deferred<Idea>();
+    vi.spyOn(api, 'sendIdeaMessage').mockReturnValueOnce(pendingSend.promise);
+
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await screen.findByText('Refinamento técnico do épico «Auth».');
+
+    await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
+    expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+
+    await user.type(screen.getByRole('textbox'), 'Nova mensagem{Enter}');
+    await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+
+    pendingSend.reject(conflict('turn_in_progress'));
+    expect(await screen.findByText(TURN_IN_PROGRESS_TEXT)).toBeInTheDocument();
+  });
+
+  it('clears chat lastError immediately when starting Fechar refinamento', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    vi.spyOn(api, 'sendIdeaMessage').mockRejectedValueOnce(conflict('runner_offline'));
+    const pendingClose = deferred<Epic>();
+    vi.spyOn(api, 'closeTechnical').mockReturnValueOnce(pendingClose.promise);
+
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await screen.findByText('Refinamento técnico do épico «Auth».');
+
+    await user.type(screen.getByRole('textbox'), 'oi{Enter}');
+    expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
+    await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+  });
+
+  it('clears transient errors immediately on retry, retryTurn, answer, cancel and restart', async () => {
+    // 1. close fails -> Reenviar (retry) clears close error immediately
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      messages: [...conversation.messages, makeIdeaMessage({ id: 'u1', seq: 2, state: 'failed', body: 'segunda' })],
+    });
+    vi.spyOn(api, 'closeTechnical').mockRejectedValueOnce(conflict('runner_offline'));
+    vi.spyOn(api, 'retryIdeaMessage').mockReturnValueOnce(deferred<Idea>().promise);
+
+    const first = render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await screen.findByText('falhou');
+    await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
+    expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /reenviar/i }));
+    await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+    first.unmount();
+
+    // 2. close fails -> Tentar novamente (retryTurn) clears close error immediately
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      retry_turn_id: 't2',
+      messages: [
+        ...conversation.messages,
+        makeIdeaMessage({ id: 'e2', seq: 2, author: 'system', kind: 'error', turn_id: 't2', body: 'boom' }),
+      ],
+    });
+    vi.spyOn(api, 'closeTechnical').mockRejectedValueOnce(conflict('runner_offline'));
+    vi.spyOn(api, 'retryIdeaTurn').mockReturnValueOnce(deferred<Idea>().promise);
+
+    const second = render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await screen.findByText('boom');
+    await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
+    expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
+    await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+    second.unmount();
+
+    // 3. answer fails -> retrying answer clears lastError immediately
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      messages: [
+        ...conversation.messages,
+        makeIdeaMessage({
+          id: 'q1',
+          seq: 2,
+          author: 'agent',
+          kind: 'questions',
+          body: 'Pergunta:',
+          payload: {
+            answered: false,
+            questions: [{ header: 'Banco', question: 'Qual banco?', options: [{ label: 'Postgres', description: 'SQL' }], multiSelect: false }],
+          },
+        }),
+      ],
+    });
+    vi.spyOn(api, 'answerIdeaQuestions')
+      .mockRejectedValueOnce(conflict('runner_offline'))
+      .mockReturnValueOnce(deferred<Idea>().promise);
+
+    const third = render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await user.click(await screen.findByText('Postgres'));
+    await user.click(screen.getByRole('button', { name: /enviar respostas/i }));
+    expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /enviar respostas/i }));
+    await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+    third.unmount();
+
+    // 4. cancel fails -> retrying cancel clears lastError immediately
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      active_turn: makeIdeaTurn({ id: 't3' }),
+    });
+    vi.spyOn(api, 'cancelIdeaTurn')
+      .mockRejectedValueOnce(conflict('turn_not_running'))
+      .mockReturnValueOnce(deferred<Idea>().promise);
+
+    const fourth = render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await user.click(await screen.findByRole('button', { name: /interromper/i }));
+    expect(await screen.findByText('O turno já terminou.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /interromper/i }));
+    await waitFor(() => expect(screen.queryByText('O turno já terminou.')).not.toBeInTheDocument());
+    fourth.unmount();
+
+    // 5. close fails -> restart clears close error immediately on confirm
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      messages: [...conversation.messages, makeIdeaMessage({ id: 'a1', seq: 2, author: 'agent', body: 'Use OAuth.' })],
+    });
+    vi.spyOn(api, 'closeTechnical').mockRejectedValueOnce(conflict('runner_offline'));
+    vi.spyOn(api, 'restartPreview').mockResolvedValue({
+      message_id: 'a1',
+      messages_count: 1,
+      draft_discarded: false,
+      reopens_product: false,
+      rounds_reverted: [],
+      decisions_reverted: [],
+    });
+    vi.spyOn(api, 'restartIdea').mockReturnValueOnce(deferred<Idea>().promise);
+
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    await screen.findByText('Use OAuth.');
+    await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
+    expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('restart-from'));
+    await user.click(await screen.findByRole('button', { name: /^recomeçar$/i }));
+    await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+  });
+
+  it('invalidates queryKeys.idea when Fechar refinamento succeeds', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    vi.spyOn(api, 'closeTechnical').mockResolvedValue(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+
+    const { client } = render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await screen.findByText('Refinamento técnico do épico «Auth».');
+    await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.idea('tc1') }));
+  });
+
+  it('shows Tentar novamente on failed TECH_CLOSE and dispatches retryIdeaTurn', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      retry_turn_id: 't-close',
+      messages: [
+        ...conversation.messages,
+        makeIdeaMessage({ id: 'm2', seq: 2, author: 'system', kind: 'prd_status', payload: { status: 'failed' } }),
+        makeIdeaMessage({
+          id: 'e-close',
+          seq: 3,
+          author: 'system',
+          kind: 'error',
+          turn_id: 't-close',
+          body: 'Falha ao fechar refinamento',
+        }),
+      ],
+    });
+    const retryTurn = vi
+      .spyOn(api, 'retryIdeaTurn')
+      .mockResolvedValue({ ...conversation, active_turn: makeIdeaTurn({ id: 't-retry', kind: 'tech_close' }) });
+
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    expect(await screen.findByText('Falha ao gerar as decisões técnicas')).toBeInTheDocument();
+    expect(screen.getByText('Falha ao fechar refinamento')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
+    expect(retryTurn).toHaveBeenCalledWith('tc1', 't-close');
   });
 });

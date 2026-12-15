@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { ErrorText, Muted } from '../ui';
@@ -50,35 +50,72 @@ interface Props {
   blockedReason?: ReactNode;
   /** The epic is in planning with its product not in review: agent replies offer "Recomeçar daqui" (RF-13, D9). */
   restartable?: boolean;
+  /** Called when any chat action starts so the parent can clear sibling errors (e.g. closeTechnical). */
+  onActionStart?: () => void;
+  /** Incrementing key to clear transient chat mutation errors from the parent without triggering onActionStart. */
+  clearErrorsKey?: number;
 }
 
 /**
  * The technical conversation (feature 029): the Discover chat, driven by the same routes, on the epic's
  * `technical` idea. Messages are accepted only while a round is open.
  */
-export function TechnicalChat({ conversationId, open, blockedReason, restartable = false }: Props) {
+export function TechnicalChat({
+  conversationId,
+  open,
+  blockedReason,
+  restartable = false,
+  onActionStart,
+  clearErrorsKey,
+}: Props) {
   const queryClient = useQueryClient();
   const idea = useQuery({ queryKey: queryKeys.idea(conversationId), queryFn: () => api.getIdea(conversationId) });
 
   const apply = (next: Idea) => queryClient.setQueryData(queryKeys.idea(next.id), next);
-  const send = useMutation({ mutationFn: (text: string) => api.sendIdeaMessage(conversationId, text), onSuccess: apply });
+  const send = useMutation({
+    mutationFn: (text: string) => api.sendIdeaMessage(conversationId, text),
+    onMutate: () => clearErrors('send'),
+    onSuccess: apply,
+  });
   const answer = useMutation({
     mutationFn: ({ messageId, answers }: { messageId: string; answers: DiscoverAnswer[] }) =>
       api.answerIdeaQuestions(conversationId, messageId, answers),
+    onMutate: () => clearErrors('answer'),
     onSuccess: apply,
   });
   const retry = useMutation({
     mutationFn: (messageId: string) => api.retryIdeaMessage(conversationId, messageId),
+    onMutate: () => clearErrors('retry'),
     onSuccess: apply,
   });
   const retryTurn = useMutation({
     mutationFn: (turnId: string) => api.retryIdeaTurn(conversationId, turnId),
+    onMutate: () => clearErrors('retryTurn'),
     onSuccess: apply,
   });
   const cancel = useMutation({
     mutationFn: (turnId: string) => api.cancelIdeaTurn(conversationId, turnId),
+    onMutate: () => clearErrors('cancel'),
     onSuccess: apply,
   });
+  const clearErrors = (active?: 'send' | 'answer' | 'retry' | 'retryTurn' | 'cancel') => {
+    onActionStart?.();
+    const mutations = { send, answer, retry, retryTurn, cancel };
+    for (const [key, mutation] of Object.entries(mutations)) {
+      if (key !== active) mutation.reset();
+    }
+  };
+  const clearLocalRef = useRef<() => void>(() => {});
+  clearLocalRef.current = () => {
+    send.reset();
+    answer.reset();
+    retry.reset();
+    retryTurn.reset();
+    cancel.reset();
+  };
+  useEffect(() => {
+    if (clearErrorsKey) clearLocalRef.current();
+  }, [clearErrorsKey]);
   // The agent reply the restart dialog is open for.
   const [restartFrom, setRestartFrom] = useState<string | null>(null);
 
@@ -132,7 +169,14 @@ export function TechnicalChat({ conversationId, open, blockedReason, restartable
           pending={send.isPending}
         />
       )}
-      {restartFrom && <RestartDialog ideaId={current.id} messageId={restartFrom} onClose={() => setRestartFrom(null)} />}
+      {restartFrom && (
+        <RestartDialog
+          ideaId={current.id}
+          messageId={restartFrom}
+          onStart={() => clearErrors()}
+          onClose={() => setRestartFrom(null)}
+        />
+      )}
     </>
   );
 }
