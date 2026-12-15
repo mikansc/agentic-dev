@@ -13,9 +13,12 @@ export const MIXED_TOTAL_NOTE =
 export const OTHERS_KEY = 'others';
 export const OTHERS_LABEL = 'Outros';
 
-/** "Agente · Projeto", marked when the agent was deleted (agents of different projects may share a name). */
-export function agentLabel(agent: Pick<UsageAgentRow | UsageAgentOption, 'name' | 'project_name' | 'deleted'>): string {
-  return `${agent.name} · ${agent.project_name}${agent.deleted ? ' (excluído)' : ''}`;
+/** "Agente · Projeto" (or "Agente · Global" when consolidated across projects), marked when deleted. */
+export function agentLabel(
+  agent: Pick<UsageAgentRow | UsageAgentOption, 'name' | 'project_name' | 'deleted' | 'is_global'>,
+): string {
+  const scope = agent.project_name ?? (agent.is_global ? 'Global' : '?');
+  return `${agent.name} · ${scope}${agent.deleted ? ' (excluído)' : ''}`;
 }
 
 export const STATE_LABELS: Record<UsageState, string> = { complete: 'completo', partial: 'parcial', none: 'sem dados' };

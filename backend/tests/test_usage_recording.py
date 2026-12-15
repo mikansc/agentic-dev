@@ -919,6 +919,7 @@ def test_dashboard_summary_and_agent_options_treat_backend_as_non_deleted_and_fi
         "name": "Normalização estruturada",
         "project_id": project["id"],
         "project_name": project["name"],
+        "is_global": False,
         "deleted": False,
     }
     assert options_by_key[deleted_key]["deleted"] is True
