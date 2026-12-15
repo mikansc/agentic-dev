@@ -157,3 +157,26 @@ def test_delete_rules(client: TestClient) -> None:
     assert client.get(f"/api/v1/cards/{card['id']}").status_code == 404
     # Its agents are free again.
     assert client.delete(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").status_code == 204
+
+
+def test_board_pipeline_accepts_global_agents_and_rejects_foreign_locals(client: TestClient) -> None:
+    proj_a = make_project(client, name="A")
+    proj_b = make_project(client, name="B")
+    global_agent = make_agent(client, proj_a["id"], name="Global Worker", is_global=True)
+    foreign_local = make_agent(client, proj_a["id"], name="Foreign Local", is_global=False)
+
+    board_b = default_board(client, proj_b["id"])
+    board_url = f"/api/v1/boards/{board_b['id']}/pipeline"
+
+    saved = client.put(board_url, json={"columns": {"doing": [{"agent_id": global_agent["id"]}]}})
+    assert saved.status_code == 200, saved.text
+    steps = saved.json()["columns"]["doing"]
+    assert len(steps) == 1
+    assert steps[0]["agent_id"] == global_agent["id"]
+    assert steps[0]["agent"]["is_global"] is True
+
+    rejected = client.put(board_url, json={"columns": {"doing": [{"agent_id": foreign_local["id"]}]}})
+    assert rejected.status_code == 422
+    assert rejected.json()["errors"] == [
+        {"loc": ["columns", "doing", 0, "agent_id"], "msg": "Agent not found in project"}
+    ]
