@@ -31,7 +31,7 @@ async def create_agent(project_id: uuid.UUID, data: AgentCreate, session: Sessio
     await project_service.get_project(session, project_id)
     agent = await service.create_agent(session, project_id, data)
     await _notify(project_id, is_global=agent.is_global)
-    return await service.to_detail(session, agent)
+    return await service.to_detail(session, agent, project_id)
 
 
 @router.post("/presets/pr-writer", response_model=AgentDetail)
@@ -40,13 +40,13 @@ async def ensure_pr_writer(project_id: uuid.UUID, session: SessionDep) -> AgentD
     await project_service.get_project(session, project_id)
     agent = await agent_presets.ensure_preset(session, project_id, agent_presets.PR_WRITER)
     await _notify(project_id, is_global=agent.is_global)
-    return await service.to_detail(session, agent)
+    return await service.to_detail(session, agent, project_id)
 
 
 @router.get("/{agent_id}", response_model=AgentDetail)
 async def get_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: SessionDep) -> AgentDetail:
     await project_service.get_project(session, project_id)
-    return await service.to_detail(session, await service.get_agent(session, project_id, agent_id))
+    return await service.to_detail(session, await service.get_agent(session, project_id, agent_id), project_id)
 
 
 @router.patch("/{agent_id}", response_model=AgentDetail)
@@ -56,7 +56,7 @@ async def update_agent(
     await project_service.get_project(session, project_id)
     agent = await service.update_agent(session, await service.get_agent(session, project_id, agent_id), data)
     await _notify(project_id, is_global=agent.is_global)
-    return await service.to_detail(session, agent)
+    return await service.to_detail(session, agent, project_id)
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)

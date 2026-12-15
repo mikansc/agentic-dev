@@ -137,9 +137,10 @@ async def usages_for(
     return [usage(s) for s in sorted(steps, key=order)]
 
 
-async def to_detail(session: AsyncSession, agent: Agent) -> AgentDetail:
-    usages = await usages_for(session, agent.id)
-    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": len(usages)})
+async def to_detail(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> AgentDetail:
+    usages = await usages_for(session, agent.id, current_project_id=project_id)
+    usage_count = sum(1 for u in usages if u.project_id == project_id)
+    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": usage_count})
 
 
 async def _ensure_name_free(
