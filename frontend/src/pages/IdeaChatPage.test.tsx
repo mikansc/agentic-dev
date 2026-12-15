@@ -466,4 +466,194 @@ describe('IdeaChatPage', () => {
       expect(restartButtons()).toHaveLength(0);
     });
   });
+
+  describe('Limpeza de erros transientes e retry de fechamento', () => {
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const RUNNER_OFFLINE_TEXT = 'Runner offline: conecte um runner ao projeto para continuar.';
+    const TURN_IN_PROGRESS_TEXT = 'O agente ainda está respondendo. Aguarde o fim do turno.';
+
+    it('clears lastError immediately when sending a new message and only shows a new error if it fails', async () => {
+      vi.spyOn(api, 'closeIdea').mockRejectedValueOnce(conflict('runner_offline'));
+      const pendingSend = deferred<Idea>();
+      vi.spyOn(api, 'sendIdeaMessage').mockReturnValueOnce(pendingSend.promise);
+
+      renderPage(makeIdea());
+      await screen.findByText('Exportar relatórios em PDF');
+      await user.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
+      expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+
+      await user.type(input(), 'Nova mensagem{Enter}');
+      await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+
+      pendingSend.reject(conflict('turn_in_progress'));
+      expect(await screen.findByText(TURN_IN_PROGRESS_TEXT)).toBeInTheDocument();
+    });
+
+    it('clears lastError immediately when starting close, retry, retryTurn, answer, cancel and restart', async () => {
+      // 1. send fails -> close clears immediately while pending
+      vi.spyOn(api, 'sendIdeaMessage').mockRejectedValueOnce(conflict('runner_offline'));
+      const pendingClose = deferred<Idea>();
+      vi.spyOn(api, 'closeIdea').mockReturnValueOnce(pendingClose.promise);
+
+      const first = renderPage(makeIdea());
+      await user.type(await screen.findByLabelText('Mensagem para o agente'), 'oi{Enter}');
+      expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+      await user.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
+      await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+      first.unmount();
+
+      // 2. close fails -> Reenviar (retry) clears immediately while pending
+      vi.spyOn(api, 'closeIdea').mockRejectedValueOnce(conflict('runner_offline'));
+      const pendingRetry = deferred<Idea>();
+      vi.spyOn(api, 'retryIdeaMessage').mockReturnValueOnce(pendingRetry.promise);
+
+      const second = renderPage(
+        makeIdea({
+          messages: [makeIdeaMessage({ id: 'm1', seq: 1, state: 'failed', body: 'segunda' })],
+        }),
+      );
+      await screen.findByText('falhou');
+      await user.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
+      expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /reenviar/i }));
+      await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+      second.unmount();
+
+      // 3. close fails -> Tentar novamente (retryTurn) clears immediately while pending
+      vi.spyOn(api, 'closeIdea').mockRejectedValueOnce(conflict('runner_offline'));
+      const pendingRetryTurn = deferred<Idea>();
+      vi.spyOn(api, 'retryIdeaTurn').mockReturnValueOnce(pendingRetryTurn.promise);
+
+      const third = renderPage(
+        makeIdea({
+          retry_turn_id: 't2',
+          messages: [makeIdeaMessage({ id: 'e2', seq: 2, author: 'system', kind: 'error', turn_id: 't2', body: 'boom' })],
+        }),
+      );
+      await screen.findByText('boom');
+      await user.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
+      expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
+      await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+      third.unmount();
+
+      // 4. answer fails -> retrying answer clears immediately while pending
+      vi.spyOn(api, 'answerIdeaQuestions')
+        .mockRejectedValueOnce(conflict('runner_offline'))
+        .mockReturnValueOnce(deferred<Idea>().promise);
+
+      const fourth = renderPage(
+        makeIdea({
+          messages: [
+            makeIdeaMessage({
+              id: 'q1',
+              seq: 1,
+              author: 'agent',
+              kind: 'questions',
+              body: 'Pergunta:',
+              payload: {
+                answered: false,
+                questions: [
+                  {
+                    header: 'Formato',
+                    question: 'Qual formato?',
+                    multiSelect: false,
+                    options: [{ label: 'PDF', description: '' }],
+                  },
+                ],
+              },
+            }),
+          ],
+        }),
+      );
+      await user.click(await screen.findByRole('radio', { name: 'PDF' }));
+      await user.click(screen.getByRole('button', { name: /enviar respostas/i }));
+      expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /enviar respostas/i }));
+      await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+      fourth.unmount();
+
+      // 5. cancel fails -> retrying cancel clears immediately while pending
+      vi.spyOn(api, 'cancelIdeaTurn')
+        .mockRejectedValueOnce(conflict('runner_offline'))
+        .mockReturnValueOnce(deferred<Idea>().promise);
+
+      const fifth = renderPage(makeIdea({ active_turn: makeIdeaTurn({ id: 't9' }) }));
+      await user.click(await screen.findByRole('button', { name: /interromper/i }));
+      expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /interromper/i }));
+      await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+      fifth.unmount();
+
+      // 6. close fails -> RestartDialog confirmation clears immediately before restart settles
+      vi.spyOn(api, 'closeIdea').mockRejectedValueOnce(conflict('runner_offline'));
+      vi.spyOn(api, 'restartPreview').mockResolvedValue({
+        message_id: 'a1',
+        messages_count: 1,
+        draft_discarded: false,
+        reopens_product: false,
+        ...NOTHING_REVERTED,
+      });
+      const pendingRestart = deferred<Idea>();
+      vi.spyOn(api, 'restartIdea').mockReturnValueOnce(pendingRestart.promise);
+
+      renderPage(
+        makeIdea({
+          messages: [
+            makeIdeaMessage({ id: 'u1', seq: 1, body: 'Quero exportar PDF' }),
+            makeIdeaMessage({ id: 'a1', seq: 2, author: 'agent', body: 'Entendido.' }),
+          ],
+        }),
+      );
+      await screen.findByText('Entendido.');
+      await user.click(within(card()).getByRole('button', { name: /fechar ideia/i }));
+      expect(await screen.findByText(RUNNER_OFFLINE_TEXT)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /recomeçar daqui/i }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(await within(dialog).findByRole('button', { name: /^recomeçar$/i }));
+      await waitFor(() => expect(screen.queryByText(RUNNER_OFFLINE_TEXT)).not.toBeInTheDocument());
+      const restarted = makeIdea({ active_turn: makeIdeaTurn() });
+      vi.mocked(api.getIdea).mockResolvedValue(restarted);
+      pendingRestart.resolve(restarted);
+      expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
+    });
+
+    it('shows "Tentar novamente" on a failed close with retry_turn_id and triggers retryTurn on click', async () => {
+      const retryTurn = vi.spyOn(api, 'retryIdeaTurn').mockResolvedValue(makeIdea({ active_turn: makeIdeaTurn({ id: 't-close-2', kind: 'close' }) }));
+      renderPage(
+        makeIdea({
+          retry_turn_id: 't-close',
+          messages: [
+            makeIdeaMessage({ id: 'u1', seq: 1, body: 'Quero exportar PDF' }),
+            makeIdeaMessage({
+              id: 'e-close',
+              seq: 2,
+              author: 'system',
+              kind: 'error',
+              turn_id: 't-close',
+              body: 'Falha ao gerar PRD',
+            }),
+          ],
+        }),
+      );
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Falha ao gerar PRD');
+      const button = within(alert).getByRole('button', { name: /tentar novamente/i });
+      await user.click(button);
+
+      expect(retryTurn).toHaveBeenCalledWith('i1', 't-close');
+      expect(await screen.findByRole('status', { name: 'Gerando PRD…' })).toBeInTheDocument();
+    });
+  });
 });
