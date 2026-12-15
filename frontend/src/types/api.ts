@@ -1586,3 +1586,42 @@ export interface OperationsSummary {
   recent: ActivityItem[];
   projects: ProjectOperations[];
 }
+
+export const NOTE_TEXT_MAX = 20_000;
+
+export type NoteStatus = 'active' | 'archived';
+
+export interface Note {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  text: string;
+  status: NoteStatus;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+}
+
+export interface NotePage {
+  items: Note[];
+  next_offset: number | null;
+}
+
+export interface NoteCreate {
+  text: string;
+  project_id?: string | null;
+}
+
+export interface NoteUpdate {
+  text?: string;
+  project_id?: string | null;
+}
+
+export interface NoteListParams {
+  status?: NoteStatus;
+  project_id?: string;
+  unassigned_only?: boolean;
+  include_unassigned?: boolean;
+  limit?: number;
+  offset?: number;
+}
