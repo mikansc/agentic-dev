@@ -1428,3 +1428,48 @@ def test_chat_selective_normalization_and_unrecoverable_close_refusal(
     assert calls == 3
     assert len(_backend_usage_records(project["id"])) == 3
 
+
+def test_start_turn_archives_active_errors_and_failed_prd_status_and_preserves_ready(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+        # 1. A succeeded close leaves an active prd_status(ready) that must be preserved.
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        finish_discover_turn(client, idea, PRD, runner=runner)
+
+        # 2. A failed close leaves prd_status(failed) + error.
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+
+        # 3. A cancelled close leaves prd_status(failed, body="Interrompido").
+        start_close_turn(client, idea["id"])
+        sync_runner(runner)
+        running = get_idea(client, idea["id"])
+        assert client.post(f"/api/v1/ideas/{idea['id']}/turns/{running['active_turn']['id']}/cancel").status_code == 200
+
+        # Starting any new turn archives every active error and failed prd_status, keeping ready.
+        resp = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Continuar"})
+        assert resp.status_code == 202, resp.text
+        reread = get_idea(client, idea["id"])
+        stored = stored_messages(idea["id"])
+
+    assert [m for m in reread["messages"] if m["kind"] == "error"] == []
+    prd_statuses = [m for m in reread["messages"] if m["kind"] == "prd_status"]
+    assert [(m["payload"]["status"], m["body"]) for m in prd_statuses] == [("ready", "PRD gerado")]
+    archived_errors = [
+        (m.kind, m.body, (m.payload or {}).get("status"), m.archived_at is not None, m.restart_id)
+        for m in stored
+        if m.kind in ("error", "prd_status")
+    ]
+    assert archived_errors == [
+        ("prd_status", "PRD gerado", "ready", False, None),
+        ("prd_status", "Falha ao gerar o PRD", "failed", True, None),
+        ("error", "boom", None, True, None),
+        ("prd_status", "Interrompido", "failed", True, None),
+    ]
+
