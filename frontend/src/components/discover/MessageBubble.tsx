@@ -45,7 +45,7 @@ interface Props {
   canRetry?: boolean;
   onRetry?: () => void;
   retrying?: boolean;
-  /** An error message of the latest failed chat turn, which can run again on the same message. */
+  /** An error message of the latest failed retryable turn (chat, close or tech_close), which can run again. */
   canRetryTurn?: boolean;
   onRetryTurn?: () => void;
   retryingTurn?: boolean;

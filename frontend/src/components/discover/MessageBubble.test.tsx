@@ -29,6 +29,22 @@ describe('MessageBubble', () => {
     expect(onRetryTurn).toHaveBeenCalledTimes(1);
   });
 
+  it('offers "Tentar novamente" on the error of a failed close turn', async () => {
+    const onRetryTurn = vi.fn();
+    const closeError = makeIdeaMessage({
+      id: 'e-close',
+      seq: 4,
+      author: 'system',
+      kind: 'error',
+      body: 'Resposta de fechamento inválida',
+      turn_id: 'turn-close-1',
+    });
+    renderWithProviders(<MessageBubble message={closeError} canRetryTurn onRetryTurn={onRetryTurn} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Resposta de fechamento inválida');
+    await user.click(retryTurnButton()!);
+    expect(onRetryTurn).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the error without the button when the turn cannot be retried', () => {
     renderWithProviders(<MessageBubble message={error} onRetryTurn={vi.fn()} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Runner desconectado');

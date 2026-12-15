@@ -18,11 +18,12 @@ from app.models import (
     DiscoverTurn,
     Epic,
     IdeaKind,
+    TechRound,
     UsageRecord,
     User,
 )
 from app.models.mixins import utcnow
-from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION
+from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
 from tests.conftest import (
     ADMIN_LOGIN,
@@ -984,18 +985,155 @@ def test_retry_turn_again_after_a_second_failure_keeps_a_single_error(client: Te
     assert again["retry_turn_id"] == again["messages"][-1]["turn_id"] != failed["retry_turn_id"]
 
 
-def test_retry_turn_is_not_offered_for_a_failed_close(client: TestClient) -> None:
+def test_retry_turn_retries_a_failed_close_and_replaces_prd_status(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
         idea = replied_idea(client, project, runner)
         client.post(f"/api/v1/ideas/{idea['id']}/close")
         sync_runner(runner)
         closed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
-        response = client.post(retry_turn_url(idea, closed["messages"][-1]["turn_id"]))
+        failed_turn_id = closed["retry_turn_id"]
+        assert failed_turn_id is not None
 
-    assert closed["retry_turn_id"] is None
-    assert response.status_code == 409 and error_code(response) == "not_retryable"
-    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] == closed["messages"]
+        response = client.post(retry_turn_url(idea, failed_turn_id))
+        sent = sync_runner(runner)
+        retried = response.json()
+        assert response.status_code == 202, response.text
+        assert retried["active_turn"]["kind"] == "close"
+        assert retried["active_turn"]["id"] != failed_turn_id
+        assert retried["retry_turn_id"] is None
+        assert sent[-1]["kind"] == "close" and sent[-1]["message"] == DISCOVER_CLOSE_INSTRUCTION
+        assert [(m["kind"], m["payload"]) for m in retried["messages"] if m["kind"] in ("error", "prd_status")] == [
+            ("prd_status", {"status": "generating"})
+        ]
+        assert retried["messages"][-1]["body"] == "Gerando PRD…"
+
+        # A second failure archives the generating status and offers a new retry_turn_id without duplicating errors.
+        again = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom 2")
+
+    assert again["retry_turn_id"] == again["messages"][-1]["turn_id"] != failed_turn_id
+    assert [(m["kind"], m["body"]) for m in again["messages"] if m["kind"] in ("error", "prd_status")] == [
+        ("prd_status", "Falha ao gerar o PRD"),
+        ("error", "boom 2"),
+    ]
+
+    async def stored_statuses(session: AsyncSession) -> list[tuple[str, str | None, bool]]:
+        rows = await session.scalars(
+            select(DiscoverMessage)
+            .where(
+                DiscoverMessage.idea_id == uuid.UUID(idea["id"]),
+                DiscoverMessage.kind.in_((DiscoverMessageKind.ERROR, DiscoverMessageKind.PRD_STATUS)),
+            )
+            .order_by(DiscoverMessage.seq)
+        )
+        return [(m.kind, (m.payload or {}).get("status"), m.archived_at is not None) for m in rows]
+
+    assert run_db(stored_statuses) == [
+        ("prd_status", "failed", True),
+        ("error", None, True),
+        ("prd_status", "failed", False),
+        ("error", None, False),
+    ]
+
+
+def test_retry_turn_retries_a_failed_tech_close_and_replaces_status(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/start")
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        tech_idea = client.get(f"/api/v1/ideas/{first['idea_id']}").json()
+        finish_discover_turn(client, tech_idea, TEXT_REPLY, runner=runner)
+
+        assert client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/close").status_code == 202
+        sync_runner(runner)
+        failed = finish_discover_turn(client, tech_idea, "", runner=runner, status="failed", error="boom tech")
+        failed_turn_id = failed["retry_turn_id"]
+        assert failed_turn_id is not None
+
+        response = client.post(retry_turn_url(tech_idea, failed_turn_id))
+        sent = sync_runner(runner)
+
+    assert response.status_code == 202, response.text
+    retried = response.json()
+    assert retried["active_turn"]["kind"] == "tech_close"
+    assert retried["active_turn"]["id"] != failed_turn_id
+    assert retried["retry_turn_id"] is None
+    assert sent[-1]["kind"] == "tech_close" and sent[-1]["message"] == TECH_CLOSE_INSTRUCTION
+    assert [(m["kind"], m["payload"], m["body"]) for m in retried["messages"] if m["kind"] in ("error", "prd_status")] == [
+        ("prd_status", {"status": "generating"}, "Gerando decisões técnicas…")
+    ]
+
+
+def test_retry_turn_id_is_null_when_conversation_is_not_editable(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/start")
+        first = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        tech_idea = client.get(f"/api/v1/ideas/{first['idea_id']}").json()
+        finish_discover_turn(client, tech_idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/close").status_code == 202
+        sync_runner(runner)
+        failed = finish_discover_turn(client, tech_idea, "", runner=runner, status="failed", error="boom tech")
+
+    assert failed["retry_turn_id"] is not None
+    idea_id = uuid.UUID(tech_idea["id"])
+    epic_id = uuid.UUID(epic["id"])
+
+    def db_update(stmt: Any) -> None:
+        async def work(session: AsyncSession) -> None:
+            await session.execute(stmt)
+            await session.commit()
+
+        run_db(work)
+
+    # 1. Product in review hides retry_turn_id.
+    db_update(update(Epic).where(Epic.id == epic_id).values(product_review_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(update(Epic).where(Epic.id == epic_id).values(product_review_at=None))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is not None
+
+    # 2. Archived epic hides retry_turn_id.
+    db_update(
+        update(Epic)
+        .where(Epic.id == epic_id)
+        .values(archived_at=utcnow(), archived_by="admin", archive_reason="cancelado")
+    )
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(
+        update(Epic).where(Epic.id == epic_id).values(archived_at=None, archived_by=None, archive_reason=None)
+    )
+
+    # 3. Closed round hides retry_turn_id.
+    db_update(update(TechRound).where(TechRound.epic_id == epic_id).values(closed_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(update(TechRound).where(TechRound.epic_id == epic_id).values(closed_at=None))
+
+    # 4. Pending questions hide retry_turn_id.
+    async def add_pending_questions(session: AsyncSession) -> uuid.UUID:
+        msg = DiscoverMessage(
+            id=uuid.uuid4(),
+            idea_id=idea_id,
+            seq=99,
+            author=DiscoverAuthor.AGENT,
+            kind=DiscoverMessageKind.QUESTIONS,
+            body="Dúvidas",
+            payload={"questions": QUESTIONS["questions"], "answered": False},
+            created_at=utcnow(),
+        )
+        session.add(msg)
+        await session.commit()
+        return msg.id
+
+    q_id = run_db(add_pending_questions)
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+    db_update(update(DiscoverMessage).where(DiscoverMessage.id == q_id).values(archived_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is not None
+
+    # 5. Archived technical conversation hides retry_turn_id.
+    db_update(update(DiscoverIdea).where(DiscoverIdea.id == idea_id).values(archived_at=utcnow()))
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
 
 
 def test_retry_turn_refuses_older_running_and_unknown_turns(client: TestClient) -> None:

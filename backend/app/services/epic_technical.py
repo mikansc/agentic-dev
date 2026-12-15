@@ -100,6 +100,16 @@ async def check_round_open(session: AsyncSession, idea: DiscoverIdea) -> None:
         raise RoundNotOpenError("Nenhuma rodada do refinamento técnico está aberta")
 
 
+async def is_conversation_editable(session: AsyncSession, idea: DiscoverIdea) -> bool:
+    """Read-only check of whether a technical conversation can accept turns without raising HTTP errors."""
+    if idea.archived_at is not None or idea.epic_id is None:
+        return False
+    epic = await session.get(Epic, idea.epic_id)
+    if epic is None or epic.archived_at is not None or epic.product_review_at is not None:
+        return False
+    return await open_round(session, epic.id) is not None
+
+
 async def ensure_technical_step(session: AsyncSession, project_id: uuid.UUID) -> PipelineStep:
     """The project's technical step; without one, the stage default is linked (feature 030, FR-003).
 
