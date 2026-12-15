@@ -86,4 +86,47 @@ describe('filterAgents', () => {
       expect(filterAgents(list, 'bc')).toEqual([]);
     });
   });
+
+  describe('by scope', () => {
+    const scoped = [
+      makeAgent({ id: 'l1', name: 'Alpha', is_global: false, description: 'local agent', model: sonnet, skills: ['code'] }),
+      makeAgent({ id: 'g1', name: 'Alpha', is_global: true, project_id: null, description: 'global agent', model: opus, skills: ['review'] }),
+      makeAgent({ id: 'l2', name: 'Beta', is_global: false, description: 'build helper', model: opus, skills: ['build'] }),
+      makeAgent({ id: 'g2', name: 'Gamma', is_global: true, project_id: null, description: 'security audit', model: sonnet, skills: ['audit'] }),
+    ];
+
+    it('returns the same reference when query is empty and scope is all', () => {
+      expect(filterAgents(scoped, '', 'all')).toBe(scoped);
+      expect(filterAgents(scoped, '   ', 'all')).toBe(scoped);
+    });
+
+    it('keeps all agents for scope all and applies text search', () => {
+      expect(filterAgents(scoped, 'alpha', 'all').map((a) => a.id)).toEqual(['l1', 'g1']);
+    });
+
+    it('keeps only project agents when scope is project', () => {
+      expect(filterAgents(scoped, '', 'project').map((a) => a.id)).toEqual(['l1', 'l2']);
+    });
+
+    it('keeps only global agents when scope is global', () => {
+      expect(filterAgents(scoped, '', 'global').map((a) => a.id)).toEqual(['g1', 'g2']);
+    });
+
+    it('combines scope filter with search across name, description, model and skills', () => {
+      expect(filterAgents(scoped, 'alpha', 'project').map((a) => a.id)).toEqual(['l1']);
+      expect(filterAgents(scoped, 'alpha', 'global').map((a) => a.id)).toEqual(['g1']);
+      expect(filterAgents(scoped, 'opus', 'project').map((a) => a.id)).toEqual(['l2']);
+      expect(filterAgents(scoped, 'review', 'global').map((a) => a.id)).toEqual(['g1']);
+      expect(filterAgents(scoped, 'security', 'global').map((a) => a.id)).toEqual(['g2']);
+      expect(filterAgents(scoped, 'security', 'project')).toEqual([]);
+    });
+
+    it('preserves original API order including homonymous local and global agents', () => {
+      const ordered = [
+        makeAgent({ id: 'g-first', name: 'Reviewer', is_global: true, project_id: null }),
+        makeAgent({ id: 'l-second', name: 'Reviewer', is_global: false }),
+      ];
+      expect(filterAgents(ordered, 'reviewer', 'all').map((a) => a.id)).toEqual(['g-first', 'l-second']);
+    });
+  });
 });
