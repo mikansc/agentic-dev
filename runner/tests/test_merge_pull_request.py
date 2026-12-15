@@ -131,3 +131,44 @@ def test_fixture_branch_has_one_commit_beyond_the_feature_branch(remote: Path, c
         ["git", "rev-list", "--count", f"{FEATURE}..{CARD}"], cwd=remote, check=True, capture_output=True, text=True
     ).stdout.strip()
     assert count == "1"
+
+
+async def test_merge_into_feature_branch_syncs_feature_pr_body(
+    repo: Path, tmp_path: Path, fake_gh: FakeGh, card_branch: None
+) -> None:
+    fake_gh.update(
+        prs={FEATURE: {"url": "https://github.com/acme/demo/pull/99", "state": "OPEN", "draft": True, "body": "Antigo"}}
+    )
+    job = merge_job()
+    job["epic"] = {
+        "id": "e-1",
+        "title": "Auth",
+        "feature_branch": FEATURE,
+        "feature_pr_body": "Corpo\n\nCloses #5\nCloses #12",
+    }
+    _, finished = await run(repo, tmp_path, job)
+
+    assert finished["status"] == "success" and finished["pr_merged"] is True
+    assert fake_gh.prs[FEATURE]["body"] == "Corpo\n\nCloses #5\nCloses #12"
+    assert ["pr", "edit", FEATURE, "--body", "Corpo\n\nCloses #5\nCloses #12"] in fake_gh.calls
+
+
+async def test_feature_pr_body_sync_failure_does_not_fail_completed_merge(
+    repo: Path, tmp_path: Path, fake_gh: FakeGh, card_branch: None
+) -> None:
+    fake_gh.update(
+        prs={FEATURE: {"url": "https://github.com/acme/demo/pull/99", "state": "OPEN", "draft": True, "body": "Antigo"}},
+        fail={"pr edit": "HTTP 502"},
+    )
+    job = merge_job()
+    job["epic"] = {
+        "id": "e-1",
+        "title": "Auth",
+        "feature_branch": FEATURE,
+        "feature_pr_body": "Corpo\n\nCloses #5",
+    }
+    rec, finished = await run(repo, tmp_path, job)
+
+    assert finished["status"] == "success" and finished["pr_merged"] is True
+    assert fake_gh.prs[CARD]["state"] == "MERGED"
+    assert "Aviso: não foi possível atualizar o corpo do PR" in rec.output()
