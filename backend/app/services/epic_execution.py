@@ -119,11 +119,33 @@ async def adr_files(session: AsyncSession, epic: Epic, project: Project) -> list
     return files
 
 
-def pull_request(epic: Epic, decisions: list[TechDecision]) -> EpicPullRequest:
+async def _epic_issue_numbers(session: AsyncSession, epic_id: uuid.UUID) -> list[int]:
+    """Distinct GitHub issue numbers linked to any card of this epic, sorted ascending."""
+    rows = await session.scalars(
+        select(TaskCard.github_issue_number).where(
+            TaskCard.epic_id == epic_id,
+            TaskCard.github_issue_number.is_not(None),
+        )
+    )
+    return sorted({n for n in rows.all() if n is not None})
+
+
+def pull_request(
+    epic: Epic, decisions: list[TechDecision], issue_numbers: list[int] | None = None
+) -> EpicPullRequest:
     lines = [epic.objective.strip() or epic.title, "", "## Decisões técnicas", ""]
     lines += [f"- **{d.key}** {_current(d).title}" for d in decisions]
     lines += ["", "PR de feature do épico, gerado pelo Agentic Dev. Os cards do épico são mergeados nesta branch."]
+    if issue_numbers:
+        lines += ["", *(f"Closes #{number}" for number in issue_numbers)]
     return EpicPullRequest(title=epic.title, body="\n".join(lines))
+
+
+async def feature_pr_body(session: AsyncSession, epic: Epic) -> str:
+    """Builds the epic's feature PR body, including `Closes #<N>` for all linked card issues."""
+    decisions = await _decisions(session, epic.id)
+    issue_numbers = await _epic_issue_numbers(session, epic.id)
+    return pull_request(epic, decisions, issue_numbers).body
 
 
 async def card_generation_step(session: AsyncSession, project_id: uuid.UUID) -> PipelineStep:
@@ -209,7 +231,7 @@ async def build_dispatch(
     if action in (PREPARE, UPDATE_ADRS):
         message.adrs = await adr_files(session, epic, project)
         message.commit_message = f"docs(adr): decisões técnicas de {epic.title}"
-        message.pr = pull_request(epic, await _decisions(session, epic.id))
+        message.pr = EpicPullRequest(title=epic.title, body=await feature_pr_body(session, epic))
     else:
         message.steps = steps
         message.context = await generation_context(session, epic, epic.job_scope or "all")

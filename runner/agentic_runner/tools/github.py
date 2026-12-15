@@ -55,6 +55,11 @@ async def ensure_pull_request(
     return out.splitlines()[-1] if out else ""
 
 
+async def edit_pull_request_body(repo: Path, branch: str, body: str) -> None:
+    """Updates the body of the branch's PR via `gh pr edit`."""
+    await _gh(repo, "pr", "edit", branch, "--body", body)
+
+
 async def merge_pull_request(repo: Path, branch: str, base: str, title: str = "", body: str = "") -> str | None:
     """Merges the branch into `base` through its PR (feature 029, R9); returns the PR url.
 

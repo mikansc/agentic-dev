@@ -814,6 +814,7 @@ class Orchestrator:
             id=epic.id,
             title=epic.title,
             feature_branch=epic.feature_branch,
+            feature_pr_body=await epic_execution.feature_pr_body(session, epic),
             decisions=[
                 DispatchDecision(key=d.key, title=next(v.title for v in d.versions if v.version == d.current_version))
                 for d in decisions

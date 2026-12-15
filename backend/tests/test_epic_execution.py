@@ -808,3 +808,68 @@ def test_production_pipeline_does_not_run_on_controller_card_and_completes_epic(
     assert client.get(epic_url(epic)).json()["status"] == "completed"
 
 
+def test_feature_pr_body_aggregates_deduplicates_and_sorts_card_issues(client: TestClient) -> None:
+    project = make_project(client)
+    dev = make_agent(client, project["id"], name="Dev")
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    with runner_online(client, project) as runner:
+        epic, idea, prepare = refine_and_approve(client, project, runner)
+        assert "Closes #" not in prepare["pr"]["body"]
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        finish(runner, generate, output=json.dumps(CARDS))
+
+        cards = [c for c in client.get(epic_url(epic)).json()["cards"] if c["type"] != "epic"]
+        assert client.patch(f"/api/v1/cards/{cards[0]['id']}", json={"github_issue_number": 12}).status_code == 200
+        assert client.patch(f"/api/v1/cards/{cards[1]['id']}", json={"github_issue_number": 5}).status_code == 200
+        # Duplicate issue number on another card + archived card with a smaller issue number (D10).
+        dup = client.post(
+            f"/api/v1/projects/{project['id']}/cards",
+            json={"title": "Dup", "epic_id": epic["id"], "github_issue_number": 12},
+        ).json()
+        archived = client.post(
+            f"/api/v1/projects/{project['id']}/cards",
+            json={"title": "Archived", "epic_id": epic["id"], "github_issue_number": 3},
+        ).json()
+        set_card(archived["id"], is_archived=True)
+        assert dup["github_issue_number"] == 12
+
+        move(client, cards[0], "doing")
+        [card_job] = job_dispatches(runner)
+        body = card_job["epic"]["feature_pr_body"]
+        assert body is not None
+        assert body.endswith("\n\nCloses #3\nCloses #5\nCloses #12")
+        assert body.count("Closes #12") == 1
+
+        # Re-approval update_adrs dispatch carries the same aggregated PR body.
+        assert review(client, epic, [{"key": "D3", "comment": "Rever"}], revision=2).status_code == 202
+        sync_runner(runner)
+        close_with(
+            client,
+            epic,
+            idea,
+            runner,
+            {"type": "decisions", "decisions": [{**THREE["decisions"][2], "key": "D3", "title": "D3 revisada"}]},
+        )
+        assert approve(client, epic, revision=3).status_code == 200
+        [update] = dispatches(runner)
+        assert update["action"] == "update_adrs"
+        assert update["pr"]["body"].endswith("\n\nCloses #3\nCloses #5\nCloses #12")
+        assert update["pr"]["body"].count("Closes #12") == 1
+
+
+def test_feature_pr_body_without_card_issues_has_no_closes_lines(client: TestClient) -> None:
+    project = make_project(client)
+    dev = make_agent(client, project["id"], name="Dev")
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    with runner_online(client, project) as runner:
+        epic, _ = executing_epic(client, project, runner)
+        card = next(c for c in epic["cards"] if c["type"] != "epic")
+        move(client, card, "doing")
+        [card_job] = job_dispatches(runner)
+
+    body = card_job["epic"]["feature_pr_body"]
+    assert body is not None
+    assert "Closes #" not in body
+    assert "PR de feature do épico" in body
+
+

@@ -281,3 +281,66 @@ async def test_partial_clone_is_noted_in_the_epic_job_log(
     await executor(repo, tmp_path, rec).run_epic_job(prepare_job())
     assert finished(rec)["status"] == "success"
     assert "Clone parcial (blob:none)" in rec.output()
+
+
+async def test_prepare_reuses_existing_pr_and_syncs_body(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    git(other, "switch", "-q", "-c", BRANCH)
+    (other / "started.txt").write_text("x\n")
+    git(other, "add", "started.txt")
+    git(other, "commit", "-q", "-m", "started")
+    git(other, "push", "-q", "origin", BRANCH)
+    fake_gh.update(prs={BRANCH: {"url": "https://github.com/acme/demo/pull/9", "state": "OPEN", "draft": True, "body": "Antigo"}})
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job(pr={"title": "Épico: Auth", "body": "Novo\n\nCloses #5"}))
+
+    assert finished(rec)["status"] == "success"
+    assert fake_gh.prs[BRANCH]["body"] == "Novo\n\nCloses #5"
+    assert ["pr", "edit", BRANCH, "--body", "Novo\n\nCloses #5"] in fake_gh.calls
+
+
+async def test_update_adrs_syncs_feature_pr_body(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.run_epic_job(prepare_job())
+
+    update = epic_job(
+        "update_adrs",
+        job_id="e-job-2",
+        feature_branch=BRANCH,
+        adrs=[{"path": ADR, "content": "# ADR: OAuth\n"}],
+        commit_message="docs(adr): atualiza decisões",
+        pr={"title": "Épico: Auth", "body": "Atualizado\n\nCloses #7"},
+    )
+    await runner.run_epic_job(update)
+    assert rec.of("EPIC_FINISHED")[-1]["status"] == "success"
+    assert fake_gh.prs[BRANCH]["body"] == "Atualizado\n\nCloses #7"
+
+
+async def test_epic_pr_body_sync_failure_is_best_effort(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    fake_gh.update(fail={"pr edit": "HTTP 502"})
+
+    await runner.run_epic_job(prepare_job())
+    assert finished(rec)["status"] == "success"
+    assert "Aviso: não foi possível atualizar o corpo do PR" in rec.output()
+
+    rec2 = Recorder()
+    runner2 = executor(repo, tmp_path, rec2)
+    await runner2.run_epic_job(
+        epic_job(
+            "update_adrs",
+            job_id="e-job-2",
+            feature_branch=BRANCH,
+            adrs=[{"path": ADR, "content": "# ADR: OAuth\n"}],
+            pr={"title": "Épico: Auth", "body": "Novo"},
+        )
+    )
+    assert finished(rec2)["status"] == "success"
+    assert "Aviso: não foi possível atualizar o corpo do PR" in rec2.output()

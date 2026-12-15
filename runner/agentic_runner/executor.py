@@ -1142,6 +1142,10 @@ class Executor:
                 else:
                     out.update(pr_url=url, pr_merged=True)
                     await log("system", f"Pull request mergeado em {base}: {url}\n")
+                    epic = job.get("epic") or {}
+                    feature_branch = epic.get("feature_branch")
+                    if feature_branch and base == feature_branch:
+                        await self._sync_feature_pr_body(path, feature_branch, epic.get("feature_pr_body"), log)
         except github.MergeConflictError as exc:
             raise BuiltinActionError("merge_conflict", str(exc)) from exc
         except github.GitHubError as exc:
@@ -1200,6 +1204,16 @@ class Executor:
     def _adr_files(job: dict[str, Any]) -> list[tuple[str, str]]:
         return [(str(adr["path"]), str(adr["content"])) for adr in job.get("adrs") or []]
 
+    async def _sync_feature_pr_body(self, path: Path, branch: str | None, body: str | None, log: Log) -> None:
+        """Updates the epic feature PR body best-effort; a failure warns and never aborts the job."""
+        if not branch or not body:
+            return
+        try:
+            await github.edit_pull_request_body(path, branch, body)
+        except github.GitHubError as exc:
+            logger.warning("Failed to sync feature PR body for %s: %s", branch, exc)
+            await log("stderr", f"Aviso: não foi possível atualizar o corpo do PR de {branch}: {exc}\n")
+
     async def _epic_prepare(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
         """Feature branch with the approved ADRs, pushed, and a draft PR to the base branch."""
         branch, base = job["feature_branch"], job["base_branch"]
@@ -1216,6 +1230,7 @@ class Executor:
         url = await github.ensure_pull_request(
             path, branch, base, pr.get("title") or branch, pr.get("body") or "", draft=True
         )
+        await self._sync_feature_pr_body(path, branch, pr.get("body"), log)
         await log("system", f"Pull request: {url}\n")
         return {"pr_url": url, "pr_state": "open"}
 
@@ -1229,6 +1244,8 @@ class Executor:
             await log("system", "ADRs atualizadas e enviadas\n")
         else:
             await log("system", "ADRs sem mudanças; nada a commitar\n")
+        pr = job.get("pr") or {}
+        await self._sync_feature_pr_body(path, branch, pr.get("body"), log)
         return {}
 
     async def _epic_generate_cards(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
