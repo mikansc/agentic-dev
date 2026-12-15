@@ -5,7 +5,9 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import type { PipelinesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, EmptyState, ErrorText, Label, Muted, Panel, Row, SectionHeader, Select, Stack, TabPanel, tabElementId } from '../ui';
-import type { Agent } from '../../types/api';
+import { modelLabel, type Agent } from '../../types/api';
+import { CanWriteBadge } from '../agents/AgentCatalog';
+import { GlobalBadge, agentOptionLabel } from '../agents/GlobalBadge';
 
 /** Discover agents only read the repository and run the platform's own command (feature 019, R10). */
 export const isDiscoverCompatible = (agent: Agent) => !agent.can_write && !agent.command;
@@ -137,12 +139,22 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
                 <option value="">Nenhum</option>
                 {options.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name}
+                    {agentOptionLabel(a)}
                   </option>
                 ))}
-                {linked && !compatible(linked) && <option value={linked.id}>{linked.name} (incompatível)</option>}
+                {linked && !compatible(linked) && <option value={linked.id}>{agentOptionLabel(linked)} (incompatível)</option>}
               </Select>
             </Label>
+            {linked && (
+              <Row $gap={2}>
+                <Muted>
+                  {modelLabel(linked.model)}
+                  {linked.skills.length > 0 && ` · ${linked.skills.join(', ')}`}
+                </Muted>
+                {linked.is_global && <GlobalBadge />}
+                {linked.can_write && <CanWriteBadge />}
+              </Row>
+            )}
             {linked && !compatible(linked) && (
               <ErrorText>O agente vinculado pode gravar ou tem comando próprio: escolha outro agente.</ErrorText>
             )}
