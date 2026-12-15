@@ -214,12 +214,24 @@ Responda apenas com o envelope `cards` pedido na mensagem, sem texto fora dele."
 )
 
 
+def _is_preset_compatible(agent: "Agent", preset: AgentCreate) -> bool:
+    """Global agents are reused as presets only when their write/command capabilities match."""
+    if agent.can_write != preset.can_write:
+        return False
+    if preset.command is None:
+        return agent.command is None
+    return agent.command == preset.command
+
+
 async def ensure_preset(session: AsyncSession, project_id: uuid.UUID, preset: AgentCreate) -> "Agent":
-    """The project's agent named like the preset, created from it if the project has none."""
+    """The project's agent named like the preset, a compatible global one, or a new local agent."""
     from app.models import Agent
     from app.services import agents as agent_service
 
     existing = await session.scalar(select(Agent).where(Agent.project_id == project_id, Agent.name == preset.name))
     if existing is not None:
         return existing
-    return await agent_service.create_agent(session, project_id, preset)
+    global_ = await session.scalar(select(Agent).where(Agent.project_id.is_(None), Agent.name == preset.name))
+    if global_ is not None and _is_preset_compatible(global_, preset):
+        return global_
+    return await agent_service.create_agent(session, project_id, preset.model_copy(update={"is_global": False}))

@@ -91,3 +91,55 @@ def test_card_generator_prompt_has_the_card_sections() -> None:
     for passage in ("## Objetivo", "## Escopo", "## Dependências", "Fora do escopo"):
         assert passage in CARD_GENERATOR.prompt
     assert CARD_GENERATOR.can_write is False and CARD_GENERATOR.command is None
+
+
+def test_pr_writer_preset_reuses_compatible_global_agent(client: TestClient) -> None:
+    proj_a = make_project(client, name="A")
+    proj_b = make_project(client, name="B")
+    global_pr = make_agent(
+        client, proj_a["id"], name="PR writer", prompt="global pr", can_write=True, command=None, is_global=True
+    )
+
+    resp = client.post(f"/api/v1/projects/{proj_b['id']}/agents/presets/pr-writer")
+    assert resp.status_code == 200, resp.text
+    agent = resp.json()
+    assert (agent["id"], agent["is_global"], agent["prompt"]) == (global_pr["id"], True, "global pr")
+
+    listed = client.get(f"/api/v1/projects/{proj_b['id']}/agents").json()
+    assert [a for a in listed if a["name"] == "PR writer" and not a["is_global"]] == []
+
+
+def test_pr_writer_preset_prefers_local_over_global(client: TestClient) -> None:
+    proj_a = make_project(client, name="A")
+    proj_b = make_project(client, name="B")
+    make_agent(client, proj_a["id"], name="PR writer", prompt="global pr", can_write=True, is_global=True)
+    local_pr = make_agent(client, proj_b["id"], name="PR writer", prompt="local pr", can_write=False)
+
+    resp = client.post(f"/api/v1/projects/{proj_b['id']}/agents/presets/pr-writer")
+    assert resp.status_code == 200, resp.text
+    agent = resp.json()
+    assert (agent["id"], agent["is_global"], agent["prompt"]) == (local_pr["id"], False, "local pr")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"can_write": False}, {"can_write": True, "command": "custom-pr"}],
+)
+def test_pr_writer_preset_ignores_incompatible_global_and_creates_local(
+    client: TestClient, overrides: dict[str, object]
+) -> None:
+    proj_a = make_project(client, name="A")
+    proj_b = make_project(client, name="B")
+    global_pr = make_agent(client, proj_a["id"], name="PR writer", is_global=True, **overrides)
+
+    resp = client.post(f"/api/v1/projects/{proj_b['id']}/agents/presets/pr-writer")
+    assert resp.status_code == 200, resp.text
+    agent = resp.json()
+    assert agent["id"] != global_pr["id"]
+    assert (agent["name"], agent["is_global"], agent["can_write"], agent["command"], agent["prompt"]) == (
+        "PR writer",
+        False,
+        True,
+        None,
+        PR_WRITER.prompt,
+    )
