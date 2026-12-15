@@ -22,6 +22,24 @@ describe('ModelUsageList', () => {
     ]);
   });
 
+  it('groups global agents under Globais when project_id and project_name are null', () => {
+    renderWithProviders(
+      <ModelUsageList
+        usages={[
+          makeModelUsage({ project_id: null, project_name: null, agent_id: 'g1', agent_name: 'GlobalDev' }),
+          makeModelUsage({ project_id: null, project_name: null, agent_id: 'g2', agent_name: 'GlobalReviewer' }),
+          makeModelUsage({ project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'LocalDev' }),
+        ]}
+      />,
+    );
+
+    const list = screen.getByRole('list', { name: 'Agentes afetados' });
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Globais: GlobalDev, GlobalReviewer',
+      'Alpha: LocalDev',
+    ]);
+  });
+
   it('renders nothing inside the list without usages', () => {
     renderWithProviders(<ModelUsageList usages={[]} />);
 
