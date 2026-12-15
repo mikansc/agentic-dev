@@ -65,7 +65,7 @@ export function NoteCaptureForm({
   const trimmedLength = text.trim().length;
 
   return (
-    <Panel aria-label="Nova nota">
+    <Panel>
       <form onSubmit={handleSubmit} noValidate>
         <Stack $gap={3}>
           <Stack $gap={1}>
