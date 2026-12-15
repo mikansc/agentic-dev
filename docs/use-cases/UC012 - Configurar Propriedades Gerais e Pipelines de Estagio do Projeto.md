@@ -8,7 +8,7 @@
 
 ## 2. Atores e Permissões
 - **Ator Principal:** Usuário autenticado (membro ou administrador).
-- **Atores Secundários:** Agentes do catálogo do projeto, Local Runner (usa `worktree_setup_command` e `adr_dir`), Browser Clients (`AGENTS_CHANGED`).
+- **Atores Secundários:** Agentes do catálogo do projeto e agentes globais (`project_id = null`), Local Runner (usa `worktree_setup_command` e `adr_dir`), Browser Clients (`AGENTS_CHANGED`).
 - **Pré-condições de Permissão:** Qualquer usuário autenticado pode editar configurações e pipelines do projeto (requer escopo `write` em PAT/MCP); alterações em `repo_url` via API/MCP exigem acesso ao novo repositório via GitHub App.
 
 ## 3. Pré-condições
@@ -37,23 +37,25 @@
 - **FA02 - Alteração de `repo_url` ou `default_branch` via API/MCP:**
   1. `PATCH /api/v1/projects/{id}` e MCP `update_project` aceitam `repo_url` (validado contra GitHub App) e `default_branch`.
 - **FA03 - Auto-semeadura do agente padrão quando estágio está vazio:**
-  1. Se um pipeline de estágio (`discover`, `technical`, `card_generation`) não tiver passo configurado no momento do uso, o backend vincula automaticamente o preset padrão compatível (`Discover`, `Arquiteto técnico` ou `Gerador de cards`), se houver nome livre compatível.
+  1. Na criação do projeto ou quando um pipeline de estágio (`discover`, `technical`, `card_generation`) não tiver passo configurado no momento do uso, o backend vincula o agente padrão (`Discover`, `Arquiteto técnico` ou `Gerador de cards`) avaliando os nomes `<nome>` e `<nome> (padrão)` em ordem, com precedência: agente local compatível → agente global compatível → criação do agente padrão local.
+  2. Agentes globais nunca são criados automaticamente; caso exista um agente global incompatível com o estágio, ele é ignorado sem impedir a criação do agente local correspondente.
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
 | `404 not_found` | `project_id` inexistente | Retorna erro de projeto não encontrado. |
 | `403 repo_access_denied` | Tentativa via API/MCP de alterar `repo_url` para repositório sem acesso no GitHub App | Recusa alteração. |
-| `422 validation_error` | `adr_dir` absoluto, contendo `..`/`\\`/`~` ou nulo; `name` vazio; agente incompatível com estágio (ex.: `can_write=true` ou com `command` próprio no Discover/Técnico) | Rejeita com mensagem específica no campo ou erro de validação. |
+| `422 validation_error` | `adr_dir` absoluto, contendo `..`/`\\`/`~` ou nulo; `name` vazio; agente de outro projeto (`Agent not found in project`); agente (local ou global) incompatível com estágio (ex.: `can_write=true` ou com `command` próprio no Discover/Técnico) | Rejeita com mensagem específica no campo ou erro de validação. |
 
 ## 8. Regras de Negócio
 - **RN01:** `adr_dir` deve ser um caminho relativo do repositório sem `..`, `\\` ou `~` (padrão `docs/adr`).
-- **RN02:** Os estágios `discover` e `technical` aceitam apenas agentes somente leitura (`can_write = false`) e sem `command` próprio, pois dependem da retomada de sessão (`--resume`) do CLI padrão.
-- **RN03:** O estágio `card_generation` exige agente somente leitura (`can_write = false`), permitindo `command` próprio.
+- **RN02:** Os estágios `discover` e `technical` aceitam apenas agentes (locais do projeto ou globais) somente leitura (`can_write = false`) e sem `command` próprio, pois dependem da retomada de sessão (`--resume`) do CLI padrão.
+- **RN03:** O estágio `card_generation` exige agente (local do projeto ou global) somente leitura (`can_write = false`), permitindo `command` próprio.
 - **RN04:** O comando `worktree_setup_command` executa dentro de cada worktree nova (ou quando o comando muda) antes dos agentes, com variáveis `AGENTIC_WORKTREE` e `AGENTIC_ORIGIN_REPO` e timeout de 30 minutos; se falhar, o job falha sem rodar agentes.
+- **RN05:** Pipelines de estágio do projeto aceitam agentes locais do próprio projeto ou agentes globais (`project_id = null`), rejeitando com `422` agentes locais pertencentes a outros projetos.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}`, `PATCH /api/v1/projects/{project_id}`, `GET /api/v1/projects/{project_id}/repository-access`, `GET/PUT /api/v1/projects/{project_id}/pipeline`, MCP `get_project`, `update_project`, `get_pipeline`, `set_pipeline`, WS `AGENTS_CHANGED`.
 - **Modelos / Tabelas Principais:** `projects`, `pipeline_steps`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/projects.py`, `backend/app/services/projects.py`, `backend/app/schemas/project.py`, `backend/app/schemas/pipeline.py`, `frontend/src/pages/SettingsPage.tsx`, `frontend/src/pages/PipelinesPage.tsx`, `frontend/src/components/projects/ProjectSettingsForm.tsx`, `frontend/src/components/settings/PipelineSettings.tsx`.
-- **Specs e ADRs Relacionados:** `specs/006-project-settings-page/spec.md`, `specs/008-header-project-description/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/029-epics-replace-deliveries/spec.md`, `specs/030-default-epic-agents/spec.md`.
+- **Specs e ADRs Relacionados:** `specs/006-project-settings-page/spec.md`, `specs/008-header-project-description/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/029-epics-replace-deliveries/spec.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/49b8092f-D4-validacao-multi-escopo-em-pipelines-e-pr.md`.

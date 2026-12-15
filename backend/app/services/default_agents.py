@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import CARD_GENERATION_TARGET, DISCOVER_TARGET, TECHNICAL_TARGET, PipelineScope
@@ -97,31 +97,41 @@ async def ensure_stage_default(session: AsyncSession, project_id: uuid.UUID, sco
     )
     if existing is not None:
         return None
-    by_name = {
-        agent.name: agent
-        for agent in (
-            await session.scalars(select(Agent).where(Agent.project_id == project_id, Agent.name.in_(stage.names)))
-        ).all()
-    }
+    rows = (
+        await session.scalars(
+            select(Agent).where(
+                or_(Agent.project_id == project_id, Agent.project_id.is_(None)),
+                Agent.name.in_(stage.names),
+            )
+        )
+    ).all()
+    local_by_name = {a.name: a for a in rows if a.project_id is not None}
+    global_by_name = {a.name: a for a in rows if a.project_id is None}
     agent: Agent | None = None
     for name in stage.names:
-        found = by_name.get(name)
-        if found is None:
-            agent = Agent(
-                id=uuid.uuid4(),
-                project_id=project_id,
-                name=name,
-                description=stage.description,
-                prompt=stage.prompt,
-                skills=[],
-                command=None,
-                can_write=False,
-            )
-            session.add(agent)
+        local = local_by_name.get(name)
+        if local is not None:
+            if stage.is_compatible(local.can_write, local.command):
+                agent = local
+                break
+            # Local agent shadows any global of the same name and blocks creating a duplicate local.
+            continue
+        global_ = global_by_name.get(name)
+        if global_ is not None and stage.is_compatible(global_.can_write, global_.command):
+            agent = global_
             break
-        if stage.is_compatible(found.can_write, found.command):
-            agent = found
-            break
+        agent = Agent(
+            id=uuid.uuid4(),
+            project_id=project_id,
+            name=name,
+            description=stage.description,
+            prompt=stage.prompt,
+            skills=[],
+            command=None,
+            can_write=False,
+        )
+        session.add(agent)
+        break
     if agent is None:
         return None
     await session.flush()

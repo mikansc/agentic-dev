@@ -189,8 +189,8 @@ export interface ProviderProfileModelRef {
 
 /** One agent linked to a catalog model. */
 export interface CatalogModelUsage {
-  project_id: string;
-  project_name: string;
+  project_id: string | null;
+  project_name: string | null;
   agent_id: string;
   agent_name: string;
 }

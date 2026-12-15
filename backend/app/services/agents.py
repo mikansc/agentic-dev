@@ -12,13 +12,14 @@ from app.models import (
     Agent,
     AgentRun,
     BoardColumn,
+    KanbanBoard,
     ModelCatalogEntry,
     PipelineScope,
     PipelineStep,
+    Project,
 )
 from app.models.agent import EXECUTION_FIELDS
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
-from app.services import boards as board_service
 from app.services.errors import ConflictError, NotFoundError, ValidationFailed
 
 
@@ -57,32 +58,63 @@ async def get_agent(session: AsyncSession, project_id: uuid.UUID, agent_id: uuid
     return agent
 
 
-async def usages_for(session: AsyncSession, agent_id: uuid.UUID) -> list[Usage]:
+async def usages_for(
+    session: AsyncSession,
+    agent_id: uuid.UUID,
+    *,
+    current_project_id: uuid.UUID | None = None,
+) -> list[Usage]:
     steps = (await session.scalars(select(PipelineStep).where(PipelineStep.agent_id == agent_id))).all()
     if not steps:
         return []
+    project_ids = list({s.project_id for s in steps})
+    projects = {
+        p.id: p
+        for p in (await session.scalars(select(Project).where(Project.id.in_(project_ids)))).all()
+    }
     boards = {
         b.id: b
-        for pid in {s.project_id for s in steps}
-        for b in await board_service.list_boards(session, pid)
-    }
-    columns = {
-        (c.board_id, c.key): c
-        for c in (
-            await session.scalars(select(BoardColumn).where(BoardColumn.board_id.in_(list(boards))))
+        for b in (
+            await session.scalars(
+                select(KanbanBoard)
+                .where(KanbanBoard.project_id.in_(project_ids))
+                .order_by(KanbanBoard.is_default.desc(), KanbanBoard.created_at, KanbanBoard.id)
+            )
         ).all()
     }
+    columns = (
+        {
+            (c.board_id, c.key): c
+            for c in (
+                await session.scalars(select(BoardColumn).where(BoardColumn.board_id.in_(list(boards))))
+            ).all()
+        }
+        if boards
+        else {}
+    )
     board_rank = {board_id: i for i, board_id in enumerate(boards)}
     scope_rank = {scope: i for i, scope in enumerate(PROJECT_SCOPE_TARGETS)}
 
+    def project_name_of(project_id: uuid.UUID) -> str:
+        project = projects.get(project_id)
+        return project.name if project is not None else str(project_id)
+
     def usage(s: PipelineStep) -> Usage:
+        pname = project_name_of(s.project_id)
         if s.scope != PipelineScope.COLUMN or s.board_id is None:
             return Usage(
-                scope=s.scope, target=s.target, target_name=PIPELINE_LABELS.get(s.scope, s.target), position=s.position
+                project_id=s.project_id,
+                project_name=pname,
+                scope=s.scope,
+                target=s.target,
+                target_name=PIPELINE_LABELS.get(s.scope, s.target),
+                position=s.position,
             )
         board = boards[s.board_id]
         column = columns.get((s.board_id, s.target))
         return Usage(
+            project_id=s.project_id,
+            project_name=pname,
             scope=s.scope,
             target=s.target,
             target_name=column.name if column is not None else s.target,
@@ -92,19 +124,23 @@ async def usages_for(session: AsyncSession, agent_id: uuid.UUID) -> list[Usage]:
             board_name=board.name,
         )
 
-    def order(s: PipelineStep) -> tuple[int, int, int, int]:
-        # Lifecycle order: the project-level pipelines, then each board's columns.
+    def order(s: PipelineStep) -> tuple[int, str, str, str, int, int, int, int]:
+        # Current project first (when provided), then alphabetically by project name, then lifecycle order.
+        pname = project_name_of(s.project_id)
+        project_priority = 0 if current_project_id is not None and s.project_id == current_project_id else 1
+        project_key = (project_priority, pname.lower(), pname, str(s.project_id))
         if s.scope != PipelineScope.COLUMN or s.board_id is None:
-            return (0, scope_rank.get(s.scope, len(scope_rank)), 0, s.position)
+            return (*project_key, 0, scope_rank.get(s.scope, len(scope_rank)), 0, s.position)
         column = columns.get((s.board_id, s.target))
-        return (1, board_rank.get(s.board_id, len(board_rank)), column.position if column else 0, s.position)
+        return (*project_key, 1, board_rank.get(s.board_id, len(board_rank)), column.position if column else 0, s.position)
 
     return [usage(s) for s in sorted(steps, key=order)]
 
 
-async def to_detail(session: AsyncSession, agent: Agent) -> AgentDetail:
-    usages = await usages_for(session, agent.id)
-    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": len(usages)})
+async def to_detail(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> AgentDetail:
+    usages = await usages_for(session, agent.id, current_project_id=project_id)
+    usage_count = sum(1 for u in usages if u.project_id == project_id)
+    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": usage_count})
 
 
 async def _ensure_name_free(

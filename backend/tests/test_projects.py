@@ -390,3 +390,42 @@ def test_adr_dir_must_be_a_relative_directory(client: TestClient, value: str | N
     project = make_project(client)
     response = client.patch(f"/api/v1/projects/{project['id']}", json={"adr_dir": value})
     assert response.status_code == 422
+
+
+def test_project_pipeline_accepts_global_agents(client: TestClient) -> None:
+    proj_a = make_project(client, name="A")
+    proj_b = make_project(client, name="B")
+    global_chat = make_agent(client, proj_a["id"], name="Global Chat", can_write=False, command=None, is_global=True)
+    global_writer = make_agent(client, proj_a["id"], name="Global Writer", can_write=True, is_global=True)
+    global_cmd = make_agent(client, proj_a["id"], name="Global Cmd", can_write=False, command="custom", is_global=True)
+    foreign_local = make_agent(client, proj_a["id"], name="Foreign Local", is_global=False)
+
+    url = f"/api/v1/projects/{proj_b['id']}/pipeline"
+    saved = client.put(
+        url,
+        json={
+            "discover": [{"agent_id": global_chat["id"]}],
+            "technical": [{"agent_id": global_chat["id"]}],
+            "card_generation": [{"agent_id": global_writer["id"]}],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["discover"][0]["agent_id"] == global_chat["id"]
+    assert body["discover"][0]["agent"]["is_global"] is True
+    assert body["technical"][0]["agent_id"] == global_chat["id"]
+    assert body["technical"][0]["agent"]["is_global"] is True
+    assert body["card_generation"][0]["agent_id"] == global_writer["id"]
+    assert body["card_generation"][0]["agent"]["is_global"] is True
+
+    bad_write = client.put(url, json={"discover": [{"agent_id": global_writer["id"]}]})
+    assert bad_write.status_code == 422 and bad_write.json()["code"] == "discover_agent_can_write"
+
+    bad_cmd = client.put(url, json={"technical": [{"agent_id": global_cmd["id"]}]})
+    assert bad_cmd.status_code == 422 and bad_cmd.json()["code"] == "discover_agent_custom_command"
+
+    foreign = client.put(url, json={"card_generation": [{"agent_id": foreign_local["id"]}]})
+    assert foreign.status_code == 422
+    assert foreign.json()["errors"] == [
+        {"loc": ["card_generation", 0, "agent_id"], "msg": "Agent not found in project"}
+    ]

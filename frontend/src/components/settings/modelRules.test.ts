@@ -117,6 +117,29 @@ describe('usageSummary', () => {
       ]),
     ).toBe('3 agentes em 2 projetos');
   });
+
+  it('counts global agents alone or mixed with project-scoped agents', () => {
+    expect(usageSummary([makeModelUsage({ project_id: null, project_name: null })])).toBe('1 agente global');
+    expect(
+      usageSummary([
+        makeModelUsage({ project_id: null, project_name: null, agent_id: 'g1' }),
+        makeModelUsage({ project_id: null, project_name: null, agent_id: 'g2' }),
+      ]),
+    ).toBe('2 agentes globais');
+    expect(
+      usageSummary([
+        makeModelUsage({ project_id: null, project_name: null, agent_id: 'g1' }),
+        makeModelUsage({ project_id: 'p1', project_name: 'Alpha', agent_id: 'a1' }),
+      ]),
+    ).toBe('2 agentes em 1 projeto e globais');
+    expect(
+      usageSummary([
+        makeModelUsage({ project_id: null, project_name: null, agent_id: 'g1' }),
+        makeModelUsage({ project_id: 'p1', project_name: 'Alpha', agent_id: 'a1' }),
+        makeModelUsage({ project_id: 'p2', project_name: 'Beta', agent_id: 'a2' }),
+      ]),
+    ).toBe('3 agentes em 2 projetos e globais');
+  });
 });
 
 describe('modelWriteErrors', () => {

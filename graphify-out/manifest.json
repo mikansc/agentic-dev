@@ -342,9 +342,9 @@
     "semantic_hash": ""
   },
   "backend/app/api/v1/agents.py": {
-    "mtime": 1797319516.7222364,
-    "seen": 1797320871.738741,
-    "ast_hash": "526ad90caaacfa474b30c7637f2c7767",
+    "mtime": 1797321112.141898,
+    "seen": 1797321135.5609448,
+    "ast_hash": "fc51e2024caa770dc80be8bbfc5e619e",
     "semantic_hash": ""
   },
   "backend/app/api/v1/auth.py": {
@@ -402,9 +402,9 @@
     "semantic_hash": ""
   },
   "backend/app/api/v1/models.py": {
-    "mtime": 1797319516.7310774,
-    "seen": 1797320871.7387478,
-    "ast_hash": "24b0d2321012bc70f161d77360c76ad6",
+    "mtime": 1797321112.1422853,
+    "seen": 1797321135.56126,
+    "ast_hash": "26bb94a8775bb1b414a208c06461bf9a",
     "semantic_hash": ""
   },
   "backend/app/api/v1/projects.py": {
@@ -702,9 +702,9 @@
     "semantic_hash": ""
   },
   "backend/app/schemas/agents.py": {
-    "mtime": 1797319516.7805278,
-    "seen": 1797320871.738783,
-    "ast_hash": "ae0d04db0ba9984b21a4d75e37b937fd",
+    "mtime": 1797321112.1445327,
+    "seen": 1797321135.5631108,
+    "ast_hash": "4ffb63aa2deff4dbf764a49e89cfd303",
     "semantic_hash": ""
   },
   "backend/app/schemas/app_settings.py": {
@@ -786,9 +786,9 @@
     "semantic_hash": ""
   },
   "backend/app/schemas/model_catalog.py": {
-    "mtime": 1797319516.7946892,
-    "seen": 1797320871.738792,
-    "ast_hash": "e1e36948f64bfa1744a9f683c8d39907",
+    "mtime": 1797321112.1459596,
+    "seen": 1797321135.563429,
+    "ast_hash": "86a9514863fd3efa1a8e282f5432294d",
     "semantic_hash": ""
   },
   "backend/app/schemas/personal_token.py": {
@@ -864,15 +864,15 @@
     "semantic_hash": ""
   },
   "backend/app/services/agent_presets.py": {
-    "mtime": 1797319516.8121216,
-    "seen": 1797320871.738803,
-    "ast_hash": "a80e3ede65b933f2ca6ec0a579ee2a51",
+    "mtime": 1797321112.1485398,
+    "seen": 1797321135.563796,
+    "ast_hash": "c28f65e8f5ed4d2b328d96a6679cf766",
     "semantic_hash": ""
   },
   "backend/app/services/agents.py": {
-    "mtime": 1797319516.8138442,
-    "seen": 1797320871.738803,
-    "ast_hash": "8fbe5b8da52c13650a02127366bb9472",
+    "mtime": 1797321112.1502845,
+    "seen": 1797321135.563797,
+    "ast_hash": "134402748ff79b466e287c1558b2279d",
     "semantic_hash": ""
   },
   "backend/app/services/app_settings.py": {
@@ -900,9 +900,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/boards.py": {
-    "mtime": 1797319516.8166351,
-    "seen": 1797320871.738807,
-    "ast_hash": "670b44aa8c8e1234a21b1c5a10d2c747",
+    "mtime": 1797321112.151188,
+    "seen": 1797321135.563921,
+    "ast_hash": "24b4d7eaa85c8d814eb338a59aa4f7f2",
     "semantic_hash": ""
   },
   "backend/app/services/candidate_signals.py": {
@@ -942,9 +942,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/default_agents.py": {
-    "mtime": 1797319516.8212867,
-    "seen": 1797320871.7388108,
-    "ast_hash": "f72deb28043d85d41ab1ef5d5d3123e7",
+    "mtime": 1797321112.1514957,
+    "seen": 1797321135.564111,
+    "ast_hash": "43b680305567b5eb253db21be6840f6c",
     "semantic_hash": ""
   },
   "backend/app/services/discover.py": {
@@ -1026,9 +1026,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/model_catalog.py": {
-    "mtime": 1797319516.8402152,
-    "seen": 1797320871.738822,
-    "ast_hash": "c8ac7901d284f63caa90bd4c906dad0f",
+    "mtime": 1797321112.1522162,
+    "seen": 1797321135.5645142,
+    "ast_hash": "a69561b635833c2ec8eb8e4e6cdc8bad",
     "semantic_hash": ""
   },
   "backend/app/services/orchestrator.py": {
@@ -1044,9 +1044,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/projects.py": {
-    "mtime": 1797319516.8460226,
-    "seen": 1797320871.738824,
-    "ast_hash": "13d23ff44364e81d9c45e60eb8e95a6d",
+    "mtime": 1797321112.1525373,
+    "seen": 1797321135.564608,
+    "ast_hash": "89c274a388ade69c9b07e738b9c552b1",
     "semantic_hash": ""
   },
   "backend/app/services/provider_profiles.py": {
@@ -1152,15 +1152,15 @@
     "semantic_hash": ""
   },
   "backend/tests/test_agent_presets.py": {
-    "mtime": 1797319516.8651202,
-    "seen": 1797320871.738837,
-    "ast_hash": "fd9f05c2aabe4ffc547da6738c148d9f",
+    "mtime": 1797321112.1529374,
+    "seen": 1797321135.56555,
+    "ast_hash": "a942544cca50d6bd55542aa04de25df6",
     "semantic_hash": ""
   },
   "backend/tests/test_agents.py": {
-    "mtime": 1797319516.8690875,
-    "seen": 1797320871.738838,
-    "ast_hash": "140570d3725de1f84c4dc63a63fb0b3e",
+    "mtime": 1797321112.153422,
+    "seen": 1797321135.565577,
+    "ast_hash": "bba1d1f4f5a5e9314b125548e19a0dce",
     "semantic_hash": ""
   },
   "backend/tests/test_app_settings.py": {
@@ -1206,9 +1206,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_boards_api.py": {
-    "mtime": 1797319516.8747385,
-    "seen": 1797320871.738843,
-    "ast_hash": "377c07910cc798e9c3b10840eb9a1c5d",
+    "mtime": 1797321112.1537547,
+    "seen": 1797321135.565747,
+    "ast_hash": "51e2e2bc8106d63e40fea8770161c9c5",
     "semantic_hash": ""
   },
   "backend/tests/test_card_chain.py": {
@@ -1284,9 +1284,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_default_agents.py": {
-    "mtime": 1797319516.906279,
-    "seen": 1797320871.738857,
-    "ast_hash": "0c0a0e641fc2719ca090196982709055",
+    "mtime": 1797321112.1540854,
+    "seen": 1797321135.566294,
+    "ast_hash": "59592fea5dfc15abff30dad731b803c1",
     "semantic_hash": ""
   },
   "backend/tests/test_discover_api.py": {
@@ -1512,15 +1512,15 @@
     "semantic_hash": ""
   },
   "backend/tests/test_model_catalog_schemas.py": {
-    "mtime": 1797319516.960365,
-    "seen": 1797320871.7388911,
-    "ast_hash": "0f5f97e19e155156e5433cd30ab751f5",
+    "mtime": 1797321112.154594,
+    "seen": 1797321135.567505,
+    "ast_hash": "5b02c3f302d6bd620e53645016bb322c",
     "semantic_hash": ""
   },
   "backend/tests/test_models_api.py": {
-    "mtime": 1797319516.961924,
-    "seen": 1797320871.738892,
-    "ast_hash": "1a36bab45b45eab12b59ccc9e5002f96",
+    "mtime": 1797321112.155013,
+    "seen": 1797321135.5675058,
+    "ast_hash": "e6b480968d7cad686de34eccde6f8cff",
     "semantic_hash": ""
   },
   "backend/tests/test_openapi.py": {
@@ -1542,9 +1542,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_projects.py": {
-    "mtime": 1797319516.96709,
-    "seen": 1797320871.7388968,
-    "ast_hash": "66f7cd193d0c889b713c9e09fe99d598",
+    "mtime": 1797321112.155334,
+    "seen": 1797321135.567598,
+    "ast_hash": "a2206be2c039f1f42a8577dc8b39e46e",
     "semantic_hash": ""
   },
   "backend/tests/test_provider_profile_schemas.py": {
@@ -2538,9 +2538,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/ModelUsageList.tsx": {
-    "mtime": 1797319517.5065844,
-    "seen": 1797320871.7390678,
-    "ast_hash": "958573a30bfad4b93e6eb857bcf85a5b",
+    "mtime": 1797321112.1569219,
+    "seen": 1797321135.574162,
+    "ast_hash": "c11e992f1e75630d3b687415b5d9b246",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PhaseCardRow.test.tsx": {
@@ -2646,15 +2646,15 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/modelRules.test.ts": {
-    "mtime": 1797319517.525633,
-    "seen": 1797320871.739082,
-    "ast_hash": "a202c4458422ddf9c738f2838dede298",
+    "mtime": 1797321112.1582832,
+    "seen": 1797321135.574632,
+    "ast_hash": "b64cfa4544bb5539e49aa94d39b5461e",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/modelRules.ts": {
-    "mtime": 1797319517.526499,
-    "seen": 1797320871.739083,
-    "ast_hash": "3ac40bc839b0f0f67d75640e7d60abea",
+    "mtime": 1797321112.1586742,
+    "seen": 1797321135.574633,
+    "ast_hash": "df12b2e630cd064feb8287b47dbc5240",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/phaseRules.ts": {
@@ -3372,9 +3372,9 @@
     "semantic_hash": ""
   },
   "frontend/src/types/api.ts": {
-    "mtime": 1797320285.6145446,
-    "seen": 1797320871.7392051,
-    "ast_hash": "32375b7fc40ec64a0cd9eda88683c5de",
+    "mtime": 1797321112.1591055,
+    "seen": 1797321135.579199,
+    "ast_hash": "be6d05235278b75428059104dbddcece",
     "semantic_hash": ""
   },
   "frontend/src/utils/boardPrefix.test.ts": {
@@ -7752,9 +7752,9 @@
     "semantic_hash": ""
   },
   "docs/use-cases/UC008 - Gerenciar Catalogo Central de Modelos e Harnesses.md": {
-    "mtime": 1797319517.1459126,
-    "seen": 1797320871.7394402,
-    "ast_hash": "69e12efbecc61cd9b82477c4dcb8b8f9",
+    "mtime": 1797321112.155751,
+    "seen": 1797321135.58757,
+    "ast_hash": "d7d5c3810b0224842039c84055d9b996",
     "semantic_hash": ""
   },
   "docs/use-cases/UC009 - Testar Extracao Estruturada de Modelo.md": {
@@ -7776,9 +7776,9 @@
     "semantic_hash": ""
   },
   "docs/use-cases/UC012 - Configurar Propriedades Gerais e Pipelines de Estagio do Projeto.md": {
-    "mtime": 1797319517.1653302,
-    "seen": 1797320871.7394428,
-    "ast_hash": "847c1bc2f610403215affb7a21c74ad1",
+    "mtime": 1797321112.1561625,
+    "seen": 1797321135.587661,
+    "ast_hash": "4e0a3f813e7eb435340032240d6a7850",
     "semantic_hash": ""
   },
   "docs/use-cases/UC013 - Gerenciar Catalogo de Agentes do Projeto.md": {
@@ -8322,9 +8322,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/settings/ModelUsageList.test.tsx": {
-    "mtime": 1797319517.505722,
-    "seen": 1797320871.7390678,
-    "ast_hash": "bc7f05435301cbcc7561e6a4398815c8",
+    "mtime": 1797321112.1566715,
+    "seen": 1797321135.5741608,
+    "ast_hash": "9723f1f14a3022c9fdeb507b9f859df2",
     "semantic_hash": ""
   },
   "frontend/src/components/settings/PipelineBox.test.tsx": {

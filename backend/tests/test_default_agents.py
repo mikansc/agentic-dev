@@ -30,7 +30,7 @@ def bare_project(client: TestClient) -> uuid.UUID:
     return pid
 
 
-def add_agent(pid: uuid.UUID, name: str, *, can_write: bool = False, command: str | None = None) -> uuid.UUID:
+def add_agent(pid: uuid.UUID | None, name: str, *, can_write: bool = False, command: str | None = None) -> uuid.UUID:
     aid = uuid.uuid4()
 
     async def add(session: AsyncSession) -> None:
@@ -170,3 +170,73 @@ def test_seeding_twice_is_idempotent(client: TestClient) -> None:
     run_db(seed)
     assert agents(pid) == first_agents and steps(pid) == first_steps
     assert all(len(s) == 1 for s in first_steps.values())
+
+
+def test_new_project_reuses_compatible_global_agents_without_creating_locals(client: TestClient) -> None:
+    global_discover = add_agent(None, "Discover")
+    global_technical = add_agent(None, TECHNICAL)
+    global_cards = add_agent(None, CARDS, command="custom cards")
+    pid = bare_project(client)
+
+    async def seed(session: AsyncSession) -> None:
+        project = await session.get(Project, pid)
+        assert project is not None
+        await ensure_default_agents(session, project)
+
+    run_db(seed)
+    assert agents(pid) == {}
+    assert steps(pid) == {
+        "discover": [("discover", 0, global_discover)],
+        "technical": [("technical", 0, global_technical)],
+        "card_generation": [("card_generation", 0, global_cards)],
+    }
+
+
+def test_compatible_local_agent_takes_precedence_over_global(client: TestClient) -> None:
+    add_agent(None, "Discover")
+    pid = bare_project(client)
+    own = add_agent(pid, "Discover")
+    assert ensure(pid, PipelineScope.DISCOVER) == "Discover"
+    assert steps(pid)["discover"] == [("discover", 0, own)]
+
+
+def test_incompatible_global_agent_is_ignored_and_creates_local_agent(client: TestClient) -> None:
+    cases: list[tuple[PipelineScope, str, bool, str | None]] = [
+        (PipelineScope.DISCOVER, "Discover", True, None),
+        (PipelineScope.TECHNICAL, TECHNICAL, True, None),
+        (PipelineScope.TECHNICAL, TECHNICAL, False, "make chat"),
+        (PipelineScope.CARD_GENERATION, CARDS, True, None),
+    ]
+    for scope, name, can_write, command in cases:
+        global_id = add_agent(None, name, can_write=can_write, command=command)
+        pid = bare_project(client)
+        assert ensure(pid, scope) == name
+        local = agents(pid)[name]
+        assert local["id"] != global_id
+        assert steps(pid)[scope.value] == [(scope.value, 0, local["id"])]
+
+        async def cleanup_global(session: AsyncSession, gid: uuid.UUID = global_id) -> None:
+            await session.execute(delete(PipelineStep).where(PipelineStep.agent_id == gid))
+            await session.execute(delete(Agent).where(Agent.id == gid))
+
+        run_db(cleanup_global)
+
+
+def test_incompatible_local_agent_uses_compatible_global_fallback(client: TestClient) -> None:
+    global_fallback = add_agent(None, TECHNICAL_FALLBACK)
+    pid = bare_project(client)
+    add_agent(pid, TECHNICAL, can_write=True)
+    assert ensure(pid, PipelineScope.TECHNICAL) == TECHNICAL_FALLBACK
+    assert set(agents(pid)) == {TECHNICAL}
+    assert steps(pid)["technical"] == [("technical", 0, global_fallback)]
+
+
+def test_incompatible_local_shadows_compatible_global_of_same_name(client: TestClient) -> None:
+    global_primary = add_agent(None, TECHNICAL)
+    pid = bare_project(client)
+    add_agent(pid, TECHNICAL, can_write=True)
+    assert ensure(pid, PipelineScope.TECHNICAL) == TECHNICAL_FALLBACK
+    found = agents(pid)
+    assert TECHNICAL_FALLBACK in found
+    assert found[TECHNICAL_FALLBACK]["id"] != global_primary
+    assert steps(pid)["technical"] == [("technical", 0, found[TECHNICAL_FALLBACK]["id"])]
