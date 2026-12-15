@@ -699,3 +699,49 @@ def test_model_used_in_settings_blocks_clearing_profile_and_requires_confirm_tit
     assert deleted.status_code == 204
     assert _get_settings_model() is None
     assert client.get(MODELS).json() == []
+
+
+def test_usage_lists_global_agents_first_and_includes_them_in_delete_conflict(client: TestClient) -> None:
+    proj_a = make_project(client, name="Alpha")
+    proj_b = make_project(client, name="Beta")
+    model = make_model(client)
+    global_agent = make_agent(client, proj_a["id"], name="GlobalDev", model_id=model["id"], is_global=True)
+    local_agent = linked_agent(client, proj_b["id"], model, name="LocalDev")
+
+    expected = [
+        {"project_id": None, "project_name": None, "agent_id": global_agent["id"], "agent_name": "GlobalDev"},
+        {"project_id": proj_b["id"], "project_name": "Beta", "agent_id": local_agent["id"], "agent_name": "LocalDev"},
+    ]
+    assert client.get(f"{MODELS}/{model['id']}/usage").json() == expected
+
+    conflict = client.delete(f"{MODELS}/{model['id']}")
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "model_in_use"
+    assert conflict.json()["usages"] == expected
+
+
+def test_updating_and_deleting_model_used_by_global_agent_broadcasts_to_all_projects(client: TestClient) -> None:
+    proj_a = make_project(client, name="Alpha")
+    proj_b = make_project(client, name="Beta")
+    model = make_model(client)
+    global_agent = make_agent(client, proj_a["id"], name="GlobalDev", model_id=model["id"], is_global=True)
+
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={proj_a['id']}") as ws_a,
+        client.websocket_connect(f"/ws/clients?project_id={proj_b['id']}") as ws_b,
+    ):
+        ws_a.receive_json()  # RUNNER_STATUS
+        ws_b.receive_json()  # RUNNER_STATUS
+
+        patched = client.patch(f"{MODELS}/{model['id']}", json={"identifier": "claude-sonnet-4-5"})
+        assert patched.status_code == 200
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+
+        deleted = client.delete(f"{MODELS}/{model['id']}", params={"confirm_title": "Sonnet"})
+        assert deleted.status_code == 204
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+
+    detail = client.get(agent_url(proj_a["id"], global_agent["id"])).json()
+    assert (detail["model_id"], detail["model"], detail["version"]) == (None, None, 3)
