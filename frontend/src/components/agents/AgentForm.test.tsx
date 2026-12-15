@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeAgent, makeModel, renderWithProviders, setupUser } from '../../test/utils';
@@ -345,6 +346,158 @@ describe('AgentForm', () => {
 
       expect(update).toHaveBeenCalledWith('p1', 'a1', expect.objectContaining({ prompt: '## Novo prompt' }));
       expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  describe('agente global e promoção', () => {
+    function apiError(status: number, data: object): AxiosError {
+      const config = { headers: new AxiosHeaders() };
+      return new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, null, {
+        status,
+        statusText: '',
+        headers: {},
+        config,
+        data,
+      });
+    }
+
+    it('defaults Agente global to unchecked on creation and sends is_global: false', async () => {
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
+
+      const toggle = screen.getByLabelText('Agente global');
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toBeEnabled();
+
+      await user.type(screen.getByLabelText('Nome'), 'Revisor');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Revise o código');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Revisor', is_global: false }));
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('allows marking Agente global on creation without showing the promotion warning', async () => {
+      const create = vi
+        .spyOn(api, 'createAgent')
+        .mockResolvedValue({ ...makeAgent({ is_global: true, project_id: null }), usages: [] });
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
+
+      await user.type(screen.getByLabelText('Nome'), 'Revisor Global');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Revise o código');
+      await user.click(screen.getByLabelText('Agente global'));
+
+      expect(screen.getByLabelText('Agente global')).toBeChecked();
+      expect(screen.queryByText(/promoção para agente global é irreversível/i)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Revisor Global', is_global: true }));
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('shows the irreversibility warning when promoting a local agent and sends is_global: true on PATCH', async () => {
+      const localAgent = makeAgent({ id: 'a-local', name: 'Local', is_global: false });
+      const update = vi
+        .spyOn(api, 'updateAgent')
+        .mockResolvedValue({ ...localAgent, is_global: true, project_id: null, usages: [] });
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={localAgent} onClose={onClose} />);
+
+      const toggle = screen.getByLabelText('Agente global');
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toBeEnabled();
+      expect(screen.queryByText(/promoção para agente global é irreversível/i)).not.toBeInTheDocument();
+
+      await user.click(toggle);
+
+      expect(toggle).toBeChecked();
+      expect(screen.getByText(/promoção para agente global é irreversível/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', 'a-local', expect.objectContaining({ is_global: true }));
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('keeps Agente global disabled when editing a global agent and omits is_global from PATCH', async () => {
+      const globalAgent = makeAgent({ id: 'a-global', project_id: null, is_global: true, name: 'Global' });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...globalAgent, usages: [] });
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} onClose={onClose} />);
+
+      const toggle = screen.getByLabelText('Agente global');
+      expect(toggle).toBeChecked();
+      expect(toggle).toBeDisabled();
+      expect(screen.queryByText(/promoção para agente global é irreversível/i)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledTimes(1);
+      const patch = update.mock.calls[0]![2];
+      expect(patch).not.toHaveProperty('is_global');
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('starts with Agente global unchecked when duplicating a global agent and preserves other fields', async () => {
+      const model = makeModel({ id: 'opus', title: 'Opus Principal' });
+      const globalAgent = makeAgent({
+        id: 'a-global',
+        project_id: null,
+        is_global: true,
+        name: 'Arquiteto',
+        description: 'Define arquitetura',
+        model,
+        prompt: 'Desenhe a solução',
+        skills: ['arch', 'docs'],
+        can_write: false,
+      });
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={onClose} />);
+
+      const toggle = screen.getByLabelText('Agente global');
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toBeEnabled();
+      expect(screen.getByLabelText('Nome')).toHaveValue('Arquiteto - duplicado');
+      expect(screen.getByLabelText('Descrição')).toHaveValue('Define arquitetura');
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Desenhe a solução');
+      expect(screen.getByLabelText(/skills/i)).toHaveValue('arch, docs');
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({
+          name: 'Arquiteto - duplicado',
+          description: 'Define arquitetura',
+          model_id: 'opus',
+          prompt: 'Desenhe a solução',
+          skills: ['arch', 'docs'],
+          is_global: false,
+        }),
+      );
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('keeps the form open and displays the API error on name conflict during promotion', async () => {
+      const localAgent = makeAgent({ id: 'a-local', name: 'Reviewer', is_global: false });
+      vi.spyOn(api, 'updateAgent').mockRejectedValue(
+        apiError(409, { detail: 'Já existe um agente global com o nome "Reviewer".', code: 'conflict' }),
+      );
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={localAgent} onClose={onClose} />);
+
+      await user.click(screen.getByLabelText('Agente global'));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Já existe um agente global com o nome "Reviewer".',
+      );
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
     });
   });
 });
