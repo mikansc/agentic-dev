@@ -36,9 +36,9 @@ PROJECT_ID = uuid.uuid4()
 REQUEST_ID = uuid.uuid4()
 
 
-def test_protocol_is_12_and_still_accepts_v9() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 12
-    # v9/v10 runners stay connected: only the minimum decides the refusal (D1); v12 is additive (D7).
+def test_protocol_is_13_and_still_accepts_v9() -> None:
+    assert RUNNER_PROTOCOL_VERSION == 13
+    # v9–v12 runners stay connected: only the minimum decides the refusal (D1); v13 is additive (D3).
     assert MIN_RUNNER_PROTOCOL_VERSION == 9
 
 

@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard, makeRun, renderWithProviders, setupUser } from '../../test/utils';
+import { ProjectContext } from '../layout/ProjectContext';
+import { makeBoard, makeBoardColumns, makeCard, makeProject, makeRun, renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { LogViewer, RETRYABLE } from './LogViewer';
 
@@ -495,5 +496,54 @@ describe('LogViewer', () => {
     );
 
     expect(screen.queryByRole('button', { name: /executar agentes/i })).not.toBeInTheDocument();
+  });
+
+  it('shows Closes #XXX as a GitHub link in the header when the project uses GitHub (D6)', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+
+    renderWithProviders(
+      <ProjectContext.Provider
+        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+      >
+        <LogViewer card={makeCard({ github_issue_number: 204 })} onClose={() => {}} />
+      </ProjectContext.Provider>,
+    );
+
+    const link = screen.getByRole('link', { name: 'Closes #204' });
+    expect(link).toHaveAttribute('href', 'https://github.com/acme/demo/issues/204');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('shows Closes #XXX without a link when the project repo is not GitHub (D6)', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+
+    renderWithProviders(
+      <ProjectContext.Provider
+        value={{ project: makeProject({ repo_url: 'https://gitlab.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+      >
+        <LogViewer card={makeCard({ github_issue_number: 99 })} onClose={() => {}} />
+      </ProjectContext.Provider>,
+    );
+
+    expect(screen.getByText('Closes #99')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Closes #99' })).not.toBeInTheDocument();
+  });
+
+  it('omits Closes #XXX in the header when github_issue_number is null', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+
+    renderWithProviders(
+      <ProjectContext.Provider
+        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+      >
+        <LogViewer card={makeCard({ github_issue_number: null })} onClose={() => {}} />
+      </ProjectContext.Provider>,
+    );
+
+    expect(screen.queryByText(/Closes #/)).not.toBeInTheDocument();
   });
 });

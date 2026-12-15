@@ -814,6 +814,7 @@ class Orchestrator:
             id=epic.id,
             title=epic.title,
             feature_branch=epic.feature_branch,
+            feature_pr_body=await epic_execution.feature_pr_body(session, epic),
             decisions=[
                 DispatchDecision(key=d.key, title=next(v.title for v in d.versions if v.version == d.current_version))
                 for d in decisions
@@ -1126,6 +1127,7 @@ class Orchestrator:
             base_branch=feature_branch or project.default_branch,
             title=card.title,
             description=card.description,
+            github_issue_number=card.github_issue_number,
             steps=specs,
             actions=actions,
             epic=await self._dispatch_epic(session, card, epic),
