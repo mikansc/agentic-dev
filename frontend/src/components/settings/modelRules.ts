@@ -301,10 +301,15 @@ function priceFields(form: ModelForm): Pick<ModelInput, 'input_price_per_mtok' |
   };
 }
 
-/** "3 agentes em 2 projetos". */
+/** "3 agentes em 2 projetos", "1 agente global", "2 agentes em 1 projeto e globais". */
 export function usageSummary(usages: CatalogModelUsage[]): string {
-  const projects = new Set(usages.map((usage) => usage.project_id)).size;
-  return `${usages.length} ${usages.length === 1 ? 'agente' : 'agentes'} em ${projects} ${projects === 1 ? 'projeto' : 'projetos'}`;
+  const hasGlobal = usages.some((usage) => usage.project_id === null);
+  const projects = new Set(usages.map((usage) => usage.project_id).filter((id): id is string => id !== null)).size;
+  if (projects === 0 && hasGlobal) {
+    return `${usages.length} ${usages.length === 1 ? 'agente global' : 'agentes globais'}`;
+  }
+  const base = `${usages.length} ${usages.length === 1 ? 'agente' : 'agentes'} em ${projects} ${projects === 1 ? 'projeto' : 'projetos'}`;
+  return hasGlobal ? `${base} e globais` : base;
 }
 
 export function formatStructuredOutputProbe(result: StructuredOutputTestResult): string {

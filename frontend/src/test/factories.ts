@@ -3,6 +3,7 @@ import {
   DEFAULT_COLUMN_LABELS,
   type Agent,
   type AgentRun,
+  type AgentUsage,
   type AppSettings,
   type Board,
   type BoardColumn,
@@ -123,6 +124,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
   return {
     id: 'agent-1',
     project_id: 'p1',
+    is_global: false,
     name: 'Reviewer',
     description: '',
     model_id: model?.id ?? null,
@@ -136,6 +138,18 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     usage_count: 0,
     created_at: '2026-10-24T00:00:00Z',
     updated_at: '2026-10-24T00:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeAgentUsage(overrides: Partial<AgentUsage> = {}): AgentUsage {
+  return {
+    project_id: 'p1',
+    project_name: 'Demo',
+    scope: 'column',
+    target: 'review',
+    target_name: 'Review',
+    position: 0,
     ...overrides,
   };
 }

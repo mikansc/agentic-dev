@@ -1,16 +1,16 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { makeAgent, makeModel, renderWithProviders, setupUser } from '../../test/utils';
 import type { Agent } from '../../types/api';
 import { StepEditor, type StepDraft } from './StepEditor';
 
-function renderStep(agent: Agent, index = 0, onChange = vi.fn()) {
+function renderStep(agent: Agent, index = 0, onChange = vi.fn(), agents: Agent[] = [agent]) {
   const step: StepDraft = { uid: 's1', agent_id: agent.id, chain_previous: false };
   renderWithProviders(
     <StepEditor
       step={step}
       index={index}
-      agents={[agent]}
+      agents={agents}
       onChange={onChange}
       onRemove={vi.fn()}
       onOpenAgent={vi.fn()}
@@ -55,5 +55,38 @@ describe('StepEditor', () => {
     await user.click(chain);
 
     expect(onChange).toHaveBeenCalledWith({ ...step, chain_previous: true });
+  });
+
+  it('disambiguates local and global homonyms in the select and shows GlobalBadge only for global agents', async () => {
+    const localRev = makeAgent({ id: 'local-rev', name: 'Reviewer', is_global: false });
+    const globalRev = makeAgent({ id: 'global-rev', name: 'Reviewer', is_global: true, project_id: null, can_write: true });
+    const onChange = vi.fn();
+
+    renderStep(localRev, 0, onChange, [localRev, globalRev]);
+
+    const select = screen.getByRole('combobox', { name: 'Agente do passo 1' });
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Reviewer',
+      'Reviewer (Global)',
+    ]);
+    expect(screen.queryByText('Global')).not.toBeInTheDocument();
+
+    const user = setupUser();
+    await user.selectOptions(select, 'global-rev');
+    expect(onChange).toHaveBeenCalledWith({ uid: 's1', agent_id: 'global-rev', chain_previous: false });
+  });
+
+  it('shows GlobalBadge alongside CanWriteBadge when the selected agent is global', () => {
+    const globalDev = makeAgent({
+      id: 'global-dev',
+      name: 'Backend Dev',
+      is_global: true,
+      project_id: null,
+      can_write: true,
+    });
+    renderStep(globalDev, 0);
+
+    expect(screen.getByText('Global')).toBeInTheDocument();
+    expect(screen.getByText('pode gravar')).toBeInTheDocument();
   });
 });

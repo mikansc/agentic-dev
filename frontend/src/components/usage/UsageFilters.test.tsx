@@ -28,6 +28,7 @@ const filters = (overrides: Partial<Filters> = {}): Filters => ({
 });
 
 const agents: UsageAgentOption[] = [
+  { key: 'g1', name: 'Shared Reviewer', project_id: null, project_name: null, is_global: true, deleted: false },
   { key: 'a1', name: 'Implementer', project_id: 'p1', project_name: 'Alpha', deleted: false },
   { key: 'deleted:p1:Old', name: 'Old', project_id: 'p1', project_name: 'Alpha', deleted: true },
 ];
@@ -116,5 +117,11 @@ describe('UsageFilters', () => {
     expect(onChange).toHaveBeenLastCalledWith({ from: '2026-10-02' });
     fireEvent.change(screen.getByLabelText('Até'), { target: { value: '2026-10-20' } });
     expect(onChange).toHaveBeenLastCalledWith({ to: '2026-10-20' });
+  });
+
+  it('renders global agent options as Name · Global', () => {
+    render();
+    const agentSelect = screen.getByRole('combobox', { name: 'Agente' });
+    expect(within(agentSelect).getByRole('option', { name: 'Shared Reviewer · Global' })).toHaveValue('g1');
   });
 });

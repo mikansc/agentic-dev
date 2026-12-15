@@ -17,7 +17,7 @@
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - Painel exibe cartões de totais (`cost_usd`, tokens detalhados, `runs`, custo médio por execução, aviso para `no_data_runs`), série temporal empilhada pelos 5 agentes que mais gastaram (por dia, semana ou mês), tabela agregada por agente e versão (`"Agente · Projeto"`), e quebra por modelo efetivo executado.
+  - Painel exibe cartões de totais (`cost_usd`, tokens detalhados, `runs`, custo médio por execução, aviso para `no_data_runs`), série temporal empilhada pelos 5 agentes que mais gastaram (por dia, semana ou mês), tabela agregada por agente e versão (`"Agente · Projeto"` ou `"Agente · Global"` na visão consolidada multi-projeto), e quebra por modelo efetivo executado.
   - Cabeçalho do épico (quando ativo) exibe tokens totais e custo estimado do épico (com aviso `"estimativa parcial"` quando há runs sem custo).
 - **Em caso de falha:**
   - Filtros inválidos (datas invertidas ou timezone IANA desconhecida) retornam `422 validation_error`.
@@ -38,6 +38,10 @@
   2. Execuções com comando customizado ou runners sem suporte gravam `state = "none"` (contabilizadas em `no_data_runs` e sinalizadas como `"sem dados de uso"`).
 - **FA03 - Normalizações estruturadas da Plataforma (`UsageSource.BACKEND`):**
   1. Chamadas do fallback `Instructor`/`LiteLLM` em fluxos do projeto gravam `UsageRecord` com `source = "backend"`, estágio `structured_fallback`, associadas ao `project_id` e `epic_id`.
+- **FA04 - Agentes globais na visão multi-projeto e filtrada por projeto:**
+  1. Na visão sem filtro `project_id`, `/api/v1/usage/summary` e `/api/v1/usage/agents` consolidam cada agente global em uma única entrada (`is_global = true`, `project_id = null`, `project_name = null`), exibida como `"Nome · Global"` com tokens, custos e versões somados entre projetos.
+  2. Quando `project_id` é informado, apenas as execuções daquele projeto são contabilizadas, mantendo `project_id` e `project_name` do projeto filtrado (`is_global = true`, rótulo `"Nome · Projeto"`).
+  3. `UsageRecord.project_id` registra sempre o projeto da execução; se um agente global for excluído, seus registros históricos preservam a chave `deleted:<project_id>:<nome>` por projeto.
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
@@ -54,4 +58,4 @@
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/usage/summary`, `GET /api/v1/usage/agents`, `GET /api/v1/projects/{project_id}/epics/{epic_id}/usage`.
 - **Modelos / Tabelas Principais:** `usage_records`, `usage_record_models`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/usage.py`, `backend/app/api/v1/epics.py`, `backend/app/services/usage.py`, `backend/app/models/usage.py`, `backend/app/schemas/usage.py`, `frontend/src/components/usage/ProjectUsagePanel.tsx`, `frontend/src/components/usage/UsageCards.tsx`, `frontend/src/components/usage/UsageChart.tsx`, `frontend/src/components/usage/UsageAgentTable.tsx`, `frontend/src/components/usage/UsageModelTable.tsx`, `frontend/src/pages/LegacyUsageRedirect.tsx`.
-- **Specs e ADRs Relacionados:** `specs/020-claude-usage-dashboard/spec.md`, `specs/020-claude-usage-dashboard/adr-0013-usage-records.md`, `specs/022-project-usage-in-settings/spec.md`, `docs/adr/293c413e-D1-coluna-epic-id-em-usagerecord-com-fk-set.md`, `docs/adr/293c413e-D2-registro-de-consumo-sobrevive-a-exclusao.md`, `docs/adr/4afdc702-D7-custo-calculado-pelo-backend-no-registro.md`.
+- **Specs e ADRs Relacionados:** `specs/020-claude-usage-dashboard/spec.md`, `specs/020-claude-usage-dashboard/adr-0013-usage-records.md`, `specs/022-project-usage-in-settings/spec.md`, `docs/adr/293c413e-D1-coluna-epic-id-em-usagerecord-com-fk-set.md`, `docs/adr/293c413e-D2-registro-de-consumo-sobrevive-a-exclusao.md`, `docs/adr/4afdc702-D7-custo-calculado-pelo-backend-no-registro.md`, `docs/adr/49b8092f-D7-agregacao-de-agentes-globais-no-painel-d.md`.

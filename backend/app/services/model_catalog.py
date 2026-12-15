@@ -143,9 +143,9 @@ async def get_model(session: AsyncSession, model_id: uuid.UUID, *, lock: bool = 
 async def usages_of(session: AsyncSession, model_id: uuid.UUID) -> list[ModelUsage]:
     rows = await session.execute(
         select(Agent.project_id, Project.name, Agent.id, Agent.name)
-        .join(Project, Project.id == Agent.project_id)
+        .outerjoin(Project, Project.id == Agent.project_id)
         .where(Agent.model_id == model_id)
-        .order_by(Project.name, Agent.name)
+        .order_by(Project.name.asc().nulls_first(), Agent.name.asc())
     )
     return [
         ModelUsage(project_id=project_id, project_name=project_name, agent_id=agent_id, agent_name=agent_name)
@@ -212,7 +212,7 @@ async def create_model(session: AsyncSession, data: ModelCreate) -> ModelRead:
 
 async def update_model(
     session: AsyncSession, model_id: uuid.UUID, data: ModelUpdate
-) -> tuple[ModelRead, set[uuid.UUID]]:
+) -> tuple[ModelRead, set[uuid.UUID | None]]:
     """Applies the fields sent. A new identifier or profile bumps the version of every linked agent (it changes
     what they run); a title, mode or price never does. Profile and prices accept null to clear them; the other
     fields ignore it. Returns the model and the projects whose agents show it."""
@@ -275,7 +275,7 @@ async def update_model(
 
 async def delete_model(
     session: AsyncSession, model_id: uuid.UUID, confirm_title: str | None
-) -> set[uuid.UUID]:
+) -> set[uuid.UUID | None]:
     """Deletes a model. Unused: no confirmation. In use (by agents or instance settings): `confirm_title` must
     repeat the title, and then linked agents go back to the default model (version + 1) and `AppSettings` is
     cleared before the entry is removed. Returns the affected projects."""

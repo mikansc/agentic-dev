@@ -22,7 +22,8 @@ import {
   Stack,
 } from '../ui';
 import { AgentForm } from './AgentForm';
-import { filterAgents } from './agentSearch';
+import { filterAgents, type AgentScopeFilter } from './agentSearch';
+import { GlobalBadge } from './GlobalBadge';
 
 type ViewMode = AgentCatalogView;
 
@@ -70,6 +71,7 @@ const AgentInfoStack = styled(Stack)`
 
 function AgentItem({
   agent,
+  projectId,
   onEdit,
   onDuplicate,
   onDelete,
@@ -78,6 +80,7 @@ function AgentItem({
   view,
 }: {
   agent: Agent;
+  projectId: string;
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -98,6 +101,7 @@ function AgentItem({
       <AgentInfoStack $gap={1}>
         <Row $gap={2}>
           <strong>{agent.name}</strong>
+          {agent.is_global && <GlobalBadge />}
           {agent.can_write && <CanWriteBadge />}
           <Muted>{modelLabel(agent.model)}</Muted>
           {agent.model?.harness && <HarnessBadge>{agent.model.harness}</HarnessBadge>}
@@ -113,7 +117,7 @@ function AgentItem({
         </Muted>
         {blockedBy && (
           <ErrorText role="alert">
-            Não é possível excluir: usado em {blockedBy.map(usageLabel).join(', ')}. Remova-o desses pipelines primeiro.
+            Não é possível excluir: usado em {blockedBy.map((usage) => usageLabel(usage, projectId)).join(', ')}. Remova-o desses pipelines primeiro.
           </ErrorText>
         )}
       </AgentInfoStack>
@@ -139,10 +143,11 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   const [target, setTarget] = useState<FormTarget | null>(null);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<AgentScopeFilter>('all');
   const [view, setView] = useState<ViewMode>(() => readAgentCatalogView(username) ?? 'list');
 
   useEffect(() => setView(readAgentCatalogView(username) ?? 'list'), [username]);
-  const filtered = useMemo(() => filterAgents(agents.data ?? [], query), [agents.data, query]);
+  const filtered = useMemo(() => filterAgents(agents.data ?? [], query, scope), [agents.data, query, scope]);
 
   const remove = useMutation({
     mutationFn: (agent: Agent) => api.deleteAgent(projectId, agent.id),
@@ -179,7 +184,17 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
               value={query}
               onValueChange={setQuery}
             />
-            <Row $justify="flex-end">
+            <Row $justify="space-between" $gap={2}>
+              <SegmentedControl
+                aria-label="Filtrar escopo dos agentes"
+                options={[
+                  { value: 'all', label: 'Todos' },
+                  { value: 'project', label: 'Do projeto' },
+                  { value: 'global', label: 'Globais' },
+                ]}
+                value={scope}
+                onChange={(next) => setScope(next as AgentScopeFilter)}
+              />
               <SegmentedControl
                 aria-label="Visualizar agentes"
                 options={[
@@ -198,13 +213,16 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
         {list.length === 0 ? (
           <Muted>Nenhum agente cadastrado ainda.</Muted>
         ) : filtered.length === 0 ? (
-          <Muted role="status">Nenhum agente encontrado para "{query.trim()}"</Muted>
+          <Muted role="status">
+            {query.trim() ? `Nenhum agente encontrado para "${query.trim()}"` : 'Nenhum agente encontrado neste filtro.'}
+          </Muted>
         ) : (
           <List role="list" $view={view}>
             {filtered.map((agent) => (
               <AgentItem
                 key={agent.id}
                 agent={agent}
+                projectId={projectId}
                 onEdit={() => setTarget({ kind: 'edit', agent })}
                 onDuplicate={() => setTarget({ kind: 'duplicate', agent })}
                 onDelete={() => remove.mutate(agent)}

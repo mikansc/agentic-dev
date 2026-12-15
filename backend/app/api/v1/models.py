@@ -15,9 +15,12 @@ router = APIRouter(prefix="/models", tags=["models"])
 manage = [Depends(require(Permission.SETTINGS_MANAGE))]
 
 
-async def _notify(project_ids: set[uuid.UUID]) -> None:
+async def _notify(project_ids: set[uuid.UUID | None]) -> None:
     """After the commit: the agents of these projects changed (identifier, title or link)."""
-    for project_id in sorted(project_ids, key=str):
+    if None in project_ids:
+        await manager.broadcast_all_projects(lambda pid: AgentsChanged(project_id=pid))
+        return
+    for project_id in sorted((pid for pid in project_ids if pid is not None), key=str):
         await manager.broadcast(project_id, AgentsChanged(project_id=project_id))
 
 

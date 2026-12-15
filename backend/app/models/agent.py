@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -22,12 +22,30 @@ EXECUTION_FIELDS = ("model_id", "prompt", "skills", "command", "can_write", "eff
 
 
 class Agent(UUIDPrimaryKey, Timestamps, Base):
-    """Reusable agent definition of a project, referenced by pipeline steps."""
+    """Reusable agent definition (project-scoped or global when `project_id` is None), referenced by pipeline steps."""
 
     __tablename__ = "agents"
-    __table_args__ = (UniqueConstraint("project_id", "name"),)
+    __table_args__ = (
+        Index(
+            "uq_agents_global_name",
+            "name",
+            unique=True,
+            postgresql_where=text("project_id IS NULL"),
+            sqlite_where=text("project_id IS NULL"),
+        ),
+        Index(
+            "uq_agents_project_name",
+            "project_id",
+            "name",
+            unique=True,
+            postgresql_where=text("project_id IS NOT NULL"),
+            sqlite_where=text("project_id IS NOT NULL"),
+        ),
+    )
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True, default=None
+    )
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     # RESTRICT: a catalog model cannot be deleted while an agent references it (the service clears the links first).
@@ -44,8 +62,12 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     effort: Mapped[str | None] = mapped_column(String(20), default=None)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
-    project: Mapped["Project"] = relationship(back_populates="agents")
+    project: Mapped["Project | None"] = relationship(back_populates="agents")
     model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined")
+
+    @property
+    def is_global(self) -> bool:
+        return self.project_id is None
 
     def snapshot(self) -> dict[str, Any]:
         return {

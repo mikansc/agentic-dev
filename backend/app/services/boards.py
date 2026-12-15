@@ -572,7 +572,13 @@ async def _validate_steps(
     session: AsyncSession, board: KanbanBoard, columns: Mapping[str, Sequence[StepWrite]]
 ) -> None:
     keys = {c.key for c in await active_columns(session, board.id)}
-    known = set((await session.scalars(select(Agent.id).where(Agent.project_id == board.project_id))).all())
+    known = set(
+        (
+            await session.scalars(
+                select(Agent.id).where(or_(Agent.project_id == board.project_id, Agent.project_id.is_(None)))
+            )
+        ).all()
+    )
     errors: list[dict[str, object]] = []
     for key, steps in columns.items():
         if key not in keys:

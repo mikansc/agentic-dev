@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -441,6 +441,13 @@ class ConnectionManager:
                 dead.append(socket)
         for socket in dead:
             await self.remove_client(socket)
+
+    async def broadcast_all_projects(
+        self, message_factory: Callable[[uuid.UUID], BaseModel | dict[str, Any]]
+    ) -> None:
+        """Broadcast a project-scoped message to every project with connected browser sockets (D5)."""
+        for project_id in list(self._clients.keys()):
+            await self.broadcast(project_id, message_factory(project_id))
 
 
 manager = ConnectionManager()

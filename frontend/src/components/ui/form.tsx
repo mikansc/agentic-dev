@@ -479,6 +479,8 @@ export interface ChoiceCardStyleProps {
   $selected?: boolean;
   /** Cor da borda por tom semântico. Padrão: `default` (borda neutra). */
   $tone?: ChoiceCardTone;
+  /** Renderiza o cartão em estado visual desabilitado (útil com `as="label"`). */
+  $disabled?: boolean;
 }
 
 /** Props de `ChoiceCard`; aceita os atributos nativos de `<button>` e polimorfismo. */
@@ -510,15 +512,25 @@ export const ChoiceCard = styled.button<ChoiceCardStyleProps>`
   text-decoration: none;
   cursor: pointer;
   transition: border-color ${({ theme }) => theme.transition.fast}, background ${({ theme }) => theme.transition.fast};
-  &:hover:not(:disabled) {
-    border-color: ${({ theme }) => theme.colors.primary};
-    background: ${({ theme }) => theme.colors.surfaceRaised};
-  }
+  ${({ $disabled, theme }) =>
+    !$disabled &&
+    css`
+      &:hover:not(:disabled) {
+        border-color: ${theme.colors.primary};
+        background: ${theme.colors.surfaceRaised};
+      }
+    `}
   &:focus-visible {
     outline: 2px solid ${({ theme }) => theme.colors.primary};
     outline-offset: 2px;
   }
   &:disabled { opacity: 0.5; cursor: not-allowed; }
+  ${({ $disabled }) =>
+    $disabled &&
+    css`
+      opacity: 0.5;
+      cursor: not-allowed;
+    `}
   ${({ $selected, theme }) =>
     $selected &&
     css`

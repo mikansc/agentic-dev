@@ -49,6 +49,7 @@ class AgentCreate(BaseModel):
     can_write: bool = False
     # One of the model's `available_efforts`; `None` means the agent runs without an explicit effort (D2).
     effort: str | None = None
+    is_global: bool = False
 
     strip_text = field_validator("name", "prompt")(_strip_required)
     clean_skills = field_validator("skills")(_unique_skills)
@@ -68,6 +69,7 @@ class AgentUpdate(BaseModel):
     can_write: bool | None = None
     # Accepted as null to clear the effort (D2).
     effort: str | None = None
+    is_global: bool | None = None
 
     @field_validator("name", "prompt")
     @classmethod
@@ -81,6 +83,8 @@ class AgentUpdate(BaseModel):
 
 
 class Usage(BaseModel):
+    project_id: uuid.UUID
+    project_name: str
     scope: PipelineScope
     target: str
     # Column name for column pipelines, the scope's label for project-level ones.
@@ -96,7 +100,8 @@ class AgentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    project_id: uuid.UUID
+    project_id: uuid.UUID | None
+    is_global: bool
     name: str
     description: str
     model_id: uuid.UUID | None
@@ -126,6 +131,7 @@ class AgentSummary(BaseModel):
     model: ModelRef | None
     skills: list[str]
     can_write: bool
+    is_global: bool = False
 
 
 class StepWrite(BaseModel):
