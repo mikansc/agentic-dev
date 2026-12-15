@@ -433,6 +433,7 @@ class DispatchEpic(BaseModel):
     id: uuid.UUID
     title: str
     feature_branch: str | None
+    feature_pr_body: str | None = None
     decisions: list[DispatchDecision] = Field(default_factory=list)
 
 
