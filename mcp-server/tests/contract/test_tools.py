@@ -513,14 +513,21 @@ CONFIG_CALLS = [
         {"project_id": P, "name": "Dev", "prompt": "Implemente.", "skills": ["git"]},
         "POST",
         f"/projects/{P}/agents",
-        body={"name": "Dev", "prompt": "Implemente.", "skills": ["git"], "can_write": False},
+        body={"name": "Dev", "prompt": "Implemente.", "skills": ["git"], "can_write": False, "is_global": False},
     ),
     Call(
         "create_agent",
         {"project_id": P, "name": "Dev", "prompt": "Implemente.", "model_id": M},
         "POST",
         f"/projects/{P}/agents",
-        body={"name": "Dev", "prompt": "Implemente.", "model_id": M, "can_write": False},
+        body={"name": "Dev", "prompt": "Implemente.", "model_id": M, "can_write": False, "is_global": False},
+    ),
+    Call(
+        "create_agent",
+        {"project_id": P, "name": "Dev Global", "prompt": "Implemente.", "is_global": True},
+        "POST",
+        f"/projects/{P}/agents",
+        body={"name": "Dev Global", "prompt": "Implemente.", "can_write": False, "is_global": True},
     ),
     Call(
         "update_agent",
@@ -528,6 +535,20 @@ CONFIG_CALLS = [
         "PATCH",
         f"/projects/{P}/agents/{A}",
         body={"can_write": True},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "is_global": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"is_global": True},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "is_global": False},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"is_global": False},
     ),
     Call(
         "update_agent",
@@ -1402,3 +1423,27 @@ async def test_no_pr_writer_warning(
     is_error, text = await handoff(mcp, mock_api, routes, **arguments)
     assert not is_error, text
     assert "warning" not in json.loads(text)
+
+
+async def test_agent_tools_document_global_agents_and_project_id(mcp: Client) -> None:
+    catalog = await tools(mcp)
+
+    for name in ("list_agents", "get_agent", "create_agent", "update_agent", "delete_agent"):
+        tool_def = catalog[name]
+        desc = tool_def.description or ""
+        assert "global" in desc.lower(), name
+        assert "project_id" in desc, name
+        assert "project_id" in tool_def.input_schema.get("required", []), name
+
+    assert "project_id" in (catalog["list_agents"].description or "")
+    assert "usages" in (catalog["get_agent"].description or "")
+    assert "usages" in (catalog["delete_agent"].description or "")
+    assert "422" in (catalog["update_agent"].description or "")
+
+    create_schema = catalog["create_agent"].input_schema["properties"]
+    assert create_schema["is_global"]["default"] is False
+    assert "is_global" in create_schema["name"]["description"]
+
+    update_schema = catalog["update_agent"].input_schema["properties"]
+    assert update_schema["is_global"]["default"] is None
+    assert "422" in update_schema["is_global"]["description"]
