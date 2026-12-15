@@ -8693,6 +8693,84 @@
     "ast_hash": "4d0bc64c629fe6d8385f3f1598a0a202",
     "semantic_hash": ""
   },
+  ".agents/skills/impeccable/scripts/data/font-index.json": {
+    "mtime": 1796695907.183297,
+    "seen": 1797362122.870749,
+    "ast_hash": "4a4426c85ec12df1d9a487a39d656ff4",
+    "semantic_hash": ""
+  },
+  "backend/alembic/versions/0038_global_agents.py": {
+    "mtime": 1797362089.4136484,
+    "seen": 1797362122.870805,
+    "ast_hash": "1d9084fe7bd0edf4bf69f4051ab92d14",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_migration_0038.py": {
+    "mtime": 1797362089.4179726,
+    "seen": 1797362122.87097,
+    "ast_hash": "5f8ab89ec0686aafae67f1756ebceed5",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/agents/GlobalBadge.tsx": {
+    "mtime": 1797362089.4232812,
+    "seen": 1797362122.871018,
+    "ast_hash": "363cbc44a73a2820f6fe0a96e5ad6fc0",
+    "semantic_hash": ""
+  },
+  "frontend/src/types/api.test.ts": {
+    "mtime": 1797362089.4275477,
+    "seen": 1797362122.871284,
+    "ast_hash": "1296f163a3dabb83e905e7e94f4dbbcf",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D1-modelo-agent-com-project-id-anulavel-e-i.md": {
+    "mtime": 1797362089.4195716,
+    "seen": 1797362122.87149,
+    "ast_hash": "03fd18458860ee15b8c43acb9b929117",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D2-contratos-rest-listagem-unificada-e-prom.md": {
+    "mtime": 1797362089.4204001,
+    "seen": 1797362122.871491,
+    "ast_hash": "ce08cf48922bbf0ca02adc7f3d147fad",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D3-contrato-usage-multi-projeto-e-bloqueio.md": {
+    "mtime": 1797362089.4204752,
+    "seen": 1797362122.8714921,
+    "ast_hash": "d01bb25006c016b52c1e10d35c328ef1",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D4-validacao-multi-escopo-em-pipelines-e-pr.md": {
+    "mtime": 1797362089.4205503,
+    "seen": 1797362122.871493,
+    "ast_hash": "8cbe2074222d60f99ca637ad19adff10",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D5-broadcast-websocket-de-agentschanged-par.md": {
+    "mtime": 1797362089.4206288,
+    "seen": 1797362122.871493,
+    "ast_hash": "dc5908755df639823ab2fc51914d9284",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D6-suporte-a-agentes-globais-no-catalogo-de.md": {
+    "mtime": 1797362089.4208272,
+    "seen": 1797362122.8714938,
+    "ast_hash": "71501143003894208d4b7a597719ee2a",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D7-agregacao-de-agentes-globais-no-painel-d.md": {
+    "mtime": 1797362089.4209,
+    "seen": 1797362122.871495,
+    "ast_hash": "6e1dc53adcb700db5fe30971db74f326",
+    "semantic_hash": ""
+  },
+  "docs/adr/49b8092f-D8-exposicao-opcional-e-retrocompativel-de.md": {
+    "mtime": 1797362089.4209692,
+    "seen": 1797362122.871496,
+    "ast_hash": "0dbb50138c24c323085ba2a9ed1d8929",
+    "semantic_hash": ""
+  },
   "frontend/package-lock.json": {
     "mtime": 1797263706.0795436,
     "seen": 1797362096.81331,
