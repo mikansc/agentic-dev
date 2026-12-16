@@ -287,13 +287,25 @@ export function scanCssDeclarations(rawCssText, options = {}) {
       return;
     }
 
-    const colonIndex = slice.indexOf(':');
+    // Interpolações sem `;` anterior podem prefixar a declaração como
+    // `__EXPR_0__` + whitespace; remove apenas esse prefixo composto por
+    // placeholders para não descartar a declaração CSS seguinte.
+    const interpolationPrefix = trimmed.match(/^(?:__EXPR_\d+__\s*)+/);
+    const normalized = interpolationPrefix
+      ? trimmed.slice(interpolationPrefix[0].length)
+      : trimmed;
+
+    if (!normalized || normalized.startsWith('@')) {
+      return;
+    }
+
+    const colonIndex = normalized.indexOf(':');
     if (colonIndex === -1) {
       return;
     }
 
-    const rawProp = slice.slice(0, colonIndex).trim();
-    const rawVal = slice.slice(colonIndex + 1).trim();
+    const rawProp = normalized.slice(0, colonIndex).trim();
+    const rawVal = normalized.slice(colonIndex + 1).trim();
 
     // Ignora pseudo-classes/seletores com `:` sem valor ou nomes inválidos de propriedade.
     if (!rawProp || !rawVal || !/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(rawProp)) {
@@ -302,11 +314,12 @@ export function scanCssDeclarations(rawCssText, options = {}) {
 
     const leadingWs = slice.length - slice.trimStart().length;
     const trailingWs = slice.length - slice.trimEnd().length;
+    const prefixLength = interpolationPrefix ? interpolationPrefix[0].length : 0;
 
     declarations.push({
       property: rawProp.toLowerCase(),
       value: rawVal,
-      start: endIdx - slice.length + leadingWs,
+      start: endIdx - slice.length + leadingWs + prefixLength,
       end: endIdx - trailingWs,
     });
   };
