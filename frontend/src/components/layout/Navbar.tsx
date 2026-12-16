@@ -70,14 +70,8 @@ const Mark = styled(Row).attrs({ as: 'span', $justify: 'center', $gap: 0, $wrap:
   color: ${({ theme }) => theme.colors.primary};
 `;
 
-const NewLabel = styled.span`
+const NavLabel = styled.span`
   ${down('lg')} { display: none; }
-`;
-
-const NotesButton = styled(ButtonLink)`
-  ${down('lg')} {
-    .label { display: none; }
-  }
 `;
 
 interface Props {
@@ -102,11 +96,11 @@ export function Navbar({ onCreateProject, onViewAll }: Props) {
         <ProjectSwitcher onViewAll={onViewAll} />
         {!onHome && (
           <Button type="button" aria-label="Novo projeto" title="Novo projeto" onClick={onCreateProject}>
-            <Plus size={14} /> <NewLabel>Novo projeto</NewLabel>
+            <Plus size={14} /> <NavLabel>Novo projeto</NavLabel>
           </Button>
         )}
         <RunnerStatusButton />
-        <NotesButton
+        <ButtonLink
           to={NOTES_PATH}
           $size="sm"
           data-testid="navbar-notes"
@@ -114,8 +108,8 @@ export function Navbar({ onCreateProject, onViewAll }: Props) {
           aria-label={NOTES_LABEL}
         >
           <StickyNote size={14} aria-hidden />
-          <span className="label">{NOTES_LABEL}</span>
-        </NotesButton>
+          <NavLabel>{NOTES_LABEL}</NavLabel>
+        </ButtonLink>
       </Center>
       <End data-testid="navbar-end">
         <UserMenu />
