@@ -74,6 +74,25 @@ class GitHubEmail:
 
 
 @dataclass(frozen=True)
+class GitHubInstallation:
+    """An installation visible to the user, with the metadata the owners endpoint needs (D3)."""
+
+    id: int
+    login: str
+    target_type: str
+    avatar_url: str | None
+    repository_selection: str | None
+    permissions: dict[str, str] | None
+
+    @property
+    def can_create_repositories(self) -> bool | None:
+        """Whether the App has the permissions needed to create a repository, or None when GitHub omits them."""
+        if self.permissions is None:
+            return None
+        return self.permissions.get("administration") == "write" and self.permissions.get("contents") == "write"
+
+
+@dataclass(frozen=True)
 class GitHubRepo:
     full_name: str
     html_url: str
@@ -117,6 +136,27 @@ def authorize_url(state: str, code_challenge: str) -> str:
 
 def install_url() -> str:
     return f"https://github.com/apps/{get_settings().github_app_slug}/installations/new"
+
+
+def _installation(data: dict[str, Any]) -> GitHubInstallation:
+    raw_account = data.get("account")
+    account = raw_account if isinstance(raw_account, dict) else {}
+    raw_permissions = data.get("permissions")
+    permissions = (
+        {str(name): str(level) for name, level in raw_permissions.items()}
+        if isinstance(raw_permissions, dict)
+        else None
+    )
+    avatar = data.get("avatar_url") or account.get("avatar_url")
+    selection = data.get("repository_selection")
+    return GitHubInstallation(
+        id=int(data["id"]),
+        login=str(account.get("login") or ""),
+        target_type=str(data.get("target_type") or ""),
+        avatar_url=str(avatar) if avatar is not None else None,
+        repository_selection=str(selection) if selection is not None else None,
+        permissions=permissions,
+    )
 
 
 def _repo(data: dict[str, Any]) -> GitHubRepo:
@@ -280,6 +320,9 @@ class GitHubClient:
 
     async def list_installation_ids(self, token: str) -> list[int]:
         return [int(item["id"]) async for item in self._pages(token, "/user/installations", "installations")]
+
+    async def list_installations(self, token: str) -> list[GitHubInstallation]:
+        return [_installation(item) async for item in self._pages(token, "/user/installations", "installations")]
 
     async def list_installation_repos(self, token: str, installation_id: int, limit: int) -> list[GitHubRepo]:
         repos: list[GitHubRepo] = []
