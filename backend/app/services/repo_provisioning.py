@@ -112,6 +112,7 @@ async def provision_repository(
             work=lambda token: client.create_user_repo(
                 token,
                 request.repo_name,
+                login=user.github_login,
                 description=request.description,
                 gitignore_template=request.gitignore_template,
                 license_template=request.license_template,

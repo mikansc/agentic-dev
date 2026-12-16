@@ -343,6 +343,7 @@ class GitHubClient:
         path: str,
         *,
         owner: str,
+        probe_owner: str | None,
         name: str,
         description: str | None,
         gitignore_template: str | None,
@@ -361,8 +362,8 @@ class GitHubClient:
             data: dict[str, Any] = response.json()
             return _repo(data)
         if response.status_code == 422 and _already_exists(response):
-            existing = await self.get_repo(token, owner, name) if owner else None
-            if existing is None and not owner:
+            existing = await self.get_repo(token, probe_owner, name) if probe_owner else None
+            if existing is None and not probe_owner:
                 # POST /user/repos does not name the owner in the path: ask the token who it is.
                 try:
                     identity = await self.get_user(token)
@@ -373,22 +374,27 @@ class GitHubClient:
                 "A repository with this name already exists for this owner",
                 existing_repo=asdict(existing) if existing is not None else None,
             )
-        self._api_failure(response, as_app=as_app, action=f"create {owner}/{name}")
+        self._api_failure(response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}")
 
     async def create_user_repo(
         self,
         token: str,
         name: str,
         *,
+        login: str | None = None,
         description: str | None = None,
         gitignore_template: str | None = None,
         license_template: str | None = None,
     ) -> GitHubRepo:
-        """Creates a private, auto-initialized repository on the token owner's personal account (RF-06)."""
+        """Creates a private, auto-initialized repository on the token owner's personal account (RF-06).
+
+        `login` is only the owner used to look up an existing repository when the name is taken.
+        """
         return await self._create_repo(
             token,
             "/user/repos",
             owner="",
+            probe_owner=login,
             name=name,
             description=description,
             gitignore_template=gitignore_template,
@@ -411,6 +417,7 @@ class GitHubClient:
             token,
             f"/orgs/{quote(owner, safe='')}/repos",
             owner=owner,
+            probe_owner=owner,
             name=name,
             description=description,
             gitignore_template=gitignore_template,
