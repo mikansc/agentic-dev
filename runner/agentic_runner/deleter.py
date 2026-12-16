@@ -20,12 +20,12 @@ correlated CLONE_DELETE_RESULT. The rules, in order:
 import asyncio
 import logging
 import shutil
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from agentic_runner.executor import Executor
+from agentic_runner.ids import canonical_project_id
 from agentic_runner.repos import normalize_remote, repo_name
 from agentic_runner.repo_stats import SizeMeter
 from agentic_runner.tools import git
@@ -85,8 +85,8 @@ class CloneDeleter:
         # The project id is a UUID: canonicalize it before any comparison or path is built, so an alias in
         # another case (the same inode on a case-insensitive filesystem) cannot bypass the active-job checks.
         try:
-            project_id = str(uuid.UUID(project_id))
-        except (ValueError, AttributeError):
+            project_id = canonical_project_id(project_id)
+        except ValueError:
             return self._result(base, ERROR, message=f"project_id inválido: {project_id!r}")
         base["project_id"] = project_id
 

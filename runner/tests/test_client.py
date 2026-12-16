@@ -13,7 +13,7 @@ from agentic_runner import __version__
 from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
 from agentic_runner.repo_stats import directory_size
-from tests.conftest import PROJECT_ID, REMOTE, REPO_URL, card_job, git
+from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REMOTE, REPO_URL, card_job, git
 
 # CLONE_DELETE carries the project id as a UUID (the runner canonicalizes it, v11); these tests use a real one.
 DELETE_PROJECT_ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
@@ -219,7 +219,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
         # The project comes with the dispatch (v8): the discover worktree is keyed by it.
         dispatch: dict[str, Any] = {
             "type": "DISCOVER_DISPATCH", "job_id": "dj-1", "idea_id": "i-1", "turn_id": "t-1", "kind": "chat",
-            "project_id": "p", "repo_url": REPO_URL,
+            "project_id": PROJECT_ID, "repo_url": REPO_URL,
             "project_name": "P", "base_branch": "main", "session_id": None, "message": "hi", "transcript": "",
             "step": {"name": "Discover", "prompt": "x", "skills": [], "can_write": False, "command": None,
                      "chain_previous": False, "step_index": 0},
@@ -228,7 +228,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
         await wait_until(lambda: fake.of("DISCOVER_FINISHED"))
         finished = fake.of("DISCOVER_FINISHED")[0]
         assert (finished["status"], finished["output"], finished["turn_id"]) == ("success", "answer", "t-1")
-        assert (tmp_path / "data" / "worktrees" / "p" / "discover").is_dir()
+        assert (tmp_path / "data" / "worktrees" / PROJECT_ID / "discover").is_dir()
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
@@ -310,7 +310,7 @@ async def test_one_session_serves_jobs_of_two_projects(repo: Path, tmp_path: Pat
         await ws.send(json.dumps(card_job([{"name": "A", "command": "pwd"}])))
         await ws.send(
             json.dumps(
-                card_job([{"name": "A", "command": "pwd"}], job_id="job-2", project_id="proj-2",
+                card_job([{"name": "A", "command": "pwd"}], job_id="job-2", project_id=OTHER_PROJECT_ID,
                          repo_url="https://github.com/acme/api")
             )
         )
@@ -319,7 +319,7 @@ async def test_one_session_serves_jobs_of_two_projects(repo: Path, tmp_path: Pat
         cwds = {Path(m["output"]).resolve() for m in fake.of("AGENT_RUN_FINISHED")}
         assert cwds == {
             client.executor.worktrees_of(PROJECT_ID, repo).card_path("task-1").resolve(),
-            client.executor.worktrees_of("proj-2", api).card_path("task-1").resolve(),
+            client.executor.worktrees_of(OTHER_PROJECT_ID, api).card_path("task-1").resolve(),
         }
         assert fake.registrations == 1 and len(fake.connections) == 1
         stop.set()

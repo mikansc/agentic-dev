@@ -146,6 +146,49 @@ async def test_uppercase_project_id_cannot_bypass_an_active_job(repo: Path, tmp_
     await executor.shutdown(cancel=False)
 
 
+async def test_uppercase_job_cannot_bypass_a_canonical_delete(repo: Path, tmp_path: Path) -> None:
+    """The inverse direction: the job submitted with an alias, the deletion with the canonical id."""
+    deleter, executor = make_deleter(repo, tmp_path)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=PROJECT_UUID.upper()))
+    await wait_for(lambda: executor.active_jobs_of(PROJECT_UUID))
+
+    result = await deleter.delete(delete_msg(force=True))
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS
+    assert result["active_jobs"] == [{"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}]
+    assert result["project_id"] == PROJECT_UUID
+    assert repo.exists()
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+
+
+async def test_uppercase_clone_in_flight_cannot_bypass_a_canonical_delete(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    executor = Executor(repo.parent, Recorder(), data_dir=data)
+    cloner = Cloner(repo.parent, Recorder())
+    gate = asyncio.Event()
+
+    async def hold(_request_id: str, _project_id: str, _repo_url: str) -> None:
+        await gate.wait()
+
+    monkeypatch.setattr(cloner, "_run", hold)
+    deleter = CloneDeleter(repo.parent, data, executor, cloner.is_active, cloner.destination_lock)
+    task = cloner.submit(
+        {"type": "CLONE_REQUEST", "request_id": REQUEST_ID, "project_id": PROJECT_UUID.upper(),
+         "repo_url": REPO_URL}
+    )
+    assert task is not None
+    try:
+        result = await deleter.delete(delete_msg(force=True))
+        assert result["status"] == BLOCKED_ACTIVE_JOBS and result["active_jobs"] == []
+        assert repo.exists()
+    finally:
+        gate.set()
+        await cloner.shutdown()
+
+
 async def test_a_non_uuid_project_id_is_refused(repo: Path, tmp_path: Path) -> None:
     deleter, _ = make_deleter(repo, tmp_path)
     result = await deleter.delete(delete_msg(project_id="proj-1", force=True))

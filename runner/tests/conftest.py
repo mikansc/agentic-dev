@@ -36,7 +36,9 @@ def no_sleep_inhibitor(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # The project of the test jobs: its clone is `repo`, at `<root>/repo` with the root being `tmp_path` (D10).
-PROJECT_ID = "proj-1"
+# Project ids are UUIDs (v11): the runner canonicalizes them before any comparison or path.
+PROJECT_ID = "d3f4e5a6-7b8c-4d9e-a0b1-c2d3e4f5a6b7"
+OTHER_PROJECT_ID = "9b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b"
 REPO_URL = "https://github.com/acme/repo"
 REMOTE = "remote.git"
 
