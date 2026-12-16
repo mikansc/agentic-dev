@@ -64,3 +64,25 @@ class GitHubIssueList(BaseModel):
 class GitHubLabelList(BaseModel):
     items: list[str]
     truncated: bool
+
+
+class GitHubLicenseOption(BaseModel):
+    """One license GitHub accepts in `license_template` when creating a repository."""
+
+    key: str
+    name: str
+    spdx_id: str | None = None
+    url: str | None = None
+
+
+class GitHubRepoOptions(BaseModel):
+    """Options for a new repository, read from GitHub with a 24h in-memory cache (D5).
+
+    `source` tells whether the lists came from GitHub or from the embedded fallback used when GitHub is
+    unavailable or rate-limits the anonymous requests.
+    """
+
+    gitignore_templates: list[str]
+    licenses: list[GitHubLicenseOption]
+    source: Literal["github", "fallback"]
+    fetched_at: datetime

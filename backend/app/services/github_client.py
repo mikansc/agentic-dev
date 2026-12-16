@@ -114,6 +114,16 @@ class GitHubRepo:
 
 
 @dataclass(frozen=True)
+class GitHubLicense:
+    """A license of `GET /licenses`, used by the repository-options catalog (RF-02, D5)."""
+
+    key: str
+    name: str
+    spdx_id: str | None
+    url: str | None
+
+
+@dataclass(frozen=True)
 class GitHubIssue:
     number: int
     title: str
@@ -305,6 +315,57 @@ class GitHubClient:
         if response.status_code != 200:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         return response.json()
+
+    async def _public_get_json(self, path: str) -> Any:
+        """A catalog endpoint that needs no token (`/gitignore/templates`, `/licenses`); failures mean fallback."""
+        client, _, api_base = self._http_target()
+        try:
+            async with client as http:
+                response = await http.get(f"{api_base}{path}", headers=API_HEADERS)
+        except httpx.HTTPError as exc:
+            raise GitHubUnavailableError("GitHub is unavailable") from exc
+        if _rate_limited(response):
+            raise GitHubUnavailableError(
+                "GitHub is unavailable", reason="rate_limited", retry_after=_retry_after(response)
+            )
+        if response.status_code != 200:
+            raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise GitHubUnavailableError("GitHub answered an invalid body") from exc
+
+    async def list_gitignore_templates(self) -> list[str]:
+        """Names accepted by `gitignore_template` when creating a repository (RF-02)."""
+        data = await self._public_get_json("/gitignore/templates")
+        if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+            raise GitHubUnavailableError("GitHub answered an invalid .gitignore catalog")
+        return data
+
+    async def list_licenses(self) -> list[GitHubLicense]:
+        """Licenses accepted by `license_template` when creating a repository (RF-02)."""
+        data = await self._public_get_json("/licenses")
+        if not isinstance(data, list):
+            raise GitHubUnavailableError("GitHub answered an invalid license catalog")
+        licenses: list[GitHubLicense] = []
+        for item in data:
+            if not isinstance(item, dict):
+                raise GitHubUnavailableError("GitHub answered an invalid license catalog")
+            key = item.get("key")
+            name = item.get("name")
+            if not isinstance(key, str) or not key or not isinstance(name, str) or not name:
+                raise GitHubUnavailableError("GitHub answered an invalid license catalog")
+            spdx = item.get("spdx_id")
+            url = item.get("url")
+            licenses.append(
+                GitHubLicense(
+                    key=key,
+                    name=name,
+                    spdx_id=spdx if isinstance(spdx, str) else None,
+                    url=url if isinstance(url, str) else None,
+                )
+            )
+        return licenses
 
     async def _send(
         self, method: str, token: str, path: str, *, payload: dict[str, Any] | None = None
