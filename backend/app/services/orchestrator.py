@@ -12,6 +12,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
@@ -93,6 +94,7 @@ from app.services import runners as runner_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
 from app.services.discover_envelope import render_transcript
+from app.services.log_writer import LogWriter, PendingLog
 from app.services.errors import (
     BoardNotFoundError,
     CardBusyError,
@@ -169,13 +171,35 @@ def branch_name_for(card: TaskCard) -> str:
     return f"feature/{str(card.id)[:8]}-{slug}"
 
 
+@dataclass(frozen=True, slots=True)
+class _LogMeta:
+    """Board data of a card's log row, resolved once per job instead of once per chunk (D15)."""
+
+    card_id: uuid.UUID
+    board_id: uuid.UUID
+    column: str
+    project_id: uuid.UUID
+
+
 class Orchestrator:
     def __init__(self, connections: ConnectionManager) -> None:
         self.connections = connections
         self._log_seq: dict[uuid.UUID, int] = defaultdict(int)
+        # Card metadata of each job's log rows, cached until the job ends (D15).
+        self._log_meta: dict[uuid.UUID, _LogMeta] = {}
+        # Batched persistence of card logs, decoupled from the WebSocket receive loop (D14).
+        self._log_writer = LogWriter()
         # One lock per owner around every "is there a free slot -> dispatch" decision: a machine's slots
         # are shared by all the owner's projects, so the decision is owner-wide (AD-137, research R10).
         self._slot_locks: dict[uuid.UUID, asyncio.Lock] = {}
+
+    def start_log_writer(self) -> None:
+        """Starts the batched log writer with the app (D14); no job is in flight at startup."""
+        self._log_writer.start()
+
+    async def stop_log_writer(self) -> None:
+        """Persists what is still queued and stops the writer before the database is disposed."""
+        await self._log_writer.stop()
 
     @contextlib.asynccontextmanager
     async def _slot_lock(self, owner_id: uuid.UUID) -> AsyncIterator[None]:
@@ -1358,6 +1382,8 @@ class Orchestrator:
         was only pre-selected for and nobody confirmed are cancelled and their cards go back to the queue (D8,
         D22, D23). `release_queue=False` leaves that queue drain to the caller, which a replaced session needs
         until its new socket finished registering (D24)."""
+        # Logs accepted before the loss still belong to the job: persist them before it is failed.
+        await self._log_writer.flush()
         async with db.session() as session:
             for job_id in conn.active_jobs:
                 await self._close_runs(session, job_id, "runner_disconnected")
@@ -1554,6 +1580,8 @@ class Orchestrator:
         await self._broadcast_runs(run.project_id, [run])
 
     async def handle_agent_run_finished(self, conn: RunnerConnection, msg: AgentRunFinished) -> None:
+        # The runner flushed its logs before this event: persist them before exposing the run's result.
+        await self._log_writer.flush()
         async with db.session() as session:
             run = await self._get_run(session, conn, msg.job_id, msg.step_index)
             if run is None or run.status not in (AgentRunStatus.PENDING, AgentRunStatus.RUNNING):
@@ -1582,27 +1610,30 @@ class Orchestrator:
     # ---------- runner messages ----------
 
     async def handle_log(self, conn: RunnerConnection, msg: LogStreamMsg) -> None:
+        """Relays a log chunk live and hands it to the batch writer; the receive loop never waits for a commit.
+
+        Chunks are persisted in the order they arrive, after the live broadcast. Only the card's metadata is
+        read (once per job and cached).
+        """
         if msg.task_id is not None:
-            async with db.session() as session:
-                card = await session.get(TaskCard, msg.task_id)
-                if card is None or not conn.serves(card.project_id):
-                    return
-                job_id = msg.job_id or card.current_job_id or uuid.UUID(int=0)
-                self._log_seq[job_id] += 1
-                session.add(
-                    AgentRunLog(
-                        card_id=card.id,
-                        job_id=job_id,
-                        board_id=card.board_id,
-                        column=card.column,
-                        seq=self._log_seq[job_id],
-                        stream=msg.stream,
-                        chunk=msg.chunk,
-                    )
+            resolved = await self._log_metadata(conn, msg)
+            if resolved is None:
+                return
+            job_id, meta = resolved
+            self._log_seq[job_id] += 1
+            self._log_writer.enqueue(
+                PendingLog(
+                    card_id=meta.card_id,
+                    job_id=job_id,
+                    board_id=meta.board_id,
+                    column=meta.column,
+                    seq=self._log_seq[job_id],
+                    stream=msg.stream,
+                    chunk=msg.chunk,
                 )
-                await session.commit()
+            )
             await self.connections.broadcast(
-                card.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
+                meta.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.epic_id is not None:
             async with db.session() as session:
@@ -1615,7 +1646,27 @@ class Orchestrator:
         elif msg.idea_id is not None:
             await self._relay_discover_log(conn, msg)
 
+    async def _log_metadata(
+        self, conn: RunnerConnection, msg: LogStreamMsg
+    ) -> tuple[uuid.UUID, _LogMeta] | None:
+        """Card, board and column of the chunk's row, cached by job (D15)."""
+        assert msg.task_id is not None
+        if msg.job_id is not None and (cached := self._log_meta.get(msg.job_id)) is not None:
+            if cached.card_id == msg.task_id and conn.serves(cached.project_id):
+                return msg.job_id, cached
+        async with db.session() as session:
+            card = await session.get(TaskCard, msg.task_id)
+            if card is None or not conn.serves(card.project_id):
+                return None
+            job_id = msg.job_id or card.current_job_id or uuid.UUID(int=0)
+            meta = _LogMeta(card_id=card.id, board_id=card.board_id, column=card.column, project_id=card.project_id)
+        self._log_meta[job_id] = meta
+        return job_id, meta
+
     async def handle_job_finished(self, conn: RunnerConnection, msg: JobFinished) -> None:
+        # The runner's final flush precedes this event: everything the job logged is stored before the card
+        # moves on and the job disappears from the runner's active set (issue #203).
+        await self._log_writer.flush()
         await self._finish_card_job(conn, msg)
         # After the auto-advance (which inherits the freed slot) and the produced handoff (R22).
         await self._drain_served(conn)
@@ -1960,6 +2011,8 @@ class Orchestrator:
 
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
+        # Barrier: the runner flushed its logs before this event (issue #203).
+        await self._log_writer.flush()
         conn.active_jobs.pop(msg.job_id, None)
         await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
@@ -2195,6 +2248,9 @@ class Orchestrator:
             await self._broadcast_conversation(session, idea)
 
     async def handle_discover_finished(self, conn: RunnerConnection, msg: DiscoverFinished) -> None:
+        # Barrier: the runner flushed its logs before this event. Discover logs are live-only, but the flush
+        # keeps any queued card log ahead of the turn's outcome (issue #203).
+        await self._log_writer.flush()
         conn.active_jobs.pop(msg.job_id, None)
         async with db.session() as session:
             turn = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.job_id == msg.job_id))
