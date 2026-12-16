@@ -31,6 +31,11 @@
 - **Quando** o usuário cria uma versão editada via `POST /api/v1/cards/{id}/handoffs`,
 - **Então** o backend cria a próxima versão incremental (`version + 1`) mantendo intactas todas as versões anteriores.
 
+### CA04 - Precedência do veredito de erro sobre o handoff
+- **Dado** o último agente de uma coluna produtora terminando com `<agent_status>{"status":"error","reason":"…"}</agent_status>`,
+- **Quando** o job termina no Runner,
+- **Então** o veredito de erro tem precedência sobre o `<handoff>`: a produção do handoff é descartada, não há retomada de handoff nem `handoff_unparsed`/"Invalid handoff", e o card falha com `last_error = reason` bloqueando o `auto_advance`.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Versões em `card_handoffs` são estritamente imutáveis (append-only por `(card_id, column_key)`).
 - **RN02:** Uma coluna consumidora nunca lê handoff produzido por ela própria; lê apenas a última versão da última outra coluna produtora do mesmo quadro (exceto injeção automática de `merge_conflict`).

@@ -83,9 +83,9 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         await asyncio.wait_for(client.registered.wait(), 5)
         # The clone's size is measured after each job, by the client's meter (D13).
         assert client.executor.on_clone_used == client.sizes.request
-        # Protocol 13: one session per machine, with the clones under the root (D5, D17) and detected harnesses.
+        # Protocol 14: the agent verdict signal (feature 039), on top of the v8 clones-under-root registration.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 13
+        assert register["protocol_version"] == PROTOCOL_VERSION == 14
         assert isinstance(register["harnesses"], list)
         assert (register["version"], register["repos"]) == (__version__, ["acme/repo"])
         assert register["system_info"]["root_dir"] == str(repo.parent) and "repo_path" not in register["system_info"]
@@ -181,8 +181,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_13() -> None:
-    assert PROTOCOL_VERSION == 13
+def test_protocol_version_is_14() -> None:
+    assert PROTOCOL_VERSION == 14
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -634,7 +634,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 13
+        assert register["protocol_version"] == 14
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()

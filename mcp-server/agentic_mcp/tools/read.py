@@ -71,6 +71,8 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
         "status": run.get("status"),
         "response": run.get("output", ""),
         "error": run.get("error"),
+        "outcome": run.get("outcome"),
+        "outcome_reason": run.get("outcome_reason"),
         "warnings": run.get("warnings", []),
         "skills_called": run.get("skills_called", []),
         "started_at": run.get("started_at"),
@@ -259,7 +261,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Histórico de execuções dos agentes em um card, em ordem cronológica: agente, status, resposta, "
-            "avisos e job_id. Use o job_id em get_card_logs para ver os logs de uma execução."
+            "avisos, outcome/outcome_reason e job_id. Um run com `outcome=\"error\"` parou a cadeia (o agente "
+            "declarou erro ou a execução falhou). Use o job_id em get_card_logs para ver os logs de uma execução."
         ),
     )
     async def list_card_runs(card_id: CardId, limit: Limit = None, offset: Offset = 0, project_id: CardProjectId = None) -> dict[str, Any]:
@@ -274,8 +277,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Agentes da coluna atual do card, na ordem da cadeia, com o status da execução mais recente de cada um "
-            "e se podem ser reiniciados (can_restart) ou parados (can_stop). Use antes de restart_card_agent / "
-            "stop_card_agent."
+            "(incluindo `outcome`/`outcome_reason`) e se podem ser reiniciados (can_restart) ou parados (can_stop). "
+            "Use antes de restart_card_agent / stop_card_agent."
         ),
     )
     async def get_card_chain(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:

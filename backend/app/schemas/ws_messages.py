@@ -32,9 +32,11 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # optional `effort` to StepSpec (epic f075e931, D7): it is additive, so runners 9 to 11 stay connected and
 # ignore the unknown key, running with the CLI default; the minimum remains 9. v13 adds optional
 # `github_issue_number` to JobDispatch (epic ebeccf26, D3): additive, so runners 9 to 12 stay connected
-# and ignore the unknown key; the minimum remains 9.
-MIN_RUNNER_PROTOCOL_VERSION = 9
-RUNNER_PROTOCOL_VERSION = 13
+# and ignore the unknown key; the minimum remains 9. v14 adds optional `outcome`/`outcome_reason` to
+# AgentRunFinished for the agent verdict block (feature 039): a runner below 14 would ignore an error
+# verdict, so the minimum is raised to 14 and older runners are refused (close 4426, FR-027).
+MIN_RUNNER_PROTOCOL_VERSION = 14
+RUNNER_PROTOCOL_VERSION = 14
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -263,6 +265,10 @@ class AgentRunFinished(_Msg):
     # Feature 027: only on the last step of a producing column, status "success" — the block the runner
     # extracted and validated; the cloud validates it again before keeping it.
     handoff: dict[str, Any] | None = None
+    # Feature 039: only when the runner saw a valid `<agent_status>` block. `outcome="error"` means the
+    # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
+    outcome: Literal["success", "error"] | None = None
+    outcome_reason: str | None = None
 
 
 CloneOutcome = Literal["success", "failed"]

@@ -55,6 +55,7 @@
 - **RN01:** Versões de handoff são imutáveis e versionadas incrementalmente por `(card_id, column_key)`.
 - **RN02:** A coluna consumidora recebe apenas a versão mais recente produzida por qualquer **outra** coluna do mesmo quadro do card, e somente o primeiro agente da cadeia a recebe.
 - **RN03:** Nem a retomada `--resume` no runner (Camada 1) nem o normalizador `Instructor`/`LiteLLM` (Camada 2) podem inventar resumos quando a saída bruta for vazia ou sem substância real.
+- **RN04:** Um veredito de erro do agente (`<agent_status>{"status":"error","reason":"…"}</agent_status>`) tem **precedência sobre o `<handoff>`**: a produção do handoff é descartada, não há retomada de handoff nem `handoff_unparsed`/"Invalid handoff", e o card falha com `last_error = reason` bloqueando o `auto_advance`.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/cards/{card_id}/handoffs`, `GET /api/v1/cards/{card_id}/handoffs/{column_key}/{version}`, `POST /api/v1/cards/{card_id}/handoffs`, MCP `get_card_handoff`, `update_card_handoff`, WS `JOB_DISPATCH`, `AGENT_RUN_FINISHED`, `CARD_HANDOFF`.

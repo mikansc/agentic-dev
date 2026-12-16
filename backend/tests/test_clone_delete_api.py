@@ -14,7 +14,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CloneRequest, CloneStatus, RunnerRepoStat
+from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 from app.services import clones
+from app.services.connection_manager import manager
 from tests.conftest import (
     issue,
     issue_token,
@@ -69,7 +71,10 @@ def _receive_delete(runner: Any) -> dict[str, Any]:
 
 
 def _register_protocol(ws: Any, token: str, project: dict[str, Any], version: int) -> str:
-    """A runner of an older protocol serving the project, with its WORKTREE_SYNC already consumed."""
+    """A runner the platform records as `version`, serving the project with its WORKTREE_SYNC consumed.
+
+    The minimum is now 14, so a pre-v11 machine is only reachable by simulating `version` on a fresh,
+    minimum-protocol connection (the API reads the live connection's `supports_clone_delete`)."""
     ws.send_json(
         {
             "type": "RUNNER_REGISTER",
@@ -77,12 +82,15 @@ def _register_protocol(ws: Any, token: str, project: dict[str, Any], version: in
             "runner_name": f"v{version}",
             "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
             "repos": [repo_slug(project["repo_url"])],
-            "protocol_version": version,
+            "protocol_version": RUNNER_PROTOCOL_VERSION,
         }
     )
     reply = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
     assert ws.receive_json()["type"] == "WORKTREE_SYNC"
+    conn = manager.get_runner(uuid.UUID(str(reply["runner_id"])))
+    assert conn is not None
+    conn.protocol_version = version
     return str(reply["runner_id"])
 
 

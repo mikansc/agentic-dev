@@ -268,7 +268,7 @@ def test_stored_harnesses_distinguishes_legacy_rows_from_explicit_empty(client: 
     assert by_id[empty_id]["harnesses"] == []
 
 
-def test_v9_runner_accepted_as_claude_only_and_rejects_v7_v8_with_4426(client: TestClient) -> None:
+def test_runner_rejects_v7_v8_and_omitted_harnesses_default_to_claude(client: TestClient) -> None:
     project = make_project(client)
     slug = repo_slug(project["repo_url"])
     agy_model_id = _make_agy_model(client)
@@ -284,10 +284,10 @@ def test_v9_runner_accepted_as_claude_only_and_rejects_v7_v8_with_4426(client: T
                 ws.receive_json()
             assert closed.value.code == WS_RUNNER_OUTDATED == 4426
 
-    token_v9 = issue_token(client, name="v9-runner")["token"]
+    token_v14 = issue_token(client, name="v14-runner")["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        # v9 sends no `harnesses` field (even if one were injected, protocol_version < 10 forces ["claude"]).
-        _register(ws, token_v9, name="v9-box", repos=[slug], harnesses=None, protocol_version=9)
+        # An omitted `harnesses` field defaults to ["claude"] (normalize_harnesses), whatever the protocol.
+        _register(ws, token_v14, name="v14-box", repos=[slug], harnesses=None, protocol_version=14)
         assert _runners_me(client)[0]["harnesses"] == ["claude"]
 
         # Agy card fails fast without disconnecting the v9 runner.

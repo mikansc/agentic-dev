@@ -14,6 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AgentRun, Epic
+from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.services.connection_manager import manager
 from app.services.orchestrator import EFFORT_IGNORED_MESSAGE, orchestrator
 from tests.conftest import (
     RUNNER_REPOS,
@@ -33,7 +35,10 @@ EFFORT_WARNING = {"code": "effort_ignored", "detail": ""}
 
 
 def register_old_runner(ws: Any, token: str, protocol_version: int, name: str = "old-laptop") -> dict[str, Any]:
-    """A fake Local Runner speaking a protocol older than 12, which does not know `effort`."""
+    """A fake Local Runner the platform records as an older protocol, which does not know `effort`.
+
+    The minimum is 14 now, so the older protocol is simulated on the live connection after a normal
+    registration; the dispatch warning follows the connection's `supports_effort`."""
     ws.send_json(
         {
             "type": "RUNNER_REGISTER",
@@ -41,12 +46,15 @@ def register_old_runner(ws: Any, token: str, protocol_version: int, name: str = 
             "runner_name": name,
             "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
             "repos": RUNNER_REPOS.get(token, []),
-            "protocol_version": protocol_version,
+            "protocol_version": RUNNER_PROTOCOL_VERSION,
         }
     )
-    reply: dict[str, Any] = ws.receive_json()
+    reply = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
     assert ws.receive_json()["type"] == "WORKTREE_SYNC"
+    conn = manager.get_runner(uuid.UUID(str(reply["runner_id"])))
+    assert conn is not None
+    conn.protocol_version = protocol_version
     return reply
 
 

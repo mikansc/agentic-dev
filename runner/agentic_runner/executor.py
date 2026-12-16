@@ -40,6 +40,7 @@ from typing import Any
 from agentic_runner.config import default_home
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
+from agentic_runner.verdict import VERDICT_INSTRUCTION, VerdictError, extract_verdict
 from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
@@ -362,6 +363,8 @@ def build_card_prompt(
         parts.append(f"## Output of the previous agent\n{chained}")
     if job.get("produce_handoff") and is_last_step(job, step):
         parts.append(HANDOFF_INSTRUCTION)
+    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
+    parts.append(VERDICT_INSTRUCTION)
     return "\n\n".join(p for p in parts if p)
 
 
@@ -1009,6 +1012,20 @@ class Executor:
                         parser,
                     )
             output = parser.output
+            # Feature 039: an error verdict turns into the existing step-failure path before the handoff
+            # finisher, so the rest of the chain is skipped and no handoff retry runs (FR-002/003/007).
+            try:
+                verdict = extract_verdict(output)
+            except VerdictError as exc:
+                warnings.append({"code": "agent_status_invalid", "detail": str(exc)})
+                await log("system", f"⚠ Invalid agent status block: {exc}\n")
+            else:
+                if verdict is not None:
+                    result["outcome"] = verdict.status
+                    if verdict.reason is not None:
+                        result["outcome_reason"] = verdict.reason
+                    if verdict.status == "error":
+                        raise AgentFailed(verdict.reason or "Agent declared error", parser)
             extra = await finish(step, parser, warnings, parsers) if finish is not None else {}
             if "output" in extra:
                 output = str(extra.pop("output"))

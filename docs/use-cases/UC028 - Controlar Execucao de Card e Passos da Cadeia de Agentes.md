@@ -44,6 +44,9 @@
   1. Clicar em **Cancelar espera** (`POST /cards/{id}/cancel`) tira apenas o card da espera (`cancelled`), mantendo a solicitação de clone em curso caso haja outros itens ou confirmação pendente.
 - **FA03 - Reinício enfileirado quando a cadeia muda enquanto esperava:**
   1. Ao drenar a fila (`_resume_card_job`), se a cadeia da coluna tiver sido alterada incompatibilizando `resume_step_index`, o card vai para `failed` orientando rodar **Tentar novamente**.
+- **FA04 - Parada da cadeia por veredito de erro do agente (`<agent_status>`):**
+  1. Quando o `AGENT_RUN_FINISHED` de um passo traz `outcome = "error"`, o backend interrompe a cadeia: os passos seguintes não executam, o card fica `failed` com `last_error` igual a `outcome_reason` (motivo do veredito) e o `auto_advance` é bloqueado.
+  2. O veredito de erro tem precedência sobre o `<handoff>` da coluna (não há retomada de handoff nem "Invalid handoff"); para reprocessar, o usuário roda **Tentar novamente** (`retry`).
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
@@ -59,6 +62,7 @@
 - **RN01:** O parâmetro `agentic_execution` controla apenas disparos **automáticos** (entrada em coluna e `auto_advance`); `run`, `retry` e `restart_step` executam normalmente mesmo com a flag desligada — **exceto** para cards `type = "epic"`, nos quais todo disparo (automático ou manual) e `set_agentic_execution(enabled=true)` são proibidos.
 - **RN02:** Reiniciar a partir do passo `N > 0` preserva o histórico e consumo dos passos `0..N-1`, reusa a resposta do passo `N-1` (se encadeado) e utiliza a definição mais recente do agente no catálogo (incluindo `model_id`, `effort`, `prompt`, `skills`, `command` e `can_write`).
 - **RN03:** O runner nunca recebe o handoff da coluna anterior em restarts parciais (`start_index > 0`), pois o handoff é entregue apenas ao passo `0`.
+- **RN04:** Um veredito de erro do agente (`<agent_status>{"status":"error","reason":"…"}</agent_status>`) interrompe a cadeia e falha o card com `last_error = reason` (truncado em 500 caracteres), pulando os passos restantes e bloqueando o avanço automático; o veredito tem precedência sobre o `<handoff>` da coluna.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `PATCH /api/v1/cards/{card_id}/agentic-execution`, `POST /api/v1/cards/{card_id}/run`, `POST /api/v1/cards/{card_id}/retry`, `POST /api/v1/cards/{card_id}/cancel`, `POST /api/v1/cards/{card_id}/steps/{step_index}/restart`, `POST /api/v1/cards/{card_id}/steps/{step_index}/stop`, MCP `set_card_agentic_execution`, `run_card`, `retry_card`, `cancel_card`, `restart_card_agent`, `stop_card_agent`, WS `JOB_DISPATCH`, `JOB_CANCEL`, `CARD_UPDATED`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`.

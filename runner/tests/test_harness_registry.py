@@ -63,6 +63,12 @@ if mode == "handoff_retry":
             {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "fixed", "usage": {"input_tokens": 10, "output_tokens": 5}}},
             {"event": "result", "result": {"conversation_id": "agy-sess-1", "status": "SUCCESS", "response": '<handoff>{"summary": "Done", "decisions": [], "pending": [], "risks": []}</handoff>', "duration_seconds": 0.5, "num_turns": 1, "usage": {"input_tokens": 10, "output_tokens": 5}}},
         ]
+elif mode == "error_verdict":
+    events = [
+        {"event": "init", "conversation_id": "agy-sess-1"},
+        {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "blocked", "usage": {"input_tokens": 20, "output_tokens": 8}}},
+        {"event": "result", "result": {"conversation_id": "agy-sess-1", "status": "SUCCESS", "response": "<agent_status>{\"status\":\"error\",\"reason\":\"agy blocked\"}</agent_status>", "duration_seconds": 0.4, "num_turns": 1, "usage": {"input_tokens": 20, "output_tokens": 8}}},
+    ]
 elif mode == "silent_new_session" and resume == "missing-conv":
     # Simulates agy exit code 0 with stderr warning + brand-new conversation_id!
     print('warning: conversation "missing-conv" not found', file=sys.stderr, flush=True)
@@ -255,6 +261,29 @@ async def test_agy_handoff_retry_via_resume(repo: Path, tmp_path: Path, monkeypa
     assert run["handoff"] == {"summary": "Done", "decisions": [], "pending": [], "risks": []}
     assert run["warnings"][0]["code"] == "handoff_retried"
     assert (run["usage"]["input_tokens"], run["usage"]["output_tokens"], run["usage"]["cost_usd"]) == (60, 25, None)
+
+
+async def test_agy_error_verdict_stops_the_chain(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-012: the verdict is harness-independent; `agy` stops the chain like `claude` does."""
+    FakeAgy(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_AGY_MODE", "error_verdict")
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, data_dir=tmp_path / "data")
+    await executor.run_card_job(
+        card_job(
+            [
+                {"name": "AgyA", "harness": "agy", "model": "gemini-2.5-pro", "can_write": True},
+                {"name": "AgyB", "harness": "agy", "model": "gemini-2.5-pro", "can_write": True},
+            ]
+        )
+    )
+
+    assert len(rec.of("AGENT_RUN_STARTED")) == 1  # the second step never starts
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert run["error"] == "agy blocked"
+    assert (run["outcome"], run["outcome_reason"]) == ("error", "agy blocked")
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
 
 
 @pytest.mark.parametrize("mode", ["silent_new_session", "silent_mismatch_no_stderr"])

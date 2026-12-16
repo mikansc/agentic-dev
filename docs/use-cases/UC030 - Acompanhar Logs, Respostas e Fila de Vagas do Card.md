@@ -17,7 +17,7 @@
 ## 4. Pós-condições
 - **Em caso de sucesso:**
   - Histórico persistido carregado e concatenado ao fluxo ao vivo (`useLiveLogs`) sem duplicidade de linhas ao abrir o modal.
-  - Lista de `AgentRunRead` exibida em ordem cronológica por job, com resposta final, `skills_called`, `warnings`, `consumed_handoff`, `usage` (tokens/custo/duração/chamada linkável) e resumo total do card.
+  - Lista de `AgentRunRead` exibida em ordem cronológica por job, com resposta final, `skills_called`, `warnings`, `consumed_handoff`, `usage` (tokens/custo/duração/chamada linkável), `outcome` (`success`/`error`/`null`) e `outcome_reason` (motivo do veredito de erro) e resumo total do card.
   - Posição na fila (`Aguardando vaga (Nº)`) atualizada em tempo real via evento `SLOT_QUEUE`.
 - **Em caso de falha:**
   - Reconexão automática do WebSocket `/ws/clients` e fallback por consultas REST.
@@ -48,6 +48,7 @@
 - **RN01:** Toda mudança de estado no orquestrador é comitada no banco **antes** da emissão do evento WebSocket correspondente, evitando que a UI exiba estado não persistido.
 - **RN02:** A fila de vagas (`slot-queue`) é única por usuário/projeto em ordem FIFO (`queued_at`), compartilhada entre todos os quadros do projeto e jobs de preparação de épicos (`prepare`, `update_adrs`, `generate_cards`).
 - **RN03:** `GET /cards/{id}/logs` ordena em ordem cronológica as últimas `limit` linhas (padrão 2000) por `(created_at, seq)`.
+- **RN04:** `GET /cards/{id}/runs` e `GET /cards/{id}/chain` (cada `latest_run`) expõem `outcome` (`success`/`error`/`null`) e `outcome_reason` (motivo do veredito de erro, truncado em 500 caracteres); execuções puladas e as anteriores à migração `0039` têm `outcome = null`.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/cards/{card_id}/logs`, `GET /api/v1/cards/{card_id}/runs`, `GET /api/v1/cards/{card_id}/chain`, `GET /api/v1/projects/{project_id}/slot-queue`, MCP `get_card_logs`, `list_card_runs`, `get_card_chain`, WS `/ws/clients` (`LOG_STREAM`, `AGENT_RUN_UPDATED`, `CARD_UPDATED`, `SLOT_QUEUE`).

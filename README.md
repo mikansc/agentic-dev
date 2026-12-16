@@ -79,8 +79,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 8 (uma conexão por máquina, com os repositórios da raiz) e runners
-antigos (v7 ou anterior) são recusados.
+juntos: o runner fala o protocolo 14 (uma conexão por máquina, com os repositórios da raiz) e runners
+abaixo do protocolo 14 são recusados.
 
 ### Seed para testes locais
 
@@ -310,6 +310,44 @@ tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do han
 `get_card_handoff` e `update_card_handoff`. Requer runner com protocolo 5 ou superior. Decisões registradas em
 [`specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`](specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md) e
 [`specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`](specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md).
+
+### Veredito do agente
+
+Além do handoff, um agente pode terminar a resposta final com um **veredito** num bloco `<agent_status>` para
+sinalizar sucesso ou reprovação:
+
+```
+<agent_status>{"status":"success"}</agent_status>
+<agent_status>{"status":"error","reason":"O PR não cobre o requisito RF-03."}</agent_status>
+```
+
+- Vale o **último** bloco válido; sem bloco, a execução é tratada como `success`.
+- Um veredito de **erro** **interrompe a cadeia**: os passos seguintes são pulados, o card fica `failed` com
+  `last_error` igual ao motivo e o avanço automático é bloqueado.
+- O veredito de erro **tem precedência sobre o `<handoff>`**: não há retomada de handoff nem "Invalid handoff".
+- Um bloco inválido (JSON quebrado ou status desconhecido) é ignorado com o aviso `agent_status_invalid`.
+- O runner (qualquer harness) faz o parsing e reporta `outcome` (`success`/`error`) e `outcome_reason` no
+  `AGENT_RUN_FINISHED`; o motivo é truncado em 500 caracteres e tokens com cara de segredo são removidos.
+- Para reprocessar uma passada reprovada, use **Tentar novamente** (`retry_card`).
+
+### Coluna Review: Mapeador, Corretor e Juiz
+
+O fluxo de revisão de PR de um quadro (ex.: o quadro **AD**) encadeia três agentes globais, com escrita no
+repositório e modelo OpenRouter DeepSeek, na coluna de Review (`chain_previous=true` a partir do segundo):
+
+**[downstream][OR] PR writer** → **[downstream][OR] Review - Mapeador** → **[downstream][OR] Review - Corretor** → **[downstream][OR] Review - Juiz**
+
+- **Mapeador**: comenta no PR apenas os achados **novos**.
+- **Corretor**: corrige os achados, valida, commita `fix(review): …` e responde `Resolvido em <sha>`.
+- **Juiz**: relê o PR, roda a validação de novo, publica um único resumo `<!-- review-pass -->` e emite o
+  veredito: `success` quando aprova, `error` com o motivo em uma frase quando reprova.
+
+O critério de aprovação é não haver achado **crítica/alta/média** em aberto e a validação verde (ou só
+falhas comprovadamente pré-existentes). Após uma reprovação, **Tentar novamente** (`retry_card`) roda a
+passada de novo; o Mapeador pula os achados já resolvidos ou existentes. Para aplicar o fluxo a outro
+quadro, crie os três agentes (`create_agent(is_global=true, can_write=true)`) e ligue-os com `set_pipeline`
+na coluna de Review do quadro. Passo a passo em
+[`docs/flows/review-agents.md`](docs/flows/review-agents.md).
 
 ### Execução em paralelo e worktrees
 
@@ -654,7 +692,10 @@ Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e to
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
-`get_pipeline`, `get_global_settings`, `list_boards`. Discover: `list_ideas`,
+`get_pipeline`, `get_global_settings`, `list_boards`. As execuções devolvidas por `list_card_runs` e
+`get_card_chain` (cada passo em `latest_run`) expõem `outcome` (`success`, `error` ou `null`) e
+`outcome_reason` (o motivo do veredito de erro; `null` quando não há); execuções puladas e as anteriores à
+migração `0039` têm `outcome = null`. Discover: `list_ideas`,
 `get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
@@ -749,7 +790,7 @@ as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DIS
 nuvem). A versão 9 (épico 3a00a718, D5) traz o clone pelas propriedades do projeto: `CLONE_REQUEST` (nuvem → runner, sem
 credenciais), `CLONE_PROGRESS`, `CLONE_RESULT` e `REPO_STATS` (runner → nuvem); runners v8 recebem a orientação de
 atualizar e são fechados com `4426`
-([`specs/033-clone-from-project-settings/contracts/runner-protocol.md`](specs/033-clone-from-project-settings/contracts/runner-protocol.md)). Detalhes em
+([`specs/033-clone-from-project-settings/contracts/runner-protocol.md`](specs/033-clone-from-project-settings/contracts/runner-protocol.md)). A versão 14 traz o veredito do agente: `AGENT_RUN_FINISHED` passa a levar `outcome` (`success`/`error`) e `outcome_reason`, e o mínimo aceito (`MIN_RUNNER_PROTOCOL_VERSION`) sobe de 9 para 14 — runners abaixo disso são recusados no registro com close `4426` e a mensagem "Runner desatualizado: o servidor exige o protocolo 14. Atualize o agentic-runner e execute `agentic-runner setup`…". Atualize o runner junto com o backend (pacote `agentic-runner` 0.7.0). Detalhes em
 [`specs/029-epics-replace-deliveries/contracts/runner-protocol.md`](specs/029-epics-replace-deliveries/contracts/runner-protocol.md),
 [`specs/028-runner-worktree-jobs/contracts/runner-protocol.md`](specs/028-runner-worktree-jobs/contracts/runner-protocol.md) e em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e

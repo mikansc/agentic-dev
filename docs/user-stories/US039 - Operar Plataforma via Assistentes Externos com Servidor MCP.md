@@ -31,6 +31,11 @@
 - **Quando** a tool executa,
 - **Então** token `read` é recusado, tools destrutivas exigem `confirm=true` explícito e falhas HTTP são traduzidas em `ToolError` semântico `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`, `conflito` — incluindo `epic_card_already_exists`, `epic_card_agent_forbidden`, `epic_completion_blocked` e `epic_state`, `sem_permissao`, `nao_autenticado`, `indisponivel`).
 
+### CA04 - Visibilidade do veredito (`outcome` / `outcome_reason`) via MCP
+- **Dado** um assistente chamando `list_card_runs` ou `get_card_chain` (cada passo em `latest_run`),
+- **Quando** as execuções de um card são devolvidas,
+- **Então** cada execução traz `outcome` (`success`, `error` ou `null`) e `outcome_reason` (motivo do veredito de erro ou `null`), com execuções puladas e as anteriores à migração `0039` marcadas como `outcome = null`.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Todas as 66 tools delegam integralmente às rotas REST `/api/v1/*` (em processo via `ASGITransport` no modo HTTP ou HTTPS no `stdio`), garantindo 100% de consistência com regras de negócio, permissões do dono e validações.
 - **RN02:** Operações administrativas fora da v1 (excluir projeto/épico, gerenciar usuários, emitir/revogar tokens, operar clones/runners) permanecem restritas fora do MCP.

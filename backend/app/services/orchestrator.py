@@ -53,7 +53,7 @@ from app.models import (
     TechDecision,
     User,
 )
-from app.models.enums import JobKind
+from app.models.enums import AgentRunOutcome, JobKind
 from app.models.mixins import utcnow
 from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
 from app.schemas.handoff import HandoffContent
@@ -179,6 +179,28 @@ class _LogMeta:
     board_id: uuid.UUID
     column: str
     project_id: uuid.UUID
+
+
+# Mirrors the runner's default when a declared error carries no reason (verdict.py).
+DECLARED_ERROR_WITHOUT_REASON = "Agent declared error without a reason"
+
+
+def _derive_run_outcome(
+    status: AgentRunStatus, msg: AgentRunFinished
+) -> tuple[AgentRunOutcome | None, str | None]:
+    """The run's outcome and reason (feature 039, data-model.md): the declared verdict or, absent one,
+    the final status; skipped/cancelled runs stay NULL. The status wins over a declared success on a
+    failed run, and the reason is truncated to 500 as a guard."""
+    if status == AgentRunStatus.SUCCESS:
+        reason = msg.outcome_reason if msg.outcome == "success" and msg.outcome_reason else None
+        return AgentRunOutcome.SUCCESS, reason[:500] if reason else None
+    if status == AgentRunStatus.FAILED:
+        if msg.outcome == "error":
+            reason = msg.outcome_reason or DECLARED_ERROR_WITHOUT_REASON
+        else:
+            reason = msg.error or "Agent job failed"
+        return AgentRunOutcome.ERROR, reason[:500]
+    return None, None
 
 
 class Orchestrator:
@@ -1602,6 +1624,9 @@ class Orchestrator:
                 except ValidationError as exc:
                     run.status = AgentRunStatus.FAILED
                     run.error = f"Invalid handoff: {exc.errors()[0]['msg']}"
+            # Feature 039: record the declared verdict, else derive the outcome from the final status
+            # (status wins); the reason is truncated again here as a guard (data-model.md).
+            run.outcome, run.outcome_reason = _derive_run_outcome(run.status, msg)
             run.started_at = run.started_at or utcnow()
             run.finished_at = msg.finished_at or utcnow()
             await usage_service.record_usage_safely(session, run=run, run_status=msg.status, usage=msg.usage)

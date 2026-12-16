@@ -32,6 +32,17 @@ Cada card tem um tipo entre quatro chaves estáveis (os rótulos da interface es
   a omitir o campo; um payload de `update_card` só com `type` nulo é recusado pela validação de ao menos um
   campo.
 
+## Execuções: `outcome` e `outcome_reason`
+
+As execuções devolvidas por `list_card_runs` e por `get_card_chain` (cada passo em `latest_run`) reutilizam o
+mesmo `_run_view` e expõem dois campos novos, derivados do veredito do agente (`<agent_status>`):
+
+- `outcome`: `success`, `error` ou `null`.
+- `outcome_reason`: o motivo do veredito de erro (`string`) ou `null`.
+
+Execuções puladas (cadeia interrompida por um veredito de erro) e as anteriores à migração `0039` têm
+`outcome = null`.
+
 ## Teste manual
 
 Com o backend local rodando (`http://localhost:8000`) e um token gerado em **Configurações → Tokens de acesso** (`/settings/tokens`, no menu do avatar):

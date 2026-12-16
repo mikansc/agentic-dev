@@ -132,7 +132,7 @@ def test_runner_socket_and_health_stay_open(client: TestClient, anonymous_client
     assert anonymous_client.get("/health").json() == {"status": "ok"}
     with anonymous_client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 9}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 14}
         )
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
 

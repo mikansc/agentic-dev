@@ -16,7 +16,6 @@ from app.main import create_app
 from app.models import TaskCard
 from app.schemas.agents import StepSpec
 from app.schemas.ws_messages import (
-    MIN_RUNNER_PROTOCOL_VERSION,
     RUNNER_PROTOCOL_VERSION,
     DiscoverFinished,
     JobCancel,
@@ -101,7 +100,7 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 9})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 14})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
@@ -158,12 +157,24 @@ def test_protocol_3_runner_is_refused(client: TestClient) -> None:
         assert closed.value.code == 4426
 
 
-@pytest.mark.parametrize("version", range(MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION + 1))
-def test_runner_protocols_from_9_to_13_are_accepted(client: TestClient, version: int) -> None:
-    """v13 is additive: the minimum stays 9 and runners 9 to 13 all register (D3)."""
+def test_runner_on_protocol_13_is_refused(client: TestClient) -> None:
+    """Feature 039: a runner below 14 would ignore an error verdict, silently advancing a rejected PR (FR-027)."""
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        assert "project_id" not in register(ws, project["runner_token"], protocol_version=version)
+        ws.send_json(
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 13}
+        )
+        assert ws.receive_json()["detail"] == RUNNER_OUTDATED_DETAIL
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == 4426
+
+
+def test_runner_on_protocol_14_is_accepted(client: TestClient) -> None:
+    """v14 is the new minimum: runners at 14 register (feature 039, FR-027)."""
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as ws:
+        assert "project_id" not in register(ws, project["runner_token"], protocol_version=14)
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:
