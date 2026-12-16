@@ -25,6 +25,7 @@ from app.api.v1 import (
     discover,
     epics,
     github,
+    github_pat,
     harnesses,
     me,
     models,
@@ -163,8 +164,9 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> Response:
-        """FastAPI's 422, except that provider profile errors drop `input` and `ctx`: they would echo the token (D11)."""
-        if not request.url.path.startswith("/api/v1/provider-profiles"):
+        """FastAPI's 422, except on paths that receive secrets: `input` and `ctx` would echo the token."""
+        secret_paths = ("/api/v1/provider-profiles", "/api/v1/me/github-pat")
+        if not request.url.path.startswith(secret_paths):
             return await request_validation_exception_handler(request, exc)
         errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors})
@@ -185,6 +187,7 @@ def create_app() -> FastAPI:
         discover.router,
         cards.router,
         me.router,
+        github_pat.router,
         app_settings.router,
         tokens.router,
         auth.router,

@@ -225,6 +225,19 @@ class GitHubIssuesPermissionError(DomainError):
     code = "github_issues_permission_missing"
 
 
+class GitHubPatInvalidError(ValidationFailed):
+    """The personal GitHub token is invalid, belongs to another account or lacks the Classic `repo` scope (D2)."""
+
+    code = "github_pat_invalid"
+
+
+class GitHubPatRequiredError(ConflictError):
+    """No personal GitHub token is configured for the user, so their own account cannot be used (D2)."""
+
+    code = "github_pat_required"
+
+
+
 # ---------- restart / stop of one chain step (feature 016, research R10) ----------
 
 

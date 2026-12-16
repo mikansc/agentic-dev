@@ -58,6 +58,15 @@ class GitHubUser:
 
 
 @dataclass(frozen=True)
+class GitHubPatIdentity:
+    """Who a personal GitHub token belongs to, plus the metadata GitHub exposes about the token (D2)."""
+
+    user: GitHubUser
+    token_type: Literal["classic", "fine-grained"]
+    scopes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class GitHubEmail:
     email: str
     verified: bool
@@ -230,6 +239,26 @@ class GitHubClient:
     async def get_user(self, token: str) -> GitHubUser:
         data = await self._get_json(token, "/user")
         return GitHubUser(id=int(data["id"]), login=data["login"], name=data.get("name"), avatar_url=data.get("avatar_url"))
+
+    async def get_pat_identity(self, token: str) -> GitHubPatIdentity:
+        """Validates a personal token with GET /user and classifies it as Classic or Fine-grained.
+
+        Fine-grained tokens do not send `X-OAuth-Scopes`; Classic ones do (possibly empty), and `ghp_`
+        is the Classic prefix. A fine-grained token's permissions are only checked by GitHub on use.
+        """
+        response = await self._get(token, "/user")
+        if response.status_code != 200:
+            raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+        data = response.json()
+        scopes = tuple(scope.strip() for scope in response.headers.get("x-oauth-scopes", "").split(",") if scope.strip())
+        classic = "x-oauth-scopes" in response.headers or token.startswith("ghp_")
+        return GitHubPatIdentity(
+            user=GitHubUser(
+                id=int(data["id"]), login=data["login"], name=data.get("name"), avatar_url=data.get("avatar_url")
+            ),
+            token_type="classic" if classic else "fine-grained",
+            scopes=scopes,
+        )
 
     async def get_emails(self, token: str) -> list[GitHubEmail]:
         data = await self._get_json(token, "/user/emails", {"per_page": PAGE_SIZE})
