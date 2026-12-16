@@ -31,6 +31,11 @@
 - **Quando** um card entra em `status = "waiting_slot"`,
 - **Então** `GET .../slot-queue` e eventos `SLOT_QUEUE` atualizam em tempo real no card sua posição exata na fila única do projeto (`Aguardando vaga (Nº)`).
 
+### CA04 - Visibilidade do veredito (`outcome` / `outcome_reason`) nas execuções
+- **Dado** a aba **Respostas** (`GET /cards/{id}/runs`) ou a faixa `CardChain` (`GET /cards/{id}/chain`, cada passo em `latest_run`),
+- **Quando** o agente termina com um veredito (`<agent_status>`),
+- **Então** cada execução exibe `outcome` (`success`, `error` ou `null`) e `outcome_reason` (o motivo do veredito de erro), com execuções puladas e as anteriores à migração `0039` marcadas como `outcome = null`.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Mudanças de estado no orquestrador são sempre comitadas antes do broadcast WebSocket correspondente.
 - **RN02:** A fila `slot-queue` segue ordem FIFO (`queued_at`) unificada por usuário/projeto entre todos os quadros e jobs de preparação de épicos (`prepare`, `update_adrs`, `generate_cards`).

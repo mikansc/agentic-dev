@@ -31,6 +31,11 @@
 - **Quando** desliga `agentic_execution` na fila ou aciona **Executar agentes** (`run`) / **Tentar novamente** (`retry`),
 - **Então** desligar a flag na fila retira o card imediatamente voltando a `idle`; `run` reivindica `idle -> queued` via CAS sem ligar disparos automáticos futuros; e `retry` reexecuta a cadeia desde `0` limpando qualquer `resume_step_index`.
 
+### CA04 - Parada da cadeia por veredito de erro do agente
+- **Dado** um passo cujo agente termina a resposta com `<agent_status>{"status":"error","reason":"…"}</agent_status>`,
+- **Quando** o `AGENT_RUN_FINISHED` chega ao backend com `outcome = "error"`,
+- **Então** a cadeia é interrompida, os passos seguintes não executam, o card fica `failed` com `last_error` igual ao motivo (`outcome_reason`, truncado em 500 caracteres) e o `auto_advance` é bloqueado; para reprocessar, o usuário roda **Tentar novamente** (`retry`).
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry` e `restart_step` executam sempre que solicitados pelo usuário, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false` e controles ocultos no `LogViewer`).
 - **RN02:** Reinícios parciais (`start_index > 0`) nunca reenviam o handoff da coluna anterior, pois este pertence exclusivamente ao passo `0`.

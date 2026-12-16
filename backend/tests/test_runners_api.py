@@ -206,7 +206,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
         )
         sync_runner(ws)
         [runner] = _mine(client)
-        assert runner["protocol_version"] == 13
+        assert runner["protocol_version"] == 14
         assert runner["total_size_bytes"] == 5000
         assert runner["removed_projects"] == []
         [entry] = runner["projects"]
@@ -227,6 +227,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
 
 
 def test_can_delete_requires_protocol_eleven(client: TestClient) -> None:
+    """A machine recorded below v11 cannot be asked to delete its clone (min is 14 now)."""
     project = make_project(client)
     token = issue_token(client)["token"]
     with client.websocket_connect("/ws/runners") as ws:
@@ -237,11 +238,15 @@ def test_can_delete_requires_protocol_eleven(client: TestClient) -> None:
                 "runner_name": "v10",
                 "repos": ["acme/demo"],
                 "harnesses": ["claude"],
-                "protocol_version": 10,
+                "protocol_version": 14,
             }
         )
-        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        reply = ws.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED"
         assert ws.receive_json()["type"] == "WORKTREE_SYNC"
+        conn = manager.get_runner(uuid.UUID(str(reply["runner_id"])))
+        assert conn is not None
+        conn.protocol_version = 10
         [runner] = _mine(client)
         assert runner["protocol_version"] == 10
         assert runner["projects"][0]["can_delete"] is False

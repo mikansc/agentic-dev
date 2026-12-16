@@ -1,0 +1,109 @@
+[
+  {
+    "name": "success_block",
+    "output": "Done.\n<agent_status>{\"status\":\"success\"}</agent_status>",
+    "kind": "ok",
+    "status": "success",
+    "reason": null
+  },
+  {
+    "name": "success_with_reason",
+    "output": "<agent_status>{\"status\":\"success\",\"reason\":\"all checks green\"}</agent_status>",
+    "kind": "ok",
+    "status": "success",
+    "reason": "all checks green"
+  },
+  {
+    "name": "error_with_reason",
+    "output": "Problems found.\n<agent_status>{\"status\":\"error\",\"reason\":\"2 critical findings are still open\"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason": "2 critical findings are still open"
+  },
+  {
+    "name": "error_without_reason",
+    "output": "<agent_status>{\"status\":\"error\"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason": "Agent declared error without a reason"
+  },
+  {
+    "name": "error_blank_reason",
+    "output": "<agent_status>{\"status\":\"error\",\"reason\":\"   \"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason": "Agent declared error without a reason"
+  },
+  {
+    "name": "two_blocks_last_wins",
+    "output": "<agent_status>{\"status\":\"success\"}</agent_status>\nmore\n<agent_status>{\"status\":\"error\",\"reason\":\"later error\"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason": "later error"
+  },
+  {
+    "name": "multiline_block",
+    "output": "<agent_status>\n{\n  \"status\": \"error\",\n  \"reason\": \"needs fixes\"\n}\n</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason": "needs fixes"
+  },
+  {
+    "name": "reason_trimmed",
+    "output": "<agent_status>{\"status\":\"error\",\"reason\":\"  spaced  \"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason": "spaced"
+  },
+  {
+    "name": "long_reason_truncated",
+    "output": "<agent_status>{\"status\":\"error\",\"reason\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason_length": 500
+  },
+  {
+    "name": "secret_like_token_redacted",
+    "output": "<agent_status>{\"status\":\"error\",\"reason\":\"leaked ghp_0123456789abcdefghijklmnopqrstuvwx token\"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason_contains": ["***"],
+    "reason_not_contains": ["ghp_0123456789abcdefghijklmnopqrstuvwx"]
+  },
+  {
+    "name": "fenced_example_then_real_block",
+    "output": "Example of the format:\n```text\n<agent_status>{\"status\":\"success\"}</agent_status>\n```\nThe real answer:\n<agent_status>{\"status\":\"error\",\"reason\":\"blocked by failing tests\"}</agent_status>",
+    "kind": "ok",
+    "status": "error",
+    "reason": "blocked by failing tests"
+  },
+  {
+    "name": "no_block",
+    "output": "Done, everything is fine.",
+    "kind": "absent"
+  },
+  {
+    "name": "invalid_json",
+    "output": "<agent_status>{status: 'success'}</agent_status>",
+    "kind": "invalid",
+    "detail_contains": "JSON"
+  },
+  {
+    "name": "unknown_status",
+    "output": "<agent_status>{\"status\":\"maybe\"}</agent_status>",
+    "kind": "invalid",
+    "detail_contains": "unknown status"
+  },
+  {
+    "name": "not_an_object",
+    "output": "<agent_status>[1, 2]</agent_status>",
+    "kind": "invalid",
+    "detail_contains": "object"
+  },
+  {
+    "name": "reason_not_a_string",
+    "output": "<agent_status>{\"status\":\"error\",\"reason\":42}</agent_status>",
+    "kind": "invalid",
+    "detail_contains": "reason"
+  }
+]

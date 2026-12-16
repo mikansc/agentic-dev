@@ -137,6 +137,14 @@ class AgentRunStatus(StrEnum):
     SKIPPED = "skipped"
 
 
+class AgentRunOutcome(StrEnum):
+    """What the platform saw of a finished run (feature 039): the declared verdict or, absent one, the
+    run status. NULL for skipped/cancelled runs and for rows created before migration 0039."""
+
+    SUCCESS = "success"
+    ERROR = "error"
+
+
 class UsageState(StrEnum):
     """How much of an execution's Claude usage is known (feature 020, ADR-0013)."""
 

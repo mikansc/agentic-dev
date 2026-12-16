@@ -1,0 +1,80 @@
+"""extract_verdict / VERDICT_INSTRUCTION (feature 039, research R3, contracts/runner-protocol.md).
+
+The cases in fixtures/verdict_cases.json have no backend copy: the cloud never parses the block, it
+receives the already-parsed `outcome`/`outcome_reason`, so no parity check is needed.
+"""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentic_runner.verdict import (
+    DEFAULT_ERROR_REASON,
+    VerdictError,
+    extract_verdict,
+    redact_secret_like,
+)
+
+CASES: list[dict[str, Any]] = json.loads((Path(__file__).parent / "fixtures" / "verdict_cases.json").read_text())
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_shared_cases(case: dict[str, Any]) -> None:
+    if case["kind"] == "absent":
+        assert extract_verdict(case["output"]) is None
+        return
+    if case["kind"] == "invalid":
+        with pytest.raises(VerdictError) as excinfo:
+            extract_verdict(case["output"])
+        assert case["detail_contains"] in str(excinfo.value)
+        return
+    verdict = extract_verdict(case["output"])
+    assert verdict is not None
+    assert verdict.status == case["status"]
+    if "reason" in case:
+        assert verdict.reason == case["reason"]
+    if "reason_length" in case:
+        assert verdict.reason is not None and len(verdict.reason) == case["reason_length"]
+    for fragment in case.get("reason_contains", []):
+        assert fragment in (verdict.reason or "")
+    for fragment in case.get("reason_not_contains", []):
+        assert fragment not in (verdict.reason or "")
+
+
+def test_error_without_reason_uses_the_default_text() -> None:
+    verdict = extract_verdict('<agent_status>{"status":"error"}</agent_status>')
+    assert verdict is not None and verdict.reason == DEFAULT_ERROR_REASON
+
+
+def test_last_valid_block_wins_even_with_a_later_invalid_one() -> None:
+    output = (
+        '<agent_status>{"status":"error","reason":"real"}</agent_status>'
+        "<agent_status>not json</agent_status>"
+    )
+    verdict = extract_verdict(output)
+    assert verdict is not None and verdict.reason == "real"
+
+
+def test_invalid_block_ignored_when_no_valid_one_exists() -> None:
+    with pytest.raises(VerdictError):
+        extract_verdict("<agent_status>not json</agent_status>")
+
+
+def test_long_reason_is_truncated_and_secret_redacted() -> None:
+    long_secret = "sk-" + "a" * 40
+    verdict = extract_verdict(f'<agent_status>{{"status":"error","reason":"{long_secret} {"z" * 600}"}}</agent_status>')
+    assert verdict is not None and verdict.reason is not None
+    assert len(verdict.reason) == 500
+    assert long_secret not in verdict.reason
+    assert "***" in verdict.reason
+
+
+def test_redact_secret_like_covers_common_tokens() -> None:
+    text = "ghp_0123456789abcdefghijklmnopqrstuvwx and AKIAABCDEFGHIJKLMNOP and agd_pat_abcdef123"
+    redacted = redact_secret_like(text)
+    assert "ghp_0123456789abcdefghijklmnopqrstuvwx" not in redacted
+    assert "AKIAABCDEFGHIJKLMNOP" not in redacted
+    assert "agd_pat_abcdef123" not in redacted
+    assert redacted.count("***") == 3

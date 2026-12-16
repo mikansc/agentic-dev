@@ -37,7 +37,9 @@
 - **FA01 - Transporte Local por `stdio` (`agentic-mcp`):**
   1. Clientes que aceitam apenas executáveis locais (ex.: Claude Desktop) iniciam `agentic-mcp` com `AGENTIC_MCP_URL` e `AGENTIC_MCP_TOKEN` (`AGENTIC_MCP_TIMEOUT` padrão 15s), realizando chamadas HTTP de saída para `/api/v1`.
   2. Se `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN` não estiverem definidos, o servidor inicia normalmente e devolve `nao_autenticado` em todas as tools orientando como configurar.
-- **FA02 - Endpoint HTTP desativado:**
+- **FA02 - Leitura de execuções com veredito (`list_card_runs` / `get_card_chain`):**
+  1. As execuções devolvidas por `list_card_runs` e por `get_card_chain` (cada passo em `latest_run`) trazem `outcome` (`success`, `error` ou `null`) e `outcome_reason` (motivo do veredito de erro ou `null`); execuções puladas e as anteriores à migração `0039` têm `outcome = null`.
+- **FA03 - Endpoint HTTP desativado:**
   1. Quando `AGENTIC_MCP_HTTP_ENABLED=false`, `AuthMiddleware` responde `404` em `/mcp`.
 
 ## 7. Fluxos de Exceção e Erros

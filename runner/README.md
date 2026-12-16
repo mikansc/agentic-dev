@@ -48,6 +48,18 @@ dele: cada CLI usa o login local da máquina.
 Comando personalizado na inicialização (`--agent-command` / `AGENTIC_AGENT_COMMAND`) vale **somente** para o
 `claude`: passos de outros harnesses usam o adaptador do próprio CLI, sem o template do Claude.
 
+## Veredito do agente
+
+Assim como o bloco `<handoff>`, o agente pode terminar a resposta final com um **veredito** num bloco
+`<agent_status>{"status":"success"}</agent_status>` ou `<agent_status>{"status":"error","reason":"…"}</agent_status>`.
+O runner faz o parsing (em qualquer harness), valida o bloco e o reporta ao backend:
+
+- Vale o **último** bloco válido; sem bloco, a execução é tratada como `success`.
+- O veredito de erro **tem precedência sobre o `<handoff>`**: não há retomada de handoff nem "Invalid handoff".
+- Um bloco inválido (JSON quebrado ou status desconhecido) é ignorado com o aviso `agent_status_invalid`.
+- O `AGENT_RUN_FINISHED` passa a levar `outcome` (`success`/`error`) e `outcome_reason`; o motivo é truncado em
+  500 caracteres e tokens com cara de segredo são removidos.
+
 ## `setup`
 
 ```bash
@@ -144,12 +156,15 @@ O `setup`, ao reiniciar o runner com a nova configuração, cancela os jobs em a
 
 ```bash
 uv run agentic-runner version
-# 0.4.0
+# 0.7.0
 ```
 
 Mostra a versão instalada do runner, a mesma que aparece no `status` e no registro da máquina. A versão vem
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
+
+O runner fala o protocolo 14; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
+recusados no registro (close `4426`). Atualize com `uv sync` e rode `agentic-runner setup`.
 
 ## Pasta do runner
 

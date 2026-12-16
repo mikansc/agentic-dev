@@ -36,10 +36,11 @@ PROJECT_ID = uuid.uuid4()
 REQUEST_ID = uuid.uuid4()
 
 
-def test_protocol_is_13_and_still_accepts_v9() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 13
-    # v9–v12 runners stay connected: only the minimum decides the refusal (D1); v13 is additive (D3).
-    assert MIN_RUNNER_PROTOCOL_VERSION == 9
+def test_protocol_is_14_and_raises_the_minimum() -> None:
+    assert RUNNER_PROTOCOL_VERSION == 14
+    # Feature 039: the agent verdict needs v14, so the minimum rises to 14 and older runners are refused
+    # with 4426 (FR-027); this supersedes the v9 minimum asserted here before.
+    assert MIN_RUNNER_PROTOCOL_VERSION == 14
 
 
 def test_clone_delete_serializes_with_and_without_optional_repo_url() -> None:
@@ -210,23 +211,20 @@ def _register(ws: Any, token: str, version: int, repos: list[str]) -> dict[str, 
     return reply
 
 
-@pytest.mark.parametrize(("version", "supported"), [(9, False), (10, False), (11, True)])
-def test_registration_keeps_v9_and_v10_and_records_the_deletion_capability(
-    client: TestClient, version: int, supported: bool
-) -> None:
+def test_registration_at_the_minimum_records_the_deletion_capability(client: TestClient) -> None:
     project = make_project(client)
     token = issue_token(client)["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        reply = _register(ws, token, version, ["acme/demo"])
+        reply = _register(ws, token, RUNNER_PROTOCOL_VERSION, ["acme/demo"])
         conn = manager.get_runner(uuid.UUID(str(reply["runner_id"])))
         assert conn is not None
-        assert conn.protocol_version == version
-        assert conn.supports_clone_delete is supported
+        assert conn.protocol_version == RUNNER_PROTOCOL_VERSION
+        assert conn.supports_clone_delete is True
         assert conn.serves(uuid.UUID(project["id"]))
 
 
-@pytest.mark.parametrize("version", [9, 10])
-def test_v9_and_v10_runners_keep_running_card_jobs(client: TestClient, version: int) -> None:
+@pytest.mark.parametrize("version", [14])
+def test_runner_at_the_minimum_keeps_running_card_jobs(client: TestClient, version: int) -> None:
     project = make_project(client)
     make_chain(client, project["id"], ("Dev",))
     card = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix login"}).json()
@@ -241,8 +239,8 @@ def test_v9_and_v10_runners_keep_running_card_jobs(client: TestClient, version: 
         assert (dispatch["project_id"], dispatch["task_id"]) == (project["id"], card["id"])
 
 
-@pytest.mark.parametrize("version", [9, 10])
-def test_v9_and_v10_runners_keep_answering_clone_requests(client: TestClient, version: int) -> None:
+@pytest.mark.parametrize("version", [14])
+def test_runner_at_the_minimum_keeps_answering_clone_requests(client: TestClient, version: int) -> None:
     project = make_project(client)
     token = issue_token(client)["token"]
     with client.websocket_connect("/ws/runners") as ws:
@@ -274,7 +272,7 @@ def test_clone_delete_result_over_the_socket_resolves_the_reserved_future(client
     token = issue_token(client)["token"]
     request_id = uuid.uuid4()
     with client.websocket_connect("/ws/runners") as ws:
-        reply = _register(ws, token, 11, [])
+        reply = _register(ws, token, RUNNER_PROTOCOL_VERSION, [])
         runner_id = uuid.UUID(str(reply["runner_id"]))
 
         async def reserve(session: AsyncSession) -> asyncio.Future[CloneDeleteResult]:

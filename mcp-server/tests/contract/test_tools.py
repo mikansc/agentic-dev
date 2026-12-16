@@ -899,14 +899,25 @@ async def test_kanban_board_filters_by_column_and_sorts(mcp: Client, mock_api: M
 async def test_card_runs_are_chronological(mcp: Client, mock_api: MockApi) -> None:
     # The API lists the most recent job first, steps in order within each job.
     runs = [
-        {"job_id": "new", "step_index": 0, "agent_snapshot": {"name": "Reviewer"}, "output": "c"},
-        {"job_id": "old", "step_index": 0, "agent_snapshot": {"name": "Dev"}, "output": "a"},
-        {"job_id": "old", "step_index": 1, "agent_snapshot": {"name": "QA"}, "output": "b"},
+        {"job_id": "new", "step_index": 0, "agent_snapshot": {"name": "Reviewer"}, "output": "c", "outcome": "success"},
+        {
+            "job_id": "old",
+            "step_index": 0,
+            "agent_snapshot": {"name": "Dev"},
+            "output": "a",
+            "outcome": "error",
+            "outcome_reason": "blocked",
+        },
+        {"job_id": "old", "step_index": 1, "agent_snapshot": {"name": "QA"}, "output": "b", "outcome": None, "outcome_reason": None},
     ]
     mock_api.respond(f"GET /cards/{C}/runs", runs)
     _, text = await call(mcp, "list_card_runs", {"card_id": C})
     items = json.loads(text)["items"]
     assert [(r["agent"], r["response"]) for r in items] == [("Dev", "a"), ("QA", "b"), ("Reviewer", "c")]
+    # Feature 039: the outcome and reason travel through `_run_view` (failed run, legacy null, success).
+    assert (items[0]["outcome"], items[0]["outcome_reason"]) == ("error", "blocked")
+    assert items[1]["outcome"] is None and items[1]["outcome_reason"] is None
+    assert items[2]["outcome"] == "success"
 
 
 async def test_card_logs_paginate_and_flag_older_lines(mcp: Client, mock_api: MockApi) -> None:
@@ -1059,7 +1070,14 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
                 "step_index": 0,
                 "agent_id": A,
                 "can_restart": True,
-                "latest_run": {"job_id": "j", "agent_snapshot": {"name": "Dev"}, "output": "ok", "status": "failed"},
+                "latest_run": {
+                    "job_id": "j",
+                    "agent_snapshot": {"name": "Dev"},
+                    "output": "ok",
+                    "status": "failed",
+                    "outcome": "error",
+                    "outcome_reason": "blocked",
+                },
             },
             {"step_index": 1, "agent_id": "a2", "can_restart": False, "latest_run": None},
         ],
@@ -1068,6 +1086,7 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
     _, text = await call(mcp, "get_card_chain", {"card_id": C})
     steps = json.loads(text)["steps"]
     assert (steps[0]["latest_run"]["agent"], steps[0]["latest_run"]["response"]) == ("Dev", "ok")
+    assert (steps[0]["latest_run"]["outcome"], steps[0]["latest_run"]["outcome_reason"]) == ("error", "blocked")
     assert steps[1]["latest_run"] is None
 
 

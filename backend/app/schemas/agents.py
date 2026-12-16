@@ -13,7 +13,7 @@ from pydantic import (
 )
 from sqlalchemy import inspect as sa_inspect
 
-from app.models.enums import AgentRunStatus, ModelHarness, PipelineScope
+from app.models.enums import AgentRunOutcome, AgentRunStatus, ModelHarness, PipelineScope
 from app.schemas.model_catalog import ModelRef
 from app.schemas.usage import RunUsageRead
 
@@ -220,6 +220,10 @@ class AgentRunRead(BaseModel):
     warnings: list[RunWarning]
     status: AgentRunStatus
     error: str | None
+    # Feature 039: the platform's outcome/reason for the run (declared verdict or derived); NULL for
+    # skipped/cancelled runs and rows created before migration 0039.
+    outcome: AgentRunOutcome | None = None
+    outcome_reason: str | None = None
     started_at: datetime | None
     finished_at: datetime | None
     # Claude usage (feature 020): only when the query loaded it, else None.

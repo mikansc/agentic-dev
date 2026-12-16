@@ -33,6 +33,7 @@ Sucesso significa transformar trabalho de engenharia em um fluxo rastreável, se
   - Conversas iterativas de refinamento (*grilling*) com bloqueio do chat livre enquanto houver perguntas estruturadas pendentes e retomada de sessão (`--resume`) entre turnos.
   - Múltiplos quadros Kanban por projeto com prefixos imutáveis (ex.: `SPEC-7`), colunas fixas de entrada/saída (`Backlog` e `Production`) e até 12 colunas configuráveis com cadeias de agentes, `auto_advance`, parada/reinício por passo da cadeia e produção/consumo de `<handoff>`.
   - Execução paralela isolada em git worktrees dedicadas por card, épico e conversa (`<data-dir>/worktrees/<projeto>/...`), com fila única por projeto (`Aguardando vaga`) e comando opcional de setup de worktree.
+  - Veredito do agente em bloco `<agent_status>` (`success`/`error` com motivo) que interrompe a cadeia e o avanço automático em caso de erro, com precedência sobre o `<handoff>`; fluxo de revisão de PR encadeando os agentes **Mapeador → Corretor → Juiz** na coluna de Review.
   - Painel de consumo por projeto (`/projects/<id>/settings/usage`) com cartões, série temporal empilhada, quebra por agente/versão e por modelo, além de relatórios imutáveis (`report_snapshot`) imprimíveis em PDF para épicos arquivados.
 
 ## Capabilities and Constraints

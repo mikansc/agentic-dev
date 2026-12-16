@@ -6,7 +6,7 @@ from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, In
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import AgentRunStatus, ModelHarness, PipelineScope
+from app.models.enums import AgentRunOutcome, AgentRunStatus, ModelHarness, PipelineScope
 from app.models.mixins import Timestamps, UUIDPrimaryKey
 from app.models.model_catalog import ModelCatalogEntry
 from app.models.types import JSONType, str_enum
@@ -164,6 +164,10 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     warnings: Mapped[list[dict[str, str]]] = mapped_column(JSONType, default=list)
     status: Mapped[AgentRunStatus] = mapped_column(str_enum(AgentRunStatus), default=AgentRunStatus.PENDING)
     error: Mapped[str | None] = mapped_column(Text, default=None)
+    # Feature 039: what the platform saw of the run when it finished (the declared verdict, or derived
+    # from the status). NULL for skipped/cancelled runs and for rows created before migration 0039.
+    outcome: Mapped[AgentRunOutcome | None] = mapped_column(str_enum(AgentRunOutcome), default=None)
+    outcome_reason: Mapped[str | None] = mapped_column(Text, default=None)
     # Feature 027: the validated handoff the last step of a producing column returned (it becomes a
     # CardHandoff version only if the job succeeds), and the version step 0 received. The latter is a
     # plain reference: card_handoffs already points here, and both only go away with the card.

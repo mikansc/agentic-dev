@@ -17,6 +17,7 @@ from agentic_runner.executor import (
 )
 from agentic_runner.handoff import HANDOFF_INSTRUCTION
 from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
+from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import PROJECT_ID, Recorder, card_job, git
 
 CONTENT = {"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"], "risks": []}
@@ -153,7 +154,9 @@ def test_instruction_only_for_the_last_step_of_a_producing_column() -> None:
     job = card_job([{"name": "A"}, {"name": "B"}], produce_handoff=True)
     first, last = job["steps"]
     assert HANDOFF_INSTRUCTION not in build_card_prompt(job, first)
-    assert build_card_prompt(job, last).endswith(HANDOFF_INSTRUCTION)
+    last_prompt = build_card_prompt(job, last)
+    assert HANDOFF_INSTRUCTION in last_prompt
+    assert last_prompt.endswith(VERDICT_INSTRUCTION)
 
 
 def test_consumed_handoff_only_for_step_zero() -> None:
