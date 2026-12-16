@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { projectPath, RUNNER_PATH, SETTINGS_PATH } from '../../routes/paths';
+import { NOTES_LABEL, NOTES_PATH, projectPath, RUNNER_PATH, SETTINGS_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
 import { Backdrop, Dialog, ListboxOption, Text } from '../ui';
 import { useShell } from './ShellContext';
@@ -52,6 +52,7 @@ interface Props {
 
 const NAV_ITEMS: PaletteItem[] = [
   { id: 'nav-home', kind: 'navigation', label: 'Início', hint: null, to: '/' },
+  { id: 'nav-notes', kind: 'navigation', label: NOTES_LABEL, hint: null, to: NOTES_PATH },
   { id: 'nav-runner', kind: 'navigation', label: 'Runner', hint: null, to: RUNNER_PATH },
   { id: 'nav-settings', kind: 'navigation', label: 'Configurações', hint: null, to: SETTINGS_PATH },
 ];

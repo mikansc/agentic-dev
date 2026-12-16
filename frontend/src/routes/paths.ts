@@ -35,6 +35,16 @@ export function isRunnerPath(pathname: string): boolean {
   return pathname === RUNNER_PATH || pathname.startsWith(`${RUNNER_PATH}/`);
 }
 
+/**
+ * The user's personal notes (epic bc12fa44, D6): an app-level page, not a project section.
+ */
+export const NOTES_PATH = '/notes';
+export const NOTES_LABEL = 'Notas';
+
+export function isNotesPath(pathname: string): boolean {
+  return pathname === NOTES_PATH || pathname.startsWith(`${NOTES_PATH}/`);
+}
+
 /** Instance-wide settings, in the settings area. */
 export const GLOBAL_SETTINGS_PATH = '/settings/globals';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';

@@ -46,6 +46,11 @@ import type {
   AuditEventPage,
   Me,
   ModelInput,
+  Note,
+  NoteCreate,
+  NoteListParams,
+  NotePage,
+  NoteUpdate,
   ProviderProfile,
   ProviderProfileCreate,
   ProviderProfileUpdate,
@@ -419,4 +424,21 @@ export const api = {
   closeIdea: (ideaId: string) => data<Idea>(http.post(`/ideas/${ideaId}/close`)),
   confirmIdea: (ideaId: string, body: IdeaConfirm) => data<IdeaConfirmed>(http.post(`/ideas/${ideaId}/confirm`, body)),
   discardIdea: (ideaId: string) => data<Idea>(http.post(`/ideas/${ideaId}/discard`)),
+
+  // Personal notes (/api/v1/notes, epic bc12fa44, D3).
+  listNotes: (params: NoteListParams = {}) => {
+    const clean: Record<string, string | number | boolean> = {};
+    if (params.status) clean.status = params.status;
+    if (params.project_id) clean.project_id = params.project_id;
+    if (params.unassigned_only) clean.unassigned_only = true;
+    if (params.include_unassigned) clean.include_unassigned = true;
+    if (params.limit !== undefined) clean.limit = params.limit;
+    if (params.offset !== undefined) clean.offset = params.offset;
+    return data<NotePage>(http.get('/notes', { params: clean }));
+  },
+  getNote: (noteId: string) => data<Note>(http.get(`/notes/${noteId}`)),
+  createNote: (body: NoteCreate) => data<Note>(http.post('/notes', body)),
+  updateNote: (noteId: string, body: NoteUpdate) => data<Note>(http.patch(`/notes/${noteId}`, body)),
+  archiveNote: (noteId: string) => data<Note>(http.post(`/notes/${noteId}/archive`)),
+  reopenNote: (noteId: string) => data<Note>(http.post(`/notes/${noteId}/reopen`)),
 };
