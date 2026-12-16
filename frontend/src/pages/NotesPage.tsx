@@ -53,13 +53,15 @@ export function NotesPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.notes }),
   });
 
-  async function runNoteAction(noteId: string, action: () => Promise<unknown>) {
+  async function runNoteAction(noteId: string, action: () => Promise<unknown>): Promise<boolean> {
     setBusyNoteId(noteId);
     setActionError(null);
     try {
       await action();
+      return true;
     } catch (error) {
       setActionError(getApiErrorMessage(error));
+      return false;
     } finally {
       setBusyNoteId(null);
     }

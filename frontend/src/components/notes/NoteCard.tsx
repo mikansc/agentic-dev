@@ -8,7 +8,7 @@ interface NoteCardProps {
   projects: Project[];
   projectName?: string;
   isBusy: boolean;
-  onUpdate: (noteId: string, body: NoteUpdate) => Promise<unknown>;
+  onUpdate: (noteId: string, body: NoteUpdate) => Promise<boolean>;
   onArchive: (noteId: string) => Promise<unknown>;
   onReopen: (noteId: string) => Promise<unknown>;
 }
@@ -47,11 +47,13 @@ export function NoteCard({
       return;
     }
     setValidationError(null);
-    await onUpdate(note.id, {
+    const saved = await onUpdate(note.id, {
       text: result.text,
       project_id: draftProjectId || null,
     });
-    setEditing(false);
+    if (saved) {
+      setEditing(false);
+    }
   }
 
   const formattedDate = new Date(note.updated_at).toLocaleString('pt-BR', {

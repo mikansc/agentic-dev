@@ -15,7 +15,7 @@ interface NotesListProps {
   busyNoteId?: string | null;
   onLoadMore: () => void;
   onRetry: () => void;
-  onUpdate: (noteId: string, body: NoteUpdate) => Promise<unknown>;
+  onUpdate: (noteId: string, body: NoteUpdate) => Promise<boolean>;
   onArchive: (noteId: string) => Promise<unknown>;
   onReopen: (noteId: string) => Promise<unknown>;
 }
