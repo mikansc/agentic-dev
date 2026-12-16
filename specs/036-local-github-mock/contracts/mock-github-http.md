@@ -102,9 +102,33 @@ Todos os endpoints REST abaixo exigem header `Authorization: Bearer <token>` com
 ### `GET /user/installations`
 
 - **Query Parameters**: `page` (default `1`), `per_page` (default `100`).
-- **Resposta `200 OK`**:
-  - Para `page == 1`: `{"total_count": 1, "installations": [{"id": 1}]}`
-  - Para `page > 1`: `{"total_count": 1, "installations": []}`
+- **Resposta `200 OK`**: lista paginada de instalações. Sem `installations` no fixture, retorna uma organização padrão:
+  ```json
+  {
+    "total_count": 1,
+    "installations": [
+      {
+        "id": 1,
+        "account": {"login": "mock-org", "avatar_url": null, "type": "Organization"},
+        "target_type": "Organization",
+        "repository_selection": "all",
+        "permissions": {
+          "administration": "write",
+          "contents": "write",
+          "issues": "read",
+          "metadata": "read"
+        }
+      }
+    ]
+  }
+  ```
+  Com `installations` no fixture (`AGENTIC_MOCK_GITHUB_FIXTURE`), cada entrada vira uma instalação com:
+  - `id`: inteiro positivo informado ou posição 1-based no fixture;
+  - `account.login`, `account.avatar_url` e `account.type = target_type`;
+  - `target_type`: `"Organization"` (padrão) ou `"User"`;
+  - `repository_selection`: `"all"` (padrão) ou `"selected"`;
+  - `permissions`: objeto opcional; quando omitido no fixture, a chave também é omitida da resposta.
+  `total_count` é o total de instalações configuradas e `page`/`per_page` paginam a lista.
 
 ### `GET /user/installations/{installation_id}/repositories`
 
