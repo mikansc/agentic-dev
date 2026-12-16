@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
@@ -16,6 +17,27 @@ class GitHubRepositoryList(BaseModel):
     # Where to install or configure the App when a repository is missing from the list.
     install_url: str
     truncated: bool
+
+
+class GitHubPersonalOwner(BaseModel):
+    login: str
+    pat_configured: bool
+    pat_updated_at: datetime | None
+
+
+class GitHubOrganizationOwner(BaseModel):
+    login: str
+    avatar_url: str | None
+    repository_selection: str | None
+    # None when GitHub did not send the installation permissions.
+    can_create_repositories: bool | None
+
+
+class GitHubOwnerList(BaseModel):
+    personal: GitHubPersonalOwner
+    organizations: list[GitHubOrganizationOwner]
+    install_url: str
+    github_authorization_required: bool
 
 
 class RepositoryAccess(BaseModel):

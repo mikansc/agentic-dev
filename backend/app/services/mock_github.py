@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -77,12 +77,26 @@ class MockIssueFixture(BaseModel):
     html_url: str | None = None
 
 
+class MockInstallationFixture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Defaults to the entry's 1-based position when omitted.
+    id: int | None = Field(default=None, ge=1)
+    login: str = Field(min_length=1)
+    avatar_url: str | None = None
+    repository_selection: Literal["all", "selected"] = "all"
+    target_type: Literal["Organization", "User"] = "Organization"
+    # Omitted permissions make the owners endpoint report `can_create_repositories: null`.
+    permissions: dict[str, str] | None = None
+
+
 class MockGitHubFixture(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     repositories: list[MockRepoFixture] = Field(default_factory=list)
     labels: dict[str, list[str]] = Field(default_factory=dict)
     issues: dict[str, list[MockIssueFixture]] = Field(default_factory=dict)
+    installations: list[MockInstallationFixture] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -232,6 +246,45 @@ async def _collect_repositories() -> dict[str, dict[str, Any]]:
     return repos
 
 
+DEFAULT_MOCK_ORGANIZATION = "mock-org"
+DEFAULT_MOCK_INSTALLATION_PERMISSIONS: dict[str, str] = {
+    "administration": "write",
+    "contents": "write",
+    "issues": "read",
+    "metadata": "read",
+}
+
+
+def _fixture_installation_payloads() -> list[dict[str, Any]]:
+    fixture = load_mock_fixture()
+    if not fixture.installations:
+        return [
+            {
+                "id": 1,
+                "account": {"login": DEFAULT_MOCK_ORGANIZATION, "avatar_url": None, "type": "Organization"},
+                "target_type": "Organization",
+                "repository_selection": "all",
+                "permissions": dict(DEFAULT_MOCK_INSTALLATION_PERMISSIONS),
+            }
+        ]
+    payloads: list[dict[str, Any]] = []
+    for index, entry in enumerate(fixture.installations):
+        payload: dict[str, Any] = {
+            "id": entry.id if entry.id is not None else index + 1,
+            "account": {
+                "login": entry.login,
+                "avatar_url": entry.avatar_url,
+                "type": entry.target_type,
+            },
+            "target_type": entry.target_type,
+            "repository_selection": entry.repository_selection,
+        }
+        if entry.permissions is not None:
+            payload["permissions"] = dict(entry.permissions)
+        payloads.append(payload)
+    return payloads
+
+
 def _fixture_labels_for(full_name_lower: str) -> list[str]:
     fixture = load_mock_fixture()
     seen: set[str] = set()
@@ -379,8 +432,9 @@ def _build_app() -> FastAPI:
 
     @app.get("/user/installations", dependencies=[Depends(_require_bearer)])
     async def list_installations(page: int = 1, per_page: int = 100) -> dict[str, Any]:
-        items = _paginate([{"id": 1}], page, per_page)
-        return {"total_count": 1, "installations": items}
+        all_items = _fixture_installation_payloads()
+        items = _paginate(all_items, page, per_page)
+        return {"total_count": len(all_items), "installations": items}
 
     @app.get("/user/installations/{installation_id}/repositories", dependencies=[Depends(_require_bearer)])
     async def list_installation_repositories(

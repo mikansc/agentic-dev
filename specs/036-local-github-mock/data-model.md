@@ -95,13 +95,22 @@ Permite injetar ou sobrescrever repositórios, labels e issues para testes autom
   - `comments: int = 0` (`>= 0`)
   - `body: str | None = None`
   - `html_url: str | None = None` — padrão derivado `https://github.com/<owner>/<repo>/issues/<number>`
+- **`MockInstallationFixture`**:
+  - `id: int | None = None` (`>= 1`) — padrão: posição 1-based da entrada no fixture
+  - `login: str` (não vazio)
+  - `avatar_url: str | None = None`
+  - `repository_selection: "all" | "selected" = "all"`
+  - `target_type: "Organization" | "User" = "Organization"`
+  - `permissions: dict[str, str] | None = None` — omitido deixa `can_create_repositories` nulo no endpoint de donos
 - **`MockGitHubFixture`**:
   - `repositories: list[MockRepoFixture] = []`
   - `labels: dict[str, list[str]] = {}` — chave `"<owner>/<repo>"` (case-insensitive na consulta) → lista de nomes de labels
   - `issues: dict[str, list[MockIssueFixture]] = {}` — chave `"<owner>/<repo>"` (case-insensitive na consulta) → lista de issues abertas
+  - `installations: list[MockInstallationFixture] = []` — vazio expõe a organização padrão `mock-org`
 
 **Regras de Carregamento e Mesclagem**:
 - O carregamento do fixture resolve `get_settings().mock_github_fixture` dinamicamente (com cache indexado pelo caminho do arquivo e limpo em `reset_mock_state()`), evitando estado obsoleto quando `Settings` muda entre testes.
+- Em `GET /user/installations`, `fixture.installations` define as instalações retornadas (paginadas por `page`/`per_page`); quando vazio, o simulador retorna a instalação padrão da organização `mock-org` com `permissions` de `administration: write` e `contents: write`. O contrato JSON está em [contracts/mock-github-http.md](contracts/mock-github-http.md).
 - Na listagem de repositórios (`/user/installations/1/repositories`), os repositórios derivados de `Project` no banco são combinados com `fixture.repositories`; se o mesmo `full_name.lower()` aparecer em ambos, a entrada de `fixture.repositories` prevalece.
 - Em `GET /repos/{owner}/{repo}`, a precedência é: `fixture.repositories` → `Project` correspondente no banco → resposta sintética aprovada (`default_branch="main"`, `private=False`).
 - Em `GET /repos/{owner}/{repo}/labels`, se houver entrada em `fixture.labels` (ou labels presentes nas `fixture.issues` daquele repositório quando `fixture.labels` não especificar o repositório), retorna a união deduplicada; caso contrário, `[]`.

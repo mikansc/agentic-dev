@@ -225,6 +225,23 @@ class GitHubIssuesPermissionError(DomainError):
     code = "github_issues_permission_missing"
 
 
+class GitHubAppPermissionError(PermissionDeniedError):
+    """The App installation lacks permissions to create repositories (D3, RNF-02)."""
+
+    code = "github_app_permission_missing"
+    MESSAGE = (
+        "The GitHub App is missing the Administration: Read & Write and Contents: Read & Write "
+        "permissions. Update the App's permissions in GitHub and approve them on the installation."
+    )
+
+    def __init__(self, detail: str | None = None, *, install_url: str | None = None) -> None:
+        if install_url is None:
+            from app.core.config import get_settings
+
+            install_url = f"https://github.com/apps/{get_settings().github_app_slug}/installations/new"
+        super().__init__(detail or self.MESSAGE, install_url=install_url)
+
+
 class GitHubPatInvalidError(ValidationFailed):
     """The personal GitHub token is invalid, belongs to another account or lacks the Classic `repo` scope (D2)."""
 

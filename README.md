@@ -446,9 +446,18 @@ Cada pessoa entra com a própria conta do GitHub, por um GitHub App (feature 012
 - Ao criar um projeto, o repositório é escolhido numa lista dos repositórios que você acessa nas instalações
   do App. Ao abrir um projeto cujo repositório você não acessa, aparece um aviso (o projeto continua usável).
 - O App pede **Account → Email addresses: Read**, **Repository → Metadata: Read** e **Repository → Issues: Read**,
-  esta última para importar issues no Discover. Em um App que já existe, cada instalação precisa aprovar a
-  permissão nova, e quem aprova é um administrador da instalação. O deploy não depende dessas aprovações: até lá,
-  a modal **Importar ideias** explica o que falta.
+  esta última para importar issues no Discover. Para criar repositórios em organizações e enviar arquivos às
+  instalações do App, também são necessárias **Repository → Administration: Read & Write** e
+  **Repository → Contents: Read & Write**.
+- Em um App que já existe, cada instalação precisa aprovar cada permissão nova, e quem aprova é um administrador da
+  instalação. O deploy não depende dessas aprovações: até lá, a modal **Importar ideias** explica o que falta.
+- Quando faltar uma das permissões de escrita, a lista unificada de donos (`GET /api/v1/github/owners`) sinaliza
+  `can_create_repositories` como `false` (ou `null` quando o GitHub não informa as permissões) e devolve
+  `install_url`; a criação/commit recusa com `403` e `code: github_app_permission_missing`, também com
+  `install_url`. Para resolver, abra as configurações do GitHub App em
+  **GitHub → Settings → Developer settings → GitHub Apps** (ou no perfil da organização), conceda
+  **Administration: Read & Write** e **Contents: Read & Write** e faça um administrador de cada instalação
+  aprovar as permissões no link de instalação/reconfiguração.
 
 ### Token pessoal do GitHub
 

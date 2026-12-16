@@ -6,9 +6,17 @@ from fastapi import APIRouter
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.schemas.github import GitHubRepositoryList, GitHubRepositoryRead
-from app.services import github_auth
-from app.services.github_client import GitHubRepo, get_github_client, install_url
+from app.schemas.github import (
+    GitHubOrganizationOwner,
+    GitHubOwnerList,
+    GitHubPersonalOwner,
+    GitHubRepositoryList,
+    GitHubRepositoryRead,
+)
+from app.schemas.personal_token import as_utc
+from app.services import github_auth, github_pat
+from app.services.errors import GitHubAuthorizationRequiredError
+from app.services.github_client import GitHubInstallation, GitHubRepo, get_github_client, install_url
 
 router = APIRouter(prefix="/github", tags=["github"])
 
@@ -38,4 +46,45 @@ async def list_repositories(user: CurrentUserDep, session: SessionDep) -> GitHub
         repositories=[GitHubRepositoryRead(**asdict(repo)) for repo in repos],
         install_url=install_url(),
         truncated=truncated,
+    )
+
+
+@router.get("/owners", response_model=GitHubOwnerList)
+async def list_owners(user: CurrentUserDep, session: SessionDep) -> GitHubOwnerList:
+    """The personal account (with PAT status) and the organizations where the App is installed.
+
+    Without a usable GitHub authorization the personal account stays visible and
+    `github_authorization_required` asks the UI to reauthorize; GitHub 5xx stays 503.
+    """
+    pat = await github_pat.read(session, user.id)
+    client = get_github_client()
+    installations: list[GitHubInstallation] = []
+    authorization_required = False
+    try:
+        installations = await github_auth.call_as(session, user.id, client.list_installations)
+    except GitHubAuthorizationRequiredError:
+        authorization_required = True
+
+    organizations = sorted(
+        (
+            GitHubOrganizationOwner(
+                login=installation.login,
+                avatar_url=installation.avatar_url,
+                repository_selection=installation.repository_selection,
+                can_create_repositories=installation.can_create_repositories,
+            )
+            for installation in installations
+            if installation.target_type == "Organization"
+        ),
+        key=lambda owner: owner.login.casefold(),
+    )
+    return GitHubOwnerList(
+        personal=GitHubPersonalOwner(
+            login=user.github_login,
+            pat_configured=pat.configured,
+            pat_updated_at=as_utc(pat.updated_at) if pat.updated_at is not None else None,
+        ),
+        organizations=organizations,
+        install_url=install_url(),
+        github_authorization_required=authorization_required,
     )

@@ -507,6 +507,99 @@ def test_fixture_file_merges_repositories_labels_and_filters_issues(
 
 
 # ---------------------------------------------------------------------------
+# Unified owners offline (D3, D8): default organization and fixture metadata
+# ---------------------------------------------------------------------------
+
+
+def test_owners_offline_returns_default_mock_org(mock_env: Callable[..., TestClient]) -> None:
+    client = mock_env()
+    _mock_sign_in(client)
+
+    response = client.get("/api/v1/github/owners")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["personal"]["login"]
+    assert body["personal"]["pat_configured"] is False
+    assert body["personal"]["pat_updated_at"] is None
+    assert body["organizations"] == [
+        {
+            "login": "mock-org",
+            "avatar_url": None,
+            "repository_selection": "all",
+            "can_create_repositories": True,
+        }
+    ]
+    assert body["install_url"] == "https://github.com/apps/agentic-dev-test/installations/new"
+    assert body["github_authorization_required"] is False
+
+
+def test_owners_offline_reads_organizations_and_pat_from_fixture(
+    mock_env: Callable[..., TestClient], tmp_path: Path
+) -> None:
+    fixture_file = tmp_path / "mock-github-owners.json"
+    fixture_file.write_text(
+        json.dumps(
+            {
+                "installations": [
+                    {
+                        "id": 10,
+                        "login": "acme",
+                        "avatar_url": "https://avatars.githubusercontent.com/u/1",
+                        "repository_selection": "selected",
+                        "permissions": {"administration": "write", "contents": "write"},
+                    },
+                    {
+                        "login": "beta",
+                        "permissions": {"administration": "read", "contents": "write"},
+                    },
+                    {"login": "gamma"},
+                    {
+                        "login": "personal-account",
+                        "target_type": "User",
+                        "permissions": {"administration": "write", "contents": "write"},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    client = mock_env(fixture_path=str(fixture_file))
+    _mock_sign_in(client)
+    pat_response = client.put("/api/v1/me/github-pat", json={"token": "github_pat_mock_local"})
+    assert pat_response.status_code == 200
+
+    response = client.get("/api/v1/github/owners")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["personal"]["pat_configured"] is True
+    assert body["personal"]["pat_updated_at"] is not None
+    assert body["organizations"] == [
+        {
+            "login": "acme",
+            "avatar_url": "https://avatars.githubusercontent.com/u/1",
+            "repository_selection": "selected",
+            "can_create_repositories": True,
+        },
+        {
+            "login": "beta",
+            "avatar_url": None,
+            "repository_selection": "all",
+            "can_create_repositories": False,
+        },
+        {
+            "login": "gamma",
+            "avatar_url": None,
+            "repository_selection": "all",
+            "can_create_repositories": None,
+        },
+    ]
+    assert body["github_authorization_required"] is False
+
+
+# ---------------------------------------------------------------------------
 # User Story 3: Loopback startup guard, log redaction, Mock <-> Real cleanup
 # ---------------------------------------------------------------------------
 
