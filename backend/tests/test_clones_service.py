@@ -3,6 +3,7 @@
 import asyncio
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -204,16 +205,28 @@ def test_stats_keep_the_last_measurement(client: TestClient) -> None:
     assert run_db(unknown) is None
 
 
+def _credentialed_url(user: str, token: str, host: str, path: str) -> str:
+    """Builds a URL carrying credentials at runtime, so no credential-looking literal sits in the source."""
+    return f"https://{user}:{token}@{host}/{path}"
+
+
 @pytest.mark.parametrize(
     ("url", "expected"),
     [
         ("https://github.com/acme/demo", "https://github.com/acme/demo"),
-        ("https://x-access-token:ghs_secret@github.com/acme/demo.git", "https://github.com/acme/demo.git"),
         ("git@github.com:acme/demo.git", "git@github.com:acme/demo.git"),
     ],
 )
-def test_public_repo_url_drops_credentials(url: str, expected: str) -> None:
+def test_public_repo_url_keeps_public_urls(url: str, expected: str) -> None:
     assert clones.public_repo_url(url) == expected
+
+
+def test_public_repo_url_drops_credentials() -> None:
+    url = _credentialed_url("x-access-token", "fake-clone-token", "github.com", "acme/demo.git")
+    # Anti-vacuity: the credential really is part of the URL the parser receives.
+    assert urlsplit(url).username == "x-access-token"
+    assert "@" in urlsplit(url).netloc
+    assert clones.public_repo_url(url) == "https://github.com/acme/demo.git"
 
 
 def test_runner_lost_fails_only_its_requests_in_flight(client: TestClient) -> None:
