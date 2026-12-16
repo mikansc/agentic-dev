@@ -22,9 +22,10 @@ import { NotesPage } from '../pages/NotesPage';
 import { PipelinesPage } from '../pages/PipelinesPage';
 import { RunnerPage } from '../pages/RunnerPage';
 import { SettingsPage } from '../pages/SettingsPage';
+import { TemplatesPage } from '../pages/TemplatesPage';
 import { TokensPage } from '../pages/TokensPage';
 import { UsersPage } from '../pages/UsersPage';
-import { LEGACY_USAGE_PATH, LOGIN_PATH, NOTES_PATH, projectPath, RUNNER_PATH } from './paths';
+import { LEGACY_USAGE_PATH, LOGIN_PATH, NOTES_PATH, projectPath, RUNNER_PATH, TEMPLATES_PATH } from './paths';
 
 /** Remounts the layout (and reconnects the WebSocket) only when the project changes, not per page. */
 function ProjectLayoutKeyed() {
@@ -72,6 +73,8 @@ export function AppRoutes() {
         </Route>
         {/* The user's runner machines (D12): app level. /projects/:id/runner falls through to the board, not redirected. */}
         <Route path={RUNNER_PATH} element={<RunnerPage />} />
+        {/* Repository templates (D6): a global page, outside any project, like the runner page. */}
+        <Route path={TEMPLATES_PATH} element={<TemplatesPage />} />
         {/* The user's personal notes (epic bc12fa44, D6): app level. */}
         <Route path={NOTES_PATH} element={<NotesPage />} />
         {/* Account settings: sibling of the project layout, with its own sidebar. Unknown pages fall through to "*". */}

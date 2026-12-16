@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from app.core.auth import API_PREFIX, AUTH_PREFIX, TOKENS_PATH
+from app.core.auth import API_PREFIX, AUTH_PREFIX, is_session_only
 from app.schemas.errors import ErrorResponse
 from app.services.sessions import SESSION_COOKIE
 
@@ -44,8 +44,10 @@ TAGS: list[dict[str, str]] = [
     {"name": "me", "description": "The signed-in user."},
     {"name": "users", "description": "Users of the instance (administrators)."},
     {"name": "tokens", "description": "Personal access tokens; session only."},
+    {"name": "github-pat", "description": "The user's personal GitHub token; session only, write-only."},
     {"name": "settings", "description": "Global settings of the instance."},
     {"name": "projects", "description": "Projects, one GitHub repository each."},
+    {"name": "repo-templates", "description": "Global repository templates catalog."},
     {"name": "boards", "description": "Kanban boards, their columns, pipelines and handoffs."},
     {"name": "cards", "description": "Cards, their agent chain and logs."},
     {"name": "epics", "description": "Epics: PRD, technical epic, approval, report and archive."},
@@ -99,7 +101,7 @@ def operation_security(path: str) -> list[dict[str, list[str]]] | None:
     """The credentials of one path when they differ from API_SECURITY; [] is open."""
     if path in PUBLIC_PATHS or path.startswith(LOGIN_PREFIX):
         return []
-    if path.startswith(AUTH_PREFIX) or path == TOKENS_PATH or path.startswith(TOKENS_PATH + "/"):
+    if path.startswith(AUTH_PREFIX) or is_session_only(path):
         return [COOKIE]
     if path == RUNNER_WHOAMI_PATH:
         return [BEARER]

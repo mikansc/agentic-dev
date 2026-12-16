@@ -446,9 +446,34 @@ Cada pessoa entra com a própria conta do GitHub, por um GitHub App (feature 012
 - Ao criar um projeto, o repositório é escolhido numa lista dos repositórios que você acessa nas instalações
   do App. Ao abrir um projeto cujo repositório você não acessa, aparece um aviso (o projeto continua usável).
 - O App pede **Account → Email addresses: Read**, **Repository → Metadata: Read** e **Repository → Issues: Read**,
-  esta última para importar issues no Discover. Em um App que já existe, cada instalação precisa aprovar a
-  permissão nova, e quem aprova é um administrador da instalação. O deploy não depende dessas aprovações: até lá,
-  a modal **Importar ideias** explica o que falta.
+  esta última para importar issues no Discover. Para criar repositórios em organizações e enviar arquivos às
+  instalações do App, também são necessárias **Repository → Administration: Read & Write** e
+  **Repository → Contents: Read & Write**.
+- Em um App que já existe, cada instalação precisa aprovar cada permissão nova, e quem aprova é um administrador da
+  instalação. O deploy não depende dessas aprovações: até lá, a modal **Importar ideias** explica o que falta.
+- Quando faltar uma das permissões de escrita, a lista unificada de donos (`GET /api/v1/github/owners`) sinaliza
+  `can_create_repositories` como `false` (ou `null` quando o GitHub não informa as permissões) e devolve
+  `install_url`; a criação/commit recusa com `403` e `code: github_app_permission_missing`, também com
+  `install_url`. Para resolver, abra as configurações do GitHub App em
+  **GitHub → Settings → Developer settings → GitHub Apps** (ou no perfil da organização), conceda
+  **Administration: Read & Write** e **Contents: Read & Write** e faça um administrador de cada instalação
+  aprovar as permissões no link de instalação/reconfiguração.
+
+### Token pessoal do GitHub
+
+Para criar repositórios na sua conta pessoal, além dos repositórios das instalações do App, cadastre um
+**Personal Access Token** em **Configurações → Tokens de acesso → Token pessoal do GitHub**
+(`/settings/tokens#github-pat`):
+
+- O token é validado no GitHub (`GET /user`) antes de ser aceito e precisa pertencer à sua conta do GitHub.
+- **Classic**: exige o escopo `repo`. **Fine-grained**: conceda a permissão **Administration (Read and write)**
+  aos repositórios desejados; a falta de permissão só é detectada na tentativa de criar o repositório.
+- O valor é gravado cifrado com Fernet (`AGENTIC_TOKEN_ENCRYPTION_KEY`) e nunca é devolvido pela API nem
+  renderizado pela interface: a tela mostra apenas tipo, conta, escopos e data de atualização.
+- A rota `/api/v1/me/github-pat` aceita somente a sessão do navegador. Tokens `agd_pat_` (MCP ou runner) não
+  leem nem alteram o PAT.
+- Remover o token ou desativar o usuário apaga o valor guardado; sem ele, a criação de repositórios na conta
+  pessoal fica indisponível até um novo cadastro.
 
 Variáveis obrigatórias (o backend não sobe sem elas):
 

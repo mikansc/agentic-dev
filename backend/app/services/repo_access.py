@@ -62,6 +62,11 @@ def _remember(user_id: uuid.UUID, repo_url: str, access: Access) -> None:
     _cache[_key(user_id, repo_url)] = (access, time.monotonic() + CACHE_SECONDS)
 
 
+def remember_access(user_id: uuid.UUID, repo_url: str, access: Access = "granted") -> None:
+    """Prefills the per-process cache when the App has just seen a newly created repository (D15, D21)."""
+    _remember(user_id, repo_url, access)
+
+
 async def _resolve_access(session: AsyncSession, user: CurrentUser, repo_url: str) -> Access:
     """`granted`/`denied` (remembered a few minutes) or `unknown` when GitHub cannot answer (down, rate limit).
 

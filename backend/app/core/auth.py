@@ -39,6 +39,9 @@ EXEMPT_PATHS = frozenset({"/health", "/ws/runners", "/api/v1/runner/whoami"})
 AUTH_PREFIX = "/api/v1/auth/"
 API_PREFIX = "/api/v1/"
 TOKENS_PATH = "/api/v1/tokens"
+# The personal GitHub token is write-only and must never be reachable with an API token (D2).
+GITHUB_PAT_PATH = "/api/v1/me/github-pat"
+SESSION_ONLY_PATHS = frozenset({TOKENS_PATH, GITHUB_PAT_PATH})
 CLIENTS_WS_PATH = "/ws/clients"
 MCP_PATHS = frozenset({"/mcp", "/mcp/"})
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -56,10 +59,13 @@ NOT_FOUND = {"detail": "Not Found"}
 MCP_CHALLENGE = {"WWW-Authenticate": 'Bearer realm="Agentic Dev MCP"'}
 
 
+def is_session_only(path: str) -> bool:
+    """Token management and the personal GitHub PAT take the browser session only (ADR-0007, D2)."""
+    return any(path == base or path.startswith(base + "/") for base in SESSION_ONLY_PATHS)
+
+
 def _accepts_tokens(path: str) -> bool:
-    if path == TOKENS_PATH or path.startswith(TOKENS_PATH + "/"):
-        return False
-    return path.startswith(API_PREFIX)
+    return not is_session_only(path) and path.startswith(API_PREFIX)
 
 
 def _scope_name(scope: TokenScope) -> TokenScopeName:

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
 import { makeAppSettings, renderWithProviders, setupUser } from '../test/utils';
-import type { PersonalToken, PersonalTokenIssued } from '../types/api';
+import type { GitHubPatStatus, PersonalToken, PersonalTokenIssued } from '../types/api';
 import { TokensPage } from './TokensPage';
 
 let user: ReturnType<typeof setupUser>;
@@ -42,9 +42,26 @@ const ISSUED: PersonalTokenIssued = {
   token: 'agd_pat_SECRETvalue123',
 };
 
+const PAT_UNCONFIGURED: GitHubPatStatus = {
+  configured: false,
+  token_type: null,
+  github_login: null,
+  scopes: [],
+  updated_at: null,
+};
+
+const PAT_CONFIGURED: GitHubPatStatus = {
+  configured: true,
+  token_type: 'classic',
+  github_login: 'octocat',
+  scopes: ['repo', 'read:user'],
+  updated_at: '2026-12-15T12:00:00Z',
+};
+
 describe('TokensPage', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Acme' }));
+    vi.spyOn(api, 'getGitHubPat').mockResolvedValue(PAT_UNCONFIGURED);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -52,7 +69,7 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'listTokens').mockReturnValue(new Promise(() => {}));
     renderWithProviders(<TokensPage />);
 
-    expect(screen.getByText('Carregando…')).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('status')).toHaveTextContent('Carregando…');
   });
 
   it('lists tokens with their state, expiry and last use', async () => {
@@ -233,5 +250,74 @@ describe('TokensPage', () => {
     await user.click(within(screen.getByRole('dialog', { name: 'Revogar token' })).getByRole('button', { name: 'Cancelar' }));
     expect(revoke).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'Revogar token' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the PAT section at #github-pat and saves a new token without rendering it', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    const save = vi.spyOn(api, 'saveGitHubPat').mockResolvedValue(PAT_CONFIGURED);
+    renderWithProviders(<TokensPage />);
+
+    expect(await screen.findByText('Não configurado')).toBeInTheDocument();
+    expect(document.getElementById('github-pat')).toBeInTheDocument();
+    const input = screen.getByLabelText('Token pessoal do GitHub');
+    await user.type(input, 'ghp_secretValue');
+    await user.click(screen.getByRole('button', { name: 'Salvar token' }));
+
+    expect(save).toHaveBeenCalledWith({ token: 'ghp_secretValue' });
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(screen.queryByDisplayValue('ghp_secretValue')).not.toBeInTheDocument();
+  });
+
+  it('shows the stored PAT metadata and replaces the token', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    vi.mocked(api.getGitHubPat).mockResolvedValue(PAT_CONFIGURED);
+    const save = vi.spyOn(api, 'saveGitHubPat').mockResolvedValue(PAT_CONFIGURED);
+    renderWithProviders(<TokensPage />);
+
+    expect(await screen.findByText('Configurado')).toBeInTheDocument();
+    expect(screen.getAllByText('Classic').length).toBeGreaterThan(0);
+    expect(screen.getByText('octocat')).toBeInTheDocument();
+    expect(screen.getByText('repo, read:user')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Novo token pessoal do GitHub'), 'ghp_newSecret');
+    await user.click(screen.getByRole('button', { name: 'Substituir token' }));
+
+    expect(save).toHaveBeenCalledWith({ token: 'ghp_newSecret' });
+  });
+
+  it('removes the PAT after confirmation', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    vi.mocked(api.getGitHubPat).mockResolvedValue(PAT_CONFIGURED);
+    const remove = vi.spyOn(api, 'deleteGitHubPat').mockResolvedValue(undefined);
+    renderWithProviders(<TokensPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Remover token' }));
+    const dialog = screen.getByRole('dialog', { name: 'Remover token pessoal do GitHub' });
+    expect(
+      within(dialog).getByText(
+        'A criação de repositórios na sua conta pessoal deixa de funcionar até você cadastrar outro token.',
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Remover' }));
+
+    expect(remove).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Remover token pessoal do GitHub' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('shows an actionable error when the PAT is refused', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    vi.spyOn(api, 'saveGitHubPat').mockRejectedValue(
+      apiError(422, {
+        detail: "A Classic token needs the 'repo' scope.",
+        code: 'github_pat_invalid',
+      }),
+    );
+    renderWithProviders(<TokensPage />);
+
+    await user.type(await screen.findByLabelText('Token pessoal do GitHub'), 'ghp_withoutRepo');
+    await user.click(screen.getByRole('button', { name: 'Salvar token' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/needs the 'repo' scope/i);
   });
 });

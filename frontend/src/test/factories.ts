@@ -13,6 +13,8 @@ import {
   type ProviderProfile,
   type EpicSummary,
   type Epic,
+  type GitHubOwnerList,
+  type GitHubRepoOptions,
   type HarnessInfo,
   type Idea,
   type IdeaMessage,
@@ -22,6 +24,7 @@ import {
   type Pipeline,
   type Project,
   type OperationsSummary,
+  type RepoTemplate,
   type RunnerMachine,
   type RunnerProject,
   type TaskCard,
@@ -345,6 +348,45 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     new_project_auto_advance: { backlog: false, todo: false, doing: false, review: false, staging: false },
     structured_output_model_id: null,
     structured_output_model: null,
+    ...overrides,
+  };
+}
+
+export function makeRepoTemplate(overrides: Partial<RepoTemplate> = {}): RepoTemplate {
+  return {
+    id: 't-blank',
+    name: 'em branco',
+    description: 'Template inicial em branco com estrutura base do repositório.',
+    is_builtin: true,
+    definition: {
+      parameters: [],
+      files: {},
+      project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+    },
+    created_at: '2026-12-15T00:00:00Z',
+    updated_at: '2026-12-15T00:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeGitHubOwnerList(overrides: Partial<GitHubOwnerList> = {}): GitHubOwnerList {
+  return {
+    personal: { login: 'alice', pat_configured: true, pat_updated_at: '2026-12-15T12:00:00Z' },
+    organizations: [
+      { login: 'acme', avatar_url: null, repository_selection: 'all', can_create_repositories: true },
+    ],
+    install_url: 'https://github.com/apps/agentic-dev/installations/new',
+    github_authorization_required: false,
+    ...overrides,
+  };
+}
+
+export function makeRepoOptions(overrides: Partial<GitHubRepoOptions> = {}): GitHubRepoOptions {
+  return {
+    gitignore_templates: ['Node', 'Python'],
+    licenses: [{ key: 'mit', name: 'MIT License', spdx_id: 'MIT', url: null }],
+    source: 'github',
+    fetched_at: '2026-12-15T12:00:00Z',
     ...overrides,
   };
 }

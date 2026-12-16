@@ -3,7 +3,15 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { NOTES_LABEL, NOTES_PATH, projectPath, RUNNER_PATH, SETTINGS_PATH } from '../../routes/paths';
+import {
+  NOTES_LABEL,
+  NOTES_PATH,
+  projectPath,
+  RUNNER_PATH,
+  SETTINGS_PATH,
+  TEMPLATES_LABEL,
+  TEMPLATES_PATH,
+} from '../../routes/paths';
 import { api } from '../../services/api';
 import { Backdrop, Dialog, ListboxOption, Text } from '../ui';
 import { useShell } from './ShellContext';
@@ -54,6 +62,13 @@ const NAV_ITEMS: PaletteItem[] = [
   { id: 'nav-home', kind: 'navigation', label: 'Início', hint: null, to: '/' },
   { id: 'nav-notes', kind: 'navigation', label: NOTES_LABEL, hint: null, to: NOTES_PATH },
   { id: 'nav-runner', kind: 'navigation', label: 'Runner', hint: null, to: RUNNER_PATH },
+  {
+    id: 'nav-templates',
+    kind: 'navigation',
+    label: TEMPLATES_LABEL,
+    hint: 'Criar projeto por template',
+    to: TEMPLATES_PATH,
+  },
   { id: 'nav-settings', kind: 'navigation', label: 'Configurações', hint: null, to: SETTINGS_PATH },
 ];
 
@@ -182,7 +197,7 @@ export function CommandPalette({ open, onClose }: Props) {
                 }}
               >
                 <span>{item.label}</span>
-                {item.kind === 'project' && <Hint>{item.hint}</Hint>}
+                {item.kind !== 'action' && item.hint && <Hint>{item.hint}</Hint>}
                 {item.kind === 'action' && <Kind>comando</Kind>}
               </ListboxOption>
             ))

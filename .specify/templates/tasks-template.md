@@ -152,6 +152,7 @@ Examples of foundational tasks (adjust based on your project):
 **Purpose**: Improvements that affect multiple user stories
 
 - [ ] TXXX [P] Documentation updates in docs/
+- [ ] TXXX [P] Create or update use cases (docs/use-cases/) and user stories (docs/user-stories/) for every user-visible behavior, API/MCP/WebSocket contract, permission or navigation change, including their READMEs/indexes and affected counts (e.g. total MCP tools)
 - [ ] TXXX Code cleanup and refactoring
 - [ ] TXXX Performance optimization across all stories
 - [ ] TXXX [P] Additional unit tests (if requested) in tests/unit/

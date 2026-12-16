@@ -80,7 +80,15 @@ def test_open_operations_need_no_credential(schema: dict[str, Any], path: str) -
     assert all(operation["security"] == [] for operation in operations(schema, path))
 
 
-@pytest.mark.parametrize("path", ["/api/v1/tokens", "/api/v1/tokens/{token_id}", "/api/v1/auth/logout"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/tokens",
+        "/api/v1/tokens/{token_id}",
+        "/api/v1/auth/logout",
+        "/api/v1/me/github-pat",
+    ],
+)
 def test_login_only_operations_take_the_cookie(schema: dict[str, Any], path: str) -> None:
     assert all(operation["security"] == [{"CookieAuth": []}] for operation in operations(schema, path))
 

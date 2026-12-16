@@ -35,7 +35,7 @@ from app.models import (
 from app.models.mixins import utcnow
 from app.services import github_auth, repo_access
 from app.services.github_client import GitHubTokens
-from app.services.mock_github import reset_mock_state
+from app.services.mock_github import MOCK_API_BASE, MOCK_GITIGNORE_TEMPLATES, MOCK_LICENSES, reset_mock_state
 from tests.conftest import issue, make_session, make_user, reset_database, run_db
 from tests.settings_env import ROOT_ADMIN_EMAIL
 
@@ -507,6 +507,99 @@ def test_fixture_file_merges_repositories_labels_and_filters_issues(
 
 
 # ---------------------------------------------------------------------------
+# Unified owners offline (D3, D8): default organization and fixture metadata
+# ---------------------------------------------------------------------------
+
+
+def test_owners_offline_returns_default_mock_org(mock_env: Callable[..., TestClient]) -> None:
+    client = mock_env()
+    _mock_sign_in(client)
+
+    response = client.get("/api/v1/github/owners")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["personal"]["login"]
+    assert body["personal"]["pat_configured"] is False
+    assert body["personal"]["pat_updated_at"] is None
+    assert body["organizations"] == [
+        {
+            "login": "mock-org",
+            "avatar_url": None,
+            "repository_selection": "all",
+            "can_create_repositories": True,
+        }
+    ]
+    assert body["install_url"] == "https://github.com/apps/agentic-dev-test/installations/new"
+    assert body["github_authorization_required"] is False
+
+
+def test_owners_offline_reads_organizations_and_pat_from_fixture(
+    mock_env: Callable[..., TestClient], tmp_path: Path
+) -> None:
+    fixture_file = tmp_path / "mock-github-owners.json"
+    fixture_file.write_text(
+        json.dumps(
+            {
+                "installations": [
+                    {
+                        "id": 10,
+                        "login": "acme",
+                        "avatar_url": "https://avatars.githubusercontent.com/u/1",
+                        "repository_selection": "selected",
+                        "permissions": {"administration": "write", "contents": "write"},
+                    },
+                    {
+                        "login": "beta",
+                        "permissions": {"administration": "read", "contents": "write"},
+                    },
+                    {"login": "gamma"},
+                    {
+                        "login": "personal-account",
+                        "target_type": "User",
+                        "permissions": {"administration": "write", "contents": "write"},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    client = mock_env(fixture_path=str(fixture_file))
+    _mock_sign_in(client)
+    pat_response = client.put("/api/v1/me/github-pat", json={"token": "github_pat_mock_local"})
+    assert pat_response.status_code == 200
+
+    response = client.get("/api/v1/github/owners")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["personal"]["pat_configured"] is True
+    assert body["personal"]["pat_updated_at"] is not None
+    assert body["organizations"] == [
+        {
+            "login": "acme",
+            "avatar_url": "https://avatars.githubusercontent.com/u/1",
+            "repository_selection": "selected",
+            "can_create_repositories": True,
+        },
+        {
+            "login": "beta",
+            "avatar_url": None,
+            "repository_selection": "all",
+            "can_create_repositories": False,
+        },
+        {
+            "login": "gamma",
+            "avatar_url": None,
+            "repository_selection": "all",
+            "can_create_repositories": None,
+        },
+    ]
+    assert body["github_authorization_required"] is False
+
+
+# ---------------------------------------------------------------------------
 # User Story 3: Loopback startup guard, log redaction, Mock <-> Real cleanup
 # ---------------------------------------------------------------------------
 
@@ -696,3 +789,23 @@ def test_mock_to_real_github_transition_clears_negative_github_id_and_keeps_runn
     assert final_root.github_login == "official-admin"
 
 
+
+
+def test_mock_catalog_endpoints_are_anonymous(mock_env: Callable[..., TestClient]) -> None:
+    """The simulator answers the two catalogs GitHub serves without a token (RF-02, D5)."""
+    client = mock_env()
+
+    templates = client.get("/_mock/github/gitignore/templates")
+    assert templates.status_code == 200
+    assert templates.json() == list(MOCK_GITIGNORE_TEMPLATES)
+    assert "Node" in templates.json()
+
+    licenses = client.get("/_mock/github/licenses")
+    assert licenses.status_code == 200
+    body = licenses.json()
+    assert [item["key"] for item in body] == [item["key"] for item in MOCK_LICENSES]
+    assert body[0] == {"key": "mit", "name": "MIT License", "spdx_id": "MIT", "url": f"{MOCK_API_BASE}/licenses/mit"}
+
+    # No Authorization header was required.
+    assert "authorization" not in templates.request.headers
+    assert "authorization" not in licenses.request.headers

@@ -51,11 +51,13 @@ from app.models.enums import (
 )
 from app.models.handoff import CardHandoff
 from app.models.github_authorization import GitHubAuthorization
+from app.models.github_pat import UserGitHubPat
 from app.models.model_catalog import ModelCatalogEntry
 from app.models.note import NOTE_TEXT_MAX, Note
 from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project
 from app.models.provider_profile import ProviderProfile
+from app.models.repo_template import RepoTemplate
 from app.models.runner import Runner
 from app.models.session import UserSession
 from app.models.task_card import AgentRunLog, TaskCard
@@ -121,6 +123,7 @@ __all__ = [
     "Project",
     "ProviderKind",
     "ProviderProfile",
+    "RepoTemplate",
     "Runner",
     "RunnerRepoStat",
     "TaskCard",
@@ -137,6 +140,7 @@ __all__ = [
     "UsageTriage",
     "UsageTriageDecision",
     "User",
+    "UserGitHubPat",
     "UserRole",
     "UserSession",
     "UserStatus",

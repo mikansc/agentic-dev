@@ -7,7 +7,7 @@ Uso, a partir de `backend/` (com as migrações aplicadas e o `.env` preenchido)
     uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
 
 O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1` ou SQLite, a menos que `--force`
-seja passado: o `--reset` apaga todas as 34 tabelas da aplicação. Ao final ele imprime o cookie de
+seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final ele imprime o cookie de
 sessão e os tokens do administrador, que servem para exercitar a API e o MCP localmente.
 """
 
@@ -85,6 +85,7 @@ from app.models import (
     Project,
     ProviderKind,
     ProviderProfile,
+    RepoTemplate,
     Runner,
     RunnerRepoStat,
     TaskCard,
@@ -101,6 +102,7 @@ from app.models import (
     UsageTriage,
     UsageTriageDecision,
     User,
+    UserGitHubPat,
     UserRole,
     UserSession,
     UserStatus,
@@ -109,6 +111,7 @@ from app.models.mixins import utcnow
 from app.services import sessions
 from app.services.agent_presets import CARD_GENERATOR, TECHNICAL_ARCHITECT
 from app.services.discover_defaults import DEFAULT_DISCOVER_AGENT, tech_start_message
+from app.services.repo_templates import BUILTIN_BLANK_DEFINITION, BUILTIN_BLANK_TEMPLATE_NAME
 
 # O seed é reconhecido pela presença da conta de exemplo da Ana (ver `_is_seeded`).
 SEED_MARKER_EMAIL = "ana.souza@example.com"
@@ -145,12 +148,14 @@ RESET_ORDER: tuple[str, ...] = (
     "personal_access_tokens",
     "sessions",
     "github_authorizations",
+    "user_github_pats",
     "audit_events",
     "board_columns",
     "kanban_boards",
     "agents",
     "projects",
     "app_settings",
+    "repo_templates",
     "model_catalog",
     "provider_profiles",
     "users",
@@ -566,6 +571,17 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
             updated_at=now,
         )
     )
+    session.add(
+        UserGitHubPat(
+            user_id=root.id,
+            token_enc=encrypt("ghp_seed_personal_token"),
+            token_type="classic",
+            github_login=_ROOT_GITHUB_LOGIN,
+            scopes="repo",
+            created_at=now,
+            updated_at=now,
+        )
+    )
 
     anthropic_profile = ProviderProfile(
         name="Anthropic (seed)",
@@ -633,6 +649,20 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
         "review": False,
         "staging": True,
     }
+    if (
+        await session.scalar(
+            select(RepoTemplate.id).where(RepoTemplate.name == BUILTIN_BLANK_TEMPLATE_NAME)
+        )
+        is None
+    ):
+        session.add(
+            RepoTemplate(
+                name=BUILTIN_BLANK_TEMPLATE_NAME,
+                description="Template inicial em branco com estrutura base do repositório.",
+                is_builtin=True,
+                definition=BUILTIN_BLANK_DEFINITION.model_dump(),
+            )
+        )
     settings_row.structured_output_model_id = sonnet.id
 
     session.add_all(

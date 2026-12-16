@@ -225,6 +225,50 @@ class GitHubIssuesPermissionError(DomainError):
     code = "github_issues_permission_missing"
 
 
+class GitHubAppPermissionError(PermissionDeniedError):
+    """The App installation lacks permissions to create repositories (D3, RNF-02)."""
+
+    code = "github_app_permission_missing"
+    MESSAGE = (
+        "The GitHub App is missing the Administration: Read & Write and Contents: Read & Write "
+        "permissions. Update the App's permissions in GitHub and approve them on the installation."
+    )
+
+    def __init__(self, detail: str | None = None, *, install_url: str | None = None) -> None:
+        if install_url is None:
+            from app.core.config import get_settings
+
+            install_url = f"https://github.com/apps/{get_settings().github_app_slug}/installations/new"
+        super().__init__(detail or self.MESSAGE, install_url=install_url)
+
+
+class RepoAlreadyExistsError(ConflictError):
+    """GitHub refused the name because the owner already has a repository with it (RF-07, D4)."""
+
+    code = "repo_already_exists"
+
+    def __init__(self, detail: str, *, existing_repo: dict[str, Any] | None = None) -> None:
+        extra: dict[str, Any] = {}
+        # The repository is only included when the same token can see it on GitHub.
+        if existing_repo is not None:
+            extra["existing_repo"] = existing_repo
+        super().__init__(detail, **extra)
+
+
+
+class GitHubPatInvalidError(ValidationFailed):
+    """The personal GitHub token is invalid, belongs to another account or lacks the Classic `repo` scope (D2)."""
+
+    code = "github_pat_invalid"
+
+
+class GitHubPatRequiredError(ConflictError):
+    """No personal GitHub token is configured for the user, so their own account cannot be used (D2)."""
+
+    code = "github_pat_required"
+
+
+
 # ---------- restart / stop of one chain step (feature 016, research R10) ----------
 
 
@@ -489,3 +533,9 @@ class RunnerTokenRefusedError(UnauthenticatedError):
         super().__init__(detail)
         self.code = code
         self.status_code = status_code
+
+
+class TemplateProtectedError(ConflictError):
+    """Built-in repository template cannot be deleted or renamed (D1, D15)."""
+
+    code = "template_protected"

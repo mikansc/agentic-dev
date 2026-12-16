@@ -1,0 +1,118 @@
+import type { GitHubRepoOptions } from '../../types/api';
+import { ErrorText, FormGrid, Input, Label, Muted, Select, Stack, TextArea } from '../ui';
+
+interface Props {
+  repoName: string;
+  projectName: string;
+  description: string;
+  gitignore: string;
+  license: string;
+  repoNameError?: string;
+  options: GitHubRepoOptions | undefined;
+  optionsError: boolean;
+  onRepoNameChange: (value: string) => void;
+  onProjectNameChange: (value: string) => void;
+  onDescriptionChange: (value: string) => void;
+  onGitignoreChange: (value: string) => void;
+  onLicenseChange: (value: string) => void;
+}
+
+/** Repository identity and the optional `.gitignore`/license catalogs of GitHub (RF-02, RF-06). */
+export function RepositoryFields({
+  repoName,
+  projectName,
+  description,
+  gitignore,
+  license,
+  repoNameError,
+  options,
+  optionsError,
+  onRepoNameChange,
+  onProjectNameChange,
+  onDescriptionChange,
+  onGitignoreChange,
+  onLicenseChange,
+}: Props) {
+  return (
+    <Stack $gap={3}>
+      <FormGrid>
+        <Stack $gap={1}>
+          <Label htmlFor="template-repo-name">Nome do repositório *</Label>
+          <Input
+            id="template-repo-name"
+            value={repoName}
+            aria-required="true"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => onRepoNameChange(event.target.value)}
+          />
+          {repoNameError ? (
+            <ErrorText role="alert">{repoNameError}</ErrorText>
+          ) : (
+            <Muted>Letras, números, ponto, hífen e sublinhado.</Muted>
+          )}
+        </Stack>
+        <Label htmlFor="template-project-name">
+          Nome do projeto
+          <Input
+            id="template-project-name"
+            value={projectName}
+            autoComplete="off"
+            placeholder="Igual ao repositório"
+            onChange={(event) => onProjectNameChange(event.target.value)}
+          />
+        </Label>
+      </FormGrid>
+      <Label htmlFor="template-description">
+        Descrição
+        <TextArea
+          id="template-description"
+          $mono={false}
+          rows={3}
+          value={description}
+          onChange={(event) => onDescriptionChange(event.target.value)}
+        />
+      </Label>
+      <FormGrid>
+        <Label htmlFor="template-gitignore">
+          .gitignore
+          <Select
+            id="template-gitignore"
+            value={gitignore}
+            disabled={!options}
+            onChange={(event) => onGitignoreChange(event.target.value)}
+          >
+            <option value="">Nenhum</option>
+            {(options?.gitignore_templates ?? []).map((template) => (
+              <option key={template} value={template}>
+                {template}
+              </option>
+            ))}
+          </Select>
+        </Label>
+        <Label htmlFor="template-license">
+          Licença
+          <Select
+            id="template-license"
+            value={license}
+            disabled={!options}
+            onChange={(event) => onLicenseChange(event.target.value)}
+          >
+            <option value="">Nenhuma</option>
+            {(options?.licenses ?? []).map((option) => (
+              <option key={option.key} value={option.key}>
+                {option.name}
+              </option>
+            ))}
+          </Select>
+        </Label>
+      </FormGrid>
+      {optionsError && (
+        <Muted>Não foi possível carregar as opções do GitHub. Você pode criar o repositório sem elas.</Muted>
+      )}
+      {options?.source === 'fallback' && (
+        <Muted>O GitHub não respondeu; a lista de opções veio do catálogo de reserva.</Muted>
+      )}
+    </Stack>
+  );
+}

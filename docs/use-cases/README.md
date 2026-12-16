@@ -62,6 +62,7 @@ Todos os arquivos `UCXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | UC003 | Gerenciar Usuários e Papéis da Instância | [UC003 - Gerenciar Usuarios e Papeis da Instancia.md](./UC003%20-%20Gerenciar%20Usuarios%20e%20Papeis%20da%20Instancia.md) |
 | UC004 | Consultar Trilha de Auditoria de Acessos | [UC004 - Consultar Trilha de Auditoria de Acessos.md](./UC004%20-%20Consultar%20Trilha%20de%20Auditoria%20de%20Acessos.md) |
 | UC005 | Gerenciar Tokens de Acesso Pessoais | [UC005 - Gerenciar Tokens de Acesso Pessoais.md](./UC005%20-%20Gerenciar%20Tokens%20de%20Acesso%20Pessoais.md) |
+| UC040 | Gerenciar Token Pessoal do GitHub do Usuário | [UC040 - Gerenciar Token Pessoal do GitHub do Usuario.md](./UC040%20-%20Gerenciar%20Token%20Pessoal%20do%20GitHub%20do%20Usuario.md) |
 
 ### Configurações da Instância, Provedores e Modelos
 | ID | Caso de Uso | Arquivo |
@@ -78,6 +79,8 @@ Todos os arquivos `UCXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | UC011 | Criar Projeto Vinculado ao GitHub | [UC011 - Criar Projeto Vinculado ao GitHub.md](./UC011%20-%20Criar%20Projeto%20Vinculado%20ao%20GitHub.md) |
 | UC012 | Configurar Propriedades Gerais e Pipelines de Estágio do Projeto | [UC012 - Configurar Propriedades Gerais e Pipelines de Estagio do Projeto.md](./UC012%20-%20Configurar%20Propriedades%20Gerais%20e%20Pipelines%20de%20Estagio%20do%20Projeto.md) |
 | UC013 | Gerenciar Catálogo de Agentes do Projeto | [UC013 - Gerenciar Catalogo de Agentes do Projeto.md](./UC013%20-%20Gerenciar%20Catalogo%20de%20Agentes%20do%20Projeto.md) |
+| UC038 | Gerenciar Catálogo de Templates de Repositório | [UC038 - Gerenciar Catalogo de Templates de Repositorio.md](./UC038%20-%20Gerenciar%20Catalogo%20de%20Templates%20de%20Repositorio.md) |
+| UC039 | Criar Projeto e Repositório a partir de Template | [UC039 - Criar Projeto e Repositorio a partir de Template.md](./UC039%20-%20Criar%20Projeto%20e%20Repositorio%20a%20partir%20de%20Template.md) |
 
 ### Discover (Ideação e PRD)
 | ID | Caso de Uso | Arquivo |

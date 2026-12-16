@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -36,6 +36,50 @@ MOCK_MOUNT_PATH = "/_mock/github"
 MOCK_BASE_URL = "http://mock-github.local"
 MOCK_OAUTH_BASE = f"{MOCK_BASE_URL}/login/oauth"
 MOCK_API_BASE = MOCK_BASE_URL
+
+# Anonymous catalogs of the REST API, enough for the repository-options picker (RF-02, D5).
+MOCK_GITIGNORE_TEMPLATES: tuple[str, ...] = (
+    "C",
+    "C++",
+    "CSharp",
+    "Go",
+    "Java",
+    "JavaScript",
+    "Kotlin",
+    "Node",
+    "Python",
+    "Ruby",
+    "Rust",
+    "Swift",
+    "TypeScript",
+    "Unity",
+    "VisualStudio",
+    "Vim",
+    "macOS",
+    "Windows",
+)
+MOCK_LICENSES: tuple[dict[str, str], ...] = (
+    {"key": "mit", "name": "MIT License", "spdx_id": "MIT", "url": f"{MOCK_API_BASE}/licenses/mit"},
+    {
+        "key": "apache-2.0",
+        "name": "Apache License 2.0",
+        "spdx_id": "Apache-2.0",
+        "url": f"{MOCK_API_BASE}/licenses/apache-2.0",
+    },
+    {
+        "key": "gpl-3.0",
+        "name": "GNU General Public License v3.0",
+        "spdx_id": "GPL-3.0",
+        "url": f"{MOCK_API_BASE}/licenses/gpl-3.0",
+    },
+    {
+        "key": "bsd-3-clause",
+        "name": "BSD 3-Clause \"New\" or \"Revised\" License",
+        "spdx_id": "BSD-3-Clause",
+        "url": f"{MOCK_API_BASE}/licenses/bsd-3-clause",
+    },
+    {"key": "unlicense", "name": "The Unlicense", "spdx_id": "Unlicense", "url": f"{MOCK_API_BASE}/licenses/unlicense"},
+)
 
 # Disjoint from synthetic user IDs in [-2_000_000_000, -1], so unknown emails never collide with a linked user.
 UNKNOWN_MOCK_GITHUB_ID = -2_000_000_001
@@ -77,12 +121,77 @@ class MockIssueFixture(BaseModel):
     html_url: str | None = None
 
 
+class MockInstallationFixture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Defaults to the entry's 1-based position when omitted.
+    id: int | None = Field(default=None, ge=1)
+    login: str = Field(min_length=1)
+    avatar_url: str | None = None
+    repository_selection: Literal["all", "selected"] = "all"
+    target_type: Literal["Organization", "User"] = "Organization"
+    # Omitted permissions make the owners endpoint report `can_create_repositories: null`.
+    permissions: dict[str, str] | None = None
+
+
+class MockCreateRepoBody(BaseModel):
+    """Body of POST /user/repos and POST /orgs/{org}/repos, as the GitHub REST API accepts it."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(min_length=1)
+    description: str | None = None
+    private: bool = False
+    auto_init: bool = False
+    gitignore_template: str | None = None
+    license_template: str | None = None
+
+
 class MockGitHubFixture(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     repositories: list[MockRepoFixture] = Field(default_factory=list)
     labels: dict[str, list[str]] = Field(default_factory=dict)
     issues: dict[str, list[MockIssueFixture]] = Field(default_factory=dict)
+    installations: list[MockInstallationFixture] = Field(default_factory=list)
+
+
+class MockTreeEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    path: str
+    mode: str = "100644"
+    type: str = "blob"
+    content: str | None = None
+    sha: str | None = None
+
+
+class MockTreeBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    base_tree: str | None = None
+    tree: list[MockTreeEntry] = Field(default_factory=list)
+
+
+class MockCommitBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    message: str = ""
+    tree: str
+    parents: list[str] = Field(default_factory=list)
+
+
+class MockRefBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    sha: str
+    force: bool = False
+
+
+class MockRenameBranchBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    new_name: str = Field(min_length=1)
 
 
 @dataclass(frozen=True)
@@ -109,6 +218,10 @@ class _UnauthorizedError(Exception):
 
 _pending_codes: dict[str, PendingAuthCode] = {}
 _fixture_cache: dict[str, MockGitHubFixture] = {}
+# Repositories created through POST /user/repos and POST /orgs/{org}/repos during this process.
+_created_repos: dict[str, dict[str, Any]] = {}
+# Simulated Git Data API state per "owner/repo": branch, head commit, tree and committed objects.
+_repo_git: dict[str, dict[str, Any]] = {}
 
 
 def parse_mock_fixture_file(path: str) -> MockGitHubFixture:
@@ -137,9 +250,11 @@ def load_mock_fixture() -> MockGitHubFixture:
 
 
 def reset_mock_state() -> None:
-    """Clears in-memory OAuth codes and cached fixtures (used by tests)."""
+    """Clears in-memory OAuth codes, cached fixtures and repositories created during the process."""
     _pending_codes.clear()
     _fixture_cache.clear()
+    _created_repos.clear()
+    _repo_git.clear()
 
 
 async def clear_mock_github_links(session_factory: Callable[[], AsyncSession]) -> int:
@@ -229,7 +344,112 @@ async def _collect_repositories() -> dict[str, dict[str, Any]]:
             private=entry.private,
             html_url=entry.html_url,
         )
+    # Created last: a repository created during this process shadows a fixture with the same name.
+    repos.update(_created_repos)
     return repos
+
+
+def _git_state(full_name: str) -> dict[str, Any]:
+    """Simulated branch/commit state, created lazily for repositories that only exist as fixtures."""
+    key = full_name.lower()
+    state = _repo_git.get(key)
+    if state is None:
+        state = {
+            "branch": "main",
+            "head_sha": f"mock-commit-{secrets.token_hex(8)}",
+            "tree_sha": f"mock-tree-{secrets.token_hex(8)}",
+            "commits": {},
+            "trees": {},
+        }
+        _repo_git[key] = state
+    return state
+
+
+def _known_repository(full_name: str) -> dict[str, Any] | None:
+    return _created_repos.get(full_name.lower())
+
+
+def _created_repository(owner: str, name: str, body: MockCreateRepoBody) -> dict[str, Any]:
+    full_name = f"{owner}/{name}"
+    return _repo_dict(full_name, private=body.private)
+
+
+DEFAULT_MOCK_ORGANIZATION = "mock-org"
+DEFAULT_MOCK_INSTALLATION_PERMISSIONS: dict[str, str] = {
+    "administration": "write",
+    "contents": "write",
+    "issues": "read",
+    "metadata": "read",
+}
+
+
+def _fixture_installation_payloads() -> list[dict[str, Any]]:
+    fixture = load_mock_fixture()
+    if not fixture.installations:
+        return [
+            {
+                "id": 1,
+                "account": {"login": DEFAULT_MOCK_ORGANIZATION, "avatar_url": None, "type": "Organization"},
+                "target_type": "Organization",
+                "repository_selection": "all",
+                "permissions": dict(DEFAULT_MOCK_INSTALLATION_PERMISSIONS),
+            }
+        ]
+    payloads: list[dict[str, Any]] = []
+    for index, entry in enumerate(fixture.installations):
+        payload: dict[str, Any] = {
+            "id": entry.id if entry.id is not None else index + 1,
+            "account": {
+                "login": entry.login,
+                "avatar_url": entry.avatar_url,
+                "type": entry.target_type,
+            },
+            "target_type": entry.target_type,
+            "repository_selection": entry.repository_selection,
+        }
+        if entry.permissions is not None:
+            payload["permissions"] = dict(entry.permissions)
+        payloads.append(payload)
+    return payloads
+
+
+def _mock_installation_logins() -> set[str]:
+    return {
+        str(payload["account"]["login"]).lower()
+        for payload in _fixture_installation_payloads()
+        if payload["target_type"] == "Organization"
+    }
+
+
+async def _create_mock_repo(owner: str, body: MockCreateRepoBody) -> Response:
+    """Answer POST /user/repos or POST /orgs/{org}/repos with GitHub's status codes and duplicate body."""
+    name = body.name.strip()
+    if not _SEGMENT_RE.match(name):
+        return JSONResponse(
+            {"message": "Repository creation failed.", "errors": [{"field": "name", "code": "invalid"}]},
+            status_code=422,
+        )
+    known = await _collect_repositories()
+    full_name = f"{owner}/{name}"
+    if full_name.lower() in known:
+        return JSONResponse(
+            {
+                "message": "Repository creation failed.",
+                "errors": [
+                    {
+                        "resource": "Repository",
+                        "field": "name",
+                        "code": "custom",
+                        "message": "name already exists on this account",
+                    }
+                ],
+            },
+            status_code=422,
+        )
+    repo = _created_repository(owner, name, body)
+    _created_repos[full_name.lower()] = repo
+    _git_state(full_name)
+    return JSONResponse(repo, status_code=201)
 
 
 def _fixture_labels_for(full_name_lower: str) -> list[str]:
@@ -303,6 +523,15 @@ def _build_app() -> FastAPI:
     @app.exception_handler(_UnauthorizedError)
     async def _unauthorized_handler(_: Request, __: _UnauthorizedError) -> JSONResponse:
         return JSONResponse({"message": "Requires authentication"}, status_code=401)
+
+    # GitHub answers these without a token; the repository-options catalog reads them anonymously (D5).
+    @app.get("/gitignore/templates")
+    async def list_gitignore_templates() -> list[str]:
+        return list(MOCK_GITIGNORE_TEMPLATES)
+
+    @app.get("/licenses")
+    async def list_licenses() -> list[dict[str, str]]:
+        return [dict(item) for item in MOCK_LICENSES]
 
     @app.get("/login/oauth/authorize")
     async def authorize(
@@ -379,8 +608,9 @@ def _build_app() -> FastAPI:
 
     @app.get("/user/installations", dependencies=[Depends(_require_bearer)])
     async def list_installations(page: int = 1, per_page: int = 100) -> dict[str, Any]:
-        items = _paginate([{"id": 1}], page, per_page)
-        return {"total_count": 1, "installations": items}
+        all_items = _fixture_installation_payloads()
+        items = _paginate(all_items, page, per_page)
+        return {"total_count": len(all_items), "installations": items}
 
     @app.get("/user/installations/{installation_id}/repositories", dependencies=[Depends(_require_bearer)])
     async def list_installation_repositories(
@@ -447,6 +677,99 @@ def _build_app() -> FastAPI:
             for repo_name, issue in page_slice
         ]
         return {"total_count": len(matched), "incomplete_results": False, "items": items}
+
+    @app.post("/user/repos", dependencies=[Depends(_require_bearer)])
+    async def create_user_repo(body: MockCreateRepoBody) -> Response:
+        identity = await _resolve_identity()
+        return await _create_mock_repo(identity.login, body)
+
+    @app.post("/orgs/{org}/repos", dependencies=[Depends(_require_bearer)])
+    async def create_org_repo(org: str, body: MockCreateRepoBody) -> Response:
+        if org.lower() not in _mock_installation_logins():
+            return JSONResponse({"message": "Resource not accessible by integration"}, status_code=403)
+        return await _create_mock_repo(org, body)
+
+    @app.get("/repos/{owner}/{repo}/git/ref/heads/{branch:path}", dependencies=[Depends(_require_bearer)])
+    async def get_git_ref(owner: str, repo: str, branch: str) -> Response:
+        clean_repo = repo.removesuffix(".git")
+        if not _SEGMENT_RE.match(owner) or not _SEGMENT_RE.match(clean_repo):
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        state = _git_state(f"{owner}/{clean_repo}")
+        if branch != state["branch"]:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        return JSONResponse(
+            {
+                "ref": f"refs/heads/{branch}",
+                "object": {"sha": state["head_sha"], "type": "commit"},
+            }
+        )
+
+    @app.get("/repos/{owner}/{repo}/git/commits/{sha}", dependencies=[Depends(_require_bearer)])
+    async def get_git_commit(owner: str, repo: str, sha: str) -> Response:
+        state = _git_state(f"{owner}/{repo.removesuffix('.git')}")
+        commit = state["commits"].get(sha)
+        tree = commit["tree"] if commit is not None else (state["tree_sha"] if sha == state["head_sha"] else None)
+        if tree is None:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        return JSONResponse({"sha": sha, "tree": {"sha": tree}, "message": commit["message"] if commit else ""})
+
+    @app.post("/repos/{owner}/{repo}/git/trees", dependencies=[Depends(_require_bearer)])
+    async def create_git_tree(owner: str, repo: str, body: MockTreeBody) -> Response:
+        state = _git_state(f"{owner}/{repo.removesuffix('.git')}")
+        entries = [entry.model_dump(exclude_none=True) for entry in body.tree]
+        sha = f"mock-tree-{secrets.token_hex(8)}"
+        state["trees"][sha] = entries
+        return JSONResponse({"sha": sha, "tree": entries}, status_code=201)
+
+    @app.get("/repos/{owner}/{repo}/git/trees/{sha}", dependencies=[Depends(_require_bearer)])
+    async def get_git_tree(owner: str, repo: str, sha: str) -> Response:
+        state = _git_state(f"{owner}/{repo.removesuffix('.git')}")
+        entries = state["trees"].get(sha)
+        if entries is None:
+            if sha != state["tree_sha"]:
+                return JSONResponse({"message": "Not Found"}, status_code=404)
+            entries = []
+        return JSONResponse({"sha": sha, "tree": entries})
+
+    @app.post("/repos/{owner}/{repo}/git/commits", dependencies=[Depends(_require_bearer)])
+    async def create_git_commit(owner: str, repo: str, body: MockCommitBody) -> Response:
+        state = _git_state(f"{owner}/{repo.removesuffix('.git')}")
+        sha = f"mock-commit-{secrets.token_hex(8)}"
+        state["commits"][sha] = {"tree": body.tree, "message": body.message, "parents": body.parents}
+        return JSONResponse(
+            {
+                "sha": sha,
+                "tree": {"sha": body.tree},
+                "parents": [{"sha": parent} for parent in body.parents],
+            },
+            status_code=201,
+        )
+
+    @app.patch("/repos/{owner}/{repo}/git/refs/heads/{branch:path}", dependencies=[Depends(_require_bearer)])
+    async def update_git_ref(owner: str, repo: str, branch: str, body: MockRefBody) -> Response:
+        state = _git_state(f"{owner}/{repo.removesuffix('.git')}")
+        if branch != state["branch"]:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        commit = state["commits"].get(body.sha)
+        if commit is None and body.sha != state["head_sha"]:
+            return JSONResponse({"message": "Object does not exist"}, status_code=422)
+        state["head_sha"] = body.sha
+        if commit is not None:
+            state["tree_sha"] = commit["tree"]
+        return JSONResponse(
+            {"ref": f"refs/heads/{branch}", "object": {"sha": body.sha, "type": "commit"}}
+        )
+
+    @app.post("/repos/{owner}/{repo}/branches/{branch:path}/rename", dependencies=[Depends(_require_bearer)])
+    async def rename_branch(owner: str, repo: str, branch: str, body: MockRenameBranchBody) -> Response:
+        state = _git_state(f"{owner}/{repo.removesuffix('.git')}")
+        if branch != state["branch"]:
+            return JSONResponse({"message": "Branch not found"}, status_code=404)
+        new_name = body.new_name.strip()
+        if not new_name:
+            return JSONResponse({"message": "Validation Failed"}, status_code=422)
+        state["branch"] = new_name
+        return JSONResponse({"name": new_name, "commit": {"sha": state["head_sha"]}})
 
     return app
 

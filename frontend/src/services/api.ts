@@ -34,7 +34,11 @@ import type {
   GitHubIssueFilters,
   GitHubIssuePage,
   GitHubLabelList,
+  GitHubOwnerList,
+  GitHubPatStatus,
+  GitHubPatWrite,
   GitHubRepositoryList,
+  GitHubRepoOptions,
   HarnessInfo,
   Idea,
   IdeaConfirm,
@@ -62,6 +66,11 @@ import type {
   MachineClone,
   Project,
   ProjectClones,
+  ProjectFromTemplateCreate,
+  ProjectFromTemplateResult,
+  RepoTemplate,
+  RepoTemplateCreate,
+  RepoTemplateUpdate,
   RunnerMachine,
   RunnersMe,
   RunnerUpdate,
@@ -191,6 +200,22 @@ export const api = {
   getMe: () => data<Me>(http.get('/me')),
   logout: () => http.post('/auth/logout').then(() => undefined),
   listGitHubRepositories: () => data<GitHubRepositoryList>(http.get('/github/repositories')),
+  /** Unified owner selector: the personal account with its PAT status and the installed organizations (D3). */
+  listGitHubOwners: () => data<GitHubOwnerList>(http.get('/github/owners')),
+  /** `.gitignore` templates and licenses accepted by GitHub, with a curated fallback (D5). */
+  getGitHubRepoOptions: () => data<GitHubRepoOptions>(http.get('/github/repo-options')),
+  /** Global repository template catalog (RF-01, D5). */
+  listRepoTemplates: () => data<RepoTemplate[]>(http.get('/repo-templates')),
+  /** Adds a custom template to the global catalog (RF-03, D6). */
+  createRepoTemplate: (body: RepoTemplateCreate) => data<RepoTemplate>(http.post('/repo-templates', body)),
+  /** Updates a template; built-in name changes answer 409 template_protected (D12). */
+  updateRepoTemplate: (id: string, body: RepoTemplateUpdate) =>
+    data<RepoTemplate>(http.put(`/repo-templates/${id}`, body)),
+  /** Deletes a custom template; the built-in blank answers 409 template_protected (RF-03, D12). */
+  deleteRepoTemplate: (id: string) => http.delete(`/repo-templates/${id}`).then(() => undefined),
+  /** Creates a repository from a template and registers its project in one request (RF-06, D5). */
+  createProjectFromTemplate: (body: ProjectFromTemplateCreate) =>
+    data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
   getRepositoryAccess: (projectId: string) =>
     data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
   listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
@@ -235,6 +260,10 @@ export const api = {
   listTokens: () => data<PersonalToken[]>(http.get('/tokens')),
   createToken: (body: PersonalTokenCreate) => data<PersonalTokenIssued>(http.post('/tokens', body)),
   revokeToken: (id: string) => http.delete(`/tokens/${id}`).then(() => undefined),
+  /** The user's personal GitHub token metadata; session only and never the value (D2). */
+  getGitHubPat: () => data<GitHubPatStatus>(http.get('/me/github-pat')),
+  saveGitHubPat: (body: GitHubPatWrite) => data<GitHubPatStatus>(http.put('/me/github-pat', body)),
+  deleteGitHubPat: () => http.delete('/me/github-pat').then(() => undefined),
   /** The current user's runner machines (D12); never another user's. */
   getMyRunners: () => data<RunnersMe>(http.get('/runners/me')).then((r) => r.runners),
   updateRunner: (id: string, body: RunnerUpdate) => data<RunnerMachine>(http.patch(`/runners/${id}`, body)),

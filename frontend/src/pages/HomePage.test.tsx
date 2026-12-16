@@ -54,6 +54,8 @@ describe('HomePage', () => {
     expect(screen.queryByRole('status', { name: 'Estado operacional' })).not.toBeInTheDocument();
     // Exactly one primary action (FR-002).
     expect(screen.getAllByRole('button', { name: /Novo projeto/ })).toHaveLength(1);
+    // The template shortcut is secondary and leads to the dedicated page.
+    expect(screen.getByRole('link', { name: /Criar por template/ })).toHaveAttribute('href', '/templates');
     // Each project card shows its live status (FR-003).
     expect(await screen.findByText('2 em execução')).toBeInTheDocument();
     expect(screen.getByText('Sem atividade')).toBeInTheDocument();

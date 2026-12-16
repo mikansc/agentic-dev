@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Workflow } from 'lucide-react';
+import { LayoutTemplate, Plus, Workflow } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
@@ -9,6 +9,7 @@ import { ProjectStatusChip } from '../components/projects/ProjectStatusChip';
 import {
   Badge,
   Button,
+  ButtonLink,
   EmptyState,
   LoadingState,
   Muted,
@@ -24,7 +25,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useOperationsSummary } from '../hooks/useOperationsSummary';
 import { useRecentProjects } from '../hooks/useRecentProjects';
 import { queryKeys } from '../hooks/useWebSocket';
-import { projectPath } from '../routes/paths';
+import { projectPath, TEMPLATES_PATH } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
 import { down } from '../styles/theme';
 import type { Project, ProjectOperations } from '../types/api';
@@ -89,9 +90,14 @@ export function HomePage() {
         title="Início"
         description="Seus projetos e a frota de agentes em um só lugar."
         actions={
-          <Button $variant="primary" onClick={openCreateProject}>
-            <Plus size={14} aria-hidden /> Novo projeto
-          </Button>
+          <>
+            <ButtonLink to={TEMPLATES_PATH} $variant="ghost">
+              <LayoutTemplate size={14} aria-hidden /> Criar por template
+            </ButtonLink>
+            <Button $variant="primary" onClick={openCreateProject}>
+              <Plus size={14} aria-hidden /> Novo projeto
+            </Button>
+          </>
         }
       />
 

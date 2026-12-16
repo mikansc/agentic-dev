@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import { CreateTokenDialog } from '../components/tokens/CreateTokenDialog';
+import { GitHubPatSection } from '../components/tokens/GitHubPatSection';
 import { RevokeTokenDialog } from '../components/tokens/RevokeTokenDialog';
 import { TokenList } from '../components/tokens/TokenList';
 import { TokenRevealDialog } from '../components/tokens/TokenRevealDialog';
@@ -43,6 +44,7 @@ export function TokensPage() {
       {tokens.data && (
         <TokenList tokens={tokens.data} onRevoke={setRevoking} />
       )}
+      <GitHubPatSection id="github-pat" />
       {creating && (
         <CreateTokenDialog
           onClose={() => setCreating(false)}
