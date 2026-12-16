@@ -42,11 +42,15 @@ export function NoteCaptureForm({
       return;
     }
     setValidationError(null);
-    await onCreate({
-      text: result.text,
-      project_id: projectId || null,
-    });
-    setText('');
+    try {
+      await onCreate({
+        text: result.text,
+        project_id: projectId || null,
+      });
+      setText('');
+    } catch {
+      // O erro já é exibido via `errorMessage`; preserva o rascunho para uma nova tentativa.
+    }
   }
 
   function handleSubmit(event: FormEvent) {

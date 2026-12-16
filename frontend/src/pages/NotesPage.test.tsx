@@ -75,6 +75,14 @@ describe('NotesPage', () => {
     });
     expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(screen.getByLabelText('Nova nota')).toHaveValue('');
+
+    await user.selectOptions(screen.getByLabelText('Projeto', { selector: '#note-capture-project' }), '');
+    await user.type(screen.getByLabelText('Nova nota'), 'Ideia solta');
+    await user.click(screen.getByRole('button', { name: 'Salvar nota' }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith({ text: 'Ideia solta', project_id: null });
+    });
   });
 
   it('switches between active/archived status and filters by Todos, Sem projeto and specific project', async () => {
@@ -159,5 +167,134 @@ describe('NotesPage', () => {
     await waitFor(() => {
       expect(reopenSpy).toHaveBeenCalledWith('n1');
     });
+  });
+
+  it('preserves the capture draft and shows the error when creating fails', async () => {
+    vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [], next_offset: null });
+    const createSpy = vi.spyOn(api, 'createNote').mockRejectedValue(new Error('Falha ao salvar nota'));
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+    await screen.findByText('Nenhuma nota encontrada');
+
+    const textarea = screen.getByLabelText('Nova nota');
+    await user.type(textarea, 'Rascunho importante');
+    await user.click(screen.getByRole('button', { name: 'Salvar nota' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao salvar nota');
+    expect(createSpy).toHaveBeenCalledWith({ text: 'Rascunho importante', project_id: null });
+    expect(textarea).toHaveValue('Rascunho importante');
+  });
+
+  it.each(['Control', 'Meta'])('submits the capture with %s+Enter', async (modifier) => {
+    vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [], next_offset: null });
+    const createSpy = vi.spyOn(api, 'createNote').mockResolvedValue(makeNote({ text: 'Via atalho' }));
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+    await screen.findByText('Nenhuma nota encontrada');
+
+    const textarea = screen.getByLabelText('Nova nota');
+    await user.type(textarea, 'Via atalho');
+    await user.keyboard(`{${modifier}>}{Enter}{/${modifier}}`);
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith({ text: 'Via atalho', project_id: null });
+    });
+    expect(textarea).toHaveValue('');
+  });
+
+  it('shows a list error and retries loading notes', async () => {
+    const listSpy = vi
+      .spyOn(api, 'listNotes')
+      .mockRejectedValueOnce(new Error('Falha ao carregar notas'))
+      .mockResolvedValue({ items: [makeNote({ id: 'n1', text: 'Nota recuperada' })], next_offset: null });
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao carregar notas');
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+
+    expect(await screen.findByText('Nota recuperada')).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the inline edit open with the draft when updating fails', async () => {
+    const note = makeNote({ id: 'n1', text: 'Texto original', project_id: null, status: 'active' });
+    vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [note], next_offset: null });
+    vi.spyOn(api, 'updateNote').mockRejectedValue(new Error('Falha ao atualizar nota'));
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+    expect(await screen.findByText('Texto original')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const editArea = screen.getByLabelText('Editar texto da nota');
+    await user.clear(editArea);
+    await user.type(editArea, 'Rascunho preservado');
+    await user.selectOptions(screen.getByLabelText('Editar projeto da nota'), 'p2');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao atualizar nota');
+    expect(screen.getByLabelText('Editar texto da nota')).toHaveValue('Rascunho preservado');
+    expect(screen.getByLabelText('Editar projeto da nota')).toHaveValue('p2');
+  });
+
+  it('validates empty inline edit and cancel discards the draft', async () => {
+    const note = makeNote({ id: 'n1', text: 'Texto original', status: 'active' });
+    vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [note], next_offset: null });
+    const updateSpy = vi.spyOn(api, 'updateNote');
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+    expect(await screen.findByText('Texto original')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const editArea = screen.getByLabelText('Editar texto da nota');
+    await user.clear(editArea);
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Escreva o texto da nota antes de salvar.');
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    await user.type(editArea, 'Rascunho descartado');
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.queryByLabelText('Editar texto da nota')).not.toBeInTheDocument();
+    expect(screen.getByText('Texto original')).toBeInTheDocument();
+  });
+
+  it('shows an error when archiving fails and keeps the note active', async () => {
+    const note = makeNote({ id: 'n1', text: 'Nota ativa', status: 'active' });
+    vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [note], next_offset: null });
+    vi.spyOn(api, 'archiveNote').mockRejectedValue(new Error('Falha ao arquivar nota'));
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+    expect(await screen.findByText('Nota ativa')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Arquivar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao arquivar nota');
+    expect(screen.getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
+  });
+
+  it('shows an error when reopening fails', async () => {
+    const note = makeNote({ id: 'n1', text: 'Nota arquivada', status: 'archived' });
+    vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [note], next_offset: null });
+    vi.spyOn(api, 'reopenNote').mockRejectedValue(new Error('Falha ao reabrir nota'));
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+    expect(await screen.findByText('Nota arquivada')).toBeInTheDocument();
+
+    const listItem = screen.getByText('Nota arquivada').closest('li')!;
+    await user.click(within(listItem).getByRole('button', { name: 'Reabrir' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao reabrir nota');
+  });
+
+  it('renders note text preserving line breaks and long words', async () => {
+    const note = makeNote({ id: 'n1', text: 'Linha um\nLinha dois' });
+    vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [note], next_offset: null });
+
+    renderWithProviders(<NotesPage />, { route: '/notes' });
+    const text = await screen.findByText(/Linha um/);
+
+    expect(text).toHaveStyle({ whiteSpace: 'pre-wrap', overflowWrap: 'break-word' });
   });
 });
