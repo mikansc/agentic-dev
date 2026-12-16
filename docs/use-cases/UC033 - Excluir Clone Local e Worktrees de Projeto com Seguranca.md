@@ -32,7 +32,7 @@
 4. O backend envia `CLONE_DELETE` com `request_id` correlacionado e aguarda resposta síncrona (`CLONE_DELETE_RESULT`) até o timeout configurado (`CLONE_DELETE_TIMEOUT_SECONDS`).
 5. No runner, `CloneDeleter` canonicaliza `project_id` para UUID minúsculo, valida confinamento estrito dos caminhos dentro de `<root_dir>` e `<data_dir>/worktrees` (recusando symlinks que escapem), reverifica jobs ativos no `Executor` e no `Cloner` e inspeciona pendências git no clone e nas worktrees (`cards`, `epics`, `discover`).
 6. Estando tudo limpo, `CloneDeleter` cancela medições pendentes do projeto, remove as duas pastas em thread assíncrona (preservando heartbeats), envia `RUNNER_REPOS` e retorna `CLONE_DELETE_RESULT` (`deleted`).
-7. O backend só aceita o `CLONE_DELETE_RESULT` cuja reserva coincide em `request_id`, `runner_id` e `project_id`; resultado divergente é descartado e a espera segue até o timeout. Com o resultado correlacionado, atualiza o estado sem disparar alerta de remoção externa, transmite `CLONE_STATE` e `RUNNER_STATUS` e retorna `200 OK` (`MachineCloneRead`); o modal fecha e atualiza a tela.
+7. O backend só aceita o `CLONE_DELETE_RESULT` cuja reserva coincide em `request_id`, `runner_id` e `project_id`; resultado divergente é descartado e a reserva permanece válida, de modo que a espera encerra em `504 clone_delete_timeout` apenas se nenhum resultado correlato correto chegar antes do timeout (caso contrário, o resultado correto resolve a operação normalmente). Com o resultado correlacionado, atualiza o estado sem disparar alerta de remoção externa, transmite `CLONE_STATE` e `RUNNER_STATUS` e retorna `200 OK` (`MachineCloneRead`); o modal fecha e atualiza a tela.
 
 ## 6. Fluxos Alternativos
 - **FA01 - Exclusão bloqueada por pendências Git → Modo Forçar:**
@@ -57,7 +57,7 @@
 - **RN01:** Jobs ativos do projeto **sempre** bloqueiam a exclusão, mesmo com `force = true`.
 - **RN02:** `CloneDeleter` confina estritamente a remoção a um filho direto de `<root_dir>` (clone válido do projeto) e `<data_dir>/worktrees/<project_id>`, rejeitando qualquer path traversal ou symlink externo antes de tocar no disco.
 - **RN03:** O uso de `force = true` exige obrigatoriamente `confirm_name` idêntico ao nome da pasta do repositório no backend e na interface.
-- **RN04:** Um `CLONE_DELETE_RESULT` só resolve a exclusão quando `request_id`, `runner_id` e `project_id` coincidem com a reserva criada no envio do `CLONE_DELETE`. A vinculação é feita pela reserva, não pelo conjunto de projetos servidos no momento (o runner envia `RUNNER_REPOS` antes do resultado, removendo o projeto); resultado divergente é descartado e a operação termina em `504 clone_delete_timeout`.
+- **RN04:** Um `CLONE_DELETE_RESULT` só resolve a exclusão quando `request_id`, `runner_id` e `project_id` coincidem com a reserva criada no envio do `CLONE_DELETE`. A vinculação é feita pela reserva, não pelo conjunto de projetos servidos no momento (o runner envia `RUNNER_REPOS` antes do resultado, removendo o projeto); resultado divergente é descartado e a reserva permanece válida, de modo que a operação termina em `504 clone_delete_timeout` apenas se nenhum resultado correlato correto chegar antes do timeout (caso contrário, o resultado correto resolve a operação normalmente).
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `DELETE /api/v1/projects/{project_id}/clones/{runner_id}`, WS `CLONE_DELETE`, `CLONE_DELETE_RESULT`, `RUNNER_REPOS`, `CLONE_STATE`, `RUNNER_STATUS`.
