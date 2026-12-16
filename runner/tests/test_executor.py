@@ -1401,7 +1401,9 @@ async def test_failed_setup_fails_the_job_before_any_agent(repo: Path) -> None:
     logs = [(m["stream"], m["chunk"]) for m in rec.of("LOG_STREAM")]
     header = next(i for i, (stream, chunk) in enumerate(logs) if stream == "system" and "Setup da worktree" in chunk)
     assert logs.index(("stdout", "installing\n")) > header
-    assert ("stderr", "oops\n") in logs
+    # Consecutive stderr chunks share one LOG_STREAM frame (issue #203): the setup error follows the output.
+    stderr = next(chunk for stream, chunk in logs if stream == "stderr")
+    assert stderr.startswith("oops\n") and "Setup da worktree falhou" in stderr
     path = executor.worktrees_of(PROJECT_ID, repo).card_path("task-1")
     assert executor.worktrees_of(PROJECT_ID, repo).read_state(path) == {"prepared": False, "setup_hash": None}
 

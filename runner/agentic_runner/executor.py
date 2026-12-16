@@ -176,6 +176,97 @@ def redact_secrets(text: str, secrets: Sequence[str]) -> str:
     return text
 
 
+# LOG_STREAM coalescing (issue #203): one frame per parser chunk flooded the cloud's single receive loop
+# (agy emits one ~10-25 char `text_delta` per step update), pushing HEARTBEAT and the final events behind
+# hundreds of log frames. Chunks of a job are grouped for at most this long or this many characters.
+LOG_FLUSH_INTERVAL = 0.15
+LOG_FLUSH_CHARS = 4096
+
+
+class LogCoalescer:
+    """Groups one job's log chunks into few LOG_STREAM frames, preserving order.
+
+    A stream switch flushes the current buffer (a frame carries a single stream) and so do the explicit
+    `flush()` calls the job makes before control events (JOB_STARTED, AGENT_RUN_STARTED/FINISHED and the
+    final event), so no log stays behind a barrier. The coalesced text is redacted again as a whole: a
+    secret split across two chunks would not match either chunk alone.
+    """
+
+    flush_interval = LOG_FLUSH_INTERVAL
+    max_chars = LOG_FLUSH_CHARS
+
+    def __init__(self, emit: Emit, target: Mapping[str, Any]) -> None:
+        self._emit = emit
+        self._target = dict(target)
+        self._stream: str | None = None
+        self._chunks: list[str] = []
+        self._size = 0
+        self._secrets: tuple[str, ...] = ()
+        self._timer: asyncio.Task[None] | None = None
+        self._lock = asyncio.Lock()
+
+    def set_secrets(self, secrets: Sequence[str]) -> None:
+        """Secrets of the step being run, re-applied to the coalesced text at flush time (D12)."""
+        self._secrets = tuple(secrets)
+
+    async def __call__(self, stream: str, chunk: str) -> None:
+        await self.log(stream, chunk)
+
+    async def log(self, stream: str, chunk: str) -> None:
+        if not chunk:
+            return
+        async with self._lock:
+            if self._stream is not None and stream != self._stream:
+                await self._flush_locked()
+            if self._stream is None:
+                self._stream = stream
+            self._chunks.append(chunk)
+            self._size += len(chunk)
+            if self._size >= self.max_chars:
+                await self._flush_locked()
+            elif self._timer is None:
+                self._timer = asyncio.create_task(self._flush_later())
+
+    async def flush(self) -> None:
+        """Sends everything buffered; the job awaits this before every control event."""
+        async with self._lock:
+            await self._flush_locked()
+
+    async def _flush_later(self) -> None:
+        try:
+            await asyncio.sleep(self.flush_interval)
+            async with self._lock:
+                if self._timer is not asyncio.current_task():
+                    return  # an explicit flush already ran and replaced the timer
+                self._timer = None
+                await self._flush_locked()
+        except asyncio.CancelledError:
+            return
+
+    def _stop_timer(self) -> None:
+        timer = self._timer
+        self._timer = None
+        if timer is not None and timer is not asyncio.current_task():
+            timer.cancel()
+
+    async def _flush_locked(self) -> None:
+        self._stop_timer()
+        if not self._chunks:
+            return
+        assert self._stream is not None
+        stream, text = self._stream, "".join(self._chunks)
+        self._stream, self._chunks, self._size = None, [], 0
+        await self._emit(
+            {**self._target, "type": "LOG_STREAM", "stream": stream, "chunk": redact_secrets(text, self._secrets)}
+        )
+
+
+async def flush_log(log: Log) -> None:
+    """Flushes a coalescing log before a control event; a plain callable has nothing buffered."""
+    if isinstance(log, LogCoalescer):
+        await log.flush()
+
+
 def _resolve_step_adapter(step: Mapping[str, Any]) -> HarnessAdapter | None:
     """Resolve the `HarnessAdapter` for `step`, or `None` when an explicit `step['command']` is set."""
     if step.get("command"):
@@ -806,6 +897,9 @@ class Executor:
             )
         # Secrets never reach a log or a failure message (D6).
         secrets = _step_secrets(step, adapter)
+        # The coalescer re-applies redaction to the joined text, covering a secret split across chunks (D12).
+        if isinstance(emit_log, LogCoalescer):
+            emit_log.set_secrets(secrets)
 
         async def log(stream: str, chunk: str) -> None:
             await emit_log(stream, redact_secrets(chunk, secrets))
@@ -874,6 +968,7 @@ class Executor:
             "skills_called": [],
             "output": "",
         }
+        await flush_log(log)
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         snap: workspace_guard.Snapshot | None = None
         parsers: list[OutputParser] = []
@@ -939,6 +1034,8 @@ class Executor:
             result["finished_at"] = _now()
             if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
                 result["usage"] = usage
+            # The run's logs must reach the cloud before its result (issue #203).
+            await flush_log(log)
             await self._report(result)
 
     async def _retry_handoff(
@@ -1099,8 +1196,7 @@ class Executor:
     async def run_card_job(self, job: dict[str, Any], supersedes: Sequence[asyncio.Task[None]] = ()) -> None:
         task_id, job_id = job["task_id"], job["job_id"]
 
-        async def log(stream: str, chunk: str) -> None:
-            await self.emit({"type": "LOG_STREAM", "task_id": task_id, "job_id": job_id, "stream": stream, "chunk": chunk})
+        log = LogCoalescer(self.emit, {"task_id": task_id, "job_id": job_id})
 
         result: dict[str, Any] = {"type": "JOB_FINISHED", "task_id": task_id, "job_id": job_id}
         clone: Path | None = None
@@ -1116,6 +1212,7 @@ class Executor:
                 async with worktrees.lock(path):
                     await worktrees.ensure_card_worktree(str(task_id), job["branch_name"], job["base_branch"], log)
                     await self._prepare_worktree(worktrees, job, path, log)
+                    await log.flush()
                     await self.emit({"type": "JOB_STARTED", "task_id": task_id, "job_id": job_id})
                     result.update(await self._card_actions(job, path, log))
                     await self._run_steps(
@@ -1144,6 +1241,8 @@ class Executor:
             logger.exception("Job %s failed", job_id)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
+        # Everything logged before the result, including the error/cancel reasons above (issue #203).
+        await log.flush()
         self._log_finished(result, job_target(job))
         await self._report(result)
         self._clone_used(job, clone)
@@ -1187,8 +1286,7 @@ class Executor:
         """
         epic_id, job_id, action = job["epic_id"], job["job_id"], job.get("action")
 
-        async def log(stream: str, chunk: str) -> None:
-            await self.emit({"type": "LOG_STREAM", "epic_id": epic_id, "job_id": job_id, "stream": stream, "chunk": chunk})
+        log = LogCoalescer(self.emit, {"epic_id": epic_id, "job_id": job_id})
 
         handlers: dict[str, Callable[[dict[str, Any], Path, Log], Awaitable[dict[str, Any]]]] = {
             "prepare": self._epic_prepare,
@@ -1221,6 +1319,7 @@ class Executor:
             logger.exception("Epic job %s (%s) failed", job_id, action)
             await log("stderr", f"✖ {exc}\n")
             result.update(status="failed", error=str(exc))
+        await log.flush()
         self._log_finished(result, job_target(job))
         await self._report(result)
         self._clone_used(job, clone)
@@ -1355,8 +1454,7 @@ class Executor:
     async def run_discover_job(self, job: dict[str, Any]) -> None:
         job_id, idea_id = job["job_id"], job["idea_id"]
 
-        async def log(stream: str, chunk: str) -> None:
-            await self.emit({"type": "LOG_STREAM", "job_id": job_id, "idea_id": idea_id, "stream": stream, "chunk": chunk})
+        log = LogCoalescer(self.emit, {"job_id": job_id, "idea_id": idea_id})
 
         result: dict[str, Any] = {
             "type": "DISCOVER_FINISHED",
@@ -1417,6 +1515,7 @@ class Executor:
             result.update(status="failed", error=error_text)
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             result["usage"] = usage
+        await log.flush()
         self._log_finished(result, job_target(job))
         await self._report(result)
         self._clone_used(job, clone)
