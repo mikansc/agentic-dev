@@ -4,7 +4,7 @@ from mcp.server.mcpserver import MCPServer
 
 from agentic_mcp.client import ApiClient
 from agentic_mcp.config import Settings
-from agentic_mcp.tools import boards, config, discover, epics, kanban, read
+from agentic_mcp.tools import boards, config, discover, epics, kanban, notes, read
 
 INSTRUCTIONS = """\
 O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). O trabalho de uma ideia vive num \
@@ -41,6 +41,11 @@ a `failed`, e `retry_card` pede o clone de novo. Para reexecutar ou parar um age
 `get_card_chain` e use `restart_card_agent` / `stop_card_agent`. Colunas podem produzir e consumir handoff \
 (resumo, decisões, pendências, riscos) entre si: `set_column_handoff` liga ou desliga isso numa coluna, \
 `get_pipeline` mostra as flags e `get_card_handoff` / `update_card_handoff` leem e editam o handoff do card.
+Notas pessoais são privadas do usuário autenticado (opcionais por projeto, texto de até 20.000 caracteres): \
+`list_notes` lista notas (padrão `active`; aceita `archived` ou `all`), `get_note` lê uma nota, `create_note` \
+cria, `update_note` edita (`clear_project=true` desvincula do projeto), `archive_note` arquiva (reversível, sem \
+confirmação) e `reopen_note` reabre. Para levar uma nota ao Discover, leia o texto com `get_note` ou `list_notes` \
+e chame `create_idea`. Tokens `read` executam apenas leitura; mutações exigem token `write`.
 
 Comece por `list_projects` para obter IDs e use `get_kanban_board` para os cards. As listas são paginadas \
 (`limit`, `offset`, `next_offset`). Erros vêm como "<categoria>: <mensagem>" (nao_encontrado, validacao, \
@@ -54,6 +59,6 @@ def build_server(client: ApiClient | None = None) -> MCPServer:
     """The server with every operation registered; without `client`, one configured from the environment."""
     api = client or ApiClient(Settings.from_env())
     server: MCPServer = MCPServer("agentic-dev", instructions=INSTRUCTIONS, version="0.1.0")
-    for module in (read, boards, epics, kanban, config, discover):
+    for module in (read, boards, epics, kanban, config, discover, notes):
         module.register(server, api)
     return server
