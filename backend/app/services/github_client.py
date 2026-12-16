@@ -222,6 +222,33 @@ def _retry_after(response: httpx.Response) -> int | None:
     return None
 
 
+def _creation_validation_failure(response: httpx.Response) -> NoReturn:
+    """GitHub's 422 that is not a duplicate name: the caller's payload is invalid (D5, RF-07)."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    message = "GitHub rejected the repository creation request"
+    details: list[str] = []
+    if isinstance(body, dict):
+        raw_message = body.get("message")
+        if isinstance(raw_message, str) and raw_message:
+            message = f"{message}: {raw_message}"
+        raw_errors = body.get("errors")
+        if isinstance(raw_errors, list):
+            for item in raw_errors:
+                if isinstance(item, dict):
+                    text = item.get("message") or item.get("code") or item.get("field")
+                    if isinstance(text, str) and text:
+                        details.append(text)
+    if details:
+        message = f"{message}: {', '.join(details)}"
+    errors = [{"loc": ["repo_name"], "msg": detail} for detail in details] or [
+        {"loc": ["repo_name"], "msg": message}
+    ]
+    raise ValidationFailed(message, errors=errors)
+
+
 def _already_exists(response: httpx.Response) -> bool:
     """GitHub answers 422 for many creation failures; only the textual duplicate name maps to 409 (D18)."""
     try:
@@ -435,6 +462,8 @@ class GitHubClient:
                 "A repository with this name already exists for this owner",
                 existing_repo=asdict(existing) if existing is not None else None,
             )
+        if response.status_code == 422:
+            _creation_validation_failure(response)
         self._api_failure(response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}")
 
     async def create_user_repo(

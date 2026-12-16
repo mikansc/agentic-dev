@@ -12,9 +12,10 @@ from app.schemas.github import (
     GitHubPersonalOwner,
     GitHubRepositoryList,
     GitHubRepositoryRead,
+    GitHubRepoOptions,
 )
 from app.schemas.personal_token import as_utc
-from app.services import github_auth, github_pat
+from app.services import github_auth, github_pat, repo_options
 from app.services.errors import GitHubAuthorizationRequiredError
 from app.services.github_client import GitHubInstallation, GitHubRepo, get_github_client, install_url
 
@@ -22,6 +23,16 @@ router = APIRouter(prefix="/github", tags=["github"])
 
 # More than this is cut and flagged; a search on GitHub's side can come later (research R7).
 MAX_REPOSITORIES = 1000
+
+
+@router.get("/repo-options", response_model=GitHubRepoOptions)
+async def list_repo_options() -> GitHubRepoOptions:
+    """`.gitignore` templates and licenses accepted when creating a repository (RF-02, D5).
+
+    The catalog comes from GitHub without a token, cached for 24h per process; when GitHub is unavailable
+    or rate-limits the anonymous request, a curated fallback is returned with `source: "fallback"`.
+    """
+    return await repo_options.get_repo_options()
 
 
 @router.get("/repositories", response_model=GitHubRepositoryList)
