@@ -5,6 +5,7 @@ import { ThemeProvider } from 'styled-components';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
+import { LocationProbe } from '../../test/location';
 import { makeProject, setupUser } from '../../test/utils';
 import { CommandPalette } from './CommandPalette';
 import { ShellContext, type ShellValue } from './ShellContext';
@@ -35,6 +36,7 @@ function Harness() {
       </button>
       <input aria-label="texto" />
       <CommandPalette open={open} onClose={() => setOpen(false)} />
+      <LocationProbe />
     </div>
   );
 }
@@ -94,6 +96,16 @@ describe('CommandPalette', () => {
     expect(getComputedStyle(backdrop).paddingTop).toBe('12vh');
     expect(getComputedStyle(dialog).maxWidth).toBe('560px');
     expect(within(dialog).getAllByRole('option')[0]!.tagName).toBe('LI');
+  });
+
+  it('offers the template creation shortcut and navigates to /templates', async () => {
+    renderPalette();
+    await user.keyboard('{Meta>}k{/Meta}');
+    await user.type(await screen.findByLabelText('Buscar e executar comandos'), 'template');
+    const option = await screen.findByRole('option', { name: /Templates/ });
+    expect(option).toHaveTextContent('Criar projeto por template');
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('location').textContent).toBe('/templates');
   });
 
   it('closes on Escape', async () => {
