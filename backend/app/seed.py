@@ -5,10 +5,12 @@ Uso, a partir de `backend/` (com as migrações aplicadas e o `.env` preenchido)
     uv run python -m app.seed            # popula; no-op se o seed já foi aplicado; erro se houver dados
     uv run python -m app.seed --reset    # apaga as tabelas da aplicação e popula de novo
     uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
+    uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force
 
 O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1` ou SQLite, a menos que `--force`
 seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final ele imprime o cookie de
-sessão e os tokens do administrador, que servem para exercitar a API e o MCP localmente.
+sessão e os tokens do administrador, mas somente quando o banco é local e `--force` não foi usado,
+ou quando `--print-secrets` é passado explicitamente.
 """
 
 from __future__ import annotations
@@ -118,6 +120,9 @@ SEED_MARKER_EMAIL = "ana.souza@example.com"
 
 # Hosts que o seed considera "locais"; `--force` libera qualquer outro.
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", ""})
+
+# Validade dos PATs criados pelo seed; nenhum deles deve ficar válido para sempre.
+_SEED_TOKEN_TTL = timedelta(days=30)
 
 # Ordem de exclusão no `--reset`: dependentes antes das tabelas que eles referenciam.
 # Coberta por teste contra `Base.metadata.tables` (ver `tests/test_seed.py`).
@@ -437,11 +442,34 @@ class _Context:
 
 def is_local_database_url(url: str) -> bool:
     """True para SQLite e para hosts de loopback; um Unix socket (sem host) também é local."""
-    parts = urlsplit(url)
-    scheme = parts.scheme.split("+", 1)[0]
-    if scheme == "sqlite":
-        return True
-    return (parts.hostname or "") in _LOCAL_HOSTS
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.split("+", 1)[0]
+        if scheme == "sqlite":
+            return True
+        return (parts.hostname or "") in _LOCAL_HOSTS
+    except ValueError:
+        # URL malformada: tratada como remota para que a mensagem de erro seja genérica.
+        return False
+
+
+def _describe_database_url(url: str) -> str:
+    """Descreve o alvo sem credenciais (scheme, host, porta e banco) para mensagens de erro."""
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.split("+", 1)[0]
+        host = parts.hostname
+        port = parts.port
+        database = parts.path.lstrip("/")
+    except ValueError:
+        return "configurado"
+    if not host:
+        return "configurado"
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None:
+        authority = f"{authority}:{port}"
+    target = f"{scheme}://{authority}" if scheme else authority
+    return f"{target}/{database}" if database else target
 
 
 async def reset_application_tables(session: AsyncSession) -> None:
@@ -468,7 +496,8 @@ async def seed_database(
     """
     if not is_local_database_url(database_url) and not force:
         raise NonLocalDatabaseError(
-            f"O banco {database_url!r} não é local. Use --force se realmente quiser alterá-lo."
+            f"O banco {_describe_database_url(database_url)} não é local. "
+            "Use --force se realmente quiser alterá-lo."
         )
     email = (root_admin_email or get_settings().root_admin_email).strip().lower()
     async with session_factory() as session:
@@ -546,6 +575,7 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
             created_at=now,
             updated_at=now,
             last_used_at=now,
+            expires_at=now + _SEED_TOKEN_TTL,
         )
     )
     read_token, read_digest, read_prefix = generate_personal_token()
@@ -559,6 +589,7 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
             created_at=now,
             updated_at=now,
             last_used_at=now,
+            expires_at=now + _SEED_TOKEN_TTL,
         )
     )
     session.add(
@@ -2203,6 +2234,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 token_prefix=runner_one_prefix,
                 created_at=now,
                 updated_at=now,
+                expires_at=now + _SEED_TOKEN_TTL,
             ),
             PersonalAccessToken(
                 owner_id=ana.id,
@@ -2212,6 +2244,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 token_prefix=runner_two_prefix,
                 created_at=now,
                 updated_at=now,
+                expires_at=now + _SEED_TOKEN_TTL,
             ),
         ]
     )
@@ -2335,13 +2368,24 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
     context.runner_tokens = runner_tokens
 
 
-def _print_result(result: SeedResult) -> None:
+def _secrets_allowed(database_url: str, *, force: bool, print_secrets: bool) -> bool:
+    """True para um banco local sem `--force`, ou quando `--print-secrets` foi passado."""
+    return print_secrets or (is_local_database_url(database_url) and not force)
+
+
+def _print_result(result: SeedResult, *, show_secrets: bool) -> None:
     total = sum(result.counts.values())
     print(f"Seed {result.status}: {len(result.counts)} tabelas, {total} registros.")
     if result.status == "already_seeded":
         print("O marcador do seed já existe; nada foi alterado. Use --reset para recriar.")
         return
     print(f"Admin: {result.admin_email}")
+    if not show_secrets:
+        print(
+            "Credenciais omitidas: o cookie de sessão e os tokens só são impressos para um banco "
+            "local sem --force. Use --print-secrets para exibi-los."
+        )
+        return
     if result.session_cookie is not None:
         print(f"Cookie de sessão: {sessions.SESSION_COOKIE}={result.session_cookie}")
     if result.personal_token is not None:
@@ -2368,6 +2412,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Popula um banco local com dados de exemplo.")
     parser.add_argument("--reset", action="store_true", help="apaga as tabelas da aplicação antes de popular")
     parser.add_argument("--force", action="store_true", help="permite um banco que não é local")
+    parser.add_argument(
+        "--print-secrets",
+        action="store_true",
+        help="imprime cookie e tokens mesmo com --force ou em banco não local (evite em CI)",
+    )
     args = parser.parse_args(argv)
     settings = get_settings()
     db.configure(settings.database_url)
@@ -2376,7 +2425,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SeedError as error:
         print(f"seed: {error}", file=sys.stderr)
         return 2
-    _print_result(result)
+    show_secrets = _secrets_allowed(
+        settings.database_url, force=args.force, print_secrets=args.print_secrets
+    )
+    _print_result(result, show_secrets=show_secrets)
     return 0
 
 

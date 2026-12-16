@@ -1,6 +1,7 @@
 """Seed local: guardas, reset e dados de exemplo em todas as tabelas."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -47,6 +48,8 @@ from app.seed import (
     ExistingDataError,
     NonLocalDatabaseError,
     SeedResult,
+    _print_result,
+    _secrets_allowed,
     is_local_database_url,
     seed_database,
 )
@@ -98,6 +101,8 @@ def emails() -> list[str]:
         ("postgresql+asyncpg:///agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False),
         ("postgresql+asyncpg://agentic:agentic@10.0.0.5/agentic_dev", False),
+        # URL malformada: tratada como remota, não como local por acidente.
+        ("postgresql+asyncpg://agentic:agentic@[::1/agentic_dev", False),
     ],
 )
 def test_is_local_database_url(url: str, expected: bool) -> None:
@@ -115,6 +120,90 @@ def test_remote_database_is_refused_without_force() -> None:
                 database_url="postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev",
             )
         )
+
+
+def test_remote_database_error_does_not_expose_credentials() -> None:
+    def never_called() -> AsyncSession:
+        raise AssertionError("nenhuma sessão deveria ser aberta")
+
+    url = "postgresql+asyncpg://alice:s3cr3t@db.example.com:5432/agentic_dev?sslmode=require"
+    with pytest.raises(NonLocalDatabaseError) as error:
+        asyncio.run(seed_database(never_called, database_url=url))
+
+    message = str(error.value)
+    assert "alice" not in message
+    assert "s3cr3t" not in message
+    assert "sslmode" not in message
+    assert "postgresql://db.example.com:5432/agentic_dev" in message
+
+
+@pytest.mark.parametrize(
+    ("url", "force", "print_secrets", "expected"),
+    [
+        ("sqlite+aiosqlite:///./seed.db", False, False, True),
+        ("postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_dev", False, False, True),
+        ("postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_dev", True, False, False),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False, False, False),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", True, False, False),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False, True, True),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", True, True, True),
+    ],
+)
+def test_secrets_are_only_shown_for_local_without_force_or_with_flag(
+    url: str, force: bool, print_secrets: bool, expected: bool
+) -> None:
+    assert _secrets_allowed(url, force=force, print_secrets=print_secrets) is expected
+
+
+def _created_result_with_secrets() -> SeedResult:
+    return SeedResult(
+        "created",
+        {"users": 4},
+        "root@example.com",
+        "cookie-secret",
+        "write-token-secret",
+        "read-token-secret",
+        {"Seed runner 1": "runner-token-secret"},
+    )
+
+
+def test_print_result_omits_secrets_when_not_allowed(capsys: pytest.CaptureFixture[str]) -> None:
+    _print_result(_created_result_with_secrets(), show_secrets=False)
+
+    output = capsys.readouterr().out
+    for secret in ("cookie-secret", "write-token-secret", "read-token-secret", "runner-token-secret"):
+        assert secret not in output
+    assert "Admin: root@example.com" in output
+    assert "--print-secrets" in output
+
+
+def test_print_result_shows_secrets_when_allowed(capsys: pytest.CaptureFixture[str]) -> None:
+    _print_result(_created_result_with_secrets(), show_secrets=True)
+
+    output = capsys.readouterr().out
+    for secret in ("cookie-secret", "write-token-secret", "read-token-secret", "runner-token-secret"):
+        assert secret in output
+    assert "Credenciais omitidas" not in output
+
+
+def test_malformed_database_url_gets_a_generic_message() -> None:
+    def never_called() -> AsyncSession:
+        raise AssertionError("nenhuma sessão deveria ser aberta")
+
+    with pytest.raises(NonLocalDatabaseError) as error:
+        asyncio.run(
+            seed_database(
+                never_called,
+                database_url="postgresql+asyncpg://alice:s3cr3t@[::1/agentic_dev",
+            )
+        )
+
+    message = str(error.value)
+    assert "alice" not in message
+    assert "s3cr3t" not in message
+    assert message == (
+        "O banco configurado não é local. Use --force se realmente quiser alterá-lo."
+    )
 
 
 def test_reset_order_covers_every_table() -> None:
@@ -183,6 +272,24 @@ def test_printed_token_authenticates_the_root_admin(fresh_database: str) -> None
     token, reader = read
     assert token.scope == TokenScope.READ
     assert reader.email == "ana.souza@example.com"
+
+
+def test_seed_tokens_expire_in_thirty_days(fresh_database: str) -> None:
+    run_seed(fresh_database)
+
+    async def load_tokens() -> list[PersonalAccessToken]:
+        async with db.session() as session:
+            return list((await session.scalars(select(PersonalAccessToken))).all())
+
+    tokens = asyncio.run(load_tokens())
+    assert len(tokens) == 4
+    now = datetime.now(UTC)
+    for token in tokens:
+        assert token.expires_at is not None, token.name
+        expires_at = token.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        assert timedelta(days=29) < expires_at - now <= timedelta(days=30), token.name
 
 
 def test_running_twice_is_a_no_op(fresh_database: str) -> None:

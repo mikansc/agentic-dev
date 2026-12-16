@@ -92,6 +92,7 @@ runners e clones. A partir de `backend/`, com as migrações aplicadas e o `.env
 uv run python -m app.seed            # popula o banco
 uv run python -m app.seed --reset    # apaga as tabelas da aplicação e popula de novo
 uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
+uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force
 ```
 
 O seed recusa um banco que não seja SQLite, `localhost`, `127.0.0.1`, `::1` ou um Unix socket, a menos que
@@ -99,7 +100,9 @@ O seed recusa um banco que não seja SQLite, `localhost`, `127.0.0.1`, `::1` ou 
 nada se já tiver sido aplicado (o marcador é a conta `ana.souza@example.com`) e recusa um banco com dados de
 aplicação. Ao final ele imprime o **cookie de sessão** do administrador raiz (para usar em
 `http://localhost:5173`) e os tokens: um token pessoal de escrita, um de leitura e dois de escopo **runner**
-(um por máquina de exemplo). Os tokens só aparecem nessa execução; `--reset` gera novos.
+(um por máquina de exemplo). Por segurança, essas credenciais só aparecem quando o banco é local e
+`--force` não foi usado; em qualquer outro caso, use `--print-secrets` explicitamente (evite em CI). Os
+tokens só aparecem nessa execução; `--reset` gera novos. Todos os PATs criados pelo seed expiram em 30 dias.
 
 Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos em estágios diferentes
 (um em execução, um preparando, um concluído e um arquivado), cinco ideias no Discover, nove cards com
