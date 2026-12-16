@@ -668,6 +668,22 @@ export interface PersonalTokenCreate {
   expires_in_days: 30 | 90 | null;
 }
 
+export type GitHubPatType = 'classic' | 'fine-grained';
+
+/** Metadata of the user's personal GitHub token; the value itself is never returned. */
+export interface GitHubPatStatus {
+  configured: boolean;
+  token_type: GitHubPatType | null;
+  github_login: string | null;
+  scopes: string[];
+  updated_at: string | null;
+}
+
+/** Body of PUT /me/github-pat: write-only. */
+export interface GitHubPatWrite {
+  token: string;
+}
+
 // 'unarchive' only appears in history recorded before archiving became permanent.
 export type ArchiveAction = 'archive' | 'unarchive';
 
