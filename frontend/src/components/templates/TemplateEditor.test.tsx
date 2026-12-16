@@ -129,3 +129,77 @@ describe('TemplateEditor (formulário visual)', () => {
     expect(screen.getByLabelText('Nome do parâmetro *')).toHaveValue('service');
   });
 });
+
+describe('TemplateEditor (aba JSON)', () => {
+  const payload = {
+    name: 'api template',
+    description: 'Template descrito no JSON.',
+    definition: {
+      parameters: [],
+      files: { 'README.md': '# {{project_name}}' },
+      project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+    },
+  };
+
+  it('keeps the assisted form and the JSON tab synchronized in both directions', async () => {
+    renderEditor();
+
+    await user.type(screen.getByLabelText('Nome do template *'), 'serviço HTTP');
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+
+    const json = screen.getByLabelText('JSON do template') as HTMLTextAreaElement;
+    expect(json.value).toContain('"name": "serviço HTTP"');
+
+    fireEvent.change(json, { target: { value: JSON.stringify(payload, null, 2) } });
+    expect(screen.queryByText(/JSON inválido/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Formulário' }));
+
+    expect(screen.getByLabelText('Nome do template *')).toHaveValue('api template');
+    expect(screen.getByLabelText('Descrição do template')).toHaveValue('Template descrito no JSON.');
+    expect(screen.getByLabelText('Caminho do arquivo *')).toHaveValue('README.md');
+  });
+
+  it('blocks the return to the assisted form while the JSON is invalid', async () => {
+    renderEditor();
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+    const json = screen.getByLabelText('JSON do template');
+    fireEvent.change(json, { target: { value: '{ "name": ' } });
+
+    expect(screen.getByText(/JSON inválido/)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Formulário' }));
+
+    expect(screen.getByRole('tab', { name: 'JSON' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/JSON inválido/)).toBeInTheDocument();
+  });
+
+  it('saves the template from the JSON tab', async () => {
+    const { onSave } = renderEditor();
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+    fireEvent.change(screen.getByLabelText('JSON do template'), {
+      target: { value: JSON.stringify(payload, null, 2) },
+    });
+    await user.click(screen.getByRole('button', { name: 'Salvar template' }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]![0].name).toBe('api template');
+    expect(draftToDefinition(onSave.mock.calls[0]![0])).toEqual(payload.definition);
+  });
+
+  it('refuses to rename the built-in template from the JSON tab', async () => {
+    const { onSave } = renderEditor({ template: makeRepoTemplate() });
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+    fireEvent.change(screen.getByLabelText('JSON do template'), {
+      target: {
+        value: JSON.stringify({ ...payload, name: 'outro nome', definition: makeRepoTemplate().definition }, null, 2),
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Salvar template' }));
+
+    expect(await screen.findByText('O nome do template embutido não pode ser alterado.')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});

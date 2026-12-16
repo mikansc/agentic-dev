@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import type { RepoTemplate } from '../../types/api';
 import {
   Button,
@@ -10,6 +10,7 @@ import {
   Row,
   SectionHeader,
   Stack,
+  Tabs,
   TextArea,
 } from '../ui';
 import { TemplateFileFields } from './TemplateFileFields';
@@ -18,6 +19,9 @@ import {
   blankFileDraft,
   blankParameterDraft,
   mapTemplateApiError,
+  parseTemplateJson,
+  payloadToDraft,
+  serializeTemplateDraft,
   templateToDraft,
   validateTemplateDraft,
   type TemplateDraft,
@@ -35,19 +39,35 @@ interface Props {
   onCancel: () => void;
 }
 
+/** Which half of the hybrid editor is visible (D6, D14). */
+type EditorMode = 'visual' | 'json';
+
 /** Assisted editor for a template: metadata, parameters, files and project defaults (D6, D14). */
 export function TemplateEditor({ template, saving = false, error, onSave, onCancel }: Props) {
   const [draft, setDraft] = useState<TemplateDraft>(() => templateToDraft(template));
   const [localErrors, setLocalErrors] = useState<TemplateErrors>({});
+  const [mode, setMode] = useState<EditorMode>('visual');
+  const [jsonText, setJsonText] = useState('');
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const tabsPanelId = useId();
   const templateId = template?.id;
 
   useEffect(() => {
     setDraft(templateToDraft(template));
     setLocalErrors({});
+    setMode('visual');
+    setJsonText('');
+    setJsonError(null);
   }, [templateId]);
 
   const backend = error ? mapTemplateApiError(error) : { errors: {}, general: null };
   const errors: TemplateErrors = { ...backend.errors, ...localErrors };
+
+  // A rejected write brings field errors; they only make sense in the assisted form (D15).
+  useEffect(() => {
+    if (!error) return;
+    if (Object.keys(mapTemplateApiError(error).errors).length > 0) setMode('visual');
+  }, [error]);
 
   function updateDraft(patch: Partial<TemplateDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
@@ -70,9 +90,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
         position === index ? { ...parameter, ...patch } : parameter,
       ),
     }));
-    clearErrors(
-      (key) => key === 'parameters' || key === `param.${index}` || key.startsWith(`param.${index}.`),
-    );
+    clearErrors((key) => key === 'parameters' || key === `param.${index}` || key.startsWith(`param.${index}.`));
   }
 
   function addParameter() {
@@ -103,26 +121,59 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
     clearErrors((key) => key === 'files' || key.startsWith('file.'));
   }
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const nextErrors = validateTemplateDraft(draft, template);
-    setLocalErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-    onSave(draft);
+  /** Visual → JSON always re-serializes the form (source of truth); JSON → visual only with valid JSON. */
+  function changeMode(next: string) {
+    if (next !== 'visual' && next !== 'json') return;
+    if (next === mode) return;
+    if (next === 'json') {
+      setJsonText(serializeTemplateDraft(draft));
+      setJsonError(null);
+      setMode('json');
+      return;
+    }
+    const parsed = parseTemplateJson(jsonText);
+    if (!parsed.ok) {
+      setJsonError(parsed.error);
+      return;
+    }
+    const nextDraft = payloadToDraft(parsed.payload);
+    setDraft(nextDraft);
+    setJsonError(null);
+    setLocalErrors(validateTemplateDraft(nextDraft, template));
+    setMode('visual');
   }
 
-  return (
-    <Stack as="form" $gap={4} onSubmit={submit}>
-      <SectionHeader
-        title={template ? `Editar ${template.name}` : 'Novo template'}
-        description="O template define os arquivos iniciais do repositório e os campos exibidos ao criar um projeto."
-      />
-      {template?.is_builtin && (
-        <Notice $tone="info" role="status">
-          Template embutido: o nome não pode ser alterado e a exclusão fica desabilitada.
-        </Notice>
-      )}
+  function changeJson(text: string) {
+    setJsonText(text);
+    const parsed = parseTemplateJson(text);
+    setJsonError(parsed.error ?? null);
+  }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    let nextDraft = draft;
+    if (mode === 'json') {
+      const parsed = parseTemplateJson(jsonText);
+      if (!parsed.ok) {
+        setJsonError(parsed.error);
+        return;
+      }
+      nextDraft = payloadToDraft(parsed.payload);
+      setDraft(nextDraft);
+      setJsonError(null);
+    }
+    const nextErrors = validateTemplateDraft(nextDraft, template);
+    setLocalErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      // The JSON is syntactically valid but breaks a form rule: reveal the fields that need fixing.
+      if (mode === 'json') setMode('visual');
+      return;
+    }
+    onSave(nextDraft);
+  }
+
+  const visualContent = (
+    <Stack $gap={4}>
       <Stack $gap={2}>
         <Label htmlFor="template-editor-name">Nome do template *</Label>
         <Input
@@ -229,6 +280,58 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
       </Stack>
 
       {errors.definition && <ErrorText role="alert">{errors.definition}</ErrorText>}
+    </Stack>
+  );
+
+  const jsonContent = (
+    <Stack $gap={2}>
+      <Notice $tone="info" role="status">
+        Edite o payload completo com name, description e definition. Campos gerenciados pelo servidor (id,
+        is_builtin, created_at e updated_at) são descartados ao salvar.
+      </Notice>
+      {template?.is_builtin && (
+        <Notice $tone="warning" role="status">
+          O nome do template embutido é somente leitura: alterar name impede o salvamento.
+        </Notice>
+      )}
+      <Label htmlFor="template-editor-json">JSON do template</Label>
+      <TextArea
+        id="template-editor-json"
+        rows={24}
+        spellCheck={false}
+        value={jsonText}
+        onChange={(event) => changeJson(event.target.value)}
+      />
+      {jsonError && <ErrorText role="alert">{jsonError}</ErrorText>}
+      {Object.keys(backend.errors).length > 0 && (
+        <ErrorText role="alert">O servidor recusou o template. Confira os campos no formulário.</ErrorText>
+      )}
+    </Stack>
+  );
+
+  return (
+    <Stack as="form" $gap={4} onSubmit={submit}>
+      <SectionHeader
+        title={template ? `Editar ${template.name}` : 'Novo template'}
+        description="O template define os arquivos iniciais do repositório e os campos exibidos ao criar um projeto."
+      />
+      {template?.is_builtin && (
+        <Notice $tone="info" role="status">
+          Template embutido: o nome não pode ser alterado e a exclusão fica desabilitada.
+        </Notice>
+      )}
+
+      <Tabs
+        label="Modo de edição"
+        panelId={tabsPanelId}
+        active={mode}
+        onChange={changeMode}
+        tabs={[
+          { id: 'visual', label: 'Formulário', content: visualContent },
+          { id: 'json', label: 'JSON', content: jsonContent },
+        ]}
+      />
+
       {backend.general && <ErrorText role="alert">{backend.general}</ErrorText>}
 
       <Row $justify="flex-end">

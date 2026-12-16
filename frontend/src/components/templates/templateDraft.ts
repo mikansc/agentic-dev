@@ -239,7 +239,9 @@ function parseParameterJson(item: unknown, index: number): ParameterParseResult 
   };
 }
 
-type TemplateJsonParseResult = { payload: RepoTemplateCreate; error?: never } | { payload?: never; error: string };
+type TemplateJsonParseResult =
+  | { ok: true; payload: RepoTemplateCreate; error?: never }
+  | { ok: false; payload?: never; error: string };
 
 /**
  * Parses the raw JSON tab into the full create payload (D11, D14).
@@ -248,67 +250,69 @@ type TemplateJsonParseResult = { payload: RepoTemplateCreate; error?: never } | 
  * reported inline and block the switch back to the assisted form.
  */
 export function parseTemplateJson(text: string): TemplateJsonParseResult {
+  const failure = (message: string): TemplateJsonParseResult => ({ ok: false, error: message });
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (error) {
     const detail = error instanceof Error ? error.message : 'verifique a sintaxe.';
-    return { error: `JSON inválido: ${detail}` };
+    return failure(`JSON inválido: ${detail}`);
   }
   if (!isRecord(raw)) {
-    return { error: 'O JSON precisa ser um objeto com "name", "description" e "definition".' };
+    return failure('O JSON precisa ser um objeto com "name", "description" e "definition".');
   }
   if (typeof raw.name !== 'string' || raw.name.trim() === '') {
-    return { error: 'Informe o nome do template em "name".' };
+    return failure('Informe o nome do template em "name".');
   }
   if (raw.description !== undefined && raw.description !== null && typeof raw.description !== 'string') {
-    return { error: '"description" precisa ser um texto ou null.' };
+    return failure('"description" precisa ser um texto ou null.');
   }
   if (!isRecord(raw.definition)) {
-    return { error: 'O campo "definition" precisa ser um objeto.' };
+    return failure('O campo "definition" precisa ser um objeto.');
   }
 
   const parametersRaw = raw.definition.parameters ?? [];
   if (!Array.isArray(parametersRaw)) {
-    return { error: '"definition.parameters" precisa ser uma lista.' };
+    return failure('"definition.parameters" precisa ser uma lista.');
   }
   const parameters: TemplateParameterSpec[] = [];
   for (const [index, item] of parametersRaw.entries()) {
     const parsed = parseParameterJson(item, index);
-    if ('error' in parsed) return parsed;
+    if ('error' in parsed) return failure(parsed.error);
     parameters.push(parsed.parameter);
   }
 
   const filesRaw = raw.definition.files ?? {};
   if (!isRecord(filesRaw)) {
-    return { error: '"definition.files" precisa ser um objeto de caminhos para textos.' };
+    return failure('"definition.files" precisa ser um objeto de caminhos para textos.');
   }
   const files: Record<string, string> = {};
   for (const [path, content] of Object.entries(filesRaw)) {
     if (typeof content !== 'string') {
-      return { error: `O conteúdo do arquivo "${path}" precisa ser um texto.` };
+      return failure(`O conteúdo do arquivo "${path}" precisa ser um texto.`);
     }
     files[path] = content;
   }
 
   const defaultsRaw = raw.definition.project_defaults ?? {};
   if (!isRecord(defaultsRaw)) {
-    return { error: '"definition.project_defaults" precisa ser um objeto.' };
+    return failure('"definition.project_defaults" precisa ser um objeto.');
   }
   const defaultBranch = defaultsRaw.default_branch ?? 'main';
   if (typeof defaultBranch !== 'string' || defaultBranch.trim() === '') {
-    return { error: '"definition.project_defaults.default_branch" precisa ser um texto não vazio.' };
+    return failure('"definition.project_defaults.default_branch" precisa ser um texto não vazio.');
   }
   const setup = defaultsRaw.worktree_setup_command ?? null;
   if (setup !== null && typeof setup !== 'string') {
-    return { error: '"definition.project_defaults.worktree_setup_command" precisa ser um texto ou null.' };
+    return failure('"definition.project_defaults.worktree_setup_command" precisa ser um texto ou null.');
   }
   const adrDir = defaultsRaw.adr_dir ?? 'docs/adr';
   if (typeof adrDir !== 'string') {
-    return { error: '"definition.project_defaults.adr_dir" precisa ser um texto.' };
+    return failure('"definition.project_defaults.adr_dir" precisa ser um texto.');
   }
 
   return {
+    ok: true,
     payload: {
       name: raw.name.trim(),
       description: raw.description ?? null,
