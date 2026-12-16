@@ -67,6 +67,7 @@ KANBAN_TOOLS = {
 }
 CONFIG_TOOLS = {
     "create_project",
+    "create_project_from_template",
     "update_project",
     "create_agent",
     "update_agent",
@@ -108,6 +109,7 @@ REMOVED = {
 PORTUGUESE = re.compile(r"[ãõçáéíóúâêô]|\b(de|do|da|dos|das|para|com|uma?|não|que)\b", re.IGNORECASE)
 
 P, E, C, A, I, M = "p1", "e1", "c1", "a1", "i1", "m1"
+TEMPLATE_ID = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b"
 
 
 @dataclass
@@ -615,6 +617,48 @@ CONFIG_CALLS = [
 ]
 TEMPLATE_CALLS = [
     Call("list_repo_templates", {}, "GET", "/repo-templates", response=[]),
+    Call(
+        "create_project_from_template",
+        {"repo_name": "demo"},
+        "POST",
+        "/projects/from-template",
+        body={"template_name": "em branco", "repo_name": "demo", "parameters": {}},
+        response={"project": {}, "repository": {}, "warnings": []},
+    ),
+    Call(
+        "create_project_from_template",
+        {"template": "service", "repo_name": "orders", "owner": "acme"},
+        "POST",
+        "/projects/from-template",
+        body={"template_name": "service", "owner": "acme", "repo_name": "orders", "parameters": {}},
+        response={"project": {}, "repository": {}, "warnings": []},
+    ),
+    Call(
+        "create_project_from_template",
+        {
+            "template": TEMPLATE_ID,
+            "repo_name": "demo",
+            "owner": "acme",
+            "project_name": "Demo",
+            "description": "Aplicação de exemplo",
+            "gitignore_template": "Python",
+            "license_template": "mit",
+            "parameters": {"service": "demo", "with_docker": True},
+        },
+        "POST",
+        "/projects/from-template",
+        body={
+            "template_id": TEMPLATE_ID,
+            "owner": "acme",
+            "repo_name": "demo",
+            "project_name": "Demo",
+            "description": "Aplicação de exemplo",
+            "gitignore_template": "Python",
+            "license_template": "mit",
+            "parameters": {"service": "demo", "with_docker": True},
+        },
+        response={"project": {}, "repository": {}, "warnings": []},
+    ),
 ]
 DISCOVER_CALLS = [
     Call("list_ideas", {"project_id": P}, "GET", f"/projects/{P}/ideas", response={"items": [], "next_offset": None}),
@@ -942,8 +986,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_59_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 59
+async def test_catalog_has_60_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 60
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -1065,10 +1109,69 @@ async def test_list_repo_templates_flattens_files_to_paths(mcp: Client, mock_api
     assert "# {{project_name}}" not in text and "print(1)" not in text
 
 
-async def test_instructions_mention_list_repo_templates() -> None:
+async def test_create_project_from_template_returns_the_creation_with_runner_setup(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    mock_api.respond(
+        "POST /projects/from-template",
+        {
+            "project": {"id": P, "name": "Demo"},
+            "repository": {"full_name": "acme/demo", "private": True},
+            "warnings": [{"code": "branch_rename", "detail": "Branch renomeada"}],
+            "runner_token": "proj_tok_SECRET",
+        },
+    )
+    is_error, text = await call(mcp, "create_project_from_template", {"repo_name": "demo"})
+    assert not is_error, text
+    result = json.loads(text)
+    assert set(result) == {"project", "repository", "warnings", "runner_setup"}
+    assert result["project"] == {"id": P, "name": "Demo"}
+    assert result["repository"]["full_name"] == "acme/demo"
+    assert result["warnings"] == [{"code": "branch_rename", "detail": "Branch renomeada"}]
+    assert "Tokens de acesso" in result["runner_setup"]
+    assert "proj_tok_SECRET" not in text and "runner_token" not in text
+
+
+async def test_create_project_from_template_schema_defaults_and_descriptions(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    schema = catalog["create_project_from_template"].input_schema
+    assert set(schema["required"]) == {"repo_name"}
+    assert schema["properties"]["template"]["default"] == "em branco"
+    assert schema["properties"]["owner"]["default"] is None
+    description = catalog["create_project_from_template"].description or ""
+    for term in ("list_repo_templates", "em branco", "conta pessoal", "runner_setup"):
+        assert term in description, term
+
+
+async def test_create_project_still_requires_repo_url(mcp: Client, mock_api: MockApi) -> None:
+    schema = (await tools(mcp))["create_project"].input_schema
+    assert set(schema["required"]) == {"name", "repo_url"}
+    is_error, _ = await call(mcp, "create_project", {"name": "Demo"})
+    assert is_error
+    assert mock_api.requests == []
+
+
+async def test_no_tool_accepts_the_github_pat(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    for name, tool_def in catalog.items():
+        for param in tool_def.input_schema.get("properties", {}):
+            assert "pat" not in param.lower() and "github_token" not in param.lower(), (name, param)
+    # Even if the API echoed a secret token, the client sanitizer keeps it out of the result.
+    mock_api.respond(
+        "POST /projects/from-template",
+        {"project": {"id": P}, "repository": {"full_name": "acme/demo"}, "warnings": [], "token": "ghp_SECRET"},
+    )
+    is_error, text = await call(mcp, "create_project_from_template", {"repo_name": "demo"})
+    assert not is_error, text
+    assert "ghp_SECRET" not in text
+
+
+async def test_instructions_mention_the_repo_template_tools() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "list_repo_templates" in INSTRUCTIONS
+    assert "create_project_from_template" in INSTRUCTIONS
+    assert "em branco" in INSTRUCTIONS
 
 
 @pytest.mark.parametrize("confirm", [None, False])
