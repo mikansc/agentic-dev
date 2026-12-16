@@ -35,6 +35,7 @@
 - **RN01:** `CloneDeleter` canonicaliza `project_id` e confina estritamente as deleções a filho direto de `<root_dir>` (clone válido do projeto) e `<data_dir>/worktrees/<project_id>`, rejeitando qualquer path traversal ou symlink externo.
 - **RN02:** Exclusão nunca altera nem remove nada no repositório remoto do GitHub.
 - **RN03:** `force = true` exige obrigatoriamente `confirm_name` igual ao nome da pasta do repositório (`422 confirm_name_mismatch` se divergir).
+- **RN04:** Um `CLONE_DELETE_RESULT` só é aceito quando `request_id`, `runner_id` e `project_id` coincidem com a reserva do pedido; um resultado de outro projeto é descartado, mantém a espera até o timeout e não altera o estado do clone.
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Runner desatualizado (`< v11`):** Botão **Excluir clone** permanece oculto na UI e chamadas diretas retornam `409 runner_outdated`.
