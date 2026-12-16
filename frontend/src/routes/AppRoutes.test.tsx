@@ -10,7 +10,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import { emptyPipeline, LocationProbe, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeMe, makeOperationsSummary, makeProject, setupUser } from '../test/utils';
+import { emptyPipeline, LocationProbe, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeGitHubOwnerList, makeMe, makeOperationsSummary, makeProject, makeRepoOptions, makeRepoTemplate, setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
 import type { Project } from '../types/api';
 import { AppRoutes } from './AppRoutes';
@@ -164,6 +164,9 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
     vi.spyOn(api, 'getMyRunners').mockResolvedValue([]);
     vi.spyOn(api, 'getOperationsSummary').mockResolvedValue(makeOperationsSummary());
+    vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate()]);
+    vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(makeGitHubOwnerList());
+    vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions());
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -528,6 +531,21 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
     expect(screen.queryByText('Conectar um runner')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('opens the templates page at the app level', async () => {
+    await renderApp('/templates');
+    expect(await screen.findByRole('heading', { name: 'Templates' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /em branco/i })).toBeInTheDocument();
+    expect(location()).toBe('/templates');
+    await waitFor(() => expect(document.title).toBe('Templates · Agentic Dev'));
+  });
+
+  it('reaches the templates page from the shell navigation', async () => {
+    await renderApp('/');
+    await user.click(await screen.findByRole('link', { name: 'Templates' }));
+    expect(await screen.findByRole('heading', { name: 'Templates' })).toBeInTheDocument();
+    expect(location()).toBe('/templates');
   });
 
   describe('project creation', () => {

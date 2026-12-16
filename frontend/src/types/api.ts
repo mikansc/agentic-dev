@@ -546,6 +546,110 @@ export interface GitHubRepositoryList {
   truncated: boolean;
 }
 
+/** One license GitHub accepts in `license_template` when creating a repository. */
+export interface GitHubLicenseOption {
+  key: string;
+  name: string;
+  spdx_id: string | null;
+  url: string | null;
+}
+
+/** `.gitignore` templates and licenses read from GitHub, with a curated fallback when it is unavailable. */
+export interface GitHubRepoOptions {
+  gitignore_templates: string[];
+  licenses: GitHubLicenseOption[];
+  source: 'github' | 'fallback';
+  fetched_at: string;
+}
+
+/** The personal account of the signed-in user, with the status of their GitHub PAT (D3). */
+export interface GitHubPersonalOwner {
+  login: string;
+  pat_configured: boolean;
+  pat_updated_at: string | null;
+}
+
+/** An organization where the GitHub App is installed (D3). */
+export interface GitHubOrganizationOwner {
+  login: string;
+  avatar_url: string | null;
+  repository_selection: string | null;
+  /** null when GitHub did not send the installation permissions. */
+  can_create_repositories: boolean | null;
+}
+
+/** The unified owner selector's data: personal account plus installed organizations. */
+export interface GitHubOwnerList {
+  personal: GitHubPersonalOwner;
+  organizations: GitHubOrganizationOwner[];
+  install_url: string;
+  github_authorization_required: boolean;
+}
+
+/** A partial failure of the provisioning, returned instead of aborting the request (RF-09). */
+export interface ProvisioningWarning {
+  code: string;
+  detail: string;
+  install_url?: string | null;
+}
+
+/** Body of POST /projects/from-template: one template instantiated as a repository plus project. */
+export interface ProjectFromTemplateCreate {
+  template_id?: string;
+  template_name?: string;
+  /** Omitted = the personal account; otherwise the organization login. */
+  owner?: string;
+  repo_name: string;
+  project_name?: string;
+  description?: string;
+  gitignore_template?: string;
+  license_template?: string;
+  parameters?: Record<string, string | boolean>;
+}
+
+export interface ProjectFromTemplateResult {
+  project: Project;
+  repository: GitHubRepository;
+  warnings: ProvisioningWarning[];
+}
+
+export type TemplateParameterType = 'string' | 'boolean' | 'select';
+
+/** One parameter declared by a repository template (D1). */
+export interface TemplateParameterSpec {
+  name: string;
+  type: TemplateParameterType;
+  label: string | null;
+  description: string | null;
+  required: boolean;
+  default: string | boolean | null;
+  options: string[] | null;
+}
+
+/** Project fields a template pre-fills when its repository becomes a project. */
+export interface TemplateProjectDefaults {
+  default_branch: string;
+  worktree_setup_command: string | null;
+  adr_dir: string;
+}
+
+export interface TemplateDefinition {
+  parameters: TemplateParameterSpec[];
+  files: Record<string, string>;
+  project_defaults: TemplateProjectDefaults;
+}
+
+/** A repository template of the global catalog (RF-01, D1). */
+export interface RepoTemplate {
+  id: string;
+  name: string;
+  description: string | null;
+  is_builtin: boolean;
+  definition: TemplateDefinition;
+  created_at: string;
+  updated_at: string;
+}
+
 export type RepositoryAccess = 'granted' | 'denied' | 'unknown';
 
 export interface GitHubIssue {

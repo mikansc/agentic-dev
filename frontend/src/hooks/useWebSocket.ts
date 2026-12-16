@@ -26,6 +26,12 @@ export const queryKeys = {
   githubPat: ['githubPat'] as const,
   /** The current user's runner machines (/runner, D12). */
   myRunners: ['myRunners'] as const,
+  /** Global repository template catalog (/templates, RF-01). */
+  repoTemplates: ['repoTemplates'] as const,
+  /** Unified GitHub owner selector (/templates, D3). */
+  githubOwners: ['githubOwners'] as const,
+  /** `.gitignore` templates and licenses for a new repository (/templates, D5). */
+  githubRepoOptions: ['githubRepoOptions'] as const,
   /** Shell operating picture (feature 037): job counts, tokens today, recent activity. */
   operationsSummary: (projectId?: string) => ['operations', 'summary', projectId ?? 'all'] as const,
   users: ['users'] as const,

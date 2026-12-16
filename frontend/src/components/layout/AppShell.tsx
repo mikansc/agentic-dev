@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { LayoutTemplate } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import styled from 'styled-components';
@@ -7,11 +8,18 @@ import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { isRunnerPath, isSettingsPath, parseProjectPath, RUNNER_PATH } from '../../routes/paths';
+import {
+  isRunnerPath,
+  isSettingsPath,
+  parseProjectPath,
+  RUNNER_PATH,
+  TEMPLATES_LABEL,
+  TEMPLATES_PATH,
+} from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { OperationsStrip } from '../operations/OperationsStrip';
-import { PageContainer, Row } from '../ui';
+import { IconLink, PageContainer, Row } from '../ui';
 import { CommandPalette } from './CommandPalette';
 import { Navbar } from './Navbar';
 import { ShellContext, type CommandAction, type ProjectStatus } from './ShellContext';
@@ -96,8 +104,11 @@ export function AppShell() {
     <ShellContext.Provider value={shell}>
       <Shell>
         <Navbar onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
-        <OpsBar>
+        <OpsBar $justify="space-between">
           <OperationsStrip connected={status?.connected} />
+          <IconLink to={TEMPLATES_PATH} $tone="muted" $size="md">
+            <LayoutTemplate size={14} aria-hidden /> {TEMPLATES_LABEL}
+          </IconLink>
         </OpsBar>
         <Body>
           {currentId && current?.section === 'settings' ? (
