@@ -29,10 +29,10 @@ from tests.conftest import run_db
 from tests.test_migration_0002_data import alembic_config
 
 
-def test_0039_migration_upgrade_and_downgrade(tmp_path: Path) -> None:
+def test_0040_migration_upgrade_and_downgrade(tmp_path: Path) -> None:
     db_file = tmp_path / "m.db"
     cfg = alembic_config(db_file)
-    command.upgrade(cfg, "0039")
+    command.upgrade(cfg, "0040")
     with sqlite3.connect(db_file) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"repo_templates", "user_github_pats"} <= tables
@@ -41,13 +41,13 @@ def test_0039_migration_upgrade_and_downgrade(tmp_path: Path) -> None:
         pat_cols = {row[1] for row in conn.execute("PRAGMA table_info(user_github_pats)")}
         assert pat_cols == {"user_id", "token_encrypted", "github_login", "scopes", "created_at", "updated_at"}
 
-    command.downgrade(cfg, "0038")
+    command.downgrade(cfg, "0039")
     with sqlite3.connect(db_file) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "repo_templates" not in tables
         assert "user_github_pats" not in tables
 
-    command.upgrade(cfg, "0039")
+    command.upgrade(cfg, "0040")
 
 
 def test_startup_seed_em_branco_is_idempotent(client: TestClient) -> None:

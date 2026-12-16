@@ -1,10 +1,10 @@
 """Add user_github_pats.token_type (PAT card, D2)
 
-Migration 0039 created `user_github_pats` for the templates card. The PAT card adds the token type
+Migration 0040 created `user_github_pats` for the templates card. The PAT card adds the token type
 (classic or fine-grained), which is not derivable from the other columns for every valid token.
 
-Revision ID: 0040
-Revises: 0039
+Revision ID: 0041
+Revises: 0040
 Create Date: 2026-12-16
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0040"
-down_revision: str | None = "0039"
+revision: str = "0041"
+down_revision: str | None = "0040"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

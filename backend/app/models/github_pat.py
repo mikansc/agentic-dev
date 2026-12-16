@@ -18,7 +18,7 @@ class UserGitHubPat(Timestamps, Base):
     __tablename__ = "user_github_pats"
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    # The API field is `token_enc`; migration 0039 named the column `token_encrypted`.
+    # The API field is `token_enc`; migration 0040 named the column `token_encrypted`.
     token_enc: Mapped[str] = mapped_column("token_encrypted", Text)
     token_type: Mapped[str] = mapped_column(String(20), default="classic", server_default="classic")
     github_login: Mapped[str | None] = mapped_column(String(100), default=None)
