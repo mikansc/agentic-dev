@@ -24,7 +24,7 @@ from agentic_runner.cloner import (
     classify_failure,
     parse_progress,
 )
-from tests.conftest import Recorder, git
+from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, Recorder, git
 from tests.test_repos import make_clone
 
 DEMO_URL = "https://github.com/acme/demo"
@@ -56,7 +56,7 @@ def root(tmp_path: Path) -> Path:
 
 
 def request(request_id: str = "req-1", url: str = DEMO_URL) -> dict[str, Any]:
-    return {"type": "CLONE_REQUEST", "request_id": request_id, "project_id": "proj-1", "repo_url": url, "attempt": 1}
+    return {"type": "CLONE_REQUEST", "request_id": request_id, "project_id": PROJECT_ID, "repo_url": url, "attempt": 1}
 
 
 async def run(cloner: Cloner, *messages: dict[str, Any]) -> None:
@@ -140,7 +140,7 @@ async def test_clones_into_root_through_a_temporary_folder(source: Path, root: P
     assert (result["status"], result["cloned"], result["path"]) == ("success", True, str(root / "demo"))
     assert (root / "demo" / "README.md").read_text() == "demo\n"
     assert git(root / "demo", "config", "--get", "remote.origin.url").strip() == DEMO_URL
-    assert cloned == [("proj-1", root / "demo")]
+    assert cloned == [(PROJECT_ID, root / "demo")]
     assert not [p for p in root.iterdir() if p.name.startswith(TEMP_PREFIX)]
     for progress in sent.of("CLONE_PROGRESS"):
         assert progress["request_id"] == "req-1" and 0 <= progress["percent"] <= 100
@@ -406,7 +406,7 @@ def leave_marker(markers: Path, request_id: str, path: Path) -> Path:
     markers.mkdir(parents=True, exist_ok=True)
     marker = marker_file(markers, request_id)
     marker.write_text(json.dumps({
-        "request_id": request_id, "project_id": "proj-1", "path": str(path),
+        "request_id": request_id, "project_id": PROJECT_ID, "path": str(path),
         "created_at": "2026-01-01T00:00:00+00:00",
     }))
     return marker
@@ -422,7 +422,7 @@ async def test_marker_is_written_before_the_folder_and_removed_with_the_clone(
     await run(Cloner(root, sent, markers_dir=markers, retry_delay=0), request())
     assert sent.of("CLONE_RESULT")[0]["status"] == "success"
     data = json.loads(capture.read_text())
-    assert (data["request_id"], data["project_id"]) == ("req-1", "proj-1")
+    assert (data["request_id"], data["project_id"]) == ("req-1", PROJECT_ID)
     assert data["path"] == str(root / f"{TEMP_PREFIX}demo-req-1")
     # The folder reached the destination: the marker is gone.
     assert list(markers.iterdir()) == []
@@ -557,13 +557,13 @@ async def test_clone_in_flight_is_active_for_its_project(
         await gate.wait()
 
     monkeypatch.setattr(cloner, "_run", hold)
-    assert cloner.submit({"request_id": "req-1", "project_id": "proj-1", "repo_url": DEMO_URL}) is not None
+    assert cloner.submit({"request_id": "req-1", "project_id": PROJECT_ID, "repo_url": DEMO_URL}) is not None
     await asyncio.sleep(0)
-    assert cloner.is_active("proj-1")
-    assert not cloner.is_active("proj-2")
+    assert cloner.is_active(PROJECT_ID)
+    assert not cloner.is_active(OTHER_PROJECT_ID)
     gate.set()
     for _ in range(100):
-        if not cloner.is_active("proj-1"):
+        if not cloner.is_active(PROJECT_ID):
             break
         await asyncio.sleep(0.01)
-    assert not cloner.is_active("proj-1")
+    assert not cloner.is_active(PROJECT_ID)

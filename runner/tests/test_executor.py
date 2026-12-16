@@ -28,7 +28,7 @@ from agentic_runner.executor import (
 )
 from agentic_runner.job_worktrees import JobWorktrees
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
-from tests.conftest import PROJECT_ID, REPO_URL, Recorder, card_job, epic_job, git
+from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REPO_URL, Recorder, card_job, epic_job, git
 
 
 async def test_runs_agents_in_order_on_branch_and_streams_logs(repo: Path) -> None:
@@ -117,7 +117,15 @@ async def test_shutdown_with_cancel_kills_the_agents_and_reports_cancelled(repo:
     pid_file = tmp_path / "agent.pid"
     # The agent starts a child of its own: the whole process group must go (tools/process.py).
     executor.submit(card_job([{"name": "Slow", "command": f"sleep 60 & echo $! > {pid_file}; echo start; wait"}]))
-    await wait_for(lambda: "start" in rec.output())
+
+    def pid_written() -> bool:
+        # `start` alone also matches the runner's own "Agent 'Slow' started", logged before the command runs.
+        try:
+            return bool(pid_file.read_text().strip())
+        except FileNotFoundError:
+            return False
+
+    await wait_for(pid_written)
     child = int(pid_file.read_text())
     await asyncio.wait_for(executor.shutdown(cancel=True), 15)
     assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["cancelled"]
@@ -597,14 +605,14 @@ async def test_one_executor_serves_two_projects_from_their_own_clones(repo: Path
     executor = Executor(tmp_path, rec, data_dir=tmp_path / "data")
     await executor.run_card_job(card_job([{"name": "A", "command": "git config --get remote.origin.url"}]))
     await executor.run_card_job(
-        card_job([{"name": "A", "command": "git config --get remote.origin.url"}], job_id="job-2", project_id="proj-2",
+        card_job([{"name": "A", "command": "git config --get remote.origin.url"}], job_id="job-2", project_id=OTHER_PROJECT_ID,
                  repo_url="https://github.com/acme/api.git")
     )
     assert [m["status"] for m in rec.of("JOB_FINISHED")] == ["success", "success"]
     assert [m["output"] for m in rec.of("AGENT_RUN_FINISHED")] == [f"{REPO_URL}.git", "git@github.com:acme/api.git"]
-    first, second = executor.worktrees_of(PROJECT_ID, repo), executor.worktrees_of("proj-2", api)
+    first, second = executor.worktrees_of(PROJECT_ID, repo), executor.worktrees_of(OTHER_PROJECT_ID, api)
     assert first.card_path("task-1") == tmp_path / "data" / "worktrees" / PROJECT_ID / "cards" / "task-1"
-    assert second.card_path("task-1") == tmp_path / "data" / "worktrees" / "proj-2" / "cards" / "task-1"
+    assert second.card_path("task-1") == tmp_path / "data" / "worktrees" / OTHER_PROJECT_ID / "cards" / "task-1"
     assert first.card_path("task-1").is_dir() and second.card_path("task-1").is_dir()
 
 
@@ -641,7 +649,7 @@ async def test_release_and_sync_find_the_clone_of_a_project_without_jobs(repo: P
     assert not two.exists()
     assert "task-1" not in git(repo, "worktree", "list") and "task-2" not in git(repo, "worktree", "list")
     # A project with nothing on disk has nothing to clean.
-    await restarted.sync_worktrees("proj-unknown", [], [])
+    await restarted.sync_worktrees(OTHER_PROJECT_ID, [], [])
     assert restarted.release_worktree("", "card", "task-1") is None
 
 
@@ -1011,7 +1019,7 @@ async def test_first_turn_has_full_prompt_without_resume(repo: Path, tmp_path: P
     assert "--resume" not in args
     prompt = args[args.index("--") + 1]
     assert "You refine ideas." in prompt and "Quero um carrinho" in prompt
-    assert Path(str(call["cwd"])).resolve() == (tmp_path / "data" / "worktrees" / "proj-1" / "discover").resolve()
+    assert Path(str(call["cwd"])).resolve() == (tmp_path / "data" / "worktrees" / PROJECT_ID / "discover").resolve()
     [finished] = rec.of("DISCOVER_FINISHED")
     assert finished == {
         "type": "DISCOVER_FINISHED", "job_id": "dj-1", "idea_id": "idea-1", "turn_id": "turn-1", "status": "success",
@@ -1144,7 +1152,7 @@ async def test_discover_writes_are_reverted(repo: Path, tmp_path: Path, monkeypa
     rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
     await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(message="WRITE please"))
     assert rec.of("DISCOVER_FINISHED")[0]["status"] == "success"
-    assert not (tmp_path / "data" / "worktrees" / "proj-1" / "discover" / "scribble.txt").exists()
+    assert not (tmp_path / "data" / "worktrees" / PROJECT_ID / "discover" / "scribble.txt").exists()
 
 
 async def test_unknown_dispatch_type_is_ignored(repo: Path, tmp_path: Path) -> None:
@@ -1246,7 +1254,7 @@ async def test_card_job_runs_in_its_worktree_and_reports_its_head(repo: Path, tm
     executor = Executor(repo.parent, rec, data_dir=tmp_path / "data")
     commit = "echo code > app.py && git add app.py && git commit -q -m work && pwd"
     await executor.run_card_job(card_job([{"name": "Dev", "command": commit, "can_write": True}]))
-    worktree = tmp_path / "data" / "worktrees" / "proj-1" / "cards" / "task-1"
+    worktree = tmp_path / "data" / "worktrees" / PROJECT_ID / "cards" / "task-1"
     finished = rec.of("JOB_FINISHED")[0]
     assert finished["status"] == "success", rec.messages
     assert Path(rec.of("AGENT_RUN_FINISHED")[0]["output"]).resolve() == worktree.resolve()
@@ -1677,7 +1685,7 @@ async def test_active_jobs_of_lists_the_project_jobs_while_they_run(repo: Path) 
     assert executor.active_jobs_of(PROJECT_ID) == [
         {"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}
     ]
-    assert executor.active_jobs_of("other-project") == []
+    assert executor.active_jobs_of(OTHER_PROJECT_ID) == []
     assert executor.cancel("job-1")
     await wait_for(lambda: rec.of("JOB_FINISHED"))
     assert executor.active_jobs_of(PROJECT_ID) == []
@@ -1693,7 +1701,7 @@ async def test_discover_turn_active_follows_the_worktree_turn(
     async with worktree.turn():
         assert executor.discover_turn_active(PROJECT_ID)
     assert not executor.discover_turn_active(PROJECT_ID)
-    assert executor.discover_turn_active("other-project") is False
+    assert executor.discover_turn_active(OTHER_PROJECT_ID) is False
 
 
 async def test_known_clone_and_forget_project_drop_the_caches(repo: Path, tmp_path: Path) -> None:
