@@ -20,6 +20,7 @@ import {
   type IdeaMessage,
   type IdeaTurn,
   type Me,
+  type Note,
   type Pipeline,
   type Project,
   type OperationsSummary,
@@ -455,6 +456,20 @@ export function makeIdea(overrides: Partial<Idea> = {}): Idea {
     closed_at: null,
     discarded_at: null,
     retry_turn_id: null,
+    ...overrides,
+  };
+}
+
+export function makeNote(overrides: Partial<Note> = {}): Note {
+  return {
+    id: 'n1',
+    user_id: 'u1',
+    project_id: null,
+    text: 'Anotação de teste',
+    status: 'active',
+    created_at: '2026-10-28T10:00:00Z',
+    updated_at: '2026-10-28T10:00:00Z',
+    archived_at: null,
     ...overrides,
   };
 }

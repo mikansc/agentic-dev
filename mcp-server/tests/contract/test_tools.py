@@ -86,8 +86,10 @@ DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
     "confirm_idea",
     "discard_idea",
 }
+NOTES_READ_TOOLS = {"list_notes", "get_note"}
+NOTES_TOOLS = NOTES_READ_TOOLS | {"create_note", "update_note", "archive_note", "reopen_note"}
 DESTRUCTIVE_TOOLS = {"archive_epic", "delete_agent", "delete_card", "discard_idea"}
-OUT_OF_SCOPE = {"delete_epic", "unarchive_epic", "rotate_runner_token", "delete_project"}
+OUT_OF_SCOPE = {"delete_epic", "unarchive_epic", "rotate_runner_token", "delete_project", "delete_note"}
 # Removed by feature 029 with the delivery phases.
 REMOVED = {
     "list_deliveries",
@@ -108,7 +110,7 @@ REMOVED = {
 # Rough check that a text is Portuguese: accents or frequent short words.
 PORTUGUESE = re.compile(r"[ãõçáéíóúâêô]|\b(de|do|da|dos|das|para|com|uma?|não|que)\b", re.IGNORECASE)
 
-P, E, C, A, I, M = "p1", "e1", "c1", "a1", "i1", "m1"
+P, E, C, A, I, M, N = "p1", "e1", "c1", "a1", "i1", "m1", "n1"
 TEMPLATE_ID = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b"
 
 
@@ -707,7 +709,53 @@ DISCOVER_CALLS = [
     ),
     Call("discard_idea", {"idea_id": I, "confirm": True}, "POST", f"/ideas/{I}/discard"),
 ]
-CALLS = READ_CALLS + EPIC_CALLS + KANBAN_CALLS + CONFIG_CALLS + DISCOVER_CALLS + TEMPLATE_CALLS
+NOTES_CALLS = [
+    Call("list_notes", {}, "GET", "/notes", params={"status": "active"}, response={"items": [], "next_offset": None}),
+    Call(
+        "list_notes",
+        {"status": "archived", "project_id": P, "include_unassigned": True, "limit": 20, "offset": 10},
+        "GET",
+        "/notes",
+        params={"status": "archived", "project_id": P, "include_unassigned": "true", "limit": "20", "offset": "10"},
+        response={"items": [], "next_offset": None},
+    ),
+    Call(
+        "list_notes",
+        {"status": "all", "unassigned_only": True},
+        "GET",
+        "/notes",
+        params={"unassigned_only": "true"},
+        response={"items": [], "next_offset": None},
+    ),
+    Call("get_note", {"note_id": N}, "GET", f"/notes/{N}"),
+    Call("create_note", {"text": "Anotação"}, "POST", "/notes", body={"text": "Anotação"}),
+    Call(
+        "create_note",
+        {"text": "Anotação", "project_id": P},
+        "POST",
+        "/notes",
+        body={"text": "Anotação", "project_id": P},
+    ),
+    Call(
+        "update_note",
+        {"note_id": N, "text": "Editada", "project_id": P},
+        "PATCH",
+        f"/notes/{N}",
+        body={"text": "Editada", "project_id": P},
+    ),
+    Call(
+        "update_note",
+        {"note_id": N, "clear_project": True},
+        "PATCH",
+        f"/notes/{N}",
+        body={"project_id": None},
+    ),
+    Call("archive_note", {"note_id": N}, "POST", f"/notes/{N}/archive"),
+    Call("reopen_note", {"note_id": N}, "POST", f"/notes/{N}/reopen"),
+]
+CALLS = (
+    READ_CALLS + EPIC_CALLS + KANBAN_CALLS + CONFIG_CALLS + DISCOVER_CALLS + TEMPLATE_CALLS + NOTES_CALLS
+)
 
 
 @pytest.fixture
@@ -727,7 +775,7 @@ async def call(mcp: Client, name: str, arguments: dict[str, Any]) -> tuple[bool,
 
 async def test_catalog_has_exactly_the_contracted_operations(mcp: Client) -> None:
     names = set(await tools(mcp))
-    assert names == READ_TOOLS | EPIC_TOOLS | KANBAN_TOOLS | CONFIG_TOOLS | DISCOVER_TOOLS
+    assert names == READ_TOOLS | EPIC_TOOLS | KANBAN_TOOLS | CONFIG_TOOLS | DISCOVER_TOOLS | NOTES_TOOLS
     assert not names & (OUT_OF_SCOPE | REMOVED)
 
 
@@ -741,7 +789,7 @@ async def test_every_operation_and_parameter_is_described_in_portuguese(mcp: Cli
 async def test_annotations(mcp: Client) -> None:
     for name, tool in (await tools(mcp)).items():
         assert tool.annotations is not None, name
-        assert tool.annotations.read_only_hint is (name in READ_TOOLS | DISCOVER_READ_TOOLS), name
+        assert tool.annotations.read_only_hint is (name in READ_TOOLS | DISCOVER_READ_TOOLS | NOTES_READ_TOOLS), name
         assert bool(tool.annotations.destructive_hint) is (name in DESTRUCTIVE_TOOLS), name
 
 
@@ -986,8 +1034,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_60_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 60
+async def test_catalog_has_66_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 66
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
@@ -1592,3 +1640,55 @@ async def test_agent_tools_document_global_agents_and_project_id(mcp: Client) ->
     update_schema = catalog["update_agent"].input_schema["properties"]
     assert update_schema["is_global"]["default"] is None
     assert "422" in update_schema["is_global"]["description"]
+
+
+# ---------- Notes (epic bc12fa44, D2, D5, D9) ----------
+
+
+async def test_list_notes_validates_status_and_limit_bounds(mcp: Client, mock_api: MockApi) -> None:
+    schema = (await tools(mcp))["list_notes"].input_schema["properties"]
+    assert schema["status"]["default"] == "active"
+    assert "archived" in json.dumps(schema["status"]) and "all" in json.dumps(schema["status"])
+    limit_int = next(branch for branch in schema["limit"]["anyOf"] if branch.get("type") == "integer")
+    assert (limit_int["minimum"], limit_int["maximum"]) == (1, 100)
+    for args in ({"status": "deleted"}, {"limit": 0}, {"limit": 101}):
+        is_error, _ = await call(mcp, "list_notes", args)
+        assert is_error, args
+    assert mock_api.requests == []
+
+
+async def test_create_note_enforces_text_limit_and_non_blank(mcp: Client, mock_api: MockApi) -> None:
+    text_schema = (await tools(mcp))["create_note"].input_schema["properties"]["text"]
+    assert "20.000" in text_schema["description"]
+    assert (text_schema["minLength"], text_schema["maxLength"]) == (1, 20_000)
+    for bad_text in ("", "   ", "a" * 20_001):
+        is_error, text = await call(mcp, "create_note", {"text": bad_text})
+        assert is_error, len(bad_text)
+        if bad_text == "   ":
+            assert text.startswith("validacao: ")
+    assert mock_api.requests == []
+
+
+async def test_update_note_validates_clear_project_and_empty_payload(mcp: Client, mock_api: MockApi) -> None:
+    for args in (
+        {"note_id": N},
+        {"note_id": N, "project_id": P, "clear_project": True},
+        {"note_id": N, "text": "   "},
+    ):
+        is_error, text = await call(mcp, "update_note", args)
+        assert is_error and text.startswith("validacao: "), args
+    assert mock_api.requests == []
+
+
+async def test_archive_note_is_reversible_without_confirm(mcp: Client) -> None:
+    archive = (await tools(mcp))["archive_note"]
+    assert "confirm" not in archive.input_schema.get("properties", {})
+    assert archive.annotations is not None and archive.annotations.destructive_hint is False
+
+
+async def test_instructions_document_notes_scope_and_discover_import() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    for term in ("list_notes", "get_note", "create_note", "update_note", "archive_note", "reopen_note", "create_idea"):
+        assert term in INSTRUCTIONS, term
+    assert "read" in INSTRUCTIONS and "write" in INSTRUCTIONS

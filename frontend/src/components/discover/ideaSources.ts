@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { IssuesSourceScreen } from './IssuesSourceScreen';
+import { NotesSourceScreen } from './NotesSourceScreen';
 
 export interface IdeaSourceScreenProps {
   projectId: string;
@@ -21,5 +22,11 @@ export const IDEA_SOURCES: IdeaSource[] = [
     label: 'Issues do repositório',
     description: 'Navegue pelas issues abertas no GitHub.',
     Screen: IssuesSourceScreen,
+  },
+  {
+    id: 'notes',
+    label: 'Notas pessoais',
+    description: 'Importe anotações ativas do seu bloco de notas.',
+    Screen: NotesSourceScreen,
   },
 ];

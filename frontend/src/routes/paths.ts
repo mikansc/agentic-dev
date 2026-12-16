@@ -38,6 +38,15 @@ export function isRunnerPath(pathname: string): boolean {
 /** The repository template catalog (D6): an app-level page, like /runner, outside any project. */
 export const TEMPLATES_PATH = '/templates';
 export const TEMPLATES_LABEL = 'Templates';
+/**
+ * The user's personal notes (epic bc12fa44, D6): an app-level page, not a project section.
+ */
+export const NOTES_PATH = '/notes';
+export const NOTES_LABEL = 'Notas';
+
+export function isNotesPath(pathname: string): boolean {
+  return pathname === NOTES_PATH || pathname.startsWith(`${NOTES_PATH}/`);
+}
 
 /** Instance-wide settings, in the settings area. */
 export const GLOBAL_SETTINGS_PATH = '/settings/globals';

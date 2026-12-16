@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { api } from '../../services/api';
@@ -41,6 +41,11 @@ function Harness() {
   );
 }
 
+function LocationDisplay() {
+  const { pathname } = useLocation();
+  return <div data-testid="location-pathname">{pathname}</div>;
+}
+
 function renderPalette(shell: ShellValue = makeShell()) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -48,6 +53,7 @@ function renderPalette(shell: ShellValue = makeShell()) {
         <ShellContext.Provider value={shell}>
           <MemoryRouter initialEntries={['/']}>
             <Harness />
+            <LocationDisplay />
           </MemoryRouter>
         </ShellContext.Provider>
       </ThemeProvider>
@@ -114,5 +120,13 @@ describe('CommandPalette', () => {
     await screen.findByRole('dialog', { name: 'Paleta de comandos' });
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Paleta de comandos' })).not.toBeInTheDocument();
+  });
+
+  it('navigates to /notes when selecting "Notas"', async () => {
+    renderPalette();
+    await user.keyboard('{Meta>}k{/Meta}');
+    await user.type(await screen.findByLabelText('Buscar e executar comandos'), 'Notas');
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('location-pathname')).toHaveTextContent('/notes');
   });
 });
