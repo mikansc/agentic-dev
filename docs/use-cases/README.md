@@ -79,6 +79,7 @@ Todos os arquivos `UCXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | UC012 | Configurar Propriedades Gerais e Pipelines de Estágio do Projeto | [UC012 - Configurar Propriedades Gerais e Pipelines de Estagio do Projeto.md](./UC012%20-%20Configurar%20Propriedades%20Gerais%20e%20Pipelines%20de%20Estagio%20do%20Projeto.md) |
 | UC013 | Gerenciar Catálogo de Agentes do Projeto | [UC013 - Gerenciar Catalogo de Agentes do Projeto.md](./UC013%20-%20Gerenciar%20Catalogo%20de%20Agentes%20do%20Projeto.md) |
 | UC038 | Gerenciar Catálogo de Templates de Repositório | [UC038 - Gerenciar Catalogo de Templates de Repositorio.md](./UC038%20-%20Gerenciar%20Catalogo%20de%20Templates%20de%20Repositorio.md) |
+| UC039 | Criar Projeto e Repositório a partir de Template | [UC039 - Criar Projeto e Repositorio a partir de Template.md](./UC039%20-%20Criar%20Projeto%20e%20Repositorio%20a%20partir%20de%20Template.md) |
 
 ### Discover (Ideação e PRD)
 | ID | Caso de Uso | Arquivo |
