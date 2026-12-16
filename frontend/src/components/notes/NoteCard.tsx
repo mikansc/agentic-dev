@@ -154,7 +154,7 @@ export function NoteCard({
             </Row>
           </Row>
 
-          <Text as="p" $size="md">
+          <Text as="p" $size="md" $whiteSpace="pre-wrap" $overflowWrap="break-word">
             {note.text}
           </Text>
         </Stack>
