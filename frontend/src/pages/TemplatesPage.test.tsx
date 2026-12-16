@@ -1,4 +1,5 @@
 import { screen, waitFor } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
 import {
   makeAppSettings,
@@ -101,6 +102,25 @@ function makeResult(overrides: Partial<ProjectFromTemplateResult> = {}): Project
 }
 
 const location = () => screen.getByTestId('location').textContent;
+
+function apiError(status: number, body: object): AxiosError {
+  const headers = new AxiosHeaders();
+  return new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+    status,
+    statusText: '',
+    data: body,
+    headers,
+    config: { headers },
+  });
+}
+
+const EXISTING_REPO = {
+  full_name: 'alice/widgets',
+  html_url: 'https://github.com/alice/widgets',
+  default_branch: 'main',
+  private: true,
+  owner: 'alice',
+};
 
 describe('TemplatesPage', () => {
   it('opens on the create tab and lists the catalog with the blank template selected by default', async () => {
@@ -239,6 +259,88 @@ describe('TemplatesPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Abrir projeto' }));
     expect(location()).toBe('/projects/p9/board');
+  });
+
+  it('keeps the form filled on 409 and links the visible existing repository', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, {
+        code: 'repo_already_exists',
+        detail: 'Já existe um repositório com este nome.',
+        existing_repo: EXISTING_REPO,
+      }),
+    );
+    const link = vi.spyOn(api, 'createProject').mockResolvedValue(makeProject({ id: 'p9', name: 'Widgets App' }));
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.type(screen.getByLabelText(/nome do projeto/i), 'Widgets App');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
+    expect(screen.getByLabelText(/nome do repositório/i)).toHaveValue('widgets');
+    expect(screen.getByLabelText(/nome do projeto/i)).toHaveValue('Widgets App');
+    expect(screen.getByText('alice/widgets')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Vincular repositório existente' }));
+
+    await waitFor(() =>
+      expect(link).toHaveBeenCalledWith({
+        name: 'Widgets App',
+        repo_url: 'https://github.com/alice/widgets',
+        description: undefined,
+        default_branch: 'main',
+      }),
+    );
+    expect(location()).toBe('/projects/p9/board');
+  });
+
+  it('explains when the existing repository is not visible to the token', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, { code: 'repo_already_exists', detail: 'Já existe um repositório com este nome.' }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText(/não está acessível para vinculação/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Vincular repositório existente' })).not.toBeInTheDocument();
+  });
+
+  it('offers the PAT settings shortcut when the personal token is missing', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(422, { code: 'github_pat_required', detail: 'GitHub PAT is required.' }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText('Token pessoal do GitHub necessário')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Configurar token pessoal' })).toHaveAttribute(
+      'href',
+      '/settings/tokens#github-pat',
+    );
+  });
+
+  it('offers the installation shortcut when the app lacks permission', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(403, {
+        code: 'github_app_permission_missing',
+        detail: 'The GitHub App installation cannot create repositories.',
+        install_url: 'https://github.com/apps/agentic-dev/installations/new',
+      }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText('Permissão do GitHub App ausente')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /revisar acesso do app/i })).toHaveAttribute(
+      'href',
+      'https://github.com/apps/agentic-dev/installations/new',
+    );
   });
 
   it('sets the tab title', async () => {

@@ -4,15 +4,18 @@ import { useNavigate } from 'react-router';
 import { useGitHubRepoOptions } from '../../hooks/useGitHubOwners';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectPath } from '../../routes/paths';
-import { api, errorMessage } from '../../services/api';
+import { api, errorCode, errorField, errorMessage } from '../../services/api';
 import type {
   GitHubOwnerList,
+  GitHubRepository,
   ProjectFromTemplateCreate,
   ProjectFromTemplateResult,
   RepoTemplate,
 } from '../../types/api';
-import { Button, EmptyState, ErrorText, Row, SectionHeader, Stack } from '../ui';
+import { Button, EmptyState, Row, SectionHeader, Stack } from '../ui';
+import { CreationError } from './CreationError';
 import { CreationWarnings } from './CreationWarnings';
+import { ExistingRepositoryConflict } from './ExistingRepositoryConflict';
 import { OwnerSelector } from './OwnerSelector';
 import { defaultTemplate, TemplateCatalog } from './TemplateCatalog';
 import {
@@ -32,6 +35,12 @@ function validateRepoName(value: string): string | undefined {
     return 'Use apenas letras, números, ponto, hífen e sublinhado.';
   }
   return undefined;
+}
+
+/** 409 state: the detail shown to the user and the repository the token can see, when any (D18). */
+interface RepoConflict {
+  detail: string;
+  existingRepo: GitHubRepository | null;
 }
 
 interface Props {
@@ -54,6 +63,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
   const [parameterValues, setParameterValues] = useState<TemplateParameterValues>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [created, setCreated] = useState<ProjectFromTemplateResult | null>(null);
+  const [conflict, setConflict] = useState<RepoConflict | null>(null);
 
   const selectedTemplate =
     templates.find((template) => template.id === selectedTemplateId) ?? defaultTemplate(templates);
@@ -76,10 +86,50 @@ export function TemplateCreateForm({ templates, owners }: Props) {
         setCreated(result);
       }
     },
+    onError: (error) => {
+      if (errorCode(error) !== 'repo_already_exists') return;
+      // The form keeps every value; only the conflict state is added (D18).
+      setConflict({
+        detail: errorMessage(error),
+        existingRepo: errorField<GitHubRepository>(error, 'existing_repo') ?? null,
+      });
+    },
+  });
+
+  const linkExisting = useMutation({
+    mutationFn: (repository: GitHubRepository) =>
+      api.createProject({
+        name:
+          projectName.trim() ||
+          repoName.trim() ||
+          repository.full_name.split('/').pop() ||
+          repository.full_name,
+        repo_url: repository.html_url,
+        description: description.trim() || undefined,
+        default_branch: repository.default_branch,
+      }),
+    onSuccess: (project) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
+      void navigate(projectPath(project.id));
+    },
   });
 
   function changeParameter(name: string, value: string | boolean) {
     setParameterValues((current) => ({ ...current, [name]: value }));
+  }
+
+  function changeOwner(next: string | null) {
+    setOwner(next);
+    setConflict(null);
+  }
+
+  function changeRepoName(value: string) {
+    setRepoName(value);
+    setConflict(null);
+  }
+
+  function linkRepository() {
+    if (conflict?.existingRepo) linkExisting.mutate(conflict.existingRepo);
   }
 
   function validate(): Record<string, string> {
@@ -102,6 +152,10 @@ export function TemplateCreateForm({ templates, owners }: Props) {
     const nextErrors = validate();
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
+
+    // A new attempt discards the previous conflict before the API answers again.
+    setConflict(null);
+    linkExisting.reset();
 
     const payload: ProjectFromTemplateCreate = {
       template_id: selectedTemplate.id,
@@ -142,7 +196,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           onSelect={setSelectedTemplateId}
         />
       </Stack>
-      <OwnerSelector owners={owners} value={owner} onChange={setOwner} />
+      <OwnerSelector owners={owners} value={owner} onChange={changeOwner} />
       <Stack $gap={2}>
         <SectionHeader title="Repositório" description="O nome precisa ser único para o dono escolhido." />
         <RepositoryFields
@@ -154,7 +208,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           repoNameError={errors.repoName}
           options={repoOptions.data}
           optionsError={Boolean(repoOptions.error)}
-          onRepoNameChange={setRepoName}
+          onRepoNameChange={changeRepoName}
           onProjectNameChange={setProjectName}
           onDescriptionChange={setDescription}
           onGitignoreChange={setGitignore}
@@ -170,7 +224,21 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           onChange={changeParameter}
         />
       </Stack>
-      {create.error && <ErrorText role="alert">{errorMessage(create.error)}</ErrorText>}
+      {conflict ? (
+        <>
+          <ExistingRepositoryConflict
+            detail={conflict.detail}
+            existingRepo={conflict.existingRepo}
+            linking={linkExisting.isPending}
+            onLink={linkRepository}
+          />
+          {linkExisting.error && (
+            <CreationError error={linkExisting.error} ownersInstallUrl={owners.install_url} />
+          )}
+        </>
+      ) : (
+        create.error && <CreationError error={create.error} ownersInstallUrl={owners.install_url} />
+      )}
       <Row $justify="flex-end">
         <Button type="submit" $variant="primary" disabled={create.isPending}>
           Criar projeto
