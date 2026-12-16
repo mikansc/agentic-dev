@@ -497,7 +497,14 @@ async def test_ssh_or_differently_cased_origin_matches_the_project(repo: Path, o
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
 
 
-@pytest.mark.parametrize(("field", "value", "error"), [("repo_url", "not a url", "URL de repositório inválida"), ("project_id", None, "Job sem project_id")])
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        ("repo_url", "not a url", "URL de repositório inválida"),
+        ("project_id", None, "Job sem project_id"),
+        ("project_id", "proj-1", "project_id inválido"),
+    ],
+)
 async def test_job_without_a_usable_project_fails(repo: Path, field: str, value: object, error: str) -> None:
     rec = Recorder()
     await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}], **{field: value}))
@@ -537,6 +544,14 @@ async def test_a_missing_clone_is_reported_and_ends_the_job_with_clone_missing(t
     await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
     finished = rec.of("JOB_FINISHED")[0]
     assert (finished["status"], finished["error_code"]) == ("failed", "clone_missing")
+    assert misses.calls == [(PROJECT_ID, REPO_URL, "missing", tmp_path / "code" / "repo")]
+
+
+async def test_a_missing_clone_of_an_uppercase_job_is_reported_under_the_canonical_id(tmp_path: Path) -> None:
+    rec = Recorder()
+    executor, misses = _reporting_executor(tmp_path / "code", rec)
+    await executor.run_card_job(card_job([{"name": "A", "command": "echo ok"}], project_id=PROJECT_ID.upper()))
+    assert rec.of("JOB_FINISHED")[0]["error_code"] == "clone_missing"
     assert misses.calls == [(PROJECT_ID, REPO_URL, "missing", tmp_path / "code" / "repo")]
 
 
@@ -645,7 +660,7 @@ async def test_release_and_sync_find_the_clone_of_a_project_without_jobs(repo: P
     assert task is not None
     await task
     assert not one.exists() and two.exists()
-    await restarted.sync_worktrees(PROJECT_ID, [], [])
+    await restarted.sync_worktrees(PROJECT_ID.upper(), [], [])
     assert not two.exists()
     assert "task-1" not in git(repo, "worktree", "list") and "task-2" not in git(repo, "worktree", "list")
     # A project with nothing on disk has nothing to clean.
@@ -1691,6 +1706,18 @@ async def test_active_jobs_of_lists_the_project_jobs_while_they_run(repo: Path) 
     assert executor.active_jobs_of(PROJECT_ID) == []
 
 
+async def test_a_job_submitted_in_upper_case_is_found_by_its_canonical_id(repo: Path) -> None:
+    """The state is keyed by the canonical id: an alias cannot hide a running job from a CLONE_DELETE."""
+    executor = Executor(repo.parent, Recorder())
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=PROJECT_ID.upper()))
+    await wait_for(lambda: executor.active_jobs_of(PROJECT_ID))
+    assert executor.active_jobs_of(PROJECT_ID.upper()) == [
+        {"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}
+    ]
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+
+
 async def test_discover_turn_active_follows_the_worktree_turn(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1700,6 +1727,7 @@ async def test_discover_turn_active_follows_the_worktree_turn(
     assert not executor.discover_turn_active(PROJECT_ID)
     async with worktree.turn():
         assert executor.discover_turn_active(PROJECT_ID)
+        assert executor.discover_turn_active(PROJECT_ID.upper())
     assert not executor.discover_turn_active(PROJECT_ID)
     assert executor.discover_turn_active(OTHER_PROJECT_ID) is False
 
@@ -1707,8 +1735,9 @@ async def test_discover_turn_active_follows_the_worktree_turn(
 async def test_known_clone_and_forget_project_drop_the_caches(repo: Path, tmp_path: Path) -> None:
     executor = Executor(repo.parent, Recorder(), data_dir=tmp_path / "data")
     worktrees = executor.worktrees_of(PROJECT_ID, repo)
-    assert await executor.known_clone(PROJECT_ID) == repo
-    executor.forget_project(PROJECT_ID, repo)
+    assert executor.worktrees_of(PROJECT_ID.upper(), repo) is worktrees
+    assert await executor.known_clone(PROJECT_ID.upper()) == repo
+    executor.forget_project(PROJECT_ID.upper(), repo)
     assert await executor.known_clone(PROJECT_ID) is None
     assert executor.worktrees_of(PROJECT_ID, repo) is not worktrees
 
