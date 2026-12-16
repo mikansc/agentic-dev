@@ -31,6 +31,7 @@ from app.api.v1 import (
     operations,
     projects,
     provider_profiles,
+    repo_templates,
     runner,
     runners,
     settings as app_settings,
@@ -174,6 +175,7 @@ def create_app() -> FastAPI:
 
     for router in (
         projects.router,
+        repo_templates.router,
         boards.router,
         agents.router,
         harnesses.router,
