@@ -64,6 +64,8 @@ import type {
   ProjectFromTemplateCreate,
   ProjectFromTemplateResult,
   RepoTemplate,
+  RepoTemplateCreate,
+  RepoTemplateUpdate,
   RunnerMachine,
   RunnersMe,
   RunnerUpdate,
@@ -199,6 +201,13 @@ export const api = {
   getGitHubRepoOptions: () => data<GitHubRepoOptions>(http.get('/github/repo-options')),
   /** Global repository template catalog (RF-01, D5). */
   listRepoTemplates: () => data<RepoTemplate[]>(http.get('/repo-templates')),
+  /** Adds a custom template to the global catalog (RF-03, D6). */
+  createRepoTemplate: (body: RepoTemplateCreate) => data<RepoTemplate>(http.post('/repo-templates', body)),
+  /** Updates a template; built-in name changes answer 409 template_protected (D12). */
+  updateRepoTemplate: (id: string, body: RepoTemplateUpdate) =>
+    data<RepoTemplate>(http.put(`/repo-templates/${id}`, body)),
+  /** Deletes a custom template; the built-in blank answers 409 template_protected (RF-03, D12). */
+  deleteRepoTemplate: (id: string) => http.delete(`/repo-templates/${id}`).then(() => undefined),
   /** Creates a repository from a template and registers its project in one request (RF-06, D5). */
   createProjectFromTemplate: (body: ProjectFromTemplateCreate) =>
     data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
