@@ -312,9 +312,15 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     await repo_stats(conn, msg)
                 case CloneDeleteResult():
                     # v11 (epic 2866c246, D1): the correlated answer to a CLONE_DELETE. A result nobody waits
-                    # for (already timed out, or from another machine) is dropped without failing the session.
+                    # for (already timed out, unknown id, from another machine, or a project_id diverging
+                    # from the reservation) is dropped without failing the session.
                     if not manager.resolve_clone_delete(conn, msg):
-                        logger.info("Discarding orphan CLONE_DELETE_RESULT %s", msg.request_id)
+                        logger.warning(
+                            "Discarding CLONE_DELETE_RESULT %s for project %s: unknown/timed-out request, "
+                            "another machine, or project diverging from the reservation",
+                            msg.request_id,
+                            msg.project_id,
+                        )
                 case CloneMissing():
                     # v11 (D1, D6): RUNNER_REPOS already left the project out of the served set; this refines
                     # the reason and leaves the warning the project settings show.

@@ -300,6 +300,31 @@ def test_timeout_is_a_504_and_a_late_result_is_orphaned(client: TestClient, monk
     assert not connections.clone_deletion_in_progress(runner.id, uuid.UUID(project["id"]))
 
 
+def test_a_result_for_another_project_times_out_and_preserves_the_state(
+    client: TestClient, monkeypatch: Any
+) -> None:
+    project = make_project(client)
+    monkeypatch.setattr(clones, "CLONE_DELETE_TIMEOUT_SECONDS", 0.01)
+    connections = ConnectionManager()
+
+    def divergent(message: dict[str, Any]) -> CloneDeleteResult:
+        return _result(message, "deleted").model_copy(update={"project_id": uuid.uuid4()})
+
+    runner, conn, _ = _machine(connections, project, responder=divergent)
+    project_id = uuid.UUID(project["id"])
+    _seed_stat(runner.id, project_id)
+
+    # The result carries the right request id from the right machine but another project: it does not
+    # resolve the waiter, so the caller waits until the timeout and the clone state is left untouched.
+    with pytest.raises(CloneDeleteTimeoutError) as raised:
+        _delete(connections, project, runner.id)
+
+    assert raised.value.status_code == 504 and raised.value.code == "clone_delete_timeout"
+    assert conn.projects == frozenset({project_id})
+    assert _stored(runner.id, project_id)[1] is not None
+    assert not connections.clone_deletion_in_progress(runner.id, project_id)
+
+
 def test_a_disconnect_during_the_wait_is_runner_offline(client: TestClient) -> None:
     project = make_project(client)
     connections = ConnectionManager()
