@@ -17,6 +17,9 @@ from app.services.errors import (
     ValidationFailed,
 )
 
+# Distinguishes an omitted internal override from an explicit `None` in `create_project`.
+_UNSET: object = object()
+
 
 async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
     project = await session.get(Project, project_id)
@@ -25,8 +28,24 @@ async def get_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
     return project
 
 
-async def create_project(session: AsyncSession, data: ProjectCreate) -> Project:
-    project = Project(**data.model_dump())
+async def create_project(
+    session: AsyncSession,
+    data: ProjectCreate,
+    *,
+    worktree_setup_command: str | None | object = _UNSET,
+    adr_dir: str | object = _UNSET,
+) -> Project:
+    """Creates the project, board and default agents.
+
+    Provisioning from a template passes `worktree_setup_command` and `adr_dir` from the template's
+    `project_defaults`; the public `ProjectCreate` schema stays unchanged (D5).
+    """
+    values = data.model_dump()
+    if worktree_setup_command is not _UNSET:
+        values["worktree_setup_command"] = worktree_setup_command
+    if adr_dir is not _UNSET:
+        values["adr_dir"] = adr_dir
+    project = Project(**values)
     # The default board copies the global auto-advance once: later changes never reach existing boards.
     project.boards = [await board_service.new_default_board(session, project)]
     session.add(project)
@@ -34,6 +53,7 @@ async def create_project(session: AsyncSession, data: ProjectCreate) -> Project:
     await ensure_default_agents(session, project)
     await session.commit()
     return project
+
 
 
 async def update_project(session: AsyncSession, project: Project, data: ProjectUpdate) -> Project:

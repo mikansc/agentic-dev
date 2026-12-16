@@ -242,6 +242,20 @@ class GitHubAppPermissionError(PermissionDeniedError):
         super().__init__(detail or self.MESSAGE, install_url=install_url)
 
 
+class RepoAlreadyExistsError(ConflictError):
+    """GitHub refused the name because the owner already has a repository with it (RF-07, D4)."""
+
+    code = "repo_already_exists"
+
+    def __init__(self, detail: str, *, existing_repo: dict[str, Any] | None = None) -> None:
+        extra: dict[str, Any] = {}
+        # The repository is only included when the same token can see it on GitHub.
+        if existing_repo is not None:
+            extra["existing_repo"] = existing_repo
+        super().__init__(detail, **extra)
+
+
+
 class GitHubPatInvalidError(ValidationFailed):
     """The personal GitHub token is invalid, belongs to another account or lacks the Classic `repo` scope (D2)."""
 

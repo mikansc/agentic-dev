@@ -6,17 +6,26 @@ failures, 5xx and rate limits become GitHubUnavailableError, and a rate limit al
 GitHubTokenRevokedError. A search GitHub refuses (422) becomes ValidationFailed.
 """
 
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-from typing import Any, Literal
-from urllib.parse import urlencode
+from typing import Any, Literal, NoReturn
+from urllib.parse import quote, urlencode
 
 import httpx
 
 from app.core.config import get_settings
 from app.models.mixins import utcnow
-from app.services.errors import GitHubIssuesPermissionError, GitHubUnavailableError, ValidationFailed
+from app.services.errors import (
+    GitHubAppPermissionError,
+    GitHubIssuesPermissionError,
+    GitHubUnavailableError,
+    RepoAlreadyExistsError,
+    ValidationFailed,
+)
 
 OAUTH_BASE = "https://github.com/login/oauth"
 API_BASE = "https://api.github.com"
@@ -24,6 +33,9 @@ TIMEOUT = httpx.Timeout(10.0)
 API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 PAGE_SIZE = 100
 ISSUES_PAGE_SIZE = 30
+# `auto_init` is eventually consistent on GitHub: the first ref read may see an empty repository (404/409).
+REF_RETRY_ATTEMPTS = 3
+REF_RETRY_DELAY_SECONDS = 0.2
 SearchOrder = Literal["asc", "desc"]
 # Tokens of an App without "Expire user authorization tokens" never expire and come without a refresh token.
 NON_EXPIRING = timedelta(days=3650)
@@ -200,6 +212,24 @@ def _retry_after(response: httpx.Response) -> int | None:
     return None
 
 
+def _already_exists(response: httpx.Response) -> bool:
+    """GitHub answers 422 for many creation failures; only the textual duplicate name maps to 409 (D18)."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    parts = [str(body.get("message") or "")]
+    errors = body.get("errors")
+    if isinstance(errors, list):
+        for item in errors:
+            if isinstance(item, dict):
+                parts.extend(str(item.get(key) or "") for key in ("message", "code", "field"))
+    return "already exists" in " ".join(parts).lower()
+
+
+
 def _tokens(body: dict[str, Any]) -> GitHubTokens:
     if "error" in body or "access_token" not in body:
         raise GitHubAuthError(str(body.get("error", "invalid_response")))
@@ -275,6 +305,223 @@ class GitHubClient:
         if response.status_code != 200:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         return response.json()
+
+    async def _send(
+        self, method: str, token: str, path: str, *, payload: dict[str, Any] | None = None
+    ) -> httpx.Response:
+        """One write/read of the REST API; 401, rate limits and 5xx behave as in `_get`."""
+        client, _, api_base = self._http_target()
+        try:
+            async with client as http:
+                response = await http.request(
+                    method,
+                    f"{api_base}{path}",
+                    json=payload,
+                    headers={**API_HEADERS, "Authorization": f"Bearer {token}"},
+                )
+        except httpx.HTTPError as exc:
+            raise GitHubUnavailableError("GitHub is unavailable") from exc
+        if response.status_code == 401:
+            raise GitHubTokenRevokedError()
+        if _rate_limited(response):
+            raise GitHubUnavailableError(
+                "GitHub is unavailable", reason="rate_limited", retry_after=_retry_after(response)
+            )
+        if response.status_code >= 500:
+            raise GitHubUnavailableError("GitHub is unavailable")
+        return response
+
+    def _api_failure(self, response: httpx.Response, *, as_app: bool, action: str) -> NoReturn:
+        """403/404 for an organization mean the installation lacks Administration/Contents (D22)."""
+        if as_app and response.status_code in (403, 404):
+            raise GitHubAppPermissionError()
+        raise GitHubUnavailableError(f"GitHub could not {action} (answered {response.status_code})")
+
+    async def _create_repo(
+        self,
+        token: str,
+        path: str,
+        *,
+        owner: str,
+        probe_owner: str | None,
+        name: str,
+        description: str | None,
+        gitignore_template: str | None,
+        license_template: str | None,
+        as_app: bool,
+    ) -> GitHubRepo:
+        payload: dict[str, Any] = {"name": name, "private": True, "auto_init": True}
+        if description is not None:
+            payload["description"] = description
+        if gitignore_template is not None:
+            payload["gitignore_template"] = gitignore_template
+        if license_template is not None:
+            payload["license_template"] = license_template
+        response = await self._send("POST", token, path, payload=payload)
+        if response.status_code in (200, 201):
+            data: dict[str, Any] = response.json()
+            return _repo(data)
+        if response.status_code == 422 and _already_exists(response):
+            existing = await self.get_repo(token, probe_owner, name) if probe_owner else None
+            if existing is None and not probe_owner:
+                # POST /user/repos does not name the owner in the path: ask the token who it is.
+                try:
+                    identity = await self.get_user(token)
+                    existing = await self.get_repo(token, identity.login, name)
+                except GitHubUnavailableError:
+                    existing = None
+            raise RepoAlreadyExistsError(
+                "A repository with this name already exists for this owner",
+                existing_repo=asdict(existing) if existing is not None else None,
+            )
+        self._api_failure(response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}")
+
+    async def create_user_repo(
+        self,
+        token: str,
+        name: str,
+        *,
+        login: str | None = None,
+        description: str | None = None,
+        gitignore_template: str | None = None,
+        license_template: str | None = None,
+    ) -> GitHubRepo:
+        """Creates a private, auto-initialized repository on the token owner's personal account (RF-06).
+
+        `login` is only the owner used to look up an existing repository when the name is taken.
+        """
+        return await self._create_repo(
+            token,
+            "/user/repos",
+            owner="",
+            probe_owner=login,
+            name=name,
+            description=description,
+            gitignore_template=gitignore_template,
+            license_template=license_template,
+            as_app=False,
+        )
+
+    async def create_org_repo(
+        self,
+        token: str,
+        owner: str,
+        name: str,
+        *,
+        description: str | None = None,
+        gitignore_template: str | None = None,
+        license_template: str | None = None,
+    ) -> GitHubRepo:
+        """Creates a private, auto-initialized repository in an organization through the App (RF-06, D3)."""
+        return await self._create_repo(
+            token,
+            f"/orgs/{quote(owner, safe='')}/repos",
+            owner=owner,
+            probe_owner=owner,
+            name=name,
+            description=description,
+            gitignore_template=gitignore_template,
+            license_template=license_template,
+            as_app=True,
+        )
+
+    async def rename_branch(
+        self, token: str, owner: str, repo: str, branch: str, new_name: str, *, as_app: bool = False
+    ) -> str:
+        """Renames `branch` and returns the name GitHub reports."""
+        response = await self._send(
+            "POST",
+            token,
+            f"/repos/{owner}/{repo}/branches/{quote(branch, safe='/')}/rename",
+            payload={"new_name": new_name},
+        )
+        if response.status_code in (200, 201):
+            data: dict[str, Any] = response.json()
+            return str(data.get("name") or new_name)
+        self._api_failure(response, as_app=as_app, action=f"rename the branch of {owner}/{repo}")
+
+    async def commit_files(
+        self,
+        token: str,
+        owner: str,
+        repo: str,
+        branch: str,
+        files: Mapping[str, str],
+        *,
+        message: str,
+        as_app: bool = False,
+    ) -> str | None:
+        """Writes every file in one commit through the Git Data API (D4); None when there is nothing to write.
+
+        `base_tree` keeps the `.gitignore` and `LICENSE` created by `auto_init`; a path in `files` (such as
+        `README.md`) replaces the initial file. The ref read retries briefly because `auto_init` is
+        eventually consistent.
+        """
+        if not files:
+            return None
+        ref_path = f"/repos/{owner}/{repo}/git/ref/heads/{quote(branch, safe='/')}"
+        head_sha = ""
+        last_status = 0
+        for attempt in range(REF_RETRY_ATTEMPTS):
+            response = await self._send("GET", token, ref_path)
+            last_status = response.status_code
+            if response.status_code == 200:
+                data: dict[str, Any] = response.json()
+                target = data.get("object")
+                if isinstance(target, dict) and target.get("sha"):
+                    head_sha = str(target["sha"])
+                    break
+            elif response.status_code not in (404, 409):
+                self._api_failure(response, as_app=as_app, action=f"read the branch of {owner}/{repo}")
+            if attempt + 1 < REF_RETRY_ATTEMPTS:
+                await asyncio.sleep(REF_RETRY_DELAY_SECONDS)
+        if not head_sha:
+            if as_app and last_status in (403, 404):
+                raise GitHubAppPermissionError()
+            raise GitHubUnavailableError(f"The branch '{branch}' of {owner}/{repo} is not ready on GitHub")
+
+        response = await self._send("GET", token, f"/repos/{owner}/{repo}/git/commits/{head_sha}")
+        if response.status_code != 200:
+            self._api_failure(response, as_app=as_app, action=f"read the commit of {owner}/{repo}")
+        commit_data: dict[str, Any] = response.json()
+        tree = commit_data.get("tree")
+        base_tree = str(tree["sha"]) if isinstance(tree, dict) and tree.get("sha") else None
+
+        tree_payload: dict[str, Any] = {
+            "tree": [
+                {"path": path, "mode": "100644", "type": "blob", "content": content}
+                for path, content in sorted(files.items())
+            ]
+        }
+        if base_tree is not None:
+            tree_payload["base_tree"] = base_tree
+        response = await self._send("POST", token, f"/repos/{owner}/{repo}/git/trees", payload=tree_payload)
+        if response.status_code not in (200, 201):
+            self._api_failure(response, as_app=as_app, action=f"write the tree of {owner}/{repo}")
+        tree_data: dict[str, Any] = response.json()
+        new_tree = str(tree_data["sha"])
+
+        response = await self._send(
+            "POST",
+            token,
+            f"/repos/{owner}/{repo}/git/commits",
+            payload={"message": message, "tree": new_tree, "parents": [head_sha]},
+        )
+        if response.status_code not in (200, 201):
+            self._api_failure(response, as_app=as_app, action=f"commit to {owner}/{repo}")
+        new_commit: dict[str, Any] = response.json()
+        commit_sha = str(new_commit["sha"])
+
+        response = await self._send(
+            "PATCH",
+            token,
+            f"/repos/{owner}/{repo}/git/refs/heads/{quote(branch, safe='/')}",
+            payload={"sha": commit_sha, "force": False},
+        )
+        if response.status_code not in (200, 201):
+            self._api_failure(response, as_app=as_app, action=f"update the branch of {owner}/{repo}")
+        return commit_sha
+
 
     async def get_user(self, token: str) -> GitHubUser:
         data = await self._get_json(token, "/user")

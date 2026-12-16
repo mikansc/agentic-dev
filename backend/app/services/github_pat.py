@@ -44,6 +44,13 @@ async def read(session: AsyncSession, user_id: uuid.UUID) -> GitHubPatRead:
     return _read(await session.get(UserGitHubPat, user_id))
 
 
+async def get_access_token(session: AsyncSession, user_id: uuid.UUID) -> str | None:
+    """The decrypted personal token for GitHub calls, or None when the user has not configured one."""
+    row = await session.get(UserGitHubPat, user_id)
+    return None if row is None else crypto.decrypt(row.token_enc)
+
+
+
 async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> GitHubPatRead:
     """Validates `raw_token` with GitHub, then stores it encrypted (replacing any previous one)."""
     user = await session.get(User, user_id)
