@@ -5,12 +5,24 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.project import _normalize_description, _normalize_name, _validate_adr_dir
+from app.schemas.github import GitHubRepositoryRead
+from app.schemas.project import (
+    ProjectRead,
+    _normalize_description,
+    _normalize_name,
+    _validate_adr_dir,
+)
 
 BUILTIN_TEMPLATE_VARIABLES: frozenset[str] = frozenset(
     {"repo_name", "owner", "project_name", "description", "default_branch"}
 )
 PARAMETER_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+# GitHub's own rules for repository names and account logins (owners).
+GITHUB_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+GITHUB_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$")
+MAX_REPO_NAME = 100
+MAX_OWNER = 100
+MAX_CATALOG_KEY = 200
 
 MAX_TEMPLATE_FILES = 100
 MAX_FILE_BYTES = 256 * 1024
@@ -209,3 +221,115 @@ class RepoTemplateRead(BaseModel):
     definition: TemplateDefinition
     created_at: datetime
     updated_at: datetime
+
+
+def _validate_repo_name(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("repo_name must not be blank")
+    if not GITHUB_REPO_NAME_RE.match(value) or value in (".", ".."):
+        raise ValueError("repo_name must contain only letters, digits, '.', '-' and '_'")
+    return value
+
+
+def _validate_owner(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if not value or not GITHUB_OWNER_RE.match(value):
+        raise ValueError("owner must be a GitHub account login (letters, digits and '-')")
+    return value
+
+
+def _validate_optional_key(value: str | None) -> str | None:
+    """A `.gitignore` template name or a license key; blank means "not chosen"."""
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError("value must not contain control characters")
+    return value
+
+
+class ProjectDefaultsOverride(BaseModel):
+    """Fields of `project_defaults` the caller may override; omitted fields keep the template's value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default_branch: str | None = Field(default=None, max_length=200)
+    worktree_setup_command: str | None = Field(default=None, max_length=2000)
+    adr_dir: str | None = Field(default=None, max_length=200)
+
+    _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
+
+    @field_validator("adr_dir")
+    @classmethod
+    def _check_adr_dir(cls, value: str | None) -> str | None:
+        return None if value is None else _validate_adr_dir(value)
+
+    @field_validator("default_branch")
+    @classmethod
+    def _check_default_branch(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+            raise ValueError("default_branch must not be blank or contain whitespace/control characters")
+        return value
+
+    @model_validator(mode="after")
+    def _check_explicit_nulls(self) -> "ProjectDefaultsOverride":
+        # These two are NOT NULL in the project; an explicit null is a validation error, not "keep the default".
+        for field in ("default_branch", "adr_dir"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} must not be null")
+        return self
+
+
+class ProjectFromTemplateCreate(BaseModel):
+    """Instantiation of one template as a new repository and project (RF-06, D5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template_id: uuid.UUID | None = None
+    template_name: str | None = Field(default=None, min_length=1, max_length=200)
+    owner: str | None = None
+    repo_name: str = Field(min_length=1, max_length=MAX_REPO_NAME)
+    project_name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    gitignore_template: str | None = Field(default=None, max_length=MAX_CATALOG_KEY)
+    license_template: str | None = Field(default=None, max_length=MAX_CATALOG_KEY)
+    parameters: dict[str, str | bool] = Field(default_factory=dict)
+    project_defaults: ProjectDefaultsOverride | None = None
+
+    _check_repo = field_validator("repo_name")(_validate_repo_name)
+    _check_owner = field_validator("owner")(_validate_owner)
+    _check_description = field_validator("description", mode="before")(_normalize_description)
+    _check_gitignore = field_validator("gitignore_template")(_validate_optional_key)
+    _check_license = field_validator("license_template")(_validate_optional_key)
+
+    @field_validator("project_name")
+    @classmethod
+    def _check_project_name(cls, value: str | None) -> str | None:
+        return None if value is None else _normalize_name(value)
+
+    @field_validator("template_name")
+    @classmethod
+    def _check_template_name(cls, value: str | None) -> str | None:
+        return None if value is None else _normalize_name(value)
+
+
+class ProvisioningWarningRead(BaseModel):
+    """A partial failure of the provisioning, returned instead of aborting the request (RF-09)."""
+
+    code: str
+    detail: str = ""
+    install_url: str | None = None
+
+
+class ProjectFromTemplateRead(BaseModel):
+    project: ProjectRead
+    repository: GitHubRepositoryRead
+    warnings: list[ProvisioningWarningRead]

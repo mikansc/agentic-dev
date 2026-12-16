@@ -10,9 +10,11 @@ from app.core.current_user import CurrentUserDep
 from app.models import Project
 from app.schemas.github import GitHubIssueList, GitHubLabelList, RepositoryAccess
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
+from app.schemas.repo_template import ProjectFromTemplateCreate, ProjectFromTemplateRead
 from app.schemas.slot_queue import SlotQueueRead
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.schemas.ws_messages import AgentsChanged
+from app.services import project_templates
 from app.services import projects as service
 from app.services import github_issues, repo_access
 from app.services.connection_manager import manager
@@ -29,6 +31,14 @@ async def create_project(data: ProjectCreate, user: CurrentUserDep, session: Ses
     data = data.model_copy(update={"repo_url": repo.html_url})
     project = await service.create_project(session, data)
     return await service.to_read(session, project)
+
+
+@router.post("/from-template", response_model=ProjectFromTemplateRead, status_code=status.HTTP_201_CREATED)
+async def create_project_from_template(
+    data: ProjectFromTemplateCreate, user: CurrentUserDep, session: SessionDep
+) -> ProjectFromTemplateRead:
+    """Creates a GitHub repository from a template and registers its project atomically (RF-06, D5)."""
+    return await project_templates.instantiate_project(session, user, data)
 
 
 @router.get("", response_model=list[ProjectRead])

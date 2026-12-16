@@ -16,6 +16,7 @@ from app.schemas.repo_template import (
     MAX_TOTAL_BYTES,
     TemplateDefinition,
     TemplateParameterSpec,
+    TemplateProjectDefaults,
 )
 from app.services import personal_tokens
 from app.services.errors import ValidationFailed
@@ -327,3 +328,97 @@ def test_member_and_token_access(
         headers={"Authorization": f"Bearer {write_tok}"},
     )
     assert pat_create.status_code == 201
+
+
+def test_project_from_template_schema_defaults_and_validation() -> None:
+    from pydantic import ValidationError
+
+    from app.schemas.repo_template import ProjectDefaultsOverride, ProjectFromTemplateCreate
+
+    data = ProjectFromTemplateCreate(repo_name="  orders-api  ", gitignore_template="  ", license_template="MIT")
+    assert data.repo_name == "orders-api"
+    assert data.template_name is None  # the service supplies "em branco"
+    assert data.project_name is None  # the service falls back to repo_name
+    assert data.gitignore_template is None
+    assert data.license_template == "MIT"
+    assert data.parameters == {}
+    assert data.project_defaults is None
+
+    for invalid in ("../escape", "name with space", ".", ".."):
+        with pytest.raises(ValidationError):
+            ProjectFromTemplateCreate(repo_name=invalid)
+    with pytest.raises(ValidationError):
+        ProjectFromTemplateCreate(repo_name="x", owner="bad owner")
+    with pytest.raises(ValidationError):
+        ProjectFromTemplateCreate(repo_name="x", parameters={"env": 3})  # type: ignore[dict-item]
+
+    # Omitted overrides keep the template's values; an explicit null on a NOT NULL field is refused.
+    override = ProjectDefaultsOverride(worktree_setup_command=None)
+    assert override.model_fields_set == {"worktree_setup_command"}
+    with pytest.raises(ValidationError):
+        ProjectDefaultsOverride(default_branch=None)
+    with pytest.raises(ValidationError):
+        ProjectDefaultsOverride(adr_dir=None)
+
+
+def test_render_template_interpolates_files_and_project_defaults() -> None:
+    from app.services.repo_templates import render_template
+
+    definition = TemplateDefinition(
+        parameters=[TemplateParameterSpec(name="service_name", type="string", required=True)],
+        files={"services/{{service_name}}/README.md": "# {{project_name}} on {{default_branch}}\n"},
+        project_defaults=TemplateProjectDefaults(
+            default_branch="release/{{owner}}",
+            worktree_setup_command="npm run setup -- {{service_name}}",
+            adr_dir="docs/{{service_name}}/adr",
+        ),
+    )
+
+    rendered = render_template(
+        definition,
+        repo_name="orders",
+        owner="acme",
+        project_name="Orders",
+        parameter_values={"service_name": "orders"},
+    )
+
+    assert rendered.files == {"services/orders/README.md": "# Orders on release/acme\n"}
+    assert rendered.project_defaults.default_branch == "release/acme"
+    assert rendered.project_defaults.worktree_setup_command == "npm run setup -- orders"
+    assert rendered.project_defaults.adr_dir == "docs/orders/adr"
+
+    # An explicit default_branch override changes both the built-in and the rendered defaults.
+    merged = TemplateProjectDefaults(
+        default_branch="trunk",
+        worktree_setup_command="npm ci",
+        adr_dir="docs/adr",
+    )
+    overridden = render_template(
+        definition,
+        repo_name="orders",
+        owner="acme",
+        project_name="Orders",
+        project_defaults=merged,
+        parameter_values={"service_name": "orders"},
+    )
+    assert overridden.files["services/orders/README.md"] == "# Orders on trunk\n"
+    assert overridden.project_defaults.default_branch == "trunk"
+
+    # A parameter that renders an invalid default is a 422, not a 500.
+    traversal = TemplateDefinition(
+        parameters=[TemplateParameterSpec(name="dir", type="string", required=True)],
+        files={},
+        project_defaults=TemplateProjectDefaults(
+            default_branch="main",
+            worktree_setup_command=None,
+            adr_dir="{{dir}}",
+        ),
+    )
+    with pytest.raises(ValidationFailed):
+        render_template(
+            traversal,
+            repo_name="orders",
+            owner="acme",
+            project_name="Orders",
+            parameter_values={"dir": "../outside"},
+        )

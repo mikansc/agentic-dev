@@ -429,3 +429,26 @@ def test_project_pipeline_accepts_global_agents(client: TestClient) -> None:
     assert foreign.json()["errors"] == [
         {"loc": ["card_generation", 0, "agent_id"], "msg": "Agent not found in project"}
     ]
+
+
+def test_public_project_create_contract_is_unchanged(client: TestClient) -> None:
+    """Adding /projects/from-template does not change POST /projects or the public ProjectCreate (D5)."""
+    from app.schemas.project import ProjectCreate, ProjectRead
+
+    assert set(ProjectCreate.model_fields) == {"name", "repo_url", "description", "default_branch"}
+    assert set(ProjectCreate.model_json_schema()["required"]) == {"name", "repo_url"}
+
+    missing = client.post("/api/v1/projects", json={"name": "Demo"})
+    assert missing.status_code == 422
+
+    created = client.post("/api/v1/projects", json={"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    assert created.status_code == 201, created.text
+    assert set(created.json()) == set(ProjectRead.model_fields)
+    assert created.json()["repo_url"] == "https://github.com/acme/demo"
+
+    # The instantiation-only fields are not accepted by the public endpoint.
+    refused = client.post(
+        "/api/v1/projects",
+        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "template_name": "em branco"},
+    )
+    assert refused.status_code == 422

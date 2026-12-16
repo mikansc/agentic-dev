@@ -2,8 +2,10 @@ import logging
 import re
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -225,17 +227,24 @@ def _substitute(text: str, variables: Mapping[str, str]) -> str:
     return PLACEHOLDER_RE.sub(lambda m: variables.get(m.group(1), m.group(0)), text)
 
 
-def interpolate_template(
+@dataclass(frozen=True)
+class RenderedTemplate:
+    """What a template becomes for one repository: files and project defaults already interpolated."""
+
+    files: dict[str, str]
+    project_defaults: TemplateProjectDefaults
+
+
+def _template_variables(
     definition: TemplateDefinition,
     *,
     repo_name: str,
     owner: str,
     project_name: str,
-    description: str | None = None,
-    default_branch: str | None = None,
-    parameter_values: Mapping[str, Any] | None = None,
+    description: str | None,
+    default_branch: str | None,
+    parameter_values: Mapping[str, Any] | None,
 ) -> dict[str, str]:
-    """Deterministically interpolate {{variable}} placeholders in template paths and contents (D1, D14)."""
     variables: dict[str, str] = {
         "repo_name": repo_name,
         "owner": owner,
@@ -244,10 +253,13 @@ def interpolate_template(
         "default_branch": default_branch or definition.project_defaults.default_branch,
     }
     variables.update(_resolve_parameters(definition, parameter_values))
+    return variables
 
+
+def _render_files(files: Mapping[str, str], variables: Mapping[str, str]) -> dict[str, str]:
     rendered: dict[str, str] = {}
     total_bytes = 0
-    for raw_path, raw_content in definition.files.items():
+    for raw_path, raw_content in files.items():
         interpolated_path = _substitute(raw_path, variables)
         try:
             safe_path = validate_template_file_path(interpolated_path)
@@ -276,3 +288,94 @@ def interpolate_template(
             )
         rendered[safe_path] = rendered_content
     return rendered
+
+
+def _render_defaults(
+    defaults: TemplateProjectDefaults,
+    variables: Mapping[str, str],
+    *,
+    default_branch: str | None = None,
+) -> TemplateProjectDefaults:
+    """Interpolate and revalidate the project defaults, so a rendered value is still a valid project one.
+
+    `default_branch` is passed already rendered so its own placeholders are never substituted twice.
+    """
+    payload: dict[str, object] = {
+        "default_branch": (
+            default_branch if default_branch is not None else _substitute(defaults.default_branch, variables)
+        ),
+        "worktree_setup_command": (
+            None
+            if defaults.worktree_setup_command is None
+            else _substitute(defaults.worktree_setup_command, variables)
+        ),
+        "adr_dir": _substitute(defaults.adr_dir, variables),
+    }
+    try:
+        return TemplateProjectDefaults.model_validate(payload)
+    except ValidationError as exc:
+        errors = [
+            {
+                "loc": ["project_defaults", *(str(part) for part in error["loc"])],
+                "msg": error["msg"],
+            }
+            for error in exc.errors()
+        ]
+        raise ValidationFailed("Invalid interpolated project defaults", errors=errors) from exc
+
+
+def interpolate_template(
+    definition: TemplateDefinition,
+    *,
+    repo_name: str,
+    owner: str,
+    project_name: str,
+    description: str | None = None,
+    default_branch: str | None = None,
+    parameter_values: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Deterministically interpolate {{variable}} placeholders in template paths and contents (D1, D14)."""
+    variables = _template_variables(
+        definition,
+        repo_name=repo_name,
+        owner=owner,
+        project_name=project_name,
+        description=description,
+        default_branch=default_branch,
+        parameter_values=parameter_values,
+    )
+    return _render_files(definition.files, variables)
+
+
+def render_template(
+    definition: TemplateDefinition,
+    *,
+    repo_name: str,
+    owner: str,
+    project_name: str,
+    description: str | None = None,
+    project_defaults: TemplateProjectDefaults | None = None,
+    parameter_values: Mapping[str, Any] | None = None,
+) -> RenderedTemplate:
+    """Interpolate files and `project_defaults` with the built-ins plus the declared parameters (RF-06).
+
+    `project_defaults` carries the template defaults already merged with the caller's overrides, so the
+    `{{default_branch}}` built-in used by the files matches the branch the repository will end up on.
+    """
+    defaults = project_defaults or definition.project_defaults
+    variables = _template_variables(
+        definition,
+        repo_name=repo_name,
+        owner=owner,
+        project_name=project_name,
+        description=description,
+        default_branch=defaults.default_branch,
+        parameter_values=parameter_values,
+    )
+    # The branch may itself contain placeholders: resolve it once, then use the result everywhere.
+    rendered_branch = _substitute(defaults.default_branch, variables)
+    variables = {**variables, "default_branch": rendered_branch}
+    return RenderedTemplate(
+        files=_render_files(definition.files, variables),
+        project_defaults=_render_defaults(defaults, variables, default_branch=rendered_branch),
+    )

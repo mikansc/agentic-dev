@@ -35,7 +35,7 @@ from app.models import (
 from app.models.mixins import utcnow
 from app.services import github_auth, repo_access
 from app.services.github_client import GitHubTokens
-from app.services.mock_github import reset_mock_state
+from app.services.mock_github import MOCK_API_BASE, MOCK_GITIGNORE_TEMPLATES, MOCK_LICENSES, reset_mock_state
 from tests.conftest import issue, make_session, make_user, reset_database, run_db
 from tests.settings_env import ROOT_ADMIN_EMAIL
 
@@ -789,3 +789,23 @@ def test_mock_to_real_github_transition_clears_negative_github_id_and_keeps_runn
     assert final_root.github_login == "official-admin"
 
 
+
+
+def test_mock_catalog_endpoints_are_anonymous(mock_env: Callable[..., TestClient]) -> None:
+    """The simulator answers the two catalogs GitHub serves without a token (RF-02, D5)."""
+    client = mock_env()
+
+    templates = client.get("/_mock/github/gitignore/templates")
+    assert templates.status_code == 200
+    assert templates.json() == list(MOCK_GITIGNORE_TEMPLATES)
+    assert "Node" in templates.json()
+
+    licenses = client.get("/_mock/github/licenses")
+    assert licenses.status_code == 200
+    body = licenses.json()
+    assert [item["key"] for item in body] == [item["key"] for item in MOCK_LICENSES]
+    assert body[0] == {"key": "mit", "name": "MIT License", "spdx_id": "MIT", "url": f"{MOCK_API_BASE}/licenses/mit"}
+
+    # No Authorization header was required.
+    assert "authorization" not in templates.request.headers
+    assert "authorization" not in licenses.request.headers

@@ -37,6 +37,50 @@ MOCK_BASE_URL = "http://mock-github.local"
 MOCK_OAUTH_BASE = f"{MOCK_BASE_URL}/login/oauth"
 MOCK_API_BASE = MOCK_BASE_URL
 
+# Anonymous catalogs of the REST API, enough for the repository-options picker (RF-02, D5).
+MOCK_GITIGNORE_TEMPLATES: tuple[str, ...] = (
+    "C",
+    "C++",
+    "CSharp",
+    "Go",
+    "Java",
+    "JavaScript",
+    "Kotlin",
+    "Node",
+    "Python",
+    "Ruby",
+    "Rust",
+    "Swift",
+    "TypeScript",
+    "Unity",
+    "VisualStudio",
+    "Vim",
+    "macOS",
+    "Windows",
+)
+MOCK_LICENSES: tuple[dict[str, str], ...] = (
+    {"key": "mit", "name": "MIT License", "spdx_id": "MIT", "url": f"{MOCK_API_BASE}/licenses/mit"},
+    {
+        "key": "apache-2.0",
+        "name": "Apache License 2.0",
+        "spdx_id": "Apache-2.0",
+        "url": f"{MOCK_API_BASE}/licenses/apache-2.0",
+    },
+    {
+        "key": "gpl-3.0",
+        "name": "GNU General Public License v3.0",
+        "spdx_id": "GPL-3.0",
+        "url": f"{MOCK_API_BASE}/licenses/gpl-3.0",
+    },
+    {
+        "key": "bsd-3-clause",
+        "name": "BSD 3-Clause \"New\" or \"Revised\" License",
+        "spdx_id": "BSD-3-Clause",
+        "url": f"{MOCK_API_BASE}/licenses/bsd-3-clause",
+    },
+    {"key": "unlicense", "name": "The Unlicense", "spdx_id": "Unlicense", "url": f"{MOCK_API_BASE}/licenses/unlicense"},
+)
+
 # Disjoint from synthetic user IDs in [-2_000_000_000, -1], so unknown emails never collide with a linked user.
 UNKNOWN_MOCK_GITHUB_ID = -2_000_000_001
 
@@ -479,6 +523,15 @@ def _build_app() -> FastAPI:
     @app.exception_handler(_UnauthorizedError)
     async def _unauthorized_handler(_: Request, __: _UnauthorizedError) -> JSONResponse:
         return JSONResponse({"message": "Requires authentication"}, status_code=401)
+
+    # GitHub answers these without a token; the repository-options catalog reads them anonymously (D5).
+    @app.get("/gitignore/templates")
+    async def list_gitignore_templates() -> list[str]:
+        return list(MOCK_GITIGNORE_TEMPLATES)
+
+    @app.get("/licenses")
+    async def list_licenses() -> list[dict[str, str]]:
+        return [dict(item) for item in MOCK_LICENSES]
 
     @app.get("/login/oauth/authorize")
     async def authorize(

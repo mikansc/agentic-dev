@@ -114,6 +114,16 @@ class GitHubRepo:
 
 
 @dataclass(frozen=True)
+class GitHubLicense:
+    """A license of `GET /licenses`, used by the repository-options catalog (RF-02, D5)."""
+
+    key: str
+    name: str
+    spdx_id: str | None
+    url: str | None
+
+
+@dataclass(frozen=True)
 class GitHubIssue:
     number: int
     title: str
@@ -212,6 +222,33 @@ def _retry_after(response: httpx.Response) -> int | None:
     return None
 
 
+def _creation_validation_failure(response: httpx.Response) -> NoReturn:
+    """GitHub's 422 that is not a duplicate name: the caller's payload is invalid (D5, RF-07)."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    message = "GitHub rejected the repository creation request"
+    details: list[str] = []
+    if isinstance(body, dict):
+        raw_message = body.get("message")
+        if isinstance(raw_message, str) and raw_message:
+            message = f"{message}: {raw_message}"
+        raw_errors = body.get("errors")
+        if isinstance(raw_errors, list):
+            for item in raw_errors:
+                if isinstance(item, dict):
+                    text = item.get("message") or item.get("code") or item.get("field")
+                    if isinstance(text, str) and text:
+                        details.append(text)
+    if details:
+        message = f"{message}: {', '.join(details)}"
+    errors = [{"loc": ["repo_name"], "msg": detail} for detail in details] or [
+        {"loc": ["repo_name"], "msg": message}
+    ]
+    raise ValidationFailed(message, errors=errors)
+
+
 def _already_exists(response: httpx.Response) -> bool:
     """GitHub answers 422 for many creation failures; only the textual duplicate name maps to 409 (D18)."""
     try:
@@ -306,6 +343,57 @@ class GitHubClient:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         return response.json()
 
+    async def _public_get_json(self, path: str) -> Any:
+        """A catalog endpoint that needs no token (`/gitignore/templates`, `/licenses`); failures mean fallback."""
+        client, _, api_base = self._http_target()
+        try:
+            async with client as http:
+                response = await http.get(f"{api_base}{path}", headers=API_HEADERS)
+        except httpx.HTTPError as exc:
+            raise GitHubUnavailableError("GitHub is unavailable") from exc
+        if _rate_limited(response):
+            raise GitHubUnavailableError(
+                "GitHub is unavailable", reason="rate_limited", retry_after=_retry_after(response)
+            )
+        if response.status_code != 200:
+            raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise GitHubUnavailableError("GitHub answered an invalid body") from exc
+
+    async def list_gitignore_templates(self) -> list[str]:
+        """Names accepted by `gitignore_template` when creating a repository (RF-02)."""
+        data = await self._public_get_json("/gitignore/templates")
+        if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+            raise GitHubUnavailableError("GitHub answered an invalid .gitignore catalog")
+        return data
+
+    async def list_licenses(self) -> list[GitHubLicense]:
+        """Licenses accepted by `license_template` when creating a repository (RF-02)."""
+        data = await self._public_get_json("/licenses")
+        if not isinstance(data, list):
+            raise GitHubUnavailableError("GitHub answered an invalid license catalog")
+        licenses: list[GitHubLicense] = []
+        for item in data:
+            if not isinstance(item, dict):
+                raise GitHubUnavailableError("GitHub answered an invalid license catalog")
+            key = item.get("key")
+            name = item.get("name")
+            if not isinstance(key, str) or not key or not isinstance(name, str) or not name:
+                raise GitHubUnavailableError("GitHub answered an invalid license catalog")
+            spdx = item.get("spdx_id")
+            url = item.get("url")
+            licenses.append(
+                GitHubLicense(
+                    key=key,
+                    name=name,
+                    spdx_id=spdx if isinstance(spdx, str) else None,
+                    url=url if isinstance(url, str) else None,
+                )
+            )
+        return licenses
+
     async def _send(
         self, method: str, token: str, path: str, *, payload: dict[str, Any] | None = None
     ) -> httpx.Response:
@@ -374,6 +462,8 @@ class GitHubClient:
                 "A repository with this name already exists for this owner",
                 existing_repo=asdict(existing) if existing is not None else None,
             )
+        if response.status_code == 422:
+            _creation_validation_failure(response)
         self._api_failure(response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}")
 
     async def create_user_repo(
