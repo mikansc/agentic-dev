@@ -3,11 +3,13 @@ import { api } from '../services/api';
 import {
   makeAppSettings,
   makeGitHubOwnerList,
+  makeProject,
   makeRepoOptions,
   makeRepoTemplate,
   renderWithProviders,
   setupUser,
 } from '../test/utils';
+import type { ProjectFromTemplateResult, RepoTemplate } from '../types/api';
 import { TemplatesPage } from './TemplatesPage';
 
 let user: ReturnType<typeof setupUser>;
@@ -33,6 +35,72 @@ afterEach(() => vi.restoreAllMocks());
 function renderPage() {
   return renderWithProviders(<TemplatesPage />, { route: '/templates', path: '/templates' });
 }
+
+const PARAMETER_TEMPLATE: RepoTemplate = makeRepoTemplate({
+  id: 't-params',
+  name: 'serviço HTTP',
+  description: 'Serviço com Docker e CI.',
+  is_builtin: false,
+  definition: {
+    parameters: [
+      {
+        name: 'service',
+        type: 'string',
+        label: 'Serviço',
+        description: 'Nome do serviço.',
+        required: true,
+        default: 'api',
+        options: null,
+      },
+      {
+        name: 'docker',
+        type: 'boolean',
+        label: 'Docker',
+        description: null,
+        required: false,
+        default: true,
+        options: null,
+      },
+      {
+        name: 'language',
+        type: 'select',
+        label: 'Linguagem',
+        description: null,
+        required: false,
+        default: 'node',
+        options: ['node', 'python'],
+      },
+      {
+        name: 'region',
+        type: 'select',
+        label: 'Região',
+        description: null,
+        required: false,
+        default: null,
+        options: ['us', 'eu'],
+      },
+    ],
+    files: {},
+    project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+  },
+});
+
+function makeResult(overrides: Partial<ProjectFromTemplateResult> = {}): ProjectFromTemplateResult {
+  return {
+    project: makeProject({ id: 'p9', name: 'widgets' }),
+    repository: {
+      full_name: 'alice/widgets',
+      html_url: 'https://github.com/alice/widgets',
+      default_branch: 'main',
+      private: true,
+      owner: 'alice',
+    },
+    warnings: [],
+    ...overrides,
+  };
+}
+
+const location = () => screen.getByTestId('location').textContent;
 
 describe('TemplatesPage', () => {
   it('opens on the create tab and lists the catalog with the blank template selected by default', async () => {
@@ -93,6 +161,84 @@ describe('TemplatesPage', () => {
 
     await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
     expect(screen.getByText(/será disponibilizada em seguida/i)).toBeInTheDocument();
+  });
+
+  it('renders the repository fields with the .gitignore and license options from GitHub', async () => {
+    renderPage();
+
+    expect(await screen.findByLabelText(/nome do repositório/i)).toBeInTheDocument();
+    const gitignore = screen.getByLabelText(/\.gitignore/i);
+    expect(gitignore).toBeEnabled();
+    expect(screen.getByRole('option', { name: 'Node' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'MIT License' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/licença/i)).toBeEnabled();
+  });
+
+  it('creates the project with the selected template and sends the dynamic parameters', async () => {
+    vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), PARAMETER_TEMPLATE]);
+    const create = vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(makeResult());
+    renderPage();
+
+    await user.click(await screen.findByRole('option', { name: /serviço HTTP/i }));
+    const service = await screen.findByLabelText(/serviço \*/i);
+    await user.clear(service);
+    await user.type(service, 'billing');
+    await user.selectOptions(screen.getByLabelText(/linguagem/i), 'python');
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'widgets');
+    await user.selectOptions(screen.getByLabelText(/\.gitignore/i), 'Node');
+    await user.selectOptions(screen.getByLabelText(/licença/i), 'mit');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith({
+        template_id: 't-params',
+        repo_name: 'widgets',
+        parameters: { service: 'billing', docker: true, language: 'python' },
+        gitignore_template: 'Node',
+        license_template: 'mit',
+      }),
+    );
+    expect(location()).toBe('/projects/p9/board');
+  });
+
+  it('validates the repository name before calling the API', async () => {
+    const create = vi.spyOn(api, 'createProjectFromTemplate');
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: 'Criar projeto' }));
+
+    expect(screen.getByText('Informe o nome do repositório.')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('shows the creation warnings with the install link before navigating to the project', async () => {
+    const create = vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(
+      makeResult({
+        warnings: [
+          {
+            code: 'github_app_access_missing',
+            detail: 'O GitHub App não vê o repositório criado.',
+            install_url: 'https://github.com/apps/agentic-dev/installations/new',
+          },
+        ],
+      }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText('Projeto criado com avisos')).toBeInTheDocument();
+    expect(screen.getByText('O GitHub App não vê o repositório criado.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /revisar acesso do app/i })).toHaveAttribute(
+      'href',
+      'https://github.com/apps/agentic-dev/installations/new',
+    );
+    expect(create).toHaveBeenCalled();
+    expect(location()).toBe('/templates');
+
+    await user.click(screen.getByRole('button', { name: 'Abrir projeto' }));
+    expect(location()).toBe('/projects/p9/board');
   });
 
   it('sets the tab title', async () => {

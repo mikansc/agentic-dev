@@ -1,6 +1,4 @@
-import { useState } from 'react';
-import { OwnerSelector } from '../components/templates/OwnerSelector';
-import { defaultTemplate, TemplateCatalog } from '../components/templates/TemplateCatalog';
+import { TemplateCreateForm } from '../components/templates/TemplateCreateForm';
 import {
   ErrorText,
   LoadingState,
@@ -8,7 +6,6 @@ import {
   PageHeader,
   Panel,
   SectionHeader,
-  Stack,
   Tabs,
 } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -25,12 +22,6 @@ export function TemplatesPage() {
   useDocumentTitle(TEMPLATES_LABEL);
   const templates = useRepoTemplates();
   const owners = useGitHubOwners();
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
-  const [owner, setOwner] = useState<string | null>(null);
-  // Until the user picks one, the blank template is the default (D12); no effect is needed for that.
-  const selectedTemplate =
-    templates.data?.find((template) => template.id === selectedTemplateId) ??
-    (templates.data ? defaultTemplate(templates.data) : undefined);
 
   return (
     <>
@@ -47,28 +38,13 @@ export function TemplatesPage() {
             label: 'Criar projeto',
             content: (
               <Panel $gap={4}>
-                <Stack $gap={2}>
-                  <SectionHeader
-                    title="Template"
-                    description="O template define os arquivos iniciais do repositório e os campos do projeto."
-                  />
-                  {templates.isPending && <LoadingState label="Carregando templates…" />}
-                  {templates.error && <ErrorText role="alert">{errorMessage(templates.error)}</ErrorText>}
-                  {templates.data && (
-                    <TemplateCatalog
-                      templates={templates.data}
-                      selectedId={selectedTemplate?.id ?? null}
-                      onSelect={setSelectedTemplateId}
-                    />
-                  )}
-                </Stack>
-                <Stack $gap={2}>
-                  {owners.isPending && <LoadingState label="Carregando donos do GitHub…" />}
-                  {owners.error && <ErrorText role="alert">{errorMessage(owners.error)}</ErrorText>}
-                  {owners.data && (
-                    <OwnerSelector owners={owners.data} value={owner} onChange={setOwner} />
-                  )}
-                </Stack>
+                {templates.isPending && <LoadingState label="Carregando templates…" />}
+                {templates.error && <ErrorText role="alert">{errorMessage(templates.error)}</ErrorText>}
+                {owners.isPending && <LoadingState label="Carregando donos do GitHub…" />}
+                {owners.error && <ErrorText role="alert">{errorMessage(owners.error)}</ErrorText>}
+                {templates.data && owners.data && (
+                  <TemplateCreateForm templates={templates.data} owners={owners.data} />
+                )}
               </Panel>
             ),
           },
