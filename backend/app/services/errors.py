@@ -489,3 +489,9 @@ class RunnerTokenRefusedError(UnauthenticatedError):
         super().__init__(detail)
         self.code = code
         self.status_code = status_code
+
+
+class TemplateProtectedError(ConflictError):
+    """Built-in repository template cannot be deleted or renamed (D1, D15)."""
+
+    code = "template_protected"

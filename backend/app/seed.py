@@ -83,6 +83,7 @@ from app.models import (
     Project,
     ProviderKind,
     ProviderProfile,
+    RepoTemplate,
     Runner,
     RunnerRepoStat,
     TaskCard,
@@ -107,6 +108,7 @@ from app.models.mixins import utcnow
 from app.services import sessions
 from app.services.agent_presets import CARD_GENERATOR, TECHNICAL_ARCHITECT
 from app.services.discover_defaults import DEFAULT_DISCOVER_AGENT, tech_start_message
+from app.services.repo_templates import BUILTIN_BLANK_DEFINITION, BUILTIN_BLANK_TEMPLATE_NAME
 
 # O seed é reconhecido pela presença da conta de exemplo da Ana (ver `_is_seeded`).
 SEED_MARKER_EMAIL = "ana.souza@example.com"
@@ -148,6 +150,7 @@ RESET_ORDER: tuple[str, ...] = (
     "agents",
     "projects",
     "app_settings",
+    "repo_templates",
     "model_catalog",
     "provider_profiles",
     "users",
@@ -630,6 +633,20 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
         "review": False,
         "staging": True,
     }
+    if (
+        await session.scalar(
+            select(RepoTemplate.id).where(RepoTemplate.name == BUILTIN_BLANK_TEMPLATE_NAME)
+        )
+        is None
+    ):
+        session.add(
+            RepoTemplate(
+                name=BUILTIN_BLANK_TEMPLATE_NAME,
+                description="Template inicial em branco com estrutura base do repositório.",
+                is_builtin=True,
+                definition=BUILTIN_BLANK_DEFINITION.model_dump(),
+            )
+        )
     settings_row.structured_output_model_id = sonnet.id
 
     session.add_all(

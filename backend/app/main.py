@@ -31,6 +31,7 @@ from app.api.v1 import (
     operations,
     projects,
     provider_profiles,
+    repo_templates,
     runner,
     runners,
     settings as app_settings,
@@ -46,6 +47,7 @@ from app.core.spa import SpaStaticFiles
 from app.services.epic_archive import backfill_report_snapshots
 from app.services.errors import DomainError
 from app.services.orchestrator import orchestrator
+from app.services.repo_templates import ensure_builtin_blank_template
 from app.services.users import ensure_root_admin
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def _control_plane() -> AsyncIterator[None]:
     # Before anything else, so a brand-new instance always has someone who can sign in (FR-005).
     await ensure_root_admin(db.session)
+    await ensure_builtin_blank_template(db.session)
     if not get_settings().mock_github:
         from app.services.mock_github import clear_mock_github_links
 
@@ -172,6 +175,7 @@ def create_app() -> FastAPI:
 
     for router in (
         projects.router,
+        repo_templates.router,
         boards.router,
         agents.router,
         harnesses.router,
