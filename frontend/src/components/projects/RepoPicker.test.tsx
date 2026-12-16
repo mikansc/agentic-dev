@@ -96,7 +96,7 @@ describe('ProjectForm', () => {
   it('has no free-text repository field and creates with the picked repository and its branch', async () => {
     vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(list());
     const create = vi.spyOn(api, 'createProject').mockResolvedValue({} as never);
-    renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />);
+    renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />, { route: '/' });
     expect(screen.queryByPlaceholderText(/github.com\/org\/repo/)).not.toBeInTheDocument();
     await user.type(screen.getByLabelText('Nome'), 'Demo');
     expect(screen.getByRole('button', { name: 'Criar projeto' })).toBeDisabled();
@@ -114,7 +114,7 @@ describe('ProjectForm', () => {
   it('explains a refused repository', async () => {
     vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(list());
     vi.spyOn(api, 'createProject').mockRejectedValue(apiError(403, 'repo_access_denied'));
-    renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />);
+    renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />, { route: '/' });
     await user.type(screen.getByLabelText('Nome'), 'Demo');
     await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
     await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
