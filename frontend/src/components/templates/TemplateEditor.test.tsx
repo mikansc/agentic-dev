@@ -1,0 +1,131 @@
+import { fireEvent, screen } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { makeRepoTemplate, renderWithProviders, setupUser } from '../../test/utils';
+import { draftToDefinition } from './templateDraft';
+import { TemplateEditor } from './TemplateEditor';
+
+let user: ReturnType<typeof setupUser>;
+
+beforeEach(() => {
+  user = setupUser();
+});
+
+function apiError(status: number, body: object): AxiosError {
+  const headers = new AxiosHeaders();
+  return new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+    status,
+    statusText: '',
+    data: body,
+    headers,
+    config: { headers },
+  });
+}
+
+function renderEditor(props: Partial<Parameters<typeof TemplateEditor>[0]> = {}) {
+  const onSave = vi.fn();
+  const onCancel = vi.fn();
+  const view = renderWithProviders(
+    <TemplateEditor onSave={onSave} onCancel={onCancel} {...props} />,
+  );
+  return { onSave, onCancel, ...view };
+}
+
+describe('TemplateEditor (formulário visual)', () => {
+  it('builds parameters, files and project defaults from the assisted form', async () => {
+    const { onSave } = renderEditor();
+
+    await user.type(screen.getByLabelText('Nome do template *'), 'serviço HTTP');
+    await user.type(screen.getByLabelText('Descrição do template'), 'Serviço com Docker e CI.');
+
+    await user.click(screen.getByRole('button', { name: 'Adicionar parâmetro' }));
+    await user.type(screen.getByLabelText('Nome do parâmetro *'), 'service');
+    await user.selectOptions(screen.getByLabelText('Tipo do parâmetro'), 'select');
+    fireEvent.change(screen.getByLabelText('Opções (uma por linha)'), {
+      target: { value: 'node\npython' },
+    });
+    await user.selectOptions(screen.getByLabelText('Valor padrão'), 'python');
+    await user.click(screen.getByRole('checkbox', { name: 'Obrigatório' }));
+
+    await user.click(screen.getByRole('button', { name: 'Adicionar arquivo' }));
+    await user.type(screen.getByLabelText('Caminho do arquivo *'), 'README.md');
+    fireEvent.change(screen.getByLabelText('Conteúdo do arquivo'), {
+      target: { value: '# {{project_name}}' },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Salvar template' }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(draftToDefinition(onSave.mock.calls[0]![0])).toEqual({
+      parameters: [
+        {
+          name: 'service',
+          type: 'select',
+          label: null,
+          description: null,
+          required: true,
+          default: 'python',
+          options: ['node', 'python'],
+        },
+      ],
+      files: { 'README.md': '# {{project_name}}' },
+      project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+    });
+  });
+
+  it('keeps the built-in name read-only and explains the protection', () => {
+    renderEditor({ template: makeRepoTemplate() });
+
+    expect(screen.getByLabelText('Nome do template *')).toBeDisabled();
+    expect(screen.getByLabelText('Nome do template *')).toHaveValue('em branco');
+    expect(screen.getByText(/o nome não pode ser alterado e a exclusão fica desabilitada/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Descrição do template')).toBeEnabled();
+  });
+
+  it('blocks saving locally when required fields are missing', async () => {
+    const { onSave } = renderEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Salvar template' }));
+
+    expect(screen.getByText('Informe o nome do template.')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('shows backend 422 errors on the matching section and preserves the typed content', () => {
+    const template = makeRepoTemplate({
+      is_builtin: false,
+      description: 'Serviço existente',
+      definition: {
+        parameters: [
+          {
+            name: 'service',
+            type: 'string',
+            label: null,
+            description: null,
+            required: true,
+            default: null,
+            options: null,
+          },
+        ],
+        files: {},
+        project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+      },
+    });
+    renderEditor({
+      template,
+      error: apiError(422, {
+        detail: [
+          { loc: ['body', 'definition', 'files'], msg: 'Value error, file path must use relative paths' },
+          {
+            loc: ['body', 'definition', 'parameters', 0, 'name'],
+            msg: "Value error, parameter name 'repo_name' collides with built-in variable",
+          },
+        ],
+      }),
+    });
+
+    expect(screen.getByText('file path must use relative paths')).toBeInTheDocument();
+    expect(screen.getByText("parameter name 'repo_name' collides with built-in variable")).toBeInTheDocument();
+    expect(screen.getByLabelText('Descrição do template')).toHaveValue('Serviço existente');
+    expect(screen.getByLabelText('Nome do parâmetro *')).toHaveValue('service');
+  });
+});

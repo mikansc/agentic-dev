@@ -10,7 +10,7 @@ import {
   serializeTemplateDraft,
   templateToDraft,
   validateTemplateDraft,
-} from './templateEditor';
+} from './templateDraft';
 
 const DEFINITION: TemplateDefinition = {
   parameters: [
