@@ -80,6 +80,8 @@ async def _control_plane() -> AsyncIterator[None]:
     filled = await backfill_report_snapshots(db.session)
     if filled:
         logger.info("Saved the report snapshot of %d archived epics", filled)
+    # Batched card-log persistence, decoupled from the runner WebSocket loop (issue #203).
+    orchestrator.start_log_writer()
     monitor = asyncio.create_task(websocket.heartbeat_monitor())
     try:
         yield
@@ -87,6 +89,8 @@ async def _control_plane() -> AsyncIterator[None]:
         monitor.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await monitor
+        # Before the database goes away: what the runners logged last is still queued.
+        await orchestrator.stop_log_writer()
         await db.dispose()
 
 
