@@ -109,7 +109,7 @@ def test_lists_the_same_tools_as_stdio(client: TestClient) -> None:
     _, token = issue()
     remote = {tool["name"]: tool for tool in rpc(client, "tools/list", token=token).json()["result"]["tools"]}
     local = asyncio.run(build_server(ApiClient(Settings(url="http://x", token="t"))).list_tools())
-    assert len(remote) == len(local) == 58
+    assert len(remote) == len(local) == 64
     for tool in local:
         assert remote[tool.name]["description"] == tool.description
         assert remote[tool.name]["inputSchema"] == tool.input_schema
@@ -174,7 +174,7 @@ def test_trailing_slash_is_served_without_redirect(client: TestClient) -> None:
     _, token = issue()
     response = rpc(client, "tools/list", token=token, path="/mcp/")
     assert response.status_code == 200
-    assert len(response.json()["result"]["tools"]) == 58
+    assert len(response.json()["result"]["tools"]) == 64
 
 
 @pytest.mark.parametrize("method", ["GET", "DELETE"])
@@ -361,3 +361,66 @@ def test_tokens_of_disabled_users_are_refused(client: TestClient) -> None:
     assert rpc(client, "ping", token=token).status_code == 200
     assert client.post(f"/api/v1/users/{owner.id}/deactivate").status_code == 200
     assert_mcp_unauthenticated(rpc(client, "ping", token=token))
+
+
+# --- Notes MCP tools & PAT scopes (epic bc12fa44, D9, RNF-01) ------------------------------------
+
+
+def test_notes_tools_with_write_token_roundtrip(client: TestClient) -> None:
+    _, token = issue(scope="write")
+    project = parsed(client, "create_project", token, name="Notas", repo_url="https://github.com/acme/notas")
+    created = parsed(client, "create_note", token, text="  Ideia inicial  ", project_id=project["id"])
+    assert created["text"] == "Ideia inicial"
+    assert created["project_id"] == project["id"]
+    assert created["status"] == "active"
+
+    fetched = parsed(client, "get_note", token, note_id=created["id"])
+    assert fetched["id"] == created["id"]
+
+    active_page = parsed(client, "list_notes", token)
+    assert [n["id"] for n in active_page["items"]] == [created["id"]]
+
+    updated = parsed(client, "update_note", token, note_id=created["id"], text="Ideia revisada", clear_project=True)
+    assert updated["text"] == "Ideia revisada"
+    assert updated["project_id"] is None
+
+    archived = parsed(client, "archive_note", token, note_id=created["id"])
+    assert archived["status"] == "archived"
+    assert parsed(client, "list_notes", token)["items"] == []
+    assert [n["id"] for n in parsed(client, "list_notes", token, status="archived")["items"]] == [created["id"]]
+    assert [n["id"] for n in parsed(client, "list_notes", token, status="all")["items"]] == [created["id"]]
+
+    reopened = parsed(client, "reopen_note", token, note_id=created["id"])
+    assert reopened["status"] == "active"
+
+
+def test_notes_tools_enforce_read_and_runner_token_scopes(client: TestClient) -> None:
+    owner = user_with_login("note-owner")
+    _, write_token = issue(owner=owner.id, scope="write")
+    _, read_token = issue(owner=owner.id, scope="read")
+    _, runner_token = issue(owner=owner.id, scope="runner")
+
+    note = parsed(client, "create_note", write_token, text="Nota privada")
+    assert [n["id"] for n in parsed(client, "list_notes", read_token)["items"]] == [note["id"]]
+    assert parsed(client, "get_note", read_token, note_id=note["id"])["text"] == "Nota privada"
+
+    for tool_name, args in (
+        ("create_note", {"text": "Bloqueada"}),
+        ("update_note", {"note_id": note["id"], "text": "Alterada"}),
+        ("archive_note", {"note_id": note["id"]}),
+        ("reopen_note", {"note_id": note["id"]}),
+    ):
+        is_error, text = call(client, tool_name, read_token, **args)
+        assert is_error, tool_name
+        assert text.startswith("sem_permissao: "), tool_name
+        payload = json.loads(text.partition("\n")[2])
+        assert (payload["code"], payload["status"]) == ("token_read_only", 403)
+
+    for method, params in (
+        ("tools/list", None),
+        ("tools/call", {"name": "list_notes", "arguments": {}}),
+        ("tools/call", {"name": "create_note", "arguments": {"text": "Runner"}}),
+    ):
+        response = rpc(client, method, params, token=runner_token)
+        assert response.status_code == 403
+        assert response.json()["code"] == "runner_scope_not_allowed"

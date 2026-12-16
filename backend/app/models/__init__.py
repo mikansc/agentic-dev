@@ -38,6 +38,7 @@ from app.models.enums import (
     InstructorMode,
     LogStream,
     ModelHarness,
+    NoteStatus,
     PipelineScope,
     ProviderKind,
     TechRoundKind,
@@ -51,6 +52,7 @@ from app.models.enums import (
 from app.models.handoff import CardHandoff
 from app.models.github_authorization import GitHubAuthorization
 from app.models.model_catalog import ModelCatalogEntry
+from app.models.note import NOTE_TEXT_MAX, Note
 from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project
 from app.models.provider_profile import ProviderProfile
@@ -110,6 +112,9 @@ __all__ = [
     "LogStream",
     "ModelCatalogEntry",
     "ModelHarness",
+    "NOTE_TEXT_MAX",
+    "Note",
+    "NoteStatus",
     "PersonalAccessToken",
     "PipelineScope",
     "PipelineStep",

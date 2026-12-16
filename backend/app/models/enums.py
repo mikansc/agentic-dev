@@ -329,3 +329,13 @@ class CloneStatus(StrEnum):
 ACTIVE_CLONE_STATUSES = (CloneStatus.AWAITING_CONFIRMATION, CloneStatus.PENDING, CloneStatus.CLONING)
 # Confirmed and handed to the machine: the only ones the runner reports on.
 IN_FLIGHT_CLONE_STATUSES = (CloneStatus.PENDING, CloneStatus.CLONING)
+
+
+# ---------- personal notes (epic bc12fa44, D1) ----------
+
+
+class NoteStatus(StrEnum):
+    """Lifecycle of a personal note: active or archived (no permanent deletion)."""
+
+    ACTIVE = "active"
+    ARCHIVED = "archived"

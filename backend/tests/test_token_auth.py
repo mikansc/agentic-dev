@@ -212,3 +212,40 @@ def test_last_used_at_is_recorded_at_most_once_a_minute(client: TestClient) -> N
     client.get("/api/v1/projects", headers=bearer(token))
     last = stored(token_id).last_used_at
     assert last is not None and as_utc(last) > old + timedelta(seconds=60)
+
+
+def test_notes_respect_token_scopes(client: TestClient) -> None:
+    alice = user_with_login("alice_notes")
+    _, read_token = issue(owner=alice.id, scope="read")
+    _, write_token = issue(owner=alice.id, scope="write")
+    _, runner_token = issue(owner=alice.id, scope="runner")
+
+    # write token can create, read, patch, archive, and reopen.
+    created = client.post("/api/v1/notes", json={"text": "PAT note"}, headers=bearer(write_token))
+    assert created.status_code == 201
+    note_id = created.json()["id"]
+
+    # read token can GET list and detail, but gets 403 token_read_only on all mutations.
+    assert client.get("/api/v1/notes", headers=bearer(read_token)).status_code == 200
+    assert client.get(f"/api/v1/notes/{note_id}", headers=bearer(read_token)).status_code == 200
+    for resp in (
+        client.post("/api/v1/notes", json={"text": "Blocked"}, headers=bearer(read_token)),
+        client.patch(f"/api/v1/notes/{note_id}", json={"text": "Blocked"}, headers=bearer(read_token)),
+        client.post(f"/api/v1/notes/{note_id}/archive", headers=bearer(read_token)),
+        client.post(f"/api/v1/notes/{note_id}/reopen", headers=bearer(read_token)),
+    ):
+        assert resp.status_code == 403
+        assert resp.json()["code"] == "token_read_only"
+
+    # write token completes the mutations.
+    assert client.patch(f"/api/v1/notes/{note_id}", json={"text": "Updated"}, headers=bearer(write_token)).status_code == 200
+    assert client.post(f"/api/v1/notes/{note_id}/archive", headers=bearer(write_token)).status_code == 200
+    assert client.post(f"/api/v1/notes/{note_id}/reopen", headers=bearer(write_token)).status_code == 200
+
+    # runner token is refused on /api/v1/notes (both GET and POST).
+    for resp in (
+        client.get("/api/v1/notes", headers=bearer(runner_token)),
+        client.post("/api/v1/notes", json={"text": "Runner blocked"}, headers=bearer(runner_token)),
+    ):
+        assert resp.status_code == 403
+        assert resp.json()["code"] == "runner_scope_not_allowed"

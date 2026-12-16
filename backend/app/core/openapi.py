@@ -50,6 +50,7 @@ TAGS: list[dict[str, str]] = [
     {"name": "cards", "description": "Cards, their agent chain and logs."},
     {"name": "epics", "description": "Epics: PRD, technical epic, approval, report and archive."},
     {"name": "discover", "description": "Ideas refined with the discover agent into a PRD."},
+    {"name": "notes", "description": "Personal notes of the signed-in user, optionally linked to a project."},
     {"name": "agents", "description": "Agents of a project."},
     {"name": "harnesses", "description": "Pre-registered CLI and platform execution harnesses."},
     {"name": "models", "description": "Catalog of models the agents run."},

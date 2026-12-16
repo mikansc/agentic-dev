@@ -7,7 +7,7 @@ import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { isRunnerPath, isSettingsPath, parseProjectPath, RUNNER_PATH } from '../../routes/paths';
+import { isNotesPath, isRunnerPath, isSettingsPath, parseProjectPath, RUNNER_PATH } from '../../routes/paths';
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { OperationsStrip } from '../operations/OperationsStrip';
@@ -88,9 +88,9 @@ export function AppShell() {
   const { pathname } = useLocation();
   const current = parseProjectPath(pathname);
   const currentId = current?.projectId;
-  // The runner page is outside any project: it keeps the sections of the most recent one, to go back.
+  // App-level pages outside any project (/runner, /notes) keep the sidebar of the most recent one, to go back.
   const { projectId: selectedId } = useSelectedProject();
-  const runnerProjectId = isRunnerPath(pathname) ? selectedId : undefined;
+  const recentProjectId = isRunnerPath(pathname) || isNotesPath(pathname) ? selectedId : undefined;
 
   return (
     <ShellContext.Provider value={shell}>
@@ -104,8 +104,8 @@ export function AppShell() {
             <ProjectSettingsSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
           ) : currentId ? (
             <ProjectSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
-          ) : runnerProjectId ? (
-            <ProjectSidebar projectId={runnerProjectId} collapsed={collapsed} onToggle={toggleSidebar} />
+          ) : recentProjectId ? (
+            <ProjectSidebar projectId={recentProjectId} collapsed={collapsed} onToggle={toggleSidebar} />
           ) : isSettingsPath(pathname) ? (
             <SettingsSidebar collapsed={collapsed} onToggle={toggleSidebar} />
           ) : (

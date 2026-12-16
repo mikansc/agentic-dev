@@ -77,6 +77,8 @@ from app.models import (
     LogStream,
     ModelCatalogEntry,
     ModelHarness,
+    Note,
+    NoteStatus,
     PersonalAccessToken,
     PipelineScope,
     PipelineStep,
@@ -135,6 +137,7 @@ RESET_ORDER: tuple[str, ...] = (
     "discover_messages",
     "discover_turns",
     "discover_ideas",
+    "notes",
     "pipeline_steps",
     "runner_repo_stats",
     "clone_requests",
@@ -2283,6 +2286,19 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 attempt=2,
                 progress_at=now - timedelta(hours=4),
                 finished_at=now - timedelta(hours=4),
+            ),
+            Note(
+                user_id=context.root.id,
+                project_id=context.projects["p1"].id,
+                text="Revisar índices de consultas de notas antes do próximo release.",
+                status=NoteStatus.ACTIVE,
+            ),
+            Note(
+                user_id=ana.id,
+                project_id=None,
+                text="Anotação pessoal global já arquivada.",
+                status=NoteStatus.ARCHIVED,
+                archived_at=now - timedelta(days=1),
             ),
         ]
     )

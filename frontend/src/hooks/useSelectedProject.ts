@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
-import { isRunnerPath, isSettingsPath, parseProjectPath } from '../routes/paths';
+import { isNotesPath, isRunnerPath, isSettingsPath, parseProjectPath } from '../routes/paths';
 import { api } from '../services/api';
 import type { Project } from '../types/api';
 import { useRecentProjects } from './useRecentProjects';
@@ -15,7 +15,7 @@ export function useSelectedProject(): { projectId: string | undefined; project: 
   const projects = useQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
   const { recent } = useRecentProjects(projects.data);
 
-  const outsideProjects = isSettingsPath(pathname) || isRunnerPath(pathname);
+  const outsideProjects = isSettingsPath(pathname) || isRunnerPath(pathname) || isNotesPath(pathname);
   const projectId = parseProjectPath(pathname)?.projectId ?? (outsideProjects ? recent[0]?.id : undefined);
   return { projectId, project: projects.data?.find((p) => p.id === projectId) };
 }
