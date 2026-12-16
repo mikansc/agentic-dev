@@ -1,9 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { LayoutTemplate } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
+import { TEMPLATES_PATH } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
-import { Button, ErrorText, Input, Label, Modal, Row, Stack, TextArea } from '../ui';
+import { Button, ErrorText, Input, Label, Modal, Muted, Row, Stack, TextArea } from '../ui';
 import type { GitHubRepository, Project } from '../../types/api';
 import { RepoPicker } from './RepoPicker';
 
@@ -24,6 +27,7 @@ interface ProjectDraft {
 
 export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCreated: (p: Project) => void }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const draft = readDraft<ProjectDraft>(DRAFT_SCOPE);
   const [name, setName] = useState(draft?.name ?? '');
   const [repo, setRepo] = useState<GitHubRepository | null>(draft?.repo ?? null);
@@ -51,6 +55,12 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
     e.preventDefault();
     create.mutate();
   };
+  // The draft is written before leaving so the last edit survives the trip to /templates (D10).
+  const openTemplates = () => {
+    writeDraft(DRAFT_SCOPE, { name, repo, branch, description });
+    onClose();
+    void navigate(TEMPLATES_PATH);
+  };
 
   return (
     <Modal title="Novo projeto" onClose={onClose}>
@@ -69,6 +79,12 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
             }}
           />
         </Label>
+        <Row $justify="space-between">
+          <Muted>Precisa de um repositório novo?</Muted>
+          <Button type="button" $variant="ghost" $size="sm" onClick={openTemplates}>
+            <LayoutTemplate size={14} aria-hidden /> Criar a partir de um template
+          </Button>
+        </Row>
         <Label>
           Branch base
           <Input value={branch} $mono onChange={(e) => setBranch(e.target.value)} required />
