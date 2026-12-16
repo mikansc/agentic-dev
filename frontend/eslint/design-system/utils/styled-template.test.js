@@ -133,4 +133,50 @@ describe('styled-template utils', () => {
       ['gap', '8px'],
     ]);
   });
+
+  it('scans declarations prefixed by interpolation placeholders without semicolons', () => {
+    const css = [
+      '__EXPR_0__',
+      '  display: flex;',
+      '  gap: 8px;',
+      '  color: red;',
+      '  __EXPR_1__',
+      '  padding: 12px;',
+    ].join('\n');
+
+    const decls = scanCssDeclarations(css);
+    expect(decls.map((d) => [d.property, d.value])).toEqual([
+      ['display', 'flex'],
+      ['gap', '8px'],
+      ['color', 'red'],
+      ['padding', '12px'],
+    ]);
+
+    expect(css.slice(decls[0].start, decls[0].end)).toBe('display: flex');
+    expect(css.slice(decls[3].start, decls[3].end)).toBe('padding: 12px');
+  });
+
+  it('handles multiple interpolation placeholders and ignores placeholder-only statements', () => {
+    const css = '__EXPR_0__ __EXPR_1__\n  gap: 8px;\n__EXPR_2__;\n__EXPR_3__';
+    const decls = scanCssDeclarations(css);
+
+    expect(decls.map((d) => [d.property, d.value])).toEqual([['gap', '8px']]);
+    expect(css.slice(decls[0].start, decls[0].end)).toBe('gap: 8px');
+  });
+
+  it('does not count interpolation before pseudo-selectors or nested blocks as a property', () => {
+    const css = `
+      __EXPR_0__
+      &:hover {
+        color: red;
+      }
+      __EXPR_1__
+      &[data-active] {
+        gap: 8px;
+      }
+    `;
+    const decls = scanCssDeclarations(css);
+
+    expect(decls.map((d) => d.property)).toEqual(['color', 'gap']);
+  });
 });
