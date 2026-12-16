@@ -1192,6 +1192,7 @@ class Orchestrator:
         runner = self.connections.find_job(card.current_job_id)
         if runner is not None:
             runner.active_jobs.pop(card.current_job_id, None)
+            self._log_meta.pop(card.current_job_id, None)
             await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=card.current_job_id))
         await self._close_runs_of_job(card.current_job_id, "Job cancelled", AgentRunStatus.CANCELLED)
 
@@ -1386,6 +1387,7 @@ class Orchestrator:
         await self._log_writer.flush()
         async with db.session() as session:
             for job_id in conn.active_jobs:
+                self._log_meta.pop(job_id, None)
                 await self._close_runs(session, job_id, "runner_disconnected")
             await session.commit()
             # The job kind decides what to fail (research R9).
@@ -1613,9 +1615,13 @@ class Orchestrator:
         """Relays a log chunk live and hands it to the batch writer; the receive loop never waits for a commit.
 
         Chunks are persisted in the order they arrive, after the live broadcast. Only the card's metadata is
-        read (once per job and cached).
+        read (once per job and cached); a chunk of a job this session does not have in flight is a leftover
+        from before a reconnection and is dropped (D16).
         """
         if msg.task_id is not None:
+            if msg.job_id is not None and msg.job_id not in conn.active_jobs:
+                logger.debug("Dropping LOG_STREAM of job %s not active on runner %s", msg.job_id, conn.name)
+                return
             resolved = await self._log_metadata(conn, msg)
             if resolved is None:
                 return
@@ -1644,6 +1650,9 @@ class Orchestrator:
                 epic_project, EpicLogEvent(epic_id=msg.epic_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.idea_id is not None:
+            if msg.job_id is not None and msg.job_id not in conn.active_jobs:
+                logger.debug("Dropping LOG_STREAM of discover job %s not active on %s", msg.job_id, conn.name)
+                return
             await self._relay_discover_log(conn, msg)
 
     async def _log_metadata(
@@ -1679,6 +1688,7 @@ class Orchestrator:
         if msg.job_id is not None:
             conn.active_jobs.pop(msg.job_id, None)
             self._log_seq.pop(msg.job_id, None)
+            self._log_meta.pop(msg.job_id, None)
             await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
@@ -2229,6 +2239,7 @@ class Orchestrator:
         runner = self.connections.find_job(job_id)
         if runner is not None:
             runner.active_jobs.pop(job_id, None)
+            self._log_meta.pop(job_id, None)
             await self.connections.send_to_runner(runner, JobCancel(task_id=None, job_id=job_id))
 
     async def _fail_discover_job(
