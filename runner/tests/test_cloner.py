@@ -552,18 +552,33 @@ async def test_clone_in_flight_is_active_for_its_project(
 ) -> None:
     cloner = Cloner(tmp_path, Recorder())
     gate = asyncio.Event()
+    seen: list[str] = []
 
-    async def hold(_request_id: str, _project_id: str, _repo_url: str) -> None:
+    async def hold(_request_id: str, project_id: str, _repo_url: str) -> None:
+        seen.append(project_id)
         await gate.wait()
 
     monkeypatch.setattr(cloner, "_run", hold)
-    assert cloner.submit({"request_id": "req-1", "project_id": PROJECT_ID, "repo_url": DEMO_URL}) is not None
-    await asyncio.sleep(0)
+    assert cloner.submit({"request_id": "req-1", "project_id": PROJECT_ID.upper(), "repo_url": DEMO_URL}) is not None
+    for _ in range(100):
+        if seen:
+            break
+        await asyncio.sleep(0.01)
+    # The clone is keyed by the canonical id: an alias in another case still names the same project.
+    assert seen == [PROJECT_ID]
     assert cloner.is_active(PROJECT_ID)
+    assert cloner.is_active(PROJECT_ID.upper())
     assert not cloner.is_active(OTHER_PROJECT_ID)
+    assert not cloner.is_active("not-a-uuid")
     gate.set()
     for _ in range(100):
         if not cloner.is_active(PROJECT_ID):
             break
         await asyncio.sleep(0.01)
     assert not cloner.is_active(PROJECT_ID)
+
+
+async def test_a_clone_of_an_invalid_project_id_is_ignored(tmp_path: Path) -> None:
+    cloner = Cloner(tmp_path, Recorder())
+    assert cloner.submit({"request_id": "req-1", "project_id": "proj-1", "repo_url": DEMO_URL}) is None
+    assert cloner.active == [] and not cloner.is_active("proj-1")

@@ -36,6 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agentic_runner.ids import canonical_project_id
 from agentic_runner.repos import is_clone, normalize_remote, repo_name
 from agentic_runner.tools import git
 from agentic_runner.tools.process import terminate
@@ -194,6 +195,10 @@ class Cloner:
 
     def is_active(self, project_id: str) -> bool:
         """Whether a clone of the project is in flight (v11): deleting the folder now would race it."""
+        try:
+            project_id = canonical_project_id(project_id)
+        except ValueError:
+            return False
         return project_id in self._project_of.values()
 
     def destination_lock(self, dest: Path) -> asyncio.Lock:
@@ -205,6 +210,11 @@ class Cloner:
         request_id, project_id = str(message.get("request_id") or ""), str(message.get("project_id") or "")
         if not request_id or not project_id:
             logger.warning("Ignoring CLONE_REQUEST without request_id or project_id")
+            return None
+        try:
+            project_id = canonical_project_id(project_id)
+        except ValueError:
+            logger.warning("Ignoring CLONE_REQUEST for project with invalid project_id %r", project_id)
             return None
         if request_id in self._tasks:
             logger.info("Clone %s already running: ignoring the repeated request", request_id)
