@@ -47,6 +47,8 @@ from app.seed import (
     ExistingDataError,
     NonLocalDatabaseError,
     SeedResult,
+    _print_result,
+    _secrets_allowed,
     is_local_database_url,
     seed_database,
 )
@@ -132,6 +134,55 @@ def test_remote_database_error_does_not_expose_credentials() -> None:
     assert "s3cr3t" not in message
     assert "sslmode" not in message
     assert "postgresql://db.example.com:5432/agentic_dev" in message
+
+
+@pytest.mark.parametrize(
+    ("url", "force", "print_secrets", "expected"),
+    [
+        ("sqlite+aiosqlite:///./seed.db", False, False, True),
+        ("postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_dev", False, False, True),
+        ("postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_dev", True, False, False),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False, False, False),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", True, False, False),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False, True, True),
+        ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", True, True, True),
+    ],
+)
+def test_secrets_are_only_shown_for_local_without_force_or_with_flag(
+    url: str, force: bool, print_secrets: bool, expected: bool
+) -> None:
+    assert _secrets_allowed(url, force=force, print_secrets=print_secrets) is expected
+
+
+def _created_result_with_secrets() -> SeedResult:
+    return SeedResult(
+        "created",
+        {"users": 4},
+        "root@example.com",
+        "cookie-secret",
+        "write-token-secret",
+        "read-token-secret",
+        {"Seed runner 1": "runner-token-secret"},
+    )
+
+
+def test_print_result_omits_secrets_when_not_allowed(capsys: pytest.CaptureFixture[str]) -> None:
+    _print_result(_created_result_with_secrets(), show_secrets=False)
+
+    output = capsys.readouterr().out
+    for secret in ("cookie-secret", "write-token-secret", "read-token-secret", "runner-token-secret"):
+        assert secret not in output
+    assert "Admin: root@example.com" in output
+    assert "--print-secrets" in output
+
+
+def test_print_result_shows_secrets_when_allowed(capsys: pytest.CaptureFixture[str]) -> None:
+    _print_result(_created_result_with_secrets(), show_secrets=True)
+
+    output = capsys.readouterr().out
+    for secret in ("cookie-secret", "write-token-secret", "read-token-secret", "runner-token-secret"):
+        assert secret in output
+    assert "Credenciais omitidas" not in output
 
 
 def test_malformed_database_url_gets_a_generic_message() -> None:
