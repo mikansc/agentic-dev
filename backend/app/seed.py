@@ -7,7 +7,7 @@ Uso, a partir de `backend/` (com as migrações aplicadas e o `.env` preenchido)
     uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
 
 O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1` ou SQLite, a menos que `--force`
-seja passado: o `--reset` apaga todas as 34 tabelas da aplicação. Ao final ele imprime o cookie de
+seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final ele imprime o cookie de
 sessão e os tokens do administrador, que servem para exercitar a API e o MCP localmente.
 """
 
@@ -100,6 +100,7 @@ from app.models import (
     UsageTriage,
     UsageTriageDecision,
     User,
+    UserGitHubPat,
     UserRole,
     UserSession,
     UserStatus,
@@ -144,6 +145,7 @@ RESET_ORDER: tuple[str, ...] = (
     "personal_access_tokens",
     "sessions",
     "github_authorizations",
+    "user_github_pats",
     "audit_events",
     "board_columns",
     "kanban_boards",
@@ -563,6 +565,17 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
             access_expires_at=now + timedelta(days=365),
             refresh_token_enc=encrypt("ghr_seed_refresh_token"),
             refresh_expires_at=now + timedelta(days=365),
+            updated_at=now,
+        )
+    )
+    session.add(
+        UserGitHubPat(
+            user_id=root.id,
+            token_enc=encrypt("ghp_seed_personal_token"),
+            token_type="classic",
+            github_login=_ROOT_GITHUB_LOGIN,
+            scopes="repo",
+            created_at=now,
             updated_at=now,
         )
     )

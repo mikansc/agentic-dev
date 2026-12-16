@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import GitHubAuthorization, User, UserSession
+from app.models import GitHubAuthorization, User, UserGitHubPat, UserSession
 from app.models.mixins import utcnow
 from tests.conftest import bearer, get_user, issue, make_session, make_user, run_db, sign_in
 
@@ -132,6 +132,15 @@ def test_deactivate_cuts_sessions_tokens_and_github_access(client: TestClient, l
                 refresh_expires_at=utcnow(),
             )
         )
+        session.add(
+            UserGitHubPat(
+                user_id=user.id,
+                token_enc="encrypted-pat",
+                token_type="classic",
+                github_login=user.github_login,
+                scopes="repo",
+            )
+        )
 
     run_db(authorize)
     assert member.get("/api/v1/me").status_code == 200
@@ -141,6 +150,7 @@ def test_deactivate_cuts_sessions_tokens_and_github_access(client: TestClient, l
     assert client.get("/api/v1/projects", headers=bearer(token)).status_code == 401
     assert count_for(UserSession, user.id) == 0
     assert count_for(GitHubAuthorization, user.id) == 0
+    assert count_for(UserGitHubPat, user.id) == 0
     assert audit_types(client)[0] == "user_disabled"
     # Idempotent.
     assert client.post(f"/api/v1/users/{user.id}/deactivate").status_code == 200

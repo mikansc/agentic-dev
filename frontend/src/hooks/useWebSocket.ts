@@ -22,6 +22,8 @@ export const queryKeys = {
   providerProfiles: ['providerProfiles'] as const,
   modelUsage: (id: string) => ['modelUsage', id] as const,
   tokens: ['tokens'] as const,
+  /** The user's personal GitHub token metadata (D2). */
+  githubPat: ['githubPat'] as const,
   /** The current user's runner machines (/runner, D12). */
   myRunners: ['myRunners'] as const,
   /** Shell operating picture (feature 037): job counts, tokens today, recent activity. */

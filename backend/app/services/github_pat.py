@@ -1,0 +1,88 @@
+"""The user's personal GitHub token: validate, encrypt at rest and expose only metadata (D2).
+
+The token is write-only. On PUT it is checked against `GET /user`, must belong to the signed-in user's
+GitHub account, and a Classic token must carry the `repo` scope. Anything else is refused without
+touching the stored value. Fine-grained tokens carry no scopes header, so their permissions are only
+enforced by GitHub when the token is used.
+"""
+
+import uuid
+
+from sqlalchemy import delete as sql_delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import crypto
+from app.models import User, UserGitHubPat
+from app.models.mixins import utcnow
+from app.schemas.github_pat import GitHubPatRead, GitHubPatType
+from app.services.errors import GitHubPatInvalidError, NotFoundError
+from app.services.github_client import GitHubTokenRevokedError, get_github_client
+
+REQUIRED_CLASSIC_SCOPE = "repo"
+SCOPES_MAX = 200
+
+
+def _scopes(raw: str | None) -> list[str]:
+    return [scope.strip() for scope in (raw or "").split(",") if scope.strip()]
+
+
+def _read(row: UserGitHubPat | None) -> GitHubPatRead:
+    if row is None:
+        return GitHubPatRead(configured=False)
+    token_type: GitHubPatType = "classic" if row.token_type == "classic" else "fine-grained"
+    return GitHubPatRead(
+        configured=True,
+        token_type=token_type,
+        github_login=row.github_login,
+        scopes=_scopes(row.scopes),
+        updated_at=row.updated_at,
+    )
+
+
+async def read(session: AsyncSession, user_id: uuid.UUID) -> GitHubPatRead:
+    """The stored token's metadata, or `configured: false`."""
+    return _read(await session.get(UserGitHubPat, user_id))
+
+
+async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> GitHubPatRead:
+    """Validates `raw_token` with GitHub, then stores it encrypted (replacing any previous one)."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise NotFoundError("User not found")
+    try:
+        identity = await get_github_client().get_pat_identity(raw_token)
+    except GitHubTokenRevokedError:
+        raise GitHubPatInvalidError(
+            "GitHub refused this token. Check that it exists, has not expired and was copied whole."
+        ) from None
+    if user.github_id is not None and identity.user.id != user.github_id:
+        raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
+    if user.github_id is None and (user.github_login or "").casefold() != identity.user.login.casefold():
+        raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
+    if identity.token_type == "classic" and REQUIRED_CLASSIC_SCOPE not in identity.scopes:
+        raise GitHubPatInvalidError(
+            "A Classic token needs the 'repo' scope. Create one with that scope, or use a fine-grained token "
+            "with repository administration permission."
+        )
+    row = await session.get(UserGitHubPat, user_id)
+    if row is None:
+        row = UserGitHubPat(user_id=user_id)
+        session.add(row)
+    row.token_enc = crypto.encrypt(raw_token)
+    row.token_type = identity.token_type
+    row.github_login = identity.user.login
+    row.scopes = ",".join(identity.scopes)[:SCOPES_MAX] or None
+    row.updated_at = utcnow()
+    await session.commit()
+    return _read(row)
+
+
+async def delete_for(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """Forgets the user's token; left to the caller's commit (e.g. user deactivation)."""
+    await session.execute(sql_delete(UserGitHubPat).where(UserGitHubPat.user_id == user_id))
+
+
+async def delete(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """Idempotent removal through the API."""
+    await delete_for(session, user_id)
+    await session.commit()

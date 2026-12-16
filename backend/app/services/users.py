@@ -16,7 +16,7 @@ from app.core.current_user import CurrentUser
 from app.models import AuditEvent, AuditEventType, User, UserRole, UserStatus
 from app.schemas.audit import AuditEventRead
 from app.schemas.user import UserCreate, UserRead, UserRef, UserUpdate
-from app.services import audit, github_auth, personal_tokens, sessions
+from app.services import audit, github_auth, github_pat, personal_tokens, sessions
 from app.services.errors import (
     ConflictError,
     EmailLockedError,
@@ -119,7 +119,7 @@ async def update_user(session: AsyncSession, user: User, data: UserUpdate, actor
 
 
 async def deactivate(session: AsyncSession, user: User, actor: CurrentUser) -> User:
-    """Signs the user out everywhere, revokes their tokens and forgets their GitHub authorization (FR-021)."""
+    """Signs the user out everywhere, revokes their tokens and forgets their GitHub credentials (FR-021)."""
     if user.is_root:
         raise RootProtectedError("The root administrator cannot be disabled")
     if user.id == actor.id:
@@ -130,6 +130,7 @@ async def deactivate(session: AsyncSession, user: User, actor: CurrentUser) -> U
     await sessions.delete_all_for(session, user.id)
     await personal_tokens.revoke_all_for(session, user.id)
     await github_auth.delete(session, user.id)
+    await github_pat.delete_for(session, user.id)
     audit.record(session, AuditEventType.USER_DISABLED, actor_id=actor.id, target_id=user.id)
     await session.commit()
     return user
