@@ -650,6 +650,20 @@ export interface RepoTemplate {
   updated_at: string;
 }
 
+/** Body of POST /repo-templates: the whole template, without server-managed fields (D6). */
+export interface RepoTemplateCreate {
+  name: string;
+  description?: string | null;
+  definition: TemplateDefinition;
+}
+
+/** Body of PUT /repo-templates/{id}: omitted fields keep their current value (D6, D12). */
+export interface RepoTemplateUpdate {
+  name?: string;
+  description?: string | null;
+  definition?: TemplateDefinition;
+}
+
 export type RepositoryAccess = 'granted' | 'denied' | 'unknown';
 
 export interface GitHubIssue {

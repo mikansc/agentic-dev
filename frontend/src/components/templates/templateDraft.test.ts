@@ -1,0 +1,188 @@
+import { AxiosError, AxiosHeaders } from 'axios';
+import { makeRepoTemplate } from '../../test/factories';
+import type { TemplateDefinition } from '../../types/api';
+import {
+  draftToCreatePayload,
+  draftToDefinition,
+  draftToUpdatePayload,
+  mapTemplateApiError,
+  parseTemplateJson,
+  serializeTemplateDraft,
+  templateToDraft,
+  validateTemplateDraft,
+} from './templateDraft';
+
+const DEFINITION: TemplateDefinition = {
+  parameters: [
+    {
+      name: 'service',
+      type: 'string',
+      label: 'Serviço',
+      description: 'Nome do serviço.',
+      required: true,
+      default: 'api',
+      options: null,
+    },
+    {
+      name: 'language',
+      type: 'select',
+      label: null,
+      description: null,
+      required: false,
+      default: 'node',
+      options: ['node', 'python'],
+    },
+  ],
+  files: {
+    'README.md': '# {{project_name}}\n',
+    'src/{{service}}/index.ts': 'export const name = "{{service}}";\n',
+  },
+  project_defaults: { default_branch: 'develop', worktree_setup_command: 'npm ci', adr_dir: 'docs/adr' },
+};
+
+function apiError(status: number, body: object): AxiosError {
+  const headers = new AxiosHeaders();
+  return new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+    status,
+    statusText: '',
+    data: body,
+    headers,
+    config: { headers },
+  });
+}
+
+describe('template editor conversion', () => {
+  it('round-trips a template definition through the assisted draft', () => {
+    const template = makeRepoTemplate({ definition: DEFINITION });
+    const draft = templateToDraft(template);
+
+    expect(draft.name).toBe('em branco');
+    expect(draft.description).toContain('Template inicial');
+    expect(draft.parameters[1]).toMatchObject({
+      name: 'language',
+      type: 'select',
+      default: 'node',
+      options: 'node\npython',
+      label: '',
+    });
+    expect(draft.files.map((file) => file.path)).toEqual(['README.md', 'src/{{service}}/index.ts']);
+    expect(draft.defaultBranch).toBe('develop');
+    expect(draft.worktreeSetupCommand).toBe('npm ci');
+
+    expect(draftToDefinition(draft)).toEqual(DEFINITION);
+  });
+
+  it('builds a create payload and omits the name when updating the built-in template', () => {
+    const draft = templateToDraft(makeRepoTemplate({ definition: DEFINITION }));
+    draft.name = 'serviço HTTP';
+
+    expect(draftToCreatePayload(draft).name).toBe('serviço HTTP');
+
+    const builtin = makeRepoTemplate({ name: 'em branco', is_builtin: true });
+    const update = draftToUpdatePayload(draft, builtin);
+    expect(update.name).toBeUndefined();
+    expect(update.definition).toEqual(DEFINITION);
+
+    const custom = makeRepoTemplate({ id: 't-custom', is_builtin: false });
+    expect(draftToUpdatePayload(draft, custom).name).toBe('serviço HTTP');
+  });
+
+  it('serializes only the writable fields and accepts server fields when parsing back', () => {
+    const draft = templateToDraft(makeRepoTemplate({ definition: DEFINITION }));
+    const text = serializeTemplateDraft(draft);
+    const json = JSON.parse(text);
+
+    expect(Object.keys(json)).toEqual(['name', 'description', 'definition']);
+    expect(json).not.toHaveProperty('id');
+    expect(json).not.toHaveProperty('is_builtin');
+
+    json.id = 't-1';
+    json.is_builtin = true;
+    json.created_at = '2026-12-15T00:00:00Z';
+    const parsed = parseTemplateJson(JSON.stringify(json));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.payload).toEqual(draftToCreatePayload(draft));
+  });
+
+  it('reports invalid JSON and shape errors inline', () => {
+    expect(parseTemplateJson('{ "name": ').error).toMatch(/JSON inválido/);
+    expect(parseTemplateJson('[]').error).toMatch(/precisa ser um objeto/);
+    expect(parseTemplateJson('{"name":"","definition":{}}').error).toMatch(/Informe o nome/);
+    expect(parseTemplateJson('{"name":"x","definition":{"files":{"a.txt":1}}}').error).toMatch(
+      /conteúdo do arquivo "a.txt"/,
+    );
+    expect(
+      parseTemplateJson('{"name":"x","definition":{"parameters":[{"name":"p","type":"number"}]}}').error,
+    ).toMatch(/type/);
+  });
+
+  it('validates the minimum needed for the form and flags a built-in rename', () => {
+    const draft = templateToDraft(makeRepoTemplate());
+    draft.name = '  ';
+    draft.parameters.push({
+      key: 'p1',
+      name: 'env',
+      type: 'select',
+      label: '',
+      description: '',
+      required: false,
+      default: 'prod',
+      options: '',
+    });
+    draft.files.push({ key: 'f1', path: '', content: '' });
+    draft.defaultBranch = '';
+
+    const errors = validateTemplateDraft(draft);
+    expect(errors.name).toBe('Informe o nome do template.');
+    expect(errors['param.0.options']).toMatch(/ao menos uma opção/);
+    expect(errors['param.0.default']).toMatch(/uma das opções/);
+    expect(errors['file.0.path']).toBe('Informe o caminho do arquivo.');
+    expect(errors.defaultBranch).toBe('Informe a branch padrão.');
+
+    draft.name = 'outro nome';
+    expect(validateTemplateDraft(draft, makeRepoTemplate({ is_builtin: true })).name).toBe(
+      'O nome do template embutido não pode ser alterado.',
+    );
+  });
+
+  it('maps FastAPI 422 errors back to the form fields without dropping the server message', () => {
+    const mapped = mapTemplateApiError(
+      apiError(422, {
+        detail: [
+          { loc: ['body', 'name'], msg: 'String should have at least 1 character' },
+          {
+            loc: ['body', 'definition', 'files'],
+            msg: "Value error, file path must not contain '.', '..' or empty segments",
+          },
+          {
+            loc: ['body', 'definition', 'parameters', 1, 'name'],
+            msg: "Value error, parameter name 'repo_name' collides with built-in variable",
+          },
+          { loc: ['body', 'definition', 'project_defaults', 'adr_dir'], msg: 'Value error, adr_dir escapes' },
+        ],
+      }),
+    );
+
+    expect(mapped.general).toBeNull();
+    expect(mapped.errors.name).toBe('String should have at least 1 character');
+    expect(mapped.errors.files).toBe("file path must not contain '.', '..' or empty segments");
+    expect(mapped.errors['param.1.name']).toBe("parameter name 'repo_name' collides with built-in variable");
+    expect(mapped.errors.adrDir).toBe('adr_dir escapes');
+  });
+
+  it('maps duplicate names and the protected built-in to the name field', () => {
+    const conflict = mapTemplateApiError(apiError(409, { code: 'conflict', detail: 'already in use' }));
+    expect(conflict.errors.name).toBe('Já existe um template com esse nome.');
+
+    const protectedError = mapTemplateApiError(
+      apiError(409, { code: 'template_protected', detail: 'Built-in cannot be renamed' }),
+    );
+    expect(protectedError.errors.name).toBe('O nome do template embutido não pode ser alterado.');
+  });
+
+  it('falls back to a general message for errors without a field location', () => {
+    const mapped = mapTemplateApiError(apiError(500, { detail: 'Internal error' }));
+    expect(mapped.errors).toEqual({});
+    expect(mapped.general).toBe('Internal error');
+  });
+});

@@ -1,13 +1,6 @@
 import { TemplateCreateForm } from '../components/templates/TemplateCreateForm';
-import {
-  ErrorText,
-  LoadingState,
-  Notice,
-  PageHeader,
-  Panel,
-  SectionHeader,
-  Tabs,
-} from '../components/ui';
+import { TemplateManage } from '../components/templates/TemplateManage';
+import { ErrorText, LoadingState, PageHeader, Panel, Tabs } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useGitHubOwners } from '../hooks/useGitHubOwners';
 import { useRepoTemplates } from '../hooks/useRepoTemplates';
@@ -52,11 +45,10 @@ export function TemplatesPage() {
             id: 'manage',
             label: 'Gerenciar templates',
             content: (
-              <Panel $gap={2}>
-                <SectionHeader title="Gerenciar templates" />
-                <Notice $tone="info" role="status">
-                  A criação, edição e remoção de templates do catálogo será disponibilizada em seguida.
-                </Notice>
+              <Panel $gap={4}>
+                {templates.isPending && <LoadingState label="Carregando templates…" />}
+                {templates.error && <ErrorText role="alert">{errorMessage(templates.error)}</ErrorText>}
+                {templates.data && <TemplateManage templates={templates.data} />}
               </Panel>
             ),
           },

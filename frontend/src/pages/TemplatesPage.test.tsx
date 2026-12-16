@@ -176,11 +176,42 @@ describe('TemplatesPage', () => {
     expect(screen.getByRole('radio', { name: /@alice/i })).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('keeps the management tab as a placeholder for the next card', async () => {
+  it('lists the templates in the management tab and protects the built-in', async () => {
     renderPage();
 
     await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
-    expect(screen.getByText(/será disponibilizada em seguida/i)).toBeInTheDocument();
+
+    expect(await screen.findByText('Templates cadastrados')).toBeInTheDocument();
+    expect(screen.getByText('Embutido')).toBeInTheDocument();
+    expect(screen.getByText('Serviço com Docker e CI.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Excluir em branco' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Excluir serviço HTTP' })).toBeEnabled();
+  });
+
+  it('creates a template in the management tab and refreshes the creation catalog', async () => {
+    const catalog = [makeRepoTemplate()];
+    vi.spyOn(api, 'listRepoTemplates').mockImplementation(() => Promise.resolve([...catalog]));
+    const created = makeRepoTemplate({
+      id: 't-new',
+      name: 'novo template',
+      description: null,
+      is_builtin: false,
+    });
+    vi.spyOn(api, 'createRepoTemplate').mockImplementation(async () => {
+      catalog.push(created);
+      return created;
+    });
+    renderPage();
+
+    await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
+    await user.click(await screen.findByRole('button', { name: 'Novo template' }));
+    await user.type(screen.getByLabelText('Nome do template *'), 'novo template');
+    await user.click(screen.getByRole('button', { name: 'Salvar template' }));
+
+    expect(await screen.findByText('novo template')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Criar projeto' }));
+    expect(await screen.findByRole('option', { name: /novo template/i })).toBeInTheDocument();
   });
 
   it('renders the repository fields with the .gitignore and license options from GitHub', async () => {
