@@ -450,6 +450,22 @@ Cada pessoa entra com a própria conta do GitHub, por um GitHub App (feature 012
   permissão nova, e quem aprova é um administrador da instalação. O deploy não depende dessas aprovações: até lá,
   a modal **Importar ideias** explica o que falta.
 
+### Token pessoal do GitHub
+
+Para criar repositórios na sua conta pessoal, além dos repositórios das instalações do App, cadastre um
+**Personal Access Token** em **Configurações → Tokens de acesso → Token pessoal do GitHub**
+(`/settings/tokens#github-pat`):
+
+- O token é validado no GitHub (`GET /user`) antes de ser aceito e precisa pertencer à sua conta do GitHub.
+- **Classic**: exige o escopo `repo`. **Fine-grained**: conceda a permissão **Administration (Read and write)**
+  aos repositórios desejados; a falta de permissão só é detectada na tentativa de criar o repositório.
+- O valor é gravado cifrado com Fernet (`AGENTIC_TOKEN_ENCRYPTION_KEY`) e nunca é devolvido pela API nem
+  renderizado pela interface: a tela mostra apenas tipo, conta, escopos e data de atualização.
+- A rota `/api/v1/me/github-pat` aceita somente a sessão do navegador. Tokens `agd_pat_` (MCP ou runner) não
+  leem nem alteram o PAT.
+- Remover o token ou desativar o usuário apaga o valor guardado; sem ele, a criação de repositórios na conta
+  pessoal fica indisponível até um novo cadastro.
+
 Variáveis obrigatórias (o backend não sobe sem elas):
 
 | Variável | Uso |
