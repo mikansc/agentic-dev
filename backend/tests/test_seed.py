@@ -98,6 +98,8 @@ def emails() -> list[str]:
         ("postgresql+asyncpg:///agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False),
         ("postgresql+asyncpg://agentic:agentic@10.0.0.5/agentic_dev", False),
+        # URL malformada: tratada como remota, não como local por acidente.
+        ("postgresql+asyncpg://agentic:agentic@[::1/agentic_dev", False),
     ],
 )
 def test_is_local_database_url(url: str, expected: bool) -> None:
@@ -115,6 +117,41 @@ def test_remote_database_is_refused_without_force() -> None:
                 database_url="postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev",
             )
         )
+
+
+def test_remote_database_error_does_not_expose_credentials() -> None:
+    def never_called() -> AsyncSession:
+        raise AssertionError("nenhuma sessão deveria ser aberta")
+
+    url = "postgresql+asyncpg://alice:s3cr3t@db.example.com:5432/agentic_dev?sslmode=require"
+    with pytest.raises(NonLocalDatabaseError) as error:
+        asyncio.run(seed_database(never_called, database_url=url))
+
+    message = str(error.value)
+    assert "alice" not in message
+    assert "s3cr3t" not in message
+    assert "sslmode" not in message
+    assert "postgresql://db.example.com:5432/agentic_dev" in message
+
+
+def test_malformed_database_url_gets_a_generic_message() -> None:
+    def never_called() -> AsyncSession:
+        raise AssertionError("nenhuma sessão deveria ser aberta")
+
+    with pytest.raises(NonLocalDatabaseError) as error:
+        asyncio.run(
+            seed_database(
+                never_called,
+                database_url="postgresql+asyncpg://alice:s3cr3t@[::1/agentic_dev",
+            )
+        )
+
+    message = str(error.value)
+    assert "alice" not in message
+    assert "s3cr3t" not in message
+    assert message == (
+        "O banco configurado não é local. Use --force se realmente quiser alterá-lo."
+    )
 
 
 def test_reset_order_covers_every_table() -> None:

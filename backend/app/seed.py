@@ -437,11 +437,34 @@ class _Context:
 
 def is_local_database_url(url: str) -> bool:
     """True para SQLite e para hosts de loopback; um Unix socket (sem host) também é local."""
-    parts = urlsplit(url)
-    scheme = parts.scheme.split("+", 1)[0]
-    if scheme == "sqlite":
-        return True
-    return (parts.hostname or "") in _LOCAL_HOSTS
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.split("+", 1)[0]
+        if scheme == "sqlite":
+            return True
+        return (parts.hostname or "") in _LOCAL_HOSTS
+    except ValueError:
+        # URL malformada: tratada como remota para que a mensagem de erro seja genérica.
+        return False
+
+
+def _describe_database_url(url: str) -> str:
+    """Descreve o alvo sem credenciais (scheme, host, porta e banco) para mensagens de erro."""
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.split("+", 1)[0]
+        host = parts.hostname
+        port = parts.port
+        database = parts.path.lstrip("/")
+    except ValueError:
+        return "configurado"
+    if not host:
+        return "configurado"
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None:
+        authority = f"{authority}:{port}"
+    target = f"{scheme}://{authority}" if scheme else authority
+    return f"{target}/{database}" if database else target
 
 
 async def reset_application_tables(session: AsyncSession) -> None:
@@ -468,7 +491,8 @@ async def seed_database(
     """
     if not is_local_database_url(database_url) and not force:
         raise NonLocalDatabaseError(
-            f"O banco {database_url!r} não é local. Use --force se realmente quiser alterá-lo."
+            f"O banco {_describe_database_url(database_url)} não é local. "
+            "Use --force se realmente quiser alterá-lo."
         )
     email = (root_admin_email or get_settings().root_admin_email).strip().lower()
     async with session_factory() as session:
