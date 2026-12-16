@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
+import { makeNote } from '../../test/factories';
 import { emptyPipeline, makeProject, renderWithProviders, withProject, setupUser } from '../../test/utils';
 import { IdeaComposer } from './IdeaComposer';
 import type { IdeaSource, IdeaSourceScreenProps } from './ideaSources';
@@ -24,6 +25,7 @@ const fake: IdeaSource = { id: 'fake', label: 'Fonte fictícia', description: 'S
 
 const importButton = () => screen.findByRole('button', { name: 'Importar ideias' });
 const issuesCta = () => screen.getByRole('button', { name: 'Abrir Issues do repositório' });
+const notesCta = () => screen.getByRole('button', { name: 'Abrir Notas pessoais' });
 
 function renderComposer({ sources }: { sources?: IdeaSource[] } = {}) {
   vi.spyOn(api, 'getPipeline').mockResolvedValue(emptyPipeline());
@@ -37,11 +39,13 @@ beforeEach(() => {
 });
 
 describe('ImportIdeasModal', () => {
-  it('lists the issues source with its call to action by default', () => {
+  it('lists the issues and notes sources with their calls to action by default', () => {
     renderWithProviders(<ImportIdeasModal projectId="p1" onClose={() => {}} onImport={() => {}} />);
     expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
     expect(screen.getByText('Issues do repositório')).toBeInTheDocument();
+    expect(screen.getByText('Notas pessoais')).toBeInTheDocument();
     expect(issuesCta()).toHaveTextContent('Abrir');
+    expect(notesCta()).toHaveTextContent('Abrir');
   });
 
   it('opens the screen of the source and goes back to the list', async () => {
@@ -112,5 +116,33 @@ describe('Importar ideias in the composer', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Descreva sua ideia')).toHaveValue('Ideia de p1');
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('imports a personal note into the composer without submitting or archiving the note', async () => {
+    const create = vi.spyOn(api, 'createIdea');
+    const archive = vi.spyOn(api, 'archiveNote');
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p1', name: 'Demo' })]);
+    const listNotes = vi.spyOn(api, 'listNotes').mockResolvedValue({
+      items: [makeNote({ id: 'n1', project_id: 'p1', text: 'Ideia vinda das notas' })],
+      next_offset: null,
+    });
+
+    renderComposer();
+    await user.click(await importButton());
+    await user.click(notesCta());
+
+    expect(await screen.findByText('Ideia vinda das notas')).toBeInTheDocument();
+    expect(listNotes).toHaveBeenCalledWith({
+      status: 'active',
+      project_id: 'p1',
+      include_unassigned: true,
+      offset: 0,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Importar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Descreva sua ideia')).toHaveValue('Ideia vinda das notas');
+    expect(create).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
   });
 });
