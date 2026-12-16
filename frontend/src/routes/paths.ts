@@ -35,6 +35,10 @@ export function isRunnerPath(pathname: string): boolean {
   return pathname === RUNNER_PATH || pathname.startsWith(`${RUNNER_PATH}/`);
 }
 
+/** The repository template catalog (D6): an app-level page, like /runner, outside any project. */
+export const TEMPLATES_PATH = '/templates';
+export const TEMPLATES_LABEL = 'Templates';
+
 /** Instance-wide settings, in the settings area. */
 export const GLOBAL_SETTINGS_PATH = '/settings/globals';
 export const GLOBAL_SETTINGS_LABEL = 'Configurações globais';

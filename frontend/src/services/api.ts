@@ -34,9 +34,11 @@ import type {
   GitHubIssueFilters,
   GitHubIssuePage,
   GitHubLabelList,
+  GitHubOwnerList,
   GitHubPatStatus,
   GitHubPatWrite,
   GitHubRepositoryList,
+  GitHubRepoOptions,
   HarnessInfo,
   Idea,
   IdeaConfirm,
@@ -59,6 +61,9 @@ import type {
   MachineClone,
   Project,
   ProjectClones,
+  ProjectFromTemplateCreate,
+  ProjectFromTemplateResult,
+  RepoTemplate,
   RunnerMachine,
   RunnersMe,
   RunnerUpdate,
@@ -188,6 +193,15 @@ export const api = {
   getMe: () => data<Me>(http.get('/me')),
   logout: () => http.post('/auth/logout').then(() => undefined),
   listGitHubRepositories: () => data<GitHubRepositoryList>(http.get('/github/repositories')),
+  /** Unified owner selector: the personal account with its PAT status and the installed organizations (D3). */
+  listGitHubOwners: () => data<GitHubOwnerList>(http.get('/github/owners')),
+  /** `.gitignore` templates and licenses accepted by GitHub, with a curated fallback (D5). */
+  getGitHubRepoOptions: () => data<GitHubRepoOptions>(http.get('/github/repo-options')),
+  /** Global repository template catalog (RF-01, D5). */
+  listRepoTemplates: () => data<RepoTemplate[]>(http.get('/repo-templates')),
+  /** Creates a repository from a template and registers its project in one request (RF-06, D5). */
+  createProjectFromTemplate: (body: ProjectFromTemplateCreate) =>
+    data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
   getRepositoryAccess: (projectId: string) =>
     data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
   listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
