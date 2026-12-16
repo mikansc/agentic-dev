@@ -1131,9 +1131,25 @@ def test_retry_turn_id_is_null_when_conversation_is_not_editable(client: TestCli
     db_update(update(DiscoverMessage).where(DiscoverMessage.id == q_id).values(archived_at=utcnow()))
     assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is not None
 
-    # 5. Archived technical conversation hides retry_turn_id.
+    # 5. Archived technical conversation hides retry_turn_id and refuses the retry.
     db_update(update(DiscoverIdea).where(DiscoverIdea.id == idea_id).values(archived_at=utcnow()))
     assert client.get(f"/api/v1/ideas/{idea_id}").json()["retry_turn_id"] is None
+
+    async def turns_of(session: AsyncSession) -> list[uuid.UUID]:
+        return list(await session.scalars(select(DiscoverTurn.id).where(DiscoverTurn.idea_id == idea_id)))
+
+    before = run_db(turns_of)
+    # The runner stays online so a missing guard would start a real turn instead of failing for no runner.
+    with runner_online(client, project) as runner:
+        refused = client.post(retry_turn_url(tech_idea, failed["retry_turn_id"]))
+        dispatched = sync_runner(runner)
+
+    assert refused.status_code == 409, refused.text
+    assert error_code(refused) == "round_not_open"
+    assert refused.json()["detail"] == "A conversa do refinamento técnico foi arquivada"
+    assert dispatched == []
+    assert run_db(turns_of) == before
+    assert client.get(f"/api/v1/ideas/{idea_id}").json()["active_turn"] is None
 
 
 def test_retry_turn_refuses_older_running_and_unknown_turns(client: TestClient) -> None:

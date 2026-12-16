@@ -92,7 +92,13 @@ async def _epic_of(session: AsyncSession, idea: DiscoverIdea) -> Epic:
 
 
 async def check_round_open(session: AsyncSession, idea: DiscoverIdea) -> None:
-    """A technical conversation takes messages only while its active epic has a round open."""
+    """A technical conversation takes messages only while its active epic has a round open.
+
+    An archived conversation is read-only history, aligned with `is_conversation_editable`: archiving keeps
+    `status == REFINING`, so without this guard a retry or a new message would start a turn on it.
+    """
+    if idea.archived_at is not None:
+        raise RoundNotOpenError("A conversa do refinamento técnico foi arquivada")
     epic = await _epic_of(session, idea)
     ensure_active(epic)
     ensure_product_not_in_review(epic)
