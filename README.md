@@ -102,7 +102,7 @@ aplicação. Ao final ele imprime o **cookie de sessão** do administrador raiz 
 `http://localhost:5173`) e os tokens: um token pessoal de escrita, um de leitura e dois de escopo **runner**
 (um por máquina de exemplo). Por segurança, essas credenciais só aparecem quando o banco é local e
 `--force` não foi usado; em qualquer outro caso, use `--print-secrets` explicitamente (evite em CI). Os
-tokens só aparecem nessa execução; `--reset` gera novos.
+tokens só aparecem nessa execução; `--reset` gera novos. Todos os PATs criados pelo seed expiram em 30 dias.
 
 Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos em estágios diferentes
 (um em execução, um preparando, um concluído e um arquivado), cinco ideias no Discover, nove cards com

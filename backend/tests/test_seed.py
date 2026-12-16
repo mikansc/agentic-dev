@@ -1,6 +1,7 @@
 """Seed local: guardas, reset e dados de exemplo em todas as tabelas."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -271,6 +272,24 @@ def test_printed_token_authenticates_the_root_admin(fresh_database: str) -> None
     token, reader = read
     assert token.scope == TokenScope.READ
     assert reader.email == "ana.souza@example.com"
+
+
+def test_seed_tokens_expire_in_thirty_days(fresh_database: str) -> None:
+    run_seed(fresh_database)
+
+    async def load_tokens() -> list[PersonalAccessToken]:
+        async with db.session() as session:
+            return list((await session.scalars(select(PersonalAccessToken))).all())
+
+    tokens = asyncio.run(load_tokens())
+    assert len(tokens) == 4
+    now = datetime.now(UTC)
+    for token in tokens:
+        assert token.expires_at is not None, token.name
+        expires_at = token.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        assert timedelta(days=29) < expires_at - now <= timedelta(days=30), token.name
 
 
 def test_running_twice_is_a_no_op(fresh_database: str) -> None:

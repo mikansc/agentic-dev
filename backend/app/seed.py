@@ -121,6 +121,9 @@ SEED_MARKER_EMAIL = "ana.souza@example.com"
 # Hosts que o seed considera "locais"; `--force` libera qualquer outro.
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", ""})
 
+# Validade dos PATs criados pelo seed; nenhum deles deve ficar válido para sempre.
+_SEED_TOKEN_TTL = timedelta(days=30)
+
 # Ordem de exclusão no `--reset`: dependentes antes das tabelas que eles referenciam.
 # Coberta por teste contra `Base.metadata.tables` (ver `tests/test_seed.py`).
 RESET_ORDER: tuple[str, ...] = (
@@ -572,6 +575,7 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
             created_at=now,
             updated_at=now,
             last_used_at=now,
+            expires_at=now + _SEED_TOKEN_TTL,
         )
     )
     read_token, read_digest, read_prefix = generate_personal_token()
@@ -585,6 +589,7 @@ async def _seed_identity(session: AsyncSession, email: str) -> _Context:
             created_at=now,
             updated_at=now,
             last_used_at=now,
+            expires_at=now + _SEED_TOKEN_TTL,
         )
     )
     session.add(
@@ -2229,6 +2234,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 token_prefix=runner_one_prefix,
                 created_at=now,
                 updated_at=now,
+                expires_at=now + _SEED_TOKEN_TTL,
             ),
             PersonalAccessToken(
                 owner_id=ana.id,
@@ -2238,6 +2244,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 token_prefix=runner_two_prefix,
                 created_at=now,
                 updated_at=now,
+                expires_at=now + _SEED_TOKEN_TTL,
             ),
         ]
     )
