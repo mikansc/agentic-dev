@@ -15,6 +15,14 @@ colors:
   drafting-rule: "#272f3a"
   parchment-ice: "#e6e9ef"
   slate-ash: "#8b95a5"
+  card-type-task: "#b8c2d0"
+  card-type-task-wash: "rgba(184, 194, 208, 0.14)"
+  card-type-epic: "#c4b5fd"
+  card-type-epic-wash: "rgba(196, 181, 253, 0.16)"
+  card-type-bug: "#f0abfc"
+  card-type-bug-wash: "rgba(240, 171, 252, 0.16)"
+  card-type-study: "#5eead4"
+  card-type-study-wash: "rgba(94, 234, 212, 0.16)"
 typography:
   headline:
     fontFamily: "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif"
@@ -46,6 +54,7 @@ rounded:
   md: "10px"
   lg: "14px"
   pill: "999px"
+  full: "50%"
 spacing:
   "1": "4px"
   "2": "8px"
@@ -105,6 +114,26 @@ components:
     rounded: "{rounded.sm}"
     padding: "0 11px"
     height: "36px"
+  badge:
+    backgroundColor: "{colors.elevated-card}"
+    textColor: "{colors.slate-ash}"
+    rounded: "{rounded.pill}"
+    padding: "2px 8px"
+  card-type-chip:
+    backgroundColor: "{colors.card-type-task-wash}"
+    textColor: "{colors.card-type-task}"
+    rounded: "{rounded.pill}"
+    padding: "1px 7px"
+  menu-trigger:
+    backgroundColor: "{colors.elevated-card}"
+    textColor: "{colors.parchment-ice}"
+    rounded: "{rounded.sm}"
+    padding: "8px 10px"
+    height: "36px"
+  progress-fill:
+    backgroundColor: "{colors.blueprint-cobalt}"
+    rounded: "{rounded.pill}"
+    height: "6px"
   terminal-screen:
     backgroundColor: "{colors.void-ink}"
     textColor: "{colors.parchment-ice}"
@@ -117,17 +146,19 @@ components:
 
 <!-- impeccable:design-map -->
 Name: Agentic Dev
-Colors: primary: blueprint-cobalt #6c8cff; secondary: stream-sky #4fb3d9; tertiary: caution-ochre #e3a940; neutral: void-ink #0a0c10; primary: blueprint-cobalt-wash rgba(108, 140, 255, 0.14) (+8 more in the sidecar)
+Colors: primary: blueprint-cobalt #6c8cff; secondary: stream-sky #4fb3d9; tertiary: caution-ochre #e3a940; neutral: void-ink #0a0c10; primary: blueprint-cobalt-wash rgba(108, 140, 255, 0.14); (+16 more in the sidecar)
 Fonts: Inter (headline, title, body, label); JetBrains Mono (mono)
 Spacing: 1 4px, 2 8px, 3 12px, 4 16px, 5 20px, 6 24px, 8 32px
-Radius: sm 6px, md 10px, lg 14px, pill 999px
+Radius: sm 6px, md 10px, lg 14px, pill 999px, full 50%
 North Star: "The Spec-Driven Workbench"
 Rules:
 - The Cobalt Focus Rule. `Blueprint Cobalt` is reserved strictly for the single primary CTA on a surface, links, `:focus-visible` outlines, and active border highlights; resting containers never wear filled accent backgrounds.
 - The Semantic Signal Rule. Operational hues (`Stream Sky`, `Verified Mint`, `Caution Ochre`, `Crimson Alert`) encode live system state — execution, queues, connectivity, conflicts, and stream channels — never decorative tags.
+- The Category Palette Rule. Card-type identity (`Tarefa`, `Épico`, `Bug`, `Estudo`) uses only the four dedicated categorical hues (`card-type-*`); system state never borrows them and category tags never borrow `Blueprint Cobalt` or the telemetry hues.
 - The 20px Ceiling Rule. Page titles cap at `20px` bold (`h1`) and section/modal headers at `15px–16px`, preserving vertical room for boards, diffs, and streams.
-- The Monospace Contract Rule. Card keys (`SPEC-7`), git branches, PR refs, `<TextArea>` prompt/PRD editors, inline `<code>`, and `<Terminal>` logs always use `JetBrains Mono` (`10px–13px`).
-- (+2 more)
+- The Monospace Contract Rule. Card keys (`SPEC-7`), git branches, PR refs, `<TextArea>` prompt/PRD editors, `<InlineCode>`, `<CodeBlock>`, and `<Terminal>` logs always use `JetBrains Mono` (`10px–13px`).
+- The Flat-At-Rest Rule. Resting surfaces (`Navbar`, `Sidebar`, `OpsBar`, `Panel`, `Column`, `CardBox`, `Notice`, `EmptyState`, `QuestionCard`) carry zero `box-shadow`; depth comes strictly from the five dark luminance steps and `1px` `Drafting Rule` borders.
+- The Structural Overlay Shadow Rule. `Overlay Float` (`0 8px 24px rgba(0, 0, 0, 0.35)`) appears only on transient layers floating above document flow (modals, popovers, tooltips, toasts).
 Elevation:
 - Overlay Float: 0 8px 24px rgba(0, 0, 0, 0.35)
 Don't:
@@ -140,8 +171,11 @@ Map: frontend/src/styles/theme.ts
 Map: frontend/src/styles/GlobalStyles.ts
 Map: frontend/src/components/ui/
 Map: frontend/src/components/layout/AppShell.tsx
+Map: frontend/src/components/layout/Navbar.tsx
+Map: frontend/src/components/layout/Sidebar.tsx
 Map: frontend/src/components/kanban/Card.tsx
 Map: frontend/src/components/terminal/Terminal.tsx
 Map: frontend/src/components/discover/QuestionCard.tsx
+Map: frontend/src/components/usage/UsageChart.tsx
 Map: frontend/
 Full: .impeccable/design-full.md (read a section when you need its detail)
