@@ -72,6 +72,7 @@ Todos os arquivos `USXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | US004 | Gerenciar Lista Fechada de Usuários e Papéis da Instância | P1 | UC003 | [US004 - Gerenciar Lista Fechada de Usuarios e Papeis da Instancia.md](./US004%20-%20Gerenciar%20Lista%20Fechada%20de%20Usuarios%20e%20Papeis%20da%20Instancia.md) |
 | US005 | Consultar Trilha de Auditoria de Acessos e Segurança | P2 | UC004 | [US005 - Consultar Trilha de Auditoria de Acessos e Seguranca.md](./US005%20-%20Consultar%20Trilha%20de%20Auditoria%20de%20Acessos%20e%20Seguranca.md) |
 | US006 | Gerenciar Tokens de Acesso Pessoais por Escopo | P1 | UC005 | [US006 - Gerenciar Tokens de Acesso Pessoais por Escopo.md](./US006%20-%20Gerenciar%20Tokens%20de%20Acesso%20Pessoais%20por%20Escopo.md) |
+| US042 | Configurar Token Pessoal do GitHub para Criar Repositórios | P1 | UC040 | [US042 - Configurar Token Pessoal do GitHub para Criar Repositorios.md](./US042%20-%20Configurar%20Token%20Pessoal%20do%20GitHub%20para%20Criar%20Repositorios.md) |
 | US007 | Configurar Parâmetros Globais e Endpoint MCP da Instância | P1 | UC006 | [US007 - Configurar Parametros Globais e Endpoint MCP da Instancia.md](./US007%20-%20Configurar%20Parametros%20Globais%20e%20Endpoint%20MCP%20da%20Instancia.md) |
 | US008 | Cadastrar Perfis de Provedor de IA com Credenciais Cifradas | P2 | UC007 | [US008 - Cadastrar Perfis de Provedor de IA com Credenciais Cifradas.md](./US008%20-%20Cadastrar%20Perfis%20de%20Provedor%20de%20IA%20com%20Credenciais%20Cifradas.md) |
 | US009 | Gerenciar Catálogo Central de Modelos e Harnesses CLI | P1 | UC008 | [US009 - Gerenciar Catalogo Central de Modelos e Harnesses CLI.md](./US009%20-%20Gerenciar%20Catalogo%20Central%20de%20Modelos%20e%20Harnesses%20CLI.md) |
@@ -85,6 +86,8 @@ Todos os arquivos `USXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | US013 | Editar Propriedades do Projeto e Tratar Repositório Sem Acesso | P1 | UC012 | [US013 - Editar Propriedades do Projeto e Tratar Repositorio Sem Acesso.md](./US013%20-%20Editar%20Propriedades%20do%20Projeto%20e%20Tratar%20Repositorio%20Sem%20Acesso.md) |
 | US014 | Configurar Pipelines de Estágios do Projeto com Salvamento Automático | P1 | UC012 | [US014 - Configurar Pipelines de Estagios do Projeto com Salvamento Automatico.md](./US014%20-%20Configurar%20Pipelines%20de%20Estagios%20do%20Projeto%20com%20Salvamento%20Automatico.md) |
 | US015 | Gerenciar Catálogo de Agentes do Projeto com Isolamento de Escrita | P1 | UC013 | [US015 - Gerenciar Catalogo de Agentes do Projeto com Isolamento de Escrita.md](./US015%20-%20Gerenciar%20Catalogo%20de%20Agentes%20do%20Projeto%20com%20Isolamento%20de%20Escrita.md) |
+| US040 | Gerenciar Catálogo Global de Templates de Repositório | P2 | UC038 | [US040 - Gerenciar Catalogo Global de Templates de Repositorio.md](./US040%20-%20Gerenciar%20Catalogo%20Global%20de%20Templates%20de%20Repositorio.md) |
+| US041 | Criar Repositório e Projeto a partir de Template | P1 | UC039 | [US041 - Criar Repositorio e Projeto a partir de Template.md](./US041%20-%20Criar%20Repositorio%20e%20Projeto%20a%20partir%20de%20Template.md) |
 
 ### Discover de Ideias e PRD
 | ID | User Story | Prioridade | Casos de Uso | Arquivo |

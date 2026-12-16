@@ -3,7 +3,7 @@
 ## 1. Visão Geral
 - **ID:** UC005
 - **Domínio:** Autenticação, Usuários e Auditoria
-- **Objetivo:** Permitir que cada usuário autenticado emita, liste e revogue seus próprios Tokens de Acesso Pessoais (`agd_pat_...`) com escopo mínimo (`read`, `write` ou `runner`) para integração via API/Swagger, servidor MCP ou Local Runner.
+- **Objetivo:** Permitir que cada usuário autenticado emita, liste e revogue seus próprios Tokens de Acesso Pessoais (`agd_pat_...`) com escopo mínimo (`read`, `write` ou `runner`) para integração via API/Swagger, servidor MCP ou Local Runner. A gestão do token pessoal do GitHub usada na criação de repositórios da conta pessoal é um fluxo separado, coberto por [UC040](./UC040%20-%20Gerenciar%20Token%20Pessoal%20do%20GitHub%20do%20Usuario.md).
 - **Superfícies de Acesso:** Interface Web (`/settings/tokens`), API REST (`GET /api/v1/tokens`, `POST /api/v1/tokens`, `DELETE /api/v1/tokens/{token_id}`).
 
 ## 2. Atores e Permissões
@@ -53,4 +53,4 @@
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/tokens`, `POST /api/v1/tokens`, `DELETE /api/v1/tokens/{token_id}`, `GET /api/v1/runner/whoami`.
 - **Modelos / Tabelas Principais:** `personal_access_tokens` (`TokenScope`).
 - **Arquivos de Referência no Código:** `backend/app/api/v1/tokens.py`, `backend/app/services/personal_tokens.py`, `backend/app/schemas/personal_token.py`, `backend/app/core/auth.py`, `frontend/src/pages/TokensPage.tsx`, `frontend/src/components/tokens/`.
-- **Specs e ADRs Relacionados:** `specs/010-agentic-dev-mcp-server/spec.md`, `specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md`, `docs/adr/07dacfbb-D3-token-de-runner-como-escopo-de-personala.md`.
+- **Specs e ADRs Relacionados:** `specs/010-agentic-dev-mcp-server/spec.md`, `specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md`, `docs/adr/07dacfbb-D3-token-de-runner-como-escopo-de-personala.md`, `docs/adr/449a84ee-D2-tabela-dedicada-user-github-pats-rota-se.md`.

@@ -3,8 +3,8 @@
 ## 1. Visão Geral
 - **ID:** UC010
 - **Domínio:** Portfólio, Operações, Projetos e Agentes
-- **Objetivo:** Oferecer uma página inicial enxuta (*launcher*) com o portfólio de projetos e atividade recente, acompanhada por uma faixa operacional em tempo real no shell e por uma paleta de comandos acionável via teclado (`Cmd/Ctrl-K`).
-- **Superfícies de Acesso:** Interface Web (`/` e shell global `AppShell`, `OperationsStrip`, `CommandPalette`), API REST (`GET /api/v1/operations/summary`, `GET /api/v1/projects`), WebSocket (`/ws/clients`).
+- **Objetivo:** Oferecer uma página inicial enxuta (*launcher*) com o portfólio de projetos e atividade recente, acompanhada por uma faixa operacional em tempo real no shell, por uma paleta de comandos acionável via teclado (`Cmd/Ctrl-K`) e pela entrada global **Templates** para criação de projetos por template.
+- **Superfícies de Acesso:** Interface Web (`/`, shell global `AppShell`, `OperationsStrip`, `CommandPalette`, entrada **Templates**), API REST (`GET /api/v1/operations/summary`, `GET /api/v1/projects`), WebSocket (`/ws/clients`).
 
 ## 2. Atores e Permissões
 - **Ator Principal:** Usuário autenticado (membro ou administrador).
@@ -27,7 +27,7 @@
 2. Simultaneamente, `OperationsStrip` no shell consulta o resumo operacional (global na Home/Configurações/Runner, ou filtrado por `project_id` dentro de um projeto) e monitora eventos WebSocket em `/ws/clients` (quando em contexto de projeto) para atualizar contagens ao vivo.
 3. O backend em `operations.summarize` agrega cards ativos (`TaskCard.status`: `running` vs `queued`/`waiting_slot`/`waiting_clone` vs `failed`/`runner_disconnected`) somados aos jobs de épico em andamento (`Epic.job_action`), calcula `tokens_today` reutilizando `usage.summarize` no fuso horário do cliente e lista os 8 cards não arquivados e não `idle` modificados mais recentemente.
 4. Na Home, o usuário seleciona um projeto para abrir seu Kanban padrão (`/projects/:projectId/board`) ou aciona **Novo projeto** (única ação primária da página).
-5. De qualquer página, o usuário pressiona `Cmd/Ctrl-K` (ou aciona a paleta) para abrir `CommandPalette`, digita com normalização sem acentos, navega com setas (`aria-activedescendant` e foco preso por `Tab`) e pressiona `Enter` para saltar para um projeto, `/runner`, `/settings` ou executar uma ação registrada.
+5. De qualquer página, o usuário pressiona `Cmd/Ctrl-K` (ou aciona a paleta) para abrir `CommandPalette`, digita com normalização sem acentos, navega com setas (`aria-activedescendant` e foco preso por `Tab`) e pressiona `Enter` para saltar para um projeto, `/templates`, `/runner`, `/settings` ou executar uma ação registrada.
 
 ## 6. Fluxos Alternativos
 - **FA01 - Instância sem projetos:**
@@ -36,6 +36,9 @@
   1. Quando `running`, `queued` e `failed` são todos zero, `OperationsStrip` colapsa os contadores em um único badge neutro `"Sem atividade"`, evitando ruído visual.
 - **FA03 - Comandos contextuais na paleta:**
   1. Páginas como `BoardPage` e `Board` registram dinamicamente comandos no `ShellContext` (ex.: `Novo card`, `Executar seleção`, `Cancelar seleção`, `Mover seleção…`).
+- **FA04 - Entrada global de Templates:**
+  1. O shell mantém a entrada **Templates** na faixa operacional (`IconLink` para `/templates`) e na paleta de comandos (`nav-templates`, com o hint "Criar projeto por template"), acessível independentemente do projeto aberto.
+  2. A seleção abre a página `/templates` com as abas **Criar projeto** e **Gerenciar templates** (UC038 e UC039).
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
@@ -49,9 +52,10 @@
 - **RN02:** Cards `idle` não aparecem na lista de atividade recente (`_recent`).
 - **RN03:** A telemetria operacional da instância é exibida uma única vez no shell (`OperationsStrip`), sem duplicação em painel extra na Home.
 - **RN04:** Projetos recentes e estado de recolhimento da sidebar são persistidos localmente no navegador por usuário.
+- **RN05:** A entrada **Templates** é uma rota de nível de aplicação (`/templates`), disponível na faixa operacional e na paleta de comandos, sem depender de um projeto estar aberto.
 
 ## 9. Contratos e Referências Técnicas
-- **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/operations/summary`, `GET /api/v1/projects`, WS `/ws/clients`.
-- **Modelos / Tabelas Principais:** `projects`, `task_cards`, `epics`, `usage_records`.
-- **Arquivos de Referência no Código:** `backend/app/api/v1/operations.py`, `backend/app/services/operations.py`, `backend/app/schemas/operations.py`, `frontend/src/pages/HomePage.tsx`, `frontend/src/components/home/RecentActivity.tsx`, `frontend/src/components/operations/OperationsStrip.tsx`, `frontend/src/components/layout/CommandPalette.tsx`, `frontend/src/components/layout/AppShell.tsx`.
+- **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/operations/summary`, `GET /api/v1/projects`, rota `/templates` (entrada **Templates** na faixa operacional e na paleta), WS `/ws/clients`.
+- **Modelos / Tabelas Principais:** `projects`, `task_cards`, `epics`, `usage_records`, `repo_templates`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/operations.py`, `backend/app/services/operations.py`, `backend/app/schemas/operations.py`, `frontend/src/pages/HomePage.tsx`, `frontend/src/pages/TemplatesPage.tsx`, `frontend/src/components/home/RecentActivity.tsx`, `frontend/src/components/operations/OperationsStrip.tsx`, `frontend/src/components/layout/CommandPalette.tsx`, `frontend/src/components/layout/AppShell.tsx`, `frontend/src/routes/paths.ts`.
 - **Specs e ADRs Relacionados:** `specs/037-home-shell-redesign/spec.md`, `specs/038-home-shell-refine/spec.md`, `specs/005-frontend-navigation-refactor/adr-0004-frontend-routing.md`.

@@ -4,8 +4,8 @@
 - **ID:** US011
 - **Épico / Domínio:** Portfólio, Projetos, Pipelines e Agentes
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`/` `HomePage`, `AppShell`, `OperationsStrip`, `CommandPalette`, `OpsLiveRegion`)
-- **Casos de Uso Relacionados:** [UC010](../use-cases/UC010%20-%20Monitorar%20Portfolio%20e%20Estado%20Operacional%20da%20Instancia.md)
+- **Superfícies:** Interface Web (`/` `HomePage`, `AppShell`, `OperationsStrip`, `CommandPalette`, `OpsLiveRegion`, entrada **Templates**)
+- **Casos de Uso Relacionados:** [UC010](../use-cases/UC010%20-%20Monitorar%20Portfolio%20e%20Estado%20Operacional%20da%20Instancia.md), [UC038](../use-cases/UC038%20-%20Gerenciar%20Catalogo%20de%20Templates%20de%20Repositorio.md), [UC039](../use-cases/UC039%20-%20Criar%20Projeto%20e%20Repositorio%20a%20partir%20de%20Template.md)
 
 ## 2. História de Usuário
 > **Como** pessoa desenvolvedora recorrente na plataforma,
@@ -30,19 +30,20 @@
 ### CA03 - Paleta de comandos com navegação e ações contextuais
 - **Dado** o usuário em qualquer página pressionando `Cmd/Ctrl-K`,
 - **Quando** digita termos (com normalização sem acentos) e navega com setas/`Tab`,
-- **Então** o foco permanece preso dentro de `CommandPalette`, cada opção ativa é anunciada via `aria-activedescendant`, e `Enter` salta para projetos, `/runner`, `/settings` ou executa ações registradas no contexto (ex.: `Novo projeto`, `Novo card`, `Executar seleção`, `Cancelar seleção`, `Mover seleção…`).
+- **Então** o foco permanece preso dentro de `CommandPalette`, cada opção ativa é anunciada via `aria-activedescendant`, e `Enter` salta para projetos, `/templates`, `/runner`, `/settings` ou executa ações registradas no contexto (ex.: `Novo projeto`, `Novo card`, `Executar seleção`, `Cancelar seleção`, `Mover seleção…`).
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Cards em estado `idle` não poluem a lista de atividade recente (`_recent`).
 - **RN02:** Mudanças reais na faixa operacional são coalescidas em uma única região acessível (`OpsLiveRegion`), nunca re-anunciando valores idênticos entre ciclos.
 - **RN03:** Itens de navegação recolhidos e alvos em telas pequenas expõem rótulos acessíveis (`pt-BR`) e área mínima clicável para uso móvel (com ação primária acessível na zona do polegar).
+- **RN04:** A entrada **Templates** aparece na faixa operacional do shell e na paleta de comandos (`nav-templates`, hint "Criar projeto por template") em qualquer rota de nível de instância, levando a `/templates` sem depender de um projeto aberto.
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Queda de WebSocket ou erro de rede:** `OperationsStrip` muda para `Reconectando…` (nunca só por cor) e `HomePage` exibe erro recuperável com botão **Tentar novamente**.
 - **CB02 - Instância recém-instalada sem projetos:** Exibe estado de ativação com breve explicação do fluxo e ação única para criar o primeiro projeto.
-- **CB03 - Rascunhos em formulários extensos:** Formulários de projeto e card preservam rascunhos em andamento ao navegar.
+- **CB03 - Rascunhos em formulários extensos:** Formulários de projeto e card preservam rascunhos em andamento ao navegar, inclusive ao abrir `/templates` pelo atalho do `ProjectForm`.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Home launcher sem telemetria duplicada, faixa operacional com WebSocket ao vivo, paleta `Cmd/Ctrl-K` com focus trap e comandos contextuais, acessibilidade WAI-ARIA.
-- **Referências no Código:** `backend/app/api/v1/operations.py`, `backend/app/services/operations.py`, `frontend/src/pages/HomePage.tsx`, `frontend/src/components/operations/OperationsStrip.tsx`, `frontend/src/components/layout/CommandPalette.tsx`, `frontend/src/components/layout/AppShell.tsx`.
+- **Critérios de Verificação:** Home launcher sem telemetria duplicada, faixa operacional com WebSocket ao vivo, paleta `Cmd/Ctrl-K` com focus trap e comandos contextuais, entrada **Templates** disponível no shell e na paleta, acessibilidade WAI-ARIA.
+- **Referências no Código:** `backend/app/api/v1/operations.py`, `backend/app/services/operations.py`, `frontend/src/pages/HomePage.tsx`, `frontend/src/pages/TemplatesPage.tsx`, `frontend/src/components/operations/OperationsStrip.tsx`, `frontend/src/components/layout/CommandPalette.tsx`, `frontend/src/components/layout/AppShell.tsx`, `frontend/src/routes/paths.ts`.
 - **Specs e ADRs Associados:** `specs/037-home-shell-redesign/spec.md`, `specs/038-home-shell-refine/spec.md`, `specs/005-frontend-navigation-refactor/adr-0004-frontend-routing.md`.
