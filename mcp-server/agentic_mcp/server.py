@@ -4,10 +4,12 @@ from mcp.server.mcpserver import MCPServer
 
 from agentic_mcp.client import ApiClient
 from agentic_mcp.config import Settings
-from agentic_mcp.tools import boards, config, discover, epics, kanban, read
+from agentic_mcp.tools import boards, config, discover, epics, kanban, read, templates
 
 INSTRUCTIONS = """\
-O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). O trabalho de uma ideia vive num \
+O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). Para descobrir os templates de \
+repositório disponíveis, com os parâmetros, os padrões do projeto e os caminhos dos arquivos de cada um, use \
+`list_repo_templates`. O trabalho de uma ideia vive num \
 épico: PRD, épico técnico (decisões de engenharia ligadas aos requisitos do PRD), cards no Kanban, progresso e \
 relatório. O caminho é ideia → PRD → épico: `create_idea`, converse com o agente (`send_idea_message`, \
 `answer_idea_questions`, consultando `get_idea` até `active_turn` ficar nulo), gere o PRD com `close_idea` e crie \
@@ -54,6 +56,6 @@ def build_server(client: ApiClient | None = None) -> MCPServer:
     """The server with every operation registered; without `client`, one configured from the environment."""
     api = client or ApiClient(Settings.from_env())
     server: MCPServer = MCPServer("agentic-dev", instructions=INSTRUCTIONS, version="0.1.0")
-    for module in (read, boards, epics, kanban, config, discover):
+    for module in (read, boards, epics, kanban, config, discover, templates):
         module.register(server, api)
     return server
