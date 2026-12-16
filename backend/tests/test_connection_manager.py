@@ -243,6 +243,21 @@ async def test_a_result_from_another_machine_or_an_unknown_id_is_discarded() -> 
     assert await future is result
 
 
+async def test_a_result_for_another_project_is_discarded_and_keeps_the_reservation() -> None:
+    manager = ConnectionManager()
+    conn = _conn()
+    await manager.add_runner(conn)
+    project, request_id = uuid.uuid4(), uuid.uuid4()
+    future = manager.reserve_clone_delete(conn, project, request_id)
+    # The id and machine match, but the result names another project: it must not resolve the waiter
+    # (cross-tenant state confusion), and the reservation stays for the correlated result.
+    assert manager.resolve_clone_delete(conn, _result(request_id, uuid.uuid4())) is False
+    assert not future.done()
+    result = _result(request_id, project)
+    assert manager.resolve_clone_delete(conn, result) is True
+    assert await future is result
+
+
 async def test_a_result_after_the_timeout_is_discarded_without_error() -> None:
     manager = ConnectionManager()
     conn = _conn()

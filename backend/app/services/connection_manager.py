@@ -300,11 +300,17 @@ class ConnectionManager:
         return future
 
     def resolve_clone_delete(self, conn: RunnerConnection, msg: CloneDeleteResult) -> bool:
-        """Hands a CLONE_DELETE_RESULT to the Future reserved for its `request_id` and machine. Returns False,
-        without raising, for a result nobody waits for: an unknown id, another machine's request, or one that
-        already timed out (D1, D2)."""
+        """Hands a CLONE_DELETE_RESULT to the Future reserved for its `request_id`, machine and project.
+        Returns False, without raising, for a result nobody waits for: an unknown id, another machine's
+        request, a project diverging from the reservation, or one that already timed out (D1, D2)."""
         pending = self._clone_deletes.get(msg.request_id)
-        if pending is None or pending.runner_id != conn.runner_id:
+        if (
+            pending is None
+            or pending.runner_id != conn.runner_id
+            # The reservation already names the project that was asked to be deleted (defense in depth):
+            # a result claiming another one must not resolve this waiter, even from the right machine.
+            or msg.project_id != pending.project_id
+        ):
             return False
         del self._clone_deletes[msg.request_id]
         if pending.future.done():
