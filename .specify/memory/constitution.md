@@ -1,17 +1,17 @@
 <!--
 Sync Impact Report
-- Version change: 1.4.0 → 2.0.0 (MAJOR: Principle III redefined, refinement phases removed)
-- Modified principles:
-  - II. Event-Driven Reactive Kanban — "Delivery" becomes "Epic"; epic cards MAY live on any board;
-    epic cards with a feature branch start from it and merge into it at the final column.
-  - III. Delivery Phasing & Spec-Driven Workflow → III. Epic Lifecycle & Spec-Driven Workflow —
-    approved PRD → technical epic with decisions tied to requirements, each approved or sent to review →
-    epic approval creates the feature branch with ADRs and generates cards → cards run and merge into
-    the feature branch → the feature PR to main concludes the epic. Configurable phases are removed.
+- Version change: 2.0.0 → 2.1.0 (MINOR: Governance rule requiring use case and user story updates in the same PR)
+- Modified principles: none
+- Modified sections:
+  - Governance — added the rule that every delivery (epic, card or PR) changing user-visible behavior,
+    API/MCP/WebSocket contracts, permissions or navigation MUST create or update, in the same PR, the use
+    cases in docs/use-cases/ and the user stories in docs/user-stories/, including their READMEs, indexes
+    and affected counts (such as the total number of MCP tools); the documentation card is part of the
+    epic's definition of done.
 - Added sections: none
 - Removed sections: none
-- Source: specs/029-epics-replace-deliveries (research R1, ADR-0019)
-- Templates: none require changes (they read the constitution at runtime)
+- Source: epic 449a84ee (GitHub repository creation from templates)
+- Templates: tasks-template.md updated with a documentation verification item in the polish phase
 - Deferred TODOs: none
 -->
 # Agentic-Dev Platform Constitution
@@ -80,6 +80,7 @@ Sync Impact Report
 ## Governance
 
 - This Constitution supersedes informal requirements. Any structural change to the Runner protocol, database schema, or technology stack must be documented in a formal Architecture Decision Record (ADR).
+- Every delivery (Epic, card or PR) that changes user-visible behavior, API/MCP/WebSocket contracts, permissions or navigation MUST create or update, in the same PR, the use cases in `docs/use-cases/` and the user stories in `docs/user-stories/`, including their READMEs/indexes and any affected counts (for example, the total number of MCP tools). The documentation card is part of the Epic's definition of done.
 - All AI coding agents assisting with this repository must adhere to the principles stated above.
 
-**Version**: 2.0.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-11-02
+**Version**: 2.1.0 | **Ratified**: 2026-10-23 | **Last Amended**: 2026-12-16
