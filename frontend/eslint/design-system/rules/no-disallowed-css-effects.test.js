@@ -49,6 +49,18 @@ ruleTester.run('no-disallowed-css-effects', rule, {
         const query = sql\`box-shadow: 0 0 0; linear-gradient(red, blue);\`;
       `,
     },
+    {
+      name: 'ignores interpolated nested selectors without false effect reports',
+      code: `
+        import styled from 'styled-components';
+        const Card = styled.div\`
+          \${mixin}
+          &:hover {
+            color: red;
+          }
+        \`;
+      `,
+    },
   ],
   invalid: [
     {
@@ -112,6 +124,39 @@ ruleTester.run('no-disallowed-css-effects', rule, {
         {
           messageId: 'disallowedEffect',
           data: { effect: '-webkit-backdrop-filter' },
+        },
+      ],
+    },
+    {
+      name: 'forbids box-shadow when interpolation without semicolon precedes declaration',
+      code: `
+        import styled from 'styled-components';
+        const Card = styled.div\`
+          \${mixin}
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        \`;
+      `,
+      errors: [
+        {
+          messageId: 'disallowedEffect',
+          data: { effect: 'box-shadow' },
+        },
+      ],
+    },
+    {
+      name: 'forbids backdrop-filter when interpolation without semicolon appears between declarations',
+      code: `
+        import styled from 'styled-components';
+        const Card = styled.div\`
+          color: red;
+          \${mixin}
+          backdrop-filter: blur(8px);
+        \`;
+      `,
+      errors: [
+        {
+          messageId: 'disallowedEffect',
+          data: { effect: 'backdrop-filter' },
         },
       ],
     },

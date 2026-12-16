@@ -95,6 +95,19 @@ ruleTester.run('no-redundant-styled', rule, {
         \`;
       `,
     },
+    {
+      name: 'ignores interpolated nested selectors without false flex reports',
+      code: `
+        import styled from 'styled-components';
+        const Box = styled.div\`
+          \${mixin}
+          &:hover {
+            display: flex;
+            gap: 8px;
+          }
+        \`;
+      `,
+    },
   ],
   invalid: [
     {
@@ -200,6 +213,48 @@ ruleTester.run('no-redundant-styled', rule, {
         {
           messageId: 'redundantSurface',
           data: { tag: 'article' },
+        },
+      ],
+    },
+    {
+      name: 'detects flex layout when interpolation without semicolon precedes display',
+      code: `
+        import styled from 'styled-components';
+        const Columns = styled.div\`
+          \${mixin}
+          display: flex;
+          gap: 12px;
+        \`;
+      `,
+      errors: [
+        {
+          messageId: 'redundantFlex',
+          data: {
+            tag: 'div',
+            reason: 'flex + gap',
+            primitive: 'Row',
+          },
+        },
+      ],
+    },
+    {
+      name: 'detects flex layout when interpolation without semicolon appears between declarations',
+      code: `
+        import styled from 'styled-components';
+        const Columns = styled.div\`
+          display: flex;
+          \${mixin}
+          gap: 12px;
+        \`;
+      `,
+      errors: [
+        {
+          messageId: 'redundantFlex',
+          data: {
+            tag: 'div',
+            reason: 'flex + gap',
+            primitive: 'Row',
+          },
         },
       ],
     },
