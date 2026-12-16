@@ -62,6 +62,7 @@ Todos os arquivos `UCXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | UC003 | Gerenciar Usuários e Papéis da Instância | [UC003 - Gerenciar Usuarios e Papeis da Instancia.md](./UC003%20-%20Gerenciar%20Usuarios%20e%20Papeis%20da%20Instancia.md) |
 | UC004 | Consultar Trilha de Auditoria de Acessos | [UC004 - Consultar Trilha de Auditoria de Acessos.md](./UC004%20-%20Consultar%20Trilha%20de%20Auditoria%20de%20Acessos.md) |
 | UC005 | Gerenciar Tokens de Acesso Pessoais | [UC005 - Gerenciar Tokens de Acesso Pessoais.md](./UC005%20-%20Gerenciar%20Tokens%20de%20Acesso%20Pessoais.md) |
+| UC040 | Gerenciar Token Pessoal do GitHub do Usuário | [UC040 - Gerenciar Token Pessoal do GitHub do Usuario.md](./UC040%20-%20Gerenciar%20Token%20Pessoal%20do%20GitHub%20do%20Usuario.md) |
 
 ### Configurações da Instância, Provedores e Modelos
 | ID | Caso de Uso | Arquivo |
