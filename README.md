@@ -708,7 +708,9 @@ desligada), `set_card_agentic_execution` (liga ou desliga a Execução Agêntica
 `archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do
 card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
-como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`,
+como UUID ou chave legível (`SPEC-7`, com `project_id`). Notas: `list_notes` (ativas por padrão; aceita
+`archived` ou `all`, com filtros por projeto e paginação), `get_note`, `create_note`, `update_note`,
+`archive_note` e `reopen_note`. Configuração: `create_project`,
 `create_project_from_template` (repositório privado a partir de um template de `list_repo_templates`; omitido,
 o template embutido `em branco`), `update_project`,
 `create_agent` e `update_agent` (modelo compatível com `harness="claude"` por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
