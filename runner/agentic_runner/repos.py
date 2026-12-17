@@ -107,34 +107,46 @@ class CloneLocation:
         return self.reason is None
 
 
-async def _clone_by_origin(root: Path, expected: str) -> Path | None:
-    """The first-level clone whose `origin` is `expected` (D17), or None.
+async def _first_level_clones(root: Path) -> list[tuple[str, Path]]:
+    """`(owner/repo, folder)` of the first-level clones of `root` with a recognizable `origin`.
 
     Hidden folders are skipped, among them the clones in progress (`.agentic-clone-*`, epic 3a00a718, D7).
-    More than one folder may point to the same repository: the choice is the same on every run — the name in
-    case-insensitive order, then the lexical one — and it is logged, since only the user knows which copy
-    the project should use."""
+    Both `scan()` and the fallback by `origin` read the root through this helper, so they agree on what a
+    clone under the root is."""
     if not root.is_dir():
-        return None
-    matches: list[tuple[str, str, Path]] = []
+        return []
+    clones: list[tuple[str, Path]] = []
     for entry in root.iterdir():
         if entry.name.startswith(".") or not is_clone(entry):
             continue
         url = await git.remote_url(entry)
-        if url is not None and normalize_remote(url) == expected:
-            matches.append((entry.name.casefold(), entry.name, entry))
+        slug = normalize_remote(url) if url else None
+        if slug:
+            clones.append((slug, entry))
+    return clones
+
+
+async def _clone_by_origin(root: Path, expected: str) -> Path | None:
+    """The first-level clone whose `origin` is `expected` (D17), or None.
+
+    More than one folder may point to the same repository: the choice is the same on every run — the name in
+    case-insensitive order, then the lexical one — and it is logged, since only the user knows which copy
+    the project should use."""
+    matches = sorted(
+        (path for slug, path in await _first_level_clones(root) if slug == expected),
+        key=lambda path: (path.name.casefold(), path.name),
+    )
     if not matches:
         return None
-    matches.sort(key=lambda match: (match[0], match[1]))
     if len(matches) > 1:
         logger.warning(
             "More than one clone of %s under %s (%s); using %s",
             expected,
             root,
-            ", ".join(match[1] for match in matches),
-            matches[0][2],
+            ", ".join(path.name for path in matches),
+            matches[0],
         )
-    return matches[0][2]
+    return matches[0]
 
 
 async def locate_clone(root: Path, repo_url: str) -> CloneLocation:
@@ -167,17 +179,5 @@ async def locate_clone(root: Path, repo_url: str) -> CloneLocation:
 
 
 async def scan(root: Path) -> list[str]:
-    """`owner/repo` of the first-level clones of `root` with a recognizable `origin`, sorted and unique.
-
-    Hidden folders are skipped, among them the clones in progress (`.agentic-clone-*`, epic 3a00a718, D7)."""
-    if not root.is_dir():
-        return []
-    slugs: set[str] = set()
-    for entry in root.iterdir():
-        if entry.name.startswith(".") or not is_clone(entry):
-            continue
-        url = await git.remote_url(entry)
-        slug = normalize_remote(url) if url else None
-        if slug:
-            slugs.add(slug)
-    return sorted(slugs)
+    """`owner/repo` of the first-level clones of `root` with a recognizable `origin`, sorted and unique."""
+    return sorted({slug for slug, _ in await _first_level_clones(root)})
