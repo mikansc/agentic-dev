@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { ModelsPage } from '../../pages/ModelsPage';
 import { api } from '../../services/api';
 import { makeMe, makeModel, makeProviderProfile, renderWithProviders, setupUser } from '../../test/utils';
@@ -318,6 +319,68 @@ describe('ModelsPage', () => {
       await user.clear(search);
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       expect(visibleTitles()).toEqual(allTitles);
+    });
+
+    it('clears the filter when the catalog empties, so a later model is not hidden', async () => {
+      vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['settings.manage'] }));
+      vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+      vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([makeProviderProfile()]);
+      const models = vi
+        .spyOn(api, 'listModels')
+        .mockResolvedValueOnce([makeModel({ id: 'm1', title: 'Sonnet', identifier: 'claude-sonnet-5' })])
+        .mockResolvedValue([]);
+      vi.spyOn(api, 'getModelUsage').mockResolvedValue([]);
+      vi.spyOn(api, 'deleteModel').mockResolvedValue(undefined);
+      const { client } = renderWithProviders(<ModelsPage />);
+
+      await user.type(await screen.findByRole('searchbox', { name: 'Buscar modelos' }), 'sonn');
+      await user.click(screen.getByRole('button', { name: 'Excluir Sonnet' }));
+      const dialog = screen.getByRole('dialog', { name: 'Excluir "Sonnet"' });
+      await user.click(await within(dialog).findByRole('button', { name: 'Excluir' }));
+      expect(await screen.findByText(/Nenhum modelo cadastrado/)).toBeInTheDocument();
+
+      models.mockResolvedValue([makeModel({ id: 'm2', title: 'GPT-5', identifier: 'openai/gpt-5' })]);
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: queryKeys.models });
+      });
+
+      const restored = await screen.findByRole('searchbox', { name: 'Buscar modelos' });
+      await waitFor(() => expect(restored).toHaveValue(''));
+      expect(visibleTitles()).toEqual(['GPT-5']);
+    });
+
+    it('clears an active filter after creating a model, showing the new model', async () => {
+      vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: ['settings.manage'] }));
+      vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+      vi.spyOn(api, 'listProviderProfiles').mockResolvedValue([makeProviderProfile()]);
+      vi.spyOn(api, 'listModels')
+        .mockResolvedValueOnce(catalog())
+        .mockResolvedValueOnce([...catalog(), makeModel({ id: 'm4', title: 'GPT-5', identifier: 'openai/gpt-5' })]);
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(
+        makeModel({ id: 'm4', title: 'GPT-5', identifier: 'openai/gpt-5' }),
+      );
+      renderWithProviders(<ModelsPage />);
+
+      const search = await screen.findByRole('searchbox', { name: 'Buscar modelos' });
+      await user.type(search, 'sonn');
+      expect(visibleTitles()).toEqual(['Sonnet']);
+
+      await user.click(screen.getByRole('button', { name: 'Novo modelo' }));
+      const dialog = screen.getByRole('dialog', { name: 'Novo modelo' });
+      await user.type(within(dialog).getByLabelText('Título'), 'GPT-5');
+      await user.type(within(dialog).getByLabelText('Identificador do modelo'), 'openai/gpt-5');
+      await user.selectOptions(
+        within(dialog).getByLabelText('Perfil de provedor'),
+        await within(dialog).findByRole('option', { name: 'GLM' }),
+      );
+      await user.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      const restored = screen.getByRole('searchbox', { name: 'Buscar modelos' });
+      await waitFor(() => expect(restored).toHaveValue(''));
+      expect(visibleTitles()).toEqual([...allTitles, 'GPT-5']);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
     });
 
     it('hides the search when the catalog is empty', async () => {

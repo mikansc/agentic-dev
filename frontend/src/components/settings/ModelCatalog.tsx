@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useHarnesses } from '../../hooks/useModels';
 import { usePermissions } from '../../hooks/usePermissions';
 import { api, errorMessage } from '../../services/api';
@@ -51,6 +51,11 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => filterModelsByTitle(models, query), [models, query]);
+
+  // The field is hidden while the catalog is empty; keeping the old term would hide the next model that appears.
+  useEffect(() => {
+    if (models.length === 0) setQuery('');
+  }, [models.length]);
 
   const testProbe = useMutation({
     mutationFn: (modelId: string) => api.testStructuredOutput(modelId),
@@ -187,7 +192,13 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
           </Table>
         </TableContainer>
       )}
-      {editing && <ModelFormDialog model={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <ModelFormDialog
+          model={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => setQuery('')}
+        />
+      )}
       {deleting && <ModelDeleteDialog model={deleting} onClose={() => setDeleting(null)} />}
     </Panel>
   );
