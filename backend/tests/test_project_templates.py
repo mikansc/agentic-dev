@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import crypto
 from app.models import Project, UserGitHubPat
 from app.models.mixins import utcnow
-from app.services import github_auth
+from app.services import github_auth, projects
 from app.services.github_client import GitHubTokens
 from tests.conftest import get_user, run_db
 
@@ -320,6 +320,32 @@ def test_existing_repository_is_409_with_the_visible_existing_repo(
     assert body["existing_repo"]["full_name"] == "admin/widgets"
     # `created_at` is a datetime in GitHubRepo: it must be serialized, not blow the JSONResponse up (R1).
     assert body["existing_repo"]["created_at"] == "2026-12-17T15:46:46+00:00"
+    assert client.get("/api/v1/projects").json() == []
+
+
+def test_failed_project_registration_with_failed_cleanup_reports_the_leftover(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-domain failure must still return JSON naming the repository that stayed on GitHub (R3)."""
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git_routes(github, "admin/widgets")
+    github.delete(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    response = client.post(FROM_TEMPLATE, json={"repo_name": "widgets"})
+
+    assert response.status_code == 500, response.text
+    body = response.json()
+    assert body["code"] == "provisioning_failed"
+    assert body["repository_leftover"]["code"] == "repository_leftover"
+    assert "admin/widgets" in body["repository_leftover"]["detail"]
     assert client.get("/api/v1/projects").json() == []
 
 

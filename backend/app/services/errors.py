@@ -256,6 +256,14 @@ class RepoAlreadyExistsError(ConflictError):
 
 
 
+class ProvisioningFailedError(DomainError):
+    """The repository was created but the project could not be registered, and the rollback could not
+    remove the repository either (D12). `repository_leftover` carries what the user must clean up."""
+
+    status_code = 500
+    code = "provisioning_failed"
+
+
 class GitHubPatInvalidError(ValidationFailed):
     """The personal GitHub token is invalid, belongs to another account or lacks the Classic `repo` scope (D2)."""
 

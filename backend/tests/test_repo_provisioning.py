@@ -32,6 +32,7 @@ from app.services.errors import (
     GitHubPatPermissionError,
     GitHubPatRequiredError,
     GitHubUnavailableError,
+    ProvisioningFailedError,
     RepoAlreadyExistsError,
     ValidationFailed,
 )
@@ -772,9 +773,14 @@ def test_failed_rollback_delete_does_not_hide_the_original_error(
 
     monkeypatch.setattr(projects, "create_project", failing_create)
 
-    with pytest.raises(RuntimeError, match="database unavailable"):
+    # A non-domain failure would become an opaque 500: it is wrapped so the orphan reaches the caller (R3).
+    with pytest.raises(ProvisioningFailedError) as raised:
         provision(request(owner=None))
 
+    error = raised.value
+    assert error.code == "provisioning_failed"
+    assert isinstance(error.__cause__, RuntimeError)
+    assert "admin/widgets" in error.extra["repository_leftover"]["detail"]
     assert deleted.called
     assert project_count() == 0
 

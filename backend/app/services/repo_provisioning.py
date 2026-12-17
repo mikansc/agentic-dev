@@ -12,9 +12,10 @@ The request is validated before any GitHub call, so an invalid name never create
 A fatal failure after the repository exists but before the project is committed rolls the repository back in
 best effort (D12). A creation whose answer was lost (timeout or 5xx) is also probed and, when GitHub did
 create the repository, it is removed in best effort so the retry does not receive a 409. The probe never
-deletes a repository older than the attempt or one a saved project points at (N1). When the DELETE itself
-fails — a classic PAT with only the `repo` scope cannot delete repositories — the original error carries a
-`repository_leftover` field so the caller can tell the user to remove it (N2).
+deletes a repository older than the attempt or one a saved project points at (N1, R2). When the DELETE
+itself fails — a classic PAT with only the `repo` scope cannot delete repositories — the error carries a
+`repository_leftover` field so the caller can tell the user to remove it; a non-domain failure is wrapped
+in `provisioning_failed` for the same reason (N2, R3).
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from app.services.errors import (
     GitHubPatPermissionError,
     GitHubPatRequiredError,
     GitHubUnavailableError,
+    ProvisioningFailedError,
     ValidationFailed,
 )
 from app.services.github_client import GitHubClient, GitHubRepo, get_github_client, install_url
@@ -176,12 +178,25 @@ def _leftover_warning(repository: GitHubRepo, reason: BaseException) -> Provisio
     return ProvisionWarning(code="repository_leftover", detail=detail)
 
 
-def _note_leftover(error: BaseException, warning: ProvisionWarning | None) -> None:
-    """Exposes a failed compensation on the original error, so the API answer is not silent about it."""
+def _note_leftover(
+    error: BaseException, warning: ProvisionWarning | None
+) -> ProvisioningFailedError | None:
+    """Exposes a failed compensation on the error the caller will receive, never hiding it.
+
+    A `DomainError` already reaches the client as JSON, so the warning rides in `extra`. Any other
+    failure would become an opaque 500: it is wrapped in a `DomainError` that carries the same warning
+    (the original stays as `__cause__`). Returns the error to raise instead of the original, if any (R3).
+    """
     if warning is None:
-        return
+        return None
     if isinstance(error, DomainError):
         error.extra["repository_leftover"] = warning.as_dict()
+        return None
+    return ProvisioningFailedError(
+        f"O projeto não pôde ser registrado e o repositório não pôde ser removido automaticamente. "
+        f"{warning.detail}",
+        repository_leftover=warning.as_dict(),
+    )
 
 
 async def _created_by_attempt(
@@ -348,7 +363,9 @@ async def provision_repository(
                     personal=personal,
                     attempt_started=creation_started,
                 )
-                _note_leftover(original, leftover)
+                wrapped = _note_leftover(original, leftover)
+                if wrapped is not None:
+                    raise wrapped from original
             raise
         repository = created
 
@@ -430,7 +447,9 @@ async def provision_repository(
         # so a project that was saved never loses its repository (D12, D16).
         if repository is not None:
             leftover = await _rollback_provisioning(session, user, client, repository, personal=personal)
-            _note_leftover(original, leftover)
+            wrapped = _note_leftover(original, leftover)
+            if wrapped is not None:
+                raise wrapped from original
         raise
 
     access = await repo_access.check_access(session, user, project.repo_url)
