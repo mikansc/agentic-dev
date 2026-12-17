@@ -20,6 +20,7 @@ from agentic_runner.cloner import Cloner
 from agentic_runner.deleter import CloneDeleter
 from agentic_runner.executor import Executor
 from agentic_runner.harnesses import detect_available_harnesses
+from agentic_runner.ids import canonical_project_id
 from agentic_runner.repo_stats import SizeMeter
 
 logger = logging.getLogger(__name__)
@@ -278,15 +279,25 @@ class RunnerClient:
 
         A project whose clone is missing, is not a clone or points to another repository gets CLONE_MISSING
         instead, so the cloud can show it as unusable; a malformed entry is ignored without failing the
-        session, since the RUNNER_REPOS above already carried what the root has."""
+        session, since the RUNNER_REPOS above already carried what the root has.
+
+        The project id is canonicalized before the measurement or CLONE_MISSING (R3): an alias in another case
+        is the same project, so the cancel of a CLONE_DELETE reaches its measurement and the cloud sees one
+        id. A non-UUID id is ignored with a warning, like any other malformed entry."""
         if not isinstance(projects, list):
             return
         for project in projects:
             if not isinstance(project, dict):
                 continue
-            project_id = str(project.get("project_id") or "")
+            raw_project_id = project.get("project_id")
+            project_id = str(raw_project_id or "")
             repo_url = str(project.get("repo_url") or "")
             if not project_id or not repo_url:
+                continue
+            try:
+                project_id = canonical_project_id(project_id)
+            except ValueError:
+                logger.warning("Ignoring RUNNER_RESCAN project with invalid project_id %r", raw_project_id)
                 continue
             location = await repos.locate_clone(self.root_dir, repo_url)
             if location.usable:
