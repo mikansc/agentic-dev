@@ -228,6 +228,31 @@ function parseParameterJson(item: unknown, index: number): ParameterParseResult 
   ) {
     return { error: `As "options" do parâmetro "${item.name}" precisam ser uma lista de textos.` };
   }
+
+  const options = item.options === undefined || item.options === null ? null : (item.options as string[]);
+  if (item.type === 'select') {
+    if (!options || options.length === 0) {
+      return { error: `O parâmetro "${item.name}" do tipo "select" precisa ter "options" com ao menos uma opção.` };
+    }
+    if (item.default !== undefined && item.default !== null) {
+      if (typeof item.default !== 'string') {
+        return { error: `O "default" do parâmetro "${item.name}" precisa ser texto ou null.` };
+      }
+      if (!options.map((option) => option.trim()).includes(item.default)) {
+        return { error: `O "default" do parâmetro "${item.name}" precisa ser uma das "options".` };
+      }
+    }
+  } else if (options !== null) {
+    return { error: `As "options" do parâmetro "${item.name}" só são permitidas no tipo "select".` };
+  } else if (item.default !== undefined && item.default !== null) {
+    if (item.type === 'boolean' && typeof item.default !== 'boolean') {
+      return { error: `O "default" do parâmetro "${item.name}" precisa ser booleano ou null.` };
+    }
+    if (item.type === 'string' && typeof item.default !== 'string') {
+      return { error: `O "default" do parâmetro "${item.name}" precisa ser texto ou null.` };
+    }
+  }
+
   return {
     parameter: {
       name: item.name,

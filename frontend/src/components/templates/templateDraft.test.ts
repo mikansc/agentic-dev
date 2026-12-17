@@ -132,6 +132,27 @@ describe('template editor conversion', () => {
     ).toMatch(/type/);
   });
 
+  it('rejects parameter defaults and options incompatible with the declared type', () => {
+    const payload = (parameter: object) =>
+      JSON.stringify({ name: 'x', definition: { parameters: [{ name: 'p', ...parameter }] } });
+
+    expect(parseTemplateJson(payload({ type: 'string', default: true })).error).toMatch(/texto ou null/);
+    expect(parseTemplateJson(payload({ type: 'boolean', default: 'sim' })).error).toMatch(
+      /booleano ou null/,
+    );
+    expect(parseTemplateJson(payload({ type: 'select', options: ['a'], default: 'b' })).error).toMatch(
+      /uma das "options"/,
+    );
+    expect(parseTemplateJson(payload({ type: 'select' })).error).toMatch(/ao menos uma opção/);
+    expect(parseTemplateJson(payload({ type: 'string', options: ['a'] })).error).toMatch(
+      /só são permitidas no tipo "select"/,
+    );
+
+    const valid = parseTemplateJson(payload({ type: 'select', options: ['a', 'b'], default: 'a' }));
+    expect(valid.error).toBeUndefined();
+    expect(valid.payload?.definition.parameters[0]?.default).toBe('a');
+  });
+
   it('validates the minimum needed for the form and flags a built-in rename', () => {
     const draft = templateToDraft(makeRepoTemplate());
     draft.name = '  ';
