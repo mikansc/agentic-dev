@@ -19,7 +19,20 @@ LOG_LIMITS = Limits(default=200, maximum=2000)
 TEXT_LIMIT = 20_000
 # Long texts: logs and agent answers, and the PRD, technical summary and ADRs of an epic (feature 029).
 TRUNCATED_FIELDS = frozenset({"chunk", "content", "response", "prd", "technical_summary", "adr"})
-SECRET_KEYS = frozenset({"runner_token", "runner_token_prefix", "token", "token_hash"})
+SECRET_KEYS = frozenset(
+    {
+        "runner_token",
+        "runner_token_prefix",
+        "token",
+        "token_hash",
+        # GitHub and generic aliases; a secret echoed under one of these names is removed too.
+        "pat",
+        "github_token",
+        "access_token",
+        "personal_access_token",
+        "secret",
+    }
+)
 
 
 def paginate(
