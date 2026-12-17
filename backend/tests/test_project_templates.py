@@ -12,15 +12,14 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
 from app.models import Project, UserGitHubPat
 from app.models.mixins import utcnow
-from app.services import github_auth, repo_provisioning
+from app.services import github_auth
 from app.services.github_client import GitHubTokens
-from tests.conftest import get_user, run_db
+from tests.conftest import fail_project_creation, get_user, provisioning_leftovers, run_db
 
 pytestmark = pytest.mark.real_github
 
@@ -390,21 +389,17 @@ def test_persistence_failure_removes_the_created_repository(
     create_route(github, "/user/repos", "admin/widgets")
     git_routes(github, "admin/widgets")
     deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
-
-    async def failing_create(session: AsyncSession, *args: Any, **kwargs: Any) -> None:
-        # A real persistence failure: the flush violates NOT NULL and leaves the session needing a rollback.
-        session.add(Project(name=None, repo_url=None))  # type: ignore[arg-type]
-        await session.flush()
-
-    monkeypatch.setattr(repo_provisioning.projects, "create_project", failing_create)
+    # Fails at the end of the real create_project, after the project, board and default agents were written.
+    fail_project_creation(monkeypatch)
 
     # TestClient re-raises the server error: the compensation has already run when it does.
-    with pytest.raises(IntegrityError):
+    with pytest.raises(RuntimeError):
         client.post(FROM_TEMPLATE, json={"repo_name": "widgets"})
 
     assert deleted.calls.call_count == 1
     assert deleted.calls.last.request.headers["authorization"] == f"Bearer {PAT}"
     assert client.get("/api/v1/projects").json() == []
+    assert provisioning_leftovers() == (0, 0, 0, 0)
 
 
 def test_repo_options_endpoint_uses_the_catalog(client: TestClient, github: respx.MockRouter) -> None:
