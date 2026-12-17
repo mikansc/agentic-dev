@@ -268,6 +268,24 @@ class GitHubPatRequiredError(ConflictError):
     code = "github_pat_required"
 
 
+class GitHubPatPermissionError(PermissionDeniedError):
+    """The personal token lacks the permissions to create repositories or write files (D13).
+
+    This is a configuration problem of the user's own token, not a GitHub outage: the response must be
+    actionable (the PAT settings page), never the generic `503 github_unavailable`.
+    """
+
+    code = "github_pat_permission_missing"
+    MESSAGE = (
+        "The personal GitHub token is missing the permissions to create repositories or commit files. "
+        "Use a classic token with the 'repo' scope, or a fine-grained token with Administration and "
+        "Contents read & write, then update it in the PAT settings."
+    )
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(detail or self.MESSAGE)
+
+
 
 # ---------- restart / stop of one chain step (feature 016, research R10) ----------
 

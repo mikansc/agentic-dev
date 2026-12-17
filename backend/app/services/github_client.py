@@ -22,6 +22,7 @@ from app.models.mixins import utcnow
 from app.services.errors import (
     GitHubAppPermissionError,
     GitHubIssuesPermissionError,
+    GitHubPatPermissionError,
     GitHubUnavailableError,
     RepoAlreadyExistsError,
     ValidationFailed,
@@ -419,10 +420,30 @@ class GitHubClient:
             raise GitHubUnavailableError("GitHub is unavailable")
         return response
 
-    def _api_failure(self, response: httpx.Response, *, as_app: bool, action: str) -> NoReturn:
-        """403/404 for an organization mean the installation lacks Administration/Contents (D22)."""
+    def _api_failure(
+        self,
+        response: httpx.Response,
+        *,
+        as_app: bool,
+        action: str,
+        loc: list[str] | None = None,
+    ) -> NoReturn:
+        """Maps the refusals that are the caller's own problem to actionable errors (D13, D14).
+
+        A 422 is an invalid payload for this operation (it is not the duplicate-name case, handled before
+        calling this); a 403/404 for an organization is the installation's missing Administration/Contents
+        (D22); a 403 for a personal token is that token's missing permission (D13). Anything else stays a
+        GitHub outage.
+        """
+        if response.status_code == 422:
+            raise ValidationFailed(
+                f"GitHub could not {action}: the request was rejected as invalid",
+                errors=[{"loc": loc or ["request"], "msg": "rejected by GitHub as invalid"}],
+            )
         if as_app and response.status_code in (403, 404):
             raise GitHubAppPermissionError()
+        if response.status_code == 403:
+            raise GitHubPatPermissionError()
         raise GitHubUnavailableError(f"GitHub could not {action} (answered {response.status_code})")
 
     async def _create_repo(
@@ -464,7 +485,9 @@ class GitHubClient:
             )
         if response.status_code == 422:
             _creation_validation_failure(response)
-        self._api_failure(response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}")
+        self._api_failure(
+            response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}", loc=["repo_name"]
+        )
 
     async def create_user_repo(
         self,
@@ -528,7 +551,9 @@ class GitHubClient:
         if response.status_code in (200, 201):
             data: dict[str, Any] = response.json()
             return str(data.get("name") or new_name)
-        self._api_failure(response, as_app=as_app, action=f"rename the branch of {owner}/{repo}")
+        self._api_failure(
+            response, as_app=as_app, action=f"rename the branch of {owner}/{repo}", loc=["default_branch"]
+        )
 
     async def commit_files(
         self,
@@ -562,7 +587,9 @@ class GitHubClient:
                     head_sha = str(target["sha"])
                     break
             elif response.status_code not in (404, 409):
-                self._api_failure(response, as_app=as_app, action=f"read the branch of {owner}/{repo}")
+                self._api_failure(
+                    response, as_app=as_app, action=f"read the branch of {owner}/{repo}", loc=["files"]
+                )
             if attempt + 1 < REF_RETRY_ATTEMPTS:
                 await asyncio.sleep(REF_RETRY_DELAY_SECONDS)
         if not head_sha:
@@ -572,7 +599,9 @@ class GitHubClient:
 
         response = await self._send("GET", token, f"/repos/{owner}/{repo}/git/commits/{head_sha}")
         if response.status_code != 200:
-            self._api_failure(response, as_app=as_app, action=f"read the commit of {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"read the commit of {owner}/{repo}", loc=["files"]
+            )
         commit_data: dict[str, Any] = response.json()
         tree = commit_data.get("tree")
         base_tree = str(tree["sha"]) if isinstance(tree, dict) and tree.get("sha") else None
@@ -587,7 +616,9 @@ class GitHubClient:
             tree_payload["base_tree"] = base_tree
         response = await self._send("POST", token, f"/repos/{owner}/{repo}/git/trees", payload=tree_payload)
         if response.status_code not in (200, 201):
-            self._api_failure(response, as_app=as_app, action=f"write the tree of {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"write the tree of {owner}/{repo}", loc=["files"]
+            )
         tree_data: dict[str, Any] = response.json()
         new_tree = str(tree_data["sha"])
 
@@ -598,7 +629,9 @@ class GitHubClient:
             payload={"message": message, "tree": new_tree, "parents": [head_sha]},
         )
         if response.status_code not in (200, 201):
-            self._api_failure(response, as_app=as_app, action=f"commit to {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"commit to {owner}/{repo}", loc=["files"]
+            )
         new_commit: dict[str, Any] = response.json()
         commit_sha = str(new_commit["sha"])
 
@@ -609,7 +642,9 @@ class GitHubClient:
             payload={"sha": commit_sha, "force": False},
         )
         if response.status_code not in (200, 201):
-            self._api_failure(response, as_app=as_app, action=f"update the branch of {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"update the branch of {owner}/{repo}", loc=["files"]
+            )
         return commit_sha
 
 
