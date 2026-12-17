@@ -376,7 +376,12 @@ def test_seed_tokens_expire_in_thirty_days(fresh_database: str) -> None:
             return list((await session.scalars(select(PersonalAccessToken))).all())
 
     tokens = asyncio.run(load_tokens())
-    assert len(tokens) == 4
+    assert {(token.name, token.scope) for token in tokens} == {
+        ("Seed admin (write)", TokenScope.WRITE),
+        ("Seed reader (MCP)", TokenScope.READ),
+        ("Seed runner 1", TokenScope.RUNNER),
+        ("Seed runner 2", TokenScope.RUNNER),
+    }
     now = datetime.now(UTC)
     for token in tokens:
         assert token.expires_at is not None, token.name

@@ -7,10 +7,11 @@ Uso, a partir de `backend/` (com as migrações aplicadas e o `.env` preenchido)
     uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
     uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force
 
-O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1` ou SQLite, a menos que `--force`
-seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final ele imprime o cookie de
-sessão e os tokens do administrador, mas somente quando o banco é local e `--force` não foi usado,
-ou quando `--print-secrets` é passado explicitamente.
+O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1`, um Unix socket ou SQLite,
+a menos que `--force` seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final
+ele imprime o cookie de sessão e os tokens do administrador, mas somente quando o banco é local e
+`--force` não foi usado, ou quando `--print-secrets` é passado explicitamente (em banco não local,
+junto com `--force`).
 """
 
 from __future__ import annotations
@@ -468,6 +469,11 @@ def is_local_database_url(url: str) -> bool:
     )
 
 
+def _local_target_allowed(database_url: str, *, force: bool) -> bool:
+    """True quando o alvo é local ou quando `--force` autoriza explicitamente um remoto."""
+    return force or is_local_database_url(database_url)
+
+
 def _describe_database_url(url: str) -> str:
     """Descreve o alvo sem credenciais (scheme, host, porta e banco) para mensagens de erro.
 
@@ -512,7 +518,7 @@ async def seed_database(
     `session_factory` cria uma `AsyncSession`; o seed abre uma sessão própria e dá commit ao final.
     Levanta `NonLocalDatabaseError`, `SchemaNotReadyError` ou `ExistingDataError` antes de escrever.
     """
-    if not is_local_database_url(database_url) and not force:
+    if not _local_target_allowed(database_url, force=force):
         raise NonLocalDatabaseError(
             f"O banco {_describe_database_url(database_url)} não é local. "
             "Use --force se realmente quiser alterá-lo."
@@ -2388,7 +2394,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
 
 def _secrets_allowed(database_url: str, *, force: bool, print_secrets: bool) -> bool:
     """True para um banco local sem `--force`, ou quando `--print-secrets` foi passado."""
-    return print_secrets or (is_local_database_url(database_url) and not force)
+    return print_secrets or (not force and _local_target_allowed(database_url, force=force))
 
 
 def _print_result(result: SeedResult, *, show_secrets: bool) -> None:
@@ -2400,8 +2406,9 @@ def _print_result(result: SeedResult, *, show_secrets: bool) -> None:
     print(f"Admin: {result.admin_email}")
     if not show_secrets:
         print(
-            "Credenciais omitidas: o cookie de sessão e os tokens só são impressos para um banco "
-            "local sem --force. Use --print-secrets para exibi-los."
+            "Credenciais omitidas: o cookie de sessão e os tokens só são impressos "
+            "automaticamente para um banco local sem --force. Use --print-secrets para "
+            "exibi-los (em banco não local, junto com --force)."
         )
         return
     if result.session_cookie is not None:
@@ -2433,7 +2440,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--print-secrets",
         action="store_true",
-        help="imprime cookie e tokens mesmo com --force ou em banco não local (evite em CI)",
+        help=(
+            "imprime cookie e tokens mesmo com --force; em banco não local, use junto "
+            "com --force (evite em CI)"
+        ),
     )
     args = parser.parse_args(argv)
     settings = get_settings()
