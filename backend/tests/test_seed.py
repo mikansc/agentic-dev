@@ -2,12 +2,14 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.seed as seed_module
 from app.core.database import Base, db
 from app.models import (
     Agent,
@@ -215,6 +217,67 @@ def test_print_result_shows_secrets_when_allowed(capsys: pytest.CaptureFixture[s
     for secret in ("cookie-secret", "write-token-secret", "read-token-secret", "runner-token-secret"):
         assert secret in output
     assert "Credenciais omitidas" not in output
+
+
+_LOCAL_SQLITE = "sqlite+aiosqlite:///./seed.db"
+_REMOTE_POSTGRES = "postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev"
+
+
+@pytest.mark.parametrize(
+    ("database_url", "argv", "expected_code", "show_secrets"),
+    [
+        # Banco local sem --force: imprime automaticamente.
+        (_LOCAL_SQLITE, [], 0, True),
+        # Banco local com --force: suprime, exigindo --print-secrets.
+        (_LOCAL_SQLITE, ["--force"], 0, False),
+        # Banco remoto sem --force: recusa antes de qualquer impressão.
+        (_REMOTE_POSTGRES, [], 2, False),
+        # Banco remoto com --force: suprime por padrão.
+        (_REMOTE_POSTGRES, ["--force"], 0, False),
+        # Banco remoto com --force e --print-secrets: imprime sob pedido explícito.
+        (_REMOTE_POSTGRES, ["--force", "--print-secrets"], 0, True),
+    ],
+)
+def test_main_applies_secret_rules_on_the_real_cli_path(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    database_url: str,
+    argv: list[str],
+    expected_code: int,
+    show_secrets: bool,
+) -> None:
+    settings = SimpleNamespace(database_url=database_url)
+    monkeypatch.setattr(seed_module, "get_settings", lambda: settings)
+    configured: list[str] = []
+    monkeypatch.setattr(seed_module.db, "configure", configured.append)
+
+    async def dispose() -> None:
+        return None
+
+    monkeypatch.setattr(seed_module.db, "dispose", dispose)
+    if expected_code == 0:
+
+        async def fake_seed(*_args: Any, **_kwargs: Any) -> SeedResult:
+            return _created_result_with_secrets()
+
+        monkeypatch.setattr(seed_module, "seed_database", fake_seed)
+
+    code = seed_module.main(argv)
+    output = capsys.readouterr()
+
+    assert code == expected_code
+    assert configured == [database_url]
+    if expected_code == 2:
+        assert "não é local" in output.err
+        assert output.out == ""
+        return
+    if show_secrets:
+        assert "cookie-secret" in output.out
+        assert "Credenciais omitidas" not in output.out
+    else:
+        assert "cookie-secret" not in output.out
+        assert "Credenciais omitidas" in output.out
+    assert output.err == ""
 
 
 def test_malformed_database_url_gets_a_generic_message() -> None:
