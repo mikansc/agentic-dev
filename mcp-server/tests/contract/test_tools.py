@@ -1169,10 +1169,18 @@ async def test_list_repo_templates_flattens_files_to_paths(mcp: Client, mock_api
     page = json.loads(text)
     assert (page["total"], page["limit"], page["next_offset"]) == (3, 2, 2)
     item = page["items"][0]
-    assert item["files"] == ["README.md", "src/main.py"]
-    assert item["parameters"] == template["definition"]["parameters"]
-    assert item["project_defaults"] == template["definition"]["project_defaults"]
-    assert "definition" not in item
+    # Exact equality pins the whole contract, including every TEMPLATE_FIELDS metadata entry.
+    assert item == {
+        "id": "t1",
+        "name": "service",
+        "description": "Serviço Python",
+        "is_builtin": False,
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z",
+        "parameters": template["definition"]["parameters"],
+        "project_defaults": template["definition"]["project_defaults"],
+        "files": ["README.md", "src/main.py"],
+    }
     # The file contents never leave the API response.
     assert "# {{project_name}}" not in text and "print(1)" not in text
 
