@@ -7,6 +7,7 @@ import {
   ErrorText,
   Input,
   Label,
+  LoadingState,
   Muted,
   Panel,
   Row,
@@ -47,7 +48,7 @@ export function GitHubPatSection({ id }: { id?: string }) {
         title="Token pessoal do GitHub"
         description="Use um Personal Access Token da sua conta para criar repositórios nela. O valor fica criptografado e nunca é exibido depois de salvo."
       />
-      {status.isPending && <Muted>Carregando…</Muted>}
+      {status.isPending && <LoadingState label="Carregando token pessoal…" />}
       {status.error && <ErrorText role="alert">{errorMessage(status.error)}</ErrorText>}
       {status.data && (
         <>

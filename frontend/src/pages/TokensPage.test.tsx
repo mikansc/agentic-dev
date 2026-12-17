@@ -69,7 +69,17 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'listTokens').mockReturnValue(new Promise(() => {}));
     renderWithProviders(<TokensPage />);
 
-    expect(screen.getByRole('status')).toHaveTextContent('Carregando…');
+    // The PAT section also loads at mount; the tokens list is the one still pending here.
+    expect(screen.getAllByRole('status').map((node) => node.textContent)).toContain('Carregando…');
+  });
+
+  it('announces the PAT loading state', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    vi.mocked(api.getGitHubPat).mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<TokensPage />);
+
+    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
+    expect(screen.getByRole('status')).toHaveTextContent('Carregando token pessoal…');
   });
 
   it('lists tokens with their state, expiry and last use', async () => {
