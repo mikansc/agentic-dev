@@ -16,6 +16,7 @@
 - A criação de repositórios na conta pessoal usa um PAT do usuário, separado do OAuth do GitHub App e dos Tokens de Acesso Pessoais do Agentic Dev (`agd_pat_...`) (D2, UC005).
 - O token precisa ser write-only e cifrado em repouso, com validação de identidade e escopo no momento do cadastro, porque o mesmo token também pode ser usado por um GitHub App ou por outra conta (D2).
 - Tokens Fine-grained permitem validar a identidade na hora do cadastro, mas só têm as permissões aplicadas pelo GitHub no uso; por isso a UI orienta a permissão **Administration (Read and write)**.
+- O rollback de uma criação que falhou usa `DELETE /repos/{owner}/{repo}`, que no PAT Classic exige o escopo `delete_repo` além de `repo`. Sem ele, a compensação é best effort e a resposta original informa o repositório remanescente (`repository_leftover`), em vez de esconder o órfão.
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Cadastrar um PAT Classic válido
@@ -41,7 +42,7 @@
 ## 5. Regras e Restrições de Negócio
 - **RN01:** O PAT é write-only e cifrado em repouso com Fernet; a API retorna apenas `configured`, `token_type`, `github_login`, `scopes` e `updated_at`.
 - **RN02:** A gestão é session-only: `Authorization: Bearer` é recusado em `/api/v1/me/github-pat`; tokens `agd_pat_` e clientes MCP não leem nem alteram o PAT.
-- **RN03:** O token precisa pertencer à conta GitHub do usuário autenticado; PAT Classic exige o escopo `repo` e Fine-grained é aceito sem escopos declarados.
+- **RN03:** O token precisa pertencer à conta GitHub do usuário autenticado; PAT Classic exige o escopo `repo` (e `delete_repo` para a remoção automática de um repositório órfão) e Fine-grained é aceito sem escopos declarados.
 - **RN04:** A remoção é idempotente e a desativação do usuário limpa o PAT armazenado.
 - **RN05:** O PAT do GitHub é distinto dos Tokens de Acesso Pessoais do Agentic Dev (UC005); não compartilham tabela, rota ou escopo.
 

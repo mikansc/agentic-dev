@@ -22,7 +22,7 @@ from app.core.current_user import CurrentUser
 from app.models import Project, UserGitHubPat
 from app.models.mixins import utcnow
 from app.schemas.repo_template import TemplateProjectDefaults
-from app.services import github_auth, repo_provisioning
+from app.services import github_auth, projects, repo_provisioning
 from app.services.errors import GitHubAppPermissionError
 from app.services.github_client import GitHubClient, GitHubTokens
 from app.services.mock_github import _repo_git, _created_repos, reset_mock_state
@@ -186,3 +186,24 @@ def test_offline_provisioning_is_idempotent_only_through_the_conflict(
         provision(request(None, project_name="Other"))
 
     assert project_count() == 1
+
+
+def test_failed_project_registration_deletes_the_offline_repository(
+    client: TestClient,
+    mock_github_enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The offline simulator also serves the rollback DELETE, leaving no created repository behind (D12)."""
+    store_pat()
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    with pytest.raises(RuntimeError):
+        provision(request(None, files={}))
+
+    assert _created_repos == {}
+    assert _repo_git == {}
+    assert project_count() == 0

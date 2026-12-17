@@ -8,6 +8,7 @@ registration and every partial-failure warning. The offline simulator flow lives
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -25,8 +26,16 @@ from app.core.current_user import CurrentUser
 from app.models import KanbanBoard, PipelineStep, Project, UserGitHubPat
 from app.models.mixins import utcnow
 from app.schemas.repo_template import TemplateProjectDefaults
-from app.services import github_auth, repo_provisioning
-from app.services.errors import GitHubAppPermissionError, GitHubPatRequiredError, RepoAlreadyExistsError
+from app.services import github_auth, projects, repo_access, repo_provisioning
+from app.services.errors import (
+    GitHubAppPermissionError,
+    GitHubPatPermissionError,
+    GitHubPatRequiredError,
+    GitHubUnavailableError,
+    ProvisioningFailedError,
+    RepoAlreadyExistsError,
+    ValidationFailed,
+)
 from app.services.github_client import GitHubTokens
 from app.services.repo_provisioning import ProvisionRequest, ProvisionResult
 from tests.conftest import fail_project_creation, get_user, provisioning_leftovers, run_db
@@ -87,15 +96,25 @@ def authorize_app(token: str = APP_TOKEN) -> uuid.UUID:
     return user.id
 
 
-def repo_payload(full_name: str, *, default_branch: str = "main") -> dict[str, Any]:
+def repo_payload(
+    full_name: str,
+    *,
+    default_branch: str = "main",
+    created_at: str | None = None,
+    omit_created_at: bool = False,
+) -> dict[str, Any]:
     owner = full_name.split("/")[0]
-    return {
+    payload: dict[str, Any] = {
         "full_name": full_name,
         "html_url": f"https://github.com/{full_name}",
         "default_branch": default_branch,
         "private": True,
         "owner": {"login": owner},
     }
+    if not omit_created_at:
+        # A freshly created repository by default: the lost-creation probe only deletes what it can date.
+        payload["created_at"] = created_at or utcnow().isoformat()
+    return payload
 
 
 def create_route(
@@ -278,6 +297,8 @@ def test_existing_repository_returns_conflict_and_creates_no_project(
     assert error.code == "repo_already_exists"
     if visible:
         assert error.extra["existing_repo"]["full_name"] == "admin/widgets"
+        # A datetime would make the JSONResponse fail; the error payload must stay serializable (R1).
+        assert isinstance(error.extra["existing_repo"]["created_at"], str)
     else:
         assert "existing_repo" not in error.extra
     assert project_count() == 0
@@ -340,7 +361,7 @@ def test_persistence_failure_removes_the_created_repository(
 def test_personal_cleanup_forbidden_keeps_the_original_error(
     client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A stored Classic token without `delete_repo` cannot compensate: the orphan remains, logged (#338)."""
+    """A stored Classic token without `delete_repo` cannot compensate: the orphan reaches the caller (#338)."""
     store_pat()
     create_route(github, "/user/repos", "admin/widgets")
     git_routes(github, "admin/widgets")
@@ -350,9 +371,14 @@ def test_personal_cleanup_forbidden_keeps_the_original_error(
     fail_project_creation(monkeypatch)
 
     with caplog.at_level("WARNING"):
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ProvisioningFailedError) as raised:
             provision(request(owner=None))
 
+    # The non-domain database failure is wrapped, but the leftover repository is not hidden (R3).
+    assert isinstance(raised.value.__cause__, RuntimeError)
+    leftover = raised.value.extra["repository_leftover"]
+    assert leftover["code"] == "repository_leftover"
+    assert "admin/widgets" in leftover["detail"]
     assert deleted.calls.call_count == 1
     assert deleted.calls.last.request.headers["authorization"] == f"Bearer {PAT}"
     assert "Could not delete the orphan repository admin/widgets" in caplog.text
@@ -366,13 +392,15 @@ def test_failed_cleanup_keeps_the_original_error(
     create_route(github, "/orgs/acme/repos", "acme/widgets")
     git = git_routes(github, "acme/widgets")
     git["tree"].mock(return_value=httpx.Response(403, json={"message": "Forbidden"}))
-    github.delete(f"{API}/repos/acme/widgets").mock(return_value=httpx.Response(500))
+    deleted = github.delete(f"{API}/repos/acme/widgets").mock(return_value=httpx.Response(500))
 
     with pytest.raises(GitHubAppPermissionError) as raised:
         provision(request(owner="acme"))
 
     # The cleanup is best effort: GitHub refusing the deletion never replaces the original failure.
     assert raised.value.code == "github_app_permission_missing"
+    assert deleted.called  # the repository created before the fatal failure is not left orphan
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
     assert project_count() == 0
 
 
@@ -413,6 +441,39 @@ def test_rename_failure_keeps_the_created_branch_and_returns_a_warning(
     assert [warning.code for warning in result.warnings] == ["branch_rename_failed"]
     assert result.project.default_branch == "main"
     assert result.repository.default_branch == "main"
+    assert git["new_commit"].calls.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(403, {"message": "Forbidden"}), (422, {"message": "Validation Failed"})],
+    ids=["pat-permission", "invalid-branch"],
+)
+def test_rename_refusal_is_a_warning_and_never_deletes_the_repository(
+    client: TestClient, github: respx.MockRouter, status: int, body: dict[str, str]
+) -> None:
+    """The new PAT-permission (403) and 422 mappings must not make the rename fatal (D15)."""
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    github.post(f"{API}/repos/admin/widgets/branches/main/rename").mock(
+        return_value=httpx.Response(status, json=body)
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+    git = git_routes(github, "admin/widgets", branch="main")
+
+    result = provision(
+        request(
+            owner=None,
+            project_defaults=TemplateProjectDefaults(
+                default_branch="trunk", worktree_setup_command=None, adr_dir="docs/adr"
+            ),
+        )
+    )
+
+    assert [warning.code for warning in result.warnings] == ["branch_rename_failed"]
+    assert result.project.default_branch == "main"
+    assert not deleted.called  # a rename failure is reported, never destructive
+    assert project_count() == 1
     assert git["new_commit"].calls.call_count == 1
 
 
@@ -462,3 +523,403 @@ def test_personal_owner_without_a_pat_is_refused(client: TestClient, github: res
 
     assert raised.value.code == "github_pat_required"
     assert project_count() == 0
+
+
+# ---------- local validation before any GitHub call (D11) ----------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "loc"),
+    [
+        ({"project_name": "   "}, ["project_name"]),
+        ({"project_name": "x" * 201}, ["project_name"]),
+        ({"repo_name": "bad name"}, ["repo_name"]),
+        ({"repo_name": "x" * 101}, ["repo_name"]),
+        ({"owner": "not an owner!"}, ["owner"]),
+    ],
+    ids=["blank-project-name", "long-project-name", "invalid-repo-name", "long-repo-name", "invalid-owner"],
+)
+def test_invalid_request_is_rejected_before_github(
+    client: TestClient,
+    github: respx.MockRouter,
+    overrides: dict[str, Any],
+    loc: list[str],
+) -> None:
+    with pytest.raises(ValidationFailed) as raised:
+        provision(request(**overrides))
+
+    assert raised.value.status_code == 422
+    assert any(error["loc"] == loc for error in raised.value.extra["errors"])
+    assert not github.calls  # no repository was created for an invalid request
+    assert project_count() == 0
+
+
+def test_invalid_default_branch_is_rejected_before_github(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    """The service is callable directly, so it validates the branch even when the schema was bypassed."""
+    defaults = TemplateProjectDefaults.model_construct(default_branch="bad branch")
+
+    with pytest.raises(ValidationFailed) as raised:
+        provision(request(owner=None, project_defaults=defaults))
+
+    assert raised.value.status_code == 422
+    assert any(error["loc"] == ["project_defaults", "default_branch"] for error in raised.value.extra["errors"])
+    assert not github.calls
+    assert project_count() == 0
+
+
+def test_request_is_normalized_before_the_remote_calls(client: TestClient, github: respx.MockRouter) -> None:
+    store_pat()
+    created = create_route(github, "/user/repos", "admin/widgets")
+    access_route(github, "admin/widgets")
+    git_routes(github, "admin/widgets")
+
+    result = provision(request(repo_name=" widgets ", project_name="  Widgets  ", owner=" ADMIN "))
+
+    assert body_of(created)["name"] == "widgets"
+    assert result.repository.full_name == "admin/widgets"
+    assert result.project.name == "Widgets"
+
+
+# ---------- rollback of a provisioning that failed (D12, D16) ----------
+
+
+def test_failed_project_registration_deletes_the_remote_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git_routes(github, "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    with pytest.raises(RuntimeError):
+        provision(request(owner=None))
+
+    assert deleted.called
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {PAT}"
+    assert project_count() == 0
+
+
+def test_rollback_delete_404_is_not_reported_as_a_leftover(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository already removed by a concurrent attempt is not a leftover: the 404 DELETE succeeds (S1)."""
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(404, json={"message": "Not Found"})
+    )
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    with pytest.raises(RuntimeError) as raised:
+        provision(request(owner=None, files={}))
+
+    assert deleted.called
+    # The original error stays unwrapped: `_note_leftover` had no warning to attach (R3, S1).
+    assert not isinstance(raised.value, ProvisioningFailedError)
+    assert project_count() == 0
+
+
+def test_validation_failure_while_committing_deletes_the_remote_repository(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git = git_routes(github, "admin/widgets")
+    git["tree"].mock(return_value=httpx.Response(422, json={"message": "Validation Failed"}))
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(ValidationFailed):
+        provision(request(owner=None))
+
+    assert deleted.called
+    assert project_count() == 0
+
+
+def test_rollback_keeps_the_repository_when_the_project_was_saved(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def saved_then_raised(session: AsyncSession, data: Any, **kwargs: Any) -> Any:
+        session.add(
+            Project(
+                name=data.name,
+                repo_url=data.repo_url,
+                description=data.description,
+                default_branch=data.default_branch,
+            )
+        )
+        await session.commit()
+        raise RuntimeError("after the commit")
+
+    monkeypatch.setattr(projects, "create_project", saved_then_raised)
+
+    with pytest.raises(RuntimeError):
+        provision(request(owner=None, files={}))
+
+    assert not deleted.called  # the project is saved: deleting would orphan it
+    assert project_count() == 1
+
+
+def test_access_check_failure_after_registration_keeps_the_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rollback boundary ends at create_project; check_access is outside it (D16)."""
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def broken_check(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("access check broke")
+
+    monkeypatch.setattr(repo_access, "check_access", broken_check)
+
+    with pytest.raises(RuntimeError):
+        provision(request(owner=None, files={}))
+
+    assert not deleted.called
+    assert project_count() == 1
+
+
+# ---------- lost answer on the creation POST (D12) ----------
+
+
+@pytest.mark.parametrize(
+    ("owner", "create_path", "full_name", "token"),
+    [
+        (None, "/user/repos", "admin/widgets", PAT),
+        ("acme", "/orgs/acme/repos", "acme/widgets", APP_TOKEN),
+    ],
+    ids=["personal", "organization"],
+)
+def test_lost_creation_answer_deletes_the_repository_github_may_have_created(
+    client: TestClient,
+    github: respx.MockRouter,
+    owner: str | None,
+    create_path: str,
+    full_name: str,
+    token: str,
+) -> None:
+    """A timeout on the creation POST can hide a repository GitHub created: it must not become an orphan."""
+    if owner is None:
+        store_pat()
+    else:
+        authorize_app()
+    github.post(f"{API}{create_path}").mock(side_effect=httpx.ReadTimeout("timed out"))
+    github.get(f"{API}/repos/{full_name}").mock(return_value=httpx.Response(200, json=repo_payload(full_name)))
+    deleted = github.delete(f"{API}/repos/{full_name}").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=owner))
+
+    assert deleted.called
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {token}"
+    assert project_count() == 0
+
+
+def test_lost_creation_answer_without_a_repository_does_not_delete(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    store_pat()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    github.get(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(404, json={"message": "Not Found"}))
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=None))
+
+    assert not deleted.called
+    assert project_count() == 0
+
+
+def test_lost_creation_probe_keeps_a_repository_older_than_the_attempt(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    """A lost answer may hide a duplicate-name 422: the repository found is not necessarily ours (N1)."""
+    store_pat()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    older = (utcnow() - timedelta(hours=1)).isoformat()
+    github.get(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(200, json=repo_payload("admin/widgets", created_at=older))
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=None))
+
+    assert not deleted.called  # a repository created before this attempt must never be destroyed
+    assert project_count() == 0
+
+
+def test_lost_creation_probe_keeps_a_repository_a_saved_project_points_at(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    """Without GitHub's created_at the saved-project guard decides: never delete what a Project uses (N1)."""
+
+    def save_project() -> None:
+        async def work(session: AsyncSession) -> None:
+            session.add(Project(name="Widgets", repo_url="https://github.com/admin/widgets"))
+
+        run_db(work)
+
+    store_pat()
+    save_project()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    github.get(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(200, json=repo_payload("admin/widgets", omit_created_at=True))
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=None))
+
+    assert not deleted.called
+    assert project_count() == 1
+
+
+def test_lost_creation_probe_keeps_a_recent_repository_a_saved_project_points_at(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    """A recent `created_at` is evidence, not permission: a saved Project must still win (N1, R2).
+
+    A concurrent attempt can create a repository and commit its project inside the clock-skew window;
+    this request's probe then sees a repository that is recent but is not its own to delete.
+    """
+
+    def save_project() -> None:
+        async def work(session: AsyncSession) -> None:
+            session.add(Project(name="Widgets", repo_url="https://github.com/admin/widgets"))
+
+        run_db(work)
+
+    store_pat()
+    save_project()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    github.get(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(200, json=repo_payload("admin/widgets"))  # created_at is now
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=None))
+
+    assert not deleted.called
+    assert project_count() == 1
+
+
+def test_failed_cleanup_after_a_lost_creation_keeps_the_original_error(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    store_pat()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    github.get(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(200, json=repo_payload("admin/widgets"))
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(500, json={"message": "Server Error"})
+    )
+
+    with pytest.raises(GitHubUnavailableError) as raised:  # the cleanup failure does not replace the error
+        provision(request(owner=None))
+
+    assert deleted.called
+    assert raised.value.extra["repository_leftover"]["code"] == "repository_leftover"
+    assert "admin/widgets" in raised.value.extra["repository_leftover"]["detail"]
+    assert project_count() == 0
+
+
+# ---------- best-effort rollback failures (D12) ----------
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(403, {"message": "Forbidden"}), (500, {"message": "Server Error"})],
+    ids=["forbidden", "server-error"],
+)
+def test_failed_rollback_delete_does_not_hide_the_original_error(
+    client: TestClient,
+    github: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    body: dict[str, str],
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git_routes(github, "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(status, json=body))
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    # A non-domain failure would become an opaque 500: it is wrapped so the orphan reaches the caller (R3).
+    with pytest.raises(ProvisioningFailedError) as raised:
+        provision(request(owner=None))
+
+    error = raised.value
+    assert error.code == "provisioning_failed"
+    assert isinstance(error.__cause__, RuntimeError)
+    assert "admin/widgets" in error.extra["repository_leftover"]["detail"]
+    assert deleted.called
+    assert project_count() == 0
+
+
+def test_classic_token_without_delete_repo_reports_the_leftover_repository(
+    client: TestClient, github: respx.MockRouter, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A classic PAT with only 'repo' cannot delete: the orphan reaches the caller, not only the log (N2)."""
+    store_pat()  # a classic token with scopes == "repo", without delete_repo
+    create_route(github, "/user/repos", "admin/widgets")
+    git = git_routes(github, "admin/widgets")
+    git["tree"].mock(return_value=httpx.Response(422, json={"message": "Validation Failed"}))
+    github.delete(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ValidationFailed) as raised:
+            provision(request(owner=None))
+
+    leftover = raised.value.extra["repository_leftover"]
+    assert leftover["code"] == "repository_leftover"
+    assert "admin/widgets" in leftover["detail"]
+    assert "delete_repo" in leftover["detail"]
+    assert any("Could not delete the orphan repository admin/widgets" in message for message in caplog.messages)
+    assert project_count() == 0
+
+
+def test_failed_save_check_keeps_the_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a trustworthy answer about the saved project, deleting could orphan a project (D12)."""
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def failing_check(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("database unavailable")
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("original failure")
+
+    monkeypatch.setattr(repo_provisioning, "_project_is_saved", failing_check)
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    with pytest.raises(RuntimeError, match="original failure"):
+        provision(request(owner=None, files={}))
+
+    assert not deleted.called

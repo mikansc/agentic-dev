@@ -27,6 +27,12 @@ const ERROR_INFO: Record<string, ErrorInfo> = {
       'O token é inválido, pertence a outra conta ou não tem o escopo necessário. Atualize-o e tente de novo.',
     pat: true,
   },
+  github_pat_permission_missing: {
+    title: 'Permissão do token pessoal insuficiente',
+    message:
+      'O token pessoal não tem permissão para criar repositórios ou gravar arquivos. Use um token classic com o escopo repo, ou um token fine-grained com Administration e Contents de leitura e escrita, e atualize-o. Para a remoção automática de um repositório cuja criação não foi concluída, o token classic também precisa do escopo delete_repo.',
+    pat: true,
+  },
   github_app_permission_missing: {
     title: 'Permissão do GitHub App ausente',
     message:
@@ -61,6 +67,8 @@ export function CreationError({ error, ownersInstallUrl }: Props) {
   const info = ERROR_INFO[code];
   const installUrl = errorField<string>(error, 'install_url') ?? (info?.install ? ownersInstallUrl : undefined);
   const message = info?.message ?? errorMessage(error);
+  // The compensation failed: the repository stays on GitHub, so the user must be told (N2).
+  const leftover = errorField<{ detail?: string }>(error, 'repository_leftover');
 
   return (
     <Notice $tone="danger" role="alert">
@@ -69,6 +77,7 @@ export function CreationError({ error, ownersInstallUrl }: Props) {
           {info?.title ?? 'Não foi possível criar o projeto'}
         </Text>
         <Muted>{message}</Muted>
+        {leftover?.detail && <Muted>{leftover.detail}</Muted>}
         {info?.pat && (
           <IconLink to={GITHUB_PAT_PATH}>
             <KeyRound size={12} aria-hidden /> Configurar token pessoal

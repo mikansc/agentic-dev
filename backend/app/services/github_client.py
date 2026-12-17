@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, NoReturn
 from urllib.parse import quote, urlencode
 
@@ -22,6 +22,7 @@ from app.models.mixins import utcnow
 from app.services.errors import (
     GitHubAppPermissionError,
     GitHubIssuesPermissionError,
+    GitHubPatPermissionError,
     GitHubUnavailableError,
     RepoAlreadyExistsError,
     ValidationFailed,
@@ -111,6 +112,8 @@ class GitHubRepo:
     default_branch: str
     private: bool
     owner: str
+    # GitHub's creation timestamp, used to tell a repository born from this attempt from a pre-existing one.
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -182,13 +185,36 @@ def _installation(data: dict[str, Any]) -> GitHubInstallation:
 
 
 def _repo(data: dict[str, Any]) -> GitHubRepo:
+    created_at = data.get("created_at")
+    parsed_created_at: datetime | None = None
+    if isinstance(created_at, str):
+        try:
+            parsed_created_at = datetime.fromisoformat(created_at)
+            if parsed_created_at.tzinfo is None:
+                parsed_created_at = parsed_created_at.replace(tzinfo=UTC)
+        except ValueError:
+            parsed_created_at = None
     return GitHubRepo(
         full_name=data["full_name"],
         html_url=data["html_url"],
         default_branch=data.get("default_branch") or "main",
         private=bool(data.get("private")),
         owner=data["owner"]["login"],
+        created_at=parsed_created_at,
     )
+
+
+def _repo_payload(repository: GitHubRepo | None) -> dict[str, Any] | None:
+    """The JSON-safe shape of a repository exposed in an error's `extra`.
+
+    `asdict` keeps `created_at` as a `datetime`, which the domain error handler's `JSONResponse`
+    cannot serialize; GitHub's timestamp goes out as ISO 8601 instead (R1).
+    """
+    if repository is None:
+        return None
+    payload = asdict(repository)
+    payload["created_at"] = repository.created_at.isoformat() if repository.created_at is not None else None
+    return payload
 
 
 def _issue(data: dict[str, Any]) -> GitHubIssue:
@@ -419,10 +445,30 @@ class GitHubClient:
             raise GitHubUnavailableError("GitHub is unavailable")
         return response
 
-    def _api_failure(self, response: httpx.Response, *, as_app: bool, action: str) -> NoReturn:
-        """403/404 for an organization mean the installation lacks Administration/Contents (D22)."""
+    def _api_failure(
+        self,
+        response: httpx.Response,
+        *,
+        as_app: bool,
+        action: str,
+        loc: list[str] | None = None,
+    ) -> NoReturn:
+        """Maps the refusals that are the caller's own problem to actionable errors (D13, D14).
+
+        A 422 is an invalid payload for this operation (it is not the duplicate-name case, handled before
+        calling this); a 403/404 for an organization is the installation's missing Administration/Contents
+        (D22); a 403 for a personal token is that token's missing permission (D13). Anything else stays a
+        GitHub outage.
+        """
+        if response.status_code == 422:
+            raise ValidationFailed(
+                f"GitHub could not {action}: the request was rejected as invalid",
+                errors=[{"loc": loc or ["request"], "msg": "rejected by GitHub as invalid"}],
+            )
         if as_app and response.status_code in (403, 404):
             raise GitHubAppPermissionError()
+        if response.status_code == 403:
+            raise GitHubPatPermissionError()
         raise GitHubUnavailableError(f"GitHub could not {action} (answered {response.status_code})")
 
     async def _create_repo(
@@ -460,11 +506,13 @@ class GitHubClient:
                     existing = None
             raise RepoAlreadyExistsError(
                 "A repository with this name already exists for this owner",
-                existing_repo=asdict(existing) if existing is not None else None,
+                existing_repo=_repo_payload(existing),
             )
         if response.status_code == 422:
             _creation_validation_failure(response)
-        self._api_failure(response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}")
+        self._api_failure(
+            response, as_app=as_app, action=f"create {owner or probe_owner or 'the repository'}", loc=["repo_name"]
+        )
 
     async def create_user_repo(
         self,
@@ -528,7 +576,9 @@ class GitHubClient:
         if response.status_code in (200, 201):
             data: dict[str, Any] = response.json()
             return str(data.get("name") or new_name)
-        self._api_failure(response, as_app=as_app, action=f"rename the branch of {owner}/{repo}")
+        self._api_failure(
+            response, as_app=as_app, action=f"rename the branch of {owner}/{repo}", loc=["default_branch"]
+        )
 
     async def commit_files(
         self,
@@ -562,7 +612,9 @@ class GitHubClient:
                     head_sha = str(target["sha"])
                     break
             elif response.status_code not in (404, 409):
-                self._api_failure(response, as_app=as_app, action=f"read the branch of {owner}/{repo}")
+                self._api_failure(
+                    response, as_app=as_app, action=f"read the branch of {owner}/{repo}", loc=["files"]
+                )
             if attempt + 1 < REF_RETRY_ATTEMPTS:
                 await asyncio.sleep(REF_RETRY_DELAY_SECONDS)
         if not head_sha:
@@ -572,7 +624,9 @@ class GitHubClient:
 
         response = await self._send("GET", token, f"/repos/{owner}/{repo}/git/commits/{head_sha}")
         if response.status_code != 200:
-            self._api_failure(response, as_app=as_app, action=f"read the commit of {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"read the commit of {owner}/{repo}", loc=["files"]
+            )
         commit_data: dict[str, Any] = response.json()
         tree = commit_data.get("tree")
         base_tree = str(tree["sha"]) if isinstance(tree, dict) and tree.get("sha") else None
@@ -587,7 +641,9 @@ class GitHubClient:
             tree_payload["base_tree"] = base_tree
         response = await self._send("POST", token, f"/repos/{owner}/{repo}/git/trees", payload=tree_payload)
         if response.status_code not in (200, 201):
-            self._api_failure(response, as_app=as_app, action=f"write the tree of {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"write the tree of {owner}/{repo}", loc=["files"]
+            )
         tree_data: dict[str, Any] = response.json()
         new_tree = str(tree_data["sha"])
 
@@ -598,7 +654,9 @@ class GitHubClient:
             payload={"message": message, "tree": new_tree, "parents": [head_sha]},
         )
         if response.status_code not in (200, 201):
-            self._api_failure(response, as_app=as_app, action=f"commit to {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"commit to {owner}/{repo}", loc=["files"]
+            )
         new_commit: dict[str, Any] = response.json()
         commit_sha = str(new_commit["sha"])
 
@@ -609,22 +667,23 @@ class GitHubClient:
             payload={"sha": commit_sha, "force": False},
         )
         if response.status_code not in (200, 201):
-            self._api_failure(response, as_app=as_app, action=f"update the branch of {owner}/{repo}")
+            self._api_failure(
+                response, as_app=as_app, action=f"update the branch of {owner}/{repo}", loc=["files"]
+            )
         return commit_sha
 
-
     async def delete_repo(self, token: str, owner: str, repo: str, *, as_app: bool = False) -> None:
-        """Deletes the repository, compensating a provisioning that failed after creating it (issue #338).
+        """Deletes a repository, used to undo a creation whose project could not be registered (D12).
 
-        A 404 means the repository is already gone, so the call is safe to repeat.
+        A 404 is success: DELETE is idempotent, so the repository is already gone — a retry whose first
+        DELETE lost its answer, or a repository the user removed between the probe and the call. Treating
+        it as a failure would report a leftover repository that does not exist, and for an organization
+        would wrongly blame the App installation's permissions (S1).
         """
-        response = await self._send(
-            "DELETE", token, f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
-        )
+        response = await self._send("DELETE", token, f"/repos/{owner}/{repo}")
         if response.status_code in (200, 204, 404):
             return
-        self._api_failure(response, as_app=as_app, action=f"delete {owner}/{repo}")
-
+        self._api_failure(response, as_app=as_app, action=f"delete {owner}/{repo}", loc=["repo_name"])
 
     async def get_user(self, token: str) -> GitHubUser:
         data = await self._get_json(token, "/user")

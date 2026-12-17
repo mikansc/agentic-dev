@@ -2,10 +2,11 @@
 
 The token is write-only. On PUT it is checked against `GET /user`, must belong to the signed-in user's
 GitHub account, and a Classic token must carry the `repo` and `delete_repo` scopes: the first creates the
-repository, the second lets a failed provisioning remove the orphan it left behind (issue #338). Anything
-else is refused without touching the stored value. Fine-grained tokens carry no scopes header, so their
-permissions are only enforced by GitHub when the token is used; the UI asks for repository Administration
-(Read and write), which covers both creating and deleting.
+repository, the second lets a failed provisioning remove the orphan it left behind (issues #336, #338).
+Anything else is refused without touching the stored value. Fine-grained tokens carry no scopes header, so
+their permissions are only enforced by GitHub when the token is used; the UI asks for repository
+Administration (Read and write), which covers both creating and deleting. The provisioning rollback is best
+effort: when the scope is missing, the original error reports the leftover repository instead of hiding it.
 """
 
 import uuid
@@ -52,7 +53,6 @@ async def get_access_token(session: AsyncSession, user_id: uuid.UUID) -> str | N
     """The decrypted personal token for GitHub calls, or None when the user has not configured one."""
     row = await session.get(UserGitHubPat, user_id)
     return None if row is None else crypto.decrypt(row.token_enc)
-
 
 
 async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> GitHubPatRead:

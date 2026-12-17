@@ -35,7 +35,13 @@ from app.models import (
 from app.models.mixins import utcnow
 from app.services import github_auth, repo_access
 from app.services.github_client import GitHubTokens
-from app.services.mock_github import MOCK_API_BASE, MOCK_GITIGNORE_TEMPLATES, MOCK_LICENSES, reset_mock_state
+from app.services.mock_github import (
+    MOCK_API_BASE,
+    MOCK_GITIGNORE_TEMPLATES,
+    MOCK_LICENSES,
+    _created_repos,
+    reset_mock_state,
+)
 from tests.conftest import issue, make_session, make_user, reset_database, run_db
 from tests.settings_env import ROOT_ADMIN_EMAIL
 
@@ -809,3 +815,26 @@ def test_mock_catalog_endpoints_are_anonymous(mock_env: Callable[..., TestClient
     # No Authorization header was required.
     assert "authorization" not in templates.request.headers
     assert "authorization" not in licenses.request.headers
+
+
+def test_mock_delete_repo_removes_a_repository_created_in_the_process(
+    mock_env: Callable[..., TestClient],
+) -> None:
+    """The simulator accepts DELETE /repos/{owner}/{repo}; provisioning rollback relies on it (D15)."""
+    client = mock_env()
+    headers = {"Authorization": "Bearer ghu_mock"}
+
+    created = client.post("/_mock/github/user/repos", json={"name": "widgets", "private": True}, headers=headers)
+    assert created.status_code == 201
+    full_name = created.json()["full_name"]
+    assert full_name.lower() in _created_repos
+
+    deleted = client.delete(f"/_mock/github/repos/{full_name}", headers=headers)
+
+    assert deleted.status_code == 204
+    assert deleted.content == b""
+    assert full_name.lower() not in _created_repos
+
+    # Deleting again reports the repository as gone; the client treats 404 as an idempotent success.
+    assert client.delete(f"/_mock/github/repos/{full_name}", headers=headers).status_code == 404
+    assert client.delete(f"/_mock/github/repos/{full_name}").status_code == 401

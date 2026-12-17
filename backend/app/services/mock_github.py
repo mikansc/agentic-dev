@@ -632,7 +632,10 @@ def _build_app() -> FastAPI:
 
     @app.delete("/repos/{owner}/{repo}", dependencies=[Depends(_require_bearer)])
     async def delete_repo(owner: str, repo: str) -> Response:
-        """Deletes a repository created during this process, compensating a failed provisioning (#338)."""
+        """Deletes a repository created during this process, compensating a failed provisioning (#338).
+
+        A fixture/DB repository is never touched (D15): only repositories created by the simulator are removed.
+        """
         clean_repo = repo.removesuffix(".git")
         if not _SEGMENT_RE.match(owner) or not clean_repo or not _SEGMENT_RE.match(clean_repo):
             return JSONResponse({"message": "Not Found"}, status_code=404)
