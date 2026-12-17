@@ -303,11 +303,14 @@ def test_org_permission_error_while_committing_is_reported(
     create_route(github, "/orgs/acme/repos", "acme/widgets")
     git = git_routes(github, "acme/widgets")
     git["tree"].mock(return_value=httpx.Response(403, json={"message": "Forbidden"}))
+    deleted = github.delete(f"{API}/repos/acme/widgets").mock(return_value=httpx.Response(204))
 
     with pytest.raises(GitHubAppPermissionError) as raised:
         provision(request(owner="acme"))
 
     assert raised.value.code == "github_app_permission_missing"
+    assert deleted.calls.call_count == 1
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
     assert project_count() == 0
 
 
