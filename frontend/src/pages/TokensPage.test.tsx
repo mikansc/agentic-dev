@@ -309,7 +309,7 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'listTokens').mockResolvedValue([]);
     vi.spyOn(api, 'saveGitHubPat').mockRejectedValue(
       apiError(422, {
-        detail: "A Classic token needs the 'repo' scope.",
+        detail: "A Classic token needs the 'repo' and 'delete_repo' scopes.",
         code: 'github_pat_invalid',
       }),
     );
@@ -318,6 +318,6 @@ describe('TokensPage', () => {
     await user.type(await screen.findByLabelText('Token pessoal do GitHub'), 'ghp_withoutRepo');
     await user.click(screen.getByRole('button', { name: 'Salvar token' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/needs the 'repo' scope/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/needs the 'repo' and 'delete_repo' scopes/i);
   });
 });
