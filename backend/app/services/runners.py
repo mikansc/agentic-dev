@@ -223,7 +223,7 @@ async def read_runners(
     (D7). Online means a live session heard from within the heartbeat timeout (30 s by default, D14): the
     heartbeat monitor drops a silent one on its next tick, this keeps the answer right in between."""
     # Deferred: clones imports this module for the served projects, so a top-level import would cycle.
-    from app.services.clones import clone_path, off_default_branch
+    from app.services.clones import known_clone_path, off_default_branch
 
     runners = list(
         (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
@@ -262,7 +262,7 @@ async def read_runners(
                     id=pid,
                     name=projects_by_id[pid].name,
                     repo_name=_repo_name(projects_by_id[pid].repo_url),
-                    path=clone_path(runner, projects_by_id[pid]),
+                    path=known_clone_path(runner, projects_by_id[pid], stats.get((runner.id, pid))),
                     size_bytes=stats[(runner.id, pid)].size_bytes if (runner.id, pid) in stats else None,
                     worktrees_size_bytes=(
                         stats[(runner.id, pid)].worktrees_size_bytes if (runner.id, pid) in stats else None
@@ -292,7 +292,7 @@ async def read_runners(
                 RunnerRemovedProject(
                     id=pid,
                     name=project.name,
-                    path=clone_path(runner, project),
+                    path=known_clone_path(runner, project, stat),
                     removed_externally_at=stat.removed_externally_at,
                     removal_reason=stat.removal_reason,
                 )

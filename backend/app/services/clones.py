@@ -273,9 +273,11 @@ async def record_stats(
     dirty: bool | None = None,
     branch: str | None = None,
     worktrees_size_bytes: int | None = None,
+    clone_path: str | None = None,
 ) -> RunnerRepoStat | None:
     """REPO_STATS: keeps the machine's last measured size of the project's clone (D13), the worktrees
-    breakdown (v11, D5) and its checkout (local changes, branch; RF-29); None for an unknown project."""
+    breakdown (v11, D5) and its checkout (local changes, branch; RF-29); None for an unknown project. A
+    `clone_path` from an older runner is omitted, so the last known real folder stays (#256)."""
     if await session.get(Project, project_id) is None:
         return None
     stat = await session.get(RunnerRepoStat, (runner_id, project_id))
@@ -287,6 +289,8 @@ async def record_stats(
     stat.measured_at = measured_at
     stat.dirty = dirty
     stat.branch = branch
+    if clone_path is not None:
+        stat.clone_path = clone_path
     await session.commit()
     return stat
 
@@ -375,6 +379,16 @@ def clone_path(runner: Runner, project: Project) -> str | None:
     return f"{root.rstrip('/')}/{name}"
 
 
+def known_clone_path(runner: Runner, project: Project, stat: RunnerRepoStat | None) -> str | None:
+    """The clone's real folder: the one the runner measured (REPO_STATS `path`, #256) or `<root>/<repo>`.
+
+    A renamed folder only becomes known after a successful measurement; before that, and for older runners,
+    the computed `<root>/<repo>` is still the best answer."""
+    if stat is not None and stat.clone_path:
+        return stat.clone_path
+    return clone_path(runner, project)
+
+
 def off_default_branch(stat: RunnerRepoStat | None, project: Project) -> bool:
     """The clone is on another branch than the project's default, or on a detached HEAD (RF-29). Only known
     once the runner reported the checkout (`dirty` set): an older runner never warns."""
@@ -404,7 +418,7 @@ async def machine_state(
         runner_id=runner.id,
         runner_name=runner.name,
         online=conn is not None,
-        path=clone_path(runner, project),
+        path=known_clone_path(runner, project, stat),
         repo_name=repo_name(project),
         cloned=cloned,
         clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
@@ -772,11 +786,12 @@ async def confirmation(
     machines: list[CloneMachineOption] = []
     for conn in conns:
         row = await session.get(Runner, conn.runner_id)
+        stat = await session.get(RunnerRepoStat, (conn.runner_id, project.id)) if row is not None else None
         machines.append(
             CloneMachineOption(
                 runner_id=conn.runner_id,
                 runner_name=conn.name,
-                path=clone_path(row, project) if row is not None else None,
+                path=known_clone_path(row, project, stat) if row is not None else None,
                 slot_jobs=conn.slot_jobs,
                 max_parallel=conn.max_parallel,
             )
