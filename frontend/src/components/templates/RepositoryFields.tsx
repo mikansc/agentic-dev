@@ -1,5 +1,5 @@
 import type { GitHubRepoOptions } from '../../types/api';
-import { ErrorText, FormGrid, Input, Label, Muted, Select, Stack, TextArea } from '../ui';
+import { Button, ErrorText, FormGrid, Input, Label, Muted, Row, Select, Stack, TextArea } from '../ui';
 
 interface Props {
   repoName: string;
@@ -10,6 +10,8 @@ interface Props {
   repoNameError?: string;
   options: GitHubRepoOptions | undefined;
   optionsError: boolean;
+  optionsRefetching: boolean;
+  onRetryOptions: () => void;
   onRepoNameChange: (value: string) => void;
   onProjectNameChange: (value: string) => void;
   onDescriptionChange: (value: string) => void;
@@ -27,6 +29,8 @@ export function RepositoryFields({
   repoNameError,
   options,
   optionsError,
+  optionsRefetching,
+  onRetryOptions,
   onRepoNameChange,
   onProjectNameChange,
   onDescriptionChange,
@@ -108,7 +112,17 @@ export function RepositoryFields({
         </Label>
       </FormGrid>
       {optionsError && (
-        <Muted>Não foi possível carregar as opções do GitHub. Você pode criar o repositório sem elas.</Muted>
+        <Row>
+          <Muted>Não foi possível carregar as opções do GitHub. Você pode criar o repositório sem elas.</Muted>
+          <Button
+            type="button"
+            aria-label="Tentar de novo — recarregar opções do GitHub"
+            disabled={optionsRefetching}
+            onClick={onRetryOptions}
+          >
+            Tentar de novo
+          </Button>
+        </Row>
       )}
       {options?.source === 'fallback' && (
         <Muted>O GitHub não respondeu; a lista de opções veio do catálogo de reserva.</Muted>

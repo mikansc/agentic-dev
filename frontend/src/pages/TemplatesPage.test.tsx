@@ -225,6 +225,46 @@ describe('TemplatesPage', () => {
     expect(screen.getByLabelText(/licença/i)).toBeEnabled();
   });
 
+  it('offers a retry when the template catalog fails and refetches it', async () => {
+    vi.spyOn(api, 'listRepoTemplates').mockRejectedValueOnce(
+      apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar templates.' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('Falha ao carregar templates.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar templates/i }));
+
+    expect(await screen.findByRole('option', { name: /em branco/i })).toBeInTheDocument();
+  });
+
+  it('offers a retry when the owners fail and refetches them', async () => {
+    vi.spyOn(api, 'listGitHubOwners').mockRejectedValueOnce(
+      apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar donos.' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('Falha ao carregar donos.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar donos/i }));
+
+    expect(await screen.findByRole('radio', { name: /@alice/i })).toBeInTheDocument();
+  });
+
+  it('offers a retry when the repository options fail and enables the selects after refetch', async () => {
+    vi.spyOn(api, 'getGitHubRepoOptions').mockRejectedValueOnce(
+      apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar opções.' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText(/não foi possível carregar as opções do github/i)).toBeInTheDocument();
+    const gitignore = screen.getByLabelText(/\.gitignore/i);
+    expect(gitignore).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar opções/i }));
+
+    await waitFor(() => expect(gitignore).toBeEnabled());
+    expect(screen.getByRole('option', { name: 'Node' })).toBeInTheDocument();
+  });
+
   it('creates the project with the selected template and sends the dynamic parameters', async () => {
     vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), PARAMETER_TEMPLATE]);
     const create = vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(makeResult());

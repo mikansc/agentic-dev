@@ -1,6 +1,6 @@
 import { TemplateCreateForm } from '../components/templates/TemplateCreateForm';
 import { TemplateManage } from '../components/templates/TemplateManage';
-import { ErrorText, LoadingState, PageHeader, Panel, Tabs } from '../components/ui';
+import { Button, ErrorText, LoadingState, PageHeader, Panel, Row, Tabs } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useGitHubOwners } from '../hooks/useGitHubOwners';
 import { useRepoTemplates } from '../hooks/useRepoTemplates';
@@ -32,9 +32,33 @@ export function TemplatesPage() {
             content: (
               <Panel $gap={4}>
                 {templates.isPending && <LoadingState label="Carregando templates…" />}
-                {templates.error && <ErrorText role="alert">{errorMessage(templates.error)}</ErrorText>}
+                {templates.error && (
+                  <Row>
+                    <ErrorText role="alert">{errorMessage(templates.error)}</ErrorText>
+                    <Button
+                      type="button"
+                      aria-label="Tentar de novo — recarregar templates"
+                      disabled={templates.isFetching}
+                      onClick={() => void templates.refetch()}
+                    >
+                      Tentar de novo
+                    </Button>
+                  </Row>
+                )}
                 {owners.isPending && <LoadingState label="Carregando donos do GitHub…" />}
-                {owners.error && <ErrorText role="alert">{errorMessage(owners.error)}</ErrorText>}
+                {owners.error && (
+                  <Row>
+                    <ErrorText role="alert">{errorMessage(owners.error)}</ErrorText>
+                    <Button
+                      type="button"
+                      aria-label="Tentar de novo — recarregar donos do GitHub"
+                      disabled={owners.isFetching}
+                      onClick={() => void owners.refetch()}
+                    >
+                      Tentar de novo
+                    </Button>
+                  </Row>
+                )}
                 {templates.data && owners.data && (
                   <TemplateCreateForm templates={templates.data} owners={owners.data} />
                 )}
@@ -47,7 +71,19 @@ export function TemplatesPage() {
             content: (
               <Panel $gap={4}>
                 {templates.isPending && <LoadingState label="Carregando templates…" />}
-                {templates.error && <ErrorText role="alert">{errorMessage(templates.error)}</ErrorText>}
+                {templates.error && (
+                  <Row>
+                    <ErrorText role="alert">{errorMessage(templates.error)}</ErrorText>
+                    <Button
+                      type="button"
+                      aria-label="Tentar de novo — recarregar templates"
+                      disabled={templates.isFetching}
+                      onClick={() => void templates.refetch()}
+                    >
+                      Tentar de novo
+                    </Button>
+                  </Row>
+                )}
                 {templates.data && <TemplateManage templates={templates.data} />}
               </Panel>
             ),

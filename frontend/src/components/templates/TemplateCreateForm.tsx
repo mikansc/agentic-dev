@@ -224,6 +224,8 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           repoNameError={errors.repoName}
           options={repoOptions.data}
           optionsError={Boolean(repoOptions.error)}
+          optionsRefetching={repoOptions.isFetching}
+          onRetryOptions={() => void repoOptions.refetch()}
           onRepoNameChange={changeRepoName}
           onProjectNameChange={setProjectName}
           onDescriptionChange={setDescription}
