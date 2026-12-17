@@ -99,8 +99,14 @@ def emails() -> list[str]:
         ("postgresql+asyncpg://agentic:agentic@127.0.0.1:5432/agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@[::1]:5432/agentic_dev", True),
         ("postgresql+asyncpg:///agentic_dev", True),
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql", True),
         ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False),
         ("postgresql+asyncpg://agentic:agentic@10.0.0.5/agentic_dev", False),
+        # Sem host no netloc: um `?host=` remoto não pode ser aceito como socket local.
+        ("postgresql+asyncpg://u:p@/db?host=db.example.com", False),
+        ("postgresql+asyncpg://u:p@/db?host=localhost", False),
+        ("postgresql+asyncpg://u:p@/db?hostaddr=10.0.0.5", False),
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql&hostaddr=10.0.0.5", False),
         # O parser da conexão trata o trecho após o `@` como host; a senha não pode
         # esconder um host remoto atrás de um `localhost` no usuário.
         ("postgresql://localhost:5432/db@evil.example.com/prod", False),

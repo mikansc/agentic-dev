@@ -119,7 +119,7 @@ from app.services.repo_templates import BUILTIN_BLANK_DEFINITION, BUILTIN_BLANK_
 SEED_MARKER_EMAIL = "ana.souza@example.com"
 
 # Hosts que o seed considera "locais"; `--force` libera qualquer outro.
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", ""})
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 # Validade dos PATs criados pelo seed; nenhum deles deve ficar válido para sempre.
 _SEED_TOKEN_TTL = timedelta(days=30)
@@ -453,7 +453,19 @@ def is_local_database_url(url: str) -> bool:
         return False
     if parsed.get_backend_name() == "sqlite":
         return True
-    return (parsed.host or "") in _LOCAL_HOSTS
+    if parsed.host:
+        return parsed.host in _LOCAL_HOSTS
+    # Sem host no netloc: só um socket Unix explícito (`?host=/caminho`) é local.
+    # `?host=localhost` e `?hostaddr=<ip>` ficam remotos por precaução (fail-closed).
+    query_hosts: list[Any] = []
+    for key in ("host", "hostaddr"):
+        value = parsed.query.get(key)
+        if value is None:
+            continue
+        query_hosts.extend(value if isinstance(value, tuple) else (value,))
+    return not query_hosts or all(
+        isinstance(value, str) and value.startswith("/") for value in query_hosts
+    )
 
 
 def _describe_database_url(url: str) -> str:
