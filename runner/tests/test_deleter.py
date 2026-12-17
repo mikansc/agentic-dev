@@ -225,6 +225,7 @@ async def test_discover_turn_of_another_project_using_the_same_clone_blocks(
     result = await deleter.delete(delete_msg(force=True))
 
     assert result["status"] == BLOCKED_ACTIVE_JOBS and result["active_jobs"] == []
+    assert "deste clone" in result["message"]
     assert repo.exists()
 
 

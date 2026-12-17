@@ -210,7 +210,12 @@ class CloneDeleter:
             )
         if cloning:
             return "Um clone deste projeto ou deste caminho está em andamento; aguarde o fim e tente de novo."
-        return "Um turno de discover está lendo a worktree deste projeto."
+        # The turn may belong to another project using the same clone (discover_turn_at): do not attribute it
+        # to the project named in the message.
+        return (
+            "Um turno de discover está lendo uma worktree deste projeto ou deste clone; "
+            "aguarde o fim e tente de novo."
+        )
 
     async def _git_issues(self, clone: Path | None, worktrees: Path) -> list[dict[str, Any]]:
         """Pending git state of the clone and of every worktree, in the CLONE_GIT_ISSUE shape (RF-04)."""
