@@ -27,6 +27,9 @@ import {
   SETTINGS_LABEL,
   SETTINGS_PATH,
   switchProjectPath,
+  TEMPLATES_CREATE_LABEL,
+  TEMPLATES_LABEL,
+  TEMPLATES_PATH,
   TOKENS_PATH,
   USERS_PATH,
 } from './paths';
@@ -185,6 +188,14 @@ describe('runner page', () => {
     expect(isRunnerPath('/runner/x')).toBe(true);
     expect(isRunnerPath('/runners')).toBe(false);
     expect(isRunnerPath('/projects/a/runner')).toBe(false);
+  });
+});
+
+describe('templates page', () => {
+  it('lives at the app level and names its create action once', () => {
+    expect(TEMPLATES_PATH).toBe('/templates');
+    expect(TEMPLATES_LABEL).toBe('Templates');
+    expect(TEMPLATES_CREATE_LABEL).toBe('Criar a partir de um template');
   });
 });
 

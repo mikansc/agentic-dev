@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react';
+import { TEMPLATES_CREATE_LABEL } from '../routes/paths';
 import { api } from '../services/api';
 import { touchRecent } from '../services/preferences';
 import { makeAppSettings, makeMe, makeOperationsSummary, makeProject, renderWithProviders } from '../test/utils';
@@ -52,10 +53,18 @@ describe('HomePage', () => {
     expect(await screen.findByRole('heading', { name: 'Início' })).toBeInTheDocument();
     // The instance telemetry lives in the shell, not repeated here (FR-001).
     expect(screen.queryByRole('status', { name: 'Estado operacional' })).not.toBeInTheDocument();
-    // Exactly one primary action (FR-002).
-    expect(screen.getAllByRole('button', { name: /Novo projeto/ })).toHaveLength(1);
+    // Exactly one primary action, links included: the template shortcut must not carry the primary variant (FR-002).
+    const newProject = screen.getByRole('button', { name: /Novo projeto/ });
+    const primaryBackground = getComputedStyle(newProject).backgroundColor;
+    expect(primaryBackground).not.toBe('');
+    const primaryActions = [...screen.getAllByRole('button'), ...screen.getAllByRole('link')].filter(
+      (element) => getComputedStyle(element).backgroundColor === primaryBackground,
+    );
+    expect(primaryActions).toEqual([newProject]);
     // The template shortcut is secondary and leads to the dedicated page.
-    expect(screen.getByRole('link', { name: /Criar por template/ })).toHaveAttribute('href', '/templates');
+    const shortcut = screen.getByRole('link', { name: TEMPLATES_CREATE_LABEL });
+    expect(shortcut).toHaveAttribute('href', '/templates');
+    expect(getComputedStyle(shortcut).backgroundColor).not.toBe(primaryBackground);
     // Each project card shows its live status (FR-003).
     expect(await screen.findByText('2 em execução')).toBeInTheDocument();
     expect(screen.getByText('Sem atividade')).toBeInTheDocument();
