@@ -69,11 +69,13 @@ export function TemplateCreateForm({ templates, owners }: Props) {
     templates.find((template) => template.id === selectedTemplateId) ?? defaultTemplate(templates);
   const parameters = selectedTemplate?.definition.parameters ?? [];
 
-  // Switching templates replaces the parameter values with the new template's defaults (D15).
+  // Switching templates — or receiving a refetched definition with the same id — replaces the
+  // parameter values with the current defaults (D13, D15).
+  const templateVersion = selectedTemplate?.updated_at;
   useEffect(() => {
-    setParameterValues(defaultParameterValues(parameters));
+    setParameterValues(defaultParameterValues(selectedTemplate?.definition.parameters ?? []));
     setErrors({});
-  }, [selectedTemplate?.id]);
+  }, [selectedTemplate?.id, templateVersion]);
 
   const create = useMutation({
     mutationFn: (body: ProjectFromTemplateCreate) => api.createProjectFromTemplate(body),
@@ -118,14 +120,28 @@ export function TemplateCreateForm({ templates, owners }: Props) {
     setParameterValues((current) => ({ ...current, [name]: value }));
   }
 
+  /**
+   * Editing the owner or repository name discards the previous 409.
+   *
+   * The mutation error must be reset as well: otherwise the stale
+   * `repo_already_exists` would render again as a generic creation error once
+   * the conflict banner is gone (D10).
+   */
+  function clearConflict() {
+    if (!conflict) return;
+    setConflict(null);
+    if (create.error) create.reset();
+    if (linkExisting.error) linkExisting.reset();
+  }
+
   function changeOwner(next: string | null) {
     setOwner(next);
-    setConflict(null);
+    clearConflict();
   }
 
   function changeRepoName(value: string) {
     setRepoName(value);
-    setConflict(null);
+    clearConflict();
   }
 
   function linkRepository() {
@@ -208,6 +224,8 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           repoNameError={errors.repoName}
           options={repoOptions.data}
           optionsError={Boolean(repoOptions.error)}
+          optionsRefetching={repoOptions.isFetching}
+          onRetryOptions={() => void repoOptions.refetch()}
           onRepoNameChange={changeRepoName}
           onProjectNameChange={setProjectName}
           onDescriptionChange={setDescription}
@@ -237,7 +255,10 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           )}
         </>
       ) : (
-        create.error && <CreationError error={create.error} ownersInstallUrl={owners.install_url} />
+        create.error &&
+        errorCode(create.error) !== 'repo_already_exists' && (
+          <CreationError error={create.error} ownersInstallUrl={owners.install_url} />
+        )
       )}
       <Row $justify="flex-end">
         <Button type="submit" $variant="primary" disabled={create.isPending}>

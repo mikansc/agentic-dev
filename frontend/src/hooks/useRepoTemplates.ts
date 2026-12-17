@@ -3,9 +3,14 @@ import { api } from '../services/api';
 import type { RepoTemplateCreate, RepoTemplateUpdate } from '../types/api';
 import { queryKeys } from './useWebSocket';
 
-/** The global repository template catalog (RF-01, D5). */
+/**
+ * The global repository template catalog (RF-01, D5).
+ *
+ * Same policy as `RepoPicker`: no automatic retry, with a manual retry action
+ * next to the error (D14).
+ */
 export function useRepoTemplates() {
-  return useQuery({ queryKey: queryKeys.repoTemplates, queryFn: api.listRepoTemplates });
+  return useQuery({ queryKey: queryKeys.repoTemplates, queryFn: api.listRepoTemplates, retry: false });
 }
 
 /** Every write refreshes the catalog shared by the management and creation tabs (D16). */

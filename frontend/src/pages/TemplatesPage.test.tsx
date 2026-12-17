@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
@@ -7,9 +8,8 @@ import {
   makeProject,
   makeRepoOptions,
   makeRepoTemplate,
-  renderWithProviders,
-  setupUser,
-} from '../test/utils';
+} from '../test/factories';
+import { renderWithProviders, setupUser } from '../test/utils';
 import type { ProjectFromTemplateResult, RepoTemplate } from '../types/api';
 import { TemplatesPage } from './TemplatesPage';
 
@@ -225,6 +225,63 @@ describe('TemplatesPage', () => {
     expect(screen.getByLabelText(/licença/i)).toBeEnabled();
   });
 
+  it('offers a retry when the template catalog fails and refetches it', async () => {
+    vi.spyOn(api, 'listRepoTemplates').mockRejectedValueOnce(
+      apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar templates.' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('Falha ao carregar templates.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar templates/i }));
+
+    expect(await screen.findByRole('option', { name: /em branco/i })).toBeInTheDocument();
+  });
+
+  it('does not retry the template catalog automatically and refetches only on demand', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
+    const list = vi
+      .spyOn(api, 'listRepoTemplates')
+      .mockRejectedValueOnce(apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar templates.' }))
+      .mockResolvedValue([makeRepoTemplate()]);
+    renderWithProviders(<TemplatesPage />, { route: '/templates', path: '/templates', client });
+
+    expect(await screen.findByText('Falha ao carregar templates.')).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar templates/i }));
+
+    expect(await screen.findByRole('option', { name: /em branco/i })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers a retry when the owners fail and refetches them', async () => {
+    vi.spyOn(api, 'listGitHubOwners').mockRejectedValueOnce(
+      apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar donos.' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('Falha ao carregar donos.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar donos/i }));
+
+    expect(await screen.findByRole('radio', { name: /@alice/i })).toBeInTheDocument();
+  });
+
+  it('offers a retry when the repository options fail and enables the selects after refetch', async () => {
+    vi.spyOn(api, 'getGitHubRepoOptions').mockRejectedValueOnce(
+      apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar opções.' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText(/não foi possível carregar as opções do github/i)).toBeInTheDocument();
+    const gitignore = screen.getByLabelText(/\.gitignore/i);
+    expect(gitignore).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar opções/i }));
+
+    await waitFor(() => expect(gitignore).toBeEnabled());
+    expect(screen.getByRole('option', { name: 'Node' })).toBeInTheDocument();
+  });
+
   it('creates the project with the selected template and sends the dynamic parameters', async () => {
     vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), PARAMETER_TEMPLATE]);
     const create = vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(makeResult());
@@ -325,6 +382,34 @@ describe('TemplatesPage', () => {
     expect(location()).toBe('/projects/p9/board');
   });
 
+  it('clears the stale 409 error when the repository name or owner changes', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, {
+        code: 'repo_already_exists',
+        detail: 'Já existe um repositório com este nome.',
+        existing_repo: EXISTING_REPO,
+      }),
+    );
+    renderPage();
+
+    const repoName = await screen.findByLabelText(/nome do repositório/i);
+    await user.type(repoName, 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
+
+    // Editing the name discards the conflict and must not resurface the old 409 as a generic alert.
+    await user.type(repoName, '-2');
+    expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
+    expect(screen.queryByText('Não foi possível criar o projeto')).not.toBeInTheDocument();
+
+    // A second 409 followed by an owner change follows the same rule.
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /@acme/i }));
+    expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
+    expect(screen.queryByText('Não foi possível criar o projeto')).not.toBeInTheDocument();
+  });
+
   it('explains when the existing repository is not visible to the token', async () => {
     vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
       apiError(409, { code: 'repo_already_exists', detail: 'Já existe um repositório com este nome.' }),
@@ -410,6 +495,108 @@ describe('TemplatesPage', () => {
       'href',
       'https://github.com/apps/agentic-dev/installations/new',
     );
+  });
+
+  it('blocks the submission when a required template parameter is empty', async () => {
+    vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), PARAMETER_TEMPLATE]);
+    const create = vi.spyOn(api, 'createProjectFromTemplate');
+    renderPage();
+
+    await user.click(await screen.findByRole('option', { name: /serviço HTTP/i }));
+    await user.clear(await screen.findByLabelText(/serviço \*/i));
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(screen.getByText('Campo obrigatório.')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('sends the selected organization as the owner of the repository', async () => {
+    const create = vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(makeResult());
+    renderPage();
+
+    await user.click(await screen.findByRole('radio', { name: /@acme/i }));
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ owner: 'acme', repo_name: 'widgets' })),
+    );
+  });
+
+  it('shows the fallback text when the template files commit fails', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(
+      makeResult({ warnings: [{ code: 'template_files_commit_failed', detail: '' }] }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(
+      await screen.findByText('O repositório foi criado, mas os arquivos do template não foram enviados.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the link error when linking the existing repository fails', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, {
+        code: 'repo_already_exists',
+        detail: 'Já existe um repositório com este nome.',
+        existing_repo: EXISTING_REPO,
+      }),
+    );
+    vi.spyOn(api, 'createProject').mockRejectedValue(
+      apiError(403, { code: 'repo_access_denied', detail: 'O app não vê este repositório.' }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    await user.click(await screen.findByRole('button', { name: 'Vincular repositório existente' }));
+
+    expect(await screen.findByText('Repositório fora do alcance do GitHub App')).toBeInTheDocument();
+  });
+
+  it('offers GitHub reauthorization when the creation authorization expired', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, { code: 'github_authorization_required', detail: 'Reautorize o GitHub.' }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText('Sua autorização do GitHub expirou ou foi revogada.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Reautorize o GitHub' }).getAttribute('href')).toContain('next=');
+  });
+
+  it('offers GitHub reauthorization when the owners payload requires it', async () => {
+    vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(
+      makeGitHubOwnerList({ github_authorization_required: true }),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText('Reautorize o GitHub para listar as organizações com o app instalado.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Reautorize o GitHub' })).toBeInTheDocument();
+  });
+
+  it('explains when the repository options came from the fallback catalog', async () => {
+    vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions({ source: 'fallback' }));
+    renderPage();
+
+    expect(await screen.findByText(/catálogo de reserva/i)).toBeInTheDocument();
+  });
+
+  it('shows the loading states while templates and owners are pending', () => {
+    vi.spyOn(api, 'listRepoTemplates').mockReturnValue(new Promise<never>(() => {}));
+    vi.spyOn(api, 'listGitHubOwners').mockReturnValue(new Promise<never>(() => {}));
+    renderPage();
+
+    expect(screen.getByText('Carregando templates…')).toBeInTheDocument();
+    expect(screen.getByText('Carregando donos do GitHub…')).toBeInTheDocument();
   });
 
   it('sets the tab title', async () => {
