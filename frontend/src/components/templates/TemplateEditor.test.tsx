@@ -1,6 +1,7 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
-import { makeRepoTemplate, renderWithProviders, setupUser } from '../../test/utils';
+import { makeRepoTemplate } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { draftToDefinition } from './templateDraft';
 import { TemplateEditor } from './TemplateEditor';
 
