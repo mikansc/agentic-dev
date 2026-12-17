@@ -7,6 +7,10 @@ the App user-to-server token through ``POST /orgs/{owner}/repos`` (D11).
 Partial failures do not lose the project: a transient failure while writing the template files, or an App
 that cannot see a repository created by a personal token, becomes a warning in the result. A missing App
 permission while writing files stays a hard ``403 github_app_permission_missing`` (RF-08, D22).
+
+The request is validated before any GitHub call, so an invalid name never creates a remote repository (D11).
+A fatal failure after the repository exists but before the project is committed rolls the repository back in
+best effort (D12).
 """
 
 from __future__ import annotations
@@ -16,25 +20,33 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
 from app.models import Project
-from app.schemas.project import ProjectCreate
-from app.schemas.repo_template import TemplateProjectDefaults
+from app.schemas.project import ProjectCreate, _normalize_name
+from app.schemas.repo_template import (
+    MAX_REPO_NAME,
+    TemplateProjectDefaults,
+    _validate_owner,
+    _validate_repo_name,
+)
 from app.services import github_auth, github_pat, projects, repo_access
 from app.services.errors import (
     GitHubAppPermissionError,
     GitHubPatRequiredError,
     GitHubUnavailableError,
+    ValidationFailed,
 )
-from app.services.github_client import GitHubRepo, get_github_client, install_url
+from app.services.github_client import GitHubClient, GitHubRepo, get_github_client, install_url
 
 logger = logging.getLogger(__name__)
 
 TEMPLATE_COMMIT_MESSAGE = "chore: apply repository template"
 PAT_REQUIRED_MESSAGE = "Configure um token pessoal do GitHub para criar repositórios na sua conta"
 CACHE_PREWARM_MESSAGE = "O GitHub App ainda não enxerga o repositório recém-criado"
+MAX_PROJECT_NAME = 200
 
 
 @dataclass(frozen=True)
@@ -95,113 +107,195 @@ async def _is_personal_owner(session: AsyncSession, user: CurrentUser, owner: st
     return login is not None and owner.casefold() == login.casefold()
 
 
+def _validated_request(request: ProvisionRequest) -> ProvisionRequest:
+    """Validates and normalizes what the project schema requires before touching GitHub (D11).
+
+    The public schema already validates an API request, but the service is also called directly; doing it
+    here guarantees an invalid name or owner never creates a remote repository that would be left orphan.
+    """
+    errors: list[dict[str, Any]] = []
+    try:
+        repo_name = _validate_repo_name(request.repo_name)
+        if len(repo_name) > MAX_REPO_NAME:
+            raise ValueError(f"repo_name must have at most {MAX_REPO_NAME} characters")
+    except ValueError as exc:
+        errors.append({"loc": ["repo_name"], "msg": str(exc)})
+        repo_name = request.repo_name
+    try:
+        project_name = _normalize_name(request.project_name)
+        if len(project_name) > MAX_PROJECT_NAME:
+            raise ValueError(f"project_name must have at most {MAX_PROJECT_NAME} characters")
+    except ValueError as exc:
+        errors.append({"loc": ["project_name"], "msg": str(exc)})
+        project_name = request.project_name
+    try:
+        owner = _validate_owner(request.owner)
+    except ValueError as exc:
+        errors.append({"loc": ["owner"], "msg": str(exc)})
+        owner = request.owner
+    if errors:
+        raise ValidationFailed("Invalid provisioning request", errors=errors)
+    return replace(request, repo_name=repo_name, project_name=project_name, owner=owner)
+
+
+async def _project_is_saved(session: AsyncSession, repo_url: str) -> bool:
+    return (await session.scalar(select(Project.id).where(Project.repo_url == repo_url))) is not None
+
+
+async def _rollback_provisioning(
+    session: AsyncSession,
+    user: CurrentUser,
+    client: GitHubClient,
+    repository: GitHubRepo,
+    *,
+    personal: bool,
+) -> None:
+    """Undoes a provisioning that already created the remote repository but could not save the project.
+
+    The session is rolled back first, then the project is looked up: when it was committed after all, the
+    repository must stay. The DELETE is best effort because a missing permission here must not hide the
+    original failure (D12).
+    """
+    try:
+        await session.rollback()
+    except Exception:
+        logger.warning("Could not roll back the provisioning session", exc_info=True)
+    try:
+        if await _project_is_saved(session, repository.html_url):
+            return
+    except Exception:
+        # Without a trustworthy answer, deleting could destroy a repository a saved project points at.
+        logger.warning("Could not check whether %s was saved; keeping it", repository.html_url, exc_info=True)
+        return
+    owner, _, name = repository.full_name.partition("/")
+    try:
+        await _token_call(
+            session,
+            user,
+            personal=personal,
+            work=lambda token: client.delete_repo(token, owner, name, as_app=not personal),
+        )
+    except Exception as exc:
+        logger.warning("Could not delete the orphan repository %s: %s", repository.full_name, exc)
+
+
 async def provision_repository(
     session: AsyncSession, user: CurrentUser, request: ProvisionRequest
 ) -> ProvisionResult:
     """Creates the repository, applies the template in one commit and registers the project."""
+    request = _validated_request(request)
     client = get_github_client()
     defaults = request.project_defaults
     personal = await _is_personal_owner(session, user, request.owner)
     warnings: list[ProvisionWarning] = []
+    repository: GitHubRepo | None = None
 
-    if personal:
-        repository = await _token_call(
-            session,
-            user,
-            personal=True,
-            work=lambda token: client.create_user_repo(
-                token,
-                request.repo_name,
-                login=user.github_login,
-                description=request.description,
-                gitignore_template=request.gitignore_template,
-                license_template=request.license_template,
-            ),
-        )
-    else:
-        assert request.owner is not None  # an omitted owner is always personal
-        org = request.owner
-        repository = await _token_call(
-            session,
-            user,
-            personal=False,
-            work=lambda token: client.create_org_repo(
-                token,
-                org,
-                request.repo_name,
-                description=request.description,
-                gitignore_template=request.gitignore_template,
-                license_template=request.license_template,
-            ),
-        )
-
-    branch = repository.default_branch
-    if defaults.default_branch != branch:
-        try:
-            renamed = await _token_call(
+    try:
+        if personal:
+            created = await _token_call(
                 session,
                 user,
-                personal=personal,
-                work=lambda token: client.rename_branch(
+                personal=True,
+                work=lambda token: client.create_user_repo(
                     token,
-                    repository.owner,
                     request.repo_name,
-                    branch,
-                    defaults.default_branch,
-                    as_app=not personal,
+                    login=user.github_login,
+                    description=request.description,
+                    gitignore_template=request.gitignore_template,
+                    license_template=request.license_template,
                 ),
             )
-            branch = renamed or defaults.default_branch
-        except (GitHubUnavailableError, GitHubAppPermissionError) as exc:
-            # The repository already exists: a rename failure is reported, never fatal (D15).
-            logger.warning("Could not rename %s branch %s: %s", repository.full_name, branch, exc)
-            warnings.append(
-                ProvisionWarning(
-                    code="branch_rename_failed",
-                    detail=f"A branch inicial do repositório continua '{branch}': {exc}",
-                )
-            )
-    repository = replace(repository, default_branch=branch)
-
-    if request.files:
-        try:
-            await _token_call(
+        else:
+            assert request.owner is not None  # an omitted owner is always personal
+            org = request.owner
+            created = await _token_call(
                 session,
                 user,
-                personal=personal,
-                work=lambda token: client.commit_files(
+                personal=False,
+                work=lambda token: client.create_org_repo(
                     token,
-                    repository.owner,
+                    org,
                     request.repo_name,
-                    branch,
-                    request.files,
-                    message=TEMPLATE_COMMIT_MESSAGE,
-                    as_app=not personal,
+                    description=request.description,
+                    gitignore_template=request.gitignore_template,
+                    license_template=request.license_template,
                 ),
             )
-        except GitHubAppPermissionError:
-            # Missing Administration/Contents is a configuration error the caller must fix (RF-08).
-            raise
-        except GitHubUnavailableError as exc:
-            logger.warning("Could not commit the template files of %s: %s", repository.full_name, exc)
-            warnings.append(
-                ProvisionWarning(
-                    code="template_files_commit_failed",
-                    detail=f"O repositório foi criado, mas os arquivos do template não foram enviados: {exc}",
-                )
-            )
+        repository = created
 
-    project = await projects.create_project(
-        session,
-        ProjectCreate(
-            name=request.project_name,
-            repo_url=repository.html_url,
-            description=request.description,
-            default_branch=branch,
-        ),
-        worktree_setup_command=defaults.worktree_setup_command,
-        adr_dir=defaults.adr_dir,
-    )
+        branch = created.default_branch
+        if defaults.default_branch != branch:
+            try:
+                renamed = await _token_call(
+                    session,
+                    user,
+                    personal=personal,
+                    work=lambda token: client.rename_branch(
+                        token,
+                        created.owner,
+                        request.repo_name,
+                        branch,
+                        defaults.default_branch,
+                        as_app=not personal,
+                    ),
+                )
+                branch = renamed or defaults.default_branch
+            except (GitHubUnavailableError, GitHubAppPermissionError) as exc:
+                # The repository already exists: a rename failure is reported, never fatal (D15).
+                logger.warning("Could not rename %s branch %s: %s", created.full_name, branch, exc)
+                warnings.append(
+                    ProvisionWarning(
+                        code="branch_rename_failed",
+                        detail=f"A branch inicial do repositório continua '{branch}': {exc}",
+                    )
+                )
+        repository = replace(created, default_branch=branch)
+
+        if request.files:
+            try:
+                await _token_call(
+                    session,
+                    user,
+                    personal=personal,
+                    work=lambda token: client.commit_files(
+                        token,
+                        created.owner,
+                        request.repo_name,
+                        branch,
+                        request.files,
+                        message=TEMPLATE_COMMIT_MESSAGE,
+                        as_app=not personal,
+                    ),
+                )
+            except GitHubAppPermissionError:
+                # Missing Administration/Contents is a configuration error the caller must fix (RF-08).
+                raise
+            except GitHubUnavailableError as exc:
+                logger.warning("Could not commit the template files of %s: %s", created.full_name, exc)
+                warnings.append(
+                    ProvisionWarning(
+                        code="template_files_commit_failed",
+                        detail=f"O repositório foi criado, mas os arquivos do template não foram enviados: {exc}",
+                    )
+                )
+
+        project = await projects.create_project(
+            session,
+            ProjectCreate(
+                name=request.project_name,
+                repo_url=created.html_url,
+                description=request.description,
+                default_branch=branch,
+            ),
+            worktree_setup_command=defaults.worktree_setup_command,
+            adr_dir=defaults.adr_dir,
+        )
+    except Exception:
+        # Only failures before the project is committed reach here; check_access is outside this boundary
+        # so a project that was saved never loses its repository (D12, D16).
+        if repository is not None:
+            await _rollback_provisioning(session, user, client, repository, personal=personal)
+        raise
 
     access = await repo_access.check_access(session, user, project.repo_url)
     if access == "granted":

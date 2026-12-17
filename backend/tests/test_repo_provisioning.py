@@ -25,8 +25,13 @@ from app.core.current_user import CurrentUser
 from app.models import KanbanBoard, PipelineStep, Project, UserGitHubPat
 from app.models.mixins import utcnow
 from app.schemas.repo_template import TemplateProjectDefaults
-from app.services import github_auth, repo_provisioning
-from app.services.errors import GitHubAppPermissionError, GitHubPatRequiredError, RepoAlreadyExistsError
+from app.services import github_auth, projects, repo_access, repo_provisioning
+from app.services.errors import (
+    GitHubAppPermissionError,
+    GitHubPatRequiredError,
+    RepoAlreadyExistsError,
+    ValidationFailed,
+)
 from app.services.github_client import GitHubTokens
 from app.services.repo_provisioning import ProvisionRequest, ProvisionResult
 from tests.conftest import get_user, run_db
@@ -303,11 +308,14 @@ def test_org_permission_error_while_committing_is_reported(
     create_route(github, "/orgs/acme/repos", "acme/widgets")
     git = git_routes(github, "acme/widgets")
     git["tree"].mock(return_value=httpx.Response(403, json={"message": "Forbidden"}))
+    deleted = github.delete(f"{API}/repos/acme/widgets").mock(return_value=httpx.Response(204))
 
     with pytest.raises(GitHubAppPermissionError) as raised:
         provision(request(owner="acme"))
 
     assert raised.value.code == "github_app_permission_missing"
+    assert deleted.called  # the repository created before the fatal failure is not left orphan
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
     assert project_count() == 0
 
 
@@ -397,3 +405,133 @@ def test_personal_owner_without_a_pat_is_refused(client: TestClient, github: res
 
     assert raised.value.code == "github_pat_required"
     assert project_count() == 0
+
+
+# ---------- local validation before any GitHub call (D11) ----------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "loc"),
+    [
+        ({"project_name": "   "}, ["project_name"]),
+        ({"project_name": "x" * 201}, ["project_name"]),
+        ({"repo_name": "bad name"}, ["repo_name"]),
+        ({"repo_name": "x" * 101}, ["repo_name"]),
+        ({"owner": "not an owner!"}, ["owner"]),
+    ],
+    ids=["blank-project-name", "long-project-name", "invalid-repo-name", "long-repo-name", "invalid-owner"],
+)
+def test_invalid_request_is_rejected_before_github(
+    client: TestClient,
+    github: respx.MockRouter,
+    overrides: dict[str, Any],
+    loc: list[str],
+) -> None:
+    with pytest.raises(ValidationFailed) as raised:
+        provision(request(**overrides))
+
+    assert raised.value.status_code == 422
+    assert any(error["loc"] == loc for error in raised.value.extra["errors"])
+    assert not github.calls  # no repository was created for an invalid request
+    assert project_count() == 0
+
+
+def test_request_is_normalized_before_the_remote_calls(client: TestClient, github: respx.MockRouter) -> None:
+    store_pat()
+    created = create_route(github, "/user/repos", "admin/widgets")
+    access_route(github, "admin/widgets")
+    git_routes(github, "admin/widgets")
+
+    result = provision(request(repo_name=" widgets ", project_name="  Widgets  ", owner=" ADMIN "))
+
+    assert body_of(created)["name"] == "widgets"
+    assert result.repository.full_name == "admin/widgets"
+    assert result.project.name == "Widgets"
+
+
+# ---------- rollback of a provisioning that failed (D12, D16) ----------
+
+
+def test_failed_project_registration_deletes_the_remote_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git_routes(github, "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    with pytest.raises(RuntimeError):
+        provision(request(owner=None))
+
+    assert deleted.called
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {PAT}"
+    assert project_count() == 0
+
+
+def test_validation_failure_while_committing_deletes_the_remote_repository(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git = git_routes(github, "admin/widgets")
+    git["tree"].mock(return_value=httpx.Response(422, json={"message": "Validation Failed"}))
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(ValidationFailed):
+        provision(request(owner=None))
+
+    assert deleted.called
+    assert project_count() == 0
+
+
+def test_rollback_keeps_the_repository_when_the_project_was_saved(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def saved_then_raised(session: AsyncSession, data: Any, **kwargs: Any) -> Any:
+        session.add(
+            Project(
+                name=data.name,
+                repo_url=data.repo_url,
+                description=data.description,
+                default_branch=data.default_branch,
+            )
+        )
+        await session.commit()
+        raise RuntimeError("after the commit")
+
+    monkeypatch.setattr(projects, "create_project", saved_then_raised)
+
+    with pytest.raises(RuntimeError):
+        provision(request(owner=None, files={}))
+
+    assert not deleted.called  # the project is saved: deleting would orphan it
+    assert project_count() == 1
+
+
+def test_access_check_failure_after_registration_keeps_the_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rollback boundary ends at create_project; check_access is outside it (D16)."""
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def broken_check(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("access check broke")
+
+    monkeypatch.setattr(repo_access, "check_access", broken_check)
+
+    with pytest.raises(RuntimeError):
+        provision(request(owner=None, files={}))
+
+    assert not deleted.called
+    assert project_count() == 1
