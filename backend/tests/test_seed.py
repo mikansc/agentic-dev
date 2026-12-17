@@ -137,6 +137,24 @@ def test_remote_database_error_does_not_expose_credentials() -> None:
     assert "postgresql://db.example.com:5432/agentic_dev" in message
 
 
+@pytest.mark.parametrize("password", ["123/456", "123#456", "123?456"])
+def test_remote_database_error_hides_passwords_with_url_delimiters(password: str) -> None:
+    def never_called() -> AsyncSession:
+        raise AssertionError("nenhuma sessão deveria ser aberta")
+
+    url = f"postgresql+asyncpg://alice:{password}@db.example.com:5432/agentic_dev"
+    with pytest.raises(NonLocalDatabaseError) as error:
+        asyncio.run(seed_database(never_called, database_url=url))
+
+    message = str(error.value)
+    assert "alice" not in message
+    assert password not in message
+    assert message == (
+        "O banco postgresql://db.example.com:5432/agentic_dev não é local. "
+        "Use --force se realmente quiser alterá-lo."
+    )
+
+
 @pytest.mark.parametrize(
     ("url", "force", "print_secrets", "expected"),
     [

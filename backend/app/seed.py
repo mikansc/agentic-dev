@@ -27,7 +27,8 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, inspect, select, text
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -454,21 +455,24 @@ def is_local_database_url(url: str) -> bool:
 
 
 def _describe_database_url(url: str) -> str:
-    """Descreve o alvo sem credenciais (scheme, host, porta e banco) para mensagens de erro."""
+    """Descreve o alvo sem credenciais (scheme, host, porta e banco) para mensagens de erro.
+
+    Usa o mesmo parser da conexão (`make_url`) para não confundir usuário, senha e caminho
+    com host ou porta; uma URL inválida vira uma descrição genérica.
+    """
     try:
-        parts = urlsplit(url)
-        scheme = parts.scheme.split("+", 1)[0]
-        host = parts.hostname
-        port = parts.port
-        database = parts.path.lstrip("/")
-    except ValueError:
+        parsed = make_url(url)
+    except (ArgumentError, ValueError):
         return "configurado"
+    host = parsed.host
     if not host:
         return "configurado"
+    scheme = parsed.drivername.split("+", 1)[0]
     authority = f"[{host}]" if ":" in host else host
-    if port is not None:
-        authority = f"{authority}:{port}"
+    if parsed.port is not None:
+        authority = f"{authority}:{parsed.port}"
     target = f"{scheme}://{authority}" if scheme else authority
+    database = parsed.database or ""
     return f"{target}/{database}" if database else target
 
 
