@@ -138,6 +138,7 @@ describe('TemplateEditor (formulário visual)', () => {
     renderEditor({ error: apiError(409, { code: 'conflict', detail: 'já existe' }) });
 
     expect(screen.getByText('Já existe um template com esse nome.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Nome do template *')).toHaveValue('');
   });
 
   it('blocks saving locally when required fields are missing', async () => {
@@ -286,6 +287,36 @@ describe('TemplateEditor (aba JSON)', () => {
 
     expect(screen.getByRole('tab', { name: 'JSON' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText(/conhecido\(s\) no JSON: "extra"/)).toBeInTheDocument();
+  });
+
+  it('keeps the three boolean defaults after returning from the JSON tab', async () => {
+    renderEditor();
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+    fireEvent.change(screen.getByLabelText('JSON do template'), {
+      target: {
+        value: JSON.stringify(
+          {
+            name: 'flags',
+            definition: {
+              parameters: [
+                { name: 'sem_padrao', type: 'boolean', default: null },
+                { name: 'ligado', type: 'boolean', default: true },
+                { name: 'desligado', type: 'boolean', default: false },
+              ],
+              files: {},
+              project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+            },
+          },
+          null,
+          2,
+        ),
+      },
+    });
+    await user.click(screen.getByRole('tab', { name: 'Formulário' }));
+
+    const defaults = screen.getAllByLabelText('Valor padrão').map((select) => (select as HTMLSelectElement).value);
+    expect(defaults).toEqual(['', 'true', 'false']);
   });
 
   it('blocks the return to the assisted form while the JSON is invalid', async () => {
