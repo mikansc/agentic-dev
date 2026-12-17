@@ -63,7 +63,7 @@ from agentic_runner.harnesses.claude import (
 from agentic_runner.harnesses.registry import get_adapter
 from agentic_runner.ids import canonical_project_id
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
-from agentic_runner.repos import is_clone, normalize_remote, repo_name
+from agentic_runner.repos import is_clone, locate_clone, normalize_remote, repo_name
 from agentic_runner.sleep_inhibitor import SleepInhibitor, create_sleep_inhibitor
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
@@ -123,7 +123,7 @@ class SessionNotFound(AgentFailed):
 
 
 class RepositoryError(RuntimeError):
-    """The job's project has no usable clone at `<root>/<repo>` (D10); the message tells how to fix it.
+    """The job's project has no usable clone under the root (D10); the message tells how to fix it.
 
     `reason` classifies a clone the platform should forget (v11, D6): `missing`, `invalid_git` or
     `origin_mismatch`. None for a job whose own data is unusable (no project id, invalid URL): the cloud
@@ -556,31 +556,37 @@ class Executor:
     # ---------- projects (protocol v8) ----------
 
     async def resolve_clone(self, job: dict[str, Any]) -> Path:
-        """The project's clone at `<root>/<repo>`, from the job's `repo_url`, with its `origin` checked (D10)."""
+        """The project's clone under the root, from the job's `repo_url`, with its `origin` checked (D10).
+
+        `<root>/<repo>` is used when it exists; otherwise a first-level folder whose `origin` is the project's
+        is accepted, so a clone renamed outside the platform keeps running jobs (#256)."""
         repo_url = str(job.get("repo_url") or "")
         expected, name = normalize_remote(repo_url), repo_name(repo_url)
         if expected is None or name is None:
             raise RepositoryError(f"URL de repositório inválida no job: {repo_url!r}")
-        path = self.root_dir / name
-        if not is_clone(path):
+        location = await locate_clone(self.root_dir, repo_url)
+        if location.usable:
+            assert location.path is not None  # a usable clone always has its folder
+            return location.path
+        path = location.path
+        assert path is not None  # only an unrecognizable URL has no path, refused above
+        if location.reason == "missing" or not is_clone(path):
             # D6: gone, or there but not a usable clone. The message is the same either way.
-            reason = "missing" if not path.exists() else "invalid_git"
             raise RepositoryError(
                 f"Repositório não encontrado em {path}. Clone o projeto nesse caminho: git clone {repo_url} {path}",
-                reason=reason,
+                reason="missing" if location.reason == "missing" else "invalid_git",
                 path=path,
             )
-        remote = await git.remote_url(path)
-        if remote is None:
+        if location.remote is None:
             # A `.git` without an origin cannot fetch, push or prove it is the project's clone.
             raise RepositoryError(
                 f"O clone em {path} aponta para nenhum origin, esperado {expected}", reason="invalid_git", path=path
             )
-        if normalize_remote(remote) != expected:
-            raise RepositoryError(
-                f"O clone em {path} aponta para {remote}, esperado {expected}", reason="origin_mismatch", path=path
-            )
-        return path
+        raise RepositoryError(
+            f"O clone em {path} aponta para {location.remote}, esperado {expected}",
+            reason="origin_mismatch",
+            path=path,
+        )
 
     @staticmethod
     def _project_id(job: dict[str, Any]) -> str:

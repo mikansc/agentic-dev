@@ -489,6 +489,15 @@ async def test_clone_without_origin_fails(repo: Path) -> None:
     assert "aponta para nenhum origin, esperado acme/repo" in assert_failed_before_agents(rec)["error"]
 
 
+async def test_job_runs_in_a_clone_renamed_outside_the_platform(repo: Path) -> None:
+    """#256: without `<root>/<repo>`, the clone found by its `origin` is used."""
+    renamed = repo.rename(repo.parent / "design-system")
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok", "can_write": True}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    assert renamed.is_dir() and not (repo.parent / "repo").exists()
+
+
 @pytest.mark.parametrize("origin", ["git@github.com:Acme/Repo.git", "ssh://git@github.com/acme/repo", "https://github.com/ACME/repo/"])
 async def test_ssh_or_differently_cased_origin_matches_the_project(repo: Path, origin: str) -> None:
     git(repo, "remote", "set-url", "origin", origin)
