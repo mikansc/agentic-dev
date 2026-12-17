@@ -9,6 +9,7 @@ Nothing is scanned on a timer: the root is read on RUNNER_REGISTER and when the 
 (epic 2866c246, D5).
 """
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,11 +63,19 @@ def clone_destination(root: Path, repo_url: str) -> Path | None:
 
 
 def same_path(left: Path | None, right: Path | None) -> bool:
-    """Whether both paths name the same folder, even when the folder does not exist yet."""
+    """Whether both paths name the same folder, even when the folder does not exist yet.
+
+    `resolve()` keeps the spelling of the path: on a case-insensitive filesystem (macOS, Windows)
+    `<root>/Repo` and `<root>/repo` are the same folder but resolve to different strings, so an existing
+    folder is compared by its inode. A destination that does not exist yet is compared without case: a false
+    positive only blocks a deletion (D4/D9), while missing it would let the deletion race the clone.
+    """
     if left is None or right is None:
         return False
     try:
-        return left.resolve() == right.resolve()
+        if left.exists() and right.exists():
+            return os.path.samefile(left, right)
+        return left.resolve().as_posix().casefold() == right.resolve().as_posix().casefold()
     except OSError:
         return False
 

@@ -228,6 +228,31 @@ async def test_discover_turn_of_another_project_using_the_same_clone_blocks(
     assert repo.exists()
 
 
+async def test_case_variant_repo_url_of_another_project_using_the_same_clone_blocks(
+    repo: Path, tmp_path: Path
+) -> None:
+    """Issue #177 on a case-insensitive filesystem: `<root>/Repo` and `<root>/repo` are one clone.
+
+    The job of another project uses `.../repo`; the deletion names the same clone as `.../REPO`, so the
+    active-job check by path must still see it."""
+    upper = repo.with_name(repo.name.upper())
+    if not upper.exists():
+        pytest.skip("a case-insensitive filesystem is required")
+    deleter, executor = make_deleter(repo, tmp_path)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=OTHER_PROJECT_ID))
+    await wait_for(lambda: executor.active_jobs_of(OTHER_PROJECT_ID))
+
+    result = await deleter.delete(
+        delete_msg(repo_url=f"https://github.com/acme/{repo.name.upper()}", force=True)
+    )
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS
+    assert result["active_jobs"] == [{"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}]
+    assert repo.exists()
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+
+
 async def test_uppercase_clone_in_flight_cannot_bypass_a_canonical_delete(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
