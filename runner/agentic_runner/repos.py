@@ -55,6 +55,22 @@ def repo_name(url: str) -> str | None:
     return parsed[1] if parsed else None
 
 
+def clone_destination(root: Path, repo_url: str) -> Path | None:
+    """The `<root>/<repo>` folder `repo_url` names; None when the URL has no `owner/repo` (D10)."""
+    name = repo_name(repo_url)
+    return None if name is None else root / name
+
+
+def same_path(left: Path | None, right: Path | None) -> bool:
+    """Whether both paths name the same folder, even when the folder does not exist yet."""
+    if left is None or right is None:
+        return False
+    try:
+        return left.resolve() == right.resolve()
+    except OSError:
+        return False
+
+
 def is_clone(path: Path) -> bool:
     """A folder with its own `.git` (directory or file): `git rev-parse` would also accept a folder inside
     another repository, e.g. a root that is itself in a clone."""
