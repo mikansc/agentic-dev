@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 GITHUB_URL_RE = re.compile(
     r"^(https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?(\.git)?/?$"
 )
+# `ProjectCreate.name` limit, shared with the provisioning service's pre-GitHub validation (D11).
+MAX_PROJECT_NAME = 200
 
 
 def _validate_repo_url(value: str) -> str:
@@ -16,7 +18,8 @@ def _validate_repo_url(value: str) -> str:
     return value
 
 
-def _normalize_name(value: str) -> str:
+def normalize_name(value: str) -> str:
+    """Strips a project name and refuses a blank one; also used by the provisioning service (D11)."""
     value = value.strip()
     if not value:
         raise ValueError("name must not be blank")
@@ -42,23 +45,23 @@ def _validate_adr_dir(value: str | None) -> str:
 class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=MAX_PROJECT_NAME)
     repo_url: str
     description: str | None = None
-    default_branch: str = Field(default="main", min_length=1, max_length=200)
+    default_branch: str = Field(default="main", min_length=1, max_length=MAX_PROJECT_NAME)
 
     _check_repo = field_validator("repo_url")(_validate_repo_url)
-    _check_name = field_validator("name")(_normalize_name)
+    _check_name = field_validator("name")(normalize_name)
     _check_description = field_validator("description", mode="before")(_normalize_description)
 
 
 class ProjectUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    name: str | None = Field(default=None, min_length=1, max_length=MAX_PROJECT_NAME)
     repo_url: str | None = None
     description: str | None = None
-    default_branch: str | None = Field(default=None, min_length=1, max_length=200)
+    default_branch: str | None = Field(default=None, min_length=1, max_length=MAX_PROJECT_NAME)
     worktree_setup_command: str | None = Field(default=None, max_length=2000)
     # Feature 029: where the approved epics' ADRs are written in the repository.
     adr_dir: str | None = Field(default=None, max_length=200)
@@ -78,7 +81,7 @@ class ProjectUpdate(BaseModel):
         # The field may be omitted, but an explicit null would violate NOT NULL.
         if value is None:
             raise ValueError("name must not be null")
-        return _normalize_name(value)
+        return normalize_name(value)
 
 
 class ProjectRead(BaseModel):

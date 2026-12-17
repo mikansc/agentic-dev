@@ -10,7 +10,8 @@ permission while writing files stays a hard ``403 github_app_permission_missing`
 
 The request is validated before any GitHub call, so an invalid name never creates a remote repository (D11).
 A fatal failure after the repository exists but before the project is committed rolls the repository back in
-best effort (D12).
+best effort (D12). A creation whose answer was lost (timeout or 5xx) is also probed and, when GitHub did
+create the repository, it is removed in best effort so the retry does not receive a 409.
 """
 
 from __future__ import annotations
@@ -25,16 +26,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
 from app.models import Project
-from app.schemas.project import ProjectCreate, _normalize_name
+from app.schemas.project import MAX_PROJECT_NAME, ProjectCreate, normalize_name
 from app.schemas.repo_template import (
     MAX_REPO_NAME,
     TemplateProjectDefaults,
-    _validate_owner,
-    _validate_repo_name,
+    validate_default_branch,
+    validate_owner,
+    validate_repo_name,
 )
 from app.services import github_auth, github_pat, projects, repo_access
 from app.services.errors import (
     GitHubAppPermissionError,
+    GitHubPatPermissionError,
     GitHubPatRequiredError,
     GitHubUnavailableError,
     ValidationFailed,
@@ -46,7 +49,6 @@ logger = logging.getLogger(__name__)
 TEMPLATE_COMMIT_MESSAGE = "chore: apply repository template"
 PAT_REQUIRED_MESSAGE = "Configure um token pessoal do GitHub para criar repositórios na sua conta"
 CACHE_PREWARM_MESSAGE = "O GitHub App ainda não enxerga o repositório recém-criado"
-MAX_PROJECT_NAME = 200
 
 
 @dataclass(frozen=True)
@@ -115,27 +117,39 @@ def _validated_request(request: ProvisionRequest) -> ProvisionRequest:
     """
     errors: list[dict[str, Any]] = []
     try:
-        repo_name = _validate_repo_name(request.repo_name)
+        repo_name = validate_repo_name(request.repo_name)
         if len(repo_name) > MAX_REPO_NAME:
             raise ValueError(f"repo_name must have at most {MAX_REPO_NAME} characters")
     except ValueError as exc:
         errors.append({"loc": ["repo_name"], "msg": str(exc)})
         repo_name = request.repo_name
     try:
-        project_name = _normalize_name(request.project_name)
+        project_name = normalize_name(request.project_name)
         if len(project_name) > MAX_PROJECT_NAME:
             raise ValueError(f"project_name must have at most {MAX_PROJECT_NAME} characters")
     except ValueError as exc:
         errors.append({"loc": ["project_name"], "msg": str(exc)})
         project_name = request.project_name
     try:
-        owner = _validate_owner(request.owner)
+        owner = validate_owner(request.owner)
     except ValueError as exc:
         errors.append({"loc": ["owner"], "msg": str(exc)})
         owner = request.owner
+    defaults = request.project_defaults
+    try:
+        default_branch = validate_default_branch(defaults.default_branch)
+    except ValueError as exc:
+        errors.append({"loc": ["project_defaults", "default_branch"], "msg": str(exc)})
+        default_branch = defaults.default_branch
     if errors:
         raise ValidationFailed("Invalid provisioning request", errors=errors)
-    return replace(request, repo_name=repo_name, project_name=project_name, owner=owner)
+    return replace(
+        request,
+        repo_name=repo_name,
+        project_name=project_name,
+        owner=owner,
+        project_defaults=defaults.model_copy(update={"default_branch": default_branch}),
+    )
 
 
 async def _project_is_saved(session: AsyncSession, repo_url: str) -> bool:
@@ -179,6 +193,49 @@ async def _rollback_provisioning(
         logger.warning("Could not delete the orphan repository %s: %s", repository.full_name, exc)
 
 
+async def _discard_lost_creation(
+    session: AsyncSession,
+    user: CurrentUser,
+    client: GitHubClient,
+    request: ProvisionRequest,
+    *,
+    owner: str | None,
+    personal: bool,
+) -> None:
+    """Removes a repository GitHub may have created when the creation POST lost its answer (D12).
+
+    A timeout or 5xx before ``repository`` is assigned can still mean GitHub created the repository.
+    Left behind, it makes the next attempt fail with ``409 repo_already_exists``, the very symptom this
+    change exists to remove. The probe avoids deleting a name that is not there, and every failure here
+    is only logged: the caller re-raises the original error, so cleanup never masks it.
+    """
+
+    async def probe_and_delete(token: str) -> None:
+        login = owner
+        if login is None:
+            try:
+                login = (await client.get_user(token)).login
+            except Exception as exc:
+                logger.warning("Could not identify the owner of %s: %s", request.repo_name, exc)
+                return
+        try:
+            existing = await client.get_repo(token, login, request.repo_name)
+        except Exception as exc:
+            logger.warning("Could not probe %s/%s after a lost creation: %s", login, request.repo_name, exc)
+            return
+        if existing is None:
+            return
+        try:
+            await client.delete_repo(token, login, request.repo_name, as_app=not personal)
+        except Exception as exc:
+            logger.warning("Could not delete the orphan repository %s: %s", existing.full_name, exc)
+
+    try:
+        await _token_call(session, user, personal=personal, work=probe_and_delete)
+    except Exception as exc:
+        logger.warning("Could not clean up a possibly created repository %s: %s", request.repo_name, exc)
+
+
 async def provision_repository(
     session: AsyncSession, user: CurrentUser, request: ProvisionRequest
 ) -> ProvisionResult:
@@ -191,36 +248,44 @@ async def provision_repository(
     repository: GitHubRepo | None = None
 
     try:
-        if personal:
-            created = await _token_call(
-                session,
-                user,
-                personal=True,
-                work=lambda token: client.create_user_repo(
+        creation_attempted = False
+
+        async def create(token: str) -> GitHubRepo:
+            nonlocal creation_attempted
+            creation_attempted = True
+            if personal:
+                return await client.create_user_repo(
                     token,
                     request.repo_name,
                     login=user.github_login,
                     description=request.description,
                     gitignore_template=request.gitignore_template,
                     license_template=request.license_template,
-                ),
-            )
-        else:
+                )
             assert request.owner is not None  # an omitted owner is always personal
-            org = request.owner
-            created = await _token_call(
-                session,
-                user,
-                personal=False,
-                work=lambda token: client.create_org_repo(
-                    token,
-                    org,
-                    request.repo_name,
-                    description=request.description,
-                    gitignore_template=request.gitignore_template,
-                    license_template=request.license_template,
-                ),
+            return await client.create_org_repo(
+                token,
+                request.owner,
+                request.repo_name,
+                description=request.description,
+                gitignore_template=request.gitignore_template,
+                license_template=request.license_template,
             )
+
+        try:
+            created = await _token_call(session, user, personal=personal, work=create)
+        except GitHubUnavailableError:
+            # The POST may have reached GitHub even though its answer did not (D12).
+            if creation_attempted:
+                await _discard_lost_creation(
+                    session,
+                    user,
+                    client,
+                    request,
+                    owner=request.owner if not personal else user.github_login,
+                    personal=personal,
+                )
+            raise
         repository = created
 
         branch = created.default_branch
@@ -240,8 +305,14 @@ async def provision_repository(
                     ),
                 )
                 branch = renamed or defaults.default_branch
-            except (GitHubUnavailableError, GitHubAppPermissionError) as exc:
+            except (
+                GitHubUnavailableError,
+                GitHubAppPermissionError,
+                GitHubPatPermissionError,
+                ValidationFailed,
+            ) as exc:
                 # The repository already exists: a rename failure is reported, never fatal (D15).
+                # This includes the new PAT-permission and 422 mappings, which must not trigger a DELETE.
                 logger.warning("Could not rename %s branch %s: %s", created.full_name, branch, exc)
                 warnings.append(
                     ProvisionWarning(

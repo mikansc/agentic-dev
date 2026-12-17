@@ -9,8 +9,8 @@ from app.schemas.github import GitHubRepositoryRead
 from app.schemas.project import (
     ProjectRead,
     _normalize_description,
-    _normalize_name,
     _validate_adr_dir,
+    normalize_name,
 )
 
 BUILTIN_TEMPLATE_VARIABLES: frozenset[str] = frozenset(
@@ -23,6 +23,7 @@ GITHUB_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$")
 MAX_REPO_NAME = 100
 MAX_OWNER = 100
 MAX_CATALOG_KEY = 200
+MAX_DEFAULT_BRANCH = 200
 
 MAX_TEMPLATE_FILES = 100
 MAX_FILE_BYTES = 256 * 1024
@@ -31,8 +32,18 @@ MAX_TOTAL_BYTES = 1024 * 1024
 TemplateParameterType = Literal["string", "boolean", "select"]
 
 
+def validate_default_branch(value: str) -> str:
+    """Normalizes a default branch and refuses names GitHub would reject; public for provisioning (D11)."""
+    value = value.strip()
+    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
+    if len(value) > MAX_DEFAULT_BRANCH:
+        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
+    return value
+
+
 def _validate_template_name(value: str) -> str:
-    value = _normalize_name(value)
+    value = normalize_name(value)
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise ValueError("name must not contain control characters")
     return value
@@ -118,20 +129,13 @@ class TemplateParameterSpec(BaseModel):
 class TemplateProjectDefaults(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    default_branch: str = Field(default="main", min_length=1, max_length=200)
+    default_branch: str = Field(default="main", min_length=1, max_length=MAX_DEFAULT_BRANCH)
     worktree_setup_command: str | None = Field(default=None, max_length=2000)
     adr_dir: str = Field(default="docs/adr", max_length=200)
 
     _check_adr_dir = field_validator("adr_dir")(_validate_adr_dir)
     _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
-
-    @field_validator("default_branch")
-    @classmethod
-    def _check_default_branch(cls, value: str) -> str:
-        value = value.strip()
-        if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
-            raise ValueError("default_branch must not be blank or contain whitespace/control characters")
-        return value
+    _check_default_branch = field_validator("default_branch")(validate_default_branch)
 
 
 class TemplateDefinition(BaseModel):
@@ -223,7 +227,8 @@ class RepoTemplateRead(BaseModel):
     updated_at: datetime
 
 
-def _validate_repo_name(value: str) -> str:
+def validate_repo_name(value: str) -> str:
+    """A GitHub repository name; public so the provisioning service validates before any remote call (D11)."""
     value = value.strip()
     if not value:
         raise ValueError("repo_name must not be blank")
@@ -232,7 +237,8 @@ def _validate_repo_name(value: str) -> str:
     return value
 
 
-def _validate_owner(value: str | None) -> str | None:
+def validate_owner(value: str | None) -> str | None:
+    """A GitHub account login; public for the same pre-GitHub validation as `validate_repo_name` (D11)."""
     if value is None:
         return None
     value = value.strip()
@@ -258,7 +264,7 @@ class ProjectDefaultsOverride(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    default_branch: str | None = Field(default=None, max_length=200)
+    default_branch: str | None = Field(default=None, max_length=MAX_DEFAULT_BRANCH)
     worktree_setup_command: str | None = Field(default=None, max_length=2000)
     adr_dir: str | None = Field(default=None, max_length=200)
 
@@ -272,12 +278,7 @@ class ProjectDefaultsOverride(BaseModel):
     @field_validator("default_branch")
     @classmethod
     def _check_default_branch(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.strip()
-        if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
-            raise ValueError("default_branch must not be blank or contain whitespace/control characters")
-        return value
+        return None if value is None else validate_default_branch(value)
 
     @model_validator(mode="after")
     def _check_explicit_nulls(self) -> "ProjectDefaultsOverride":
@@ -304,8 +305,8 @@ class ProjectFromTemplateCreate(BaseModel):
     parameters: dict[str, str | bool] = Field(default_factory=dict)
     project_defaults: ProjectDefaultsOverride | None = None
 
-    _check_repo = field_validator("repo_name")(_validate_repo_name)
-    _check_owner = field_validator("owner")(_validate_owner)
+    _check_repo = field_validator("repo_name")(validate_repo_name)
+    _check_owner = field_validator("owner")(validate_owner)
     _check_description = field_validator("description", mode="before")(_normalize_description)
     _check_gitignore = field_validator("gitignore_template")(_validate_optional_key)
     _check_license = field_validator("license_template")(_validate_optional_key)
@@ -313,12 +314,12 @@ class ProjectFromTemplateCreate(BaseModel):
     @field_validator("project_name")
     @classmethod
     def _check_project_name(cls, value: str | None) -> str | None:
-        return None if value is None else _normalize_name(value)
+        return None if value is None else normalize_name(value)
 
     @field_validator("template_name")
     @classmethod
     def _check_template_name(cls, value: str | None) -> str | None:
-        return None if value is None else _normalize_name(value)
+        return None if value is None else normalize_name(value)
 
 
 class ProvisioningWarningRead(BaseModel):
