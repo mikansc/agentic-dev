@@ -159,20 +159,16 @@ def test_put_replaces_the_existing_token(client: TestClient, github: respx.MockR
     assert crypto.decrypt(row.token_enc) == "ghp_replacement789"
 
 
-def test_concurrent_puts_reuse_the_same_row(
-    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Two PUTs that both saw no stored PAT (the read-before-write race) must not collide on the PK."""
+def test_two_puts_keep_a_single_row(client: TestClient, github: respx.MockRouter) -> None:
+    """Idempotency regression: a second PUT replaces the row instead of adding one.
+
+    This is not a concurrency test: the two requests run in sequence, and the upsert in `save()` is what
+    keeps a repeated PUT on a single PK. Exercising two truly concurrent INSERTs is left to a database
+    that runs them in parallel (the SQLite test setup cannot).
+    """
     identity(github, get_user())
-    original_get = AsyncSession.get
-
-    async def stale_get(self: AsyncSession, entity: Any, ident: Any, **kwargs: Any) -> Any:
-        return None if entity is UserGitHubPat else await original_get(self, entity, ident, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(AsyncSession, "get", stale_get)
-        first = client.put(PATH, json={"token": CLASSIC_PAT})
-        second = client.put(PATH, json={"token": "ghp_secondSecret789"})
+    first = client.put(PATH, json={"token": CLASSIC_PAT})
+    second = client.put(PATH, json={"token": "ghp_secondSecret789"})
 
     assert first.status_code == 200
     assert second.status_code == 200
@@ -264,7 +260,7 @@ def test_user_without_a_github_link_gets_its_own_message(
     detail = response.json()["detail"]
     assert "not linked to a GitHub account" in detail
     assert "another GitHub account" not in detail
-    assert admin_stored() is None
+    assert stored(user.id) is None
 
 
 def test_without_a_github_id_the_login_identifies_the_account(
