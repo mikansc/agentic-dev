@@ -101,6 +101,13 @@ def emails() -> list[str]:
         ("postgresql+asyncpg:///agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev", False),
         ("postgresql+asyncpg://agentic:agentic@10.0.0.5/agentic_dev", False),
+        # O parser da conexão trata o trecho após o `@` como host; a senha não pode
+        # esconder um host remoto atrás de um `localhost` no usuário.
+        ("postgresql://localhost:5432/db@evil.example.com/prod", False),
+        # Senha com delimitadores de URL não pode ser confundida com host/porta.
+        ("postgresql+asyncpg://alice:123/456@db.example.com/db", False),
+        ("postgresql+asyncpg://alice:123#456@db.example.com/db", False),
+        ("postgresql+asyncpg://alice:123?456@db.example.com/db", False),
         # URL malformada: tratada como remota, não como local por acidente.
         ("postgresql+asyncpg://agentic:agentic@[::1/agentic_dev", False),
     ],

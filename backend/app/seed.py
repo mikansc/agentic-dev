@@ -24,7 +24,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from sqlalchemy import func, inspect, select, text
 from sqlalchemy.engine import Connection, make_url
@@ -442,16 +441,19 @@ class _Context:
 
 
 def is_local_database_url(url: str) -> bool:
-    """True para SQLite e para hosts de loopback; um Unix socket (sem host) também é local."""
+    """True para SQLite e para hosts de loopback; um Unix socket (sem host) também é local.
+
+    Usa o mesmo parser da conexão (`make_url`) para que a classificação não divirja do alvo
+    para onde o `db.configure` realmente aponta.
+    """
     try:
-        parts = urlsplit(url)
-        scheme = parts.scheme.split("+", 1)[0]
-        if scheme == "sqlite":
-            return True
-        return (parts.hostname or "") in _LOCAL_HOSTS
-    except ValueError:
+        parsed = make_url(url)
+    except (ArgumentError, ValueError):
         # URL malformada: tratada como remota para que a mensagem de erro seja genérica.
         return False
+    if parsed.get_backend_name() == "sqlite":
+        return True
+    return (parsed.host or "") in _LOCAL_HOSTS
 
 
 def _describe_database_url(url: str) -> str:
