@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { makeRepoTemplate, renderWithProviders, setupUser } from '../../test/utils';
 import { draftToDefinition } from './templateDraft';
@@ -88,6 +88,18 @@ describe('TemplateEditor (formulário visual)', () => {
       type: 'boolean',
       default: null,
     });
+  });
+
+  it('does not lose parameter rows added in the same batch', () => {
+    renderEditor();
+
+    const add = screen.getByRole('button', { name: 'Adicionar parâmetro' });
+    act(() => {
+      add.click();
+      add.click();
+    });
+
+    expect(screen.getAllByLabelText('Nome do parâmetro *')).toHaveLength(2);
   });
 
   it('keeps the built-in name read-only and explains the protection', () => {
@@ -240,7 +252,21 @@ describe('TemplateEditor (aba JSON)', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Salvar template' }));
 
-    expect(await screen.findByText('O nome do template embutido não pode ser alterado.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'JSON' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('O nome do template embutido não pode ser alterado.')).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('blocks the return to the form when the JSON renames the built-in', async () => {
+    renderEditor({ template: makeRepoTemplate() });
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+    fireEvent.change(screen.getByLabelText('JSON do template'), {
+      target: { value: JSON.stringify({ ...payload, name: 'outro nome' }, null, 2) },
+    });
+    await user.click(screen.getByRole('tab', { name: 'Formulário' }));
+
+    expect(screen.getByRole('tab', { name: 'JSON' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('O nome do template embutido não pode ser alterado.')).toBeInTheDocument();
   });
 });

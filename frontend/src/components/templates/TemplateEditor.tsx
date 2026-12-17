@@ -107,12 +107,17 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   }
 
   function addParameter() {
-    updateDraft({ parameters: [...draft.parameters, blankParameterDraft()] });
+    markEdited();
+    setDraft((current) => ({ ...current, parameters: [...current.parameters, blankParameterDraft()] }));
     clearErrors((key) => key === 'parameters' || key.startsWith('param.'));
   }
 
   function removeParameter(index: number) {
-    updateDraft({ parameters: draft.parameters.filter((_, position) => position !== index) });
+    markEdited();
+    setDraft((current) => ({
+      ...current,
+      parameters: current.parameters.filter((_, position) => position !== index),
+    }));
     clearErrors((key) => key === 'parameters' || key.startsWith('param.'));
   }
 
@@ -126,12 +131,14 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   }
 
   function addFile() {
-    updateDraft({ files: [...draft.files, blankFileDraft()] });
+    markEdited();
+    setDraft((current) => ({ ...current, files: [...current.files, blankFileDraft()] }));
     clearErrors((key) => key === 'files' || key.startsWith('file.'));
   }
 
   function removeFile(index: number) {
-    updateDraft({ files: draft.files.filter((_, position) => position !== index) });
+    markEdited();
+    setDraft((current) => ({ ...current, files: current.files.filter((_, position) => position !== index) }));
     clearErrors((key) => key === 'files' || key.startsWith('file.'));
   }
 
@@ -148,6 +155,10 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
     const parsed = parseTemplateJson(jsonText);
     if (!parsed.ok) {
       setJsonError(parsed.error);
+      return;
+    }
+    if (template?.is_builtin && parsed.payload.name !== template.name) {
+      setJsonError('O nome do template embutido não pode ser alterado.');
       return;
     }
     const nextDraft = payloadToDraft(parsed.payload);
@@ -171,6 +182,10 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
       const parsed = parseTemplateJson(jsonText);
       if (!parsed.ok) {
         setJsonError(parsed.error);
+        return;
+      }
+      if (template?.is_builtin && parsed.payload.name !== template.name) {
+        setJsonError('O nome do template embutido não pode ser alterado.');
         return;
       }
       nextDraft = payloadToDraft(parsed.payload);
