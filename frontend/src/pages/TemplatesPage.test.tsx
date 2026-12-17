@@ -354,6 +354,25 @@ describe('TemplatesPage', () => {
     );
   });
 
+  it('offers the PAT settings shortcut when the personal token lacks permission', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(403, {
+        code: 'github_pat_permission_missing',
+        detail: 'The personal GitHub token is missing the required permissions.',
+      }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText('Permissão do token pessoal insuficiente')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Configurar token pessoal' })).toHaveAttribute(
+      'href',
+      '/settings/tokens#github-pat',
+    );
+  });
+
   it('offers the installation shortcut when the app lacks permission', async () => {
     vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
       apiError(403, {

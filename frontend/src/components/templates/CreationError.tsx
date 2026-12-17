@@ -27,6 +27,12 @@ const ERROR_INFO: Record<string, ErrorInfo> = {
       'O token é inválido, pertence a outra conta ou não tem o escopo necessário. Atualize-o e tente de novo.',
     pat: true,
   },
+  github_pat_permission_missing: {
+    title: 'Permissão do token pessoal insuficiente',
+    message:
+      'O token pessoal não tem permissão para criar repositórios ou gravar arquivos. Use um token classic com o escopo repo, ou um token fine-grained com Administration e Contents de leitura e escrita, e atualize-o.',
+    pat: true,
+  },
   github_app_permission_missing: {
     title: 'Permissão do GitHub App ausente',
     message:
