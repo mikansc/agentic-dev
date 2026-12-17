@@ -622,8 +622,13 @@ class GitHubClient:
 
         Fine-grained tokens do not send `X-OAuth-Scopes`; Classic ones do (possibly empty), and `ghp_`
         is the Classic prefix. A fine-grained token's permissions are only checked by GitHub on use.
+        A 403/404 means GitHub does not accept the token for this endpoint (revoked, expired, SSO
+        blocked or unknown), so it is refused like a 401 instead of looking like an outage; 5xx and
+        rate limits stay `GitHubUnavailableError`.
         """
         response = await self._get(token, "/user")
+        if response.status_code in (403, 404):
+            raise GitHubTokenRevokedError()
         if response.status_code != 200:
             raise GitHubUnavailableError(f"GitHub answered {response.status_code}")
         data = response.json()

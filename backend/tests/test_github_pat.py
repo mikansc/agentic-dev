@@ -34,9 +34,9 @@ def identity(
     classic: bool = True,
     status_code: int = 200,
     github_id: int | None = None,
-) -> None:
+) -> respx.Route:
     headers = {"X-OAuth-Scopes": scopes} if classic else {}
-    router.get(GITHUB_USER_URL).mock(
+    return router.get(GITHUB_USER_URL).mock(
         return_value=httpx.Response(
             status_code,
             headers=headers,
@@ -184,6 +184,47 @@ def test_invalid_token_is_refused_without_storing(client: TestClient, github: re
     assert response.status_code == 422
     assert response.json()["code"] == "github_pat_invalid"
     assert_no_secret(response, CLASSIC_PAT)
+    assert admin_stored() is None
+
+
+def test_invalid_replacement_keeps_the_previous_token(client: TestClient, github: respx.MockRouter) -> None:
+    route = identity(github, get_user())
+    assert client.put(PATH, json={"token": CLASSIC_PAT}).status_code == 200
+    route.mock(return_value=httpx.Response(401, json={"message": "Bad credentials"}))
+
+    response = client.put(PATH, json={"token": "ghp_revokedReplacement"})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "github_pat_invalid"
+    assert_no_secret(response, "ghp_revokedReplacement")
+    row = admin_stored()
+    assert row is not None
+    assert crypto.decrypt(row.token_enc) == CLASSIC_PAT
+    assert client.get(PATH).json()["github_login"] == get_user().github_login
+
+
+@pytest.mark.parametrize("status_code", [403, 404])
+def test_github_refusal_is_reported_as_an_invalid_token(
+    client: TestClient, github: respx.MockRouter, status_code: int
+) -> None:
+    """403/404 from GET /user are not an outage: the token is refused, with an actionable message."""
+    identity(github, get_user(), status_code=status_code)
+
+    response = client.put(PATH, json={"token": CLASSIC_PAT})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "github_pat_invalid"
+    assert "GitHub refused this token" in response.json()["detail"]
+    assert admin_stored() is None
+
+
+def test_github_outage_stays_unavailable(client: TestClient, github: respx.MockRouter) -> None:
+    identity(github, get_user(), status_code=503)
+
+    response = client.put(PATH, json={"token": CLASSIC_PAT})
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "github_unavailable"
     assert admin_stored() is None
 
 
