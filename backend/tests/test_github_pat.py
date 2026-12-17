@@ -326,6 +326,16 @@ def test_bearer_token_is_refused_on_every_method(client: TestClient) -> None:
         assert response.json() == {"detail": "Invalid or expired access token", "code": "unauthenticated"}
 
 
+@pytest.mark.parametrize("token", ["", "   "])
+def test_blank_token_is_refused(client: TestClient, token: str) -> None:
+    """`strip_whitespace` + `min_length` in the single StringConstraints rule reject an empty token."""
+    response = client.put(PATH, json={"token": token})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "string_too_short"
+    assert admin_stored() is None
+
+
 def test_validation_error_does_not_echo_the_token(client: TestClient) -> None:
     secret = "ghp_" + "x" * 600
 

@@ -2,21 +2,11 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 GitHubPatType = Literal["classic", "fine-grained"]
 
 TOKEN_MAX = 500
-
-
-def _token(value: str) -> str:
-    # The messages never repeat the value: it is a secret.
-    value = value.strip()
-    if not value:
-        raise ValueError("must not be blank")
-    if len(value) > TOKEN_MAX:
-        raise ValueError(f"must have at most {TOKEN_MAX} characters")
-    return value
 
 
 class GitHubPatWrite(BaseModel):
@@ -24,11 +14,10 @@ class GitHubPatWrite(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # The validation messages never repeat the value: it is a secret (main.py redacts the input too).
     token: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=TOKEN_MAX)] = Field(
         repr=False
     )
-
-    check_token = field_validator("token")(_token)
 
 
 class GitHubPatRead(BaseModel):
