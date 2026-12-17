@@ -47,7 +47,7 @@
 - **RN05:** O PAT do GitHub é distinto dos Tokens de Acesso Pessoais do Agentic Dev (UC005); não compartilham tabela, rota ou escopo.
 
 ## 6. Cenários de Borda e Segurança
-- **CB01 - Acesso por token Bearer:** Requisições com `Authorization: Bearer` são recusadas (`401`/`403`), reproduzindo a fronteira session-only.
+- **CB01 - Acesso por token Bearer:** Requisições com `Authorization: Bearer` são recusadas com `401 unauthenticated`, reproduzindo a fronteira session-only (não há `403` nessa rota).
 - **CB02 - GitHub indisponível:** `503 github_unavailable` informa a indisponibilidade e preserva o token anterior.
 - **CB03 - Remoção sem token:** A segunda chamada de `DELETE` continua `204`, sem erro.
 - **CB04 - Criação sem PAT:** Ao tentar criar um projeto na conta pessoal sem token, a criação retorna `409 github_pat_required` e a UI oferece o atalho **Configurar token pessoal** para esta seção.
