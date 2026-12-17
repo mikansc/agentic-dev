@@ -23,7 +23,8 @@ from app.models import Project, UserGitHubPat
 from app.models.mixins import utcnow
 from app.schemas.repo_template import TemplateProjectDefaults
 from app.services import github_auth, repo_provisioning
-from app.services.github_client import GitHubTokens
+from app.services.errors import GitHubAppPermissionError
+from app.services.github_client import GitHubClient, GitHubTokens
 from app.services.mock_github import _repo_git, _created_repos, reset_mock_state
 from app.services.repo_provisioning import ProvisionRequest, ProvisionResult
 from tests.conftest import get_user, run_db
@@ -139,6 +140,36 @@ def test_offline_provisioning_commits_the_template_and_creates_the_project(
     assert result.project.default_branch == "main"
     assert result.project.worktree_setup_command == "npm ci"
     assert result.project.adr_dir == "docs/adr"
+    assert project_count() == 1
+
+
+def test_offline_hard_failure_removes_the_repository_and_allows_a_retry(
+    client: TestClient, mock_github_enabled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pat()
+    authorize_app()
+
+    async def forbidden_commit(*args: Any, **kwargs: Any) -> None:
+        raise GitHubAppPermissionError()
+
+    monkeypatch.setattr(GitHubClient, "commit_files", forbidden_commit)
+
+    with pytest.raises(GitHubAppPermissionError):
+        provision(request(None))
+
+    # The simulator honoured DELETE: the repository and its git state are gone, no project was registered.
+    assert _created_repos == {}
+    assert _repo_git == {}
+    assert project_count() == 0
+
+    monkeypatch.undo()
+
+    result = provision(request(None))
+
+    key = result.repository.full_name.lower()
+    assert key.endswith("/widgets")
+    assert key in _created_repos
+    assert commit_paths(result.repository.full_name) == sorted(FILES)
     assert project_count() == 1
 
 
