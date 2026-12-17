@@ -5,8 +5,9 @@
   too, which keeps other sites from acting with the cookie. Each use slides the session's expiry; when
   that is written the cookie is sent again with a fresh Max-Age.
 - `Authorization: Bearer agd_pat_…` (personal access token, ADR-0007) is accepted on /api/v1/*, except
-  /api/v1/tokens*: a token neither replaces the login nor manages tokens. A `read` token is limited to
-  GET/HEAD/OPTIONS. Tokens are exempt from the Origin check: they are never sent by a browser on its own.
+  /api/v1/tokens* and /api/v1/me/github-pat: a token neither replaces the login, nor manages tokens, nor
+  reads or changes the user's personal GitHub token. A `read` token is limited to GET/HEAD/OPTIONS.
+  Tokens are exempt from the Origin check: they are never sent by a browser on its own.
 - /mcp (the MCP server over HTTP, feature 011) accepts only a token, and of any scope: every MCP call
   is a POST, and the token's scope is applied when the tools call /api/v1 with it. A refusal there
   asks for `Bearer`; with the endpoint turned off, /mcp is a plain 404.

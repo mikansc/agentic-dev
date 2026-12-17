@@ -30,7 +30,8 @@ REST API of the Agentic Dev control plane: projects, boards, cards, epics, disco
   `403 origin_not_allowed`.
 - **Personal access token** (`BearerAuth`): `Authorization: Bearer agd_pat_…`, created in *Tokens de
   acesso*. Paste it in **Authorize**; it skips the `Origin` check. A `read` token only reads, a `runner`
-  token only reaches `/api/v1/runner/whoami`, and `/api/v1/tokens*` takes the session only.
+  token only reaches `/api/v1/runner/whoami`, and `/api/v1/tokens*` and `/api/v1/me/github-pat` take the
+  session only.
 
 A refusal answers `401` without `WWW-Authenticate`. Errors share the `ErrorResponse` body: `detail` and a
 stable `code`, plus fields some codes add.
