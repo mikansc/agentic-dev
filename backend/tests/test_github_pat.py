@@ -7,6 +7,7 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
@@ -145,6 +146,34 @@ def test_put_replaces_the_existing_token(client: TestClient, github: respx.MockR
     row = admin_stored()
     assert row is not None
     assert crypto.decrypt(row.token_enc) == "ghp_replacement789"
+
+
+def test_concurrent_puts_reuse_the_same_row(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two PUTs that both saw no stored PAT (the read-before-write race) must not collide on the PK."""
+    identity(github, get_user())
+    original_get = AsyncSession.get
+
+    async def stale_get(self: AsyncSession, entity: Any, ident: Any, **kwargs: Any) -> Any:
+        return None if entity is UserGitHubPat else await original_get(self, entity, ident, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "get", stale_get)
+        first = client.put(PATH, json={"token": CLASSIC_PAT})
+        second = client.put(PATH, json={"token": "ghp_secondSecret789"})
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.json()["configured"] is True
+
+    async def count(session: AsyncSession) -> int:
+        return int(await session.scalar(select(func.count()).select_from(UserGitHubPat)) or 0)
+
+    assert run_db(count) == 1
+    row = admin_stored()
+    assert row is not None
+    assert crypto.decrypt(row.token_enc) == "ghp_secondSecret789"
 
 
 def test_invalid_token_is_refused_without_storing(client: TestClient, github: respx.MockRouter) -> None:

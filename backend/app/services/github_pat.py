@@ -7,8 +7,10 @@ enforced by GitHub when the token is used.
 """
 
 import uuid
+from typing import Any
 
 from sqlalchemy import delete as sql_delete
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
@@ -70,17 +72,34 @@ async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> Git
             "A Classic token needs the 'repo' scope. Create one with that scope, or use a fine-grained token "
             "with repository administration permission."
         )
-    row = await session.get(UserGitHubPat, user_id)
-    if row is None:
-        row = UserGitHubPat(user_id=user_id)
-        session.add(row)
-    row.token_enc = crypto.encrypt(raw_token)
-    row.token_type = identity.token_type
-    row.github_login = identity.user.login
-    row.scopes = ",".join(identity.scopes) or None
-    row.updated_at = utcnow()
+    now = utcnow()
+    values: dict[str, Any] = {
+        "user_id": user_id,
+        "token_encrypted": crypto.encrypt(raw_token),
+        "token_type": identity.token_type,
+        "github_login": identity.user.login,
+        "scopes": ",".join(identity.scopes) or None,
+        "updated_at": now,
+    }
+    # Two concurrent PUTs for a user without a stored PAT must not race on the primary key: the upsert
+    # updates the row the other request inserted instead of raising IntegrityError.
+    insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
+    await session.execute(
+        insert(UserGitHubPat)
+        .values(**values)
+        .on_conflict_do_update(
+            index_elements=["user_id"],
+            set_={key: values[key] for key in ("token_encrypted", "token_type", "github_login", "scopes", "updated_at")},
+        )
+    )
     await session.commit()
-    return _read(row)
+    return GitHubPatRead(
+        configured=True,
+        token_type=identity.token_type,
+        github_login=identity.user.login,
+        scopes=list(identity.scopes),
+        updated_at=now,
+    )
 
 
 async def delete_for(session: AsyncSession, user_id: uuid.UUID) -> None:
