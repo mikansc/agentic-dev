@@ -134,6 +134,12 @@ describe('TemplateEditor (formulário visual)', () => {
     expect(screen.queryByText('description refused')).not.toBeInTheDocument();
   });
 
+  it('shows the 409 conflict on the name field when creating', () => {
+    renderEditor({ error: apiError(409, { code: 'conflict', detail: 'já existe' }) });
+
+    expect(screen.getByText('Já existe um template com esse nome.')).toBeInTheDocument();
+  });
+
   it('blocks saving locally when required fields are missing', async () => {
     const { onSave } = renderEditor();
 
@@ -211,6 +217,75 @@ describe('TemplateEditor (aba JSON)', () => {
     expect(screen.getByLabelText('Nome do template *')).toHaveValue('api template');
     expect(screen.getByLabelText('Descrição do template')).toHaveValue('Template descrito no JSON.');
     expect(screen.getByLabelText('Caminho do arquivo *')).toHaveValue('README.md');
+  });
+
+  it('preserves parameters, files and project defaults from the JSON back to the form', async () => {
+    const template = makeRepoTemplate({
+      is_builtin: false,
+      definition: {
+        parameters: [
+          {
+            name: 'service',
+            type: 'string',
+            label: 'Serviço',
+            description: null,
+            required: true,
+            default: 'api',
+            options: null,
+          },
+          {
+            name: 'flag',
+            type: 'boolean',
+            label: null,
+            description: null,
+            required: false,
+            default: null,
+            options: null,
+          },
+        ],
+        files: { 'README.md': '# {{project_name}}\n' },
+        project_defaults: { default_branch: 'develop', worktree_setup_command: 'npm ci', adr_dir: 'docs/adr' },
+      },
+    });
+    renderEditor({ template });
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+    const json = screen.getByLabelText('JSON do template') as HTMLTextAreaElement;
+    const parsed = JSON.parse(json.value);
+    parsed.description = 'Alterado no JSON';
+    parsed.definition.project_defaults.adr_dir = 'docs/decisoes';
+    fireEvent.change(json, { target: { value: JSON.stringify(parsed, null, 2) } });
+
+    await user.click(screen.getByRole('tab', { name: 'Formulário' }));
+
+    expect(screen.getByLabelText('Descrição do template')).toHaveValue('Alterado no JSON');
+    expect(screen.getAllByLabelText('Nome do parâmetro *').map((input) => (input as HTMLInputElement).value)).toEqual([
+      'service',
+      'flag',
+    ]);
+    expect(
+      screen.getAllByLabelText('Tipo do parâmetro').map((select) => (select as HTMLSelectElement).value),
+    ).toEqual(['string', 'boolean']);
+    expect(screen.getAllByLabelText('Valor padrão')[1]).toHaveValue('');
+    expect(screen.getByLabelText('Caminho do arquivo *')).toHaveValue('README.md');
+    expect(screen.getByLabelText('Branch padrão')).toHaveValue('develop');
+    expect(screen.getByLabelText('Comando de setup do worktree')).toHaveValue('npm ci');
+    expect(screen.getByLabelText('Diretório de ADRs')).toHaveValue('docs/decisoes');
+  });
+
+  it('blocks the return to the form when the JSON has an unknown key', async () => {
+    renderEditor();
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }));
+    fireEvent.change(screen.getByLabelText('JSON do template'), {
+      target: { value: JSON.stringify({ ...payload, extra: true }, null, 2) },
+    });
+
+    expect(screen.getByText(/conhecido\(s\) no JSON: "extra"/)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Formulário' }));
+
+    expect(screen.getByRole('tab', { name: 'JSON' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/conhecido\(s\) no JSON: "extra"/)).toBeInTheDocument();
   });
 
   it('blocks the return to the assisted form while the JSON is invalid', async () => {
