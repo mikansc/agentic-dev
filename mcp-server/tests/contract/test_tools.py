@@ -1186,6 +1186,7 @@ async def test_create_project_from_template_returns_the_creation_with_runner_set
             "repository": {"full_name": "acme/demo", "private": True},
             "warnings": [{"code": "branch_rename", "detail": "Branch renomeada"}],
             "runner_token": "proj_tok_SECRET",
+            "backend_only_field": {"internal": "não deve sair"},
         },
     )
     is_error, text = await call(mcp, "create_project_from_template", {"repo_name": "demo"})
@@ -1197,6 +1198,7 @@ async def test_create_project_from_template_returns_the_creation_with_runner_set
     assert result["warnings"] == [{"code": "branch_rename", "detail": "Branch renomeada"}]
     assert "Tokens de acesso" in result["runner_setup"]
     assert "proj_tok_SECRET" not in text and "runner_token" not in text
+    assert "backend_only_field" not in text
 
 
 async def test_create_project_from_template_schema_defaults_and_descriptions(mcp: Client) -> None:

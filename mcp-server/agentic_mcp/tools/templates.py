@@ -97,4 +97,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "parameters": parameters or {},
         }
         result: dict[str, Any] = await client.post("/projects/from-template", json=body)
-        return {**result, "runner_setup": RUNNER_SETUP}
+        # Allowlist: a new field from the backend never reaches the assistant without an explicit decision.
+        return {
+            "project": result.get("project"),
+            "repository": result.get("repository"),
+            "warnings": result.get("warnings", []),
+            "runner_setup": RUNNER_SETUP,
+        }
