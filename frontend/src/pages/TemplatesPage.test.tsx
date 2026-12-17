@@ -7,9 +7,8 @@ import {
   makeProject,
   makeRepoOptions,
   makeRepoTemplate,
-  renderWithProviders,
-  setupUser,
-} from '../test/utils';
+} from '../test/factories';
+import { renderWithProviders, setupUser } from '../test/utils';
 import type { ProjectFromTemplateResult, RepoTemplate } from '../types/api';
 import { TemplatesPage } from './TemplatesPage';
 
@@ -478,6 +477,108 @@ describe('TemplatesPage', () => {
       'href',
       'https://github.com/apps/agentic-dev/installations/new',
     );
+  });
+
+  it('blocks the submission when a required template parameter is empty', async () => {
+    vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), PARAMETER_TEMPLATE]);
+    const create = vi.spyOn(api, 'createProjectFromTemplate');
+    renderPage();
+
+    await user.click(await screen.findByRole('option', { name: /serviço HTTP/i }));
+    await user.clear(await screen.findByLabelText(/serviço \*/i));
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(screen.getByText('Campo obrigatório.')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('sends the selected organization as the owner of the repository', async () => {
+    const create = vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(makeResult());
+    renderPage();
+
+    await user.click(await screen.findByRole('radio', { name: /@acme/i }));
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ owner: 'acme', repo_name: 'widgets' })),
+    );
+  });
+
+  it('shows the fallback text when the template files commit fails', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockResolvedValue(
+      makeResult({ warnings: [{ code: 'template_files_commit_failed', detail: '' }] }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(
+      await screen.findByText('O repositório foi criado, mas os arquivos do template não foram enviados.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the link error when linking the existing repository fails', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, {
+        code: 'repo_already_exists',
+        detail: 'Já existe um repositório com este nome.',
+        existing_repo: EXISTING_REPO,
+      }),
+    );
+    vi.spyOn(api, 'createProject').mockRejectedValue(
+      apiError(403, { code: 'repo_access_denied', detail: 'O app não vê este repositório.' }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    await user.click(await screen.findByRole('button', { name: 'Vincular repositório existente' }));
+
+    expect(await screen.findByText('Repositório fora do alcance do GitHub App')).toBeInTheDocument();
+  });
+
+  it('offers GitHub reauthorization when the creation authorization expired', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, { code: 'github_authorization_required', detail: 'Reautorize o GitHub.' }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText('Sua autorização do GitHub expirou ou foi revogada.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Reautorize o GitHub' }).getAttribute('href')).toContain('next=');
+  });
+
+  it('offers GitHub reauthorization when the owners payload requires it', async () => {
+    vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(
+      makeGitHubOwnerList({ github_authorization_required: true }),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText('Reautorize o GitHub para listar as organizações com o app instalado.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Reautorize o GitHub' })).toBeInTheDocument();
+  });
+
+  it('explains when the repository options came from the fallback catalog', async () => {
+    vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions({ source: 'fallback' }));
+    renderPage();
+
+    expect(await screen.findByText(/catálogo de reserva/i)).toBeInTheDocument();
+  });
+
+  it('shows the loading states while templates and owners are pending', () => {
+    vi.spyOn(api, 'listRepoTemplates').mockReturnValue(new Promise<never>(() => {}));
+    vi.spyOn(api, 'listGitHubOwners').mockReturnValue(new Promise<never>(() => {}));
+    renderPage();
+
+    expect(screen.getByText('Carregando templates…')).toBeInTheDocument();
+    expect(screen.getByText('Carregando donos do GitHub…')).toBeInTheDocument();
   });
 
   it('sets the tab title', async () => {
