@@ -69,7 +69,17 @@ describe('TokensPage', () => {
     vi.spyOn(api, 'listTokens').mockReturnValue(new Promise(() => {}));
     renderWithProviders(<TokensPage />);
 
-    expect(screen.getByRole('status')).toHaveTextContent('Carregando…');
+    // The PAT section also loads at mount; the tokens list is the one still pending here.
+    expect(screen.getAllByRole('status').map((node) => node.textContent)).toContain('Carregando…');
+  });
+
+  it('announces the PAT loading state', async () => {
+    vi.spyOn(api, 'listTokens').mockResolvedValue([]);
+    vi.mocked(api.getGitHubPat).mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<TokensPage />);
+
+    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
+    expect(screen.getByRole('status')).toHaveTextContent('Carregando token pessoal…');
   });
 
   it('lists tokens with their state, expiry and last use', async () => {
@@ -260,6 +270,9 @@ describe('TokensPage', () => {
     expect(await screen.findByText('Não configurado')).toBeInTheDocument();
     expect(document.getElementById('github-pat')).toBeInTheDocument();
     const input = screen.getByLabelText('Token pessoal do GitHub');
+    // Password managers ignore autocomplete="off"; a neutral name and new-password keep them away.
+    expect(input).toHaveAttribute('autocomplete', 'new-password');
+    expect(input).toHaveAttribute('name', 'github-pat');
     await user.type(input, 'ghp_secretValue');
     await user.click(screen.getByRole('button', { name: 'Salvar token' }));
 

@@ -22,4 +22,4 @@ class UserGitHubPat(Timestamps, Base):
     token_enc: Mapped[str] = mapped_column("token_encrypted", Text)
     token_type: Mapped[str] = mapped_column(String(20), default="classic", server_default="classic")
     github_login: Mapped[str | None] = mapped_column(String(100), default=None)
-    scopes: Mapped[str | None] = mapped_column(String(200), default=None)
+    scopes: Mapped[str | None] = mapped_column(Text, default=None)

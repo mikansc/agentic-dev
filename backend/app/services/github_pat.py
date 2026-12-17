@@ -9,8 +9,10 @@ permissions are only enforced by GitHub when the token is used; the UI asks for 
 """
 
 import uuid
+from typing import Any
 
 from sqlalchemy import delete as sql_delete
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
@@ -22,7 +24,6 @@ from app.services.github_client import GitHubTokenRevokedError, get_github_clien
 
 # `repo` creates the repository; `delete_repo` compensates a provisioning that failed after it existed (#338).
 REQUIRED_CLASSIC_SCOPES = ("repo", "delete_repo")
-SCOPES_MAX = 200
 
 
 def _scopes(raw: str | None) -> list[str]:
@@ -65,27 +66,53 @@ async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> Git
         raise GitHubPatInvalidError(
             "GitHub refused this token. Check that it exists, has not expired and was copied whole."
         ) from None
-    if user.github_id is not None and identity.user.id != user.github_id:
-        raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
-    if user.github_id is None and (user.github_login or "").casefold() != identity.user.login.casefold():
-        raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
+    if user.github_id is not None:
+        if identity.user.id != user.github_id:
+            raise GitHubPatInvalidError(
+                "This token belongs to another GitHub account. Use a token from your own account."
+            )
+    elif not user.github_login:
+        raise GitHubPatInvalidError(
+            "Your account is not linked to a GitHub account yet. Sign in with GitHub before saving a personal token."
+        )
+    elif user.github_login.casefold() != identity.user.login.casefold():
+        raise GitHubPatInvalidError(
+            "This token belongs to another GitHub account. Use a token from your own account."
+        )
     missing = [scope for scope in REQUIRED_CLASSIC_SCOPES if scope not in identity.scopes]
     if identity.token_type == "classic" and missing:
         raise GitHubPatInvalidError(
             "A Classic token needs the 'repo' and 'delete_repo' scopes. Create one with both scopes, or use "
             "a fine-grained token with repository administration permission."
         )
-    row = await session.get(UserGitHubPat, user_id)
-    if row is None:
-        row = UserGitHubPat(user_id=user_id)
-        session.add(row)
-    row.token_enc = crypto.encrypt(raw_token)
-    row.token_type = identity.token_type
-    row.github_login = identity.user.login
-    row.scopes = ",".join(identity.scopes)[:SCOPES_MAX] or None
-    row.updated_at = utcnow()
+    now = utcnow()
+    values: dict[str, Any] = {
+        "user_id": user_id,
+        "token_encrypted": crypto.encrypt(raw_token),
+        "token_type": identity.token_type,
+        "github_login": identity.user.login,
+        "scopes": ",".join(identity.scopes) or None,
+        "updated_at": now,
+    }
+    # Two concurrent PUTs for a user without a stored PAT must not race on the primary key: the upsert
+    # updates the row the other request inserted instead of raising IntegrityError.
+    insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
+    await session.execute(
+        insert(UserGitHubPat)
+        .values(**values)
+        .on_conflict_do_update(
+            index_elements=["user_id"],
+            set_={key: values[key] for key in ("token_encrypted", "token_type", "github_login", "scopes", "updated_at")},
+        )
+    )
     await session.commit()
-    return _read(row)
+    return GitHubPatRead(
+        configured=True,
+        token_type=identity.token_type,
+        github_login=identity.user.login,
+        scopes=list(identity.scopes),
+        updated_at=now,
+    )
 
 
 async def delete_for(session: AsyncSession, user_id: uuid.UUID) -> None:

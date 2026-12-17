@@ -117,6 +117,9 @@ def test_docs_can_be_turned_off(docs_off: TestClient, path: str) -> None:
 def test_document_describes_the_api(schema: dict[str, Any]) -> None:
     assert schema["info"]["version"] == API_VERSION
     assert "agd_pat_" in schema["info"]["description"]
+    # Both session-only families are documented: tokens and the personal GitHub PAT (D2).
+    assert "/api/v1/tokens*" in schema["info"]["description"]
+    assert "/api/v1/me/github-pat" in schema["info"]["description"]
     tags = {tag["name"] for tag in schema["tags"]}
     used = {tag for path in schema["paths"].values() for operation in path.values() for tag in operation["tags"]}
     assert used <= tags
