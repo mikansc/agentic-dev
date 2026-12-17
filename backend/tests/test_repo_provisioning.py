@@ -18,6 +18,7 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
@@ -311,6 +312,46 @@ def test_org_permission_error_while_committing_is_reported(
     assert raised.value.code == "github_app_permission_missing"
     assert deleted.calls.call_count == 1
     assert deleted.calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
+    assert project_count() == 0
+
+
+def test_persistence_failure_removes_the_created_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git_routes(github, "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def failing_create(session: AsyncSession, *args: Any, **kwargs: Any) -> None:
+        # A real persistence failure: the flush violates NOT NULL and leaves the session needing a rollback.
+        session.add(Project(name=None, repo_url=None))  # type: ignore[arg-type]
+        await session.flush()
+
+    monkeypatch.setattr(repo_provisioning.projects, "create_project", failing_create)
+
+    with pytest.raises(IntegrityError):
+        provision(request(owner=None))
+
+    assert deleted.calls.call_count == 1
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {PAT}"
+    assert project_count() == 0
+
+
+def test_failed_cleanup_keeps_the_original_error(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    authorize_app()
+    create_route(github, "/orgs/acme/repos", "acme/widgets")
+    git = git_routes(github, "acme/widgets")
+    git["tree"].mock(return_value=httpx.Response(403, json={"message": "Forbidden"}))
+    github.delete(f"{API}/repos/acme/widgets").mock(return_value=httpx.Response(500))
+
+    with pytest.raises(GitHubAppPermissionError) as raised:
+        provision(request(owner="acme"))
+
+    # The cleanup is best effort: GitHub refusing the deletion never replaces the original failure.
+    assert raised.value.code == "github_app_permission_missing"
     assert project_count() == 0
 
 

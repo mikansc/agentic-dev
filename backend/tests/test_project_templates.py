@@ -12,12 +12,13 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
 from app.models import Project, UserGitHubPat
 from app.models.mixins import utcnow
-from app.services import github_auth
+from app.services import github_auth, repo_provisioning
 from app.services.github_client import GitHubTokens
 from tests.conftest import get_user, run_db
 
@@ -360,6 +361,50 @@ def test_commit_failure_still_returns_201_and_its_warning(
     assert body["warnings"][0]["detail"]
     assert body["project"]["repo_url"] == "https://github.com/admin/widgets"
     assert len(client.get("/api/v1/projects").json()) == 1
+
+
+def test_org_permission_error_on_commit_removes_the_created_repository(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    authorize_app()
+    create_route(github, "/orgs/acme/repos", "acme/widgets")
+    git = git_routes(github, "acme/widgets")
+    git["tree"].mock(return_value=httpx.Response(403, json={"message": "Forbidden"}))
+    deleted = github.delete(f"{API}/repos/acme/widgets").mock(return_value=httpx.Response(204))
+
+    response = client.post(FROM_TEMPLATE, json={"repo_name": "widgets", "owner": "acme"})
+
+    assert response.status_code == 403, response.text
+    body = response.json()
+    assert body["code"] == "github_app_permission_missing"
+    assert body["install_url"]
+    assert deleted.calls.call_count == 1
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
+    assert client.get("/api/v1/projects").json() == []
+
+
+def test_persistence_failure_removes_the_created_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    git_routes(github, "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    async def failing_create(session: AsyncSession, *args: Any, **kwargs: Any) -> None:
+        # A real persistence failure: the flush violates NOT NULL and leaves the session needing a rollback.
+        session.add(Project(name=None, repo_url=None))  # type: ignore[arg-type]
+        await session.flush()
+
+    monkeypatch.setattr(repo_provisioning.projects, "create_project", failing_create)
+
+    # TestClient re-raises the server error: the compensation has already run when it does.
+    with pytest.raises(IntegrityError):
+        client.post(FROM_TEMPLATE, json={"repo_name": "widgets"})
+
+    assert deleted.calls.call_count == 1
+    assert deleted.calls.last.request.headers["authorization"] == f"Bearer {PAT}"
+    assert client.get("/api/v1/projects").json() == []
 
 
 def test_repo_options_endpoint_uses_the_catalog(client: TestClient, github: respx.MockRouter) -> None:
