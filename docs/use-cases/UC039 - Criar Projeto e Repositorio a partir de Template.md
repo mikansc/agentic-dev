@@ -32,14 +32,15 @@
 - **Em caso de falha:**
   - Se a criação do repositório falhar, nenhum projeto é persistido.
   - Se o repositório já existir, a operação é abortada com `409 repo_already_exists` e nenhum projeto é criado.
-  - Se a falha ocorrer **após** a criação do repositório (commit dos arquivos ou acesso do App), o projeto é persistido com seus `project_defaults` e a resposta traz `warnings` estruturados; não há rollback do repositório remoto (D4, RF-09).
+  - O projeto é persistido quando a falha após a criação do repositório gera apenas `warnings` (`template_files_commit_failed`, `branch_rename_failed` ou `github_app_access_missing`); não há rollback do repositório remoto (D4, RF-09).
+  - Falhas de permissão do App durante o commit dos arquivos (`403 github_app_permission_missing`) não criam o projeto: a transação é desfeita e o repositório criado é removido em best-effort (RF-08, D22).
 
 ## 5. Fluxo Principal
 1. O usuário abre **Templates** pela navegação do shell, pela paleta de comandos ou pelo atalho **Criar a partir de um template** no `ProjectForm`; o rascunho do formulário é preservado ao navegar (D10).
 2. Na aba **Criar projeto**, o frontend consulta `GET /api/v1/repo-templates` e `GET /api/v1/github/owners`; a lista de donos traz a conta pessoal (com status `pat_configured`) e as organizações onde o App está instalado, além de `install_url` e `github_authorization_required`.
 3. O usuário escolhe o template no `TemplateCatalog` (o embutido `"em branco"` é o padrão) e o dono no `OwnerSelector` (conta pessoal ou organização).
 4. O usuário preenche o nome do repositório, o nome do projeto (opcional; padrão igual ao do repositório), a descrição, `.gitignore` e licença opcionais, e os parâmetros declarados pelo template; o frontend consulta `GET /api/v1/github/repo-options` para popular `.gitignore` e licenças.
-5. O frontend valida o nome do repositório (`[A-Za-z0-9_.-]`, sem `.`/`..`) e os parâmetros obrigatórios, e envia `POST /api/v1/projects/from-template` com `template_id` (ou `template_name`), `owner`, `repo_name`, `project_name`, `description`, `gitignore_template`, `license_template`, `parameters` e `project_defaults` opcional.
+5. O frontend valida o nome do repositório (`[A-Za-z0-9_.-]`, sem `.`/`..`) e os parâmetros obrigatórios, e envia `POST /api/v1/projects/from-template` com `template_id` (ou `template_name`), `owner`, `repo_name`, `project_name`, `description`, `gitignore_template`, `license_template` e `parameters`; a UI web não envia `project_defaults` e herda os padrões do template. O backend aceita `project_defaults` opcional como override para chamadas de API/MCP.
 6. O backend resolve o template por `template_id` ou `template_name` (mutuamente exclusivos; omitidos, usa `"em branco"`), renderiza `files` e `project_defaults` com as variáveis `{{repo_name}}`, `{{owner}}`, `{{project_name}}`, `{{description}}`, `{{default_branch}}` e os parâmetros declarados.
 7. O backend roteia a criação pelo dono: conta pessoal (owner omitido ou igual ao login do usuário) usa o PAT em `POST /user/repos`; organização usa o token user-to-server do GitHub App em `POST /orgs/{owner}/repos`.
 8. O backend aplica a branch padrão e grava todos os arquivos do template em um único commit pela Git Data API (`ref -> commit -> tree(base_tree) -> commit -> update ref`), com retry curto para a propagação do `auto_init`.
@@ -71,7 +72,8 @@
 | `409 repo_already_exists` | O dono já possui repositório com o nome informado | Aborta sem criar projeto; inclui `existing_repo` quando o token consegue vê-lo. |
 | `409 github_pat_required` | Dono pessoal sem PAT configurado | Retorna "Configure um token pessoal do GitHub para criar repositórios na sua conta"; a UI oferece **Configurar token pessoal**. |
 | `403 github_app_permission_missing` | Instalação do App sem permissão de criar repositórios ou gravar arquivos | Retorna `install_url` para revisar as permissões; nenhum projeto é criado. |
-| `409 github_authorization_required` | Autorização OAuth do GitHub ausente ou revogada ao listar organizações/criar em organização | Solicita reautorização (`GitHubReauthorize`); a conta pessoal continua visível quando aplicável. |
+| `200` com `github_authorization_required=true` | Autorização OAuth do GitHub ausente ou revogada ao listar donos | `GET /api/v1/github/owners` não falha: devolve a conta pessoal e o flag `github_authorization_required=true` para a UI solicitar reautorização. |
+| `409 github_authorization_required` | Criação em organização sem autorização OAuth válida | Solicita reautorização (`GitHubReauthorize`); nenhum repositório nem projeto é criado. |
 | `422 validation_error` | Template inexistente, `template_id` e `template_name` simultâneos, parâmetro desconhecido/obrigatório ausente, tipo/opção inválido, `repo_name`, `owner` ou `default_branch` fora do padrão | Rejeita o payload sem criar repositório nem projeto; erros por campo em `loc`/`msg`. |
 | `503 github_unavailable` | Falha, rate limit ou indisponibilidade da API do GitHub | Informa indisponibilidade temporária; a UI permite tentar novamente sem perder o formulário. |
 | `201` com `warnings` | Falha parcial após criar o repositório (`template_files_commit_failed`, `branch_rename_failed`, `github_app_access_missing`) | Projeto e repositório permanecem criados; a UI exibe **Projeto criado com avisos** antes do redirect. |
@@ -81,7 +83,7 @@
 - **RN02:** O dono decide a credencial: `owner` omitido ou igual ao `github_login` do usuário usa o PAT pessoal em `POST /user/repos`; qualquer outro `owner` é tratado como organização e usa o token do GitHub App em `POST /orgs/{owner}/repos` (D3).
 - **RN03:** Todos os arquivos do template são gravados em um único commit atômico via Git Data API; falhas intermediárias não deixam o repositório com arquivos parcialmente aplicados (D4).
 - **RN04:** A branch padrão final é `project_defaults.default_branch`, sobreponível por `project_defaults` no payload; se a renomeação falhar, o projeto é criado com a branch inicial e o aviso `branch_rename_failed`.
-- **RN05:** O projeto é criado mesmo quando o commit dos arquivos ou o acesso do App falham após a criação do repositório; esses casos viram `warnings` estruturados e não são rollback (RF-09).
+- **RN05:** O projeto é persistido quando a falha após a criação do repositório vira `warning` (`template_files_commit_failed`, `branch_rename_failed` ou `github_app_access_missing`); exceção: `403 github_app_permission_missing` no commit dos arquivos aborta sem criar o projeto e desfaz a transação, com remoção best-effort do repositório (RF-08, RF-09, D22).
 - **RN06:** O template é resolvido por `template_id` **ou** `template_name`, nunca ambos; ausência de ambos usa o embutido `"em branco"`. Template inexistente é `422 validation_error`, não `404`.
 - **RN07:** Parâmetros desconhecidos, obrigatórios ausentes, valores de tipo incorreto ou fora das opções de um `select` são recusados com `422` antes de qualquer chamada ao GitHub.
 - **RN08:** O `repo_name` segue as regras do GitHub (`[A-Za-z0-9_.-]`, até 100 caracteres) e o `owner` precisa ser um login válido (`[A-Za-z0-9-]`, até 100 caracteres).

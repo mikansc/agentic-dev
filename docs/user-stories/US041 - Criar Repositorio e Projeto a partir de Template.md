@@ -51,7 +51,7 @@
 - **RN05:** O projeto é criado mesmo com falha parcial após a criação do repositório; não há rollback do repositório remoto, e os avisos são retornados na resposta.
 
 ## 6. Cenários de Borda e Segurança
-- **CB01 - PAT ausente ou inválido:** `409 github_pat_required` ou `422 github_pat_invalid` orientam a configurar/atualizar o token em `/settings/tokens#github-pat`, sem criar registros.
+- **CB01 - PAT ausente ou recusado:** sem PAT configurado, a criação retorna `409 github_pat_required`; um PAT armazenado que o GitHub recusa não produz `422 github_pat_invalid` neste fluxo: a chamada ao GitHub falha e a criação é abortada sem registros (o GitHub 403 vira `403 github_pat_permission_missing`; um 401 de token inválido/revogado chega como falha interna genérica de autenticação). Em ambos os casos, a correção é refazer o cadastro em `/settings/tokens#github-pat` (UC040).
 - **CB02 - Permissão do App ausente:** `403 github_app_permission_missing` informa as permissões necessárias e o `install_url`; nenhum projeto é criado.
 - **CB03 - GitHub indisponível ou rate limit:** `503 github_unavailable` permite tentar novamente sem perder os valores preenchidos.
 - **CB04 - Parâmetros inválidos:** Parâmetro desconhecido, obrigatório ausente, tipo incorreto ou opção fora do `select` retorna `422` antes de criar o repositório.
