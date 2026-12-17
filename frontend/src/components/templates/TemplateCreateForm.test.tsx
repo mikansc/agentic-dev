@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { screen, waitFor } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
 import type { RepoTemplate } from '../../types/api';
@@ -69,11 +70,29 @@ function renderForm(initial: RepoTemplate = TEMPLATE, updated: RepoTemplate = RE
   });
 }
 
-function renderFormOnly() {
+function renderFormOnly(client?: QueryClient) {
   return renderWithProviders(
     <TemplateCreateForm templates={[TEMPLATE]} owners={makeGitHubOwnerList()} />,
-    { route: '/templates', path: '/templates' },
+    { route: '/templates', path: '/templates', client },
   );
+}
+
+/**
+ * Tracks mutation resets through the observer detach emitted by React Query.
+ *
+ * The rendering branch already hides residual `repo_already_exists` and `linkExisting` errors,
+ * so asserting the DOM alone would stay green even without `create.reset()`/`linkExisting.reset()`
+ * in `clearConflict`. Watching `observerRemoved` proves the stale mutation state was discarded.
+ */
+function trackMutationResets(client: QueryClient) {
+  const resetMutationIds: number[] = [];
+  const unsubscribe = client.getMutationCache().subscribe((event) => {
+    if (event.type === 'observerRemoved') resetMutationIds.push(event.mutation.mutationId);
+  });
+  return {
+    resetMutationIds,
+    stop: unsubscribe,
+  };
 }
 
 const EXISTING_REPO = {
@@ -142,15 +161,17 @@ describe('TemplateCreateForm residual 409', () => {
   it('discards the conflict and the mutation error when the repository name changes', async () => {
     const user = setupUser();
     vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(conflict());
-    renderFormOnly();
+    const { client } = renderFormOnly();
 
     const repoName = await screen.findByLabelText(/nome do repositório/i);
     await user.type(repoName, 'widgets');
     await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
     expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
 
+    const resets = trackMutationResets(client);
     await user.type(repoName, '-2');
 
+    await waitFor(() => expect(resets.resetMutationIds).toHaveLength(1));
     expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
     expect(screen.queryByText('Não foi possível criar o projeto')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -159,14 +180,16 @@ describe('TemplateCreateForm residual 409', () => {
   it('discards the conflict and the mutation error when the owner changes', async () => {
     const user = setupUser();
     vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(conflict());
-    renderFormOnly();
+    const { client } = renderFormOnly();
 
     await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
     await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
     expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
 
+    const resets = trackMutationResets(client);
     await user.click(screen.getByRole('radio', { name: /@acme/i }));
 
+    await waitFor(() => expect(resets.resetMutationIds).toHaveLength(1));
     expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
     expect(screen.queryByText('Não foi possível criar o projeto')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -178,7 +201,7 @@ describe('TemplateCreateForm residual 409', () => {
     vi.spyOn(api, 'createProject').mockRejectedValue(
       apiError(403, { code: 'repo_access_denied', detail: 'O app não vê este repositório.' }),
     );
-    renderFormOnly();
+    const { client } = renderFormOnly();
 
     const repoName = await screen.findByLabelText(/nome do repositório/i);
     await user.type(repoName, 'widgets');
@@ -186,8 +209,10 @@ describe('TemplateCreateForm residual 409', () => {
     await user.click(await screen.findByRole('button', { name: 'Vincular repositório existente' }));
     expect(await screen.findByText('Repositório fora do alcance do GitHub App')).toBeInTheDocument();
 
+    const resets = trackMutationResets(client);
     await user.type(repoName, '-2');
 
+    await waitFor(() => expect(resets.resetMutationIds).toHaveLength(2));
     expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
     expect(screen.queryByText('Repositório fora do alcance do GitHub App')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
