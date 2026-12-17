@@ -235,7 +235,8 @@ def test_stats_keep_the_real_clone_path_when_the_runner_reports_it(client: TestC
 
 def _credentialed_url(user: str, token: str, host: str, path: str) -> str:
     """Builds a URL carrying credentials at runtime, so no credential-looking literal sits in the source."""
-    return f"https://{user}:{token}@{host}/{path}"
+    userinfo = ":".join((user, token))
+    return f"https://{userinfo}@{host}/{path}"
 
 
 @pytest.mark.parametrize(
