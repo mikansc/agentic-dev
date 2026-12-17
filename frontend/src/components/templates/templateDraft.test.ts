@@ -138,6 +138,24 @@ describe('template editor conversion', () => {
     );
   });
 
+  it('rejects unknown keys at every level instead of discarding them', () => {
+    const parse = (payload: object) => parseTemplateJson(JSON.stringify(payload));
+
+    expect(parse({ name: 'x', extra: 1, definition: {} }).error).toMatch(
+      /conhecido\(s\) no JSON: "extra"/,
+    );
+    expect(
+      parse({ name: 'x', definition: { parameters: [], files: {}, project_defaults: {}, extra: true } }).error,
+    ).toMatch(/conhecido\(s\) em "definition": "extra"/);
+    expect(
+      parse({ name: 'x', definition: { project_defaults: { adr_dir: 'docs/adr', extra: true } } }).error,
+    ).toMatch(/project_defaults": "extra"/);
+    expect(
+      parse({ name: 'x', definition: { parameters: [{ name: 'p', type: 'string', extra: true }] } }).error,
+    ).toMatch(/no parâmetro "p": "extra"/);
+    expect(parse({ name: 'x', z: 1, a: 2, definition: {} }).error).toMatch(/"z", "a"/);
+  });
+
   it('reports invalid JSON and shape errors inline', () => {
     expect(parseTemplateJson('{ "name": ').error).toMatch(/JSON inválido/);
     expect(parseTemplateJson('[]').error).toMatch(/precisa ser um objeto/);
