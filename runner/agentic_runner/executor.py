@@ -63,7 +63,14 @@ from agentic_runner.harnesses.claude import (
 from agentic_runner.harnesses.registry import get_adapter
 from agentic_runner.ids import canonical_project_id
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
-from agentic_runner.repos import is_clone, locate_clone, normalize_remote, repo_name
+from agentic_runner.repos import (
+    clone_destination,
+    is_clone,
+    locate_clone,
+    normalize_remote,
+    repo_name,
+    same_path,
+)
 from agentic_runner.sleep_inhibitor import SleepInhibitor, create_sleep_inhibitor
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
@@ -536,6 +543,9 @@ class Executor:
         self._cards: dict[str, tuple[str, str]] = {}
         # Project of each running job (v11): lets a CLONE_DELETE see the jobs that block it.
         self._project_of: dict[str, str] = {}
+        # Destination clone (`<root>/<repo>`) of each running job (v11): a deletion of that folder is blocked
+        # even when it names another project, since two projects may share the same clone (D9).
+        self._clone_of: dict[str, Path] = {}
         self.supersede_timeout = SUPERSEDE_TIMEOUT
         # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
         self.on_jobs_change: Callable[[], None] = lambda: None
@@ -688,10 +698,32 @@ class Executor:
                 jobs.append({"job_id": job_id, "kind": info["kind"], "label": info["label"]})
         return jobs
 
+    def active_jobs_at(self, clone: Path | None) -> list[dict[str, str]]:
+        """Running jobs whose destination clone is `clone`, whatever their project (v11, D4/D9).
+
+        `<root>/<repo>` is not unique per project: two projects may share the same clone, so the jobs of the
+        other project using that folder must block a deletion too."""
+        if clone is None:
+            return []
+        jobs: list[dict[str, str]] = []
+        for job_id in self._tasks:
+            if not same_path(self._clone_of.get(job_id), clone):
+                continue
+            info = self._described.get(job_id)
+            if info is not None:
+                jobs.append({"job_id": job_id, "kind": info["kind"], "label": info["label"]})
+        return jobs
+
     def discover_turn_active(self, project_id: str) -> bool:
         """Whether a discover turn is reading the project's worktree (v11): it blocks the deletion too."""
         worktree = self._worktrees.get(canonical_project_id(project_id))
         return worktree is not None and worktree.active > 0
+
+    def discover_turn_at(self, clone: Path | None) -> bool:
+        """Whether a discover turn is reading a worktree of `clone`, whatever its project (v11, D5)."""
+        if clone is None:
+            return False
+        return any(worktree.active > 0 and same_path(worktree.origin, clone) for worktree in self._worktrees.values())
 
     async def known_clone(self, project_id: str) -> Path | None:
         """The project's clone known from a job or a worktree left on disk; None when nothing is known (D11)."""
@@ -725,6 +757,7 @@ class Executor:
         target = job_target(message)
         logger.info("Job %s received: %s", job_id, target)
         raw_project_id = message.get("project_id")
+        clone = clone_destination(self.root_dir, str(message.get("repo_url") or ""))
         project_id: str | None = None
         if raw_project_id:
             try:
@@ -743,6 +776,8 @@ class Executor:
         self._tasks[job_id] = task
         if project_id is not None:
             self._project_of[job_id] = project_id
+        if clone is not None:
+            self._clone_of[job_id] = clone
         self._described[job_id] = describe_job(message)
         self._targets[job_id] = target
         task.add_done_callback(lambda _: self._job_done(job_id))
@@ -759,6 +794,7 @@ class Executor:
         self._described.pop(job_id, None)
         self._cards.pop(job_id, None)
         self._project_of.pop(job_id, None)
+        self._clone_of.pop(job_id, None)
         target = self._targets.pop(job_id, "?")
         logger.info("Job %s left the runner: %s (slots %d/%d)", job_id, target, self.slots.active, self.slots.limit)
         # Only running card and epic jobs hold slots: more taken slots than them means one leaked.

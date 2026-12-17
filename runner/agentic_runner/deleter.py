@@ -7,8 +7,9 @@ correlated CLONE_DELETE_RESULT. The rules, in order:
    built (an uppercase alias is the same inode on a case-insensitive filesystem); the clone is exactly
    `<root>/<repo>` and the worktrees are exactly `<data_dir>/worktrees/<project_id>` — a path that escapes
    its parent (symlink included) fails before anything is removed (RNF-02, RNF-03).
-2. Active jobs block the deletion, with or without `force`: card, epic and discover jobs of the project and a
-   clone of it still in flight (RF-03). The result lists the jobs.
+2. Active jobs block the deletion, with or without `force`: card, epic and discover jobs of the project, and
+   any job, discover turn or clone in flight using the same `<root>/<repo>` whatever its project, since two
+   projects may share a clone (RF-03, D5/D8/D9). The result lists the jobs.
 3. Without `force`, pending git state blocks it too (RF-04): a dirty clone or worktree, a branch whose commits
    are not on the remote, or a stash. `force` skips only this check (RF-05).
 4. The folders are removed in a thread (`asyncio.to_thread`), so heartbeats keep flowing (RNF-04). The
@@ -26,7 +27,7 @@ from typing import Any
 
 from agentic_runner.executor import Executor
 from agentic_runner.ids import canonical_project_id
-from agentic_runner.repos import normalize_remote, repo_name
+from agentic_runner.repos import clone_destination, normalize_remote, repo_name
 from agentic_runner.repo_stats import SizeMeter
 from agentic_runner.tools import git
 
@@ -59,6 +60,7 @@ class CloneDeleter:
         executor: Executor,
         is_cloning: Callable[[str], bool],
         destination_lock: Callable[[Path], asyncio.Lock],
+        is_cloning_at: Callable[[Path | None], bool] | None = None,
         sizes: SizeMeter | None = None,
     ) -> None:
         self.root_dir = root_dir
@@ -66,6 +68,9 @@ class CloneDeleter:
         self.executor = executor
         # Whether a clone of the project is still in flight (Cloner.is_active, v11).
         self.is_cloning = is_cloning
+        # Whether a clone into the same destination is in flight, whatever the project (Cloner.is_active_at,
+        # v11, D8): two projects may share `<root>/<repo>`.
+        self.is_cloning_at = is_cloning_at or (lambda _clone: False)
         # The Cloner's lock per destination folder (RF-22): a removal waits for a clone of the same folder.
         self.destination_lock = destination_lock
         # A measurement of the clone is dropped before it is removed (v11, D4); None keeps the caller's.
@@ -102,13 +107,18 @@ class CloneDeleter:
                 base, ERROR, message=f"Worktrees fora de {self.data_dir / 'worktrees'}: {project_id!r} recusado"
             )
 
-        jobs = self.executor.active_jobs_of(project_id)
-        if jobs or self.is_cloning(project_id) or self.executor.discover_turn_active(project_id):
+        # `project_id` and `repo_url` come from the same message, but the clone folder is not unique per
+        # project: jobs, discover turns and clones in flight of any project using the same `<root>/<repo>`
+        # block the deletion too (v11, D5/D9). They block even with `force`.
+        jobs = self._merge_jobs(self.executor.active_jobs_of(project_id), self.executor.active_jobs_at(clone))
+        cloning = self.is_cloning(project_id) or self.is_cloning_at(clone)
+        discover = self.executor.discover_turn_active(project_id) or self.executor.discover_turn_at(clone)
+        if jobs or cloning or discover:
             return self._result(
                 base,
                 BLOCKED_ACTIVE_JOBS,
                 active_jobs=jobs,
-                message=self._busy_message(jobs, project_id),
+                message=self._busy_message(jobs, cloning),
             )
 
         if not message.get("force"):
@@ -142,18 +152,23 @@ class CloneDeleter:
         return self._result(base, NOT_FOUND, message="O clone e as worktrees do projeto não existem nesta máquina")
 
     async def _resolve_clone(self, project_id: str, repo_url: str | None) -> tuple[Path | None, str | None]:
-        """The clone to delete, or the reason its path is refused (D10, D11). None when it is absent."""
+        """The clone to delete, or the reason its path is refused (D10, D11).
+
+        With `repo_url`, the expected `<root>/<repo>` is returned even when the folder is not there (D7): the
+        active-job checks by destination must see a job about to use that folder, and a missing folder is not
+        an error. Only without `repo_url` can the clone be unknown (None)."""
         if repo_url is not None:
             expected, name = normalize_remote(repo_url), repo_name(repo_url)
             if expected is None or name is None:
                 return None, f"URL de repositório inválida: {repo_url!r}"
-            path = self.root_dir / name
+            path = clone_destination(self.root_dir, repo_url)
+            assert path is not None
             if not _confined(path, self.root_dir):
                 return None, f"Caminho fora da pasta raiz recusado: {path}"
             if path.is_symlink():
                 return None, f"O caminho {path} é um link simbólico e não será removido"
             if not path.exists():
-                return None, None
+                return path, None
             if not path.is_dir() or not (path / ".git").exists():
                 return None, f"{path} não é um clone do git; nada foi removido"
             remote = await git.remote_url(path)
@@ -179,12 +194,28 @@ class CloneDeleter:
             return None
         return path
 
-    def _busy_message(self, jobs: list[dict[str, str]], project_id: str) -> str:
+    @staticmethod
+    def _merge_jobs(*groups: list[dict[str, str]]) -> list[dict[str, str]]:
+        """The jobs of every group, once each: the project's and those of another project using the clone."""
+        merged: dict[str, dict[str, str]] = {}
+        for group in groups:
+            for job in group:
+                merged.setdefault(job["job_id"], job)
+        return list(merged.values())
+
+    def _busy_message(self, jobs: list[dict[str, str]], cloning: bool) -> str:
         if jobs:
-            return "Há jobs ativos neste projeto: " + "; ".join(job["label"] for job in jobs)
-        if self.is_cloning(project_id):
-            return "Um clone deste projeto está em andamento; aguarde o fim e tente de novo."
-        return "Um turno de discover está lendo a worktree deste projeto."
+            return "Há jobs ativos neste projeto ou usando o mesmo clone: " + "; ".join(
+                job["label"] for job in jobs
+            )
+        if cloning:
+            return "Um clone deste projeto ou deste caminho está em andamento; aguarde o fim e tente de novo."
+        # The turn may belong to another project using the same clone (discover_turn_at): do not attribute it
+        # to the project named in the message.
+        return (
+            "Um turno de discover está lendo uma worktree deste projeto ou deste clone; "
+            "aguarde o fim e tente de novo."
+        )
 
     async def _git_issues(self, clone: Path | None, worktrees: Path) -> list[dict[str, Any]]:
         """Pending git state of the clone and of every worktree, in the CLONE_GIT_ISSUE shape (RF-04)."""

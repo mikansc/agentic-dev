@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.ids import canonical_project_id
-from agentic_runner.repos import is_clone, normalize_remote, repo_name
+from agentic_runner.repos import clone_destination, is_clone, normalize_remote, repo_name, same_path
 from agentic_runner.tools import git
 from agentic_runner.tools.process import terminate
 
@@ -186,6 +186,9 @@ class Cloner:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         # Project of each clone in flight (v11): a CLONE_DELETE of it must wait for the clone to end.
         self._project_of: dict[str, str] = {}
+        # Destination folder of each clone in flight (v11, D8): two projects may share the same clone, so a
+        # deletion is blocked by a clone into the same `<root>/<repo>`, whatever the project in the message.
+        self._dest_of: dict[str, Path] = {}
         # Startup and reconnections may clean at the same time: one cleanup at a time (D14).
         self._cleanup_lock = asyncio.Lock()
 
@@ -200,6 +203,12 @@ class Cloner:
         except ValueError:
             return False
         return project_id in self._project_of.values()
+
+    def is_active_at(self, dest: Path | None) -> bool:
+        """Whether a clone into `dest` is in flight, whatever its project (v11, D8)."""
+        if dest is None:
+            return False
+        return any(same_path(path, dest) for path in self._dest_of.values())
 
     def destination_lock(self, dest: Path) -> asyncio.Lock:
         """The lock of a destination folder, shared with the CloneDeleter (RF-22)."""
@@ -219,15 +228,20 @@ class Cloner:
         if request_id in self._tasks:
             logger.info("Clone %s already running: ignoring the repeated request", request_id)
             return None
-        task = asyncio.create_task(self._run(request_id, project_id, str(message.get("repo_url") or "")), name=f"clone-{request_id}")
+        repo_url = str(message.get("repo_url") or "")
+        task = asyncio.create_task(self._run(request_id, project_id, repo_url), name=f"clone-{request_id}")
         self._tasks[request_id] = task
         self._project_of[request_id] = project_id
+        dest = clone_destination(self.root_dir, repo_url)
+        if dest is not None:
+            self._dest_of[request_id] = dest
         task.add_done_callback(lambda _: self._finished(request_id))
         return task
 
     def _finished(self, request_id: str) -> None:
         self._tasks.pop(request_id, None)
         self._project_of.pop(request_id, None)
+        self._dest_of.pop(request_id, None)
 
     async def shutdown(self) -> None:
         tasks = list(self._tasks.values())

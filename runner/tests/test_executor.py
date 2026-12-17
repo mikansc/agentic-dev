@@ -1729,6 +1729,22 @@ async def test_a_job_submitted_in_upper_case_is_found_by_its_canonical_id(repo: 
     await executor.shutdown(cancel=False)
 
 
+async def test_active_jobs_at_lists_jobs_of_any_project_using_the_same_clone(repo: Path) -> None:
+    """Two projects may share `<root>/<repo>`: a deletion of the folder must see the other project's job."""
+    executor = Executor(repo.parent, Recorder())
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=OTHER_PROJECT_ID))
+    await wait_for(lambda: executor.active_jobs_at(repo))
+    assert executor.active_jobs_at(repo) == [
+        {"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}
+    ]
+    # The project-based lookup still sees nothing for the other project.
+    assert executor.active_jobs_of(PROJECT_ID) == []
+    assert executor.active_jobs_at(repo.parent / "other") == []
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+    assert executor.active_jobs_at(repo) == []
+
+
 async def test_discover_turn_active_follows_the_worktree_turn(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1736,10 +1752,14 @@ async def test_discover_turn_active_follows_the_worktree_turn(
     executor = discover_executor(repo, tmp_path, rec, fake)
     worktree = await executor._discover_worktree(discover_job())
     assert not executor.discover_turn_active(PROJECT_ID)
+    assert not executor.discover_turn_at(repo)
     async with worktree.turn():
         assert executor.discover_turn_active(PROJECT_ID)
         assert executor.discover_turn_active(PROJECT_ID.upper())
+        assert executor.discover_turn_at(repo)
+        assert not executor.discover_turn_at(repo.parent / "other")
     assert not executor.discover_turn_active(PROJECT_ID)
+    assert not executor.discover_turn_at(repo)
     assert executor.discover_turn_active(OTHER_PROJECT_ID) is False
 
 
