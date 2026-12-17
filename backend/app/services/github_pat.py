@@ -63,10 +63,19 @@ async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> Git
         raise GitHubPatInvalidError(
             "GitHub refused this token. Check that it exists, has not expired and was copied whole."
         ) from None
-    if user.github_id is not None and identity.user.id != user.github_id:
-        raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
-    if user.github_id is None and (user.github_login or "").casefold() != identity.user.login.casefold():
-        raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
+    if user.github_id is not None:
+        if identity.user.id != user.github_id:
+            raise GitHubPatInvalidError(
+                "This token belongs to another GitHub account. Use a token from your own account."
+            )
+    elif not user.github_login:
+        raise GitHubPatInvalidError(
+            "Your account is not linked to a GitHub account yet. Sign in with GitHub before saving a personal token."
+        )
+    elif user.github_login.casefold() != identity.user.login.casefold():
+        raise GitHubPatInvalidError(
+            "This token belongs to another GitHub account. Use a token from your own account."
+        )
     if identity.token_type == "classic" and REQUIRED_CLASSIC_SCOPE not in identity.scopes:
         raise GitHubPatInvalidError(
             "A Classic token needs the 'repo' scope. Create one with that scope, or use a fine-grained token "

@@ -61,6 +61,17 @@ def admin_stored() -> UserGitHubPat | None:
     return stored(get_user().id)
 
 
+def unlink_github(user: User) -> None:
+    """Leaves the user with no GitHub identity, as an invite created without a login would be."""
+
+    async def work(session: AsyncSession) -> None:
+        row = await session.get_one(User, user.id)
+        row.github_id = None
+        row.github_login = None
+
+    run_db(work)
+
+
 def assert_no_secret(response: Any, secret: str) -> None:
     assert secret not in response.text
     assert "input" not in response.text
@@ -237,6 +248,48 @@ def test_token_of_another_account_is_refused(client: TestClient, github: respx.M
     assert response.json()["code"] == "github_pat_invalid"
     assert "another GitHub account" in response.json()["detail"]
     assert admin_stored() is None
+
+
+def test_user_without_a_github_link_gets_its_own_message(
+    client: TestClient, github: respx.MockRouter, login_as: Any
+) -> None:
+    other, user = login_as()
+    unlink_github(user)
+    identity(github, get_user())
+
+    response = other.put(PATH, json={"token": CLASSIC_PAT})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "github_pat_invalid"
+    detail = response.json()["detail"]
+    assert "not linked to a GitHub account" in detail
+    assert "another GitHub account" not in detail
+    assert admin_stored() is None
+
+
+def test_without_a_github_id_the_login_identifies_the_account(
+    client: TestClient, github: respx.MockRouter, login_as: Any
+) -> None:
+    other, user = login_as(github_id=None, github_login="octocat")
+    identity(github, user, github_id=4242)
+
+    response = other.put(PATH, json={"token": CLASSIC_PAT})
+
+    assert response.status_code == 200
+    assert response.json()["github_login"] == "octocat"
+
+
+def test_without_a_github_id_another_login_is_refused(
+    client: TestClient, github: respx.MockRouter, login_as: Any
+) -> None:
+    other, _ = login_as(github_id=None, github_login="octocat")
+    identity(github, get_user())
+
+    response = other.put(PATH, json={"token": CLASSIC_PAT})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "github_pat_invalid"
+    assert "another GitHub account" in response.json()["detail"]
 
 
 def test_classic_token_without_repo_scope_is_refused(client: TestClient, github: respx.MockRouter) -> None:
