@@ -325,6 +325,34 @@ describe('TemplatesPage', () => {
     expect(location()).toBe('/projects/p9/board');
   });
 
+  it('clears the stale 409 error when the repository name or owner changes', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(409, {
+        code: 'repo_already_exists',
+        detail: 'Já existe um repositório com este nome.',
+        existing_repo: EXISTING_REPO,
+      }),
+    );
+    renderPage();
+
+    const repoName = await screen.findByLabelText(/nome do repositório/i);
+    await user.type(repoName, 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
+
+    // Editing the name discards the conflict and must not resurface the old 409 as a generic alert.
+    await user.type(repoName, '-2');
+    expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
+    expect(screen.queryByText('Não foi possível criar o projeto')).not.toBeInTheDocument();
+
+    // A second 409 followed by an owner change follows the same rule.
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /@acme/i }));
+    expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
+    expect(screen.queryByText('Não foi possível criar o projeto')).not.toBeInTheDocument();
+  });
+
   it('explains when the existing repository is not visible to the token', async () => {
     vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
       apiError(409, { code: 'repo_already_exists', detail: 'Já existe um repositório com este nome.' }),

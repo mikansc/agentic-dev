@@ -118,14 +118,28 @@ export function TemplateCreateForm({ templates, owners }: Props) {
     setParameterValues((current) => ({ ...current, [name]: value }));
   }
 
+  /**
+   * Editing the owner or repository name discards the previous 409.
+   *
+   * The mutation error must be reset as well: otherwise the stale
+   * `repo_already_exists` would render again as a generic creation error once
+   * the conflict banner is gone (D10).
+   */
+  function clearConflict() {
+    if (!conflict) return;
+    setConflict(null);
+    if (create.error) create.reset();
+    if (linkExisting.error) linkExisting.reset();
+  }
+
   function changeOwner(next: string | null) {
     setOwner(next);
-    setConflict(null);
+    clearConflict();
   }
 
   function changeRepoName(value: string) {
     setRepoName(value);
-    setConflict(null);
+    clearConflict();
   }
 
   function linkRepository() {
@@ -237,7 +251,10 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           )}
         </>
       ) : (
-        create.error && <CreationError error={create.error} ownersInstallUrl={owners.install_url} />
+        create.error &&
+        errorCode(create.error) !== 'repo_already_exists' && (
+          <CreationError error={create.error} ownersInstallUrl={owners.install_url} />
+        )
       )}
       <Row $justify="flex-end">
         <Button type="submit" $variant="primary" disabled={create.isPending}>
