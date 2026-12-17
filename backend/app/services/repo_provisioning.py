@@ -102,7 +102,9 @@ async def _delete_repository_best_effort(
     """Removes a repository that a failed provisioning left behind (issue #338).
 
     Uses the same credential as the creation and never raises: the original failure is what the caller sees.
-    A deletion that GitHub refuses leaves the orphan for a manual cleanup, but the error is unchanged.
+    The personal path relies on a Classic PAT carrying ``delete_repo``, validated when the token is saved
+    (``github_pat``). If a stored or fine-grained token still cannot delete, the orphan is left for a manual
+    cleanup and the original error is unchanged.
     """
     _, _, repo_name = repository.full_name.partition("/")
     try:
@@ -228,8 +230,14 @@ async def provision_repository(
         )
     except Exception:
         # Between the remote creation and the project registration any hard failure must not leave an
-        # orphan repository (issue #338): roll back first so the cleanup can still use the session.
-        await session.rollback()
+        # orphan repository (issue #338): roll back first so the cleanup can still use the session. A
+        # rollback that fails must neither replace the original error nor skip the remote cleanup.
+        try:
+            await session.rollback()
+        except Exception as rollback_error:  # noqa: BLE001 - the original failure is what the caller sees
+            logger.warning(
+                "Could not roll back the session before deleting %s: %s", repository.full_name, rollback_error
+            )
         await _delete_repository_best_effort(session, user, repository, personal=personal)
         raise
 
