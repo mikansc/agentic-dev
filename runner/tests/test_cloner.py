@@ -578,6 +578,34 @@ async def test_clone_in_flight_is_active_for_its_project(
     assert not cloner.is_active(PROJECT_ID)
 
 
+async def test_clone_in_flight_is_active_for_its_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The destination folder, not only the project, says whether a clone would race a deletion (D8)."""
+    cloner = Cloner(tmp_path, Recorder())
+    gate = asyncio.Event()
+
+    async def hold(_request_id: str, _project_id: str, _repo_url: str) -> None:
+        await gate.wait()
+
+    monkeypatch.setattr(cloner, "_run", hold)
+    # Another project cloning into the same `<root>/demo`: the deletion of that folder must see it.
+    assert cloner.submit(
+        {"request_id": "req-1", "project_id": OTHER_PROJECT_ID, "repo_url": DEMO_URL}
+    ) is not None
+    for _ in range(100):
+        if cloner.is_active_at(tmp_path / "demo"):
+            break
+        await asyncio.sleep(0.01)
+    assert cloner.is_active_at(tmp_path / "demo")
+    assert not cloner.is_active_at(tmp_path / "other")
+    assert not cloner.is_active_at(None)
+    gate.set()
+    for _ in range(100):
+        if not cloner.is_active_at(tmp_path / "demo"):
+            break
+        await asyncio.sleep(0.01)
+    assert not cloner.is_active_at(tmp_path / "demo")
+
+
 async def test_a_clone_of_an_invalid_project_id_is_ignored(tmp_path: Path) -> None:
     cloner = Cloner(tmp_path, Recorder())
     assert cloner.submit({"request_id": "req-1", "project_id": "proj-1", "repo_url": DEMO_URL}) is None

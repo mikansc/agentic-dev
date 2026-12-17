@@ -214,7 +214,11 @@ de novo depois.
 A exclusão é recusada quando:
 
 - há job ativo do projeto (card, ação de épico ou turno de Discover) ou um clone dele em andamento — nesse
-  caso nem o modo Forçar passa; espere os jobs terminarem;
+  caso nem o modo Forçar passa; espere os jobs terminarem. A checagem é pelo projeto **e** pelo caminho do
+  clone: jobs e clones em andamento de outro projeto que compartilhe `<raiz>/<repo>` também bloqueiam;
+- o `CLONE_DELETE` chega com `project_id` e `repo_url`; o `repo_url` continua sendo a origem confiável do
+  caminho (`origin` é conferido), mas o `project_id` do mesmo par é usado para as worktrees e para listar os
+  jobs. O backend sempre constrói os dois juntos;
 - sem Forçar, há pendências git no clone ou nas worktrees: mudanças não commitadas, branches com commits não
   enviados ou stashes. O modo Forçar descarta esse conteúdo local de forma permanente (a interface pede o
   nome da pasta do repositório para confirmar).

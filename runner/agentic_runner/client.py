@@ -118,6 +118,7 @@ class RunnerClient:
             self.executor,
             self.cloner.is_active,
             self.cloner.destination_lock,
+            self.cloner.is_active_at,
             sizes=self.sizes,
         )
         self._ws: ClientConnection | None = None

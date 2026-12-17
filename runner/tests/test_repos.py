@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_runner.repos import is_clone, locate_clone, normalize_remote, repo_name, scan
+from agentic_runner.repos import is_clone, locate_clone, normalize_remote, repo_name, same_path, scan
 from tests.conftest import git
 
 
@@ -39,6 +39,21 @@ def test_repo_name_keeps_the_case_git_clone_uses() -> None:
     assert repo_name("https://github.com/acme/Demo.git") == "Demo"
     assert repo_name("git@github.com:acme/api") == "api"
     assert repo_name("https://github.com/acme/../x") is None
+
+
+def test_same_path_matches_case_variants_of_a_folder_that_does_not_exist_yet(tmp_path: Path) -> None:
+    """A clone destination may not exist yet: a case variant must still match, or a deletion could race it."""
+    assert same_path(tmp_path / "Repo", tmp_path / "repo")
+    assert not same_path(tmp_path / "Repo", tmp_path / "other")
+    assert not same_path(None, tmp_path / "repo")
+
+
+def test_same_path_compares_existing_folders_by_their_inode(tmp_path: Path) -> None:
+    folder = tmp_path / "Repo"
+    folder.mkdir()
+    if not (tmp_path / "repo").exists():
+        pytest.skip("a case-insensitive filesystem is required")
+    assert same_path(folder, tmp_path / "repo")
 
 
 def make_clone(root: Path, name: str, origin: str | None) -> Path:

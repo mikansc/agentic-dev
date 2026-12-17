@@ -20,7 +20,7 @@ from agentic_runner.deleter import (
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.executor import Executor
 from agentic_runner.tools import git as git_tool
-from tests.conftest import REMOTE, REPO_URL, Recorder, card_job
+from tests.conftest import OTHER_PROJECT_ID, REMOTE, REPO_URL, Recorder, card_job
 from tests.conftest import git as run_git
 
 REQUEST_ID = "req-1"
@@ -157,6 +157,98 @@ async def test_uppercase_job_cannot_bypass_a_canonical_delete(repo: Path, tmp_pa
     assert result["status"] == BLOCKED_ACTIVE_JOBS
     assert result["active_jobs"] == [{"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}]
     assert result["project_id"] == PROJECT_UUID
+    assert repo.exists()
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+
+
+async def test_job_of_another_project_using_the_same_clone_blocks_even_with_force(
+    repo: Path, tmp_path: Path
+) -> None:
+    """Issue #177: an idle `project_id` plus the `repo_url` of an active project does not bypass the block.
+
+    `<root>/<repo>` is not unique per project: the deletion must consult the jobs using that folder, not only
+    the jobs of the project named in the message."""
+    push_main(repo, tmp_path)
+    deleter, executor = make_deleter(repo, tmp_path)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=OTHER_PROJECT_ID))
+    await wait_for(lambda: executor.active_jobs_of(OTHER_PROJECT_ID))
+    assert executor.active_jobs_of(PROJECT_UUID) == []
+
+    result = await deleter.delete(delete_msg(force=True))
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS
+    assert result["active_jobs"] == [{"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}]
+    assert repo.exists()
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+
+
+async def test_clone_in_flight_of_another_project_using_the_same_clone_blocks(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The in-flight clone is found by its destination folder, even when it names another project."""
+    data = tmp_path / "data"
+    executor = Executor(repo.parent, Recorder(), data_dir=data)
+    cloner = Cloner(repo.parent, Recorder())
+    gate = asyncio.Event()
+
+    async def hold(_request_id: str, _project_id: str, _repo_url: str) -> None:
+        await gate.wait()
+
+    monkeypatch.setattr(cloner, "_run", hold)
+    deleter = CloneDeleter(
+        repo.parent, data, executor, cloner.is_active, cloner.destination_lock, cloner.is_active_at
+    )
+    assert cloner.submit(
+        {"type": "CLONE_REQUEST", "request_id": REQUEST_ID, "project_id": OTHER_PROJECT_ID, "repo_url": REPO_URL}
+    ) is not None
+    await wait_for(lambda: cloner.is_active_at(repo))
+    try:
+        result = await deleter.delete(delete_msg(force=True))
+        assert result["status"] == BLOCKED_ACTIVE_JOBS and result["active_jobs"] == []
+        assert repo.exists()
+    finally:
+        gate.set()
+        await cloner.shutdown()
+
+
+async def test_discover_turn_of_another_project_using_the_same_clone_blocks(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A discover turn reading a worktree of the same clone blocks the deletion too (D5)."""
+    deleter, executor = make_deleter(repo, tmp_path)
+    worktree = DiscoverWorktree(tmp_path / "data", repo, OTHER_PROJECT_ID)
+    worktree.active = 1
+    executor._worktrees[OTHER_PROJECT_ID] = worktree
+
+    result = await deleter.delete(delete_msg(force=True))
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS and result["active_jobs"] == []
+    assert "deste clone" in result["message"]
+    assert repo.exists()
+
+
+async def test_case_variant_repo_url_of_another_project_using_the_same_clone_blocks(
+    repo: Path, tmp_path: Path
+) -> None:
+    """Issue #177 on a case-insensitive filesystem: `<root>/Repo` and `<root>/repo` are one clone.
+
+    The job of another project uses `.../repo`; the deletion names the same clone as `.../REPO`, so the
+    active-job check by path must still see it."""
+    upper = repo.with_name(repo.name.upper())
+    if not upper.exists():
+        pytest.skip("a case-insensitive filesystem is required")
+    deleter, executor = make_deleter(repo, tmp_path)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=OTHER_PROJECT_ID))
+    await wait_for(lambda: executor.active_jobs_of(OTHER_PROJECT_ID))
+
+    result = await deleter.delete(
+        delete_msg(repo_url=f"https://github.com/acme/{repo.name.upper()}", force=True)
+    )
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS
+    assert result["active_jobs"] == [{"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}]
     assert repo.exists()
     executor.cancel("job-1")
     await executor.shutdown(cancel=False)
