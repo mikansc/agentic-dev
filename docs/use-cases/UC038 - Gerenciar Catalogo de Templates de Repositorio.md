@@ -33,7 +33,7 @@
 3. Para criar, o usuário aciona **Novo template**, preenche nome, descrição opcional, parâmetros, arquivos e padrões do projeto no formulário assistido (ou cola o JSON completo na aba **JSON**) e confirma.
 4. O frontend valida localmente as regras de formulário e envia `POST /api/v1/repo-templates` com `{name, description, definition}`.
 5. O backend valida o payload com Pydantic (`extra = "forbid"`), confirma que o nome não colide com outro template (case-insensitive), persiste a linha e responde `201 Created`.
-6. Para editar, o usuário aciona **Editar** em um template, altera os campos desejados e confirma; o frontend envia `PUT /api/v1/repo-templates/{template_id}` apenas com o que mudou.
+6. Para editar, o usuário aciona **Editar** em um template, altera os campos desejados e confirma; o frontend envia `PUT /api/v1/repo-templates/{template_id}` com `description` e `definition` completos (`parameters`, `files` e `project_defaults`) e, apenas para templates não embutidos, também `name`; o nome do template embutido é omitido do payload.
 7. O backend valida o payload e a unicidade do novo nome (quando alterado), atualiza os campos enviados e responde `200 OK` com o template atualizado.
 8. Para excluir, o usuário aciona **Excluir** em um template não embutido, confirma no diálogo `ConfirmDialog` e o frontend envia `DELETE /api/v1/repo-templates/{template_id}`.
 9. O backend localiza o template, recusa a exclusão de template embutido com `409 template_protected`, remove a linha e responde `204 No Content`.
@@ -66,7 +66,7 @@
 - **RN02:** O template embutido `"em branco"` (`is_builtin = true`) não pode ser renomeado nem excluído; sua `definition` e `description` podem ser atualizadas. A remoção do nome ou da linha é bloqueada com `template_protected`.
 - **RN03:** O `name` é único no catálogo, comparado sem diferenciar maiúsculas/minúsculas, tem entre 1 e 200 caracteres e não aceita caracteres de controle.
 - **RN04:** A `definition` aceita apenas `parameters`, `files` e `project_defaults` (`extra = "forbid"`). Limites: até 100 arquivos, 256 KiB por arquivo e 1 MiB no total, sempre UTF-8.
-- **RN05:** Caminhos em `files` são relativos e POSIX: não podem ser vazios, começar com `/` ou `~`, terminar com `/`, conter `\`, `//`, `.`, `..` ou mirar `.git/` (D1, RNF-05).
+- **RN05:** Caminhos em `files` são relativos e POSIX: não podem ser vazios nem ter espaços nas extremidades, não podem conter caracteres de controle, `\`, `//` ou terminar em `/`, não podem começar com `/` ou `~`, não podem ter segmentos vazios, `.` ou `..`, e o primeiro segmento não pode ser `.git` (comparação sem diferenciar maiúsculas). Caminhos são normalizados e não podem se repetir (D1, RNF-05).
 - **RN06:** Parâmetros declaram `name` (identificador `[a-zA-Z_][a-zA-Z0-9_]*`), `type` (`string`, `boolean` ou `select`), `label`, `description`, `required`, `default` e `options`. O nome não pode colidir com as variáveis embutidas `repo_name`, `owner`, `project_name`, `description` e `default_branch`; `select` exige `options` não vazias e `default` entre elas.
 - **RN07:** A interpolação usa substituição lexical de `{{variavel}}` (sem condicionais ou loops) e ocorre na instanciação do template, não no cadastro (D1).
 - **RN08:** A listagem ordena o template embutido primeiro (`is_builtin DESC`) e os demais por `name` em ordem alfabética case-insensitive.
