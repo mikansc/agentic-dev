@@ -189,17 +189,20 @@ async def _created_by_attempt(
 ) -> bool:
     """Whether the repository found by the lost-creation probe was born from that attempt.
 
-    Without GitHub's `created_at` there is no evidence either way, so the saved-project guard decides: a
-    repository a project points at is never deleted. A probe failure is treated as "not ours" for the same
-    reason (N1).
+    A saved project always wins: even a recent `created_at` cannot justify deleting a repository the
+    database already points at — a concurrent attempt may have created it moments ago and committed its
+    project while this request was probing (R2). Recency is then only the remaining evidence, and without
+    GitHub's `created_at` there is none. A probe failure is treated as "not ours" for the same reason (N1).
     """
-    if repository.created_at is not None:
-        return repository.created_at >= attempt_started - LOST_CREATION_CLOCK_SKEW
     try:
-        return not await _project_is_saved(session, repository.html_url)
+        if await _project_is_saved(session, repository.html_url):
+            return False
     except Exception:
         logger.warning("Could not check whether %s was saved; keeping it", repository.html_url, exc_info=True)
         return False
+    if repository.created_at is not None:
+        return repository.created_at >= attempt_started - LOST_CREATION_CLOCK_SKEW
+    return True
 
 
 async def _rollback_provisioning(

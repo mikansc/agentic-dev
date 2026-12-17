@@ -696,6 +696,36 @@ def test_lost_creation_probe_keeps_a_repository_a_saved_project_points_at(
     assert project_count() == 1
 
 
+def test_lost_creation_probe_keeps_a_recent_repository_a_saved_project_points_at(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    """A recent `created_at` is evidence, not permission: a saved Project must still win (N1, R2).
+
+    A concurrent attempt can create a repository and commit its project inside the clock-skew window;
+    this request's probe then sees a repository that is recent but is not its own to delete.
+    """
+
+    def save_project() -> None:
+        async def work(session: AsyncSession) -> None:
+            session.add(Project(name="Widgets", repo_url="https://github.com/admin/widgets"))
+
+        run_db(work)
+
+    store_pat()
+    save_project()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    github.get(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(200, json=repo_payload("admin/widgets"))  # created_at is now
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=None))
+
+    assert not deleted.called
+    assert project_count() == 1
+
+
 def test_failed_cleanup_after_a_lost_creation_keeps_the_original_error(
     client: TestClient, github: respx.MockRouter
 ) -> None:
