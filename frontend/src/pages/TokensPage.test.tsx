@@ -270,6 +270,9 @@ describe('TokensPage', () => {
     expect(await screen.findByText('Não configurado')).toBeInTheDocument();
     expect(document.getElementById('github-pat')).toBeInTheDocument();
     const input = screen.getByLabelText('Token pessoal do GitHub');
+    // Password managers ignore autocomplete="off"; a neutral name and new-password keep them away.
+    expect(input).toHaveAttribute('autocomplete', 'new-password');
+    expect(input).toHaveAttribute('name', 'github-pat');
     await user.type(input, 'ghp_secretValue');
     await user.click(screen.getByRole('button', { name: 'Salvar token' }));
 

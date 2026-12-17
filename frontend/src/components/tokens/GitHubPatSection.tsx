@@ -90,9 +90,10 @@ export function GitHubPatSection({ id }: { id?: string }) {
               {configured ? 'Novo token pessoal do GitHub' : 'Token pessoal do GitHub'}
               <Input
                 type="password"
+                name="github-pat"
                 value={token}
                 maxLength={TOKEN_MAX}
-                autoComplete="off"
+                autoComplete="new-password"
                 spellCheck={false}
                 onChange={(event) => setToken(event.target.value)}
                 placeholder={configured ? 'Cole o novo token para substituir' : 'ghp_… ou github_pat_…'}
