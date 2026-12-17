@@ -23,6 +23,8 @@ from app.services.errors import (
 )
 from app.services.github_client import GitHubClient
 
+pytestmark = pytest.mark.real_github
+
 API = "https://api.github.com"
 FILES = {"README.md": "# Widgets\n"}
 
