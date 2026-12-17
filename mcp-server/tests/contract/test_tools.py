@@ -12,6 +12,7 @@ from mcp import Client
 from mcp.types import Tool
 
 from agentic_mcp.client import ApiClient
+from agentic_mcp.results import SECRET_KEYS, sanitize
 from agentic_mcp.server import build_server
 from tests.conftest import MockApi
 
@@ -1222,17 +1223,33 @@ async def test_create_project_still_requires_repo_url(mcp: Client, mock_api: Moc
 
 async def test_no_tool_accepts_the_github_pat(mcp: Client, mock_api: MockApi) -> None:
     catalog = await tools(mcp)
+    secret_param = re.compile(r"(^|_)(pat|token|secret)($|_)")
     for name, tool_def in catalog.items():
         for param in tool_def.input_schema.get("properties", {}):
-            assert "pat" not in param.lower() and "github_token" not in param.lower(), (name, param)
-    # Even if the API echoed a secret token, the client sanitizer keeps it out of the result.
+            assert not secret_param.search(param.lower()), (name, param)
+    # The free-form template map only carries values declared by the template itself.
+    parameters = catalog["create_project_from_template"].input_schema["properties"]["parameters"]
+    assert "list_repo_templates" in parameters["description"]
+    # Every alias rejected as an argument is known to the sanitizer, at any depth, including inside
+    # a free-form map such as `parameters`.
+    aliases = {"pat", "github_token", "access_token", "personal_access_token", "secret", "token"}
+    assert aliases <= SECRET_KEYS
+    assert sanitize({"parameters": {"access_token": "ghp_SECRET", "service": "demo"}}) == {
+        "parameters": {"service": "demo"}
+    }
+    # Even if the API echoed a secret token, top level or nested, the sanitizer keeps it out of the result.
     mock_api.respond(
         "POST /projects/from-template",
-        {"project": {"id": P}, "repository": {"full_name": "acme/demo"}, "warnings": [], "token": "ghp_SECRET"},
+        {
+            "project": {"id": P, "access_token": "ghp_NESTED_SECRET"},
+            "repository": {"full_name": "acme/demo"},
+            "warnings": [],
+            "token": "ghp_SECRET",
+        },
     )
     is_error, text = await call(mcp, "create_project_from_template", {"repo_name": "demo"})
     assert not is_error, text
-    assert "ghp_SECRET" not in text
+    assert "ghp_SECRET" not in text and "ghp_NESTED_SECRET" not in text
 
 
 async def test_instructions_mention_the_repo_template_tools() -> None:

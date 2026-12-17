@@ -74,8 +74,20 @@ def test_sanitize_removes_secrets_recursively() -> None:
         "runner_token_prefix": "proj_tok_abc",
         "nested": [{"token": "agd_pat_x", "token_hash": "abc", "name": "ok"}, "plain"],
         "deep": {"deeper": {"token": "t", "keep": 1}},
+        "aliases": {
+            "pat": "p",
+            "github_token": "g",
+            "access_token": "a",
+            "personal_access_token": "pa",
+            "secret": "s",
+        },
     }
-    assert sanitize(data) == {"id": "p1", "nested": [{"name": "ok"}, "plain"], "deep": {"deeper": {"keep": 1}}}
+    assert sanitize(data) == {
+        "id": "p1",
+        "nested": [{"name": "ok"}, "plain"],
+        "deep": {"deeper": {"keep": 1}},
+        "aliases": {},
+    }
 
 
 def test_sanitize_keeps_scalars() -> None:
