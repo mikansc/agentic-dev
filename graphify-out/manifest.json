@@ -8753,6 +8753,696 @@
     "ast_hash": "0dbb50138c24c323085ba2a9ed1d8929",
     "semantic_hash": ""
   },
+  "backend/alembic/versions/0039_notes.py": {
+    "mtime": 1797465554.452093,
+    "seen": 1797465602.3678029,
+    "ast_hash": "5ad28ceb3271241ddd77aafa60b67c44",
+    "semantic_hash": ""
+  },
+  "backend/alembic/versions/0040_repo_templates_and_user_github_pats.py": {
+    "mtime": 1797465554.4523978,
+    "seen": 1797465602.3678038,
+    "ast_hash": "3c07dceca6c01366c4729a771b8fcc8d",
+    "semantic_hash": ""
+  },
+  "backend/alembic/versions/0041_user_github_pats_token_type.py": {
+    "mtime": 1797465554.4526916,
+    "seen": 1797465602.367805,
+    "ast_hash": "dd881f2512d756d2d3d7fb94fd86b41b",
+    "semantic_hash": ""
+  },
+  "backend/alembic/versions/0042_agent_run_outcome.py": {
+    "mtime": 1797465554.453132,
+    "seen": 1797465602.367805,
+    "ast_hash": "f4e27b27a4f1857a580aaf2366c698f1",
+    "semantic_hash": ""
+  },
+  "backend/app/api/v1/github_pat.py": {
+    "mtime": 1797465554.454641,
+    "seen": 1797465602.3680599,
+    "ast_hash": "42172ebabc66d0822ddd2542f99a1aa3",
+    "semantic_hash": ""
+  },
+  "backend/app/api/v1/notes.py": {
+    "mtime": 1797465554.4549289,
+    "seen": 1797465602.368117,
+    "ast_hash": "1a6f94dde69657b9a08ecba7f465dfd4",
+    "semantic_hash": ""
+  },
+  "backend/app/api/v1/repo_templates.py": {
+    "mtime": 1797465554.455593,
+    "seen": 1797465602.368175,
+    "ast_hash": "1a8bf8ee57c5d1198ff3333651e35ca7",
+    "semantic_hash": ""
+  },
+  "backend/app/models/github_pat.py": {
+    "mtime": 1797465554.4601183,
+    "seen": 1797465602.368743,
+    "ast_hash": "8cac312b3039c0145e72de0193cc3dbb",
+    "semantic_hash": ""
+  },
+  "backend/app/models/note.py": {
+    "mtime": 1797465554.4603758,
+    "seen": 1797465602.368795,
+    "ast_hash": "001089df498b7df5eceee5305b61110b",
+    "semantic_hash": ""
+  },
+  "backend/app/models/repo_template.py": {
+    "mtime": 1797465554.4606438,
+    "seen": 1797465602.3688462,
+    "ast_hash": "e3de709c58177840e2f9c20f475fbdb5",
+    "semantic_hash": ""
+  },
+  "backend/app/schemas/github_pat.py": {
+    "mtime": 1797465554.4619315,
+    "seen": 1797465602.369164,
+    "ast_hash": "ff2e8f218bba6f40f076778ad2e2351a",
+    "semantic_hash": ""
+  },
+  "backend/app/schemas/note.py": {
+    "mtime": 1797465554.462183,
+    "seen": 1797465602.369232,
+    "ast_hash": "004af611bd3f6c510709a5b15cfbe4a4",
+    "semantic_hash": ""
+  },
+  "backend/app/schemas/repo_template.py": {
+    "mtime": 1797465554.4625227,
+    "seen": 1797465602.369317,
+    "ast_hash": "29406112614daacf78b6ff76f711596e",
+    "semantic_hash": ""
+  },
+  "backend/app/services/github_pat.py": {
+    "mtime": 1797465554.4693842,
+    "seen": 1797465602.3699179,
+    "ast_hash": "1704df9fb1e9e3759776197ca7e59696",
+    "semantic_hash": ""
+  },
+  "backend/app/services/log_writer.py": {
+    "mtime": 1797465554.4696505,
+    "seen": 1797465602.369937,
+    "ast_hash": "5274d53d26d4055c60cf282ea7c66aa7",
+    "semantic_hash": ""
+  },
+  "backend/app/services/notes.py": {
+    "mtime": 1797465554.4707487,
+    "seen": 1797465602.369972,
+    "ast_hash": "04348987609a056584c1e8f7a73988e4",
+    "semantic_hash": ""
+  },
+  "backend/app/services/project_templates.py": {
+    "mtime": 1797465554.472857,
+    "seen": 1797465602.370025,
+    "ast_hash": "e6d57430e8853afa39f9f4dfcf2dae40",
+    "semantic_hash": ""
+  },
+  "backend/app/services/repo_options.py": {
+    "mtime": 1797465554.473796,
+    "seen": 1797465602.370076,
+    "ast_hash": "bccccfe244f1c419587b1ffbd7276e2f",
+    "semantic_hash": ""
+  },
+  "backend/app/services/repo_provisioning.py": {
+    "mtime": 1797465554.4740715,
+    "seen": 1797465602.3700778,
+    "ast_hash": "efca5929a56e1043b3073e3c7496bfda",
+    "semantic_hash": ""
+  },
+  "backend/app/services/repo_templates.py": {
+    "mtime": 1797465554.4743235,
+    "seen": 1797465602.370079,
+    "ast_hash": "343951a15ab2ec866f342d83d5f96ca1",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_agent_verdict_dispatch.py": {
+    "mtime": 1797465554.4751847,
+    "seen": 1797465602.370343,
+    "ast_hash": "186428cdfb461b4553086e8752ea4f43",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_github_owners.py": {
+    "mtime": 1797465554.4817858,
+    "seen": 1797465602.37104,
+    "ast_hash": "1cf369936f13527990e7b00a151c068a",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_github_pat.py": {
+    "mtime": 1797465554.4827774,
+    "seen": 1797465602.371041,
+    "ast_hash": "7c9f68c14a3200f8719a4193db8c7eb9",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_log_reconnect.py": {
+    "mtime": 1797465554.483757,
+    "seen": 1797465602.371118,
+    "ast_hash": "0e01c0016845916e3bdb8964dbfbeceb",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_log_writer.py": {
+    "mtime": 1797465554.484095,
+    "seen": 1797465602.371119,
+    "ast_hash": "17d85d2058a04925e6626bc112bec5f7",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_migration_0039.py": {
+    "mtime": 1797465554.4848125,
+    "seen": 1797465602.371486,
+    "ast_hash": "3c7c7da5973b7be317368b2c9d7e3c8c",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_migration_0042.py": {
+    "mtime": 1797465554.4851272,
+    "seen": 1797465602.371488,
+    "ast_hash": "9a3be6cb9d90be587e5ba97e712c56be",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_notes_api.py": {
+    "mtime": 1797465554.4858236,
+    "seen": 1797465602.3715498,
+    "ast_hash": "f769b92e282c09f4fc584301f8ac02cd",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_project_templates.py": {
+    "mtime": 1797465554.4866686,
+    "seen": 1797465602.3716118,
+    "ast_hash": "b62fad4b0e2199c994b1f030e8f80d18",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_project_templates_mock.py": {
+    "mtime": 1797465554.4868906,
+    "seen": 1797465602.371613,
+    "ast_hash": "e84cd15040fc95adb63f6c704539a263",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_repo_options.py": {
+    "mtime": 1797465554.487465,
+    "seen": 1797465602.371676,
+    "ast_hash": "f18802d720c0a5ddc0d2c990b04b110e",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_repo_provisioning.py": {
+    "mtime": 1797465554.4877553,
+    "seen": 1797465602.371677,
+    "ast_hash": "e79ab4ddf8971d72ccd35aa6b6171ab1",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_repo_provisioning_mock.py": {
+    "mtime": 1797465554.4881284,
+    "seen": 1797465602.3716779,
+    "ast_hash": "f7bf202d9cdd0944e34113cda75943b8",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_repo_templates.py": {
+    "mtime": 1797465554.4885464,
+    "seen": 1797465602.3716779,
+    "ast_hash": "ef5c9476da78d472e960cb6d418d0cf3",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_ws_protocol_v14.py": {
+    "mtime": 1797465554.4925663,
+    "seen": 1797465602.372032,
+    "ast_hash": "a2f669337650f3bd6e9158df1a1df943",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/discover/NotesSourceScreen.test.tsx": {
+    "mtime": 1797465554.5143728,
+    "seen": 1797465602.3731441,
+    "ast_hash": "e0a1e31c1d35e41cabd761829c67a7ec",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/discover/NotesSourceScreen.tsx": {
+    "mtime": 1797465554.5146844,
+    "seen": 1797465602.373145,
+    "ast_hash": "103ff2a302216ddf79d58572cbc9ec5f",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/notes/NoteCaptureForm.tsx": {
+    "mtime": 1797465554.5189993,
+    "seen": 1797465602.3747442,
+    "ast_hash": "73eda45d4e7b1a2026c097c8f0fe7aff",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/notes/NoteCard.tsx": {
+    "mtime": 1797465554.5192585,
+    "seen": 1797465602.3747451,
+    "ast_hash": "d8d5ecf699a67cd969b1cd25c3fbf3ba",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/notes/NoteFilters.tsx": {
+    "mtime": 1797465554.5194821,
+    "seen": 1797465602.374746,
+    "ast_hash": "37bfa88835c55b595d0a8939e060e40c",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/notes/NotesList.tsx": {
+    "mtime": 1797465554.5198734,
+    "seen": 1797465602.3747468,
+    "ast_hash": "2fe84dc7d80b96989367470efe010964",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/projects/ProjectForm.test.tsx": {
+    "mtime": 1797465554.5201333,
+    "seen": 1797465602.374944,
+    "ast_hash": "e6ceb16855d43f0cbd8e908f9e2b2f70",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/CreationError.tsx": {
+    "mtime": 1797465554.5211914,
+    "seen": 1797465602.376041,
+    "ast_hash": "7f07f6703b200b21c4c38d06c4f0fd53",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/CreationWarnings.tsx": {
+    "mtime": 1797465554.5213706,
+    "seen": 1797465602.376043,
+    "ast_hash": "c62f315739e818b6acd99184a6326439",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/ExistingRepositoryConflict.tsx": {
+    "mtime": 1797465554.5216913,
+    "seen": 1797465602.376044,
+    "ast_hash": "d51ad505d1ab6b78e767a395ca5488c8",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/OwnerSelector.tsx": {
+    "mtime": 1797465554.521999,
+    "seen": 1797465602.376045,
+    "ast_hash": "4adca1d112edfbcb6921c77e91985936",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/RepositoryFields.tsx": {
+    "mtime": 1797465554.5222104,
+    "seen": 1797465602.3760462,
+    "ast_hash": "536f684f5f657b660acef41e83c0cde5",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateCatalog.tsx": {
+    "mtime": 1797465554.5224156,
+    "seen": 1797465602.3760471,
+    "ast_hash": "efd233a5f82293dac40c6757ef09a619",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateCreateForm.tsx": {
+    "mtime": 1797465554.5226808,
+    "seen": 1797465602.376048,
+    "ast_hash": "3c6c13108f0e188ac979ad1e0f2f75cc",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateEditor.test.tsx": {
+    "mtime": 1797465554.522977,
+    "seen": 1797465602.3760488,
+    "ast_hash": "9471aaba22cd00b9008c463e34fcd37d",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateEditor.tsx": {
+    "mtime": 1797465554.5233212,
+    "seen": 1797465602.376051,
+    "ast_hash": "aaefec5e0f12408dbfe1c31de23a5641",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateFileFields.tsx": {
+    "mtime": 1797465554.523577,
+    "seen": 1797465602.376052,
+    "ast_hash": "5f4c56a63fdca401eda78998bf7218c9",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateManage.test.tsx": {
+    "mtime": 1797465554.5238159,
+    "seen": 1797465602.376053,
+    "ast_hash": "2ffb18cc855f50fe1a923b5cbd32eadd",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateManage.tsx": {
+    "mtime": 1797465554.5240138,
+    "seen": 1797465602.376054,
+    "ast_hash": "29a6ba7c6828d10a2ac4620ad98db597",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateParameterFields.tsx": {
+    "mtime": 1797465554.5242515,
+    "seen": 1797465602.376055,
+    "ast_hash": "b96c3b392340c192b597bed3c6608cce",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/TemplateParameters.tsx": {
+    "mtime": 1797465554.5245922,
+    "seen": 1797465602.376056,
+    "ast_hash": "401e61b0980432762e1ee24ac46209a4",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/templateDraft.test.ts": {
+    "mtime": 1797465554.5248594,
+    "seen": 1797465602.376056,
+    "ast_hash": "70a3c61881e5b15723b49534bb222254",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/templates/templateDraft.ts": {
+    "mtime": 1797465554.5250583,
+    "seen": 1797465602.3760571,
+    "ast_hash": "07b0e6f14aebd4b5bd8bfa71425b8679",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/tokens/GitHubPatSection.tsx": {
+    "mtime": 1797465554.5253382,
+    "seen": 1797465602.376142,
+    "ast_hash": "2e395a602e0abd248744112a22b2a168",
+    "semantic_hash": ""
+  },
+  "frontend/src/hooks/useGitHubOwners.ts": {
+    "mtime": 1797465554.5255768,
+    "seen": 1797465602.37776,
+    "ast_hash": "a3280a92a1a8567db4fb4dc65660dad4",
+    "semantic_hash": ""
+  },
+  "frontend/src/hooks/useGitHubPat.ts": {
+    "mtime": 1797465554.5258117,
+    "seen": 1797465602.3777611,
+    "ast_hash": "fd00e5364c35200829f3fe3bef1db126",
+    "semantic_hash": ""
+  },
+  "frontend/src/hooks/useRepoTemplates.ts": {
+    "mtime": 1797465554.5262122,
+    "seen": 1797465602.3779252,
+    "ast_hash": "7a023505905397f3eeb6988042c2670f",
+    "semantic_hash": ""
+  },
+  "frontend/src/pages/NotesPage.test.tsx": {
+    "mtime": 1797465554.528909,
+    "seen": 1797465602.3785868,
+    "ast_hash": "558b9fb3ae935206fb265f68d7d410fc",
+    "semantic_hash": ""
+  },
+  "frontend/src/pages/NotesPage.tsx": {
+    "mtime": 1797465554.529129,
+    "seen": 1797465602.378588,
+    "ast_hash": "2ebe53c253fa214e9cc22e4cd928788d",
+    "semantic_hash": ""
+  },
+  "frontend/src/pages/TemplatesPage.test.tsx": {
+    "mtime": 1797465554.529499,
+    "seen": 1797465602.378678,
+    "ast_hash": "63b638019b2d0d09b62c903f8e11baa4",
+    "semantic_hash": ""
+  },
+  "frontend/src/pages/TemplatesPage.tsx": {
+    "mtime": 1797465554.5296524,
+    "seen": 1797465602.378679,
+    "ast_hash": "591c3a998df828b9ace42c5ba42f14f9",
+    "semantic_hash": ""
+  },
+  "mcp-server/agentic_mcp/tools/notes.py": {
+    "mtime": 1797465554.7986584,
+    "seen": 1797465602.3797472,
+    "ast_hash": "32c1fc7db075e3d17435a7b5ed8586d8",
+    "semantic_hash": ""
+  },
+  "mcp-server/agentic_mcp/tools/templates.py": {
+    "mtime": 1797465554.8013546,
+    "seen": 1797465602.379769,
+    "ast_hash": "eba5921f6a13d60f46ec57cb3377525d",
+    "semantic_hash": ""
+  },
+  "runner/agentic_runner/ids.py": {
+    "mtime": 1797465554.813245,
+    "seen": 1797465602.380352,
+    "ast_hash": "8c7030eb75b8d3b05b48e48fbc6bd878",
+    "semantic_hash": ""
+  },
+  "runner/agentic_runner/verdict.py": {
+    "mtime": 1797465554.8138597,
+    "seen": 1797465602.3806221,
+    "ast_hash": "032e823a0793f6717f41841537945dfb",
+    "semantic_hash": ""
+  },
+  "runner/tests/fixtures/verdict_cases.json": {
+    "mtime": 1797465554.8203971,
+    "seen": 1797465602.3807201,
+    "ast_hash": "f63950432f40785f1d6d768b96e4be4e",
+    "semantic_hash": ""
+  },
+  "runner/tests/test_executor_verdict.py": {
+    "mtime": 1797465554.829887,
+    "seen": 1797465602.380929,
+    "ast_hash": "df7cdaa2a366a38b6e113b4918b471ce",
+    "semantic_hash": ""
+  },
+  "runner/tests/test_ids.py": {
+    "mtime": 1797465554.8331873,
+    "seen": 1797465602.380982,
+    "ast_hash": "9a25301ad9ca1f1e8d9f0450d3f9f576",
+    "semantic_hash": ""
+  },
+  "runner/tests/test_log_coalescer.py": {
+    "mtime": 1797465554.8351455,
+    "seen": 1797465602.381001,
+    "ast_hash": "e76ea4d16021642af6e7447c75426652",
+    "semantic_hash": ""
+  },
+  "runner/tests/test_verdict.py": {
+    "mtime": 1797465554.8368657,
+    "seen": 1797465602.381124,
+    "ast_hash": "32b596a90a54400d44c3769f7e49d0ee",
+    "semantic_hash": ""
+  },
+  "docs/adr/20074bc6-D1-estender-elegibilidade-de-retry-turn-id.md": {
+    "mtime": 1797465554.4928007,
+    "seen": 1797465602.3833878,
+    "ast_hash": "937c30bae0299af5ab3775b01529ae33",
+    "semantic_hash": ""
+  },
+  "docs/adr/20074bc6-D2-preservar-turn-kind-em-retry-turn-e-subs.md": {
+    "mtime": 1797465554.4929955,
+    "seen": 1797465602.383389,
+    "ast_hash": "6d6d867391d55098daf3f119ff92a983",
+    "semantic_hash": ""
+  },
+  "docs/adr/20074bc6-D3-centralizar-o-arquivamento-de-erros-e-pr.md": {
+    "mtime": 1797465554.4935157,
+    "seen": 1797465602.38339,
+    "ast_hash": "73fe26c92b15869981c500d57a96f87e",
+    "semantic_hash": ""
+  },
+  "docs/adr/449a84ee-D1-schema-json-tabela-global-repo-templates.md": {
+    "mtime": 1797465554.4938254,
+    "seen": 1797465602.384028,
+    "ast_hash": "8defc2536fe8924787d8f2448e9fd1a7",
+    "semantic_hash": ""
+  },
+  "docs/adr/449a84ee-D2-tabela-dedicada-user-github-pats-rota-se.md": {
+    "mtime": 1797465554.4940372,
+    "seen": 1797465602.384029,
+    "ast_hash": "21c4ae6c678869d3976f3c3175367699",
+    "semantic_hash": ""
+  },
+  "docs/adr/449a84ee-D3-endpoint-unificado-de-donos-get-api-v1-g.md": {
+    "mtime": 1797465554.4948788,
+    "seen": 1797465602.3840299,
+    "ast_hash": "9834532cae1c3c1a973fa28810ed2188",
+    "semantic_hash": ""
+  },
+  "docs/adr/449a84ee-D4-commit-atomico-dos-arquivos-via-git-data.md": {
+    "mtime": 1797465554.4950202,
+    "seen": 1797465602.3840299,
+    "ast_hash": "5bf408fa3be3bd3ebbdfc744d16d1588",
+    "semantic_hash": ""
+  },
+  "docs/adr/449a84ee-D5-contrato-rest-de-templates-instanciacao.md": {
+    "mtime": 1797465554.495176,
+    "seen": 1797465602.384031,
+    "ast_hash": "192474f606a49f5ba29d2686869f459b",
+    "semantic_hash": ""
+  },
+  "docs/adr/449a84ee-D6-pagina-dedicada-templates-com-editor-hib.md": {
+    "mtime": 1797465554.4954102,
+    "seen": 1797465602.384032,
+    "ast_hash": "a39c1d54caa6eeae4ebbb667085247a5",
+    "semantic_hash": ""
+  },
+  "docs/adr/449a84ee-D7-novas-tools-mcp-list-repo-templates-e-cr.md": {
+    "mtime": 1797465554.4955444,
+    "seen": 1797465602.384033,
+    "ast_hash": "9d779fa474601b77fd3e65f5f37c8ace",
+    "semantic_hash": ""
+  },
+  "docs/adr/bc12fa44-D1-modelo-de-dados-note-e-migracao-alembic.md": {
+    "mtime": 1797465554.4957528,
+    "seen": 1797465602.384295,
+    "ast_hash": "cb05d3e8d1b22cb650982828454cb86a",
+    "semantic_hash": ""
+  },
+  "docs/adr/bc12fa44-D3-contrato-rest-api-v1-notes-com-filtros-p.md": {
+    "mtime": 1797465554.4959667,
+    "seen": 1797465602.384296,
+    "ast_hash": "4d6b3e80e6fca1de7ad5fb6d33f101e9",
+    "semantic_hash": ""
+  },
+  "docs/adr/bc12fa44-D4-isolamento-estrito-por-usuario-e-reuso-i.md": {
+    "mtime": 1797465554.4970222,
+    "seen": 1797465602.384296,
+    "ast_hash": "6315a49f94c4d350ef03748552d02d69",
+    "semantic_hash": ""
+  },
+  "docs/adr/bc12fa44-D5-catalogo-de-ferramentas-mcp-de-notas-com.md": {
+    "mtime": 1797465554.4971733,
+    "seen": 1797465602.384297,
+    "ast_hash": "b1ec4794ae20b9a02a7c65ca7cc43ddb",
+    "semantic_hash": ""
+  },
+  "docs/adr/bc12fa44-D6-rota-global-notes-navegacao-na-navbar-co.md": {
+    "mtime": 1797465554.4973214,
+    "seen": 1797465602.384298,
+    "ast_hash": "27116057f46edd4c582105b8659a13be",
+    "semantic_hash": ""
+  },
+  "docs/adr/bc12fa44-D7-fonte-notas-pessoais-em-idea-sources-com.md": {
+    "mtime": 1797465554.4974887,
+    "seen": 1797465602.384298,
+    "ast_hash": "8badbb2f27e671add02f53a595cb89b2",
+    "semantic_hash": ""
+  },
+  "docs/flows/review-agents.md": {
+    "mtime": 1797465554.4977875,
+    "seen": 1797465602.384852,
+    "ast_hash": "04441a01785ce1b25e503e5e2ea24e7c",
+    "semantic_hash": ""
+  },
+  "docs/use-cases/UC038 - Gerenciar Catalogo de Templates de Repositorio.md": {
+    "mtime": 1797465554.503126,
+    "seen": 1797465602.385568,
+    "ast_hash": "b0379cd0a6040028f1d48bfb18d60c09",
+    "semantic_hash": ""
+  },
+  "docs/use-cases/UC039 - Criar Projeto e Repositorio a partir de Template.md": {
+    "mtime": 1797465554.5040736,
+    "seen": 1797465602.385569,
+    "ast_hash": "ac32a40558c8912ae724600b8dc2fed1",
+    "semantic_hash": ""
+  },
+  "docs/use-cases/UC040 - Gerenciar Token Pessoal do GitHub do Usuario.md": {
+    "mtime": 1797465554.5044403,
+    "seen": 1797465602.385569,
+    "ast_hash": "489fce45b2124298dcee7fe1b91fa676",
+    "semantic_hash": ""
+  },
+  "docs/user-stories/US040 - Gerenciar Catalogo Global de Templates de Repositorio.md": {
+    "mtime": 1797465554.5081408,
+    "seen": 1797465602.386296,
+    "ast_hash": "d1df09922f81063cad7a509180577f15",
+    "semantic_hash": ""
+  },
+  "docs/user-stories/US041 - Criar Repositorio e Projeto a partir de Template.md": {
+    "mtime": 1797465554.5083194,
+    "seen": 1797465602.386297,
+    "ast_hash": "242976cf5f64be8ba457ff17e10c56c8",
+    "semantic_hash": ""
+  },
+  "docs/user-stories/US042 - Configurar Token Pessoal do GitHub para Criar Repositorios.md": {
+    "mtime": 1797465554.5084841,
+    "seen": 1797465602.3862982,
+    "ast_hash": "839025e845767b8c0c9b245064d4794c",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/adr-0024-agent-verdict-signal.md": {
+    "mtime": 1797465554.847489,
+    "seen": 1797465602.3920882,
+    "ast_hash": "43e612dfb772731fcb74396d49eab42b",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/baseline.md": {
+    "mtime": 1797465554.8479414,
+    "seen": 1797465602.3920891,
+    "ast_hash": "0fb810c36be5a825e8becdbf1adfbda0",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/checklists/requirements.md": {
+    "mtime": 1797465554.848696,
+    "seen": 1797465602.39209,
+    "ast_hash": "c36d1a2328c4cb9beafed0192b2431b7",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/contracts/mcp-tools.md": {
+    "mtime": 1797465554.8490908,
+    "seen": 1797465602.3920908,
+    "ast_hash": "127a43a5592fff93c42bd878d075eaf1",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/contracts/rest-api.md": {
+    "mtime": 1797465554.8500915,
+    "seen": 1797465602.3920908,
+    "ast_hash": "84b768d4ee29207fb103221adb517a67",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/contracts/review-agents.md": {
+    "mtime": 1797465554.85267,
+    "seen": 1797465602.392092,
+    "ast_hash": "27cbf906445ec4e33d2d8fa8d54eb20e",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/contracts/runner-protocol.md": {
+    "mtime": 1797465554.8534443,
+    "seen": 1797465602.392093,
+    "ast_hash": "6f018752004edbe25c72a2b28685513f",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/data-model.md": {
+    "mtime": 1797465554.854329,
+    "seen": 1797465602.392093,
+    "ast_hash": "e27c365aacab485972d5a2529b6510ec",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/plan.md": {
+    "mtime": 1797465554.857273,
+    "seen": 1797465602.392094,
+    "ast_hash": "712128ac96ca80ea35991933e9319278",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/prompts/corretor.md": {
+    "mtime": 1797465554.8595762,
+    "seen": 1797465602.392095,
+    "ast_hash": "7d2123b44e3c93fb424e46edf4c245fc",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/prompts/juiz.md": {
+    "mtime": 1797465554.8601613,
+    "seen": 1797465602.392096,
+    "ast_hash": "d782deb99c22e4f467411f1171743c1f",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/prompts/mapeador.md": {
+    "mtime": 1797465554.8610907,
+    "seen": 1797465602.392096,
+    "ast_hash": "d41fd4acf24895b4dd033fcfc46fe16b",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/quickstart.md": {
+    "mtime": 1797465554.861886,
+    "seen": 1797465602.392097,
+    "ast_hash": "b8bb2d411b5b9c669d7943c26fb66ffe",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/research.md": {
+    "mtime": 1797465554.862402,
+    "seen": 1797465602.392098,
+    "ast_hash": "445d030168244733f06733dac0284cd0",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/spec.md": {
+    "mtime": 1797465554.863168,
+    "seen": 1797465602.3920991,
+    "ast_hash": "7f62264a79084a2513b4e7e89ca6cad1",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/tasks.md": {
+    "mtime": 1797465554.8645244,
+    "seen": 1797465602.3920991,
+    "ast_hash": "f85ace8a4170950c28db6841b09ccd7e",
+    "semantic_hash": ""
+  },
+  "specs/039-review-agent-verdict-flow/validation.md": {
+    "mtime": 1797465554.86481,
+    "seen": 1797465602.3921,
+    "ast_hash": "9bc51ff048eec9935e153c668317e8ed",
+    "semantic_hash": ""
+  },
   "frontend/package-lock.json": {
     "mtime": 1797465554.5119267,
     "seen": 1797465574.94718,
