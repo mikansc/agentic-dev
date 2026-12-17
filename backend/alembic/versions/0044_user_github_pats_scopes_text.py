@@ -32,8 +32,21 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Lossy on purpose: VARCHAR(200) cannot hold longer lists, and PostgreSQL refuses the cast.
-    op.execute("UPDATE user_github_pats SET scopes = substr(scopes, 1, 200) WHERE length(scopes) > 200")
+    # Lossy on purpose: VARCHAR(200) cannot hold longer lists, and PostgreSQL refuses the cast. Keep only
+    # the complete scopes that fit; cutting mid-scope would store the corrupted list this revision fixes.
+    # A single scope longer than the limit has no complete item to keep, so the value becomes NULL.
+    bind = op.get_bind()
+    rows = bind.execute(
+        sa.text("SELECT user_id, scopes FROM user_github_pats WHERE length(scopes) > 200")
+    ).fetchall()
+    for user_id, scopes in rows:
+        head = scopes[:200]
+        cut = head.rfind(",")
+        kept = head[:cut] if cut > 0 else None
+        bind.execute(
+            sa.text("UPDATE user_github_pats SET scopes = :scopes WHERE user_id = :user_id"),
+            {"scopes": kept, "user_id": user_id},
+        )
     with op.batch_alter_table("user_github_pats") as batch:
         batch.alter_column(
             "scopes",
