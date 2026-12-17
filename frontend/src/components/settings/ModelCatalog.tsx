@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useHarnesses } from '../../hooks/useModels';
 import { usePermissions } from '../../hooks/usePermissions';
 import { api, errorMessage } from '../../services/api';
@@ -12,6 +12,7 @@ import {
   Notice,
   Panel,
   Row,
+  SearchInput,
   SectionHeader,
   Table,
   TableContainer,
@@ -20,6 +21,7 @@ import {
 } from '../ui';
 import { ModelDeleteDialog } from './ModelDeleteDialog';
 import { ModelFormDialog } from './ModelFormDialog';
+import { filterModelsByTitle } from './modelSearch';
 import {
   formatEfforts,
   formatPrice,
@@ -47,6 +49,13 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
   const [editing, setEditing] = useState<CatalogModel | 'new' | null>(null);
   const [deleting, setDeleting] = useState<CatalogModel | null>(null);
   const [probe, setProbe] = useState<ProbeState | null>(null);
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(() => filterModelsByTitle(models, query), [models, query]);
+
+  // The field is hidden while the catalog is empty; keeping the old term would hide the next model that appears.
+  useEffect(() => {
+    if (models.length === 0) setQuery('');
+  }, [models.length]);
 
   const testProbe = useMutation({
     mutationFn: (modelId: string) => api.testStructuredOutput(modelId),
@@ -64,7 +73,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
   const colSpan = canEdit ? 9 : 8;
 
   return (
-    <Panel>
+    <Panel $gap={3}>
       <SectionHeader
         title="Catálogo de modelos"
         description="Título, identificador, harness e consumo de cada modelo disponível aos agentes."
@@ -77,12 +86,22 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
         }
       />
       {!canEdit && <Muted>Somente administradores podem alterar o catálogo de modelos.</Muted>}
+      {models.length > 0 && (
+        <SearchInput
+          aria-label="Buscar modelos"
+          placeholder="Buscar por título…"
+          value={query}
+          onValueChange={setQuery}
+        />
+      )}
       {models.length === 0 ? (
         <Muted>
           {canEdit
             ? 'Nenhum modelo cadastrado. Cadastre o primeiro modelo para disponibilizá-lo aos agentes de todos os projetos.'
             : 'Nenhum modelo cadastrado. Um administrador precisa cadastrar o primeiro modelo.'}
         </Muted>
+      ) : filtered.length === 0 ? (
+        <Muted role="status">Nenhum modelo encontrado para "{query.trim()}"</Muted>
       ) : (
         <TableContainer>
           <Table>
@@ -100,7 +119,7 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
               </tr>
             </thead>
             <tbody>
-              {models.map((model) => {
+              {filtered.map((model) => {
                 const rowProbe = probe?.modelId === model.id ? probe : null;
                 const isTestingThis = testProbe.isPending && probe?.modelId === model.id;
                 return (
@@ -173,7 +192,13 @@ export function ModelCatalog({ models }: { models: CatalogModel[] }) {
           </Table>
         </TableContainer>
       )}
-      {editing && <ModelFormDialog model={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <ModelFormDialog
+          model={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => setQuery('')}
+        />
+      )}
       {deleting && <ModelDeleteDialog model={deleting} onClose={() => setDeleting(null)} />}
     </Panel>
   );

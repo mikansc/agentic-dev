@@ -29,10 +29,18 @@ import {
 /**
  * Registers a model, or edits `model`. A new identifier or provider profile of a model in use shows its impact
  * first; a title, instructor mode, price or effort list just saves. When editing the list clears the effort of
- * linked agents, the dialog stays open with the count. Only reached with `settings.manage`, which the profiles
- * list needs.
+ * linked agents, the dialog stays open with the count. `onSaved` runs after every successful save. Only reached
+ * with `settings.manage`, which the profiles list needs.
  */
-export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null; onClose: () => void }) {
+export function ModelFormDialog({
+  model,
+  onClose,
+  onSaved,
+}: {
+  model: CatalogModel | null;
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
   const queryClient = useQueryClient();
   const titleErrorId = useId();
   const identifierErrorId = useId();
@@ -71,6 +79,7 @@ export function ModelFormDialog({ model, onClose }: { model: CatalogModel | null
         : api.createModel(modelCreation(form, harnesses)),
     onSuccess: (saved) => {
       invalidateModelQueries(queryClient);
+      onSaved?.();
       // A level removed by the edit may have cleared the effort of linked agents (D4).
       if (model && (saved.adjusted_agents ?? 0) > 0) {
         setImpact(null);
