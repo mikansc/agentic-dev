@@ -251,9 +251,9 @@ def test_public_repo_url_keeps_public_urls(url: str, expected: str) -> None:
 
 def test_public_repo_url_drops_credentials() -> None:
     url = _credentialed_url("x-access-token", "fake-clone-token", "github.com", "acme/demo.git")
-    # Anti-vacuity: the credential really is part of the URL the parser receives.
-    assert urlsplit(url).username == "x-access-token"
-    assert "@" in urlsplit(url).netloc
+    # Anti-vacuity: the token really is the password of the userinfo the parser receives.
+    assert urlsplit(url).password == "fake-clone-token"
+    assert "fake-clone-token" in url
     assert clones.public_repo_url(url) == "https://github.com/acme/demo.git"
 
 
