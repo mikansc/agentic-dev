@@ -1,0 +1,264 @@
+{
+  "$schema": "./schema.json",
+  "module": "layout",
+  "source": "frontend/src/components/ui/layout.tsx",
+  "components": [
+    {
+      "name": "Stack",
+      "description": "Pilha vertical (flex-column) para organizar blocos de conteúdo.",
+      "source": "frontend/src/components/ui/layout.tsx:25",
+      "root": true,
+      "category": "layout",
+      "axes": [
+        { "name": "gap", "values": ["1", "2", "3", "4"], "default": "3" },
+        { "name": "align", "values": ["stretch", "start", "center"], "default": "stretch" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.3}", "align": "stretch", "width": "fill", "height": "hug" },
+        "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+      },
+      "overrides": [
+        { "when": { "gap": "1" }, "target": "root", "set": { "layout": { "mode": "vertical", "gap": "{space.1}", "align": "stretch" } } },
+        { "when": { "gap": "2" }, "target": "root", "set": { "layout": { "mode": "vertical", "gap": "{space.2}", "align": "stretch" } } },
+        { "when": { "gap": "4" }, "target": "root", "set": { "layout": { "mode": "vertical", "gap": "{space.4}", "align": "stretch" } } },
+        { "when": { "align": "start" }, "target": "root", "set": { "layout": { "mode": "vertical", "gap": "{space.3}", "align": "start" } } },
+        { "when": { "align": "center" }, "target": "root", "set": { "layout": { "mode": "vertical", "gap": "{space.3}", "align": "center" } } }
+      ]
+    },
+    {
+      "name": "Row",
+      "description": "Linha flexível com gap, alinhamento e quebra de linha.",
+      "source": "frontend/src/components/ui/layout.tsx:70",
+      "root": true,
+      "category": "layout",
+      "axes": [
+        { "name": "gap", "values": ["1", "2", "3"], "default": "2" },
+        { "name": "justify", "values": ["start", "center", "between"], "default": "start" },
+        { "name": "wrap", "values": ["wrap", "nowrap"], "default": "wrap" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "justify": "start", "width": "fill", "height": "hug" },
+        "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+      },
+      "overrides": [
+        { "when": { "gap": "1" }, "target": "root", "set": { "layout": { "mode": "horizontal", "gap": "{space.1}", "align": "center", "justify": "start" } } },
+        { "when": { "gap": "3" }, "target": "root", "set": { "layout": { "mode": "horizontal", "gap": "{space.3}", "align": "center", "justify": "start" } } },
+        { "when": { "justify": "center" }, "target": "root", "set": { "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "justify": "center" } } },
+        { "when": { "justify": "between" }, "target": "root", "set": { "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "justify": "between" } } }
+      ],
+      "notes": ["O Penpot não tem wrap em auto-layout; o eixo 'wrap' é documental."]
+    },
+    {
+      "name": "PageContainer",
+      "description": "Container central das páginas, limitado a 1280px.",
+      "source": "frontend/src/components/ui/layout.tsx:101",
+      "root": true,
+      "category": "layout",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.4}", "width": 1280, "height": "fill" },
+        "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+      }
+    },
+    {
+      "name": "Panel",
+      "description": "Superfície de painel com borda, raio e padding do tema.",
+      "source": "frontend/src/components/ui/layout.tsx:131",
+      "root": true,
+      "category": "layout",
+      "axes": [
+        { "name": "radius", "values": ["sm", "md"], "default": "md" },
+        { "name": "padding", "values": ["3", "4"], "default": "4" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.3}", "padding": "{space.4}", "width": "fill", "height": "hug" },
+        "style": {
+          "fill": "{color.surface}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.md}"
+        },
+        "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+      },
+      "overrides": [
+        { "when": { "radius": "sm" }, "target": "root", "set": { "style": { "radius": "{radius.sm}" } } },
+        { "when": { "padding": "3" }, "target": "root", "set": { "layout": { "mode": "vertical", "gap": "{space.3}", "padding": "{space.3}" } } }
+      ]
+    },
+    {
+      "name": "InsetCard",
+      "description": "Card embutido com superfície elevada, borda e raio.",
+      "source": "frontend/src/components/ui/layout.tsx:190",
+      "root": true,
+      "category": "layout",
+      "axes": [
+        { "name": "surface", "values": ["surfaceRaised", "surface"], "default": "surfaceRaised" },
+        { "name": "radius", "values": ["sm", "md"], "default": "md" },
+        { "name": "interactive", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.1}", "padding": "{space.3}", "width": "fill", "height": "hug" },
+        "style": {
+          "fill": "{color.surfaceRaised}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.md}"
+        },
+        "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+      },
+      "overrides": [
+        { "when": { "surface": "surface" }, "target": "root", "set": { "style": { "fill": "{color.surface}" } } },
+        { "when": { "radius": "sm" }, "target": "root", "set": { "style": { "radius": "{radius.sm}" } } },
+        { "when": { "interactive": "true" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } }
+      ],
+      "notes": ["interactive=true representa o estado hover (borda primary); focus-visible usa outline primary -2px."]
+    },
+    {
+      "name": "DividedSection",
+      "description": "Seção separada do conteúdo anterior por um divisor superior.",
+      "source": "frontend/src/components/ui/layout.tsx:242",
+      "root": true,
+      "category": "layout",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.3}", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "rect", "name": "divider", "layout": { "width": "fill", "height": 1 }, "style": { "fill": "{color.border}" } },
+          { "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }
+        ]
+      },
+      "notes": ["border-top aproximado por um retângulo de 1px no topo (Penpot não tem borda por lado)."]
+    },
+    {
+      "name": "PageTitle",
+      "description": "Título principal de página: h1 no teto de 20px.",
+      "source": "frontend/src/components/ui/layout.tsx:272",
+      "root": true,
+      "category": "content",
+      "base": {
+        "type": "text",
+        "name": "root",
+        "text": {
+          "characters": "Título da página",
+          "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.2xl}", "fontWeight": 700, "color": "{color.text}", "lineHeight": 1.3 }
+        }
+      }
+    },
+    {
+      "name": "PageHeader",
+      "description": "Cabeçalho de página com título, descrição, ações e retorno.",
+      "source": "frontend/src/components/ui/layout.tsx:321",
+      "root": true,
+      "category": "layout",
+      "axes": [{ "name": "bordered", "values": ["false", "true"], "default": "false" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.2}", "width": "fill", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "head",
+            "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "start", "justify": "between", "width": "fill", "height": "hug" },
+            "children": [
+              {
+                "type": "frame",
+                "name": "titleBlock",
+                "layout": { "mode": "vertical", "gap": "{space.1}", "width": "hug", "height": "hug" },
+                "children": [
+                  {
+                    "type": "text",
+                    "name": "title",
+                    "text": {
+                      "characters": "Título da página",
+                      "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.2xl}", "fontWeight": 700, "color": "{color.text}", "lineHeight": 1.3 }
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "name": "description",
+                    "text": {
+                      "characters": "Descrição de apoio da página.",
+                      "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 }
+                    }
+                  }
+                ]
+              },
+              { "type": "slot", "name": "actions", "slot": "actions", "accepts": ["component"] }
+            ]
+          }
+        ]
+      },
+      "overrides": [
+        {
+          "when": { "bordered": "true" },
+          "target": "root",
+          "set": { "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "inside" } } }
+        }
+      ],
+      "notes": ["bordered adiciona borda inferior + padding-bottom 16px; Penpot não tem borda por lado, então só o contorno é aproximado."]
+    },
+    {
+      "name": "SectionHeader",
+      "description": "Cabeçalho de seção com nível (h2/h3) e borda opcional.",
+      "source": "frontend/src/components/ui/layout.tsx:387",
+      "root": true,
+      "category": "layout",
+      "axes": [
+        { "name": "level", "values": ["2", "3"], "default": "2" },
+        { "name": "bordered", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "start", "justify": "between", "width": "fill", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "titleBlock",
+            "layout": { "mode": "vertical", "gap": "{space.1}", "width": "hug", "height": "hug" },
+            "children": [
+              {
+                "type": "text",
+                "name": "title",
+                "text": {
+                  "characters": "Título da seção",
+                  "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.xl}", "fontWeight": 600, "color": "{color.text}", "lineHeight": 1.4 }
+                }
+              },
+              {
+                "type": "text",
+                "name": "description",
+                "text": {
+                  "characters": "Descrição de apoio da seção.",
+                  "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 }
+                }
+              }
+            ]
+          },
+          { "type": "slot", "name": "actions", "slot": "actions", "accepts": ["component"] }
+        ]
+      },
+      "overrides": [
+        {
+          "when": { "level": "3" },
+          "target": "title",
+          "set": { "text": { "characters": "Título da seção", "style": { "fontSize": "{fontSize.lg}", "fontWeight": 600, "color": "{color.text}" } } }
+        },
+        {
+          "when": { "bordered": "true" },
+          "target": "root",
+          "set": { "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "inside" } } }
+        }
+      ]
+    }
+  ]
+}

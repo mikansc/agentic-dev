@@ -1,0 +1,280 @@
+{
+  "$schema": "./schema.json",
+  "module": "form",
+  "source": "frontend/src/components/ui/form.tsx",
+  "components": [
+    {
+      "name": "Input",
+      "description": "Campo de texto de uma linha com o estilo recuado do Design System.",
+      "source": "frontend/src/components/ui/form.tsx:43",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "mono", "values": ["false", "true"], "default": "false" },
+        { "name": "state", "values": ["default", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": "hug" },
+        "style": { "fill": "{color.bg}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+        "children": [
+          { "type": "text", "name": "value", "text": { "characters": "Texto de exemplo", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "mono": "true" }, "target": "value", "set": { "text": { "characters": "Texto de exemplo", "style": { "fontFamily": "{font.mono}" } } } },
+        { "when": { "state": "focus" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ]
+    },
+    {
+      "name": "TextArea",
+      "description": "Área de texto multilinha, monoespaçada por padrão.",
+      "source": "frontend/src/components/ui/form.tsx:56",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "mono", "values": ["true", "false"], "default": "true" },
+        { "name": "state", "values": ["default", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "padding": ["{space.2}", "{space.2_5}"], "width": "fill", "height": "hug" },
+        "style": { "fill": "{color.bg}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+        "children": [
+          { "type": "text", "name": "value", "text": { "characters": "Prompt ou PRD…", "style": { "fontFamily": "{font.mono}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "mono": "false" }, "target": "value", "set": { "text": { "characters": "Prompt ou PRD…", "style": { "fontFamily": "{font.body}" } } } },
+        { "when": { "state": "focus" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ]
+    },
+    {
+      "name": "Select",
+      "description": "Seletor nativo com o contrato de foco dos campos de texto.",
+      "source": "frontend/src/components/ui/form.tsx:82",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "size", "values": ["md", "sm"], "default": "md" },
+        { "name": "state", "values": ["default", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "justify": "between", "width": "fill", "height": "hug" },
+        "style": { "fill": "{color.bg}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+        "children": [
+          { "type": "text", "name": "value", "text": { "characters": "Opção", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "icon", "name": "chevron", "icon": { "ref": "ChevronDown", "size": 16, "color": "{color.textMuted}" } }
+        ]
+      },
+      "overrides": [
+        { "when": { "size": "sm" }, "target": "root", "set": { "layout": { "mode": "horizontal", "padding": ["{space.1}", "{space.2}"], "align": "center", "justify": "between" } } },
+        { "when": { "size": "sm" }, "target": "value", "set": { "text": { "characters": "Opção", "style": { "fontSize": "{fontSize.sm}" } } } },
+        { "when": { "state": "focus" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ]
+    },
+    {
+      "name": "SearchInput",
+      "description": "Campo de busca com ícone e limpeza acessível.",
+      "source": "frontend/src/components/ui/form.tsx:165",
+      "root": true,
+      "category": "input",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": "hug" },
+        "style": { "fill": "{color.bg}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+        "children": [
+          { "type": "icon", "name": "search", "icon": { "ref": "Search", "size": 14, "color": "{color.textMuted}" } },
+          { "type": "text", "name": "value", "text": { "characters": "Buscar…", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+          { "type": "icon", "name": "clear", "icon": { "ref": "X", "size": 14, "color": "{color.textMuted}" } }
+        ]
+      },
+      "notes": ["O ícone fica a 10px da esquerda e o botão de limpar a 6px da direita, sobrepostos ao campo."]
+    },
+    {
+      "name": "Label",
+      "description": "Rótulo em coluna, acima do controle.",
+      "source": "frontend/src/components/ui/form.tsx:231",
+      "root": true,
+      "category": "input",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.1}", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "text", "name": "text", "text": { "characters": "Rótulo", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+          { "type": "slot", "name": "control", "slot": "control", "accepts": ["component"] }
+        ]
+      }
+    },
+    {
+      "name": "Fieldset",
+      "description": "Agrupador semântico de campos com legend.",
+      "source": "frontend/src/components/ui/form.tsx:245",
+      "root": true,
+      "category": "input",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.3}", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "text", "name": "legend", "text": { "characters": "Legenda", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 500, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+          { "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }
+        ]
+      }
+    },
+    {
+      "name": "FormGrid",
+      "description": "Grade de formulário com duas ou três colunas.",
+      "source": "frontend/src/components/ui/form.tsx:275",
+      "root": true,
+      "category": "layout",
+      "axes": [{ "name": "columns", "values": ["2", "3"], "default": "2" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.3}", "align": "start", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "slot", "name": "col1", "slot": "col1", "accepts": ["component"] },
+          { "type": "slot", "name": "col2", "slot": "col2", "accepts": ["component"] },
+          { "type": "slot", "name": "col3", "slot": "col3", "accepts": ["component"], "hidden": true }
+        ]
+      },
+      "overrides": [{ "when": { "columns": "3" }, "target": "col3", "set": { "hidden": false } }],
+      "notes": ["Grid CSS colapsa para 1 coluna em até 640px; o Penpot não tem grid responsivo, então o auto-layout horizontal aproxima."]
+    },
+    {
+      "name": "CheckboxField",
+      "description": "Caixa de seleção nativa com rótulo clicável e dica opcional.",
+      "source": "frontend/src/components/ui/form.tsx:329",
+      "root": true,
+      "category": "input",
+      "axes": [{ "name": "checked", "values": ["false", "true"], "default": "false" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "start", "width": "hug", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "box",
+            "layout": { "mode": "horizontal", "align": "center", "justify": "center", "width": 15, "height": 15 },
+            "style": { "fill": "{color.bg}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+            "children": [{ "type": "icon", "name": "check", "hidden": true, "icon": { "ref": "Check", "size": 12, "color": "{color.onPrimary}" } }]
+          },
+          {
+            "type": "frame",
+            "name": "text",
+            "layout": { "mode": "vertical", "gap": "{space.0_5}", "width": "hug", "height": "hug" },
+            "children": [
+              { "type": "text", "name": "label", "text": { "characters": "Rótulo da opção", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } },
+              { "type": "text", "name": "hint", "hidden": true, "text": { "characters": "Texto de ajuda.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.4 } } }
+            ]
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "checked": "true" }, "target": "box", "set": { "style": { "fill": "{color.primary}", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "checked": "true" }, "target": "check", "set": { "hidden": false } }
+      ]
+    },
+    {
+      "name": "RadioField",
+      "description": "Botão de rádio nativo com rótulo e dica opcional.",
+      "source": "frontend/src/components/ui/form.tsx:395",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "selected", "values": ["false", "true"], "default": "false" },
+        { "name": "state", "values": ["default", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": ["{space.1}", "{space.1_5}"], "align": "start", "width": "hug", "height": "hug" },
+        "style": { "stroke": { "color": "transparent", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+        "children": [
+          { "type": "rect", "name": "radio", "layout": { "width": 15, "height": 15 }, "style": { "fill": "{color.bg}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.full}" } },
+          { "type": "text", "name": "label", "text": { "characters": "Rótulo da opção", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "selected": "true" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ],
+      "notes": ["$selected pinta a borda de primary (visual de opção do QuestionCard); $selected=false reserva borda+padding com borda transparente."]
+    },
+    {
+      "name": "SwitchField",
+      "description": "Interruptor construído sobre input checkbox com role switch.",
+      "source": "frontend/src/components/ui/form.tsx:461",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "checked", "values": ["false", "true"], "default": "false" },
+        { "name": "state", "values": ["default", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "width": "hug", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "track",
+            "layout": { "mode": "horizontal", "padding": "{space.0_5}", "align": "center", "justify": "start", "width": 34, "height": 20 },
+            "style": { "fill": "{color.surfaceRaised}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.pill}" },
+            "children": [{ "type": "rect", "name": "knob", "layout": { "width": 14, "height": 14 }, "style": { "fill": "{color.textMuted}", "radius": "{radius.full}" } }]
+          },
+          { "type": "text", "name": "label", "text": { "characters": "Ativar opção", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "checked": "true" }, "target": "track", "set": { "style": { "fill": "{color.primaryMuted}", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "checked": "true" }, "target": "knob", "set": { "style": { "fill": "{color.primary}" } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ],
+      "notes": ["No estado checked o knob desliza 14px para a direita; no Penpot, reposicione o retângulo 'knob'."]
+    },
+    {
+      "name": "ChoiceCard",
+      "description": "Cartão de escolha clicável com borda e fundo por tom.",
+      "source": "frontend/src/components/ui/form.tsx:498",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "selected", "values": ["false", "true"], "default": "false" },
+        { "name": "tone", "values": ["default", "primary", "info", "success", "warning", "danger"], "default": "default" },
+        { "name": "state", "values": ["default", "hover", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.1}", "padding": "{space.3}", "align": "start", "width": "fill", "height": "hug" },
+        "style": { "fill": "{color.surface}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.md}" },
+        "children": [
+          { "type": "text", "name": "title", "text": { "characters": "Opção", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 600, "color": "{color.text}", "lineHeight": 1.4 } } },
+          { "type": "text", "name": "description", "text": { "characters": "Descrição da opção.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "tone": "primary" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "info" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.info}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "success" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.success}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "warning" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.warning}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "danger" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.danger}", "width": 1, "align": "inside" } } } },
+        { "when": { "selected": "true" }, "target": "root", "set": { "style": { "fill": "{color.primaryMuted}", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "hover" }, "target": "root", "set": { "style": { "fill": "{color.surfaceRaised}", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ]
+    }
+  ]
+}

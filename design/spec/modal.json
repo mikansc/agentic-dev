@@ -1,0 +1,210 @@
+{
+  "$schema": "./schema.json",
+  "module": "modal",
+  "source": "frontend/src/components/ui/modal.tsx",
+  "components": [
+    {
+      "name": "Dialog",
+      "description": "Superfície do diálogo, despida de comportamento.",
+      "source": "frontend/src/components/ui/modal.tsx:78",
+      "root": true,
+      "category": "overlay",
+      "axes": [{ "name": "size", "values": ["md", "sm", "lg"], "default": "md" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "width": 600, "height": "hug" },
+        "style": {
+          "fill": "{color.surface}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.lg}",
+          "shadow": "{shadow.overlay}"
+        },
+        "children": [
+          {
+            "type": "frame",
+            "name": "header",
+            "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": "{space.4}", "align": "center", "width": "fill", "height": "hug" },
+            "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "inside" } },
+            "children": [
+              { "type": "text", "name": "title", "text": { "characters": "Título do diálogo", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.xl}", "fontWeight": 600, "color": "{color.text}", "lineHeight": 1.4 } } },
+              { "type": "icon", "name": "close", "icon": { "ref": "X", "size": 16, "color": "{color.text}" } }
+            ]
+          },
+          {
+            "type": "frame",
+            "name": "body",
+            "layout": { "mode": "vertical", "gap": "{space.3}", "padding": "{space.4}", "width": "fill", "height": "hug" },
+            "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "size": "sm" }, "target": "root", "set": { "layout": { "mode": "vertical", "width": 440, "height": "hug" } } },
+        { "when": { "size": "lg" }, "target": "root", "set": { "layout": { "mode": "vertical", "width": 960, "height": "hug" } } }
+      ],
+      "notes": ["Altura limitada a 90vh (não representável); $maxWidth aplica um limite adicional."]
+    },
+    {
+      "name": "Modal",
+      "description": "Diálogo modal com focus trap e restauração de foco.",
+      "source": "frontend/src/components/ui/modal.tsx:182",
+      "root": true,
+      "category": "overlay",
+      "axes": [{ "name": "size", "values": ["lg", "md", "sm"], "default": "lg" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "align": "center", "justify": "center", "width": 1440, "height": 900 },
+        "style": { "fill": "{color.backdrop}" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "dialog",
+            "layout": { "mode": "vertical", "width": 960, "height": "hug" },
+            "style": {
+              "fill": "{color.surface}",
+              "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+              "radius": "{radius.lg}",
+              "shadow": "{shadow.overlay}"
+            },
+            "children": [
+              {
+                "type": "frame",
+                "name": "header",
+                "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": "{space.4}", "align": "center", "width": "fill", "height": "hug" },
+                "children": [
+                  { "type": "text", "name": "title", "text": { "characters": "Título do modal", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.xl}", "fontWeight": 600, "color": "{color.text}", "lineHeight": 1.4 } } },
+                  { "type": "icon", "name": "close", "icon": { "ref": "X", "size": 16, "color": "{color.text}" } }
+                ]
+              },
+              {
+                "type": "frame",
+                "name": "body",
+                "layout": { "mode": "vertical", "gap": "{space.3}", "padding": "{space.4}", "width": "fill", "height": "hug" },
+                "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+              }
+            ]
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "size": "md" }, "target": "dialog", "set": { "layout": { "mode": "vertical", "width": 600, "height": "hug" } } },
+        { "when": { "size": "sm" }, "target": "dialog", "set": { "layout": { "mode": "vertical", "width": 440, "height": "hug" } } }
+      ],
+      "notes": ["$size controla a largura do dialog (sm 440, md 600, lg 960). O backdrop usa color.backdrop."]
+    },
+    {
+      "name": "ConfirmDialog",
+      "description": "Confirmação simples de uma ação, com mensagem e botões.",
+      "source": "frontend/src/components/ui/modal.tsx:268",
+      "root": true,
+      "category": "overlay",
+      "axes": [{ "name": "danger", "values": ["false", "true"], "default": "false" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "align": "center", "justify": "center", "width": 1440, "height": 900 },
+        "style": { "fill": "{color.backdrop}" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "dialog",
+            "layout": { "mode": "vertical", "width": 440, "height": "hug" },
+            "style": { "fill": "{color.surface}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.lg}", "shadow": "{shadow.overlay}" },
+            "children": [
+              {
+                "type": "frame",
+                "name": "header",
+                "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": "{space.4}", "align": "center", "width": "fill", "height": "hug" },
+                "children": [
+                  { "type": "text", "name": "title", "text": { "characters": "Confirmar ação", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.xl}", "fontWeight": 600, "color": "{color.text}", "lineHeight": 1.4 } } },
+                  { "type": "icon", "name": "close", "icon": { "ref": "X", "size": 16, "color": "{color.text}" } }
+                ]
+              },
+              {
+                "type": "frame",
+                "name": "body",
+                "layout": { "mode": "vertical", "gap": "{space.3}", "padding": "{space.4}", "width": "fill", "height": "hug" },
+                "children": [
+                  { "type": "text", "name": "message", "text": { "characters": "Mensagem descrevendo a ação a confirmar.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+                  {
+                    "type": "frame",
+                    "name": "actions",
+                    "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "justify": "end", "width": "fill", "height": "hug" },
+                    "children": [
+                      { "type": "text", "name": "cancel", "text": { "characters": "Cancelar", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+                      { "type": "text", "name": "confirm", "text": { "characters": "Confirmar", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 600, "color": "{color.onPrimary}", "lineHeight": 1.5 } } }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "danger": "true" }, "target": "confirm", "set": { "text": { "characters": "Confirmar", "style": { "color": "{color.danger}" } } } }
+      ],
+      "notes": ["Usa $size='sm' (440px). Os botões Cancelar/Confirmar são instâncias de Button; o Confirm é primary (ou danger)."]
+    },
+    {
+      "name": "TypedConfirmDialog",
+      "description": "Confirmação destrutiva que exige digitar um texto exato.",
+      "source": "frontend/src/components/ui/modal.tsx:338",
+      "root": true,
+      "category": "overlay",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "align": "center", "justify": "center", "width": 1440, "height": 900 },
+        "style": { "fill": "{color.backdrop}" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "dialog",
+            "layout": { "mode": "vertical", "width": 440, "height": "hug" },
+            "style": { "fill": "{color.surface}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.lg}", "shadow": "{shadow.overlay}" },
+            "children": [
+              {
+                "type": "frame",
+                "name": "header",
+                "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": "{space.4}", "align": "center", "width": "fill", "height": "hug" },
+                "children": [
+                  { "type": "text", "name": "title", "text": { "characters": "Confirmar exclusão", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.xl}", "fontWeight": 600, "color": "{color.text}", "lineHeight": 1.4 } } },
+                  { "type": "icon", "name": "close", "icon": { "ref": "X", "size": 16, "color": "{color.text}" } }
+                ]
+              },
+              {
+                "type": "frame",
+                "name": "body",
+                "layout": { "mode": "vertical", "gap": "{space.3}", "padding": "{space.4}", "width": "fill", "height": "hug" },
+                "children": [
+                  { "type": "text", "name": "description", "text": { "characters": "Digite o texto exato para liberar a ação.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+                  { "type": "text", "name": "inputLabel", "text": { "characters": "Nome do projeto", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+                  {
+                    "type": "frame",
+                    "name": "input",
+                    "layout": { "mode": "horizontal", "padding": ["{space.2}", "{space.2_5}"], "width": "fill", "height": "hug" },
+                    "style": { "fill": "{color.bg}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+                    "children": [{ "type": "text", "name": "value", "text": { "characters": "nome-do-projeto", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }]
+                  },
+                  {
+                    "type": "frame",
+                    "name": "actions",
+                    "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "justify": "end", "width": "fill", "height": "hug" },
+                    "children": [
+                      { "type": "text", "name": "cancel", "text": { "characters": "Cancelar", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+                      { "type": "text", "name": "confirm", "text": { "characters": "Excluir", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 600, "color": "{color.danger}", "lineHeight": 1.5 } } }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "notes": ["Usa $size='sm'. O botão de confirmação é danger e só habilita quando o texto digitado casa com expectedText."]
+    }
+  ]
+}

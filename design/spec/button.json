@@ -1,0 +1,353 @@
+{
+  "$schema": "./schema.json",
+  "module": "button",
+  "source": "frontend/src/components/ui/button.tsx",
+  "components": [
+    {
+      "name": "Button",
+      "description": "Botão nativo com variantes (primary, ghost, danger) e tamanhos (sm, md, icon).",
+      "source": "frontend/src/components/ui/button.tsx:110",
+      "root": true,
+      "category": "action",
+      "axes": [
+        { "name": "variant", "values": ["default", "primary", "ghost", "danger"], "default": "default" },
+        { "name": "size", "values": ["sm", "md", "icon"], "default": "md" },
+        { "name": "state", "values": ["default", "hover", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": {
+          "mode": "horizontal",
+          "gap": "{space.1_5}",
+          "padding": ["{space.1_5}", "{space.3}"],
+          "align": "center",
+          "justify": "center",
+          "width": "hug",
+          "height": "hug"
+        },
+        "style": {
+          "fill": "{color.surfaceRaised}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.sm}"
+        },
+        "children": [
+          {
+            "type": "icon",
+            "name": "icon",
+            "hidden": true,
+            "icon": { "slot": true, "size": 14, "color": "{color.text}" }
+          },
+          {
+            "type": "text",
+            "name": "label",
+            "text": {
+              "characters": "Botão",
+              "style": {
+                "fontFamily": "{font.body}",
+                "fontSize": "{fontSize.base}",
+                "fontWeight": 400,
+                "color": "{color.text}",
+                "lineHeight": 1.5
+              }
+            }
+          }
+        ]
+      },
+      "overrides": [
+        {
+          "when": { "variant": "primary" },
+          "target": "root",
+          "set": {
+            "style": {
+              "fill": "{color.primary}",
+              "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" }
+            }
+          }
+        },
+        {
+          "when": { "variant": "primary" },
+          "target": "label",
+          "set": {
+            "text": {
+              "characters": "Botão",
+              "style": { "fontWeight": 600, "color": "{color.onPrimary}" }
+            }
+          }
+        },
+        {
+          "when": { "variant": "primary" },
+          "target": "icon",
+          "set": { "icon": { "slot": true, "size": 14, "color": "{color.onPrimary}" } }
+        },
+        {
+          "when": { "variant": "ghost" },
+          "target": "root",
+          "set": {
+            "style": {
+              "fill": "transparent",
+              "stroke": { "color": "transparent", "width": 1, "align": "inside" }
+            }
+          }
+        },
+        {
+          "when": { "variant": "ghost" },
+          "target": "label",
+          "set": { "text": { "characters": "Botão", "style": { "color": "{color.textMuted}" } } }
+        },
+        {
+          "when": { "variant": "ghost" },
+          "target": "icon",
+          "set": { "icon": { "slot": true, "size": 14, "color": "{color.textMuted}" } }
+        },
+        {
+          "when": { "variant": "danger" },
+          "target": "label",
+          "set": { "text": { "characters": "Botão", "style": { "color": "{color.danger}" } } }
+        },
+        {
+          "when": { "variant": "danger" },
+          "target": "icon",
+          "set": { "icon": { "slot": true, "size": 14, "color": "{color.danger}" } }
+        },
+        {
+          "when": { "size": "sm" },
+          "target": "root",
+          "set": {
+            "layout": {
+              "mode": "horizontal",
+              "gap": "{space.1}",
+              "padding": ["{space.0_5}", "{space.2}"],
+              "align": "center",
+              "justify": "center"
+            }
+          }
+        },
+        {
+          "when": { "size": "sm" },
+          "target": "label",
+          "set": { "text": { "characters": "Botão", "style": { "fontSize": "{fontSize.sm}" } } }
+        },
+        {
+          "when": { "size": "icon" },
+          "target": "root",
+          "set": {
+            "layout": {
+              "mode": "horizontal",
+              "gap": "{space.0}",
+              "padding": "{space.0}",
+              "align": "center",
+              "justify": "center",
+              "width": 28,
+              "height": 28
+            }
+          }
+        },
+        { "when": { "size": "icon" }, "target": "label", "set": { "hidden": true } },
+        { "when": { "size": "icon" }, "target": "icon", "set": { "hidden": false } },
+        {
+          "when": { "state": "hover", "variant": "default" },
+          "target": "root",
+          "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } }
+        },
+        {
+          "when": { "state": "hover", "variant": "ghost" },
+          "target": "label",
+          "set": { "text": { "characters": "Botão", "style": { "color": "{color.text}" } } }
+        },
+        {
+          "when": { "state": "hover", "variant": "danger" },
+          "target": "root",
+          "set": { "style": { "stroke": { "color": "{color.danger}", "width": 1, "align": "inside" } } }
+        },
+        {
+          "when": { "state": "disabled" },
+          "target": "root",
+          "set": { "style": { "opacity": 0.5 } }
+        },
+        {
+          "when": { "state": "focus" },
+          "target": "root",
+          "set": { "style": { "outline": { "color": "{color.primary}", "width": 2, "offset": 2 } } }
+        }
+      ],
+      "notes": [
+        "O código não define :focus-visible no Button (usa o contorno padrão do navegador). O estado focus foi modelado com outline primary (2px, offset 2px) por consistência com ResetButton e a Cobalt Focus Rule — divergência intencional.",
+        "No código, o estado disabled também troca o cursor para not-allowed; o Penpot não tem cursor em componente, então só o opacity 0.5 é representado."
+      ]
+    },
+    {
+      "name": "ButtonLink",
+      "description": "Link do react-router com a aparência exata de Button.",
+      "source": "frontend/src/components/ui/button.tsx:118",
+      "root": true,
+      "category": "action",
+      "reuse": { "$ref": "Button" },
+      "notes": ["Visualmente idêntico a Button; reusa a mesma estrutura e eixos."]
+    },
+    {
+      "name": "IconLink",
+      "description": "Link de ação com ícone, alinhado em linha.",
+      "source": "frontend/src/components/ui/button.tsx:192",
+      "root": true,
+      "category": "action",
+      "axes": [
+        { "name": "tone", "values": ["primary", "muted"], "default": "primary" },
+        { "name": "size", "values": ["sm", "md"], "default": "sm" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": {
+          "mode": "horizontal",
+          "gap": "{space.1}",
+          "padding": "{space.0}",
+          "align": "center",
+          "width": "hug",
+          "height": "hug"
+        },
+        "children": [
+          { "type": "icon", "name": "icon", "icon": { "slot": true, "size": 14, "color": "{color.primary}" } },
+          {
+            "type": "text",
+            "name": "label",
+            "text": {
+              "characters": "Ver detalhes",
+              "style": {
+                "fontFamily": "{font.body}",
+                "fontSize": "{fontSize.sm}",
+                "fontWeight": 400,
+                "color": "{color.primary}",
+                "lineHeight": 1.5
+              }
+            }
+          }
+        ]
+      },
+      "overrides": [
+        {
+          "when": { "tone": "muted" },
+          "target": "label",
+          "set": { "text": { "characters": "Ver detalhes", "style": { "color": "{color.textMuted}" } } }
+        },
+        {
+          "when": { "tone": "muted" },
+          "target": "icon",
+          "set": { "icon": { "slot": true, "size": 14, "color": "{color.textMuted}" } }
+        },
+        {
+          "when": { "size": "md" },
+          "target": "label",
+          "set": { "text": { "characters": "Ver detalhes", "style": { "fontSize": "{fontSize.base}" } } }
+        }
+      ]
+    },
+    {
+      "name": "DragHandle",
+      "description": "Alça de arraste para dnd-kit; ícone monoespaçado, sem chrome.",
+      "source": "frontend/src/components/ui/button.tsx:239",
+      "root": true,
+      "category": "action",
+      "axes": [
+        { "name": "state", "values": ["default", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "padding": "{space.0_5}", "align": "center", "justify": "center", "width": "hug", "height": "hug" },
+        "children": [
+          { "type": "icon", "name": "icon", "icon": { "ref": "GripVertical", "size": 14, "color": "{color.textMuted}" } }
+        ]
+      },
+      "overrides": [
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ]
+    },
+    {
+      "name": "ResetButton",
+      "description": "Botão sem o chrome nativo, para controles que já trazem o próprio visual.",
+      "source": "frontend/src/components/ui/button.tsx:312",
+      "root": true,
+      "category": "action",
+      "axes": [
+        { "name": "tone", "values": ["inherit", "primary", "muted"], "default": "inherit" },
+        { "name": "state", "values": ["default", "focus"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "padding": "{space.0}", "align": "center", "width": "hug", "height": "hug" },
+        "style": { "fill": "transparent" },
+        "children": [
+          {
+            "type": "text",
+            "name": "label",
+            "text": {
+              "characters": "Ação",
+              "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 }
+            }
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "tone": "primary" }, "target": "label", "set": { "text": { "characters": "Ação", "style": { "color": "{color.primary}" } } } },
+        { "when": { "tone": "muted" }, "target": "label", "set": { "text": { "characters": "Ação", "style": { "color": "{color.textMuted}" } } } },
+        { "when": { "state": "focus" }, "target": "root", "set": { "style": { "outline": { "color": "{color.primary}", "width": 2, "offset": 2 } } } }
+      ],
+      "notes": ["tone 'inherit' não tem cor de token; usamos color.text como placeholder visual (o real herda do contêiner)."]
+    },
+    {
+      "name": "CopyButton",
+      "description": "Botão que copia um valor para o clipboard e anuncia o resultado.",
+      "source": "frontend/src/components/ui/button.tsx:353",
+      "root": true,
+      "category": "action",
+      "reuse": { "$ref": "Button" },
+      "notes": [
+        "Reusa Button; o texto alterna entre 'Copiar' (idle), 'Copiado!' (copied) e a mensagem de erro. O plugin pode expor esses como conteúdo do slot de label, não como eixo."
+      ]
+    },
+    {
+      "name": "CopyableCode",
+      "description": "Bloco monoespaçado com botão de cópia integrado.",
+      "source": "frontend/src/components/ui/button.tsx:440",
+      "root": true,
+      "category": "content",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": {
+          "mode": "horizontal",
+          "gap": "{space.2}",
+          "padding": "{space.2}",
+          "align": "start",
+          "width": "fill",
+          "height": "hug"
+        },
+        "style": {
+          "fill": "{color.surfaceRaised}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.sm}"
+        },
+        "children": [
+          {
+            "type": "text",
+            "name": "code",
+            "text": {
+              "characters": "npm run dev",
+              "style": { "fontFamily": "{font.mono}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.6 }
+            }
+          },
+          { "type": "slot", "name": "copy", "slot": "action", "accepts": ["component"] }
+        ]
+      }
+    },
+    {
+      "name": "SmartLink",
+      "description": "Link que decide entre Link do Router e <a>; sem estilo próprio.",
+      "source": "frontend/src/components/ui/button.tsx:142",
+      "root": false,
+      "notes": ["Não tem estilo próprio (usa o estilo global de link). Não vira componente no Penpot."]
+    }
+  ]
+}

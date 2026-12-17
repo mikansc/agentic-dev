@@ -1,0 +1,57 @@
+{
+  "$schema": "./schema.json",
+  "module": "notice",
+  "source": "frontend/src/components/ui/notice.tsx",
+  "components": [
+    {
+      "name": "Notice",
+      "description": "Aviso inline com tom semântico, ícone, ação e descarte opcionais.",
+      "source": "frontend/src/components/ui/notice.tsx:138",
+      "root": true,
+      "category": "feedback",
+      "axes": [
+        { "name": "tone", "values": ["neutral", "info", "success", "warning", "danger"], "default": "neutral" },
+        { "name": "dashed", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": ["{space.2}", "{space.3}"], "align": "start", "width": "fill", "height": "hug" },
+        "style": {
+          "fill": "{color.surfaceRaised}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside", "style": "solid" },
+          "radius": "{radius.sm}"
+        },
+        "children": [
+          { "type": "icon", "name": "icon", "hidden": true, "icon": { "slot": true, "size": 16, "color": "{color.textMuted}" } },
+          {
+            "type": "text",
+            "name": "body",
+            "text": { "characters": "Mensagem do aviso.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } }
+          },
+          { "type": "slot", "name": "action", "slot": "action", "accepts": ["component"], "hidden": true }
+        ]
+      },
+      "overrides": [
+        { "when": { "tone": "info" }, "target": "root", "set": { "style": { "fill": "{color.info}", "fillOpacity": 0.1, "stroke": { "color": "{color.info}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "info" }, "target": "body", "set": { "text": { "characters": "Mensagem do aviso.", "style": { "color": "{color.info}" } } } },
+        { "when": { "tone": "info" }, "target": "icon", "set": { "icon": { "slot": true, "size": 16, "color": "{color.info}" }, "hidden": false } },
+        { "when": { "tone": "success" }, "target": "root", "set": { "style": { "fill": "{color.success}", "fillOpacity": 0.1, "stroke": { "color": "{color.success}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "success" }, "target": "body", "set": { "text": { "characters": "Mensagem do aviso.", "style": { "color": "{color.success}" } } } },
+        { "when": { "tone": "success" }, "target": "icon", "set": { "icon": { "slot": true, "size": 16, "color": "{color.success}" }, "hidden": false } },
+        { "when": { "tone": "warning" }, "target": "root", "set": { "style": { "fill": "{color.warning}", "fillOpacity": 0.1, "stroke": { "color": "{color.warning}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "warning" }, "target": "body", "set": { "text": { "characters": "Mensagem do aviso.", "style": { "color": "{color.warning}" } } } },
+        { "when": { "tone": "warning" }, "target": "icon", "set": { "icon": { "slot": true, "size": 16, "color": "{color.warning}" }, "hidden": false } },
+        { "when": { "tone": "danger" }, "target": "root", "set": { "style": { "fill": "{color.danger}", "fillOpacity": 0.1, "stroke": { "color": "{color.danger}", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "danger" }, "target": "body", "set": { "text": { "characters": "Mensagem do aviso.", "style": { "color": "{color.danger}" } } } },
+        { "when": { "tone": "danger" }, "target": "icon", "set": { "icon": { "slot": true, "size": 16, "color": "{color.danger}" }, "hidden": false } },
+        { "when": { "dashed": "true" }, "target": "root", "set": { "style": { "stroke": { "style": "dashed" } } } }
+      ],
+      "notes": [
+        "As tintas tonais são rgba calculados em runtime (alpha 0.1); aproximados com fill + fillOpacity.",
+        "No tom neutral o ícone fica oculto por padrão; nos demais é exibido herdando a cor do tom.",
+        "dashed só troca o estilo do traço (mescla); a cor continua vindo do tom."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "./schema.json",
+  "module": "tooltip",
+  "source": "frontend/src/components/ui/tooltip.tsx",
+  "components": [
+    {
+      "name": "Tooltip",
+      "description": "Balão flutuante aberto por hover/foco, com sombra de overlay.",
+      "source": "frontend/src/components/ui/tooltip.tsx:57",
+      "root": true,
+      "category": "overlay",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "padding": ["{space.1_5}", "{space.2}"], "width": 280, "height": "hug" },
+        "style": {
+          "fill": "{color.surfaceRaised}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.sm}",
+          "shadow": "{shadow.overlay}"
+        },
+        "children": [
+          { "type": "text", "name": "content", "text": { "characters": "Texto de ajuda do tooltip.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } }
+        ]
+      },
+      "notes": ["O gatilho (Trigger) recebe outline primary no focus-visible; o balão é posicionado por portal abaixo do gatilho (gap 6px)."]
+    }
+  ]
+}

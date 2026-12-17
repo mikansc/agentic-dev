@@ -1,0 +1,57 @@
+{
+  "$schema": "./schema.json",
+  "module": "tabs",
+  "source": "frontend/src/components/ui/tabs.tsx",
+  "components": [
+    {
+      "name": "Tabs",
+      "description": "Abas locais (WAI-ARIA) com seleção no estado do componente.",
+      "source": "frontend/src/components/ui/tabs.tsx:117",
+      "root": true,
+      "category": "navigation",
+      "axes": [
+        { "name": "active", "values": ["1", "2", "3"], "default": "1" },
+        { "name": "state", "values": ["default", "hover", "focus"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.4}", "width": "fill", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "tabList",
+            "layout": { "mode": "horizontal", "gap": "{space.1}", "align": "start", "width": "fill", "height": "hug" },
+            "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "outside" } },
+            "children": [
+              {
+                "type": "frame",
+                "name": "tab1",
+                "layout": { "mode": "horizontal", "padding": ["{space.2}", "{space.3}"], "align": "center", "width": "hug", "height": "hug" },
+                "children": [{ "type": "text", "name": "label", "text": { "characters": "Aba 1", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } }, { "type": "rect", "name": "underline", "layout": { "width": "fill", "height": 2 }, "style": { "fill": "{color.primary}" } }]
+              },
+              {
+                "type": "frame",
+                "name": "tab2",
+                "layout": { "mode": "horizontal", "padding": ["{space.2}", "{space.3}"], "align": "center", "width": "hug", "height": "hug" },
+                "children": [{ "type": "text", "name": "label", "text": { "characters": "Aba 2", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.4 } } }]
+              },
+              {
+                "type": "frame",
+                "name": "tab3",
+                "layout": { "mode": "horizontal", "padding": ["{space.2}", "{space.3}"], "align": "center", "width": "hug", "height": "hug" },
+                "children": [{ "type": "text", "name": "label", "text": { "characters": "Aba 3", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.4 } } }]
+              }
+            ]
+          },
+          { "type": "slot", "name": "panel", "slot": "panel", "accepts": ["component"] }
+        ]
+      },
+      "notes": [
+        "A aba selecionada tem sublinhado 2px primary e texto color.text; as demais, texto color.textMuted.",
+        "O nó 'underline' representa o sublinhado da aba ativa; ao trocar o eixo 'active', o plugin move o sublinhado e ajusta a cor do texto. O modelo de exemplo mostra a aba 1 ativa.",
+        "RouteTabs reusa Tabs (mesma estrutura, seleção dirigida por URL)."
+      ]
+    }
+  ]
+}

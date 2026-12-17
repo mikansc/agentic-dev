@@ -1,0 +1,36 @@
+{
+  "$schema": "./schema.json",
+  "module": "toast",
+  "source": "frontend/src/components/ui/toast.tsx",
+  "components": [
+    {
+      "name": "Toast",
+      "description": "Aviso flutuante persistente, com ação focável e botão de fechar.",
+      "source": "frontend/src/components/ui/toast.tsx:54",
+      "root": true,
+      "category": "feedback",
+      "axes": [{ "name": "action", "values": ["false", "true"], "default": "false" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.3}", "padding": ["{space.2}", "{space.3}"], "align": "center", "width": 480, "height": "hug" },
+        "style": {
+          "fill": "{color.surfaceRaised}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.md}",
+          "shadow": "{shadow.overlay}"
+        },
+        "children": [
+          { "type": "text", "name": "message", "text": { "characters": "Mensagem do toast.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "action", "hidden": true, "text": { "characters": "Ver detalhes", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.primary}", "lineHeight": 1.5 } } },
+          { "type": "icon", "name": "close", "icon": { "ref": "X", "size": 14, "color": "{color.text}" } }
+        ]
+      },
+      "overrides": [{ "when": { "action": "true" }, "target": "action", "set": { "hidden": false } }],
+      "notes": [
+        "Fixado no canto inferior direito (right/bottom 16px), zIndex.toast; largura máx. min(480px, 100vw-32px).",
+        "É persistente: permanece até ser fechado ou substituído por outro toast."
+      ]
+    }
+  ]
+}

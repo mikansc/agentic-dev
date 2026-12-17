@@ -1,0 +1,14 @@
+{
+  "name": "agentic-dev-design",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ds:tokens": "node scripts/generate-tokens.mjs",
+    "ds:icons": "node scripts/generate-icons.mjs",
+    "ds:spec": "node scripts/validate-spec.mjs",
+    "ds:generate": "npm run ds:tokens && npm run ds:icons && npm run ds:spec",
+    "ds:plugin": "npm --prefix plugin run dev",
+    "penpot:up": "bash scripts/penpot-up.sh",
+    "penpot:down": "bash scripts/penpot-down.sh"
+  }
+}

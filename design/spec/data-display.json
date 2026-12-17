@@ -1,0 +1,157 @@
+{
+  "$schema": "./schema.json",
+  "module": "data-display",
+  "source": "frontend/src/components/ui/data-display.tsx",
+  "components": [
+    {
+      "name": "EmptyState",
+      "description": "Bloco centrado para listas e telas sem conteúdo.",
+      "source": "frontend/src/components/ui/data-display.tsx:67",
+      "root": true,
+      "category": "feedback",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.2}", "padding": ["{space.6}", "{space.4}"], "align": "center", "justify": "center", "width": "fill", "height": "hug" },
+        "style": {
+          "fill": "{color.surface}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside", "style": "dashed" },
+          "radius": "{radius.md}"
+        },
+        "children": [
+          { "type": "icon", "name": "icon", "hidden": true, "icon": { "slot": true, "size": 24, "color": "{color.textMuted}" } },
+          { "type": "text", "name": "title", "text": { "characters": "Nada por aqui", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.lg}", "fontWeight": 600, "color": "{color.text}", "lineHeight": 1.4 } } },
+          { "type": "text", "name": "description", "text": { "characters": "Descrição de apoio explicando o próximo passo.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+          { "type": "slot", "name": "action", "slot": "action", "accepts": ["component"], "hidden": true }
+        ]
+      }
+    },
+    {
+      "name": "LoadingState",
+      "description": "Indicador textual de carregamento.",
+      "source": "frontend/src/components/ui/data-display.tsx:99",
+      "root": true,
+      "category": "feedback",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "width": "hug", "height": "hug" },
+        "children": [
+          { "type": "icon", "name": "spinner", "icon": { "ref": "Loader2", "size": 16, "color": "{color.textMuted}" } },
+          { "type": "text", "name": "label", "text": { "characters": "Carregando…", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } }
+        ]
+      }
+    },
+    {
+      "name": "DescriptionList",
+      "description": "Lista de descrição (dl) com layouts rows, grid e inline.",
+      "source": "frontend/src/components/ui/data-display.tsx:126",
+      "root": true,
+      "category": "data",
+      "axes": [{ "name": "layout", "values": ["rows", "grid", "inline"], "default": "rows" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.1}", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "text", "name": "term", "text": { "characters": "Rótulo", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "value", "text": { "characters": "Valor", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "layout": "inline" }, "target": "root", "set": { "layout": { "mode": "horizontal", "gap": "{space.1}", "align": "baseline" } } },
+        { "when": { "layout": "grid" }, "target": "root", "set": { "layout": { "mode": "vertical", "gap": "{space.3}" } } }
+      ],
+      "notes": ["rows = grid de duas colunas (max-content / 1fr); aproximado por auto-layout."]
+    },
+    {
+      "name": "CodeBlock",
+      "description": "Bloco de código mono sobre o fundo de terminal.",
+      "source": "frontend/src/components/ui/data-display.tsx:184",
+      "root": true,
+      "category": "content",
+      "axes": [{ "name": "wrap", "values": ["false", "true"], "default": "false" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "padding": "{space.3}", "width": "fill", "height": "hug" },
+        "style": {
+          "fill": "{color.terminalBg}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.sm}"
+        },
+        "children": [
+          { "type": "text", "name": "code", "text": { "characters": "npm run dev\nnpm run build", "style": { "fontFamily": "{font.mono}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.6 } } }
+        ]
+      },
+      "notes": ["$maxHeight limita a altura com rolagem; $wrap troca o scroll por quebra de linha (só o texto muda)."]
+    },
+    {
+      "name": "Disclosure",
+      "description": "Disclosure nativo (details/summary) com resumo padronizado.",
+      "source": "frontend/src/components/ui/data-display.tsx:239",
+      "root": true,
+      "category": "content",
+      "axes": [{ "name": "size", "values": ["sm", "md"], "default": "sm" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.2}", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "text", "name": "summary", "text": { "characters": "▸ Detalhes", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } },
+          { "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }
+        ]
+      },
+      "overrides": [
+        { "when": { "size": "md" }, "target": "summary", "set": { "text": { "characters": "▸ Detalhes", "style": { "fontSize": "{fontSize.md}" } } } }
+      ]
+    },
+    {
+      "name": "Avatar",
+      "description": "Avatar circular com imagem ou fallback UserRound.",
+      "source": "frontend/src/components/ui/data-display.tsx:292",
+      "root": true,
+      "category": "media",
+      "axes": [{ "name": "size", "values": ["sm", "md", "lg"], "default": "md" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "align": "center", "justify": "center", "width": 32, "height": 32 },
+        "style": { "fill": "{color.surfaceRaised}", "radius": "{radius.full}" },
+        "children": [
+          { "type": "icon", "name": "fallback", "icon": { "ref": "UserRound", "size": 16, "color": "{color.textMuted}" } }
+        ]
+      },
+      "overrides": [
+        { "when": { "size": "sm" }, "target": "root", "set": { "layout": { "mode": "horizontal", "align": "center", "justify": "center", "width": 24, "height": 24 } } },
+        { "when": { "size": "sm" }, "target": "fallback", "set": { "icon": { "ref": "UserRound", "size": 14, "color": "{color.textMuted}" } } },
+        { "when": { "size": "lg" }, "target": "root", "set": { "layout": { "mode": "horizontal", "align": "center", "justify": "center", "width": 40, "height": 40 } } },
+        { "when": { "size": "lg" }, "target": "fallback", "set": { "icon": { "ref": "UserRound", "size": 20, "color": "{color.textMuted}" } } }
+      ]
+    },
+    {
+      "name": "ProgressBar",
+      "description": "Barra de progresso com semântica ARIA.",
+      "source": "frontend/src/components/ui/data-display.tsx:345",
+      "root": true,
+      "category": "data",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.1}", "width": "fill", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "track",
+            "layout": { "mode": "horizontal", "width": "fill", "height": 6 },
+            "style": { "fill": "{color.surfaceRaised}", "radius": "{radius.pill}" },
+            "children": [
+              { "type": "rect", "name": "fill", "layout": { "width": 160, "height": 6 }, "style": { "fill": "{color.primary}", "radius": "{radius.pill}" } }
+            ]
+          }
+        ]
+      },
+      "notes": ["A largura do fill representa o percentual; no Penpot o designer ajusta a largura do retângulo 'fill'."]
+    }
+  ]
+}

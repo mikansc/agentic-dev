@@ -1,0 +1,93 @@
+{
+  "$schema": "./schema.json",
+  "module": "table",
+  "source": "frontend/src/components/ui/table.tsx",
+  "components": [
+    {
+      "name": "Table",
+      "description": "Tabela base: 100% de largura, 13px e bordas colapsadas.",
+      "source": "frontend/src/components/ui/table.tsx:22",
+      "root": true,
+      "category": "data",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.0}", "width": "fill", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "headerRow",
+            "layout": { "mode": "horizontal", "gap": "{space.2_5}", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": "hug" },
+            "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "inside" } },
+            "children": [
+              { "type": "text", "name": "th1", "text": { "characters": "Coluna", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 500, "color": "{color.textMuted}", "lineHeight": 1.4 } } },
+              { "type": "text", "name": "th2", "text": { "characters": "Coluna", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 500, "color": "{color.textMuted}", "lineHeight": 1.4 } } },
+              { "type": "text", "name": "th3", "text": { "characters": "Valor", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 500, "color": "{color.textMuted}", "lineHeight": 1.4 } } }
+            ]
+          },
+          {
+            "type": "frame",
+            "name": "row1",
+            "layout": { "mode": "horizontal", "gap": "{space.2_5}", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": "hug" },
+            "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "inside" } },
+            "children": [
+              { "type": "text", "name": "td1", "text": { "characters": "Célula", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+              { "type": "text", "name": "td2", "text": { "characters": "Célula", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+              { "type": "text", "name": "td3", "text": { "characters": "1.234", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+            ]
+          },
+          {
+            "type": "frame",
+            "name": "row2",
+            "layout": { "mode": "horizontal", "gap": "{space.2_5}", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": "hug" },
+            "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "inside" } },
+            "children": [
+              { "type": "text", "name": "td1", "text": { "characters": "Célula", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+              { "type": "text", "name": "td2", "text": { "characters": "Célula", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+              { "type": "text", "name": "td3", "text": { "characters": "5.678", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+            ]
+          }
+        ]
+      },
+      "notes": [
+        "Th/TableContainer/SortableTh/Td são sub-partes internas: o cabeçalho usa 12px, peso 500, tom secundário; as células usam 13px e borda inferior 1px.",
+        "$align/$numeric de Td e o aria-sort de SortableTh são comportamento; a coluna 'Valor' ilustra alinhamento numérico."
+      ]
+    },
+    {
+      "name": "PaginationBar",
+      "description": "Barra de paginação em pt-BR com limites desabilitados.",
+      "source": "frontend/src/components/ui/table.tsx:161",
+      "root": true,
+      "category": "navigation",
+      "axes": [{ "name": "state", "values": ["default", "first", "last"], "default": "default" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center", "width": "hug", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "prev",
+            "layout": { "mode": "horizontal", "gap": "{space.1}", "padding": ["{space.0_5}", "{space.2}"], "align": "center", "justify": "center", "width": "hug", "height": "hug" },
+            "style": { "fill": "{color.surfaceRaised}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+            "children": [{ "type": "text", "name": "label", "text": { "characters": "Anterior", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } }]
+          },
+          { "type": "text", "name": "summary", "text": { "characters": "Página 1 de 5 · 42 itens", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.4 } } },
+          {
+            "type": "frame",
+            "name": "next",
+            "layout": { "mode": "horizontal", "gap": "{space.1}", "padding": ["{space.0_5}", "{space.2}"], "align": "center", "justify": "center", "width": "hug", "height": "hug" },
+            "style": { "fill": "{color.surfaceRaised}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+            "children": [{ "type": "text", "name": "label", "text": { "characters": "Próxima", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } }]
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "state": "first" }, "target": "prev", "set": { "style": { "opacity": 0.5 } } },
+        { "when": { "state": "last" }, "target": "next", "set": { "style": { "opacity": 0.5 } } }
+      ],
+      "notes": ["Anterior/Próxima são instâncias de Button (size sm); desabilitados usam opacity 0.5."]
+    }
+  ]
+}

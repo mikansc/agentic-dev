@@ -1,0 +1,87 @@
+{
+  "$schema": "./schema.json",
+  "module": "typography",
+  "source": "frontend/src/components/ui/typography.tsx",
+  "components": [
+    {
+      "name": "Text",
+      "description": "Texto de interface com escala, tom, monoespaçada e truncamento.",
+      "source": "frontend/src/components/ui/typography.tsx:34",
+      "root": true,
+      "category": "content",
+      "axes": [
+        { "name": "size", "values": ["xs", "sm", "md", "base"], "default": "md" },
+        { "name": "tone", "values": ["default", "muted", "primary", "info", "success", "warning", "danger"], "default": "default" },
+        { "name": "mono", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "text",
+        "name": "root",
+        "text": {
+          "characters": "Texto",
+          "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 }
+        }
+      },
+      "overrides": [
+        { "when": { "size": "xs" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "fontSize": "{fontSize.xs}" } } } },
+        { "when": { "size": "sm" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "fontSize": "{fontSize.sm}" } } } },
+        { "when": { "size": "base" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "fontSize": "{fontSize.base}" } } } },
+        { "when": { "tone": "muted" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "color": "{color.textMuted}" } } } },
+        { "when": { "tone": "primary" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "color": "{color.primary}" } } } },
+        { "when": { "tone": "info" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "color": "{color.info}" } } } },
+        { "when": { "tone": "success" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "color": "{color.success}" } } } },
+        { "when": { "tone": "warning" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "color": "{color.warning}" } } } },
+        { "when": { "tone": "danger" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "color": "{color.danger}" } } } },
+        { "when": { "mono": "true" }, "target": "root", "set": { "text": { "characters": "Texto", "style": { "fontFamily": "{font.mono}" } } } }
+      ],
+      "notes": ["$weight, $clamp, $truncate, $numeric e $whiteSpace são comportamentos sem variante visual própria; ficam no conteúdo do designer."]
+    },
+    {
+      "name": "Muted",
+      "description": "Especialização de Text: 12px na cor de texto secundário.",
+      "source": "frontend/src/components/ui/typography.tsx:92",
+      "root": true,
+      "category": "content",
+      "reuse": { "$ref": "Text" },
+      "notes": ["Fixo em size=sm e tone=muted."]
+    },
+    {
+      "name": "InlineCode",
+      "description": "Código inline com fundo elevado, raio pequeno e fonte mono.",
+      "source": "frontend/src/components/ui/typography.tsx:101",
+      "root": true,
+      "category": "content",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.0}", "padding": ["{space.0_25}", "{space.1}"], "align": "center", "width": "hug", "height": "hug" },
+        "style": { "fill": "{color.surfaceRaised}", "radius": "{radius.sm}" },
+        "children": [
+          {
+            "type": "text",
+            "name": "code",
+            "text": {
+              "characters": "código",
+              "style": { "fontFamily": "{font.mono}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ErrorText",
+      "description": "Mensagem de erro em 13px, na cor danger, sem margem.",
+      "source": "frontend/src/components/ui/typography.tsx:116",
+      "root": true,
+      "category": "feedback",
+      "base": {
+        "type": "text",
+        "name": "root",
+        "text": {
+          "characters": "Mensagem de erro.",
+          "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.danger}", "lineHeight": 1.5 }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "$schema": "./schema.json",
+  "module": "badge",
+  "source": "frontend/src/components/ui/badge.tsx",
+  "components": [
+    {
+      "name": "Badge",
+      "description": "Selo em pílula com tons, variantes (subtle/outline), tamanho, mono, ponto e remoção.",
+      "source": "frontend/src/components/ui/badge.tsx:231",
+      "root": true,
+      "category": "feedback",
+      "axes": [
+        { "name": "tone", "values": ["neutral", "primary", "info", "success", "warning", "danger"], "default": "neutral" },
+        { "name": "variant", "values": ["subtle", "outline"], "default": "subtle" },
+        { "name": "size", "values": ["sm", "md"], "default": "sm" },
+        { "name": "mono", "values": ["false", "true"], "default": "false" },
+        { "name": "dot", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.1}", "padding": ["{space.0_5}", "{space.2}"], "align": "center", "width": "hug", "height": "hug" },
+        "style": {
+          "fill": "{color.surfaceRaised}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside", "style": "solid" },
+          "radius": "{radius.pill}"
+        },
+        "children": [
+          { "type": "rect", "name": "dot", "hidden": true, "layout": { "width": 7, "height": 7 }, "style": { "fill": "{color.textMuted}", "radius": "{radius.full}" } },
+          {
+            "type": "text",
+            "name": "label",
+            "text": { "characters": "Selo", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.xs}", "fontWeight": 500, "color": "{color.textMuted}", "lineHeight": 1.4 } }
+          },
+          { "type": "icon", "name": "remove", "hidden": true, "icon": { "ref": "X", "size": 12, "color": "{color.textMuted}" } }
+        ]
+      },
+      "overrides": [
+        { "when": { "tone": "primary" }, "target": "root", "set": { "style": { "fill": "{color.primaryMuted}", "stroke": { "color": "transparent", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "primary" }, "target": "label", "set": { "text": { "characters": "Selo", "style": { "color": "{color.primary}" } } } },
+        { "when": { "tone": "primary" }, "target": "dot", "set": { "style": { "fill": "{color.primary}" } } },
+        { "when": { "tone": "info" }, "target": "root", "set": { "style": { "fill": "{color.info}", "fillOpacity": 0.14, "stroke": { "color": "transparent", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "info" }, "target": "label", "set": { "text": { "characters": "Selo", "style": { "color": "{color.info}" } } } },
+        { "when": { "tone": "info" }, "target": "dot", "set": { "style": { "fill": "{color.info}" } } },
+        { "when": { "tone": "success" }, "target": "root", "set": { "style": { "fill": "{color.success}", "fillOpacity": 0.14, "stroke": { "color": "transparent", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "success" }, "target": "label", "set": { "text": { "characters": "Selo", "style": { "color": "{color.success}" } } } },
+        { "when": { "tone": "success" }, "target": "dot", "set": { "style": { "fill": "{color.success}" } } },
+        { "when": { "tone": "warning" }, "target": "root", "set": { "style": { "fill": "{color.warning}", "fillOpacity": 0.14, "stroke": { "color": "transparent", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "warning" }, "target": "label", "set": { "text": { "characters": "Selo", "style": { "color": "{color.warning}" } } } },
+        { "when": { "tone": "warning" }, "target": "dot", "set": { "style": { "fill": "{color.warning}" } } },
+        { "when": { "tone": "danger" }, "target": "root", "set": { "style": { "fill": "{color.danger}", "fillOpacity": 0.14, "stroke": { "color": "transparent", "width": 1, "align": "inside" } } } },
+        { "when": { "tone": "danger" }, "target": "label", "set": { "text": { "characters": "Selo", "style": { "color": "{color.danger}" } } } },
+        { "when": { "tone": "danger" }, "target": "dot", "set": { "style": { "fill": "{color.danger}" } } },
+        { "when": { "variant": "outline", "tone": "neutral" }, "target": "root", "set": { "style": { "fill": "transparent" } } },
+        { "when": { "variant": "outline", "tone": "primary" }, "target": "root", "set": { "style": { "fill": "transparent", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "variant": "outline", "tone": "info" }, "target": "root", "set": { "style": { "fill": "transparent", "stroke": { "color": "{color.info}", "width": 1, "align": "inside" } } } },
+        { "when": { "variant": "outline", "tone": "success" }, "target": "root", "set": { "style": { "fill": "transparent", "stroke": { "color": "{color.success}", "width": 1, "align": "inside" } } } },
+        { "when": { "variant": "outline", "tone": "warning" }, "target": "root", "set": { "style": { "fill": "transparent", "stroke": { "color": "{color.warning}", "width": 1, "align": "inside" } } } },
+        { "when": { "variant": "outline", "tone": "danger" }, "target": "root", "set": { "style": { "fill": "transparent", "stroke": { "color": "{color.danger}", "width": 1, "align": "inside" } } } },
+        { "when": { "size": "md" }, "target": "root", "set": { "layout": { "mode": "horizontal", "gap": "{space.1_5}", "padding": ["{space.0_75}", "{space.2_5}"], "align": "center" } } },
+        { "when": { "size": "md" }, "target": "label", "set": { "text": { "characters": "Selo", "style": { "fontSize": "{fontSize.sm}" } } } },
+        { "when": { "mono": "true" }, "target": "label", "set": { "text": { "characters": "Selo", "style": { "fontFamily": "{font.mono}" } } } },
+        { "when": { "dot": "true" }, "target": "dot", "set": { "hidden": false } }
+      ],
+      "notes": [
+        "As tintas subtle de info/success/warning/danger são rgba calculados em runtime (alpha 0.14); aproximados com fill + fillOpacity. primary usa o token color.primaryMuted.",
+        "O ponto usa currentColor (segue o tom); o fill do dot é ajustado nos overrides de tom.",
+        "$mono também aplica letter-spacing 0.01em (não representado).",
+        "onRemove exibe o nó 'remove'; o margem negativa (-2px) é aproximada."
+      ]
+    },
+    {
+      "name": "StatusDotBadge",
+      "description": "Selo de telemetria com ponto colorido e rótulo curto.",
+      "source": "frontend/src/components/ui/badge.tsx:94",
+      "root": true,
+      "category": "feedback",
+      "axes": [
+        { "name": "tone", "values": ["neutral", "info", "success", "warning", "danger"], "default": "neutral" },
+        { "name": "pulse", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.1_25}", "align": "center", "width": "hug", "height": "hug" },
+        "children": [
+          { "type": "rect", "name": "dot", "layout": { "width": 7, "height": 7 }, "style": { "fill": "{color.textMuted}", "radius": "{radius.full}" } },
+          {
+            "type": "text",
+            "name": "label",
+            "text": { "characters": "Em execução", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.xs}", "fontWeight": 500, "color": "{color.textMuted}", "lineHeight": 1.4 } }
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "tone": "info" }, "target": "dot", "set": { "style": { "fill": "{color.info}" } } },
+        { "when": { "tone": "info" }, "target": "label", "set": { "text": { "characters": "Em execução", "style": { "color": "{color.info}" } } } },
+        { "when": { "tone": "success" }, "target": "dot", "set": { "style": { "fill": "{color.success}" } } },
+        { "when": { "tone": "success" }, "target": "label", "set": { "text": { "characters": "Em execução", "style": { "color": "{color.success}" } } } },
+        { "when": { "tone": "warning" }, "target": "dot", "set": { "style": { "fill": "{color.warning}" } } },
+        { "when": { "tone": "warning" }, "target": "label", "set": { "text": { "characters": "Em execução", "style": { "color": "{color.warning}" } } } },
+        { "when": { "tone": "danger" }, "target": "dot", "set": { "style": { "fill": "{color.danger}" } } },
+        { "when": { "tone": "danger" }, "target": "label", "set": { "text": { "characters": "Em execução", "style": { "color": "{color.danger}" } } } }
+      ],
+      "notes": ["pulse (1.2s ease-in-out infinite) é animação; o Penpot tem animações limitadas, então fica documentado."]
+    }
+  ]
+}

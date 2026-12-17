@@ -1,0 +1,81 @@
+{
+  "$schema": "./schema.json",
+  "module": "dropdown",
+  "source": "frontend/src/components/ui/dropdown.tsx",
+  "components": [
+    {
+      "name": "Popover",
+      "description": "Superfície flutuante ancorada ao contêiner do trigger.",
+      "source": "frontend/src/components/ui/dropdown.tsx:40",
+      "root": true,
+      "category": "overlay",
+      "axes": [{ "name": "align", "values": ["left", "right"], "default": "left" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.0}", "padding": "{space.1}", "width": 240, "height": "hug" },
+        "style": {
+          "fill": "{color.surface}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.md}",
+          "shadow": "{shadow.overlay}"
+        },
+        "children": [{ "type": "slot", "name": "content", "slot": "content", "accepts": ["component"] }]
+      },
+      "notes": ["Posicionado a calc(100% + 6px) do contêiner; $align escolhe a borda, $maxHeight (padrão 280px) e $width (limitada a 100vw-32px)."]
+    },
+    {
+      "name": "DropdownItem",
+      "description": "Item de menu com o visual do Design System.",
+      "source": "frontend/src/components/ui/dropdown.tsx:78",
+      "root": true,
+      "category": "action",
+      "axes": [
+        { "name": "danger", "values": ["false", "true"], "default": "false" },
+        { "name": "state", "values": ["default", "hover", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": "hug" },
+        "style": { "fill": "transparent", "radius": "{radius.sm}" },
+        "children": [
+          { "type": "icon", "name": "icon", "hidden": true, "icon": { "slot": true, "size": 16, "color": "{color.text}" } },
+          { "type": "text", "name": "label", "text": { "characters": "Ação do menu", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "danger": "true" }, "target": "label", "set": { "text": { "characters": "Ação do menu", "style": { "color": "{color.danger}" } } } },
+        { "when": { "danger": "true" }, "target": "icon", "set": { "icon": { "slot": true, "size": 16, "color": "{color.danger}" } } },
+        { "when": { "state": "hover" }, "target": "root", "set": { "style": { "fill": "{color.surfaceRaised}" } } },
+        { "when": { "state": "focus" }, "target": "root", "set": { "style": { "fill": "{color.surfaceRaised}" } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } }
+      ]
+    },
+    {
+      "name": "DropdownMenu",
+      "description": "Menu flutuante ancorado com navegação por teclado.",
+      "source": "frontend/src/components/ui/dropdown.tsx:207",
+      "root": true,
+      "category": "overlay",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.0}", "padding": "{space.1}", "width": 240, "height": "hug" },
+        "style": {
+          "fill": "{color.surface}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.md}",
+          "shadow": "{shadow.overlay}"
+        },
+        "children": [
+          { "type": "text", "name": "item1", "text": { "characters": "Ação do menu", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "item2", "text": { "characters": "Outra ação", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "rect", "name": "separator", "layout": { "width": "fill", "height": 1 }, "style": { "fill": "{color.border}" } },
+          { "type": "text", "name": "item3", "text": { "characters": "Ação destrutiva", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.danger}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "notes": ["É um Popover com role=menu; DropdownItem e DropdownSeparator compõem o conteúdo. O separador é um hr de 1px color.border."]
+    }
+  ]
+}

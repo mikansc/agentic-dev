@@ -1,0 +1,64 @@
+{
+  "$schema": "./schema.json",
+  "module": "segmented",
+  "source": "frontend/src/components/ui/segmented.tsx",
+  "components": [
+    {
+      "name": "SegmentedControl",
+      "description": "Alternador segmentado acessível (radiogroup).",
+      "source": "frontend/src/components/ui/segmented.tsx:79",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "active", "values": ["1", "2", "3"], "default": "1" },
+        { "name": "state", "values": ["default", "hover", "focus", "disabled"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.0_5}", "padding": "{space.0_5}", "align": "center", "width": "hug", "height": "hug" },
+        "style": {
+          "fill": "{color.bg}",
+          "stroke": { "color": "{color.border}", "width": 1, "align": "inside" },
+          "radius": "{radius.sm}"
+        },
+        "children": [
+          {
+            "type": "frame",
+            "name": "option1",
+            "layout": { "mode": "horizontal", "gap": "{space.1}", "padding": ["{space.1}", "{space.2_5}"], "align": "center", "justify": "center", "width": "hug", "height": "hug" },
+            "style": { "fill": "{color.primaryMuted}", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+            "children": [{ "type": "text", "name": "label", "text": { "characters": "Opção 1", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.4 } } }]
+          },
+          {
+            "type": "frame",
+            "name": "option2",
+            "layout": { "mode": "horizontal", "gap": "{space.1}", "padding": ["{space.1}", "{space.2_5}"], "align": "center", "justify": "center", "width": "hug", "height": "hug" },
+            "style": { "fill": "transparent", "stroke": { "color": "transparent", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+            "children": [{ "type": "text", "name": "label", "text": { "characters": "Opção 2", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.4 } } }]
+          },
+          {
+            "type": "frame",
+            "name": "option3",
+            "layout": { "mode": "horizontal", "gap": "{space.1}", "padding": ["{space.1}", "{space.2_5}"], "align": "center", "justify": "center", "width": "hug", "height": "hug" },
+            "style": { "fill": "transparent", "stroke": { "color": "transparent", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+            "children": [{ "type": "text", "name": "label", "text": { "characters": "Opção 3", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.4 } } }]
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "active": "2" }, "target": "option1", "set": { "style": { "fill": "transparent", "stroke": { "color": "transparent", "width": 1, "align": "inside" } } } },
+        { "when": { "active": "2" }, "target": "option1", "set": { "hidden": false } },
+        { "when": { "active": "2" }, "target": "option2", "set": { "style": { "fill": "{color.primaryMuted}", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "active": "3" }, "target": "option1", "set": { "style": { "fill": "transparent", "stroke": { "color": "transparent", "width": 1, "align": "inside" } } } },
+        { "when": { "active": "3" }, "target": "option3", "set": { "style": { "fill": "{color.primaryMuted}", "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "disabled" }, "target": "root", "set": { "style": { "opacity": 0.5 } } },
+        { "when": { "state": "focus" }, "target": "option1", "set": { "style": { "outline": { "color": "{color.primary}", "width": 2, "offset": 1 } } } }
+      ],
+      "notes": [
+        "O estado ativo usa primaryMuted como fundo e 1px primary de borda (Cobalt Focus Rule) — nunca preenchimento sólido.",
+        "A label do nó ativo é color.text; as inativas são color.textMuted (override de texto omitido para as opções 2/3 por brevidade)."
+      ]
+    }
+  ]
+}

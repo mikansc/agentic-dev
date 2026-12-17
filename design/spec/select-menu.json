@@ -1,0 +1,108 @@
+{
+  "$schema": "./schema.json",
+  "module": "select-menu",
+  "source": "frontend/src/components/ui/select-menu.tsx",
+  "components": [
+    {
+      "name": "MenuTrigger",
+      "description": "Trigger de menu: botão com borda, fundo elevado e foco visível.",
+      "source": "frontend/src/components/ui/select-menu.tsx:58",
+      "root": true,
+      "category": "input",
+      "axes": [{ "name": "state", "values": ["default", "hover", "focus"], "default": "default" }],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": 36 },
+        "style": { "fill": "{color.surfaceRaised}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+        "children": [
+          { "type": "text", "name": "name", "text": { "characters": "Selecionar", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "icon", "name": "chevron", "icon": { "ref": "ChevronDown", "size": 16, "color": "{color.text}" } }
+        ]
+      },
+      "overrides": [
+        { "when": { "state": "hover" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.primary}", "width": 1, "align": "inside" } } } },
+        { "when": { "state": "focus" }, "target": "root", "set": { "style": { "outline": { "color": "{color.primary}", "width": 2, "offset": 2 } } } }
+      ]
+    },
+    {
+      "name": "ListboxOption",
+      "description": "Opção de listbox do Design System.",
+      "source": "frontend/src/components/ui/select-menu.tsx:132",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "active", "values": ["false", "true"], "default": "false" },
+        { "name": "selected", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": "hug" },
+        "style": { "fill": "transparent", "radius": "{radius.sm}" },
+        "children": [
+          { "type": "icon", "name": "check", "hidden": true, "icon": { "ref": "Check", "size": 14, "color": "{color.text}" } },
+          { "type": "text", "name": "label", "text": { "characters": "Opção", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "description", "hidden": true, "text": { "characters": "padrão", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "active": "true" }, "target": "root", "set": { "style": { "fill": "{color.primaryMuted}" } } },
+        { "when": { "selected": "true" }, "target": "check", "set": { "hidden": false } }
+      ]
+    },
+    {
+      "name": "SelectMenu",
+      "description": "Primitivo escolher-um: trigger abrindo um listbox com busca opcional.",
+      "source": "frontend/src/components/ui/select-menu.tsx:172",
+      "root": true,
+      "category": "input",
+      "axes": [
+        { "name": "searchable", "values": ["false", "true"], "default": "false" },
+        { "name": "state", "values": ["closed", "open"], "default": "closed" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.1}", "align": "start", "width": "fill", "height": "hug" },
+        "children": [
+          {
+            "type": "frame",
+            "name": "trigger",
+            "layout": { "mode": "horizontal", "gap": "{space.2}", "padding": ["{space.2}", "{space.2_5}"], "align": "center", "width": "fill", "height": 36 },
+            "style": { "fill": "{color.surfaceRaised}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+            "children": [
+              { "type": "text", "name": "name", "text": { "characters": "Selecionar", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+              { "type": "icon", "name": "chevron", "icon": { "ref": "ChevronDown", "size": 16, "color": "{color.text}" } }
+            ]
+          },
+          {
+            "type": "frame",
+            "name": "menu",
+            "hidden": true,
+            "layout": { "mode": "vertical", "gap": "{space.0}", "padding": "{space.1}", "width": "fill", "height": "hug" },
+            "style": { "fill": "{color.surface}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}", "shadow": "{shadow.overlay}" },
+            "children": [
+              {
+                "type": "frame",
+                "name": "search",
+                "hidden": true,
+                "layout": { "mode": "horizontal", "padding": ["{space.1_5}", "{space.2}"], "width": "fill", "height": "hug" },
+                "style": { "fill": "{color.surfaceRaised}", "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.sm}" },
+                "children": [{ "type": "text", "name": "placeholder", "text": { "characters": "Buscar…", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.5 } } }]
+              },
+              { "type": "text", "name": "option1", "text": { "characters": "✓  Opção selecionada", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+              { "type": "text", "name": "option2", "text": { "characters": "     Outra opção", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+              { "type": "text", "name": "option3", "text": { "characters": "     Mais uma", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.md}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+            ]
+          }
+        ]
+      },
+      "overrides": [
+        { "when": { "state": "open" }, "target": "menu", "set": { "hidden": false } },
+        { "when": { "searchable": "true" }, "target": "search", "set": { "hidden": false } }
+      ],
+      "notes": ["A opção selecionada mostra o ícone Check; a busca aparece só com searchable. O menu fica a calc(100% + 4px) do trigger."]
+    }
+  ]
+}

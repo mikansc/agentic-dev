@@ -1,0 +1,38 @@
+{
+  "$schema": "./schema.json",
+  "module": "markdown",
+  "source": "frontend/src/components/ui/markdown.tsx",
+  "components": [
+    {
+      "name": "Markdown",
+      "description": "Bloco de Markdown (GFM) renderizado com a tipografia do tema.",
+      "source": "frontend/src/components/ui/markdown.tsx:52",
+      "root": true,
+      "category": "content",
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.2}", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "text", "name": "h1", "text": { "characters": "Título", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.2xl}", "fontWeight": 700, "color": "{color.text}", "lineHeight": 1.3 } } },
+          { "type": "text", "name": "paragraph", "text": { "characters": "Parágrafo de exemplo com um link e um trecho de código.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.55 } } },
+          { "type": "text", "name": "list", "text": { "characters": "• Primeiro item\n• Segundo item", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.55 } } },
+          { "type": "text", "name": "quote", "text": { "characters": "▏Citação em tom secundário.", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.textMuted}", "lineHeight": 1.55 } } },
+          {
+            "type": "frame",
+            "name": "code",
+            "layout": { "mode": "vertical", "padding": ["{space.2_5}", "{space.3}"], "width": "fill", "height": "hug" },
+            "style": { "fill": "{color.terminalBg}", "radius": "{radius.sm}" },
+            "children": [
+              { "type": "text", "name": "codeText", "text": { "characters": "const x = 1;", "style": { "fontFamily": "{font.mono}", "fontSize": "{fontSize.sm}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.6 } } }
+            ]
+          }
+        ]
+      },
+      "notes": [
+        "Markdown é conteúdo rico (headings, listas, tabelas, código). Modelado como um frame com blocos representativos; o designer edita o conteúdo no próprio frame.",
+        "Tabelas GFM usam borda 1px color.border e cabeçalho surfaceRaised; não representadas como shape por brevidade."
+      ]
+    }
+  ]
+}

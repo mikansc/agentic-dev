@@ -1,0 +1,63 @@
+{
+  "$schema": "./schema.json",
+  "module": "list",
+  "source": "frontend/src/components/ui/list.tsx",
+  "components": [
+    {
+      "name": "PlainList",
+      "description": "Lista semântica sem o estilo nativo de ul/ol.",
+      "source": "frontend/src/components/ui/list.tsx:32",
+      "root": true,
+      "category": "content",
+      "axes": [
+        { "name": "divided", "values": ["false", "true"], "default": "false" },
+        { "name": "bordered", "values": ["false", "true"], "default": "false" },
+        { "name": "inline", "values": ["false", "true"], "default": "false" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.2}", "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "text", "name": "item1", "text": { "characters": "Primeiro item", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "item2", "text": { "characters": "Segundo item", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "item3", "text": { "characters": "Terceiro item", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "bordered": "true" }, "target": "root", "set": { "style": { "stroke": { "color": "{color.border}", "width": 1, "align": "inside" }, "radius": "{radius.md}" } } },
+        { "when": { "inline": "true" }, "target": "root", "set": { "layout": { "mode": "horizontal", "gap": "{space.2}", "align": "center" } } }
+      ],
+      "notes": ["divided desenha separadores só entre itens (Penpot não tem borda por lado); documentado, não representado como shape."]
+    },
+    {
+      "name": "BulletList",
+      "description": "Lista com marcadores nativos e indentação própria.",
+      "source": "frontend/src/components/ui/list.tsx:90",
+      "root": true,
+      "category": "content",
+      "axes": [
+        { "name": "tone", "values": ["default", "muted", "primary", "info", "success", "warning", "danger"], "default": "default" }
+      ],
+      "base": {
+        "type": "frame",
+        "name": "root",
+        "layout": { "mode": "vertical", "gap": "{space.1}", "padding": ["{space.0}", "{space.0}", "{space.0}", "{space.4}"], "width": "fill", "height": "hug" },
+        "children": [
+          { "type": "text", "name": "item1", "text": { "characters": "• Primeiro item", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "item2", "text": { "characters": "• Segundo item", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } },
+          { "type": "text", "name": "item3", "text": { "characters": "• Terceiro item", "style": { "fontFamily": "{font.body}", "fontSize": "{fontSize.base}", "fontWeight": 400, "color": "{color.text}", "lineHeight": 1.5 } } }
+        ]
+      },
+      "overrides": [
+        { "when": { "tone": "muted" }, "target": "item1", "set": { "text": { "characters": "• Primeiro item", "style": { "color": "{color.textMuted}" } } } },
+        { "when": { "tone": "muted" }, "target": "item2", "set": { "text": { "characters": "• Segundo item", "style": { "color": "{color.textMuted}" } } } },
+        { "when": { "tone": "muted" }, "target": "item3", "set": { "text": { "characters": "• Terceiro item", "style": { "color": "{color.textMuted}" } } } },
+        { "when": { "tone": "primary" }, "target": "item1", "set": { "text": { "characters": "• Primeiro item", "style": { "color": "{color.primary}" } } } },
+        { "when": { "tone": "primary" }, "target": "item2", "set": { "text": { "characters": "• Segundo item", "style": { "color": "{color.primary}" } } } },
+        { "when": { "tone": "primary" }, "target": "item3", "set": { "text": { "characters": "• Terceiro item", "style": { "color": "{color.primary}" } } } }
+      ],
+      "notes": ["$tone reaproveita o mapa de Text; só muted/primary exemplificados aqui para manter o spec enxuto."]
+    }
+  ]
+}

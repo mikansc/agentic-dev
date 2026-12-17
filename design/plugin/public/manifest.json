@@ -1,0 +1,14 @@
+{
+  "name": "Agentic Dev Design System",
+  "description": "Gera tokens DTCG, componentes/variantes e ícones no Penpot a partir da spec do design system.",
+  "version": 2,
+  "code": "main.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "content:read",
+    "content:write",
+    "library:read",
+    "library:write",
+    "allow:downloads"
+  ]
+}
