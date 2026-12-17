@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.schemas.github import GitHubRepositoryRead
 from app.schemas.project import (
+    MAX_DEFAULT_BRANCH,
     ProjectRead,
     _normalize_description,
     _validate_adr_dir,
@@ -23,7 +24,6 @@ GITHUB_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$")
 MAX_REPO_NAME = 100
 MAX_OWNER = 100
 MAX_CATALOG_KEY = 200
-MAX_DEFAULT_BRANCH = 200
 
 MAX_TEMPLATE_FILES = 100
 MAX_FILE_BYTES = 256 * 1024

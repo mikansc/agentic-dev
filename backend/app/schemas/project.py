@@ -9,6 +9,8 @@ GITHUB_URL_RE = re.compile(
 )
 # `ProjectCreate.name` limit, shared with the provisioning service's pre-GitHub validation (D11).
 MAX_PROJECT_NAME = 200
+# `ProjectCreate.default_branch` limit, shared with the template default branch validators (D11).
+MAX_DEFAULT_BRANCH = 200
 
 
 def _validate_repo_url(value: str) -> str:
@@ -48,7 +50,7 @@ class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=MAX_PROJECT_NAME)
     repo_url: str
     description: str | None = None
-    default_branch: str = Field(default="main", min_length=1, max_length=MAX_PROJECT_NAME)
+    default_branch: str = Field(default="main", min_length=1, max_length=MAX_DEFAULT_BRANCH)
 
     _check_repo = field_validator("repo_url")(_validate_repo_url)
     _check_name = field_validator("name")(normalize_name)
@@ -61,7 +63,7 @@ class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=MAX_PROJECT_NAME)
     repo_url: str | None = None
     description: str | None = None
-    default_branch: str | None = Field(default=None, min_length=1, max_length=MAX_PROJECT_NAME)
+    default_branch: str | None = Field(default=None, min_length=1, max_length=MAX_DEFAULT_BRANCH)
     worktree_setup_command: str | None = Field(default=None, max_length=2000)
     # Feature 029: where the approved epics' ADRs are written in the repository.
     adr_dir: str | None = Field(default=None, max_length=200)
