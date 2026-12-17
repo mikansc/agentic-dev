@@ -229,6 +229,39 @@ async def test_discover_turn_of_another_project_using_the_same_clone_blocks(
     assert repo.exists()
 
 
+async def test_discover_turn_of_another_project_in_a_renamed_clone_blocks(
+    repo: Path, tmp_path: Path
+) -> None:
+    """The clone may be a folder renamed outside the platform: the turn sees the real folder (#256)."""
+    renamed = repo.with_name("design-system")
+    repo.rename(renamed)
+    deleter, executor = make_deleter(renamed, tmp_path)
+    worktree = DiscoverWorktree(tmp_path / "data", renamed, OTHER_PROJECT_ID)
+    worktree.active = 1
+    executor._worktrees[OTHER_PROJECT_ID] = worktree
+
+    result = await deleter.delete(delete_msg(force=True))
+
+    assert result["status"] == BLOCKED_ACTIVE_JOBS and result["active_jobs"] == []
+    assert "deste clone" in result["message"]
+    assert renamed.exists()
+
+
+async def test_a_renamed_clone_is_deleted_when_the_default_folder_is_absent(
+    repo: Path, tmp_path: Path
+) -> None:
+    """`<root>/<repo>` is absent but the origin identifies a renamed copy: that copy is the project's clone."""
+    renamed = repo.with_name("design-system")
+    repo.rename(renamed)
+    push_main(renamed, tmp_path)
+    deleter, _ = make_deleter(renamed, tmp_path)
+
+    result = await deleter.delete(delete_msg())
+
+    assert result["status"] == DELETED
+    assert not renamed.exists()
+
+
 async def test_case_variant_repo_url_of_another_project_using_the_same_clone_blocks(
     repo: Path, tmp_path: Path
 ) -> None:

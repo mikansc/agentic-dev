@@ -4,11 +4,12 @@ CLONE_DELETE names the project and, when known, the clone's `repo_url`; each del
 correlated CLONE_DELETE_RESULT. The rules, in order:
 
 1. Strict confinement: the project id is canonicalized to a lowercase UUID before any comparison or path is
-   built (an uppercase alias is the same inode on a case-insensitive filesystem); the clone is exactly
-   `<root>/<repo>` and the worktrees are exactly `<data_dir>/worktrees/<project_id>` — a path that escapes
-   its parent (symlink included) fails before anything is removed (RNF-02, RNF-03).
+   built (an uppercase alias is the same inode on a case-insensitive filesystem); the clone is `<root>/<repo>`
+   or, when that folder is absent, the renamed folder its `origin` identifies (D17, #256), and the worktrees
+   are exactly `<data_dir>/worktrees/<project_id>` — a path that escapes its parent (symlink included) fails
+   before anything is removed (RNF-02, RNF-03).
 2. Active jobs block the deletion, with or without `force`: card, epic and discover jobs of the project, and
-   any job, discover turn or clone in flight using the same `<root>/<repo>` whatever its project, since two
+   any job, discover turn or clone in flight using the same clone folder whatever its project, since two
    projects may share a clone (RF-03, D5/D8/D9). The result lists the jobs.
 3. Without `force`, pending git state blocks it too (RF-04): a dirty clone or worktree, a branch whose commits
    are not on the remote, or a stash. `force` skips only this check (RF-05).
@@ -27,7 +28,7 @@ from typing import Any
 
 from agentic_runner.executor import Executor
 from agentic_runner.ids import canonical_project_id
-from agentic_runner.repos import clone_destination, normalize_remote, repo_name
+from agentic_runner.repos import clone_destination, locate_clone, normalize_remote, repo_name
 from agentic_runner.repo_stats import SizeMeter
 from agentic_runner.tools import git
 
@@ -108,7 +109,7 @@ class CloneDeleter:
             )
 
         # `project_id` and `repo_url` come from the same message, but the clone folder is not unique per
-        # project: jobs, discover turns and clones in flight of any project using the same `<root>/<repo>`
+        # project: jobs, discover turns and clones in flight of any project using the same clone folder
         # block the deletion too (v11, D5/D9). They block even with `force`.
         jobs = self._merge_jobs(self.executor.active_jobs_of(project_id), self.executor.active_jobs_at(clone))
         cloning = self.is_cloning(project_id) or self.is_cloning_at(clone)
@@ -154,15 +155,21 @@ class CloneDeleter:
     async def _resolve_clone(self, project_id: str, repo_url: str | None) -> tuple[Path | None, str | None]:
         """The clone to delete, or the reason its path is refused (D10, D11).
 
-        With `repo_url`, the expected `<root>/<repo>` is returned even when the folder is not there (D7): the
-        active-job checks by destination must see a job about to use that folder, and a missing folder is not
-        an error. Only without `repo_url` can the clone be unknown (None)."""
+        With `repo_url`, `<root>/<repo>` is preferred; when that folder is absent, the first-level clone whose
+        `origin` matches is used, so a clone renamed outside the platform is deleted too (#256). The expected
+        path is returned even when neither folder exists (D7): the active-job checks by destination must see a
+        job about to use that folder, and a missing folder is not an error. Only without `repo_url` can the
+        clone be unknown (None)."""
         if repo_url is not None:
             expected, name = normalize_remote(repo_url), repo_name(repo_url)
             if expected is None or name is None:
                 return None, f"URL de repositório inválida: {repo_url!r}"
             path = clone_destination(self.root_dir, repo_url)
             assert path is not None
+            if not path.exists():
+                location = await locate_clone(self.root_dir, repo_url)
+                if location.usable and location.path is not None:
+                    path = location.path
             if not _confined(path, self.root_dir):
                 return None, f"Caminho fora da pasta raiz recusado: {path}"
             if path.is_symlink():

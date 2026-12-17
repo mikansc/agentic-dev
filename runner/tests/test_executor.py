@@ -1745,6 +1745,25 @@ async def test_active_jobs_at_lists_jobs_of_any_project_using_the_same_clone(rep
     assert executor.active_jobs_at(repo) == []
 
 
+async def test_active_jobs_at_finds_a_job_in_a_renamed_clone(repo: Path) -> None:
+    """The dispatch destination is not the real folder when the clone was renamed outside the platform (#256).
+
+    Once `resolve_clone()` finds it by `origin`, the job must be listed under that folder, or a deletion of
+    it would race the job."""
+    renamed = repo.with_name("design-system")
+    repo.rename(renamed)
+    executor = Executor(repo.parent, Recorder())
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}]))
+    await wait_for(lambda: executor.active_jobs_at(renamed))
+    assert executor.active_jobs_at(renamed) == [
+        {"job_id": "job-1", "kind": "card", "label": "card Setup (coluna doing)"}
+    ]
+    assert executor.active_jobs_at(repo) == []
+    executor.cancel("job-1")
+    await executor.shutdown(cancel=False)
+    assert executor.active_jobs_at(renamed) == []
+
+
 async def test_discover_turn_active_follows_the_worktree_turn(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

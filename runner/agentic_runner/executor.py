@@ -543,7 +543,8 @@ class Executor:
         self._cards: dict[str, tuple[str, str]] = {}
         # Project of each running job (v11): lets a CLONE_DELETE see the jobs that block it.
         self._project_of: dict[str, str] = {}
-        # Destination clone (`<root>/<repo>`) of each running job (v11): a deletion of that folder is blocked
+        # Clone of each running job (v11): the dispatch destination (`<root>/<repo>`), replaced by the real
+        # folder once `resolve_clone()` finds a renamed clone by `origin`. A deletion of that folder is blocked
         # even when it names another project, since two projects may share the same clone (D9).
         self._clone_of: dict[str, Path] = {}
         self.supersede_timeout = SUPERSEDE_TIMEOUT
@@ -577,6 +578,11 @@ class Executor:
         location = await locate_clone(self.root_dir, repo_url)
         if location.usable:
             assert location.path is not None  # a usable clone always has its folder
+            job_id = str(job.get("job_id") or "")
+            if job_id in self._tasks:
+                # The clone may be a folder renamed outside the platform: record the real path so a deletion
+                # of that folder sees this job, whatever its project (D9).
+                self._clone_of[job_id] = location.path
             return location.path
         path = location.path
         assert path is not None  # only an unrecognizable URL has no path, refused above
