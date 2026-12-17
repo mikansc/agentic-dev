@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react';
+import { TEMPLATES_CREATE_LABEL } from '../../routes/paths';
 import { api } from '../../services/api';
 import { readDraft } from '../../services/preferences';
 import {
@@ -30,12 +31,18 @@ describe('ProjectForm', () => {
     expect(await screen.findByRole('listbox', { name: 'Repositórios' })).toBeInTheDocument();
     expect(screen.getAllByRole('listbox', { name: 'Repositórios' })).toHaveLength(1);
     expect(screen.queryByPlaceholderText(/github.com\/org\/repo/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Criar a partir de um template' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: TEMPLATES_CREATE_LABEL })).toBeInTheDocument();
   });
 
   it('writes the complete draft without submitting, closes the form and navigates to /templates', async () => {
     const onClose = vi.fn();
     const create = vi.spyOn(api, 'createProject');
+    const expectedDraft = {
+      name: 'Projeto Alfa',
+      repo: makeGitHubRepository(),
+      branch: 'develop',
+      description: 'Descrição do projeto',
+    };
     renderForm(onClose);
 
     await user.type(screen.getByLabelText('Nome'), 'Projeto Alfa');
@@ -43,17 +50,15 @@ describe('ProjectForm', () => {
     await user.clear(screen.getByLabelText('Branch base'));
     await user.type(screen.getByLabelText('Branch base'), 'develop');
     await user.type(screen.getByLabelText('Descrição'), 'Descrição do projeto');
-    await user.click(screen.getByRole('button', { name: 'Criar a partir de um template' }));
+    // The draft is complete before the shortcut is taken, so leaving the form loses nothing (D6).
+    expect(readDraft('project-form')).toEqual(expectedDraft);
+
+    await user.click(screen.getByRole('button', { name: TEMPLATES_CREATE_LABEL }));
 
     expect(create).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
     expect(screen.getByTestId('location').textContent).toBe('/templates');
-    expect(readDraft('project-form')).toEqual({
-      name: 'Projeto Alfa',
-      repo: makeGitHubRepository(),
-      branch: 'develop',
-      description: 'Descrição do projeto',
-    });
+    expect(readDraft('project-form')).toEqual(expectedDraft);
   });
 
   it('restores the complete draft when the form is opened again', async () => {
@@ -63,7 +68,7 @@ describe('ProjectForm', () => {
     await user.clear(screen.getByLabelText('Branch base'));
     await user.type(screen.getByLabelText('Branch base'), 'develop');
     await user.type(screen.getByLabelText('Descrição'), 'Descrição do projeto');
-    await user.click(screen.getByRole('button', { name: 'Criar a partir de um template' }));
+    await user.click(screen.getByRole('button', { name: TEMPLATES_CREATE_LABEL }));
     first.unmount();
 
     renderForm();
@@ -81,7 +86,7 @@ describe('ProjectForm', () => {
     await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
     await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
 
-    const shortcut = screen.getByRole('button', { name: 'Criar a partir de um template' });
+    const shortcut = screen.getByRole('button', { name: TEMPLATES_CREATE_LABEL });
     expect(shortcut).toBeDisabled();
     await user.click(shortcut);
     expect(onClose).not.toHaveBeenCalled();
