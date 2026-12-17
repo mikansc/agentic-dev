@@ -61,7 +61,7 @@ from agentic_runner.harnesses.claude import (
     write_tool_flags as write_tool_flags,
 )
 from agentic_runner.harnesses.registry import get_adapter
-from agentic_runner.ids import canonical_project_id
+from agentic_runner.ids import canonical_project_id, project_worktrees_root
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
 from agentic_runner.repos import (
     clone_destination,
@@ -647,7 +647,7 @@ class Executor:
             return None
         if (known := self._job_worktrees.get(project_id)) is not None:
             return known
-        root = self.data_dir / "worktrees" / project_id
+        root = project_worktrees_root(self.data_dir, project_id)
         for folder in (root / sub for sub in FOLDERS.values()):
             if not folder.is_dir():
                 continue

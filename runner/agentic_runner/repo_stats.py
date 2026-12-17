@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agentic_runner.ids import project_worktrees_root
 from agentic_runner.tools import git
 
 logger = logging.getLogger(__name__)
@@ -144,7 +145,7 @@ class SizeMeter:
         this meter does not know a data folder."""
         if self.data_dir is None:
             return None
-        path = self.data_dir / "worktrees" / project_id
+        path = project_worktrees_root(self.data_dir, project_id)
         if not path.is_dir():
             return 0
         return self.measure(path)

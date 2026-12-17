@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.repo_stats import SizeMeter, clone_checkout, directory_size
-from tests.conftest import Recorder
+from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, Recorder
 
 
 def test_directory_size_counts_files_on_disk(tmp_path: Path) -> None:
@@ -29,10 +29,10 @@ async def test_sends_repo_stats(tmp_path: Path) -> None:
     (tmp_path / "f").write_bytes(b"x" * 10)
     sent = Recorder()
     meter = SizeMeter(sent, measure=lambda _: 4096)
-    meter.request("proj-1", tmp_path)
+    meter.request(PROJECT_ID, tmp_path)
     await meter.wait()
     [stats] = sent.of("REPO_STATS")
-    assert (stats["project_id"], stats["size_bytes"]) == ("proj-1", 4096)
+    assert (stats["project_id"], stats["size_bytes"]) == (PROJECT_ID, 4096)
     assert stats["measured_at"].endswith("+00:00")
     # The clone's real folder goes with the measurement, for the renamed-folder case (#256).
     assert stats["path"] == str(tmp_path)
@@ -46,13 +46,13 @@ async def test_size_includes_the_project_worktrees(tmp_path: Path) -> None:
     clone.mkdir()
     (clone / "big.bin").write_bytes(b"x" * 100_000)
     data = tmp_path / "data"
-    worktrees = data / "worktrees" / "proj-1" / "card-1"
+    worktrees = data / "worktrees" / PROJECT_ID / "card-1"
     worktrees.mkdir(parents=True)
     (worktrees / "work.bin").write_bytes(b"y" * 50_000)
 
     sent = Recorder()
     meter = SizeMeter(sent, data_dir=data)
-    meter.request("proj-1", clone)
+    meter.request(PROJECT_ID, clone)
     await meter.wait()
 
     [stats] = sent.of("REPO_STATS")
@@ -64,7 +64,7 @@ async def test_missing_worktrees_folder_counts_as_zero(tmp_path: Path) -> None:
     (tmp_path / "repo").mkdir()
     sent = Recorder()
     meter = SizeMeter(sent, data_dir=tmp_path / "data")
-    meter.request("proj-1", tmp_path / "repo")
+    meter.request(PROJECT_ID, tmp_path / "repo")
     await meter.wait()
     [stats] = sent.of("REPO_STATS")
     assert stats["worktrees_size_bytes"] == 0
@@ -75,14 +75,14 @@ async def test_failed_worktrees_measurement_sends_nothing(tmp_path: Path) -> Non
     """The reported size is a total: when the worktrees cannot be read, the last value stays (RF-33)."""
 
     def measure(path: Path) -> int:
-        if path.name == "proj-1":
+        if path.name == PROJECT_ID:
             raise PermissionError(path)
         return 10
 
-    (tmp_path / "data" / "worktrees" / "proj-1").mkdir(parents=True)
+    (tmp_path / "data" / "worktrees" / PROJECT_ID).mkdir(parents=True)
     sent = Recorder()
     meter = SizeMeter(sent, measure=measure, data_dir=tmp_path / "data")
-    meter.request("proj-1", tmp_path / "repo")
+    meter.request(PROJECT_ID, tmp_path / "repo")
     await meter.wait()
     assert sent.of("REPO_STATS") == []
 
@@ -100,11 +100,11 @@ async def test_requests_during_a_measurement_coalesce_into_one_more(tmp_path: Pa
 
     sent = Recorder()
     meter = SizeMeter(sent, measure=measure)
-    meter.request("proj-1", tmp_path)
+    meter.request(PROJECT_ID, tmp_path)
     await asyncio.to_thread(started.wait, 5)
     # Two clones finished while the first measurement runs: one measurement follows, not two.
-    meter.request("proj-1", tmp_path)
-    meter.request("proj-1", tmp_path)
+    meter.request(PROJECT_ID, tmp_path)
+    meter.request(PROJECT_ID, tmp_path)
     release.set()
     await meter.wait()
     assert len(calls) == 2
@@ -114,7 +114,7 @@ async def test_requests_during_a_measurement_coalesce_into_one_more(tmp_path: Pa
 async def test_failed_measurement_sends_nothing(tmp_path: Path) -> None:
     sent = Recorder()
     meter = SizeMeter(sent)
-    meter.request("proj-1", tmp_path / "gone")
+    meter.request(PROJECT_ID, tmp_path / "gone")
     await meter.wait()
     assert sent.of("REPO_STATS") == []
 
@@ -129,9 +129,9 @@ async def test_cancel_drops_a_measurement_in_flight(tmp_path: Path) -> None:
 
     sent = Recorder()
     meter = SizeMeter(sent, measure=measure)
-    meter.request("proj-1", tmp_path)
+    meter.request(PROJECT_ID, tmp_path)
     await asyncio.to_thread(started.wait, 5)
-    meter.cancel("proj-1")
+    meter.cancel(PROJECT_ID)
     release.set()
     await asyncio.sleep(0.1)
     # The clone is being deleted: nothing of its measurement reaches the cloud.
@@ -141,10 +141,10 @@ async def test_cancel_drops_a_measurement_in_flight(tmp_path: Path) -> None:
 async def test_projects_are_measured_independently(tmp_path: Path) -> None:
     sent = Recorder()
     meter = SizeMeter(sent, measure=lambda _: 1)
-    meter.request("proj-1", tmp_path)
-    meter.request("proj-2", tmp_path)
+    meter.request(PROJECT_ID, tmp_path)
+    meter.request(OTHER_PROJECT_ID, tmp_path)
     await meter.wait()
-    assert sorted(m["project_id"] for m in sent.of("REPO_STATS")) == ["proj-1", "proj-2"]
+    assert sorted(m["project_id"] for m in sent.of("REPO_STATS")) == sorted([PROJECT_ID, OTHER_PROJECT_ID])
 
 
 async def test_checkout_of_a_clean_clone_on_its_branch(repo: Path) -> None:
@@ -168,7 +168,7 @@ async def test_repo_stats_carry_the_checkout(tmp_path: Path) -> None:
 
     sent = Recorder()
     meter = SizeMeter(sent, measure=lambda _: 1, inspect=inspect)
-    meter.request("proj-1", tmp_path)
+    meter.request(PROJECT_ID, tmp_path)
     await meter.wait()
     [stats] = sent.of("REPO_STATS")
     assert (stats["size_bytes"], stats["dirty"], stats["branch"]) == (1, True, "feature/x")
