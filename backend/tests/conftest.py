@@ -298,6 +298,46 @@ def run_db[T](work: Callable[[AsyncSession], Awaitable[T]]) -> T:
     return asyncio.run(run())
 
 
+def fail_project_creation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Makes the real `create_project` fail after it wrote the project, board and default agents.
+
+    The provisioning compensation tests (#338) inject the failure at the end of the real creation path, so
+    the rollback has rows to undo: project, board, project agents and pipeline steps.
+    """
+    from app.services import projects
+    from app.services.default_agents import ensure_default_agents as seed_default_agents
+
+    async def failing_agents(session: AsyncSession, project: Any) -> None:
+        await seed_default_agents(session, project)
+        raise RuntimeError("simulated persistence failure after the default agents")
+
+    monkeypatch.setattr(projects, "ensure_default_agents", failing_agents)
+
+
+def provisioning_leftovers() -> tuple[int, int, int, int]:
+    """Project, board, project-agent and project-step rows still stored after a failed provisioning (#338).
+
+    Counts only project-scoped rows: the migrations seed global agents and steps, which must not be counted.
+    """
+    from app.models import Agent, KanbanBoard, PipelineStep, Project
+
+    async def work(session: AsyncSession) -> tuple[int, int, int, int]:
+        return (
+            len((await session.scalars(select(Project.id))).all()),
+            len((await session.scalars(select(KanbanBoard.id))).all()),
+            len((await session.scalars(select(Agent.id).where(Agent.project_id.is_not(None)))).all()),
+            len(
+                (
+                    await session.scalars(
+                        select(PipelineStep.id).where(PipelineStep.project_id.is_not(None))
+                    )
+                ).all()
+            ),
+        )
+
+    return run_db(work)
+
+
 def make_user(
     *,
     email: str | None = None,

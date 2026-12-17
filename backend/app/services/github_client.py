@@ -613,6 +613,19 @@ class GitHubClient:
         return commit_sha
 
 
+    async def delete_repo(self, token: str, owner: str, repo: str, *, as_app: bool = False) -> None:
+        """Deletes the repository, compensating a provisioning that failed after creating it (issue #338).
+
+        A 404 means the repository is already gone, so the call is safe to repeat.
+        """
+        response = await self._send(
+            "DELETE", token, f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
+        )
+        if response.status_code in (200, 204, 404):
+            return
+        self._api_failure(response, as_app=as_app, action=f"delete {owner}/{repo}")
+
+
     async def get_user(self, token: str) -> GitHubUser:
         data = await self._get_json(token, "/user")
         return GitHubUser(id=int(data["id"]), login=data["login"], name=data.get("name"), avatar_url=data.get("avatar_url"))

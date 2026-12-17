@@ -100,7 +100,8 @@ export function GitHubPatSection({ id }: { id?: string }) {
               />
             </Label>
             <Muted>
-              <strong>Classic</strong>: precisa do escopo <code>repo</code>. <strong>Fine-grained</strong>: conceda a
+              <strong>Classic</strong>: precisa dos escopos <code>repo</code> e <code>delete_repo</code>.{' '}
+              <strong>Fine-grained</strong>: conceda a
               permissão <em>Administration</em> (Read and write) aos repositórios desejados. O valor não é exibido
               depois de salvo.
             </Muted>

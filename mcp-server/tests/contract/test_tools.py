@@ -12,6 +12,7 @@ from mcp import Client
 from mcp.types import Tool
 
 from agentic_mcp.client import ApiClient
+from agentic_mcp.results import SECRET_KEYS, sanitize
 from agentic_mcp.server import build_server
 from tests.conftest import MockApi
 
@@ -624,7 +625,7 @@ TEMPLATE_CALLS = [
         {"repo_name": "demo"},
         "POST",
         "/projects/from-template",
-        body={"template_name": "em branco", "repo_name": "demo", "parameters": {}},
+        body={"repo_name": "demo", "parameters": {}},
         response={"project": {}, "repository": {}, "warnings": []},
     ),
     Call(
@@ -1168,10 +1169,18 @@ async def test_list_repo_templates_flattens_files_to_paths(mcp: Client, mock_api
     page = json.loads(text)
     assert (page["total"], page["limit"], page["next_offset"]) == (3, 2, 2)
     item = page["items"][0]
-    assert item["files"] == ["README.md", "src/main.py"]
-    assert item["parameters"] == template["definition"]["parameters"]
-    assert item["project_defaults"] == template["definition"]["project_defaults"]
-    assert "definition" not in item
+    # Exact equality pins the whole contract, including every TEMPLATE_FIELDS metadata entry.
+    assert item == {
+        "id": "t1",
+        "name": "service",
+        "description": "Serviço Python",
+        "is_builtin": False,
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z",
+        "parameters": template["definition"]["parameters"],
+        "project_defaults": template["definition"]["project_defaults"],
+        "files": ["README.md", "src/main.py"],
+    }
     # The file contents never leave the API response.
     assert "# {{project_name}}" not in text and "print(1)" not in text
 
@@ -1186,6 +1195,7 @@ async def test_create_project_from_template_returns_the_creation_with_runner_set
             "repository": {"full_name": "acme/demo", "private": True},
             "warnings": [{"code": "branch_rename", "detail": "Branch renomeada"}],
             "runner_token": "proj_tok_SECRET",
+            "backend_only_field": {"internal": "não deve sair"},
         },
     )
     is_error, text = await call(mcp, "create_project_from_template", {"repo_name": "demo"})
@@ -1197,13 +1207,14 @@ async def test_create_project_from_template_returns_the_creation_with_runner_set
     assert result["warnings"] == [{"code": "branch_rename", "detail": "Branch renomeada"}]
     assert "Tokens de acesso" in result["runner_setup"]
     assert "proj_tok_SECRET" not in text and "runner_token" not in text
+    assert "backend_only_field" not in text
 
 
 async def test_create_project_from_template_schema_defaults_and_descriptions(mcp: Client) -> None:
     catalog = await tools(mcp)
     schema = catalog["create_project_from_template"].input_schema
     assert set(schema["required"]) == {"repo_name"}
-    assert schema["properties"]["template"]["default"] == "em branco"
+    assert schema["properties"]["template"]["default"] is None
     assert schema["properties"]["owner"]["default"] is None
     description = catalog["create_project_from_template"].description or ""
     for term in ("list_repo_templates", "em branco", "conta pessoal", "runner_setup"):
@@ -1220,17 +1231,33 @@ async def test_create_project_still_requires_repo_url(mcp: Client, mock_api: Moc
 
 async def test_no_tool_accepts_the_github_pat(mcp: Client, mock_api: MockApi) -> None:
     catalog = await tools(mcp)
+    secret_param = re.compile(r"(^|_)(pat|token|secret)($|_)")
     for name, tool_def in catalog.items():
         for param in tool_def.input_schema.get("properties", {}):
-            assert "pat" not in param.lower() and "github_token" not in param.lower(), (name, param)
-    # Even if the API echoed a secret token, the client sanitizer keeps it out of the result.
+            assert not secret_param.search(param.lower()), (name, param)
+    # The free-form template map only carries values declared by the template itself.
+    parameters = catalog["create_project_from_template"].input_schema["properties"]["parameters"]
+    assert "list_repo_templates" in parameters["description"]
+    # Every alias rejected as an argument is known to the sanitizer, at any depth, including inside
+    # a free-form map such as `parameters`.
+    aliases = {"pat", "github_token", "access_token", "personal_access_token", "secret", "token"}
+    assert aliases <= SECRET_KEYS
+    assert sanitize({"parameters": {"access_token": "ghp_SECRET", "service": "demo"}}) == {
+        "parameters": {"service": "demo"}
+    }
+    # Even if the API echoed a secret token, top level or nested, the sanitizer keeps it out of the result.
     mock_api.respond(
         "POST /projects/from-template",
-        {"project": {"id": P}, "repository": {"full_name": "acme/demo"}, "warnings": [], "token": "ghp_SECRET"},
+        {
+            "project": {"id": P, "access_token": "ghp_NESTED_SECRET"},
+            "repository": {"full_name": "acme/demo"},
+            "warnings": [],
+            "token": "ghp_SECRET",
+        },
     )
     is_error, text = await call(mcp, "create_project_from_template", {"repo_name": "demo"})
     assert not is_error, text
-    assert "ghp_SECRET" not in text
+    assert "ghp_SECRET" not in text and "ghp_NESTED_SECRET" not in text
 
 
 async def test_instructions_mention_the_repo_template_tools() -> None:
