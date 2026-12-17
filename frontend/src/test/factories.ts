@@ -15,6 +15,8 @@ import {
   type Epic,
   type GitHubOwnerList,
   type GitHubRepoOptions,
+  type GitHubRepository,
+  type GitHubRepositoryList,
   type HarnessInfo,
   type Idea,
   type IdeaMessage,
@@ -365,6 +367,28 @@ export function makeRepoTemplate(overrides: Partial<RepoTemplate> = {}): RepoTem
     },
     created_at: '2026-12-15T00:00:00Z',
     updated_at: '2026-12-15T00:00:00Z',
+    ...overrides,
+  };
+}
+
+/** One repository listed by GitHub for the project creation form. */
+export function makeGitHubRepository(overrides: Partial<GitHubRepository> = {}): GitHubRepository {
+  return {
+    full_name: 'acme/demo',
+    html_url: 'https://github.com/acme/demo',
+    default_branch: 'trunk',
+    private: true,
+    owner: 'acme',
+    ...overrides,
+  };
+}
+
+/** The repositories and installation link served by `GET /github/repositories`. */
+export function makeGitHubRepositoryList(overrides: Partial<GitHubRepositoryList> = {}): GitHubRepositoryList {
+  return {
+    repositories: [makeGitHubRepository()],
+    install_url: 'https://github.com/apps/agentic-dev/installations/new',
+    truncated: false,
     ...overrides,
   };
 }

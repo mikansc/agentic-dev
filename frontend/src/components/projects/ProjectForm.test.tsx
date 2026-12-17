@@ -1,37 +1,20 @@
 import { screen } from '@testing-library/react';
 import { api } from '../../services/api';
 import { readDraft } from '../../services/preferences';
-import { renderWithProviders, setupUser } from '../../test/utils';
-import type { GitHubRepository, GitHubRepositoryList } from '../../types/api';
+import { apiError, makeGitHubRepositoryList, renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectForm } from './ProjectForm';
 
 let user: ReturnType<typeof setupUser>;
-
-const DEMO: GitHubRepository = {
-  full_name: 'acme/demo',
-  html_url: 'https://github.com/acme/demo',
-  default_branch: 'trunk',
-  private: true,
-  owner: 'acme',
-};
-
-function list(): GitHubRepositoryList {
-  return {
-    repositories: [DEMO],
-    install_url: 'https://github.com/apps/agentic-dev/installations/new',
-    truncated: false,
-  };
-}
 
 function renderForm(onClose = () => {}) {
   return renderWithProviders(<ProjectForm onClose={onClose} onCreated={() => {}} />, { route: '/' });
 }
 
-describe('ProjectForm template shortcut', () => {
+describe('ProjectForm', () => {
   beforeEach(() => {
     user = setupUser();
     localStorage.clear();
-    vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(list());
+    vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(makeGitHubRepositoryList());
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -64,5 +47,31 @@ describe('ProjectForm template shortcut', () => {
 
     renderForm();
     expect(screen.getByLabelText('Nome')).toHaveValue('Projeto Alfa');
+  });
+
+  it('has no free-text repository field and creates with the picked repository and its branch', async () => {
+    const create = vi.spyOn(api, 'createProject').mockResolvedValue({} as never);
+    renderForm();
+    expect(screen.queryByPlaceholderText(/github.com\/org\/repo/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Nome'), 'Demo');
+    expect(screen.getByRole('button', { name: 'Criar projeto' })).toBeDisabled();
+    await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
+    expect(screen.getByLabelText('Branch base')).toHaveValue('trunk');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    expect(create).toHaveBeenCalledWith({
+      name: 'Demo',
+      repo_url: 'https://github.com/acme/demo',
+      default_branch: 'trunk',
+      description: undefined,
+    });
+  });
+
+  it('explains a refused repository', async () => {
+    vi.spyOn(api, 'createProject').mockRejectedValue(apiError(403, 'repo_access_denied'));
+    renderForm();
+    await user.type(screen.getByLabelText('Nome'), 'Demo');
+    await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Você não tem acesso a este repositório no GitHub.');
   });
 });

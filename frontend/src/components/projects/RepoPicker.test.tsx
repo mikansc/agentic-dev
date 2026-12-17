@@ -1,9 +1,13 @@
 import { screen } from '@testing-library/react';
-import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { renderWithProviders, setupUser } from '../../test/utils';
-import type { GitHubRepository, GitHubRepositoryList } from '../../types/api';
-import { ProjectForm } from './ProjectForm';
+import {
+  apiError,
+  makeGitHubRepository,
+  makeGitHubRepositoryList,
+  renderWithProviders,
+  setupUser,
+} from '../../test/utils';
+import type { GitHubRepositoryList } from '../../types/api';
 import { RepoPicker } from './RepoPicker';
 
 let user: ReturnType<typeof setupUser>;
@@ -12,33 +16,11 @@ beforeEach(() => {
   user = setupUser();
 });
 
-const DEMO: GitHubRepository = {
-  full_name: 'acme/demo',
-  html_url: 'https://github.com/acme/demo',
-  default_branch: 'trunk',
-  private: true,
-  owner: 'acme',
-};
-const LIB: GitHubRepository = { ...DEMO, full_name: 'acme/lib', html_url: 'https://github.com/acme/lib', private: false };
+const DEMO = makeGitHubRepository();
+const LIB = makeGitHubRepository({ full_name: 'acme/lib', html_url: 'https://github.com/acme/lib', private: false });
 
 function list(overrides: Partial<GitHubRepositoryList> = {}): GitHubRepositoryList {
-  return {
-    repositories: [DEMO, LIB],
-    install_url: 'https://github.com/apps/agentic-dev/installations/new',
-    truncated: false,
-    ...overrides,
-  };
-}
-
-function apiError(status: number, code: string) {
-  const config = { headers: new AxiosHeaders() };
-  return new AxiosError(String(status), 'ERR_BAD_REQUEST', config, null, {
-    status,
-    statusText: '',
-    headers: {},
-    config,
-    data: { detail: code, code },
-  });
+  return makeGitHubRepositoryList({ repositories: [DEMO, LIB], ...overrides });
 }
 
 describe('RepoPicker', () => {
@@ -87,37 +69,5 @@ describe('RepoPicker', () => {
     vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(list({ truncated: true }));
     renderWithProviders(<RepoPicker value={null} onChange={() => {}} />);
     expect(await screen.findByText(/primeiros 1.000/)).toBeInTheDocument();
-  });
-});
-
-describe('ProjectForm', () => {
-  afterEach(() => vi.restoreAllMocks());
-
-  it('has no free-text repository field and creates with the picked repository and its branch', async () => {
-    vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(list());
-    const create = vi.spyOn(api, 'createProject').mockResolvedValue({} as never);
-    renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />, { route: '/' });
-    expect(screen.queryByPlaceholderText(/github.com\/org\/repo/)).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText('Nome'), 'Demo');
-    expect(screen.getByRole('button', { name: 'Criar projeto' })).toBeDisabled();
-    await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
-    expect(screen.getByLabelText('Branch base')).toHaveValue('trunk');
-    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
-    expect(create).toHaveBeenCalledWith({
-      name: 'Demo',
-      repo_url: 'https://github.com/acme/demo',
-      default_branch: 'trunk',
-      description: undefined,
-    });
-  });
-
-  it('explains a refused repository', async () => {
-    vi.spyOn(api, 'listGitHubRepositories').mockResolvedValue(list());
-    vi.spyOn(api, 'createProject').mockRejectedValue(apiError(403, 'repo_access_denied'));
-    renderWithProviders(<ProjectForm onClose={() => {}} onCreated={() => {}} />, { route: '/' });
-    await user.type(screen.getByLabelText('Nome'), 'Demo');
-    await user.click(await screen.findByRole('option', { name: /acme\/demo/ }));
-    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Você não tem acesso a este repositório no GitHub.');
   });
 });
