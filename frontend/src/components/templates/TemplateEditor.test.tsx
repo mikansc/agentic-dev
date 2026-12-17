@@ -72,6 +72,24 @@ describe('TemplateEditor (formulário visual)', () => {
     });
   });
 
+  it('keeps a boolean parameter without default as null in the payload', async () => {
+    const { onSave } = renderEditor();
+
+    await user.type(screen.getByLabelText('Nome do template *'), 'com flag');
+    await user.click(screen.getByRole('button', { name: 'Adicionar parâmetro' }));
+    await user.type(screen.getByLabelText('Nome do parâmetro *'), 'flag');
+    await user.selectOptions(screen.getByLabelText('Tipo do parâmetro'), 'boolean');
+
+    expect(screen.getByLabelText('Valor padrão')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Salvar template' }));
+
+    expect(draftToDefinition(onSave.mock.calls[0]![0]).parameters[0]).toMatchObject({
+      name: 'flag',
+      type: 'boolean',
+      default: null,
+    });
+  });
+
   it('keeps the built-in name read-only and explains the protection', () => {
     renderEditor({ template: makeRepoTemplate() });
 

@@ -146,7 +146,9 @@ export function draftToDefinition(draft: TemplateDraft): TemplateDefinition {
       required: parameter.required,
       default:
         parameter.type === 'boolean'
-          ? parameter.default === true
+          ? typeof parameter.default === 'boolean'
+            ? parameter.default
+            : null
           : typeof parameter.default === 'string' && parameter.default !== ''
             ? parameter.default
             : null,

@@ -72,6 +72,22 @@ describe('template editor conversion', () => {
     expect(draftToDefinition(draft)).toEqual(DEFINITION);
   });
 
+  it('preserves the three boolean default states through the draft round-trip', () => {
+    const definition: TemplateDefinition = {
+      parameters: [
+        { name: 'sem_padrao', type: 'boolean', label: null, description: null, required: false, default: null, options: null },
+        { name: 'ligado', type: 'boolean', label: null, description: null, required: false, default: true, options: null },
+        { name: 'desligado', type: 'boolean', label: null, description: null, required: false, default: false, options: null },
+      ],
+      files: {},
+      project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+    };
+    const draft = templateToDraft(makeRepoTemplate({ definition }));
+
+    expect(draft.parameters.map((parameter) => parameter.default)).toEqual([null, true, false]);
+    expect(draftToDefinition(draft)).toEqual(definition);
+  });
+
   it('builds a create payload and omits the name when updating the built-in template', () => {
     const draft = templateToDraft(makeRepoTemplate({ definition: DEFINITION }));
     draft.name = 'serviço HTTP';
