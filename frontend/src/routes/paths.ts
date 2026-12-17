@@ -38,6 +38,8 @@ export function isRunnerPath(pathname: string): boolean {
 /** The repository template catalog (D6): an app-level page, like /runner, outside any project. */
 export const TEMPLATES_PATH = '/templates';
 export const TEMPLATES_LABEL = 'Templates';
+/** The action that opens the catalog to create a project (D6): one label for every entry point. */
+export const TEMPLATES_CREATE_LABEL = 'Criar a partir de um template';
 /**
  * The user's personal notes (epic bc12fa44, D6): an app-level page, not a project section.
  */

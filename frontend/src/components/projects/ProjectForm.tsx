@@ -3,7 +3,7 @@ import { LayoutTemplate } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { TEMPLATES_PATH } from '../../routes/paths';
+import { TEMPLATES_CREATE_LABEL, TEMPLATES_PATH } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { Button, ErrorText, Input, Label, Modal, Muted, Row, Stack, TextArea } from '../ui';
@@ -55,9 +55,11 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
     e.preventDefault();
     create.mutate();
   };
-  // The draft is written before leaving so the last edit survives the trip to /templates (D10).
+  // The effect above persists every edit, so leaving the modal keeps the draft (D6). While the
+  // project is being created the shortcut is inert: `onSuccess` would navigate to the new project
+  // after the user had already been taken to /templates.
   const openTemplates = () => {
-    writeDraft(DRAFT_SCOPE, { name, repo, branch, description });
+    if (create.isPending) return;
     onClose();
     void navigate(TEMPLATES_PATH);
   };
@@ -81,8 +83,8 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
         </Label>
         <Row $justify="space-between">
           <Muted>Precisa de um repositório novo?</Muted>
-          <Button type="button" $variant="ghost" $size="sm" onClick={openTemplates}>
-            <LayoutTemplate size={14} aria-hidden /> Criar a partir de um template
+          <Button type="button" $variant="ghost" $size="sm" onClick={openTemplates} disabled={create.isPending}>
+            <LayoutTemplate size={14} aria-hidden /> {TEMPLATES_CREATE_LABEL}
           </Button>
         </Row>
         <Label>

@@ -25,7 +25,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useOperationsSummary } from '../hooks/useOperationsSummary';
 import { useRecentProjects } from '../hooks/useRecentProjects';
 import { queryKeys } from '../hooks/useWebSocket';
-import { projectPath, TEMPLATES_PATH } from '../routes/paths';
+import { projectPath, TEMPLATES_CREATE_LABEL, TEMPLATES_PATH } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
 import { down } from '../styles/theme';
 import type { Project, ProjectOperations } from '../types/api';
@@ -92,7 +92,7 @@ export function HomePage() {
         actions={
           <>
             <ButtonLink to={TEMPLATES_PATH} $variant="ghost">
-              <LayoutTemplate size={14} aria-hidden /> Criar por template
+              <LayoutTemplate size={14} aria-hidden /> {TEMPLATES_CREATE_LABEL}
             </ButtonLink>
             <Button $variant="primary" onClick={openCreateProject}>
               <Plus size={14} aria-hidden /> Novo projeto

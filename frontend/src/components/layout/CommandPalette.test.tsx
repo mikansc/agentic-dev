@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
+import { TEMPLATES_CREATE_LABEL } from '../../routes/paths';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
 import { LocationProbe } from '../../test/location';
@@ -109,7 +110,7 @@ describe('CommandPalette', () => {
     await user.keyboard('{Meta>}k{/Meta}');
     await user.type(await screen.findByLabelText('Buscar e executar comandos'), 'template');
     const option = await screen.findByRole('option', { name: /Templates/ });
-    expect(option).toHaveTextContent('Criar projeto por template');
+    expect(option).toHaveTextContent(TEMPLATES_CREATE_LABEL);
     await user.keyboard('{Enter}');
     expect(screen.getByTestId('location').textContent).toBe('/templates');
   });

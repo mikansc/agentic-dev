@@ -9,6 +9,7 @@ import {
   projectPath,
   RUNNER_PATH,
   SETTINGS_PATH,
+  TEMPLATES_CREATE_LABEL,
   TEMPLATES_LABEL,
   TEMPLATES_PATH,
 } from '../../routes/paths';
@@ -66,7 +67,7 @@ const NAV_ITEMS: PaletteItem[] = [
     id: 'nav-templates',
     kind: 'navigation',
     label: TEMPLATES_LABEL,
-    hint: 'Criar projeto por template',
+    hint: TEMPLATES_CREATE_LABEL,
     to: TEMPLATES_PATH,
   },
   { id: 'nav-settings', kind: 'navigation', label: 'Configurações', hint: null, to: SETTINGS_PATH },
