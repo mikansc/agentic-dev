@@ -537,6 +537,30 @@ def test_failed_project_registration_deletes_the_remote_repository(
     assert project_count() == 0
 
 
+def test_rollback_delete_404_is_not_reported_as_a_leftover(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository already removed by a concurrent attempt is not a leftover: the 404 DELETE succeeds (S1)."""
+    store_pat()
+    create_route(github, "/user/repos", "admin/widgets")
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(404, json={"message": "Not Found"})
+    )
+
+    async def failing_create(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(projects, "create_project", failing_create)
+
+    with pytest.raises(RuntimeError) as raised:
+        provision(request(owner=None, files={}))
+
+    assert deleted.called
+    # The original error stays unwrapped: `_note_leftover` had no warning to attach (R3, S1).
+    assert not isinstance(raised.value, ProvisioningFailedError)
+    assert project_count() == 0
+
+
 def test_validation_failure_while_committing_deletes_the_remote_repository(
     client: TestClient, github: respx.MockRouter
 ) -> None:

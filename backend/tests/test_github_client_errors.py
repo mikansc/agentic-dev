@@ -137,3 +137,15 @@ def test_delete_repo_403_for_a_personal_token_is_actionable(github: respx.MockRo
     with pytest.raises(GitHubPatPermissionError):
         asyncio.run(GitHubClient().delete_repo("ghp_token", "admin", "widgets"))
 
+
+@pytest.mark.parametrize(("owner", "token", "as_app"), [("admin", "ghp_token", False), ("acme", "ghu_token", True)])
+def test_delete_repo_404_is_an_idempotent_success(
+    github: respx.MockRouter, owner: str, token: str, as_app: bool
+) -> None:
+    """DELETE is idempotent: a repository already gone is success, never a leftover or a permission error (S1)."""
+    github.delete(f"{API}/repos/{owner}/widgets").mock(
+        return_value=httpx.Response(404, json={"message": "Not Found"})
+    )
+
+    assert asyncio.run(GitHubClient().delete_repo(token, owner, "widgets", as_app=as_app)) is None
+
