@@ -1,13 +1,12 @@
 """The user's personal GitHub token: validate, encrypt at rest and expose only metadata (D2).
 
 The token is write-only. On PUT it is checked against `GET /user`, must belong to the signed-in user's
-GitHub account, and a Classic token must carry the `repo` scope. Anything else is refused without
-touching the stored value. Fine-grained tokens carry no scopes header, so their permissions are only
-enforced by GitHub when the token is used.
-
-`repo` is enough to create and write repositories, but GitHub only accepts `DELETE /repos/{owner}/{repo}`
-for a Classic token that also carries `delete_repo`. The provisioning rollback is best effort and depends
-on that scope; when it is missing, the original error reports the leftover repository instead of hiding it.
+GitHub account, and a Classic token must carry the `repo` and `delete_repo` scopes: the first creates the
+repository, the second lets a failed provisioning remove the orphan it left behind (issues #336, #338).
+Anything else is refused without touching the stored value. Fine-grained tokens carry no scopes header, so
+their permissions are only enforced by GitHub when the token is used; the UI asks for repository
+Administration (Read and write), which covers both creating and deleting. The provisioning rollback is best
+effort: when the scope is missing, the original error reports the leftover repository instead of hiding it.
 """
 
 import uuid
@@ -22,7 +21,8 @@ from app.schemas.github_pat import GitHubPatRead, GitHubPatType
 from app.services.errors import GitHubPatInvalidError, NotFoundError
 from app.services.github_client import GitHubTokenRevokedError, get_github_client
 
-REQUIRED_CLASSIC_SCOPE = "repo"
+# `repo` creates the repository; `delete_repo` compensates a provisioning that failed after it existed (#338).
+REQUIRED_CLASSIC_SCOPES = ("repo", "delete_repo")
 SCOPES_MAX = 200
 
 
@@ -54,7 +54,6 @@ async def get_access_token(session: AsyncSession, user_id: uuid.UUID) -> str | N
     return None if row is None else crypto.decrypt(row.token_enc)
 
 
-
 async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> GitHubPatRead:
     """Validates `raw_token` with GitHub, then stores it encrypted (replacing any previous one)."""
     user = await session.get(User, user_id)
@@ -70,10 +69,11 @@ async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> Git
         raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
     if user.github_id is None and (user.github_login or "").casefold() != identity.user.login.casefold():
         raise GitHubPatInvalidError("This token belongs to another GitHub account. Use a token from your own account.")
-    if identity.token_type == "classic" and REQUIRED_CLASSIC_SCOPE not in identity.scopes:
+    missing = [scope for scope in REQUIRED_CLASSIC_SCOPES if scope not in identity.scopes]
+    if identity.token_type == "classic" and missing:
         raise GitHubPatInvalidError(
-            "A Classic token needs the 'repo' scope. Create one with that scope, or use a fine-grained token "
-            "with repository administration permission."
+            "A Classic token needs the 'repo' and 'delete_repo' scopes. Create one with both scopes, or use "
+            "a fine-grained token with repository administration permission."
         )
     row = await session.get(UserGitHubPat, user_id)
     if row is None:

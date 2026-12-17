@@ -835,6 +835,6 @@ def test_mock_delete_repo_removes_a_repository_created_in_the_process(
     assert deleted.content == b""
     assert full_name.lower() not in _created_repos
 
-    # Deleting again is a no-op, as a rollback may repeat after a lost response.
-    assert client.delete(f"/_mock/github/repos/{full_name}", headers=headers).status_code == 204
+    # Deleting again reports the repository as gone; the client treats 404 as an idempotent success.
+    assert client.delete(f"/_mock/github/repos/{full_name}", headers=headers).status_code == 404
     assert client.delete(f"/_mock/github/repos/{full_name}").status_code == 401

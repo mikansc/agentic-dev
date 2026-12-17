@@ -632,11 +632,18 @@ def _build_app() -> FastAPI:
 
     @app.delete("/repos/{owner}/{repo}", dependencies=[Depends(_require_bearer)])
     async def delete_repo(owner: str, repo: str) -> Response:
-        """Deletes a repository created during the process; a fixture/DB repository is never touched (D15)."""
+        """Deletes a repository created during this process, compensating a failed provisioning (#338).
+
+        A fixture/DB repository is never touched (D15): only repositories created by the simulator are removed.
+        """
         clean_repo = repo.removesuffix(".git")
-        full_name = f"{owner}/{clean_repo}".lower()
-        _created_repos.pop(full_name, None)
-        _repo_git.pop(full_name, None)
+        if not _SEGMENT_RE.match(owner) or not clean_repo or not _SEGMENT_RE.match(clean_repo):
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        key = f"{owner}/{clean_repo}".lower()
+        if key not in _created_repos:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        _created_repos.pop(key, None)
+        _repo_git.pop(key, None)
         return Response(status_code=204)
 
     @app.get("/repos/{owner}/{repo}/labels", dependencies=[Depends(_require_bearer)])

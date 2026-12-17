@@ -6,7 +6,8 @@ the App user-to-server token through ``POST /orgs/{owner}/repos`` (D11).
 
 Partial failures do not lose the project: a transient failure while writing the template files, or an App
 that cannot see a repository created by a personal token, becomes a warning in the result. A missing App
-permission while writing files stays a hard ``403 github_app_permission_missing`` (RF-08, D22).
+permission while writing files stays a hard ``403 github_app_permission_missing`` (RF-08, D22); because the
+repository already exists by then, the failure compensates it with a best-effort remote deletion (#338).
 
 The request is validated before any GitHub call, so an invalid name never creates a remote repository (D11).
 A fatal failure after the repository exists but before the project is committed rolls the repository back in
@@ -411,7 +412,7 @@ async def provision_repository(
                     personal=personal,
                     work=lambda token: client.commit_files(
                         token,
-                        created.owner,
+                        repository.owner,
                         request.repo_name,
                         branch,
                         request.files,
@@ -423,7 +424,7 @@ async def provision_repository(
                 # Missing Administration/Contents is a configuration error the caller must fix (RF-08).
                 raise
             except GitHubUnavailableError as exc:
-                logger.warning("Could not commit the template files of %s: %s", created.full_name, exc)
+                logger.warning("Could not commit the template files of %s: %s", repository.full_name, exc)
                 warnings.append(
                     ProvisionWarning(
                         code="template_files_commit_failed",
@@ -435,7 +436,7 @@ async def provision_repository(
             session,
             ProjectCreate(
                 name=request.project_name,
-                repo_url=created.html_url,
+                repo_url=repository.html_url,
                 description=request.description,
                 default_branch=branch,
             ),
@@ -444,7 +445,8 @@ async def provision_repository(
         )
     except Exception as original:
         # Only failures before the project is committed reach here; check_access is outside this boundary
-        # so a project that was saved never loses its repository (D12, D16).
+        # so a project that was saved never loses its repository (D12, D16). The rollback undoes the session
+        # before compensating the remote repository, and never hides the original failure (#338, N2, R3).
         if repository is not None:
             leftover = await _rollback_provisioning(session, user, client, repository, personal=personal)
             wrapped = _note_leftover(original, leftover)

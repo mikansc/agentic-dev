@@ -167,7 +167,7 @@ def test_owners_returns_personal_pat_status_and_organization_installations(
     github.get(f"{API}/user").mock(
         return_value=httpx.Response(
             200,
-            headers={"X-OAuth-Scopes": "repo"},
+            headers={"X-OAuth-Scopes": "repo, delete_repo"},
             json={
                 "id": admin.github_id,
                 "login": login,
