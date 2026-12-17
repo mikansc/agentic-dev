@@ -49,6 +49,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   const [mode, setMode] = useState<EditorMode>('visual');
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
+  const [backendDismissed, setBackendDismissed] = useState(false);
   const tabsPanelId = useId();
   const templateId = template?.id;
 
@@ -60,7 +61,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
     setJsonError(null);
   }, [templateId]);
 
-  const backend = error ? mapTemplateApiError(error) : { errors: {}, general: null };
+  const backend = error && !backendDismissed ? mapTemplateApiError(error) : { errors: {}, general: null };
   const errors: TemplateErrors = { ...backend.errors, ...localErrors };
 
   // A rejected write brings field errors; they only make sense in the assisted form (D15).
@@ -69,7 +70,18 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
     if (Object.keys(mapTemplateApiError(error).errors).length > 0) setMode('visual');
   }, [error]);
 
+  // A new rejected write is a fresh error: reveal it again even after a previous edit dismissed it.
+  useEffect(() => {
+    setBackendDismissed(false);
+  }, [error]);
+
+  /** The first edit after a rejected write makes the server message stale. */
+  function markEdited() {
+    if (error) setBackendDismissed(true);
+  }
+
   function updateDraft(patch: Partial<TemplateDraft>) {
+    markEdited();
     setDraft((current) => ({ ...current, ...patch }));
   }
 
@@ -84,6 +96,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   }
 
   function changeParameter(index: number, patch: Partial<TemplateParameterDraft>) {
+    markEdited();
     setDraft((current) => ({
       ...current,
       parameters: current.parameters.map((parameter, position) =>
@@ -104,6 +117,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   }
 
   function changeFile(index: number, patch: Partial<TemplateFileDraft>) {
+    markEdited();
     setDraft((current) => ({
       ...current,
       files: current.files.map((file, position) => (position === index ? { ...file, ...patch } : file)),
@@ -144,6 +158,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   }
 
   function changeJson(text: string) {
+    markEdited();
     setJsonText(text);
     const parsed = parseTemplateJson(text);
     setJsonError(parsed.error ?? null);
@@ -333,6 +348,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
       />
 
       {backend.general && <ErrorText role="alert">{backend.general}</ErrorText>}
+      {backend.errors.form && <ErrorText role="alert">{backend.errors.form}</ErrorText>}
 
       <Row $justify="flex-end">
         <Button type="button" onClick={onCancel} disabled={saving}>

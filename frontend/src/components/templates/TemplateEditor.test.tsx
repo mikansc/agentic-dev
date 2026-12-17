@@ -99,6 +99,29 @@ describe('TemplateEditor (formulário visual)', () => {
     expect(screen.getByLabelText('Descrição do template')).toBeEnabled();
   });
 
+  it('renders backend errors mapped to the form root', () => {
+    renderEditor({
+      error: apiError(422, {
+        detail: [{ loc: ['body', 'unexpected'], msg: 'Value error, unexpected field refused' }],
+      }),
+    });
+
+    expect(screen.getByText('unexpected field refused')).toBeInTheDocument();
+  });
+
+  it('clears the backend error on the first field edit', async () => {
+    renderEditor({
+      error: apiError(422, {
+        detail: [{ loc: ['body', 'description'], msg: 'Value error, description refused' }],
+      }),
+    });
+
+    expect(screen.getByText('description refused')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Descrição do template'), 'ajustada');
+
+    expect(screen.queryByText('description refused')).not.toBeInTheDocument();
+  });
+
   it('blocks saving locally when required fields are missing', async () => {
     const { onSave } = renderEditor();
 
