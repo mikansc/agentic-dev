@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.ids import project_worktrees_root
+from agentic_runner.ids import canonical_project_id, project_worktrees_root
 from agentic_runner.tools import git
 
 logger = logging.getLogger(__name__)
@@ -80,13 +80,23 @@ class SizeMeter:
         self._pending: dict[str, Path] = {}
 
     def request(self, project_id: str, path: Path) -> None:
+        """Measures `path` for the project; the id is canonicalized, so aliases coalesce into one measurement."""
+        project_id = canonical_project_id(project_id)
         if project_id in self._running:
             self._pending[project_id] = path
             return
         self._running[project_id] = asyncio.create_task(self._measure(project_id, path), name=f"size-{project_id}")
 
     def cancel(self, project_id: str) -> None:
-        """Stops the measurement of a project whose clone is being deleted (v11): nothing more is sent for it."""
+        """Stops the measurement of a project whose clone is being deleted (v11): nothing more is sent for it.
+
+        The id is canonicalized first, so cancelling with an alias stops the measurement started with the
+        canonical id (R3). An invalid id has no measurement to cancel and is only logged."""
+        try:
+            project_id = canonical_project_id(project_id)
+        except ValueError:
+            logger.warning("Ignoring size cancellation of invalid project_id %r", project_id)
+            return
         self._pending.pop(project_id, None)
         task = self._running.pop(project_id, None)
         if task is not None:

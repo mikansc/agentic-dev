@@ -6,6 +6,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agentic_runner.repo_stats import SizeMeter, clone_checkout, directory_size
 from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, Recorder
 
@@ -58,6 +60,31 @@ async def test_size_includes_the_project_worktrees(tmp_path: Path) -> None:
     [stats] = sent.of("REPO_STATS")
     assert stats["worktrees_size_bytes"] >= 50_000
     assert stats["size_bytes"] == directory_size(clone) + stats["worktrees_size_bytes"]
+
+
+async def test_an_alias_reports_the_canonical_project_and_its_worktrees(tmp_path: Path) -> None:
+    """R3: the meter canonicalizes the id, so the payload and the measured folder are the canonical ones."""
+    clone = tmp_path / "repo"
+    clone.mkdir()
+    data = tmp_path / "data"
+    worktrees = data / "worktrees" / PROJECT_ID / "card-1"
+    worktrees.mkdir(parents=True)
+    (worktrees / "work.bin").write_bytes(b"y" * 50_000)
+
+    sent = Recorder()
+    meter = SizeMeter(sent, data_dir=data)
+    meter.request(PROJECT_ID.upper(), clone)
+    await meter.wait()
+
+    [stats] = sent.of("REPO_STATS")
+    assert stats["project_id"] == PROJECT_ID
+    assert stats["worktrees_size_bytes"] >= 50_000
+
+
+def test_a_non_uuid_request_is_refused(tmp_path: Path) -> None:
+    meter = SizeMeter(Recorder())
+    with pytest.raises(ValueError, match="project_id inválido"):
+        meter.request("proj-1", tmp_path)
 
 
 async def test_missing_worktrees_folder_counts_as_zero(tmp_path: Path) -> None:
@@ -135,6 +162,25 @@ async def test_cancel_drops_a_measurement_in_flight(tmp_path: Path) -> None:
     release.set()
     await asyncio.sleep(0.1)
     # The clone is being deleted: nothing of its measurement reaches the cloud.
+    assert sent.of("REPO_STATS") == []
+
+
+async def test_cancel_with_an_alias_stops_the_canonical_measurement(tmp_path: Path) -> None:
+    """R3: CloneDeleter cancels with the canonical id; an alias in the measurement cannot survive it."""
+    started, release = threading.Event(), threading.Event()
+
+    def measure(_: Path) -> int:
+        started.set()
+        release.wait(5)
+        return 1
+
+    sent = Recorder()
+    meter = SizeMeter(sent, measure=measure)
+    meter.request(PROJECT_ID.upper(), tmp_path)
+    await asyncio.to_thread(started.wait, 5)
+    meter.cancel(PROJECT_ID)
+    release.set()
+    await asyncio.sleep(0.1)
     assert sent.of("REPO_STATS") == []
 
 
