@@ -1,5 +1,6 @@
 """Clones under the root folder and `owner/repo` normalization (D10, D17)."""
 
+import logging
 import subprocess
 from pathlib import Path
 
@@ -100,6 +101,51 @@ async def test_locate_clone_finds_the_clone_with_the_expected_origin(repo: Path)
     """RUNNER_RESCAN (v11): the project's clone at `<root>/<repo>`, matched by `owner/repo`."""
     location = await locate_clone(repo.parent, "https://github.com/acme/repo.git")
     assert (location.path, location.reason, location.usable) == (repo, None, True)
+
+
+async def test_locate_clone_finds_a_folder_renamed_outside_the_platform(tmp_path: Path) -> None:
+    """D17: a folder under another name is the project's clone when its `origin` matches (#256)."""
+    root = tmp_path / "code"
+    clone = make_clone(root, "design-system", "git@github.com:mikansc/mika-ui.git")
+    location = await locate_clone(root, "https://github.com/MIKANSC/mika-ui")
+    assert (location.path, location.reason, location.usable) == (clone, None, True)
+
+
+async def test_locate_clone_prefers_the_default_folder_over_a_renamed_copy(tmp_path: Path) -> None:
+    root = tmp_path / "code"
+    default = make_clone(root, "repo", "https://github.com/acme/repo")
+    make_clone(root, "repo-old", "https://github.com/acme/repo")
+    location = await locate_clone(root, "https://github.com/acme/repo")
+    assert location.path == default
+
+
+async def test_locate_clone_does_not_skip_an_unusable_default_folder(tmp_path: Path) -> None:
+    """A folder at `<root>/<repo>` that is not a clone is reported, not replaced by a renamed copy."""
+    root = tmp_path / "code"
+    (root / "repo").mkdir(parents=True)
+    make_clone(root, "repo-old", "https://github.com/acme/repo")
+    location = await locate_clone(root, "https://github.com/acme/repo")
+    assert (location.path, location.reason) == (root / "repo", "invalid_git")
+
+
+async def test_locate_clone_chooses_deterministically_between_renamed_copies(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "code"
+    make_clone(root, "B-Repo", "https://github.com/acme/repo")
+    first = make_clone(root, "a-repo", "https://github.com/acme/repo")
+    with caplog.at_level(logging.WARNING, logger="agentic_runner.repos"):
+        location = await locate_clone(root, "https://github.com/acme/repo")
+    # Case-insensitive name, then lexical order, with a warning because only the user knows the right copy.
+    assert location.path == first
+    assert "More than one clone of acme/repo" in caplog.text
+
+
+async def test_locate_clone_fallback_skips_hidden_folders(tmp_path: Path) -> None:
+    root = tmp_path / "code"
+    make_clone(root, ".agentic-clone-repo-req-1", "https://github.com/acme/repo")
+    location = await locate_clone(root, "https://github.com/acme/repo")
+    assert (location.path, location.reason) == (root / "repo", "missing")
 
 
 async def test_locate_clone_reports_a_missing_folder(tmp_path: Path) -> None:

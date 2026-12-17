@@ -25,7 +25,7 @@ class DiscoverWorktreeError(RuntimeError):
 
 class DiscoverWorktree:
     def __init__(self, data_dir: Path, origin: Path, project_id: str) -> None:
-        # The project's clone at `<root>/<repo>` (D10); one instance per project.
+        # The project's clone (`<root>/<repo>` or the renamed folder found by `origin`); one per project.
         self.origin = origin
         self.path = data_dir / "worktrees" / project_id / "discover"
         self.active = 0

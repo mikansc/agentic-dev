@@ -30,7 +30,8 @@ class RunnerProject(BaseModel):
     name: str
     # `owner/repo` of the project's repository; None when the stored URL cannot be parsed.
     repo_name: str | None = None
-    # `<root>/<repo>` on the machine; None when the machine never reported its root folder.
+    # The clone's real folder on the machine: the one last measured by the runner (REPO_STATS, #256) or
+    # `<root>/<repo>` while no measurement carries it; None when it never reported its root folder.
     path: str | None = None
     # Last size measured of the clone (total, including worktrees when the runner reports it) and the
     # worktrees breakdown (v11, D5).

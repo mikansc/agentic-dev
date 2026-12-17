@@ -242,6 +242,7 @@ async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
             msg.dirty,
             msg.branch,
             msg.worktrees_size_bytes,
+            msg.path,
         )
     if stat is not None:
         await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)

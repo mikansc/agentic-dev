@@ -202,6 +202,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
                 "measured_at": "2026-11-17T12:00:00Z",
                 "dirty": True,
                 "branch": "feature/x",
+                "path": "/home/dev/code/design-system",
             }
         )
         sync_runner(ws)
@@ -212,7 +213,8 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
         [entry] = runner["projects"]
         assert (entry["id"], entry["name"]) == (project["id"], "Demo")
         assert entry["repo_name"] == "acme/demo"
-        assert entry["path"] == "/home/dev/code/demo"
+        # The real folder measured by the runner, not `<root>/<repo>` (#256).
+        assert entry["path"] == "/home/dev/code/design-system"
         assert (entry["size_bytes"], entry["worktrees_size_bytes"]) == (5000, 2000)
         assert entry["measured_at"].startswith("2026-11-17T12:00:00")
         assert (entry["dirty"], entry["branch"], entry["off_default_branch"]) == (True, "feature/x", True)
@@ -268,6 +270,7 @@ def test_a_clone_removed_externally_is_listed_apart(client: TestClient) -> None:
             stat.removal_reason = "missing"
             stat.size_bytes = 900
             stat.worktrees_size_bytes = 100
+            stat.clone_path = "/home/dev/code/design-system"
 
         run_db(work)
         [after] = _mine(client)
@@ -276,7 +279,7 @@ def test_a_clone_removed_externally_is_listed_apart(client: TestClient) -> None:
         assert after["total_size_bytes"] == 0
         [removed] = after["removed_projects"]
         assert (removed["id"], removed["name"]) == (project["id"], "Demo")
-        assert removed["path"] == "/home/dev/code/demo"
+        assert removed["path"] == "/home/dev/code/design-system"
         assert removed["removed_externally_at"].startswith("2026-12-01T10:30:00")
         assert removed["removal_reason"] == "missing"
 

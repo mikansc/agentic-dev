@@ -4,9 +4,11 @@ Walking a large clone takes a while, so it runs in a thread, off the message loo
 project measured right now are coalesced: however many arrive meanwhile, one more measurement follows
 (RF-32). A failed measurement sends nothing, so the cloud keeps the last value (RF-33).
 
-The reported `size_bytes` is the total: the clone at `<root>/<repo>` plus the project's worktrees at
+The reported `size_bytes` is the total: the clone (at `<root>/<repo>`, or in the renamed folder found by
+`origin`) plus the project's worktrees at
 `<data_dir>/worktrees/<project_id>` (v11, epic 2866c246, D13); `worktrees_size_bytes` carries their share.
-A missing worktrees folder counts as zero.
+A missing worktrees folder counts as zero. The clone's real folder goes as `path`, so the cloud shows the
+folder even when it was renamed outside the platform (#256).
 
 Each measurement also reports the clone's checkout (`dirty`, `branch`; RF-29), which the project settings show as
 an informative warning. When git cannot read it, the fields are left out and the size still goes.
@@ -130,6 +132,7 @@ class SizeMeter:
             "project_id": project_id,
             "size_bytes": size,
             "measured_at": measured_at,
+            "path": str(path),
             **checkout,
         }
         if worktrees_size is not None:

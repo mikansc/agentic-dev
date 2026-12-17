@@ -38,6 +38,7 @@ def _stats(runner: Any, project: dict[str, Any]) -> None:
             "measured_at": "2026-11-17T12:00:00Z",
             "dirty": True,
             "branch": "feature/x",
+            "path": "/home/dev/code/design-system",
         }
     )
     sync_runner(runner)
@@ -55,9 +56,12 @@ def test_a_clone_removed_from_the_root_folder_leaves_a_warning(client: TestClien
             machine = _next_of(browser, "CLONE_STATE")["machine"]
             assert machine["cloned"] is False and machine["removal_reason"] == "missing"
             assert machine["removed_externally_at"] is not None
-            # Nothing is there anymore: the last measurement is zeroed (D6).
-            assert (machine["size_bytes"], machine["worktrees_size_bytes"]) == (0, 0)
-            assert (machine["dirty"], machine["branch"]) == (False, None)
+            # Nothing is there anymore: the last measurement is invalidated, not zeroed (#256).
+            assert (machine["size_bytes"], machine["worktrees_size_bytes"]) == (None, None)
+            assert (machine["dirty"], machine["branch"], machine["off_default_branch"]) == (None, None, False)
+            # The time and the real folder of the last measurement still describe what was there.
+            assert machine["measured_at"] is not None
+            assert machine["path"] == "/home/dev/code/design-system"
         [row] = _machines(client, project)
         assert (row["cloned"], row["removal_reason"]) == (False, "missing")
     # The warning survives a reload with the machine offline (and its stored served set updated).

@@ -419,8 +419,30 @@ async def test_rescan_measures_the_requested_projects_with_their_worktrees(repo:
         assert kinds == ["RUNNER_REPOS", "REPO_STATS"]
         stats = fake.of("REPO_STATS")[0]
         assert stats["project_id"] == PROJECT_ID
+        assert stats["path"] == str(repo)
         assert stats["worktrees_size_bytes"] >= 50_000
         assert stats["size_bytes"] == directory_size(repo) + stats["worktrees_size_bytes"]
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_measures_a_renamed_clone_instead_of_reporting_it_missing(
+    repo: Path, tmp_path: Path
+) -> None:
+    """#256: the folder is not `<root>/<repo>`, but its `origin` matches, so the rescan measures it."""
+    renamed = repo.rename(repo.parent / "design-system")
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], renamed)
+        await fake.connections[0].send(
+            json.dumps(
+                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID, "repo_url": REPO_URL}]}
+            )
+        )
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        assert fake.of("CLONE_MISSING") == []
+        assert fake.of("REPO_STATS")[0]["path"] == str(renamed)
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)

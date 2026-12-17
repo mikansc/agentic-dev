@@ -68,6 +68,9 @@ class RunnerRepoStat(Base):
     # `dirty` None: the runner did not report it (older runner, or git could not read the clone).
     dirty: Mapped[bool | None] = mapped_column(Boolean, default=None)
     branch: Mapped[str | None] = mapped_column(String(255), default=None)
+    # Real folder of the clone on the machine, as the runner measured it (REPO_STATS `path`, #256): it may
+    # differ from `<root>/<repo>` when the user renamed the folder. None from older runners.
+    clone_path: Mapped[str | None] = mapped_column(String(1000), default=None)
     # The clone was removed or invalidated outside the platform (D6): when it was noticed and why
     # (`missing`, `invalid_git`, `origin_mismatch`). Cleared when a new clone is recognised.
     removed_externally_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

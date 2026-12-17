@@ -201,21 +201,22 @@ de disco em segundo plano.
 ### Tamanho em disco
 
 Depois de um clone e ao fim de cada job de card, ação de épico e turno de Discover, o runner mede em segundo
-plano o tamanho do clone e das worktrees do projeto e envia `REPO_STATS` com `size_bytes`,
-`worktrees_size_bytes`, `dirty` e `branch`. A medição não ocupa vaga do limite de jobs; se falhar, nada é
-enviado e a plataforma mantém o último valor.
+plano o tamanho do clone e das worktrees do projeto e envia `REPO_STATS` com `path` (a pasta real do clone,
+que pode ser uma pasta renomeada encontrada pelo `origin`), `size_bytes`, `worktrees_size_bytes`, `dirty` e
+`branch`. A medição não ocupa vaga do limite de jobs; se falhar, nada é enviado e a plataforma mantém o último
+valor.
 
 ### Exclusão do clone
 
-O botão **Excluir clone** das propriedades do projeto (por máquina, protocolo 11 ou superior) remove
-`<raiz>/<repo>` e `<data_dir>/worktrees/<project_id>`. Nada é apagado na nuvem: o projeto pode ser clonado
-de novo depois.
+O botão **Excluir clone** das propriedades do projeto (por máquina, protocolo 11 ou superior) remove o clone
+(em `<raiz>/<repo>` ou na pasta renomeada encontrada pelo `origin`) e `<data_dir>/worktrees/<project_id>`.
+Nada é apagado na nuvem: o projeto pode ser clonado de novo depois.
 
 A exclusão é recusada quando:
 
 - há job ativo do projeto (card, ação de épico ou turno de Discover) ou um clone dele em andamento — nesse
   caso nem o modo Forçar passa; espere os jobs terminarem. A checagem é pelo projeto **e** pelo caminho do
-  clone: jobs e clones em andamento de outro projeto que compartilhe `<raiz>/<repo>` também bloqueiam;
+  clone: jobs e clones em andamento de outro projeto que compartilhe o mesmo clone também bloqueiam;
 - o `CLONE_DELETE` chega com `project_id` e `repo_url`; o `repo_url` continua sendo a origem confiável do
   caminho (`origin` é conferido), mas o `project_id` do mesmo par é usado para as worktrees e para listar os
   jobs. O backend sempre constrói os dois juntos;

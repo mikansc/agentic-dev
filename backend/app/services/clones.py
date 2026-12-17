@@ -273,9 +273,11 @@ async def record_stats(
     dirty: bool | None = None,
     branch: str | None = None,
     worktrees_size_bytes: int | None = None,
+    clone_path: str | None = None,
 ) -> RunnerRepoStat | None:
     """REPO_STATS: keeps the machine's last measured size of the project's clone (D13), the worktrees
-    breakdown (v11, D5) and its checkout (local changes, branch; RF-29); None for an unknown project."""
+    breakdown (v11, D5) and its checkout (local changes, branch; RF-29); None for an unknown project. A
+    `clone_path` from an older runner is omitted, so the last known real folder stays (#256)."""
     if await session.get(Project, project_id) is None:
         return None
     stat = await session.get(RunnerRepoStat, (runner_id, project_id))
@@ -287,6 +289,8 @@ async def record_stats(
     stat.measured_at = measured_at
     stat.dirty = dirty
     stat.branch = branch
+    if clone_path is not None:
+        stat.clone_path = clone_path
     await session.commit()
     return stat
 
@@ -302,11 +306,13 @@ async def mark_removed_externally(
 ) -> RunnerRepoStat | None:
     """D6: the project's clone left the machine outside the platform (deleted, corrupt or with another origin).
 
-    Persists when and why, zeroes what was measured (nothing is there anymore) and drops the project from the
-    machine's served set, so the next dispatch waits for a new clone. `overwrite_reason=False` keeps the first
-    reason when a later RUNNER_REPOS reports the same absence; CLONE_MISSING, which classifies it, overwrites.
-    A deletion the UI started is not an external removal and is left alone. None when nothing was written
-    (unknown project, or a manual deletion in progress)."""
+    Persists when and why, invalidates what was measured (nothing is there anymore: `None` rather than zero, so
+    the UI does not show a false `0 B` or a detached HEAD) and drops the project from the machine's served set,
+    so the next dispatch waits for a new clone. `measured_at` and the last real `clone_path` stay, since they
+    describe what was there. `overwrite_reason=False` keeps the first reason when a later RUNNER_REPOS reports
+    the same absence; CLONE_MISSING, which classifies it, overwrites. A deletion the UI started is not an
+    external removal and is left alone. None when nothing was written (unknown project, or a manual deletion
+    in progress)."""
     if connections.clone_deletion_in_progress(runner_id, project_id):
         logger.info(
             "Project %s left runner %s during a manual deletion; no external-removal warning", project_id, runner_id
@@ -323,9 +329,11 @@ async def mark_removed_externally(
         return stat
     stat.removed_externally_at = utcnow()
     stat.removal_reason = reason
-    stat.size_bytes = 0
-    stat.worktrees_size_bytes = 0
-    stat.dirty = False
+    # No valid measurement exists for a clone that is gone: None keeps the UI from showing `0 B` and a
+    # detached HEAD (`dirty` None also silences off_default_branch, #256).
+    stat.size_bytes = None
+    stat.worktrees_size_bytes = None
+    stat.dirty = None
     stat.branch = None
     runner = await session.get(Runner, runner_id)
     if runner is not None:
@@ -375,6 +383,16 @@ def clone_path(runner: Runner, project: Project) -> str | None:
     return f"{root.rstrip('/')}/{name}"
 
 
+def known_clone_path(runner: Runner, project: Project, stat: RunnerRepoStat | None) -> str | None:
+    """The clone's real folder: the one the runner measured (REPO_STATS `path`, #256) or `<root>/<repo>`.
+
+    A renamed folder only becomes known after a successful measurement; before that, and for older runners,
+    the computed `<root>/<repo>` is still the best answer."""
+    if stat is not None and stat.clone_path:
+        return stat.clone_path
+    return clone_path(runner, project)
+
+
 def off_default_branch(stat: RunnerRepoStat | None, project: Project) -> bool:
     """The clone is on another branch than the project's default, or on a detached HEAD (RF-29). Only known
     once the runner reported the checkout (`dirty` set): an older runner never warns."""
@@ -404,7 +422,7 @@ async def machine_state(
         runner_id=runner.id,
         runner_name=runner.name,
         online=conn is not None,
-        path=clone_path(runner, project),
+        path=known_clone_path(runner, project, stat),
         repo_name=repo_name(project),
         cloned=cloned,
         clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
@@ -772,11 +790,12 @@ async def confirmation(
     machines: list[CloneMachineOption] = []
     for conn in conns:
         row = await session.get(Runner, conn.runner_id)
+        stat = await session.get(RunnerRepoStat, (conn.runner_id, project.id)) if row is not None else None
         machines.append(
             CloneMachineOption(
                 runner_id=conn.runner_id,
                 runner_name=conn.name,
-                path=clone_path(row, project) if row is not None else None,
+                path=known_clone_path(row, project, stat) if row is not None else None,
                 slot_jobs=conn.slot_jobs,
                 max_parallel=conn.max_parallel,
             )

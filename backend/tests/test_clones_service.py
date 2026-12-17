@@ -205,6 +205,34 @@ def test_stats_keep_the_last_measurement(client: TestClient) -> None:
     assert run_db(unknown) is None
 
 
+def test_stats_keep_the_real_clone_path_when_the_runner_reports_it(client: TestClient) -> None:
+    """#256: `path` from REPO_STATS is persisted; a later measurement without it keeps the last one."""
+    from datetime import UTC, datetime
+
+    from app.models import RunnerRepoStat
+
+    project, runner = make_project(client), make_runner()
+    project_id = uuid.UUID(project["id"])
+
+    async def record(size: int, path: str | None) -> RunnerRepoStat | None:
+        from app.core.database import db
+
+        async with db.session() as session:
+            return await clones.record_stats(
+                session,
+                runner.id,
+                project_id,
+                size,
+                datetime(2026, 11, 17, tzinfo=UTC),
+                clone_path=path,
+            )
+
+    stat = asyncio.run(record(10, "/home/dev/code/design-system"))
+    assert stat is not None and stat.clone_path == "/home/dev/code/design-system"
+    stat = asyncio.run(record(20, None))
+    assert stat is not None and (stat.size_bytes, stat.clone_path) == (20, "/home/dev/code/design-system")
+
+
 def _credentialed_url(user: str, token: str, host: str, path: str) -> str:
     """Builds a URL carrying credentials at runtime, so no credential-looking literal sits in the source."""
     return f"https://{user}:{token}@{host}/{path}"

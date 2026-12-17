@@ -10,7 +10,7 @@ Quando o usuário apaga ou corrompe `<root>/<repo>` manualmente no disco, a plat
   - `worktrees_size_bytes: BigInteger`
   - `last_used_at: DateTime(timezone=True)`
 - **Atualização de estado em remoção externa**:
-  - Ao receber `CLONE_MISSING` ou detectar `project_id` removido em `RUNNER_REPOS` fora de uma exclusão manual iniciada pela UI: remover `project_id` de `conn.projects` e `runners.system_info`, atualizar `runner_repo_stats` com `removed_externally_at = utcnow()`, `removal_reason`, e zerar `size_bytes`, `worktrees_size_bytes`, `dirty`, `branch`.
+  - Ao receber `CLONE_MISSING` ou detectar `project_id` removido em `RUNNER_REPOS` fora de uma exclusão manual iniciada pela UI: remover `project_id` de `conn.projects` e `runners.system_info`, atualizar `runner_repo_stats` com `removed_externally_at = utcnow()`, `removal_reason`, e definir `size_bytes`, `worktrees_size_bytes`, `dirty` e `branch` como `None`. `None` significa "não há medição válida" e evita exibir `0 B em disco` e `HEAD desanexado`; `measured_at` e `clone_path` são mantidos por descreverem o que existia (issue #256).
   - Emitir `CLONE_STATE` (expondo `removed_externally_at` e `removal_reason` em `MachineCloneRead`) e `RUNNER_STATUS`.
   - Ao concluir um novo clone (ou reconhecer o clone via rescan), limpar `removed_externally_at = None` e `removal_reason = None`.
   - Ao concluir uma exclusão manual (`CLONE_DELETE`), remover a linha de `runner_repo_stats` para que nenhum aviso de remoção externa seja exibido.

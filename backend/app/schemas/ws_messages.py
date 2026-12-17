@@ -357,7 +357,8 @@ class RepoStats(_Msg):
     `dirty` and `branch` describe the clone's checkout (RF-29); both are optional (an older runner, or git
     could not read the clone): without `dirty`, nothing is known of it. `branch` is None on a detached HEAD.
     v11 adds `worktrees_size_bytes`, the size of the project's job worktrees (epic 2866c246, D5); absent from
-    older runners and from a measurement that could not read them."""
+    older runners and from a measurement that could not read them. `path` is the clone's real folder (#256):
+    absent from older runners, which only know `<root>/<repo>`."""
 
     type: Literal["REPO_STATS"]
     project_id: uuid.UUID
@@ -366,6 +367,7 @@ class RepoStats(_Msg):
     dirty: bool | None = None
     branch: str | None = Field(default=None, max_length=255)
     worktrees_size_bytes: int | None = Field(default=None, ge=0)
+    path: str | None = Field(default=None, max_length=1000)
 
 
 RunnerMessage = Annotated[

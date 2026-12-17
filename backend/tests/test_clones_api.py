@@ -150,6 +150,20 @@ def _stats(runner: Any, project: dict[str, Any], **checkout: Any) -> None:
     sync_runner(runner)
 
 
+def test_the_measured_clone_path_is_exposed(client: TestClient) -> None:
+    """#256: REPO_STATS carries the clone's real folder, which may differ from `<root>/<repo>`."""
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"], "desktop")
+        _stats(runner, project, path="/home/dev/code/design-system")
+        [machine] = _clones(client, project)
+        assert machine["path"] == "/home/dev/code/design-system"
+        # A measurement without `path` (older runner) keeps the last real folder instead of the computed one.
+        _stats(runner, project)
+        [machine] = _clones(client, project)
+        assert machine["path"] == "/home/dev/code/design-system"
+
+
 def test_clone_with_local_changes_or_off_the_default_branch_is_flagged(client: TestClient) -> None:
     """RF-29, CA-15: informative only, from the checkout reported with the size."""
     project = make_project(client)

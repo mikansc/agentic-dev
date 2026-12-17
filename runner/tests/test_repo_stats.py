@@ -34,6 +34,8 @@ async def test_sends_repo_stats(tmp_path: Path) -> None:
     [stats] = sent.of("REPO_STATS")
     assert (stats["project_id"], stats["size_bytes"]) == ("proj-1", 4096)
     assert stats["measured_at"].endswith("+00:00")
+    # The clone's real folder goes with the measurement, for the renamed-folder case (#256).
+    assert stats["path"] == str(tmp_path)
     # Without a data folder the meter measures the clone alone: the worktrees share is left out (v11).
     assert "worktrees_size_bytes" not in stats
 

@@ -30,7 +30,8 @@ class MachineCloneRead(BaseModel):
     runner_id: uuid.UUID
     runner_name: str
     online: bool
-    # `<root>/<repo>` on that machine; None when the machine never reported its root folder.
+    # The clone's real folder on that machine: the one last measured by the runner (REPO_STATS, #256) or
+    # `<root>/<repo>` while no measurement carries it; None when the machine never reported its root folder.
     path: str | None
     # The repository folder name (`<repo>` of `<root>/<repo>`), which the user types to confirm a forced
     # deletion (epic 2866c246, D3); None when the project's URL is unusable.
@@ -71,7 +72,8 @@ class CloneMachineOption(BaseModel):
 
     runner_id: uuid.UUID
     runner_name: str
-    # `<root>/<repo>` on that machine; None when it never reported its root folder.
+    # The clone's real folder on that machine: the one last measured by the runner (REPO_STATS, #256) or
+    # `<root>/<repo>` while no measurement carries it; None when it never reported its root folder.
     path: str | None
     slot_jobs: int
     max_parallel: int
