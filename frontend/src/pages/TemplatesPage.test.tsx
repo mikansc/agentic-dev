@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
@@ -234,6 +235,23 @@ describe('TemplatesPage', () => {
     await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar templates/i }));
 
     expect(await screen.findByRole('option', { name: /em branco/i })).toBeInTheDocument();
+  });
+
+  it('does not retry the template catalog automatically and refetches only on demand', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
+    const list = vi
+      .spyOn(api, 'listRepoTemplates')
+      .mockRejectedValueOnce(apiError(500, { code: 'github_unavailable', detail: 'Falha ao carregar templates.' }))
+      .mockResolvedValue([makeRepoTemplate()]);
+    renderWithProviders(<TemplatesPage />, { route: '/templates', path: '/templates', client });
+
+    expect(await screen.findByText('Falha ao carregar templates.')).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /tentar de novo.*recarregar templates/i }));
+
+    expect(await screen.findByRole('option', { name: /em branco/i })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it('offers a retry when the owners fail and refetches them', async () => {
