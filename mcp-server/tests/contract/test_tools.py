@@ -624,7 +624,7 @@ TEMPLATE_CALLS = [
         {"repo_name": "demo"},
         "POST",
         "/projects/from-template",
-        body={"template_name": "em branco", "repo_name": "demo", "parameters": {}},
+        body={"repo_name": "demo", "parameters": {}},
         response={"project": {}, "repository": {}, "warnings": []},
     ),
     Call(
@@ -1205,7 +1205,7 @@ async def test_create_project_from_template_schema_defaults_and_descriptions(mcp
     catalog = await tools(mcp)
     schema = catalog["create_project_from_template"].input_schema
     assert set(schema["required"]) == {"repo_name"}
-    assert schema["properties"]["template"]["default"] == "em branco"
+    assert schema["properties"]["template"]["default"] is None
     assert schema["properties"]["owner"]["default"] is None
     description = catalog["create_project_from_template"].description or ""
     for term in ("list_repo_templates", "em branco", "conta pessoal", "runner_setup"):

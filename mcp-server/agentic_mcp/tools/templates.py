@@ -11,7 +11,6 @@ from agentic_mcp.results import paginate
 from agentic_mcp.tools._common import READ_ONLY, WRITE, Limit, Offset, tool
 from agentic_mcp.tools.config import RUNNER_SETUP
 
-BLANK_TEMPLATE = "em branco"
 TEMPLATE_FIELDS = ("id", "name", "description", "is_builtin", "created_at", "updated_at")
 
 
@@ -26,8 +25,14 @@ def _template_view(template: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _template_reference(template: str) -> dict[str, str]:
-    """The backend accepts a UUID or a name; the tool exposes a single `template` argument."""
+def _template_reference(template: str | None) -> dict[str, str]:
+    """The backend accepts a UUID or a name; the tool exposes a single `template` argument.
+
+    Omitido, nenhuma referência vai no body: o backend resolve o template embutido "em branco"
+    (BUILTIN_BLANK_TEMPLATE_NAME em backend/app/services/repo_templates.py), sem repetir o literal aqui.
+    """
+    if template is None:
+        return {}
     try:
         return {"template_id": str(uuid.UUID(template))}
     except ValueError:
@@ -53,18 +58,22 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Cria um repositório privado no GitHub a partir de um template e cadastra o projeto correspondente. "
-            "template aceita o nome ou o ID (UUID) de list_repo_templates; omitido, usa o template embutido "
-            "'em branco'. owner omitido cria na conta pessoal do usuário. Os parâmetros aceitos por cada template "
-            "estão em list_repo_templates. O MCP não cria token de runner: runner_setup explica como gerar um na "
-            "interface."
+            "template aceita o nome ou o ID (UUID) de list_repo_templates; omitido, o backend usa o template "
+            "embutido 'em branco'. owner omitido cria na conta pessoal do usuário. Os parâmetros aceitos por cada "
+            "template estão em list_repo_templates. O MCP não cria token de runner: runner_setup explica como gerar "
+            "um na interface."
         ),
     )
     async def create_project_from_template(
         repo_name: Annotated[str, Field(description="Nome do repositório a criar no GitHub.")],
         template: Annotated[
-            str,
-            Field(description="Nome ou ID (UUID) do template; omitido, usa o template embutido 'em branco'."),
-        ] = BLANK_TEMPLATE,
+            str | None,
+            Field(
+                description=(
+                    "Nome ou ID (UUID) do template; omitido, o backend usa o template embutido 'em branco'."
+                )
+            ),
+        ] = None,
         owner: Annotated[
             str | None,
             Field(description="Dono no GitHub (conta pessoal ou organização); omitido, usa a conta pessoal do usuário."),
