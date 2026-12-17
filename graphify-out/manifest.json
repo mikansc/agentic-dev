@@ -8677,8 +8677,8 @@
   },
   ".agents/skills/impeccable/scripts/data/font-index.json": {
     "mtime": 1796695907.183297,
-    "seen": 1797462086.66021,
-    "ast_hash": "",
+    "seen": 1797505196.9157472,
+    "ast_hash": "4a4426c85ec12df1d9a487a39d656ff4",
     "semantic_hash": ""
   },
   "backend/alembic/versions/0038_global_agents.py": {
@@ -9441,6 +9441,252 @@
     "mtime": 1797465554.86481,
     "seen": 1797465602.3921,
     "ast_hash": "9bc51ff048eec9935e153c668317e8ed",
+    "semantic_hash": ""
+  },
+  "design/package.json": {
+    "mtime": 1797467995.3762171,
+    "seen": 1797505196.916057,
+    "ast_hash": "e02fd1e11460822947817236941da4bc",
+    "semantic_hash": ""
+  },
+  "design/plugin/package.json": {
+    "mtime": 1797504148.2396877,
+    "seen": 1797505196.916058,
+    "ast_hash": "0a57793595e6a48d54da8aabbef68206",
+    "semantic_hash": ""
+  },
+  "design/plugin/public/manifest.json": {
+    "mtime": 1797504137.4993613,
+    "seen": 1797505196.9160588,
+    "ast_hash": "221dcc260ef0172cb7fade3daf578261",
+    "semantic_hash": ""
+  },
+  "design/plugin/src/components.ts": {
+    "mtime": 1797504653.780558,
+    "seen": 1797505196.91606,
+    "ast_hash": "d0123bc0bb0132421de5137ecb281d3a",
+    "semantic_hash": ""
+  },
+  "design/plugin/src/icons.ts": {
+    "mtime": 1797504658.279311,
+    "seen": 1797505196.91606,
+    "ast_hash": "5f898690b10ac1343befe8cdf1cf297f",
+    "semantic_hash": ""
+  },
+  "design/plugin/src/main.ts": {
+    "mtime": 1797504660.8758547,
+    "seen": 1797505196.916061,
+    "ast_hash": "b59cbafaa07c2436224c5e4f2fc759b8",
+    "semantic_hash": ""
+  },
+  "design/plugin/src/spec.ts": {
+    "mtime": 1797467861.0416038,
+    "seen": 1797505196.9160619,
+    "ast_hash": "6aafc8c480ab4d0fb555133a85446ed7",
+    "semantic_hash": ""
+  },
+  "design/plugin/src/tokens.ts": {
+    "mtime": 1797504498.6281214,
+    "seen": 1797505196.9160619,
+    "ast_hash": "a6e34eb6255326b085f22d20518c2480",
+    "semantic_hash": ""
+  },
+  "design/plugin/src/types.ts": {
+    "mtime": 1797467857.8795283,
+    "seen": 1797505196.916063,
+    "ast_hash": "c167ea5574d1ecc3242ad66d1173517c",
+    "semantic_hash": ""
+  },
+  "design/plugin/tsconfig.json": {
+    "mtime": 1797468209.1869252,
+    "seen": 1797505196.916064,
+    "ast_hash": "f032a5af33c0f36e4831ee20b21875f3",
+    "semantic_hash": ""
+  },
+  "design/plugin/vite.config.ts": {
+    "mtime": 1797504145.8108773,
+    "seen": 1797505196.916065,
+    "ast_hash": "29476b6ea7fca316e9f718fc2cb1f3b7",
+    "semantic_hash": ""
+  },
+  "design/scripts/generate-icons.mjs": {
+    "mtime": 1797467824.1377513,
+    "seen": 1797505196.916066,
+    "ast_hash": "7d4ebfde579f3bdf1b87e18646b84e52",
+    "semantic_hash": ""
+  },
+  "design/scripts/generate-tokens.mjs": {
+    "mtime": 1797467775.6810863,
+    "seen": 1797505196.9160671,
+    "ast_hash": "041f1f1aede77354d653b0f25dd7738d",
+    "semantic_hash": ""
+  },
+  "design/scripts/penpot-down.sh": {
+    "mtime": 1797467989.2720745,
+    "seen": 1797505196.916068,
+    "ast_hash": "69187ed4a745a9ad175a52e40c2c9f38",
+    "semantic_hash": ""
+  },
+  "design/scripts/penpot-up.sh": {
+    "mtime": 1797467986.5871673,
+    "seen": 1797505196.916069,
+    "ast_hash": "30a5ea49433d3b7ab35ade3c2d838621",
+    "semantic_hash": ""
+  },
+  "design/scripts/validate-spec.mjs": {
+    "mtime": 1797466343.784222,
+    "seen": 1797505196.916069,
+    "ast_hash": "4224de02b9979e2bde2d3bdb9dfd0ab3",
+    "semantic_hash": ""
+  },
+  "design/spec/badge.json": {
+    "mtime": 1797466768.3767357,
+    "seen": 1797505196.916071,
+    "ast_hash": "f36675b30577e1cc81d9a9fab8d34c68",
+    "semantic_hash": ""
+  },
+  "design/spec/button.json": {
+    "mtime": 1797466322.521769,
+    "seen": 1797505196.916072,
+    "ast_hash": "648a831d28fb9002c702574b02627da0",
+    "semantic_hash": ""
+  },
+  "design/spec/data-display.json": {
+    "mtime": 1797466809.6768026,
+    "seen": 1797505196.9160728,
+    "ast_hash": "18cfd466ddf35f91badfb65354304058",
+    "semantic_hash": ""
+  },
+  "design/spec/dropdown.json": {
+    "mtime": 1797466877.2874782,
+    "seen": 1797505196.916074,
+    "ast_hash": "f5dfca45e93acf6ca9b79844685850b2",
+    "semantic_hash": ""
+  },
+  "design/spec/form.json": {
+    "mtime": 1797466851.7028735,
+    "seen": 1797505196.916074,
+    "ast_hash": "580181288fd877e5245c0cde9db8557c",
+    "semantic_hash": ""
+  },
+  "design/spec/layout.json": {
+    "mtime": 1797466732.766917,
+    "seen": 1797505196.916075,
+    "ast_hash": "110d742d696de630f16262caf79f03f9",
+    "semantic_hash": ""
+  },
+  "design/spec/list.json": {
+    "mtime": 1797466790.4176323,
+    "seen": 1797505196.916076,
+    "ast_hash": "1a484f985fa65780976f33b7f6dfafa0",
+    "semantic_hash": ""
+  },
+  "design/spec/markdown.json": {
+    "mtime": 1797466824.8812582,
+    "seen": 1797505196.9160771,
+    "ast_hash": "0ddb810d2576cc708ac37ab37a374dd3",
+    "semantic_hash": ""
+  },
+  "design/spec/modal.json": {
+    "mtime": 1797466904.7879686,
+    "seen": 1797505196.916078,
+    "ast_hash": "1cf0eac62904d8e32285e81b431d1e75",
+    "semantic_hash": ""
+  },
+  "design/spec/notice.json": {
+    "mtime": 1797466782.5283108,
+    "seen": 1797505196.916078,
+    "ast_hash": "ed17d438054eb2b19be87498671890b7",
+    "semantic_hash": ""
+  },
+  "design/spec/schema.json": {
+    "mtime": 1797466779.164381,
+    "seen": 1797505196.916079,
+    "ast_hash": "9043c0acfaa722f614a2697f438541f3",
+    "semantic_hash": ""
+  },
+  "design/spec/segmented.json": {
+    "mtime": 1797466820.2299309,
+    "seen": 1797505196.9160802,
+    "ast_hash": "fab44591b52661790994ac25e5eddbcb",
+    "semantic_hash": ""
+  },
+  "design/spec/select-menu.json": {
+    "mtime": 1797466887.0640118,
+    "seen": 1797505196.916081,
+    "ast_hash": "af861f5092c7064288d3a57e439fc62b",
+    "semantic_hash": ""
+  },
+  "design/spec/table.json": {
+    "mtime": 1797466917.037627,
+    "seen": 1797505196.916082,
+    "ast_hash": "d3989d1f7ba7a7c5a25c52809c4037e4",
+    "semantic_hash": ""
+  },
+  "design/spec/tabs.json": {
+    "mtime": 1797466862.8954132,
+    "seen": 1797505196.916082,
+    "ast_hash": "28691f40efe17039324b5ab2062ec864",
+    "semantic_hash": ""
+  },
+  "design/spec/toast.json": {
+    "mtime": 1797466908.8853,
+    "seen": 1797505196.9160829,
+    "ast_hash": "ae0529fef2ce0e69c21df5c1ce98eb22",
+    "semantic_hash": ""
+  },
+  "design/spec/tooltip.json": {
+    "mtime": 1797466813.8766494,
+    "seen": 1797505196.916084,
+    "ast_hash": "a9e9217cebe99314caa13fa9c94d9666",
+    "semantic_hash": ""
+  },
+  "design/spec/typography.json": {
+    "mtime": 1797466750.265833,
+    "seen": 1797505196.916085,
+    "ast_hash": "f203b7fe1a19185593f61bb3e0c13412",
+    "semantic_hash": ""
+  },
+  "design/README.md": {
+    "mtime": 1797504183.1373615,
+    "seen": 1797505196.916609,
+    "ast_hash": "a70d0b6f6c4369bc8d48ffc9e7f244cb",
+    "semantic_hash": ""
+  },
+  "design/VALIDATION.md": {
+    "mtime": 1797468001.4397082,
+    "seen": 1797505196.91661,
+    "ast_hash": "f54ab71232c7dfdb9388b3f8492bf2c5",
+    "semantic_hash": ""
+  },
+  "design/spec/INVENTORY.md": {
+    "mtime": 1797466944.7245631,
+    "seen": 1797505196.916611,
+    "ast_hash": "435c3fd2f5b0d56087e51ff66783518d",
+    "semantic_hash": ""
+  },
+  "design/spec/README.md": {
+    "mtime": 1797466736.0959165,
+    "seen": 1797505196.916611,
+    "ast_hash": "ef9116b8d59302da3e11b33721987be4",
+    "semantic_hash": ""
+  },
+  "design/plugin/public/icon.svg": {
+    "mtime": 1797503993.130501,
+    "seen": 1797505196.917085,
+    "ast_hash": "ad16337f4e538cfa25c1967ab9186bfd",
+    "semantic_hash": ""
+  },
+  "design/package-lock.json": {
+    "mtime": 1797468347.6538508,
+    "seen": 1797505196.917086,
+    "ast_hash": "4e598363edf6dfe7499cbb7d6426d4d1",
+    "semantic_hash": ""
+  },
+  "design/plugin/package-lock.json": {
+    "mtime": 1797468370.6490104,
+    "seen": 1797505196.917086,
+    "ast_hash": "4013414e22541e4f5ca51ed8cd3a6cd2",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
