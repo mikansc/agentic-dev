@@ -29,7 +29,7 @@ def identity(
     router: respx.MockRouter,
     user: User,
     *,
-    scopes: str = "repo, read:user",
+    scopes: str = "repo, delete_repo, read:user",
     classic: bool = True,
     status_code: int = 200,
     github_id: int | None = None,
@@ -77,7 +77,9 @@ def test_unconfigured_returns_status_without_a_token(client: TestClient) -> None
     }
 
 
-def test_classic_pat_with_repo_scope_is_stored_encrypted(client: TestClient, github: respx.MockRouter) -> None:
+def test_classic_pat_with_required_scopes_is_stored_encrypted(
+    client: TestClient, github: respx.MockRouter
+) -> None:
     admin = get_user()
     identity(github, admin)
 
@@ -88,7 +90,7 @@ def test_classic_pat_with_repo_scope_is_stored_encrypted(client: TestClient, git
     assert body["configured"] is True
     assert body["token_type"] == "classic"
     assert body["github_login"] == admin.github_login
-    assert body["scopes"] == ["repo", "read:user"]
+    assert body["scopes"] == ["repo", "delete_repo", "read:user"]
     assert body["updated_at"] is not None
     assert "token" not in body
     assert_no_secret(response, CLASSIC_PAT)
@@ -97,11 +99,15 @@ def test_classic_pat_with_repo_scope_is_stored_encrypted(client: TestClient, git
     assert row is not None
     assert row.token_enc != CLASSIC_PAT
     assert crypto.decrypt(row.token_enc) == CLASSIC_PAT
-    assert (row.token_type, row.github_login, row.scopes) == ("classic", admin.github_login, "repo,read:user")
+    assert (row.token_type, row.github_login, row.scopes) == (
+        "classic",
+        admin.github_login,
+        "repo,delete_repo,read:user",
+    )
 
     status = client.get(PATH).json()
     assert status["configured"] is True
-    assert status["scopes"] == ["repo", "read:user"]
+    assert status["scopes"] == ["repo", "delete_repo", "read:user"]
 
 
 def test_fine_grained_pat_is_accepted_without_the_scopes_header(
@@ -161,6 +167,20 @@ def test_classic_token_without_repo_scope_is_refused(client: TestClient, github:
     assert response.status_code == 422
     assert response.json()["code"] == "github_pat_invalid"
     assert "repo" in response.json()["detail"]
+    assert admin_stored() is None
+
+
+def test_classic_token_without_delete_repo_scope_is_refused(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    # `repo` creates the repository but cannot remove the orphan when provisioning fails (#338).
+    identity(github, get_user(), scopes="repo, read:user")
+
+    response = client.put(PATH, json={"token": CLASSIC_PAT})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "github_pat_invalid"
+    assert "delete_repo" in response.json()["detail"]
     assert admin_stored() is None
 
 

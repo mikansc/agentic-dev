@@ -630,6 +630,19 @@ def _build_app() -> FastAPI:
         found = known.get(full_name.lower())
         return JSONResponse(found if found is not None else _repo_dict(full_name), status_code=200)
 
+    @app.delete("/repos/{owner}/{repo}", dependencies=[Depends(_require_bearer)])
+    async def delete_repo(owner: str, repo: str) -> Response:
+        """Deletes a repository created during this process, compensating a failed provisioning (#338)."""
+        clean_repo = repo.removesuffix(".git")
+        if not _SEGMENT_RE.match(owner) or not clean_repo or not _SEGMENT_RE.match(clean_repo):
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        key = f"{owner}/{clean_repo}".lower()
+        if key not in _created_repos:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        _created_repos.pop(key, None)
+        _repo_git.pop(key, None)
+        return Response(status_code=204)
+
     @app.get("/repos/{owner}/{repo}/labels", dependencies=[Depends(_require_bearer)])
     async def list_labels(owner: str, repo: str, page: int = 1, per_page: int = 100) -> list[dict[str, str]]:
         clean_repo = repo.removesuffix(".git")

@@ -507,7 +507,8 @@ Para criar repositórios na sua conta pessoal, além dos repositórios das insta
 (`/settings/tokens#github-pat`):
 
 - O token é validado no GitHub (`GET /user`) antes de ser aceito e precisa pertencer à sua conta do GitHub.
-- **Classic**: exige o escopo `repo`. **Fine-grained**: conceda a permissão **Administration (Read and write)**
+- **Classic**: exige os escopos `repo` e `delete_repo` (o segundo permite remover o repositório órfão quando
+  a criação do projeto falha). **Fine-grained**: conceda a permissão **Administration (Read and write)**
   aos repositórios desejados; a falta de permissão só é detectada na tentativa de criar o repositório.
 - O valor é gravado cifrado com Fernet (`AGENTIC_TOKEN_ENCRYPTION_KEY`) e nunca é devolvido pela API nem
   renderizado pela interface: a tela mostra apenas tipo, conta, escopos e data de atualização.
