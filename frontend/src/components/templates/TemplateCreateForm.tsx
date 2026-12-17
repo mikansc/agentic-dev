@@ -69,11 +69,13 @@ export function TemplateCreateForm({ templates, owners }: Props) {
     templates.find((template) => template.id === selectedTemplateId) ?? defaultTemplate(templates);
   const parameters = selectedTemplate?.definition.parameters ?? [];
 
-  // Switching templates replaces the parameter values with the new template's defaults (D15).
+  // Switching templates — or receiving a refetched definition with the same id — replaces the
+  // parameter values with the current defaults (D13, D15).
+  const templateVersion = selectedTemplate?.updated_at;
   useEffect(() => {
-    setParameterValues(defaultParameterValues(parameters));
+    setParameterValues(defaultParameterValues(selectedTemplate?.definition.parameters ?? []));
     setErrors({});
-  }, [selectedTemplate?.id]);
+  }, [selectedTemplate?.id, templateVersion]);
 
   const create = useMutation({
     mutationFn: (body: ProjectFromTemplateCreate) => api.createProjectFromTemplate(body),

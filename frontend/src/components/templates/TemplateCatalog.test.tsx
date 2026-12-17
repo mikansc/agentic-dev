@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react';
 import type { RepoTemplate } from '../../types/api';
 import { makeRepoTemplate } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { TemplateCatalog } from './TemplateCatalog';
+import { defaultTemplate, isBlankTemplate, TemplateCatalog } from './TemplateCatalog';
 function Harness({ templates, initial = null }: { templates: RepoTemplate[]; initial?: string | null }) {
   const [selected, setSelected] = useState<string | null>(initial);
   return <TemplateCatalog templates={templates} selectedId={selected} onSelect={setSelected} />;
@@ -57,5 +57,21 @@ describe('TemplateCatalog', () => {
 
     expect(screen.getByRole('option', { name: /serviço HTTP/i })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('option', { name: /em branco/i })).toHaveAttribute('aria-selected', 'false');
+  });
+});
+
+describe('isBlankTemplate/defaultTemplate', () => {
+  it('only treats the built-in template named "em branco" as blank', () => {
+    expect(isBlankTemplate(makeRepoTemplate())).toBe(true);
+    expect(isBlankTemplate(makeRepoTemplate({ name: ' Em Branco ' }))).toBe(true);
+    expect(isBlankTemplate(makeRepoTemplate({ name: 'serviço HTTP', is_builtin: true }))).toBe(false);
+    expect(isBlankTemplate(makeRepoTemplate({ name: 'em branco', is_builtin: false }))).toBe(false);
+  });
+
+  it('prefers the blank template and falls back to the first item', () => {
+    expect(defaultTemplate(CATALOG)?.id).toBe('t-blank');
+    const custom = [makeRepoTemplate({ id: 't-service', name: 'serviço HTTP', description: null, is_builtin: false })];
+    expect(defaultTemplate(custom)?.id).toBe('t-service');
+    expect(defaultTemplate([])).toBeUndefined();
   });
 });

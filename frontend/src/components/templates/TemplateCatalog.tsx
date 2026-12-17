@@ -5,9 +5,12 @@ import { Badge, ChoiceCard, Muted, PlainList, Row, Stack, Text } from '../ui';
 /** Name of the protected built-in template seeded by the backend (D1, D12). */
 export const BLANK_TEMPLATE_NAME = 'em branco';
 
-/** The blank template is both the built-in one and the default choice of the catalog. */
+/**
+ * The blank template is the built-in one whose normalized name is "em branco";
+ * a future built-in with another purpose must not be treated as blank (D12).
+ */
 export function isBlankTemplate(template: RepoTemplate): boolean {
-  return template.is_builtin || template.name.trim().toLocaleLowerCase('pt-BR') === BLANK_TEMPLATE_NAME;
+  return template.is_builtin && template.name.trim().toLocaleLowerCase('pt-BR') === BLANK_TEMPLATE_NAME;
 }
 
 /** Default selection: the blank template when present, otherwise the first template of the catalog. */
