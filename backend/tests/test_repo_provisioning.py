@@ -296,6 +296,8 @@ def test_existing_repository_returns_conflict_and_creates_no_project(
     assert error.code == "repo_already_exists"
     if visible:
         assert error.extra["existing_repo"]["full_name"] == "admin/widgets"
+        # A datetime would make the JSONResponse fail; the error payload must stay serializable (R1).
+        assert isinstance(error.extra["existing_repo"]["created_at"], str)
     else:
         assert "existing_repo" not in error.extra
     assert project_count() == 0

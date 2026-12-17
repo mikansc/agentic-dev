@@ -204,6 +204,19 @@ def _repo(data: dict[str, Any]) -> GitHubRepo:
     )
 
 
+def _repo_payload(repository: GitHubRepo | None) -> dict[str, Any] | None:
+    """The JSON-safe shape of a repository exposed in an error's `extra`.
+
+    `asdict` keeps `created_at` as a `datetime`, which the domain error handler's `JSONResponse`
+    cannot serialize; GitHub's timestamp goes out as ISO 8601 instead (R1).
+    """
+    if repository is None:
+        return None
+    payload = asdict(repository)
+    payload["created_at"] = repository.created_at.isoformat() if repository.created_at is not None else None
+    return payload
+
+
 def _issue(data: dict[str, Any]) -> GitHubIssue:
     return GitHubIssue(
         number=int(data["number"]),
@@ -493,7 +506,7 @@ class GitHubClient:
                     existing = None
             raise RepoAlreadyExistsError(
                 "A repository with this name already exists for this owner",
-                existing_repo=asdict(existing) if existing is not None else None,
+                existing_repo=_repo_payload(existing),
             )
         if response.status_code == 422:
             _creation_validation_failure(response)

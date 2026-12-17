@@ -73,6 +73,8 @@ def repo_payload(full_name: str, *, default_branch: str = "main") -> dict[str, A
         "default_branch": default_branch,
         "private": True,
         "owner": {"login": owner},
+        # The 409's `existing_repo` must stay JSON-serializable even though GitHub sends a timestamp (R1).
+        "created_at": "2026-12-17T15:46:46+00:00",
     }
 
 
@@ -316,6 +318,8 @@ def test_existing_repository_is_409_with_the_visible_existing_repo(
     body = response.json()
     assert body["code"] == "repo_already_exists"
     assert body["existing_repo"]["full_name"] == "admin/widgets"
+    # `created_at` is a datetime in GitHubRepo: it must be serialized, not blow the JSONResponse up (R1).
+    assert body["existing_repo"]["created_at"] == "2026-12-17T15:46:46+00:00"
     assert client.get("/api/v1/projects").json() == []
 
 
