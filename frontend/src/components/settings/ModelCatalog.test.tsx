@@ -234,4 +234,104 @@ describe('ModelsPage', () => {
     expect(alert).toHaveTextContent('✖ Credencial inválida');
     expect(alert).toHaveTextContent('210 ms');
   });
+
+  describe('busca', () => {
+    const catalog = () => [
+      makeModel({ id: 'm1', title: 'Sonnet', identifier: 'claude-sonnet-5' }),
+      makeModel({ id: 'm2', title: 'Opus Principal', identifier: 'claude-opus-5-5' }),
+      makeModel({ id: 'm3', title: 'Rápido', identifier: 'gemini-2.5-flash' }),
+    ];
+    const allTitles = ['Sonnet', 'Opus Principal', 'Rápido'];
+
+    function visibleTitles(): (string | null)[] {
+      const table = screen.queryByRole('table');
+      if (!table) return [];
+      return within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('cell')[0]?.textContent ?? null);
+    }
+
+    async function renderCatalog(models = catalog(), permissions: 'admin' | 'member' = 'admin') {
+      const result = renderPage(models, permissions);
+      const search = await screen.findByRole('searchbox', { name: 'Buscar modelos' });
+      return { ...result, search };
+    }
+
+    it('shows the search placeholder', async () => {
+      const { search } = await renderCatalog();
+      expect(search).toHaveAttribute('placeholder', 'Buscar por título…');
+    });
+
+    it('filters by title as the user types', async () => {
+      const { search } = await renderCatalog();
+      await user.type(search, 'sonn');
+      expect(visibleTitles()).toEqual(['Sonnet']);
+      await user.clear(search);
+      await user.type(search, 'opus');
+      expect(visibleTitles()).toEqual(['Opus Principal']);
+    });
+
+    it('ignores case', async () => {
+      const { search } = await renderCatalog();
+      await user.type(search, 'SONNET');
+      expect(visibleTitles()).toEqual(['Sonnet']);
+    });
+
+    it('ignores accents', async () => {
+      const { search } = await renderCatalog();
+      await user.type(search, 'rapido');
+      expect(visibleTitles()).toEqual(['Rápido']);
+    });
+
+    it('restores the list when the term is cleared or Esc is pressed', async () => {
+      const { search } = await renderCatalog();
+      await user.type(search, 'sonn');
+      await user.clear(search);
+      expect(visibleTitles()).toEqual(allTitles);
+
+      await user.type(search, 'sonn{Escape}');
+      expect(search).toHaveValue('');
+      expect(visibleTitles()).toEqual(allTitles);
+    });
+
+    it('filters in memory without new requests', async () => {
+      const { search } = await renderCatalog();
+      await user.type(search, 'sonn');
+      expect(api.listModels).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows every model when the term is only spaces', async () => {
+      const { search } = await renderCatalog();
+      await user.type(search, '   ');
+      expect(visibleTitles()).toEqual(allTitles);
+    });
+
+    it('explains when nothing matches and keeps the field visible', async () => {
+      const { search } = await renderCatalog();
+      await user.type(search, '  xyz123  ');
+      expect(screen.getByRole('status')).toHaveTextContent(/^Nenhum modelo encontrado para "xyz123"$/);
+      expect(visibleTitles()).toEqual([]);
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      expect(screen.getByRole('searchbox', { name: 'Buscar modelos' })).toHaveValue('  xyz123  ');
+
+      await user.clear(search);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(visibleTitles()).toEqual(allTitles);
+    });
+
+    it('hides the search when the catalog is empty', async () => {
+      renderPage([]);
+      expect(await screen.findByText(/Nenhum modelo cadastrado/)).toBeInTheDocument();
+      expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    });
+
+    it('offers the search to a member, who can only read the catalog', async () => {
+      const { search } = await renderCatalog(catalog(), 'member');
+      expect(search).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      await user.type(search, 'sonn');
+      expect(visibleTitles()).toEqual(['Sonnet']);
+    });
+  });
 });
