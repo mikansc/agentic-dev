@@ -102,6 +102,9 @@ class CloneDeleter:
         )
         if error is not None:
             return self._result(base, ERROR, message=error)
+        # The dispatch destination, still kept when the deletion uses a renamed clone: a job that has not
+        # resolved its clone yet is registered there, not at the real folder (M1).
+        dispatch = clone_destination(self.root_dir, repo_url) if repo_url else None
         worktrees = self._worktrees_path(project_id)
         if worktrees is None:
             return self._result(
@@ -110,10 +113,16 @@ class CloneDeleter:
 
         # `project_id` and `repo_url` come from the same message, but the clone folder is not unique per
         # project: jobs, discover turns and clones in flight of any project using the same clone folder
-        # block the deletion too (v11, D5/D9). They block even with `force`.
-        jobs = self._merge_jobs(self.executor.active_jobs_of(project_id), self.executor.active_jobs_at(clone))
-        cloning = self.is_cloning(project_id) or self.is_cloning_at(clone)
-        discover = self.executor.discover_turn_active(project_id) or self.executor.discover_turn_at(clone)
+        # block the deletion too (v11, D5/D9). They block even with `force`. A job dispatched before it
+        # resolved its clone is still registered under `<root>/<repo>`, so that destination is checked too.
+        destinations = [clone] if dispatch is None else [clone, dispatch]
+        jobs = self.executor.active_jobs_of(project_id)
+        cloning = self.is_cloning(project_id)
+        discover = self.executor.discover_turn_active(project_id)
+        for destination in destinations:
+            jobs = self._merge_jobs(jobs, self.executor.active_jobs_at(destination))
+            cloning = cloning or self.is_cloning_at(destination)
+            discover = discover or self.executor.discover_turn_at(destination)
         if jobs or cloning or discover:
             return self._result(
                 base,

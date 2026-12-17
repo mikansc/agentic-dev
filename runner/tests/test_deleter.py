@@ -247,6 +247,33 @@ async def test_discover_turn_of_another_project_in_a_renamed_clone_blocks(
     assert renamed.exists()
 
 
+async def test_job_of_another_project_before_resolving_the_clone_blocks_a_renamed_delete(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job still dispatched under `<root>/<repo>` must block the deletion of the renamed clone too (#256)."""
+    renamed = repo.with_name("design-system")
+    repo.rename(renamed)
+    deleter, executor = make_deleter(renamed, tmp_path)
+    gate = asyncio.Event()
+    resolve = executor.resolve_clone
+
+    async def hold(job: dict[str, Any]) -> Path:
+        await gate.wait()
+        return await resolve(job)
+
+    monkeypatch.setattr(executor, "resolve_clone", hold)
+    executor.submit(card_job([{"name": "A", "command": "sleep 5"}], project_id=OTHER_PROJECT_ID))
+    await wait_for(lambda: executor.active_jobs_of(OTHER_PROJECT_ID))
+    try:
+        result = await deleter.delete(delete_msg(force=True))
+        assert result["status"] == BLOCKED_ACTIVE_JOBS
+        assert renamed.exists()
+    finally:
+        gate.set()
+        executor.cancel("job-1")
+        await executor.shutdown(cancel=False)
+
+
 async def test_a_renamed_clone_is_deleted_when_the_default_folder_is_absent(
     repo: Path, tmp_path: Path
 ) -> None:
