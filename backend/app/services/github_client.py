@@ -647,6 +647,12 @@ class GitHubClient:
             )
         return commit_sha
 
+    async def delete_repo(self, token: str, owner: str, repo: str, *, as_app: bool = False) -> None:
+        """Deletes a repository, used to undo a creation whose project could not be registered (D12)."""
+        response = await self._send("DELETE", token, f"/repos/{owner}/{repo}")
+        if response.status_code in (200, 204):
+            return
+        self._api_failure(response, as_app=as_app, action=f"delete {owner}/{repo}", loc=["repo_name"])
 
     async def get_user(self, token: str) -> GitHubUser:
         data = await self._get_json(token, "/user")

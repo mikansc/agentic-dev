@@ -116,3 +116,20 @@ def test_commit_keeps_following_its_write_flow(github: respx.MockRouter, status:
         )
         == "commit-new"
     )
+
+
+def test_delete_repo_sends_the_delete_and_accepts_204(github: respx.MockRouter) -> None:
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    asyncio.run(GitHubClient().delete_repo("ghp_token", "admin", "widgets"))
+
+    assert deleted.calls.last.request.method == "DELETE"
+    assert deleted.calls.last.request.headers["authorization"] == "Bearer ghp_token"
+
+
+def test_delete_repo_403_for_a_personal_token_is_actionable(github: respx.MockRouter) -> None:
+    github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(403, json={"message": "Forbidden"}))
+
+    with pytest.raises(GitHubPatPermissionError):
+        asyncio.run(GitHubClient().delete_repo("ghp_token", "admin", "widgets"))
+
