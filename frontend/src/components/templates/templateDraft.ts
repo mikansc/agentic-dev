@@ -154,7 +154,7 @@ export function draftToDefinition(draft: TemplateDraft): TemplateDefinition {
             : null,
       options: parameter.type === 'select' ? parseOptions(parameter.options) : null,
     })),
-    files: Object.fromEntries(draft.files.map((file) => [file.path, file.content])),
+    files: Object.fromEntries(draft.files.map((file) => [file.path.trim(), file.content])),
     project_defaults: {
       default_branch: draft.defaultBranch.trim(),
       worktree_setup_command: nullable(draft.worktreeSetupCommand),

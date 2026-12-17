@@ -120,6 +120,24 @@ describe('template editor conversion', () => {
     expect(parsed.payload).toEqual(draftToCreatePayload(draft));
   });
 
+  it('trims file paths in the payload and still flags duplicates after trimming', () => {
+    const draft = templateToDraft(makeRepoTemplate({ definition: { ...DEFINITION, files: {} } }));
+    draft.files = [
+      { key: 'f1', path: '  README.md  ', content: 'a' },
+      { key: 'f2', path: 'docs/adr/0001.md', content: 'b' },
+    ];
+
+    expect(draftToDefinition(draft).files).toEqual({
+      'README.md': 'a',
+      'docs/adr/0001.md': 'b',
+    });
+
+    draft.files[1]!.path = ' README.md ';
+    expect(validateTemplateDraft(draft)['file.1.path']).toBe(
+      'O caminho "README.md" já é usado pelo arquivo 1.',
+    );
+  });
+
   it('reports invalid JSON and shape errors inline', () => {
     expect(parseTemplateJson('{ "name": ').error).toMatch(/JSON inválido/);
     expect(parseTemplateJson('[]').error).toMatch(/precisa ser um objeto/);
