@@ -605,7 +605,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 55 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 66 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -688,11 +688,12 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (58).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (66).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
-`get_pipeline`, `get_global_settings`, `list_boards`. As execuções devolvidas por `list_card_runs` e
+`get_pipeline`, `get_global_settings`, `list_boards`, `list_repo_templates` (templates de repositório com
+`parameters`, `project_defaults` e os caminhos dos arquivos, sem o conteúdo). As execuções devolvidas por `list_card_runs` e
 `get_card_chain` (cada passo em `latest_run`) expõem `outcome` (`success`, `error` ou `null`) e
 `outcome_reason` (o motivo do veredito de erro; `null` quando não há); execuções puladas e as anteriores à
 migração `0039` têm `outcome = null`. Discover: `list_ideas`,
@@ -707,7 +708,9 @@ desligada), `set_card_agentic_execution` (liga ou desliga a Execução Agêntica
 `archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do
 card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
-como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`, `update_project`,
+como UUID ou chave legível (`SPEC-7`, com `project_id`). Configuração: `create_project`,
+`create_project_from_template` (repositório privado a partir de um template de `list_repo_templates`; omitido,
+o template embutido `em branco`), `update_project`,
 `create_agent` e `update_agent` (modelo compatível com `harness="claude"` por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
 e `clear_model=true` volta ao padrão), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
