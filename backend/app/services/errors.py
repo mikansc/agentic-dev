@@ -279,7 +279,9 @@ class GitHubPatPermissionError(PermissionDeniedError):
     MESSAGE = (
         "The personal GitHub token is missing the permissions to create repositories or commit files. "
         "Use a classic token with the 'repo' scope, or a fine-grained token with Administration and "
-        "Contents read & write, then update it in the PAT settings."
+        "Contents read & write, then update it in the PAT settings. To let the automatic cleanup remove "
+        "a repository whose project could not be registered, the classic token also needs the "
+        "'delete_repo' scope."
     )
 
     def __init__(self, detail: str | None = None) -> None:

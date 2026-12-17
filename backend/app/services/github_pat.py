@@ -4,6 +4,10 @@ The token is write-only. On PUT it is checked against `GET /user`, must belong t
 GitHub account, and a Classic token must carry the `repo` scope. Anything else is refused without
 touching the stored value. Fine-grained tokens carry no scopes header, so their permissions are only
 enforced by GitHub when the token is used.
+
+`repo` is enough to create and write repositories, but GitHub only accepts `DELETE /repos/{owner}/{repo}`
+for a Classic token that also carries `delete_repo`. The provisioning rollback is best effort and depends
+on that scope; when it is missing, the original error reports the leftover repository instead of hiding it.
 """
 
 import uuid

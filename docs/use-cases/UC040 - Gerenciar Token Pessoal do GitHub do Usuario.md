@@ -16,7 +16,7 @@
 
 ## 3. Pré-condições
 - Usuário autenticado via sessão web em `/settings/tokens`.
-- O usuário possui um PAT Classic com escopo `repo` ou um PAT Fine-grained com permissão **Administration (Read and write)** nos repositórios desejados.
+- O usuário possui um PAT Classic com escopo `repo` (e `delete_repo` para a remoção automática de um repositório cujo projeto não pôde ser cadastrado) ou um PAT Fine-grained com permissão **Administration (Read and write)** nos repositórios desejados.
 - Para substituir ou remover, pode existir um PAT previamente configurado.
 
 ## 4. Pós-condições

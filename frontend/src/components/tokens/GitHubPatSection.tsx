@@ -98,9 +98,10 @@ export function GitHubPatSection({ id }: { id?: string }) {
               />
             </Label>
             <Muted>
-              <strong>Classic</strong>: precisa do escopo <code>repo</code>. <strong>Fine-grained</strong>: conceda a
-              permissão <em>Administration</em> (Read and write) aos repositórios desejados. O valor não é exibido
-              depois de salvo.
+              <strong>Classic</strong>: precisa do escopo <code>repo</code> e, para remover automaticamente um
+              repositório criado por uma tentativa que falhou, também de <code>delete_repo</code>.{' '}
+              <strong>Fine-grained</strong>: conceda a permissão <em>Administration</em> (Read and write) aos
+              repositórios desejados. O valor não é exibido depois de salvo.
             </Muted>
             {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
             <Row $justify="flex-end">

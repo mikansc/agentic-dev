@@ -52,6 +52,8 @@ def test_personal_403_is_an_actionable_pat_permission_error(github: respx.MockRo
 
     assert (raised.value.status_code, raised.value.code) == (403, "github_pat_permission_missing")
     assert "'repo' scope" in raised.value.detail
+    # The rollback needs delete_repo: the message must tell the user how to make it work.
+    assert "'delete_repo' scope" in raised.value.detail
 
 
 def test_organization_403_still_means_the_app_lacks_permission(github: respx.MockRouter) -> None:

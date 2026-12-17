@@ -8,6 +8,7 @@ registration and every partial-failure warning. The offline simulator flow lives
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -94,15 +95,25 @@ def authorize_app(token: str = APP_TOKEN) -> uuid.UUID:
     return user.id
 
 
-def repo_payload(full_name: str, *, default_branch: str = "main") -> dict[str, Any]:
+def repo_payload(
+    full_name: str,
+    *,
+    default_branch: str = "main",
+    created_at: str | None = None,
+    omit_created_at: bool = False,
+) -> dict[str, Any]:
     owner = full_name.split("/")[0]
-    return {
+    payload: dict[str, Any] = {
         "full_name": full_name,
         "html_url": f"https://github.com/{full_name}",
         "default_branch": default_branch,
         "private": True,
         "owner": {"login": owner},
     }
+    if not omit_created_at:
+        # A freshly created repository by default: the lost-creation probe only deletes what it can date.
+        payload["created_at"] = created_at or utcnow().isoformat()
+    return payload
 
 
 def create_route(
@@ -638,6 +649,51 @@ def test_lost_creation_answer_without_a_repository_does_not_delete(
     assert project_count() == 0
 
 
+def test_lost_creation_probe_keeps_a_repository_older_than_the_attempt(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    """A lost answer may hide a duplicate-name 422: the repository found is not necessarily ours (N1)."""
+    store_pat()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    older = (utcnow() - timedelta(hours=1)).isoformat()
+    github.get(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(200, json=repo_payload("admin/widgets", created_at=older))
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=None))
+
+    assert not deleted.called  # a repository created before this attempt must never be destroyed
+    assert project_count() == 0
+
+
+def test_lost_creation_probe_keeps_a_repository_a_saved_project_points_at(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    """Without GitHub's created_at the saved-project guard decides: never delete what a Project uses (N1)."""
+
+    def save_project() -> None:
+        async def work(session: AsyncSession) -> None:
+            session.add(Project(name="Widgets", repo_url="https://github.com/admin/widgets"))
+
+        run_db(work)
+
+    store_pat()
+    save_project()
+    github.post(f"{API}/user/repos").mock(side_effect=httpx.ReadTimeout("timed out"))
+    github.get(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(200, json=repo_payload("admin/widgets", omit_created_at=True))
+    )
+    deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(GitHubUnavailableError):
+        provision(request(owner=None))
+
+    assert not deleted.called
+    assert project_count() == 1
+
+
 def test_failed_cleanup_after_a_lost_creation_keeps_the_original_error(
     client: TestClient, github: respx.MockRouter
 ) -> None:
@@ -650,10 +706,12 @@ def test_failed_cleanup_after_a_lost_creation_keeps_the_original_error(
         return_value=httpx.Response(500, json={"message": "Server Error"})
     )
 
-    with pytest.raises(GitHubUnavailableError):  # the cleanup failure does not replace the original error
+    with pytest.raises(GitHubUnavailableError) as raised:  # the cleanup failure does not replace the error
         provision(request(owner=None))
 
     assert deleted.called
+    assert raised.value.extra["repository_leftover"]["code"] == "repository_leftover"
+    assert "admin/widgets" in raised.value.extra["repository_leftover"]["detail"]
     assert project_count() == 0
 
 
@@ -686,6 +744,30 @@ def test_failed_rollback_delete_does_not_hide_the_original_error(
         provision(request(owner=None))
 
     assert deleted.called
+    assert project_count() == 0
+
+
+def test_classic_token_without_delete_repo_reports_the_leftover_repository(
+    client: TestClient, github: respx.MockRouter, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A classic PAT with only 'repo' cannot delete: the orphan reaches the caller, not only the log (N2)."""
+    store_pat()  # a classic token with scopes == "repo", without delete_repo
+    create_route(github, "/user/repos", "admin/widgets")
+    git = git_routes(github, "admin/widgets")
+    git["tree"].mock(return_value=httpx.Response(422, json={"message": "Validation Failed"}))
+    github.delete(f"{API}/repos/admin/widgets").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ValidationFailed) as raised:
+            provision(request(owner=None))
+
+    leftover = raised.value.extra["repository_leftover"]
+    assert leftover["code"] == "repository_leftover"
+    assert "admin/widgets" in leftover["detail"]
+    assert "delete_repo" in leftover["detail"]
+    assert any("Could not delete the orphan repository admin/widgets" in message for message in caplog.messages)
     assert project_count() == 0
 
 

@@ -11,7 +11,10 @@ permission while writing files stays a hard ``403 github_app_permission_missing`
 The request is validated before any GitHub call, so an invalid name never creates a remote repository (D11).
 A fatal failure after the repository exists but before the project is committed rolls the repository back in
 best effort (D12). A creation whose answer was lost (timeout or 5xx) is also probed and, when GitHub did
-create the repository, it is removed in best effort so the retry does not receive a 409.
+create the repository, it is removed in best effort so the retry does not receive a 409. The probe never
+deletes a repository older than the attempt or one a saved project points at (N1). When the DELETE itself
+fails — a classic PAT with only the `repo` scope cannot delete repositories — the original error carries a
+`repository_leftover` field so the caller can tell the user to remove it (N2).
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -26,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
 from app.models import Project
+from app.models.mixins import utcnow
 from app.schemas.project import MAX_PROJECT_NAME, ProjectCreate, normalize_name
 from app.schemas.repo_template import (
     MAX_REPO_NAME,
@@ -36,6 +41,7 @@ from app.schemas.repo_template import (
 )
 from app.services import github_auth, github_pat, projects, repo_access
 from app.services.errors import (
+    DomainError,
     GitHubAppPermissionError,
     GitHubPatPermissionError,
     GitHubPatRequiredError,
@@ -49,6 +55,9 @@ logger = logging.getLogger(__name__)
 TEMPLATE_COMMIT_MESSAGE = "chore: apply repository template"
 PAT_REQUIRED_MESSAGE = "Configure um token pessoal do GitHub para criar repositórios na sua conta"
 CACHE_PREWARM_MESSAGE = "O GitHub App ainda não enxerga o repositório recém-criado"
+# GitHub's `created_at` has second precision; a small difference between its clock and ours must not make a
+# repository created by this attempt look older than it is.
+LOST_CREATION_CLOCK_SKEW = timedelta(minutes=1)
 
 
 @dataclass(frozen=True)
@@ -156,6 +165,43 @@ async def _project_is_saved(session: AsyncSession, repo_url: str) -> bool:
     return (await session.scalar(select(Project.id).where(Project.repo_url == repo_url))) is not None
 
 
+def _leftover_warning(repository: GitHubRepo, reason: BaseException) -> ProvisionWarning:
+    """The repository could not be removed: the user must know it is still on GitHub and why."""
+    detail = f"O repositório {repository.full_name} ficou no GitHub e precisa ser removido manualmente: {reason}"
+    if isinstance(reason, GitHubPatPermissionError):
+        detail += (
+            " Um token pessoal classic com apenas o escopo 'repo' não pode apagar repositórios:"
+            " adicione o escopo 'delete_repo' para que a remoção automática funcione."
+        )
+    return ProvisionWarning(code="repository_leftover", detail=detail)
+
+
+def _note_leftover(error: BaseException, warning: ProvisionWarning | None) -> None:
+    """Exposes a failed compensation on the original error, so the API answer is not silent about it."""
+    if warning is None:
+        return
+    if isinstance(error, DomainError):
+        error.extra["repository_leftover"] = warning.as_dict()
+
+
+async def _created_by_attempt(
+    session: AsyncSession, repository: GitHubRepo, attempt_started: datetime
+) -> bool:
+    """Whether the repository found by the lost-creation probe was born from that attempt.
+
+    Without GitHub's `created_at` there is no evidence either way, so the saved-project guard decides: a
+    repository a project points at is never deleted. A probe failure is treated as "not ours" for the same
+    reason (N1).
+    """
+    if repository.created_at is not None:
+        return repository.created_at >= attempt_started - LOST_CREATION_CLOCK_SKEW
+    try:
+        return not await _project_is_saved(session, repository.html_url)
+    except Exception:
+        logger.warning("Could not check whether %s was saved; keeping it", repository.html_url, exc_info=True)
+        return False
+
+
 async def _rollback_provisioning(
     session: AsyncSession,
     user: CurrentUser,
@@ -163,12 +209,12 @@ async def _rollback_provisioning(
     repository: GitHubRepo,
     *,
     personal: bool,
-) -> None:
+) -> ProvisionWarning | None:
     """Undoes a provisioning that already created the remote repository but could not save the project.
 
     The session is rolled back first, then the project is looked up: when it was committed after all, the
     repository must stay. The DELETE is best effort because a missing permission here must not hide the
-    original failure (D12).
+    original failure (D12); when it fails, a warning explains the leftover to the caller (N2).
     """
     try:
         await session.rollback()
@@ -176,11 +222,11 @@ async def _rollback_provisioning(
         logger.warning("Could not roll back the provisioning session", exc_info=True)
     try:
         if await _project_is_saved(session, repository.html_url):
-            return
+            return None
     except Exception:
         # Without a trustworthy answer, deleting could destroy a repository a saved project points at.
         logger.warning("Could not check whether %s was saved; keeping it", repository.html_url, exc_info=True)
-        return
+        return None
     owner, _, name = repository.full_name.partition("/")
     try:
         await _token_call(
@@ -191,6 +237,8 @@ async def _rollback_provisioning(
         )
     except Exception as exc:
         logger.warning("Could not delete the orphan repository %s: %s", repository.full_name, exc)
+        return _leftover_warning(repository, exc)
+    return None
 
 
 async def _discard_lost_creation(
@@ -201,16 +249,21 @@ async def _discard_lost_creation(
     *,
     owner: str | None,
     personal: bool,
-) -> None:
+    attempt_started: datetime,
+) -> ProvisionWarning | None:
     """Removes a repository GitHub may have created when the creation POST lost its answer (D12).
 
     A timeout or 5xx before ``repository`` is assigned can still mean GitHub created the repository.
     Left behind, it makes the next attempt fail with ``409 repo_already_exists``, the very symptom this
-    change exists to remove. The probe avoids deleting a name that is not there, and every failure here
-    is only logged: the caller re-raises the original error, so cleanup never masks it.
+    change exists to remove. The probe avoids deleting a name that is not there, and only removes a
+    repository born after this attempt started: a lost answer may also hide a duplicate-name 422, so the
+    repository found may be older than the attempt (N1). Every failure here is only reported: the caller
+    re-raises the original error, so cleanup never masks it.
     """
+    warning: ProvisionWarning | None = None
 
     async def probe_and_delete(token: str) -> None:
+        nonlocal warning
         login = owner
         if login is None:
             try:
@@ -225,15 +278,20 @@ async def _discard_lost_creation(
             return
         if existing is None:
             return
+        if not await _created_by_attempt(session, existing, attempt_started):
+            logger.info("Repository %s existed before this attempt; keeping it", existing.full_name)
+            return
         try:
             await client.delete_repo(token, login, request.repo_name, as_app=not personal)
         except Exception as exc:
             logger.warning("Could not delete the orphan repository %s: %s", existing.full_name, exc)
+            warning = _leftover_warning(existing, exc)
 
     try:
         await _token_call(session, user, personal=personal, work=probe_and_delete)
     except Exception as exc:
         logger.warning("Could not clean up a possibly created repository %s: %s", request.repo_name, exc)
+    return warning
 
 
 async def provision_repository(
@@ -272,19 +330,22 @@ async def provision_repository(
                 license_template=request.license_template,
             )
 
+        creation_started = utcnow()
         try:
             created = await _token_call(session, user, personal=personal, work=create)
-        except GitHubUnavailableError:
+        except GitHubUnavailableError as original:
             # The POST may have reached GitHub even though its answer did not (D12).
             if creation_attempted:
-                await _discard_lost_creation(
+                leftover = await _discard_lost_creation(
                     session,
                     user,
                     client,
                     request,
                     owner=request.owner if not personal else user.github_login,
                     personal=personal,
+                    attempt_started=creation_started,
                 )
+                _note_leftover(original, leftover)
             raise
         repository = created
 
@@ -361,11 +422,12 @@ async def provision_repository(
             worktree_setup_command=defaults.worktree_setup_command,
             adr_dir=defaults.adr_dir,
         )
-    except Exception:
+    except Exception as original:
         # Only failures before the project is committed reach here; check_access is outside this boundary
         # so a project that was saved never loses its repository (D12, D16).
         if repository is not None:
-            await _rollback_provisioning(session, user, client, repository, personal=personal)
+            leftover = await _rollback_provisioning(session, user, client, repository, personal=personal)
+            _note_leftover(original, leftover)
         raise
 
     access = await repo_access.check_access(session, user, project.repo_url)

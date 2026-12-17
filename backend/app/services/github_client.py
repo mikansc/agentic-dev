@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, NoReturn
 from urllib.parse import quote, urlencode
 
@@ -112,6 +112,8 @@ class GitHubRepo:
     default_branch: str
     private: bool
     owner: str
+    # GitHub's creation timestamp, used to tell a repository born from this attempt from a pre-existing one.
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -183,12 +185,22 @@ def _installation(data: dict[str, Any]) -> GitHubInstallation:
 
 
 def _repo(data: dict[str, Any]) -> GitHubRepo:
+    created_at = data.get("created_at")
+    parsed_created_at: datetime | None = None
+    if isinstance(created_at, str):
+        try:
+            parsed_created_at = datetime.fromisoformat(created_at)
+            if parsed_created_at.tzinfo is None:
+                parsed_created_at = parsed_created_at.replace(tzinfo=UTC)
+        except ValueError:
+            parsed_created_at = None
     return GitHubRepo(
         full_name=data["full_name"],
         html_url=data["html_url"],
         default_branch=data.get("default_branch") or "main",
         private=bool(data.get("private")),
         owner=data["owner"]["login"],
+        created_at=parsed_created_at,
     )
 
 

@@ -373,6 +373,25 @@ describe('TemplatesPage', () => {
     );
   });
 
+  it('shows the repository left on GitHub when the automatic cleanup fails', async () => {
+    vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
+      apiError(500, {
+        code: 'github_unavailable',
+        detail: 'GitHub is unavailable',
+        repository_leftover: {
+          code: 'repository_leftover',
+          detail: 'O repositório alice/widgets ficou no GitHub e precisa ser removido manualmente.',
+        },
+      }),
+    );
+    renderPage();
+
+    await user.type(await screen.findByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    expect(await screen.findByText(/ficou no GitHub e precisa ser removido manualmente/i)).toBeInTheDocument();
+  });
+
   it('offers the installation shortcut when the app lacks permission', async () => {
     vi.spyOn(api, 'createProjectFromTemplate').mockRejectedValue(
       apiError(403, {
