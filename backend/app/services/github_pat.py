@@ -19,7 +19,6 @@ from app.services.errors import GitHubPatInvalidError, NotFoundError
 from app.services.github_client import GitHubTokenRevokedError, get_github_client
 
 REQUIRED_CLASSIC_SCOPE = "repo"
-SCOPES_MAX = 200
 
 
 def _scopes(raw: str | None) -> list[str]:
@@ -78,7 +77,7 @@ async def save(session: AsyncSession, user_id: uuid.UUID, raw_token: str) -> Git
     row.token_enc = crypto.encrypt(raw_token)
     row.token_type = identity.token_type
     row.github_login = identity.user.login
-    row.scopes = ",".join(identity.scopes)[:SCOPES_MAX] or None
+    row.scopes = ",".join(identity.scopes) or None
     row.updated_at = utcnow()
     await session.commit()
     return _read(row)

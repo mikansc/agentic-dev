@@ -104,6 +104,22 @@ def test_classic_pat_with_repo_scope_is_stored_encrypted(client: TestClient, git
     assert status["scopes"] == ["repo", "read:user"]
 
 
+def test_long_scope_list_is_stored_without_truncation(client: TestClient, github: respx.MockRouter) -> None:
+    admin = get_user()
+    scopes = ["repo", *(f"scope-{index:03d}" for index in range(30))]
+    assert len(",".join(scopes)) > 200
+    identity(github, admin, scopes=",".join(scopes))
+
+    response = client.put(PATH, json={"token": CLASSIC_PAT})
+
+    assert response.status_code == 200
+    assert response.json()["scopes"] == scopes
+    row = admin_stored()
+    assert row is not None
+    assert row.scopes == ",".join(scopes)
+    assert client.get(PATH).json()["scopes"] == scopes
+
+
 def test_fine_grained_pat_is_accepted_without_the_scopes_header(
     client: TestClient, github: respx.MockRouter
 ) -> None:
