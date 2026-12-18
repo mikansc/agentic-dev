@@ -7,15 +7,15 @@ import { GitHubReauthorize } from '../auth/GitHubReauthorize';
 import {
   Badge,
   Button,
-  ChoiceCard,
   EmptyState,
   ErrorText,
   IconLink,
+  Listbox,
   LoadingState,
   Muted,
-  PlainList,
   Row,
   SearchInput,
+  type ListboxItem,
 } from '../ui';
 
 interface Props {
@@ -47,6 +47,20 @@ export function RepoPicker({ value, onChange }: Props) {
     );
   }
 
+  const options: ListboxItem[] = visible.map((repo) => ({
+    value: repo.full_name,
+    content: (
+      <Row $wrap={false} $justify="space-between" $fullWidth>
+        <span>{repo.full_name}</span>
+        {repo.private && (
+          <Badge $tone="neutral" $size="sm">
+            <Lock size={11} aria-hidden /> privado
+          </Badge>
+        )}
+      </Row>
+    ),
+  }));
+
   return (
     <>
       <Row>
@@ -63,31 +77,17 @@ export function RepoPicker({ value, onChange }: Props) {
       {visible.length === 0 ? (
         <EmptyState title="Nenhum repositório encontrado." />
       ) : (
-        <PlainList $maxHeight={220} $bordered role="listbox" aria-label="Repositórios">
-          {visible.map((repo) => {
-            const selected = value?.full_name === repo.full_name;
-            return (
-              <li key={repo.full_name}>
-                <ChoiceCard
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  $selected={selected}
-                  onClick={() => onChange(repo)}
-                >
-                  <Row $wrap={false} $justify="space-between" $fullWidth>
-                    <span>{repo.full_name}</span>
-                    {repo.private && (
-                      <Badge $tone="neutral" $size="sm">
-                        <Lock size={11} aria-hidden /> privado
-                      </Badge>
-                    )}
-                  </Row>
-                </ChoiceCard>
-              </li>
-            );
-          })}
-        </PlainList>
+        <Listbox
+          $maxHeight={220}
+          $bordered
+          aria-label="Repositórios"
+          options={options}
+          value={value?.full_name ?? null}
+          onChange={(fullName) => {
+            const repo = visible.find((candidate) => candidate.full_name === fullName);
+            if (repo) onChange(repo);
+          }}
+        />
       )}
       {repos.data.truncated && <Muted>Mostrando os primeiros 1.000 repositórios. Use a busca.</Muted>}
       <IconLink href={repos.data.install_url}>

@@ -27,7 +27,7 @@
 2. Para trabalho que já possui PRD pronto, clica em **Novo épico** (`NewEpic` em `EpicsView`), preenche título, objetivo opcional, PRD em Markdown (idealmente numerando requisitos `RF-NN`, `RNF-NN` e histórias `US-NN`), seleciona opcionalmente o quadro no seletor **Quadro dos cards** (`board_id`, padrão: quadro default do projeto) e clica em **Criar épico**.
 3. O frontend envia `POST /api/v1/projects/{project_id}/epics` com `{title, objective, prd, board_id?}`.
 4. O backend chama `epics.build_epic_with_card`, cria o épico com `status = "planning"`, `target_board_id` e aprovação automática do PRD em nome do criador (`prd_approved_at`, `prd_approved_by_id`), cria atomicamente o card controlador `type = "epic"` no `Backlog` (`agentic_execution = false`, sem `trigger_column`), emite `EPIC_UPDATED` e `CARD_UPDATED` e retorna `201 Created` (`EpicRead`).
-5. Na aba **Produto** (`ProductTab`), o usuário visualiza quem aprovou o PRD e quando, pode copiar o conteúdo via `CopyMarkdownButton` ou clicar em **Editar PRD** (enquanto `status == "planning"` e não arquivado) para ajustar o texto e salvar via `PATCH /api/v1/projects/{project_id}/epics/{epic_id}`.
+5. Na aba **Produto** (`ProductTab`), o usuário visualiza quem aprovou o PRD e quando, pode copiar o conteúdo via `CopyButton` ou clicar em **Editar PRD** (enquanto `status == "planning"` e não arquivado) para ajustar o texto e salvar via `PATCH /api/v1/projects/{project_id}/epics/{epic_id}`.
 
 ## 6. Fluxos Alternativos
 - **FA01 - Copiar Markdown do PRD:**
@@ -54,5 +54,5 @@
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `POST /api/v1/projects/{project_id}/epics`, `GET /api/v1/projects/{project_id}/epics`, `GET/PATCH /api/v1/projects/{project_id}/epics/{epic_id}`, MCP `create_epic`, `list_epics`, `get_epic`, WS `EPIC_UPDATED`, `CARD_UPDATED`.
 - **Modelos / Tabelas Principais:** `epics`, `task_cards`.
-- **Arquivos de Referência no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/schemas/epic.py`, `frontend/src/pages/EpicsPage.tsx`, `frontend/src/components/epic/EpicsView.tsx`, `frontend/src/components/epic/ProductTab.tsx`, `frontend/src/components/common/CopyMarkdownButton.tsx`, `mcp-server/agentic_mcp/tools/epics.py`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/schemas/epic.py`, `frontend/src/pages/EpicsPage.tsx`, `frontend/src/components/epic/EpicsView.tsx`, `frontend/src/components/epic/ProductTab.tsx`, `frontend/src/components/ui/button.tsx`, `mcp-server/agentic_mcp/tools/epics.py`.
 - **Specs e ADRs Relacionados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/031-copy-epic-prd-markdown/spec.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`.

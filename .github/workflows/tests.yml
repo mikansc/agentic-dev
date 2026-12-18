@@ -44,9 +44,12 @@ jobs:
               - 'contracts/**'
             mcp-server:
               - *python-api
-              # The docs consistency test in tests/contract/test_tools.py reads these files.
+              # The docs consistency tests in tests/contract/test_tools.py and test_docs_contracts.py read these files.
               - 'README.md'
               - 'PRODUCT.md'
+              - 'AGENTS.md'
+              - '.agents/rules/**'
+              - '.specify/templates/**'
               - 'docs/use-cases/**'
               - 'docs/user-stories/**'
             runner:

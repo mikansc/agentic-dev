@@ -1,0 +1,155 @@
+import { useState } from 'react';
+import { render, screen, within } from '@testing-library/react';
+import { ThemeProvider } from 'styled-components';
+import { theme } from '../../styles/theme';
+import { setupUser } from '../../test/utils';
+import { Listbox, type ListboxItem } from './listbox';
+
+const OPTIONS: readonly ListboxItem[] = [
+  { value: 'a', content: 'Template A' },
+  { value: 'b', content: 'Template B' },
+  { value: 'c', content: 'Template C' },
+];
+
+function Harness({
+  options = OPTIONS,
+  initial = 'a',
+  onChange,
+}: {
+  options?: readonly ListboxItem[];
+  initial?: string;
+  onChange?: (value: string) => void;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
+    <ThemeProvider theme={theme}>
+      <Listbox
+        aria-label="Templates"
+        options={options}
+        value={value}
+        onChange={(next) => {
+          setValue(next);
+          onChange?.(next);
+        }}
+      />
+      <p id="hint-b">Dica fora da lista</p>
+    </ThemeProvider>
+  );
+}
+
+describe('Listbox', () => {
+  it('exposes only options inside the listbox and links hints via aria-describedby', () => {
+    render(
+      <Harness
+        options={[
+          { value: 'a', content: 'Template A' },
+          { value: 'b', content: 'Template B', describedBy: 'hint-b' },
+          { value: 'c', content: 'Template C', disabled: true },
+        ]}
+      />,
+    );
+    const listbox = screen.getByRole('listbox', { name: 'Templates' });
+    const options = within(listbox).getAllByRole('option');
+    const focusables = listbox.querySelectorAll('a[href], button, input, select, textarea, [tabindex]');
+
+    expect(options).toHaveLength(3);
+    expect(Array.from(focusables)).toEqual(options);
+    expect(within(listbox).queryByText(/dica fora/i)).not.toBeInTheDocument();
+
+    const a = screen.getByRole('option', { name: 'Template A' });
+    const b = screen.getByRole('option', { name: 'Template B' });
+    const c = screen.getByRole('option', { name: 'Template C' });
+
+    expect(a).toHaveAttribute('aria-selected', 'true');
+    expect(a).toHaveAttribute('tabindex', '0');
+    expect(b).toHaveAttribute('tabindex', '-1');
+    expect(b).toHaveAttribute('aria-describedby', 'hint-b');
+    expect(c).toBeDisabled();
+    expect(c).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('moves focus and selection with arrows, Home and End, skipping disabled options', async () => {
+    const user = setupUser();
+    render(
+      <Harness
+        options={[
+          { value: 'a', content: 'Template A' },
+          { value: 'b', content: 'Template B', disabled: true },
+          { value: 'c', content: 'Template C' },
+        ]}
+      />,
+    );
+    const a = screen.getByRole('option', { name: 'Template A' });
+    const b = screen.getByRole('option', { name: 'Template B' });
+    const c = screen.getByRole('option', { name: 'Template C' });
+
+    a.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(c).toHaveFocus();
+    expect(c).toHaveAttribute('aria-selected', 'true');
+    expect(b).toHaveAttribute('aria-selected', 'false');
+
+    await user.keyboard('{ArrowDown}');
+    expect(a).toHaveFocus();
+    expect(a).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{End}');
+    expect(c).toHaveFocus();
+    expect(c).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{Home}');
+    expect(a).toHaveFocus();
+    expect(a).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('selects an option on click', async () => {
+    const user = setupUser();
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+
+    await user.click(screen.getByRole('option', { name: 'Template B' }));
+
+    expect(onChange).toHaveBeenCalledWith('b');
+    expect(screen.getByRole('option', { name: 'Template B' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('supports the active-descendant menu mode with li options and no roving tab stops', async () => {
+    const user = setupUser();
+    const onChange = vi.fn();
+    const items: ListboxItem[] = [
+      { value: 'a', id: 'option-0', content: 'Alpha' },
+      { value: 'b', id: 'option-1', content: 'Beta' },
+    ];
+    function ActiveHarness() {
+      const [active, setActive] = useState(0);
+      return (
+        <ThemeProvider theme={theme}>
+          <Listbox
+            aria-label="Resultados"
+            variant="menu"
+            options={items}
+            activeIndex={active}
+            onActiveIndexChange={setActive}
+            onChange={onChange}
+          />
+        </ThemeProvider>
+      );
+    }
+    render(<ActiveHarness />);
+    const listbox = screen.getByRole('listbox', { name: 'Resultados' });
+    const options = within(listbox).getAllByRole('option');
+
+    expect(options.map((option) => option.tagName)).toEqual(['LI', 'LI']);
+    expect(options.map((option) => option.id)).toEqual(['option-0', 'option-1']);
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    expect(options[1]).toHaveAttribute('aria-selected', 'false');
+    expect(options.every((option) => option.getAttribute('tabindex') === '-1')).toBe(true);
+
+    await user.hover(options[1]!);
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(options[0]).toHaveAttribute('aria-selected', 'false');
+
+    await user.click(options[0]!);
+    expect(onChange).toHaveBeenCalledWith('a');
+  });
+});

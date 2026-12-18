@@ -15,12 +15,18 @@ Aplicam-se a todo código em `frontend/src/`.
    - É proibido criar `styled-components` redundantes ou usar valores CSS brutos fora de `components/ui/` e `styles/theme.ts`.
 3. **Validar** rodando `npm run lint` em `frontend/` (gate bloqueante no CI em `.github/workflows/tests.yml`).
 
+## Acessibilidade de seletores
+- Os papéis ARIA de seleção (`radiogroup`/`radio` e `listbox`/`option`) só são escritos em `frontend/src/components/ui/`, pelos primitivos `RadioGroup`, `SegmentedControl`, `Listbox`, `SelectMenu` e `ListboxOption`.
+- O owned tree de um `radiogroup` contém apenas `radio`, e o de um `listbox` contém apenas `option`: dicas e mensagens ficam fora do grupo e são associadas via `aria-describedby`; links auxiliares ficam fora do grupo.
+- Seletores com foco interno usam roving `tabIndex` com setas, `Home` e `End` (pulando opções desabilitadas); listboxes em padrão combobox mantêm o foco no campo e expõem o ativo via `aria-activedescendant`.
+- Usar `role="radiogroup"`, `role="listbox"`, `role="radio"` ou `role="option"` escrito à mão fora de `components/ui/` é bloqueado pelo lint.
+
 ## Módulos públicos de `frontend/src/components/ui/index.ts`
-O barrel público expõe os 17 módulos abaixo:
+O barrel público expõe os 19 módulos abaixo:
 - Layout e listas: `layout`, `list`
 - Tipografia e conteúdo: `typography`, `markdown`, `data-display`
-- Ações e navegação: `button`, `segmented`, `tabs`, `dropdown`, `select-menu`
-- Formulários: `form`
+- Ações e navegação: `button`, `segmented`, `tabs`, `dropdown`, `select-menu`, `listbox`
+- Formulários: `form`, `radio-group`
 - Sobreposições e feedback: `modal`, `notice`, `toast`, `tooltip`, `badge`
 - Dados tabulares: `table`
 
@@ -33,7 +39,7 @@ Sempre consuma o tema via `theme` (ou props de `styled-components` tipadas com `
 - `theme.breakpoints` (`xs: 520`, `sm: 640`, `md: 720`, `lg: 900`, `xl: 1100`) e os helpers `down(breakpoint)` / `up(breakpoint)` para `@media`.
 
 ## Gates determinísticos do ESLint (`frontend/eslint.config.js`)
-As 9 regras abaixo rodam em `npm run lint` com baseline zero:
+As 10 regras abaixo rodam em `npm run lint` com baseline zero:
 1. `design-system/no-ui-name-collision`: proíbe declarar fora de `components/ui/` componentes com o mesmo nome dos primitivos de `ui/`.
 2. `design-system/no-disallowed-css-effects`: bloqueia efeitos CSS não permitidos fora de `components/ui/`.
 3. `design-system/no-redundant-styled`: proíbe `styled-components` redundantes fora de `components/ui/` (e arquivos de teste).
@@ -42,4 +48,5 @@ As 9 regras abaixo rodam em `npm run lint` com baseline zero:
 6. `no-restricted-imports`: bloqueia imports legados (`styles/ui`, `components/layout/RouteTabs`, `components/layout/Modal`, `components/common/ConfirmDialog`).
 7. `react-hooks/rules-of-hooks`: bloqueia hooks chamados condicionalmente ou fora de componentes/hooks nomeados.
 8. `react-hooks/exhaustive-deps`: exige que `useEffect` e demais hooks de dependências listem todos os valores reativos lidos.
-9. `hooks/no-identity-dep-reset`: bloqueia efeitos que resetam estado local dependendo de objeto/array/referência instável (ver [frontend-hooks.md](./frontend-hooks.md)).
+9. `design-system/no-raw-aria-selection-role`: proíbe escrever à mão `role="radiogroup"`, `role="listbox"`, `role="radio"` ou `role="option"` fora de `components/ui/` (e de arquivos de teste).
+10. `hooks/no-identity-dep-reset`: bloqueia efeitos que resetam estado local dependendo de objeto/array/referência instável (ver [frontend-hooks.md](./frontend-hooks.md)).

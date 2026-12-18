@@ -98,6 +98,7 @@ def emails() -> list[str]:
     [
         ("sqlite+aiosqlite:///./seed.db", True),
         ("postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_dev", True),
+        ("postgresql+asyncpg://agentic:agentic@LOCALHOST:5432/agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@127.0.0.1:5432/agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@[::1]:5432/agentic_dev", True),
         ("postgresql+asyncpg:///agentic_dev", True),
@@ -109,6 +110,31 @@ def emails() -> list[str]:
         ("postgresql+asyncpg://u:p@/db?host=localhost", False),
         ("postgresql+asyncpg://u:p@/db?hostaddr=10.0.0.5", False),
         ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql&hostaddr=10.0.0.5", False),
+        # Override na query prevalece sobre um host local no netloc (asyncpg).
+        ("postgresql+asyncpg://u:p@localhost/db?host=db.example.com", False),
+        ("postgresql+asyncpg://u:p@127.0.0.1/db?host=db.example.com", False),
+        ("postgresql+asyncpg://u:p@localhost/db?hostaddr=10.0.0.5", False),
+        ("postgresql+asyncpg://u:p@localhost/db?host=/var/run/postgresql", True),
+        # Lista separada por vírgula: o asyncpg pode cair no host remoto se o socket falhar.
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql,db.example.com&port=5432,5432", False),
+        (
+            "postgresql+asyncpg://u:p@localhost/db?host=/var/run/postgresql,db.example.com"
+            "&port=5432,5432",
+            False,
+        ),
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql&host=db.example.com", False),
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql,", False),
+        # Só sockets Unix em todos os destinos da lista continuam locais.
+        (
+            "postgresql+asyncpg://u:p@/db?host=/var/run/postgresql,/tmp&port=5432,5432",
+            True,
+        ),
+        # `dsn`/`service`/`servicefile` redirecionam a conexão para outro alvo.
+        ("postgresql+asyncpg:///db?dsn=postgresql://u:p@db.example.com/db", False),
+        ("postgresql+asyncpg://u:p@localhost/db?dsn=postgresql://u:p@db.example.com/db", False),
+        ("postgresql+asyncpg://u:p@localhost/db?dsn=postgresql://u:p@localhost/db", False),
+        ("postgresql+asyncpg:///db?service=producao", False),
+        ("postgresql+asyncpg:///db?servicefile=/etc/pg_service.conf", False),
         # O parser da conexão trata o trecho após o `@` como host; a senha não pode
         # esconder um host remoto atrás de um `localhost` no usuário.
         ("postgresql://localhost:5432/db@evil.example.com/prod", False),
@@ -124,17 +150,25 @@ def test_is_local_database_url(url: str, expected: bool) -> None:
     assert is_local_database_url(url) is expected
 
 
-def test_remote_database_is_refused_without_force() -> None:
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev",
+        # Override remoto na query mesmo com host local no netloc.
+        "postgresql+asyncpg://u:p@localhost/db?host=db.example.com",
+        "postgresql+asyncpg://u:p@127.0.0.1/db?host=db.example.com",
+        # Redirecionamentos da query para outro banco.
+        "postgresql+asyncpg://u:p@/db?dsn=postgresql://u:p@db.example.com/db",
+        # Lista de hosts: o asyncpg tenta o host remoto se o socket local falhar.
+        "postgresql+asyncpg://u:p@/db?host=/var/run/postgresql,db.example.com&port=5432,5432",
+    ],
+)
+def test_remote_database_is_refused_without_force(url: str) -> None:
     def never_called() -> AsyncSession:
         raise AssertionError("nenhuma sessão deveria ser aberta")
 
     with pytest.raises(NonLocalDatabaseError):
-        asyncio.run(
-            seed_database(
-                never_called,
-                database_url="postgresql+asyncpg://agentic:agentic@db.example.com:5432/agentic_dev",
-            )
-        )
+        asyncio.run(seed_database(never_called, database_url=url))
 
 
 def test_remote_database_error_does_not_expose_credentials() -> None:
@@ -152,8 +186,21 @@ def test_remote_database_error_does_not_expose_credentials() -> None:
     assert "postgresql://db.example.com:5432/agentic_dev" in message
 
 
-@pytest.mark.parametrize("password", ["123/456", "123#456", "123?456"])
-def test_remote_database_error_hides_passwords_with_url_delimiters(password: str) -> None:
+@pytest.mark.parametrize(
+    ("password", "description"),
+    [
+        ("123/456", "postgresql://db.example.com:5432/agentic_dev"),
+        ("123#456", "postgresql://db.example.com:5432/agentic_dev"),
+        ("123?456", "postgresql://db.example.com:5432/agentic_dev"),
+        # `@` não escapado anexa o sufixo da senha ao host no parser; o host real
+        # começa depois do último `@`.
+        ("123@456", "postgresql://db.example.com:5432/agentic_dev"),
+        ("p@ss", "postgresql://db.example.com:5432/agentic_dev"),
+    ],
+)
+def test_remote_database_error_hides_passwords_with_url_delimiters(
+    password: str, description: str
+) -> None:
     def never_called() -> AsyncSession:
         raise AssertionError("nenhuma sessão deveria ser aberta")
 
@@ -162,10 +209,13 @@ def test_remote_database_error_hides_passwords_with_url_delimiters(password: str
         asyncio.run(seed_database(never_called, database_url=url))
 
     message = str(error.value)
+    fragment = password.rsplit("@", 1)[-1]
     assert "alice" not in message
     assert password not in message
+    assert fragment not in message
+    assert "@" not in message
     assert message == (
-        "O banco postgresql://db.example.com:5432/agentic_dev não é local. "
+        f"O banco {description} não é local. "
         "Use --force se realmente quiser alterá-lo."
     )
 
@@ -208,6 +258,19 @@ def test_print_result_omits_secrets_when_not_allowed(capsys: pytest.CaptureFixtu
         assert secret not in output
     assert "Admin: root@example.com" in output
     assert "--print-secrets" in output
+    assert "--reset --print-secrets" in output
+    assert "apaga os dados" in output
+
+
+def test_print_result_already_seeded_points_to_reset_print_secrets(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = SeedResult("already_seeded", {"users": 4}, "root@example.com")
+    _print_result(result, show_secrets=True)
+
+    output = capsys.readouterr().out
+    assert "--reset --print-secrets" in output
+    assert "apaga os dados" in output
 
 
 def test_print_result_shows_secrets_when_allowed(capsys: pytest.CaptureFixture[str]) -> None:
@@ -230,12 +293,18 @@ _REMOTE_POSTGRES = "postgresql+asyncpg://agentic:agentic@db.example.com:5432/age
         (_LOCAL_SQLITE, [], 0, True),
         # Banco local com --force: suprime, exigindo --print-secrets.
         (_LOCAL_SQLITE, ["--force"], 0, False),
+        # Banco local com --reset: repassa reset e imprime automaticamente.
+        (_LOCAL_SQLITE, ["--reset"], 0, True),
         # Banco remoto sem --force: recusa antes de qualquer impressão.
         (_REMOTE_POSTGRES, [], 2, False),
+        # --print-secrets sozinho não contorna o guard de banco não local.
+        (_REMOTE_POSTGRES, ["--print-secrets"], 2, False),
         # Banco remoto com --force: suprime por padrão.
         (_REMOTE_POSTGRES, ["--force"], 0, False),
         # Banco remoto com --force e --print-secrets: imprime sob pedido explícito.
         (_REMOTE_POSTGRES, ["--force", "--print-secrets"], 0, True),
+        # Banco remoto com --reset também exige --force.
+        (_REMOTE_POSTGRES, ["--reset"], 2, False),
     ],
 )
 def test_main_applies_secret_rules_on_the_real_cli_path(
@@ -255,9 +324,11 @@ def test_main_applies_secret_rules_on_the_real_cli_path(
         return None
 
     monkeypatch.setattr(seed_module.db, "dispose", dispose)
+    seed_calls: list[dict[str, Any]] = []
     if expected_code == 0:
 
-        async def fake_seed(*_args: Any, **_kwargs: Any) -> SeedResult:
+        async def fake_seed(_session: Any, **kwargs: Any) -> SeedResult:
+            seed_calls.append(kwargs)
             return _created_result_with_secrets()
 
         monkeypatch.setattr(seed_module, "seed_database", fake_seed)
@@ -268,9 +339,17 @@ def test_main_applies_secret_rules_on_the_real_cli_path(
     assert code == expected_code
     assert configured == [database_url]
     if expected_code == 2:
+        assert seed_calls == []
         assert "não é local" in output.err
         assert output.out == ""
         return
+    assert seed_calls == [
+        {
+            "database_url": database_url,
+            "reset": "--reset" in argv,
+            "force": "--force" in argv,
+        }
+    ]
     if show_secrets:
         assert "cookie-secret" in output.out
         assert "Credenciais omitidas" not in output.out
