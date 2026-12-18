@@ -2,8 +2,7 @@ import { useId } from 'react';
 import { Building2, ExternalLink, User } from 'lucide-react';
 import type { GitHubOwnerList } from '../../types/api';
 import { TOKENS_PATH } from '../../routes/paths';
-import { useRovingTabIndex } from '../../hooks/useRovingTabIndex';
-import { Badge, ChoiceCard, Fieldset, IconLink, Muted, Row, Stack, Text } from '../ui';
+import { Badge, Fieldset, IconLink, Muted, RadioGroup, Row, Stack, Text, type RadioGroupOption } from '../ui';
 import { GitHubReauthorize } from '../auth/GitHubReauthorize';
 
 /** Where the user configures the personal GitHub PAT (D6). */
@@ -26,16 +25,57 @@ interface Props {
 export function OwnerSelector({ owners, value, onChange }: Props) {
   const legendId = useId();
   const hintsId = useId();
-  // Index 0 is the personal account; the organizations follow in display order.
-  const selectedIndex = value === null ? 0 : owners.organizations.findIndex((owner) => owner.login === value) + 1;
-  const isDisabled = (index: number) =>
-    index > 0 && owners.organizations[index - 1]?.can_create_repositories === false;
-  const roving = useRovingTabIndex({
-    count: owners.organizations.length + 1,
-    selectedIndex,
-    isDisabled,
-    onSelect: (index) => onChange(index === 0 ? null : (owners.organizations[index - 1]?.login ?? null)),
-  });
+  const options: RadioGroupOption<string | null>[] = [
+    {
+      value: null,
+      label: (
+        <>
+          <Row $gap={2}>
+            <User size={14} aria-hidden />
+            <Text as="strong" $size="base" $weight={600}>
+              @{owners.personal.login}
+            </Text>
+            <Badge $tone={owners.personal.pat_configured ? 'success' : 'warning'} $size="sm">
+              {owners.personal.pat_configured ? 'PAT configurado' : 'PAT não configurado'}
+            </Badge>
+          </Row>
+          <Muted>Conta pessoal</Muted>
+        </>
+      ),
+    },
+    ...owners.organizations.map((organization, organizationIndex) => {
+      const blocked = organization.can_create_repositories === false;
+      const unknown = organization.can_create_repositories === null;
+      return {
+        value: organization.login,
+        disabled: blocked,
+        describedBy: blocked || unknown ? `${hintsId}-${organizationIndex}` : undefined,
+        label: (
+          <>
+            <Row $gap={2}>
+              <Building2 size={14} aria-hidden />
+              <Text as="strong" $size="base" $weight={600}>
+                @{organization.login}
+              </Text>
+              {blocked && (
+                <Badge $tone="warning" $size="sm">
+                  Sem permissão de criação
+                </Badge>
+              )}
+              {unknown && (
+                <Badge $tone="warning" $size="sm">
+                  Permissão de criação desconhecida
+                </Badge>
+              )}
+            </Row>
+            <Muted>
+              Organização · {repositorySelectionText(organization.repository_selection)}
+            </Muted>
+          </>
+        ),
+      };
+    }),
+  ];
 
   return (
     <Fieldset>
@@ -44,71 +84,7 @@ export function OwnerSelector({ owners, value, onChange }: Props) {
         <GitHubReauthorize message="Reautorize o GitHub para listar as organizações com o app instalado." />
       )}
       <Stack $gap={2}>
-        <Stack $gap={1} role="radiogroup" aria-labelledby={legendId}>
-          <ChoiceCard
-            ref={roving.setItemRef(0)}
-            type="button"
-            role="radio"
-            aria-checked={value === null}
-            tabIndex={roving.getTabIndex(0)}
-            $selected={value === null}
-            onClick={() => onChange(null)}
-            onKeyDown={(event) => roving.handleKeyDown(event, 0)}
-          >
-            <Row $gap={2}>
-              <User size={14} aria-hidden />
-              <Text as="strong" $size="base" $weight={600}>
-                @{owners.personal.login}
-              </Text>
-              <Badge $tone={owners.personal.pat_configured ? 'success' : 'warning'} $size="sm">
-                {owners.personal.pat_configured ? 'PAT configurado' : 'PAT não configurado'}
-              </Badge>
-            </Row>
-            <Muted>Conta pessoal</Muted>
-          </ChoiceCard>
-          {owners.organizations.map((organization, organizationIndex) => {
-            const index = organizationIndex + 1;
-            const selected = value === organization.login;
-            const blocked = organization.can_create_repositories === false;
-            const unknown = organization.can_create_repositories === null;
-            return (
-              <ChoiceCard
-                key={organization.login}
-                ref={roving.setItemRef(index)}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-describedby={blocked || unknown ? `${hintsId}-${organizationIndex}` : undefined}
-                tabIndex={roving.getTabIndex(index)}
-                $selected={selected}
-                $disabled={blocked}
-                disabled={blocked}
-                onClick={() => onChange(organization.login)}
-                onKeyDown={(event) => roving.handleKeyDown(event, index)}
-              >
-                <Row $gap={2}>
-                  <Building2 size={14} aria-hidden />
-                  <Text as="strong" $size="base" $weight={600}>
-                    @{organization.login}
-                  </Text>
-                  {blocked && (
-                    <Badge $tone="warning" $size="sm">
-                      Sem permissão de criação
-                    </Badge>
-                  )}
-                  {unknown && (
-                    <Badge $tone="warning" $size="sm">
-                      Permissão de criação desconhecida
-                    </Badge>
-                  )}
-                </Row>
-                <Muted>
-                  Organização · {repositorySelectionText(organization.repository_selection)}
-                </Muted>
-              </ChoiceCard>
-            );
-          })}
-        </Stack>
+        <RadioGroup aria-labelledby={legendId} value={value} onChange={onChange} options={options} />
         <IconLink to={GITHUB_PAT_PATH} $tone="muted">
           Configurar token pessoal do GitHub <ExternalLink size={12} aria-hidden />
         </IconLink>

@@ -6,9 +6,11 @@ import * as form from './form';
 import * as ui from './index';
 import * as layout from './layout';
 import * as list from './list';
+import * as listbox from './listbox';
 import * as markdown from './markdown';
 import * as modal from './modal';
 import * as notice from './notice';
+import * as radioGroup from './radio-group';
 import * as segmented from './segmented';
 import * as selectMenu from './select-menu';
 import * as table from './table';
@@ -24,10 +26,12 @@ const MODULES = {
   markdown,
   button,
   form,
+  'radio-group': radioGroup,
   segmented,
   tabs,
   dropdown,
   'select-menu': selectMenu,
+  listbox,
   modal,
   badge,
   notice,
@@ -53,6 +57,7 @@ const GROUPS: Record<string, readonly string[]> = {
     'CheckboxField',
     'SwitchField',
     'ChoiceCard',
+    'RadioGroup',
     'SegmentedControl',
   ],
   Modais: [
@@ -76,6 +81,7 @@ const GROUPS: Record<string, readonly string[]> = {
     'MenuAnchor',
     'MenuTrigger',
     'ListboxOption',
+    'Listbox',
   ],
   Tabelas: ['TableContainer', 'Table', 'Th', 'Td', 'SortableTh', 'PaginationBar'],
   'Estados vazios e de carregamento': ['EmptyState', 'LoadingState'],
@@ -91,10 +97,10 @@ const GROUPS: Record<string, readonly string[]> = {
 };
 
 describe('components/ui barrel', () => {
-  it('reexports all 17 modules without changing identity', () => {
+  it('reexports all 19 modules without changing identity', () => {
     const barrel = ui as Record<string, unknown>;
 
-    expect(Object.keys(MODULES)).toHaveLength(17);
+    expect(Object.keys(MODULES)).toHaveLength(19);
     for (const [moduleName, moduleExports] of Object.entries(MODULES)) {
       for (const [name, value] of Object.entries(moduleExports)) {
         expect(barrel[name], `${moduleName}.${name}`).toBe(value);

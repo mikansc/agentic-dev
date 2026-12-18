@@ -1,4 +1,5 @@
 import noDisallowedCssEffects from './rules/no-disallowed-css-effects.js';
+import noRawAriaSelectionRole from './rules/no-raw-aria-selection-role.js';
 import noRawCssTokens from './rules/no-raw-css-tokens.js';
 import noRedundantStyled from './rules/no-redundant-styled.js';
 import noStaticInlineStyle from './rules/no-static-inline-style.js';
@@ -14,5 +15,6 @@ export default {
     'no-redundant-styled': noRedundantStyled,
     'no-static-inline-style': noStaticInlineStyle,
     'no-raw-css-tokens': noRawCssTokens,
+    'no-raw-aria-selection-role': noRawAriaSelectionRole,
   },
 };

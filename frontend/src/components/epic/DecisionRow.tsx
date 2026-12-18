@@ -111,7 +111,6 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
         {decision.review_state === 'review' && <Badge $tone="warning" $variant="outline">em revisão</Badge>}
         {onChange && (
           <DecisionControl
-            role="radiogroup"
             aria-label={`Escolha para ${decision.key}`}
             options={[
               { value: 'approved', label: 'Aprovado' },
