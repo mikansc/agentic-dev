@@ -1045,6 +1045,32 @@ def test_play_middle_step_ignores_handoff_when_the_chain_shrinks_during_the_job(
     assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
 
 
+def test_play_last_step_keeps_handoff_when_column_stops_producing_during_the_job(
+    client: TestClient,
+) -> None:
+    """The Play's handoff follows the dispatch snapshot even if `handoff_produces` turns off (R4)."""
+    project, card = _setup(
+        client,
+        {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}},
+        agents=("doing",),
+    )
+    set_card(card["id"], column="doing", status="failed")
+    board = default_board(client, project["id"])
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 1)
+        assert played["status"] == "running"
+        [dispatch] = sent
+        assert dispatch["produce_handoff"] is True
+        off = client.put(
+            f"/api/v1/boards/{board['id']}/columns/doing/handoff", json={"handoff_produces": False}
+        )
+        assert off.status_code == 200, off.text
+        _finish(runner, card, dispatch, handoff=CONTENT)
+    assert _versions(card["id"]) == [("doing", 1, "agent")]
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+
+
 def test_play_last_step_produces_handoff_when_job_finished_omits_job_id(client: TestClient) -> None:
     """A JOB_FINISHED without `job_id` still finds the card's current job runs for the Play (R2)."""
     project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))

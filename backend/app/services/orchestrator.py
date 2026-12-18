@@ -2471,11 +2471,14 @@ class Orchestrator:
             # A Play is also recognized by the card mark when no runs could be loaded (legacy JOB_FINISHED
             # without `job_id`), so it never advances or archives the card (D5).
             isolated = any(r.isolated for r in all_runs) or card.isolated_step_index is not None
-            # The handoff follows the `produce_handoff` decision persisted on the dispatched run, matching
-            # the dispatch snapshot even if the chain was edited while the job ran.
-            if column is not None and column.handoff_produces and job_id is not None and (
-                not isolated or (last_run is not None and last_run.produce_handoff)
-            ):
+            # A Play's handoff follows only the `produce_handoff` decision persisted on the dispatched run,
+            # matching the dispatch snapshot even if the chain or column flags change while it runs. Regular
+            # jobs keep reading the current column flag (feature 027).
+            if isolated:
+                produces_handoff = last_run is not None and last_run.produce_handoff
+            else:
+                produces_handoff = column is not None and column.handoff_produces and job_id is not None
+            if produces_handoff:
                 # Before the auto-advance below, so the next column already finds it (feature 027, R4).
                 produced = next((r for r in all_runs if r.produced_handoff is not None), None)
                 normalized_run: AgentRun | None = None
