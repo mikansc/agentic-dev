@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeRepoTemplate, renderWithProviders, setupUser } from '../../test/utils';
+import { makeRepoTemplate } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { RepoTemplate } from '../../types/api';
 import { TemplateManage } from './TemplateManage';
 
