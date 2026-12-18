@@ -2564,6 +2564,7 @@ class Orchestrator:
         card.last_error = error or f"Conflito ao mergear na feature branch {branch}"
         if target is None:
             card.status = CardStatus.FAILED
+            _clear_pending_execution(card)
             await session.commit()
             await self.broadcast_card(card)
             return
