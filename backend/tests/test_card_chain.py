@@ -304,3 +304,28 @@ def test_validate_run_step_checks_the_chain_before_the_step(client: TestClient) 
     assert _validate_run(card["id"], 0, agents[0]["id"]) == "step_not_runnable"
     # A runnable step returns the resolved step.
     assert _validate_run(card["id"], 1, agents[1]["id"]) == agents[1]["id"]
+
+
+def _validate_isolated(card_id: str, step_index: int, agent_id: uuid.UUID | None) -> str:
+    async def work(session: AsyncSession) -> str:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        steps, latest = await card_chain.load_chain(session, card)
+        try:
+            card_chain.validate_isolated_resume(steps, latest, step_index, agent_id)
+        except DomainError as exc:
+            return exc.code
+        return "ok"
+
+    return run_db(work)
+
+
+def test_validate_isolated_resume_checks_step_and_agent(client: TestClient) -> None:
+    project_id = make_project(client)["id"]
+    agents = make_chain(client, project_id, ("Planner", "Coder"))
+    card = chain_card(client, project_id, "idle")
+    assert _validate_isolated(card["id"], 1, uuid.UUID(agents[1]["id"])) == "ok"
+    assert _validate_isolated(card["id"], 0, uuid.UUID(agents[0]["id"])) == "ok"
+    assert _validate_isolated(card["id"], 2, uuid.UUID(agents[1]["id"])) == "chain_changed"
+    assert _validate_isolated(card["id"], 1, uuid.UUID(agents[0]["id"])) == "chain_changed"
+    assert _validate_isolated(card["id"], 1, None) == "chain_changed"

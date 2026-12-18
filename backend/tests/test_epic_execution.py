@@ -873,3 +873,23 @@ def test_feature_pr_body_without_card_issues_has_no_closes_lines(client: TestCli
     assert "PR de feature do épico" in body
 
 
+
+
+def test_play_in_an_epic_final_column_never_dispatches_merge_pull_request(client: TestClient) -> None:
+    project = make_project(client)
+    deployer = make_agent(client, project["id"], name="Deployer")
+    set_column_pipelines(client, project["id"], {"production": ([{"agent_id": deployer["id"]}], False)})
+    with runner_online(client, project) as runner:
+        epic, branch = executing_epic(client, project, runner)
+        controller = next(c for c in epic["cards"] if c["type"] == "epic")
+        assert client.request("DELETE", f"/api/v1/cards/{controller['id']}").status_code == 204
+        card = next(c for c in epic["cards"] if c["type"] != "epic")
+        set_card(card["id"], column="production", status="failed")
+        played = client.post(
+            f"/api/v1/cards/{card['id']}/steps/0/run", json={"agent_id": deployer["id"]}
+        )
+        assert played.status_code == 200, played.text
+        [dispatch] = job_dispatches(runner)
+    assert dispatch["task_id"] == card["id"]
+    assert (dispatch["base_branch"], dispatch["actions"]) == (branch, [])
+    assert [s["step_index"] for s in dispatch["steps"]] == [0]

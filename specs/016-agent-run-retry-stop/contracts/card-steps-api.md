@@ -19,6 +19,7 @@ Visão da cadeia da coluna atual do card com status e ações permitidas por pas
   "card_status": "failed",
   "current_job_id": null,
   "resume_step_index": null,
+  "isolated_step_index": null,
   "steps": [
     {
       "step_index": 0, "agent_id": "a1", "agent": {"name": "Planner", "model": null, "skills": [], "can_write": false},
@@ -50,6 +51,8 @@ Coluna sem agentes → `steps: []`. Card arquivado (não Épico) → todos os pa
 segue a precedência abaixo: `can_restart = false`, `can_stop = false`, `can_run = false` e
 `restart_blocked_reason = run_blocked_reason = "epic_card_agent_forbidden"`.
 
+`isolated_step_index` indica o passo do Play pendente/em execução, ou `null` quando não há.
+
 `can_restart`/`restart_blocked_reason` seguem as regras de reinício da feature 016. `can_run`/`run_blocked_reason`
 expressam a elegibilidade de executar apenas o passo (Play), pela mesma regra usada na validação do `POST .../run`:
 o bloqueio do card vem antes do bloqueio do passo; a precedência do card é Épico
@@ -59,6 +62,30 @@ o bloqueio do card vem antes do bloqueio do passo; a precedência do card é Ép
 `step_not_runnable`.
 
 **404** `not_found`: card inexistente.
+
+---
+
+## `POST /api/v1/cards/{card_id}/steps/{step_index}/run`
+
+Executa apenas o passo `step_index` (Play), com a configuração atual do agente, independentemente da flag
+`agentic_execution`.
+
+**Body**
+
+```json
+{"agent_id": "<uuid do agente esperado na posição>"}
+```
+
+**Efeito**
+
+1. Valida (na ordem): card ativo (`ensure_card_active`: Entrega não arquivada); bloqueio do card (`run_blocker`, Épico → arquivado → status ativo); passo existe e o agente é o esperado → senão `chain_changed`; bloqueio do passo (`step_not_runnable` quando o run mais recente válido está `success`, `failed`, `running` ou `pending`).
+2. A transição para `queued` usa compare-and-set contra status ativos; perdeu a corrida → `card_busy`. Persiste `isolated_step_index = step_index` e `isolated_agent_id = agent_id`, zera `resume_step_index`, `queued_at`, `auto_resume_attempts`, `auto_resume_window_started_at` e `auto_resume_pending`.
+3. Com runner/slot/clone: `JOB_DISPATCH` com um único `StepSpec` no `step_index` original, `previous_output` só quando há run anterior com sucesso e `chain_previous`, handoff de entrada anexado/exigido só no passo 0, `produce_handoff` só no último passo da coluna, `actions` com as ações idempotentes da coluna (`ensure_pull_request`) e nunca `merge_pull_request`. Runs são gravados com `isolated = true`, o `produce_handoff` decidido no despacho persistido no run e sem `retry_of_run_id`. Sem runner/slot/clone: `queued`, `waiting_slot` ou `waiting_clone`, preservando a marca; a revalidação no despacho compara passo e agente e falha com `chain_changed` se mudou.
+4. No fim do job isolado: sucesso → `ready_for_review` na coluna atual, sem `move_card` nem `archive_card`, mesmo com `agentic_execution` e `auto_advance` ligados; handoff só é produzido quando o passo executado era o último no despacho (`produce_handoff` persistido no run), mesmo que a cadeia seja editada durante o job; falha e cancelamento mantêm o comportamento atual. A marca isolada é limpa em todo estado terminal e nas ações que redefinem a execução.
+
+**200** `TaskCardRead` (com `status` `running`, `queued`, `waiting_slot`, `waiting_clone` ou `failed`). Falhas síncronas do despacho — handoff de entrada ausente no passo 0, harness ausente ou perfil de modelo indecifrável — retornam `200` com o card em `failed`, `last_error` preenchido e a marca isolada limpa.
+
+**404** `not_found` · **409** `card_not_restartable` | `card_busy` | `chain_changed` | `step_not_runnable` | `delivery_archived` · **422** body inválido.
 
 ---
 
@@ -101,11 +128,11 @@ Interrompe o agente em execução no passo e o restante da cadeia.
 
 ## Rotas existentes (FR-015)
 
-- `POST /cards/{id}/retry`: inalterada no contrato; passa a zerar `resume_step_index` (cadeia inteira).
-- `POST /cards/{id}/cancel`: inalterada; zera `resume_step_index`.
-- `POST /cards/{id}/move`: inalterada; zera `resume_step_index`.
-- `GET /cards/{id}/runs`: inalterada; os jobs de reinício aparecem como jobs novos, só com os passos `N..fim`.
-- `TaskCardRead` ganha `resume_step_index: int | null`.
+- `POST /cards/{id}/retry`: inalterada no contrato; passa a zerar `resume_step_index` (cadeia inteira) e a execução isolada pendente.
+- `POST /cards/{id}/cancel`: inalterada; zera `resume_step_index` e a execução isolada pendente.
+- `POST /cards/{id}/move`: inalterada; zera `resume_step_index` e a execução isolada pendente.
+- `GET /cards/{id}/runs`: inalterada; os jobs de reinício aparecem como jobs novos, só com os passos `N..fim`; `AgentRunRead` ganha `isolated: bool`.
+- `TaskCardRead` ganha `resume_step_index: int | null`; `CardChainRead` ganha `isolated_step_index: int | null`.
 
 ---
 

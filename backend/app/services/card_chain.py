@@ -181,6 +181,7 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, co
         card_status=card.status,
         current_job_id=card.current_job_id,
         resume_step_index=card.resume_step_index,
+        isolated_step_index=card.isolated_step_index,
         steps=items,
     )
 
@@ -237,6 +238,20 @@ async def validate_stop(
     if not can_stop(card, valid_run(steps, latest, step_index)):
         raise AgentNotRunningError(AGENT_NOT_RUNNING)
     return steps, latest
+
+
+def validate_isolated_resume(
+    steps: list[PipelineStep], latest: LatestRuns, step_index: int, agent_id: uuid.UUID | None
+) -> None:
+    """Re-checks a queued Play when dispatched: the step must still hold the agent requested.
+
+    `latest` is kept for symmetry with `validate_resume`; the Play request itself stores the agent,
+    so a changed agent is caught directly without relying on the latest run.
+    """
+    del latest
+    if agent_id is None:
+        raise ChainChangedError(CHAIN_CHANGED)
+    _ensure_step(steps, step_index, agent_id)
 
 
 def validate_resume(steps: list[PipelineStep], latest: LatestRuns, start: int) -> None:

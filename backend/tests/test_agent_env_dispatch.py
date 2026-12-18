@@ -271,3 +271,24 @@ def test_card_step_with_cloud_default_anthropic_profile_omits_base_url(client: T
     assert step["model"] == "claude-sonnet-4-6"
     assert step["agent_env"] == {"ANTHROPIC_AUTH_TOKEN": SENTINEL}
     assert "ANTHROPIC_BASE_URL" not in step["agent_env"]
+
+
+def test_play_with_an_undecryptable_profile_fails_and_clears_the_mark(client: TestClient) -> None:
+    from tests.conftest import set_card
+
+    model_id = make_model()
+    project = make_project(client)
+    card = doing_card(client, project, model_id)
+    set_card(card["id"], column="doing", status="failed")
+    agent_id = client.get(f"/api/v1/cards/{card['id']}/chain").json()["steps"][0]["agent_id"]
+    break_token()
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        response = client.post(f"/api/v1/cards/{card['id']}/steps/0/run", json={"agent_id": agent_id})
+        assert response.status_code == 200, response.text
+        assert sync_runner(runner) == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["status"] == "failed" and stored["current_job_id"] is None
+    assert stored["last_error"].startswith(GENERIC)
+    chain = client.get(f"/api/v1/cards/{card['id']}/chain").json()
+    assert chain["isolated_step_index"] is None

@@ -213,6 +213,16 @@ async def restart_card_step(
     return await orchestrator.restart_step(session, card, step_index, data.agent_id, requested_by=user.id)
 
 
+@router.post("/cards/{card_id}/steps/{step_index}/run", response_model=TaskCardRead)
+async def run_card_step(
+    card_id: uuid.UUID, step_index: int, data: StepActionRequest, session: SessionDep, user: CurrentUserDep
+) -> TaskCard:
+    """Runs only this agent of the chain (Play), regardless of the card's agentic flag."""
+    card = await _get_active_card(session, card_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id)
+    return await orchestrator.run_step(session, card, step_index, data.agent_id, requested_by=user.id)
+
+
 @router.post("/cards/{card_id}/steps/{step_index}/stop", response_model=TaskCardRead)
 async def stop_card_step(card_id: uuid.UUID, step_index: int, data: StepActionRequest, session: SessionDep) -> TaskCard:
     """Stops the running agent; the following agents of the chain do not run."""
