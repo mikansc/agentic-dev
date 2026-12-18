@@ -240,6 +240,20 @@ async def validate_stop(
     return steps, latest
 
 
+def validate_isolated_resume(
+    steps: list[PipelineStep], latest: LatestRuns, step_index: int, agent_id: uuid.UUID | None
+) -> None:
+    """Re-checks a queued Play when dispatched: the step must still hold the agent requested.
+
+    `latest` is kept for symmetry with `validate_resume`; the Play request itself stores the agent,
+    so a changed agent is caught directly without relying on the latest run.
+    """
+    del latest
+    if agent_id is None:
+        raise ChainChangedError(CHAIN_CHANGED)
+    _ensure_step(steps, step_index, agent_id)
+
+
 def validate_resume(steps: list[PipelineStep], latest: LatestRuns, start: int) -> None:
     """Re-checks a queued restart when it is finally dispatched: the chain may have changed meanwhile.
 

@@ -481,3 +481,112 @@ def test_epic_card_retry_and_restart_return_409(client: TestClient) -> None:
     restarted = _restart(client, card["id"], 0, agents[0]["id"])
     assert restarted.status_code == 409, restarted.text
     assert restarted.json()["code"] == "epic_card_agent_forbidden"
+
+
+# ---------- Play: run one agent ----------
+
+
+def _play(client: TestClient, card_id: str, step: int, agent_id: str, **kwargs: Any) -> Any:
+    return client.post(f"{API}/cards/{card_id}/steps/{step}/run", json={"agent_id": agent_id}, **kwargs)
+
+
+def _play_ready(client: TestClient) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    """Planner succeeded, Coder not run yet, card failed: Coder is runnable on its own."""
+    project = make_project(client)
+    agents = make_chain(client, project["id"])
+    card = chain_card(client, project["id"], "failed")
+    add_card_run(card, 0, agents[0]["id"], "success", output="the plan")
+    return project, agents, card
+
+
+def test_play_dispatches_a_single_step_with_the_previous_output_and_isolated_runs(client: TestClient) -> None:
+    project, agents, card = _play_ready(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        response = _play(client, card["id"], 1, agents[1]["id"])
+        assert response.status_code == 200, response.text
+        played = response.json()
+        assert played["status"] == "running"
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "JOB_DISPATCH" and dispatch["job_id"] == played["current_job_id"]
+        assert [(s["step_index"], s["name"], s["agent_id"]) for s in dispatch["steps"]] == [
+            (1, "Coder", agents[1]["id"])
+        ]
+        assert dispatch["previous_output"] == "the plan"
+        _sync(runner)
+
+    chain = client.get(f"{API}/cards/{card['id']}/chain").json()
+    assert chain["isolated_step_index"] == 1
+    new_runs = [r for r in _runs(client, card["id"]) if r["job_id"] == played["current_job_id"]]
+    assert len(new_runs) == 1
+    assert (new_runs[0]["step_index"], new_runs[0]["isolated"]) == (1, True)
+    assert _retry_of(played["current_job_id"]) == {1: None}
+
+
+def test_play_step_zero_and_missing_previous_success_send_no_input(client: TestClient) -> None:
+    project = make_project(client)
+    agents = make_chain(client, project["id"])
+    card = chain_card(client, project["id"], "failed")
+    add_card_run(card, 0, agents[0]["id"], "failed", output="broken")
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        assert _play(client, card["id"], 1, agents[1]["id"]).status_code == 200
+        assert runner.receive_json()["previous_output"] is None
+        _sync(runner)
+
+
+def test_play_step_zero_sends_no_previous_output_even_when_chained(client: TestClient) -> None:
+    project = make_project(client)
+    agents = make_chain(client, project["id"])
+    card = chain_card(client, project["id"], "failed")
+    add_card_run(card, 0, agents[0]["id"], "cancelled")
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        assert _play(client, card["id"], 0, agents[0]["id"]).status_code == 200
+        dispatch = runner.receive_json()
+        assert [s["step_index"] for s in dispatch["steps"]] == [0]
+        assert dispatch["previous_output"] is None
+        _sync(runner)
+
+
+@pytest.mark.parametrize(
+    ("setup", "step", "agent", "code"),
+    [
+        ({"is_archived": True}, 1, 1, "card_not_restartable"),
+        ({"status": "running"}, 1, 1, "card_busy"),
+        ({"status": "queued"}, 1, 1, "card_busy"),
+        ({"status": "waiting_slot"}, 1, 1, "card_busy"),
+        ({"status": "waiting_clone"}, 1, 1, "card_busy"),
+        ({}, 1, 2, "chain_changed"),
+        ({}, 5, 1, "chain_changed"),
+        ({}, 0, 0, "step_not_runnable"),
+    ],
+)
+def test_play_conflicts_leave_the_card_unchanged(
+    client: TestClient, setup: dict[str, Any], step: int, agent: int, code: str
+) -> None:
+    _, agents, card = _play_ready(client)
+    if setup:
+        set_card(card["id"], **setup)
+    before = _card(client, card["id"])
+    runs_before = _runs(client, card["id"])
+    response = _play(client, card["id"], step, agents[agent]["id"])
+    assert response.status_code == 409 and response.json()["code"] == code, response.text
+    assert _card(client, card["id"]) == before
+    assert _runs(client, card["id"]) == runs_before
+
+
+def test_play_epic_card_and_read_only_token_are_refused(client: TestClient) -> None:
+    project, agents, card = _play_ready(client)
+    set_card(card["id"], type="epic")
+    response = _play(client, card["id"], 1, agents[1]["id"])
+    assert response.status_code == 409 and response.json()["code"] == "epic_card_agent_forbidden"
+    set_card(card["id"], type="task")
+    _, token = issue(scope="read")
+    assert _play(client, card["id"], 1, agents[1]["id"], headers=bearer(token)).status_code == 403
+
+
+def test_play_body_is_validated(client: TestClient) -> None:
+    _, _, card = _play_ready(client)
+    assert client.post(f"{API}/cards/{card['id']}/steps/1/run", json={}).status_code == 422
+    assert client.post(f"{API}/cards/{card['id']}/steps/1/run", json={"agent_id": "x"}).status_code == 422
