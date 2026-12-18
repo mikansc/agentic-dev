@@ -1265,6 +1265,9 @@ class Orchestrator:
         card.queued_at = None
         card.auto_resume_pending = False
         card.branch_name = card.branch_name or branch_name_for(card)
+        produce_handoff = (
+            column is not None and column.handoff_produces and (not isolated or start_index == len(steps) - 1)
+        )
         runs = self._pending_runs(
             card.project_id,
             job_id,
@@ -1274,6 +1277,7 @@ class Orchestrator:
             card_id=card.id,
             board=card.board,
             isolated=isolated,
+            produce_handoff=produce_handoff,
         )
         # Only the chain's first agent gets the handoff; a restart from step N > 0 does not run it (R7).
         if handoff is not None and start_index == 0 and runs:
@@ -1310,9 +1314,7 @@ class Orchestrator:
             actions=actions,
             epic=await self._dispatch_epic(session, card, epic),
             previous_output=previous_output,
-            produce_handoff=column is not None
-            and column.handoff_produces
-            and (not isolated or start_index == len(steps) - 1),
+            produce_handoff=produce_handoff,
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
             setup_command=project.worktree_setup_command,
         )
@@ -2139,11 +2141,14 @@ class Orchestrator:
         epic_id: uuid.UUID | None = None,
         board: KanbanBoard | None = None,
         isolated: bool = False,
+        produce_handoff: bool = False,
     ) -> list[AgentRun]:
         """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs.
 
         The board is assigned (not just its id) so the first broadcast already carries its prefix and name (D12).
+        `produce_handoff` is stored on the run that ends the dispatched chain (the last spec).
         """
+        last_step_index = specs[-1].step_index if specs else -1
         return [
             AgentRun(
                 id=uuid.uuid4(),
@@ -2176,6 +2181,7 @@ class Orchestrator:
                 warnings=[],
                 status=AgentRunStatus.PENDING,
                 isolated=isolated,
+                produce_handoff=produce_handoff and spec.step_index == last_step_index,
             )
             for spec in specs
         ]
@@ -2384,12 +2390,22 @@ class Orchestrator:
         await self.drain_queue(conn.owner_id)
 
     async def _finish_card_job(self, conn: RunnerConnection, msg: JobFinished) -> None:
-        if msg.job_id is not None:
-            conn.active_jobs.pop(msg.job_id, None)
-            self._log_seq.pop(msg.job_id, None)
-            self._log_meta.pop(msg.job_id, None)
-            self._draining_log_jobs.pop(msg.job_id, None)
-            await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
+        job_id = msg.job_id
+        if job_id is None:
+            # Older runners may omit `job_id` on JOB_FINISHED: the card's current job still identifies it.
+            async with db.session() as lookup:
+                current_card = await lookup.get(TaskCard, msg.task_id)
+                job_id = (
+                    current_card.current_job_id
+                    if current_card is not None and current_card.status == CardStatus.RUNNING
+                    else None
+                )
+        if job_id is not None:
+            conn.active_jobs.pop(job_id, None)
+            self._log_seq.pop(job_id, None)
+            self._log_meta.pop(job_id, None)
+            self._draining_log_jobs.pop(job_id, None)
+            await self._close_runs_of_job(job_id, msg.error or msg.status)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
             if card is None:
@@ -2439,26 +2455,26 @@ class Orchestrator:
 
             column = await board_service.find_column(session, card.board_id, card.column)
             all_runs: list[AgentRun] = []
-            if msg.job_id is not None:
+            if job_id is not None:
                 # Filtered in Python: an unset JSON column may hold JSON null rather than SQL NULL.
                 all_runs = list(
                     (
                         await session.scalars(
                             select(AgentRun)
                             .options(selectinload(AgentRun.usage), selectinload(AgentRun.consumed_handoff))
-                            .where(AgentRun.job_id == msg.job_id)
+                            .where(AgentRun.job_id == job_id)
                             .order_by(AgentRun.step_index.desc())
                         )
                     ).all()
                 )
             last_run = all_runs[0] if all_runs else None
-            isolated = any(r.isolated for r in all_runs)
-            if column is not None and column.handoff_produces and msg.job_id is not None and (
-                not isolated
-                or (
-                    last_run is not None
-                    and last_run.step_index == len(await board_service.get_column_steps(session, card.board_id, card.column)) - 1
-                )
+            # A Play is also recognized by the card mark when no runs could be loaded (legacy JOB_FINISHED
+            # without `job_id`), so it never advances or archives the card (D5).
+            isolated = any(r.isolated for r in all_runs) or card.isolated_step_index is not None
+            # The handoff follows the `produce_handoff` decision persisted on the dispatched run, matching
+            # the dispatch snapshot even if the chain was edited while the job ran.
+            if column is not None and column.handoff_produces and job_id is not None and (
+                not isolated or (last_run is not None and last_run.produce_handoff)
             ):
                 # Before the auto-advance below, so the next column already finds it (feature 027, R4).
                 produced = next((r for r in all_runs if r.produced_handoff is not None), None)

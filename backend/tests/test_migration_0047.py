@@ -1,4 +1,4 @@
-"""0047 adds the isolated Play mark on cards and the `isolated` flag on runs."""
+"""0047 adds the isolated Play mark on cards and the `isolated`/`produce_handoff` flags on runs."""
 
 import sqlite3
 import uuid
@@ -48,6 +48,7 @@ def test_upgrade_adds_columns_defaults_and_downgrade_drops_them(tmp_path: Path) 
 
     assert not (_columns(db, "task_cards") & {"isolated_step_index", "isolated_agent_id"})
     assert "isolated" not in _columns(db, "agent_runs")
+    assert "produce_handoff" not in _columns(db, "agent_runs")
 
     command.upgrade(cfg, "0047")
 
@@ -58,22 +59,28 @@ def test_upgrade_adds_columns_defaults_and_downgrade_drops_them(tmp_path: Path) 
         assert conn.execute(
             "SELECT isolated_step_index, isolated_agent_id FROM task_cards WHERE id = ?", (card,)
         ).fetchone() == (None, None)
-        # New column is NOT NULL with server_default false, including for existing runs.
+        # New columns are NOT NULL with server_default false, including for existing runs.
         run_cols = {row[1]: row for row in conn.execute("PRAGMA table_info(agent_runs)")}
         assert run_cols["isolated"][3] == 1
-        assert conn.execute("SELECT isolated FROM agent_runs WHERE id = ?", (run,)).fetchone() == (0,)
+        assert run_cols["produce_handoff"][3] == 1
+        assert conn.execute(
+            "SELECT isolated, produce_handoff FROM agent_runs WHERE id = ?", (run,)
+        ).fetchone() == (0, 0)
         agent = _id()
         conn.execute(
             "UPDATE task_cards SET isolated_step_index = 1, isolated_agent_id = ? WHERE id = ?", (agent, card)
         )
-        conn.execute("UPDATE agent_runs SET isolated = 1 WHERE id = ?", (run,))
+        conn.execute("UPDATE agent_runs SET isolated = 1, produce_handoff = 1 WHERE id = ?", (run,))
         conn.commit()
         assert conn.execute(
             "SELECT isolated_step_index, isolated_agent_id FROM task_cards WHERE id = ?", (card,)
         ).fetchone() == (1, agent)
-        assert conn.execute("SELECT isolated FROM agent_runs WHERE id = ?", (run,)).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT isolated, produce_handoff FROM agent_runs WHERE id = ?", (run,)
+        ).fetchone() == (1, 1)
 
     command.downgrade(cfg, "0046")
 
     assert not (_columns(db, "task_cards") & {"isolated_step_index", "isolated_agent_id"})
     assert "isolated" not in _columns(db, "agent_runs")
+    assert "produce_handoff" not in _columns(db, "agent_runs")

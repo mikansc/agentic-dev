@@ -911,3 +911,44 @@ def test_ended_play_reports_clear_the_isolated_mark(
     assert stored["status"] == card_status
     chain = client.get(f"{API}/cards/{card['id']}/chain").json()
     assert chain["isolated_step_index"] is None
+
+
+def test_play_success_without_job_id_neither_archives_nor_advances(client: TestClient) -> None:
+    """A legacy JOB_FINISHED without `job_id` still recognizes the Play and keeps D5 (R2)."""
+    project = make_project(client)
+    (agent,) = make_chain(client, project["id"], ("Deployer",), column="production")
+    card = chain_card(client, project["id"], "failed")
+    set_card(card["id"], column="production", agentic_execution=True)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        played = _play(client, card["id"], 0, agent["id"])
+        assert played.status_code == 200, played.text
+        job = runner.receive_json()
+        assert job["type"] == "JOB_DISPATCH"
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "status": "success"})
+        assert sync_runner(runner) == []
+    stored = _card(client, card["id"])
+    assert (stored["column"], stored["status"], stored["is_archived"]) == (
+        "production",
+        "ready_for_review",
+        False,
+    )
+    assert client.get(f"{API}/cards/{card['id']}/chain").json()["isolated_step_index"] is None
+
+
+def test_play_success_without_job_id_does_not_auto_advance(client: TestClient) -> None:
+    project = make_project(client)
+    agents = make_chain(client, project["id"], ("Planner",), auto_advance=True)
+    card = chain_card(client, project["id"], "failed")
+    set_card(card["id"], column="doing", agentic_execution=True)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        played = _play(client, card["id"], 0, agents[0]["id"])
+        assert played.status_code == 200, played.text
+        job = runner.receive_json()
+        assert job["type"] == "JOB_DISPATCH"
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "status": "success"})
+        assert sync_runner(runner) == []
+    stored = _card(client, card["id"])
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+    assert client.get(f"{API}/cards/{card['id']}/chain").json()["isolated_step_index"] is None

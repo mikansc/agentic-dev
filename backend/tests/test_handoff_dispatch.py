@@ -1002,3 +1002,71 @@ def test_play_of_the_last_step_with_invalid_handoff_fails_the_card_and_clears_th
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert stored["status"] == "failed" and stored["last_error"].startswith("Invalid handoff:")
     assert client.get(f"/api/v1/cards/{card['id']}/chain").json()["isolated_step_index"] is None
+
+
+def test_play_last_step_keeps_handoff_when_the_chain_grows_during_the_job(client: TestClient) -> None:
+    """The handoff decision is the dispatch snapshot, not the chain read at the end (R1)."""
+    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    set_card(card["id"], column="doing", status="failed")
+    before = client.get(f"/api/v1/cards/{card['id']}/chain").json()["steps"]
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 1)
+        assert played["status"] == "running"
+        [dispatch] = sent
+        assert dispatch["produce_handoff"] is True
+        third = make_agent(client, project["id"], name="Third")
+        steps = [{"agent_id": s["agent_id"], "chain_previous": s["chain_previous"]} for s in before]
+        steps.append({"agent_id": third["id"], "chain_previous": True})
+        set_column_pipelines(client, project["id"], {"doing": (steps, False)})
+        _finish(runner, card, dispatch, handoff=CONTENT)
+    assert _versions(card["id"]) == [("doing", 1, "agent")]
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+
+
+def test_play_middle_step_ignores_handoff_when_the_chain_shrinks_during_the_job(client: TestClient) -> None:
+    """A middle-step Play does not normalize plain output as handoff if it becomes the last step (R1)."""
+    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    set_card(card["id"], column="doing", status="failed")
+    first_two = client.get(f"/api/v1/cards/{card['id']}/chain").json()["steps"]
+    third = make_agent(client, project["id"], name="Third")
+    steps = [{"agent_id": s["agent_id"], "chain_previous": s["chain_previous"]} for s in first_two]
+    steps.append({"agent_id": third["id"], "chain_previous": True})
+    set_column_pipelines(client, project["id"], {"doing": (steps, False)})
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 1)
+        assert played["status"] == "running"
+        [dispatch] = sent
+        assert dispatch["produce_handoff"] is False
+        set_column_pipelines(client, project["id"], {"doing": (steps[:2], False)})
+        _finish(runner, card, dispatch, handoff=None, last_output="plain output")
+    assert _versions(card["id"]) == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+
+
+def test_play_last_step_produces_handoff_when_job_finished_omits_job_id(client: TestClient) -> None:
+    """A JOB_FINISHED without `job_id` still finds the card's current job runs for the Play (R2)."""
+    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    set_card(card["id"], column="doing", status="failed")
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 1)
+        assert played["status"] == "running"
+        [dispatch] = sent
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": dispatch["job_id"],
+                "step_index": 1,
+                "status": "success",
+                "output": "ok",
+                "handoff": CONTENT,
+            }
+        )
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "status": "success"})
+        sent = sync_runner(runner)
+    assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
+    assert _versions(card["id"]) == [("doing", 1, "agent")]
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+    assert client.get(f"/api/v1/cards/{card['id']}/chain").json()["isolated_step_index"] is None
