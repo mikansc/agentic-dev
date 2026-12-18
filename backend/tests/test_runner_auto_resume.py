@@ -12,11 +12,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from app.core.config import get_settings
-from app.models import CardStatus, Epic, TaskCard
+from app.models import AgentRun, CardStatus, Epic, TaskCard
 from app.models.mixins import utcnow
 from app.services.connection_manager import RunnerConnection
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
+    add_card_run,
     chain_card,
     get_user,
     make_agent,
@@ -197,6 +198,38 @@ def test_a_reconnecting_machine_dispatches_the_resumed_card(client: TestClient) 
 
     assert dispatch["task_id"] == card["id"]
     assert _card_state(client, card).status == CardStatus.RUNNING
+
+
+def test_the_automatic_resume_links_the_new_run_to_the_interrupted_one(client: TestClient) -> None:
+    from sqlalchemy import select
+
+    project = make_project(client)
+    dev = make_agent(client, project["id"], name="Dev", skills=[])
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    card = chain_card(client, project["id"], "runner_disconnected")
+    old_job = add_card_run(card, 0, dev["id"], "failed")
+    set_card(card["id"], requested_by_id=get_user().id, runner_disconnected_at=utcnow())
+
+    def run_ids(job_id: uuid.UUID) -> dict[int, uuid.UUID]:
+        async def work(session: Any) -> dict[int, uuid.UUID]:
+            rows = await session.scalars(select(AgentRun).where(AgentRun.job_id == job_id))
+            return {r.step_index: r.id for r in rows}
+
+        return run_db(work)
+
+    def retry_of(job_id: str) -> dict[int, uuid.UUID | None]:
+        async def work(session: Any) -> dict[int, uuid.UUID | None]:
+            rows = await session.scalars(select(AgentRun).where(AgentRun.job_id == uuid.UUID(job_id)))
+            return {r.step_index: r.retry_of_run_id for r in rows}
+
+        return run_db(work)
+
+    old = run_ids(old_job)
+    with runner_online(client, project) as runner:
+        [dispatch] = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+    # The resumed card runs "as a retry": its run points to the interrupted one of the same step.
+    assert dispatch["task_id"] == card["id"]
+    assert retry_of(dispatch["job_id"]) == {0: old[0]}
 
 
 def test_a_manual_retry_frees_the_card_from_the_automatic_limit(client: TestClient) -> None:

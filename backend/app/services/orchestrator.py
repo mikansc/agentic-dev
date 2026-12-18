@@ -506,20 +506,25 @@ class Orchestrator:
                         if isinstance(item, Epic)
                         else await self._card_required_harnesses(session, item)
                     )
+                    auto_resume = isinstance(item, TaskCard) and item.auto_resume_pending
                     if self.connections.dispatchable_runners(owner_id) and not self.connections.has_compatible_runner(
                         owner_id, harnesses
                     ):
                         if isinstance(item, Epic):
                             await self.dispatch_epic_job(session, item, inherit_slot=True)
                         else:
-                            await self.trigger_column(session, item, inherit_slot=True, origin="manual")
+                            await self.trigger_column(
+                                session, item, inherit_slot=True, retry=auto_resume, origin="manual"
+                            )
                         touched.add(item.project_id)
                         continue
                     if isinstance(item, TaskCard) and item.status == CardStatus.QUEUED:
                         # A queued card waits for a machine of the owner; one online without the project's
                         # clone makes it wait for the clone instead, through the same dispatch (D1, RF-02).
                         if self.connections.needs_clone(owner_id, item.project_id, harnesses=harnesses):
-                            await self.trigger_column(session, item, inherit_slot=True, origin="manual")
+                            await self.trigger_column(
+                                session, item, inherit_slot=True, retry=auto_resume, origin="manual"
+                            )
                             continue
                         if not self.connections.has_runner_for(owner_id, item.project_id, harnesses=harnesses):
                             continue
@@ -536,7 +541,9 @@ class Orchestrator:
                     else:
                         # The entry into the queue was already decided; draining does not re-evaluate
                         # the agentic flag (D17).
-                        await self.trigger_column(session, item, inherit_slot=True, origin="manual")
+                        await self.trigger_column(
+                            session, item, inherit_slot=True, retry=auto_resume, origin="manual"
+                        )
                     touched.add(item.project_id)
                 # Every slot is busy: cards of this owner in a project with a serving machine online now
                 # wait for a slot, keeping their place (research R19). Others stay `queued`.
@@ -611,6 +618,7 @@ class Orchestrator:
         card.last_error = None
         card.resume_step_index = None
         card.queued_at = None
+        card.auto_resume_pending = False
 
     async def move_card(
         self,
@@ -788,6 +796,7 @@ class Orchestrator:
         card.current_runner_protocol_version = None
         card.resume_step_index = None
         card.queued_at = None
+        card.auto_resume_pending = False
         await session.commit()
         await self.broadcast_card(card)
         if was_waiting:
@@ -1203,6 +1212,7 @@ class Orchestrator:
         card.last_error = None
         card.resume_step_index = None
         card.queued_at = None
+        card.auto_resume_pending = False
         card.branch_name = card.branch_name or branch_name_for(card)
         runs = self._pending_runs(
             card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board=card.board
@@ -1537,6 +1547,7 @@ class Orchestrator:
         card.current_runner_protocol_version = None
         card.last_error = error
         card.runner_disconnected_at = utcnow()
+        card.auto_resume_pending = False
 
     async def auto_resume_cards(self, conn: RunnerConnection) -> int:
         """Requeues the owner's recent `runner_disconnected` cards when one of their machines reconnects.
@@ -1592,6 +1603,7 @@ class Orchestrator:
                 card.current_runner_id = None
                 card.current_runner_protocol_version = None
                 card.queued_at = now
+                card.auto_resume_pending = True
                 resumed.append(card)
             if resumed:
                 await session.commit()

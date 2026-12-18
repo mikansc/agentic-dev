@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import inspect
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -92,6 +92,8 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     # that keeps dropping the same job stops being retried without the user's intervention.
     auto_resume_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     auto_resume_window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Set while an automatic resume waits in the queue: its drain dispatch links the new runs as a retry.
+    auto_resume_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     # Always loaded with the card: its readable key needs the board prefix.
     board: Mapped["KanbanBoard"] = relationship(lazy="joined", innerjoin=True)
