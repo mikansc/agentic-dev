@@ -306,6 +306,28 @@ async def test_flush_without_a_worker_respects_the_deadline() -> None:
         await writer.stop()
 
 
+def test_final_logs_of_a_cancelled_job_are_persisted(client: TestClient) -> None:
+    """The runner's final buffered log after JOB_CANCEL must reach the history (issue #360, R2)."""
+
+    with running_card(client) as (_, card, runner):
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json(
+            {"type": "LOG_STREAM", "task_id": card["id"], "job_id": job_id, "stream": "stdout", "chunk": "before\n"}
+        )
+        response = client.post(f"/api/v1/cards/{card['id']}/cancel")
+        assert response.status_code == 200, response.text
+        assert runner.receive_json() == {"type": "JOB_CANCEL", "task_id": card["id"], "job_id": job_id}
+        runner.send_json(
+            {"type": "LOG_STREAM", "task_id": card["id"], "job_id": job_id, "stream": "stdout", "chunk": "final\n"}
+        )
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "cancelled"})
+        runner.send_json({"type": "HEARTBEAT"})
+        assert runner.receive_json() == {"type": "HEARTBEAT_ACK"}
+
+    logs = client.get(f"/api/v1/cards/{card['id']}/logs").json()
+    assert [entry["chunk"] for entry in logs] == ["before\n", "final\n"]
+
+
 # ---------- through the runner WebSocket ----------
 
 
