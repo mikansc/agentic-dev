@@ -14,7 +14,7 @@ import {
   TEMPLATES_PATH,
 } from '../../routes/paths';
 import { api } from '../../services/api';
-import { Backdrop, Dialog, ListboxOption, Text } from '../ui';
+import { Backdrop, Dialog, Listbox, Text, type ListboxItem } from '../ui';
 import { useShell } from './ShellContext';
 
 interface PaletteItem {
@@ -37,19 +37,11 @@ const Search = styled.input`
   outline: none;
 `;
 
-const List = styled.ul`
-  list-style: none;
-  margin: 0;
-  padding: ${({ theme }) => theme.space(1)};
-  max-height: 320px;
-  overflow-y: auto;
-`;
-
 const Hint = styled(Text).attrs({ $size: 'sm', $tone: 'muted', $truncate: true })``;
 
 const Kind = styled(Text).attrs({ $size: 'xs', $tone: 'muted' })``;
 
-const Empty = styled(Text).attrs({ as: 'li', $tone: 'muted', $size: 'md' })`
+const Empty = styled(Text).attrs({ as: 'p', $tone: 'muted', $size: 'md' })`
   display: block;
   padding: ${({ theme }) => theme.space(3)};
 `;
@@ -77,7 +69,7 @@ const LIST_ID = 'command-palette-list';
 const optionId = (index: number) => `command-palette-option-${index}`;
 
 function normalize(value: string): string {
-  return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return value.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
 /**
@@ -155,6 +147,19 @@ export function CommandPalette({ open, onClose }: Props) {
     }
   };
 
+  const hasResults = filtered.length > 0;
+  const options: ListboxItem[] = filtered.map((item, index) => ({
+    value: item.id,
+    id: optionId(index),
+    content: (
+      <>
+        <span>{item.label}</span>
+        {item.kind !== 'action' && item.hint && <Hint>{item.hint}</Hint>}
+        {item.kind === 'action' && <Kind>comando</Kind>}
+      </>
+    ),
+  }));
+
   return (
     <Backdrop $placement="top" onMouseDown={onClose}>
       <Dialog
@@ -169,8 +174,8 @@ export function CommandPalette({ open, onClose }: Props) {
           ref={inputRef}
           role="combobox"
           aria-expanded="true"
-          aria-controls={LIST_ID}
-          aria-activedescendant={filtered.length > 0 ? optionId(active) : undefined}
+          aria-controls={hasResults ? LIST_ID : undefined}
+          aria-activedescendant={hasResults ? optionId(active) : undefined}
           value={query}
           placeholder="Ir para um projeto ou rodar um comando…"
           aria-label="Buscar e executar comandos"
@@ -179,31 +184,21 @@ export function CommandPalette({ open, onClose }: Props) {
             setActive(0);
           }}
         />
-        <List id={LIST_ID} role="listbox" aria-label="Resultados">
-          {filtered.length === 0 ? (
-            <Empty>Nada encontrado</Empty>
-          ) : (
-            filtered.map((item, index) => (
-              <ListboxOption
-                as="li"
-                key={item.id}
-                id={optionId(index)}
-                role="option"
-                aria-selected={index === active}
-                $active={index === active}
-                onMouseEnter={() => setActive(index)}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  choose(item);
-                }}
-              >
-                <span>{item.label}</span>
-                {item.kind !== 'action' && item.hint && <Hint>{item.hint}</Hint>}
-                {item.kind === 'action' && <Kind>comando</Kind>}
-              </ListboxOption>
-            ))
-          )}
-        </List>
+        {hasResults ? (
+          <Listbox
+            id={LIST_ID}
+            aria-label="Resultados"
+            variant="menu"
+            options={options}
+            activeIndex={active}
+            onActiveIndexChange={setActive}
+            onChange={(id) => choose(filtered.find((item) => item.id === id))}
+            $maxHeight={320}
+            $padding={1}
+          />
+        ) : (
+          <Empty role="status">Nada encontrado</Empty>
+        )}
       </Dialog>
     </Backdrop>
   );
