@@ -146,13 +146,15 @@ export function draftToDefinition(draft: TemplateDraft): TemplateDefinition {
       required: parameter.required,
       default:
         parameter.type === 'boolean'
-          ? parameter.default === true
+          ? typeof parameter.default === 'boolean'
+            ? parameter.default
+            : null
           : typeof parameter.default === 'string' && parameter.default !== ''
             ? parameter.default
             : null,
       options: parameter.type === 'select' ? parseOptions(parameter.options) : null,
     })),
-    files: Object.fromEntries(draft.files.map((file) => [file.path, file.content])),
+    files: Object.fromEntries(draft.files.map((file) => [file.path.trim(), file.content])),
     project_defaults: {
       default_branch: draft.defaultBranch.trim(),
       worktree_setup_command: nullable(draft.worktreeSetupCommand),
@@ -198,12 +200,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Server-managed fields accepted at the root; they are dropped when the payload is rebuilt (D11). */
+const ROOT_FIELDS = new Set(['name', 'description', 'definition', 'id', 'is_builtin', 'created_at', 'updated_at']);
+const DEFINITION_FIELDS = new Set(['parameters', 'files', 'project_defaults']);
+const PROJECT_DEFAULTS_FIELDS = new Set(['default_branch', 'worktree_setup_command', 'adr_dir']);
+const PARAMETER_FIELDS = new Set(['name', 'type', 'label', 'description', 'required', 'default', 'options']);
+
+function unknownKeysError(record: Record<string, unknown>, allowed: ReadonlySet<string>, scope: string): string | null {
+  const unknown = Object.keys(record).filter((key) => !allowed.has(key));
+  if (unknown.length === 0) return null;
+  const fields = unknown.map((key) => `"${key}"`).join(', ');
+  return `Campo(s) desconhecido(s) ${scope}: ${fields}. Remova-os para continuar.`;
+}
+
 type ParameterParseResult = { parameter: TemplateParameterSpec } | { error: string };
 
 function parseParameterJson(item: unknown, index: number): ParameterParseResult {
   const label = `O parâmetro ${index + 1}`;
   if (!isRecord(item)) return { error: `${label} precisa ser um objeto.` };
   if (typeof item.name !== 'string') return { error: `${label} precisa ter "name" como texto.` };
+  const unknownParameterKey = unknownKeysError(item, PARAMETER_FIELDS, `no parâmetro "${item.name}"`);
+  if (unknownParameterKey) return { error: unknownParameterKey };
   if (item.type !== 'string' && item.type !== 'boolean' && item.type !== 'select') {
     return { error: `${label} precisa ter "type" igual a "string", "boolean" ou "select".` };
   }
@@ -226,6 +243,31 @@ function parseParameterJson(item: unknown, index: number): ParameterParseResult 
   ) {
     return { error: `As "options" do parâmetro "${item.name}" precisam ser uma lista de textos.` };
   }
+
+  const options = item.options === undefined || item.options === null ? null : (item.options as string[]);
+  if (item.type === 'select') {
+    if (!options || options.length === 0) {
+      return { error: `O parâmetro "${item.name}" do tipo "select" precisa ter "options" com ao menos uma opção.` };
+    }
+    if (item.default !== undefined && item.default !== null) {
+      if (typeof item.default !== 'string') {
+        return { error: `O "default" do parâmetro "${item.name}" precisa ser texto ou null.` };
+      }
+      if (!options.map((option) => option.trim()).includes(item.default)) {
+        return { error: `O "default" do parâmetro "${item.name}" precisa ser uma das "options".` };
+      }
+    }
+  } else if (options !== null) {
+    return { error: `As "options" do parâmetro "${item.name}" só são permitidas no tipo "select".` };
+  } else if (item.default !== undefined && item.default !== null) {
+    if (item.type === 'boolean' && typeof item.default !== 'boolean') {
+      return { error: `O "default" do parâmetro "${item.name}" precisa ser booleano ou null.` };
+    }
+    if (item.type === 'string' && typeof item.default !== 'string') {
+      return { error: `O "default" do parâmetro "${item.name}" precisa ser texto ou null.` };
+    }
+  }
+
   return {
     parameter: {
       name: item.name,
@@ -246,8 +288,9 @@ type TemplateJsonParseResult =
 /**
  * Parses the raw JSON tab into the full create payload (D11, D14).
  *
- * Unknown fields sent by the server (`id`, `is_builtin`, timestamps) are discarded; shape errors are
- * reported inline and block the switch back to the assisted form.
+ * Server-managed fields at the root (`id`, `is_builtin`, timestamps) are accepted and discarded; any other
+ * unknown field is reported inline instead of being silently dropped, and blocks the switch back to the
+ * assisted form.
  */
 export function parseTemplateJson(text: string): TemplateJsonParseResult {
   const failure = (message: string): TemplateJsonParseResult => ({ ok: false, error: message });
@@ -261,6 +304,8 @@ export function parseTemplateJson(text: string): TemplateJsonParseResult {
   if (!isRecord(raw)) {
     return failure('O JSON precisa ser um objeto com "name", "description" e "definition".');
   }
+  const unknownRootKey = unknownKeysError(raw, ROOT_FIELDS, 'no JSON');
+  if (unknownRootKey) return failure(unknownRootKey);
   if (typeof raw.name !== 'string' || raw.name.trim() === '') {
     return failure('Informe o nome do template em "name".');
   }
@@ -270,6 +315,8 @@ export function parseTemplateJson(text: string): TemplateJsonParseResult {
   if (!isRecord(raw.definition)) {
     return failure('O campo "definition" precisa ser um objeto.');
   }
+  const unknownDefinitionKey = unknownKeysError(raw.definition, DEFINITION_FIELDS, 'em "definition"');
+  if (unknownDefinitionKey) return failure(unknownDefinitionKey);
 
   const parametersRaw = raw.definition.parameters ?? [];
   if (!Array.isArray(parametersRaw)) {
@@ -298,6 +345,12 @@ export function parseTemplateJson(text: string): TemplateJsonParseResult {
   if (!isRecord(defaultsRaw)) {
     return failure('"definition.project_defaults" precisa ser um objeto.');
   }
+  const unknownDefaultsKey = unknownKeysError(
+    defaultsRaw,
+    PROJECT_DEFAULTS_FIELDS,
+    'em "definition.project_defaults"',
+  );
+  if (unknownDefaultsKey) return failure(unknownDefaultsKey);
   const defaultBranch = defaultsRaw.default_branch ?? 'main';
   if (typeof defaultBranch !== 'string' || defaultBranch.trim() === '') {
     return failure('"definition.project_defaults.default_branch" precisa ser um texto não vazio.');

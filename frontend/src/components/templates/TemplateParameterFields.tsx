@@ -8,7 +8,6 @@ import {
   Label,
   Select,
   Stack,
-  SwitchField,
   Text,
   TextArea,
 } from '../ui';
@@ -85,7 +84,7 @@ export function TemplateParameterFields({ parameters, errors, onChange, onRemove
                     onChange={(event) =>
                       onChange(index, {
                         type: event.target.value as TemplateParameterType,
-                        default: event.target.value === 'boolean' ? false : '',
+                        default: null,
                       })
                     }
                   >
@@ -158,12 +157,24 @@ export function TemplateParameterFields({ parameters, errors, onChange, onRemove
             )}
 
             {parameter.type === 'boolean' && (
-              <SwitchField
-                label="Valor padrão"
-                description="Marcado significa verdadeiro quando o parâmetro não for informado."
-                checked={parameter.default === true}
-                onChange={(event) => onChange(index, { default: event.target.checked })}
-              />
+              <Stack $gap={1}>
+                <Label htmlFor={`${id}-default`}>Valor padrão</Label>
+                <Select
+                  id={`${id}-default`}
+                  value={parameter.default === null ? '' : parameter.default === true ? 'true' : 'false'}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    onChange(index, { default: value === '' ? null : value === 'true' });
+                  }}
+                >
+                  <option value="">Sem padrão</option>
+                  <option value="true">Verdadeiro</option>
+                  <option value="false">Falso</option>
+                </Select>
+                {errors[`param.${index}.default`] && (
+                  <ErrorText role="alert">{errors[`param.${index}.default`]}</ErrorText>
+                )}
+              </Stack>
             )}
 
             {parameter.type === 'string' && (
