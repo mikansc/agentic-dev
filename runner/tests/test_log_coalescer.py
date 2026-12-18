@@ -2,6 +2,9 @@
 
 import asyncio
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from agentic_runner.executor import Executor, LogCoalescer
 from tests.conftest import Recorder, card_job
@@ -38,6 +41,46 @@ async def test_size_limit_flushes_without_waiting() -> None:
     log.max_chars = 5
     await log("stdout", "12345")
     assert rec.of("LOG_STREAM")[0]["chunk"] == "12345"
+
+
+async def test_a_chunk_larger_than_the_limit_is_sent_whole() -> None:
+    """One parser chunk over `max_chars` still goes out at once, with no text lost or split mid-frame."""
+    rec = Recorder()
+    log = LogCoalescer(rec, {"job_id": "job-1"})
+    big = "x" * (log.max_chars + 1024)
+    await log("stdout", big)
+    assert [message["chunk"] for message in rec.of("LOG_STREAM")] == [big]
+
+
+async def test_cancelled_job_flushes_its_buffered_logs_before_the_result(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cancellation path still flushes the coalesced buffer before JOB_FINISHED(cancelled)."""
+    rec = Recorder()
+
+    async def cancelled_steps(
+        self: Executor,
+        job: dict[str, Any],
+        build_prompt: Any,
+        log: Any,
+        finish: Any = None,
+        *,
+        cwd: Path,
+    ) -> str:
+        await log("stdout", "buffered before cancel\n")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(Executor, "_run_steps", cancelled_steps)
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "true"}]))
+
+    kinds = [message["type"] for message in rec.messages]
+    buffered = [
+        index
+        for index, message in enumerate(rec.messages)
+        if message["type"] == "LOG_STREAM" and "buffered before cancel\n" in message["chunk"]
+    ]
+    assert len(buffered) == 1, rec.messages
+    finished = rec.of("JOB_FINISHED")[-1]
+    assert finished["status"] == "cancelled"
+    assert buffered[0] < kinds.index("JOB_FINISHED")
 
 
 async def test_timer_flushes_without_an_explicit_call() -> None:
