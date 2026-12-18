@@ -1,27 +1,34 @@
 """v15 reconnect grace: a lost card job survives a short disconnect and is claimed on reconnection.
 
-The runner process keeps the agent running when only the socket drops (deploy, sleep, Wi-Fi). These tests
-drive the orchestrator directly, with fake sessions, so the grace registry is exercised without a live
-WebSocket.
+The runner process keeps the agent running when only the socket drops (deploy, sleep, Wi-Fi). The first
+group drives the orchestrator directly, with fake sessions, so the grace registry is exercised without a
+live WebSocket; the integration group uses real /ws/runners sessions for the claim handshake.
 """
 
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings
 from app.models import CardStatus, TaskCard
 from app.models.enums import JobKind
-from app.services.connection_manager import ActiveJob, RunnerConnection
+from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.services.connection_manager import ActiveJob, RunnerConnection, manager
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
+    AGENT,
+    RUNNER_REPOS,
     add_card_run,
     chain_card,
     get_user,
     make_agent,
     make_project,
+    put_inline_pipeline,
     run_db,
     run_in_app,
     set_card,
@@ -268,3 +275,151 @@ def test_a_v14_runner_never_adopts_a_lost_job_even_if_it_lists_it(client: TestCl
     assert run_in_app(client, lambda _session: orchestrator.connections.add_runner(old)) is None
     assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id)) == 1
     assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+
+
+# ---------- real /ws/runners integration ----------
+
+
+def _wait_for(check: Callable[[], bool], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not met in time")
+
+
+def _setup_board(client: TestClient) -> tuple[dict[str, Any], dict[str, Any]]:
+    project = make_project(client)
+    put_inline_pipeline(client, project["id"], columns={"doing": {"agents": [AGENT]}})
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
+    return project, card
+
+
+def _register_ws(
+    ws: Any,
+    token: str,
+    *,
+    name: str = "dev-laptop",
+    protocol_version: int = RUNNER_PROTOCOL_VERSION,
+    session_id: str | None = None,
+    active_jobs: list[uuid.UUID] | None = None,
+) -> dict[str, Any]:
+    ws.send_json(
+        {
+            "type": "RUNNER_REGISTER",
+            "token": token,
+            "runner_name": name,
+            "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
+            "repos": RUNNER_REPOS.get(token, []),
+            "protocol_version": protocol_version,
+            "session_id": session_id,
+            "active_jobs": [str(job_id) for job_id in active_jobs or []],
+        }
+    )
+    reply = ws.receive_json()
+    assert reply["type"] == "RUNNER_REGISTERED", reply
+    assert ws.receive_json()["type"] == "WORKTREE_SYNC"
+    return reply
+
+
+def _connect_and_dispatch(client: TestClient, project: dict[str, Any], card: dict[str, Any]) -> uuid.UUID:
+    token = project["runner_token"]
+    with client.websocket_connect("/ws/runners") as runner:
+        _register_ws(runner, token, session_id="session-1")
+        assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).status_code == 200
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "JOB_DISPATCH"
+        job_id = uuid.UUID(dispatch["job_id"])
+    _wait_for(lambda: job_id in orchestrator._lost_jobs)
+    return job_id
+
+
+def test_a_v15_reconnection_over_the_websocket_reclaims_the_job(client: TestClient) -> None:
+    project, card = _setup_board(client)
+    token = project["runner_token"]
+    job_id = _connect_and_dispatch(client, project, card)
+    assert _status(card) == CardStatus.RUNNING
+
+    with client.websocket_connect("/ws/runners") as runner:
+        reply = _register_ws(runner, token, session_id="session-2", active_jobs=[job_id])
+        conn = manager.get_runner(uuid.UUID(reply["runner_id"]))
+        assert conn is not None
+        assert conn.active_jobs[job_id].task_id == uuid.UUID(card["id"])
+        assert job_id not in orchestrator._lost_jobs
+        assert _status(card) == CardStatus.RUNNING
+
+
+def test_a_v15_reconnection_without_the_job_over_the_websocket_fails_the_card(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "runner_auto_resume_max_attempts", 0)
+    project, card = _setup_board(client)
+    token = project["runner_token"]
+    job_id = _connect_and_dispatch(client, project, card)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        reply = _register_ws(runner, token, session_id="session-2")
+        conn = manager.get_runner(uuid.UUID(reply["runner_id"]))
+        assert conn is not None and conn.active_jobs == {}
+        # The machine came back and did not claim the job: expire_lost_jobs runs before on_runner_online.
+        assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+        assert job_id not in orchestrator._lost_jobs
+
+
+def test_expire_runs_before_auto_resume_on_a_v15_reconnection_over_the_websocket(client: TestClient) -> None:
+    project, card = _setup_board(client)
+    token = project["runner_token"]
+    old_job = _connect_and_dispatch(client, project, card)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        _register_ws(runner, token, session_id="session-2")
+        # Expire marks the card runner_disconnected first; on_runner_online then requeues and dispatches it.
+        dispatch = runner.receive_json()
+        assert dispatch["type"] == "JOB_DISPATCH"
+        assert dispatch["task_id"] == card["id"]
+        assert uuid.UUID(dispatch["job_id"]) != old_job
+        assert _status(card) == CardStatus.RUNNING
+
+
+def test_a_new_v15_session_replaces_the_live_one_and_keeps_the_job(client: TestClient) -> None:
+    project, card = _setup_board(client)
+    token = project["runner_token"]
+    with client.websocket_connect("/ws/runners") as old:
+        old_reply = _register_ws(old, token, session_id="old")
+        old_conn = manager.get_runner(uuid.UUID(old_reply["runner_id"]))
+        assert old_conn is not None
+        assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).status_code == 200
+        job_id = uuid.UUID(old.receive_json()["job_id"])
+        assert job_id in old_conn.active_jobs
+
+        with client.websocket_connect("/ws/runners") as new:
+            new_reply = _register_ws(new, token, session_id="new", active_jobs=[job_id])
+            with pytest.raises(WebSocketDisconnect) as closed:
+                old.receive_json()
+            assert closed.value.code == 1001
+            conn = manager.get_runner(uuid.UUID(new_reply["runner_id"]))
+            assert conn is not None
+            assert conn.session_id == "new"
+            assert job_id in conn.active_jobs
+            assert job_id not in old_conn.active_jobs
+            assert _status(card) == CardStatus.RUNNING
+            assert orchestrator._lost_jobs == {}
+
+
+def test_a_v14_registration_over_the_websocket_ignores_active_jobs(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "runner_auto_resume_max_attempts", 0)
+    project, card = _setup_board(client)
+    token = project["runner_token"]
+    job_id = _connect_and_dispatch(client, project, card)
+
+    with client.websocket_connect("/ws/runners") as old:
+        reply = _register_ws(old, token, protocol_version=14, session_id="v14", active_jobs=[job_id])
+        conn = manager.get_runner(uuid.UUID(reply["runner_id"]))
+        assert conn is not None
+        assert conn.claimed_jobs == []
+        assert job_id not in conn.active_jobs
+        assert _status(card) == CardStatus.RUNNER_DISCONNECTED
