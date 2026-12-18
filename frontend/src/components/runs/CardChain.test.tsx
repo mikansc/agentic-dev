@@ -26,7 +26,9 @@ function step(overrides: Partial<ChainStep> = {}): ChainStep {
     status: 'not_run',
     can_restart: false,
     can_stop: false,
+    can_run: false,
     restart_blocked_reason: 'previous_step_not_done',
+    run_blocked_reason: 'step_not_runnable',
     ...overrides,
   };
 }
@@ -39,6 +41,7 @@ function chain(steps: ChainStep[], overrides: Partial<Chain> = {}): Chain {
     card_status: 'failed',
     current_job_id: null,
     resume_step_index: null,
+    isolated_step_index: null,
     steps,
     ...overrides,
   };

@@ -236,6 +236,7 @@ describe('AppRoutes', () => {
       card_status: 'idle',
       current_job_id: null,
       resume_step_index: null,
+      isolated_step_index: null,
       steps: [],
     });
 
