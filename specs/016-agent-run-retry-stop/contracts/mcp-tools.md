@@ -10,7 +10,21 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 
 **Parâmetros**: `card_id: str`
 
-**Retorno**: corpo de `GET /cards/{card_id}/chain`, com `latest_run` resumido pelo mesmo `_run_view` de `list_card_runs` (saída truncada com a dica de UI existente).
+**Retorno**: corpo de `GET /cards/{card_id}/chain`, com `latest_run` resumido pelo mesmo `_run_view` de `list_card_runs` (saída truncada com a dica de UI existente). Expõe `can_run`, `run_blocked_reason` e `isolated_step_index` sem código novo no MCP.
+
+## `run_card_agent` (WRITE) — `kanban.py`
+
+**Descrição**: "Executa só este agente da cadeia do card (Play), com a configuração atual e independentemente da Execução Agêntica: os agentes anteriores e os seguintes não rodam. Só vale para passo que não rodou, foi pulado ou foi cancelado (`can_run` em `get_card_chain`) e com o card sem execução ativa; sem runner, o card fica na fila. Para reiniciar a partir deste agente e seguir até o fim da cadeia, use `restart_card_agent`; para rodar a cadeia inteira, use `run_card` ou `retry_card`. Cards type=epic nunca executam agentes (`conflito/epic_card_agent_forbidden`)."
+
+**Parâmetros**:
+
+| Nome | Tipo | Descrição |
+|---|---|---|
+| `card_id` | `str` | Card. |
+| `step_index` | `int ≥ 0` | Posição do agente na cadeia (de `get_card_chain`). |
+| `agent_id` | `str` | Agente esperado nessa posição (de `get_card_chain`); protege contra cadeia alterada. |
+
+**Retorno**: card (`TaskCardRead`). **Erros**: `conflito/card_busy`, `conflito/chain_changed`, `conflito/step_not_runnable`, `conflito/epic_card_agent_forbidden`, `conflito/card_not_restartable`, `conflito/delivery_archived`, `nao_encontrado`, `sem_permissao` (token `read`).
 
 ## `restart_card_agent` (WRITE) — `kanban.py`
 

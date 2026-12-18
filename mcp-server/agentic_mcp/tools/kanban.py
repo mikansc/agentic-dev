@@ -348,6 +348,27 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
+            "Executa só este agente da cadeia do card (Play), com a configuração atual e independentemente da "
+            "Execução Agêntica: os agentes anteriores e os seguintes não rodam. Só vale para passo que não rodou, "
+            "foi pulado ou foi cancelado (can_run em get_card_chain) e com o card sem execução ativa; sem runner, "
+            "o card fica na fila. Para reiniciar a partir deste agente e seguir até o fim da cadeia, use "
+            "restart_card_agent; para rodar a cadeia inteira, use run_card ou retry_card. Cards type=epic nunca "
+            "executam agentes (conflito/epic_card_agent_forbidden)."
+        ),
+    )
+    async def run_card_agent(
+        card_id: CardId, step_index: StepIndex, agent_id: ChainAgentId, project_id: CardProjectId = None
+    ) -> dict[str, Any]:
+        card_id = await resolve_card(client, card_id, project_id)
+        result: dict[str, Any] = await client.post(
+            f"/cards/{card_id}/steps/{step_index}/run", json={"agent_id": agent_id}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
             "Confirma a implantação de um card na coluna final do quadro (production) e o arquiva (sai do quadro). "
             "Só vale para cards na coluna final; nas demais, a resposta é conflito."
         ),

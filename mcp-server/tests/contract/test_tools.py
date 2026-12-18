@@ -66,6 +66,7 @@ KANBAN_TOOLS = {
     "archive_card",
     "restart_card_agent",
     "stop_card_agent",
+    "run_card_agent",
     "update_card_handoff",
 }
 CONFIG_TOOLS = {
@@ -471,6 +472,21 @@ KANBAN_CALLS = [
         "POST",
         f"/cards/{C}/steps/0/stop",
         body={"agent_id": A},
+    ),
+    Call(
+        "run_card_agent",
+        {"card_id": C, "step_index": 1, "agent_id": A},
+        "POST",
+        f"/cards/{C}/steps/1/run",
+        body={"agent_id": A},
+    ),
+    Call(
+        "run_card_agent",
+        {"card_id": "SPEC-7", "project_id": P, "step_index": 0, "agent_id": A},
+        "POST",
+        "/cards/c7/steps/0/run",
+        body={"agent_id": A},
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
     Call("get_card_handoff", {"card_id": C}, "GET", f"/cards/{C}/handoffs", response={"columns": []}),
     Call(
@@ -1048,8 +1064,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_66_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 66
+async def test_catalog_has_67_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 67
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1141,7 +1157,7 @@ async def test_use_case_and_user_story_indexes_are_consistent() -> None:
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
     catalog = await tools(mcp)
-    for name in ("restart_card_agent", "stop_card_agent"):
+    for name in ("restart_card_agent", "stop_card_agent", "run_card_agent"):
         schema = catalog[name].input_schema
         assert set(schema["required"]) == {"card_id", "step_index", "agent_id"}, name
         assert schema["properties"]["step_index"]["minimum"] == 0, name
@@ -1155,11 +1171,14 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
     chain = {
         "card_id": C,
         "card_status": "failed",
+        "isolated_step_index": 1,
         "steps": [
             {
                 "step_index": 0,
                 "agent_id": A,
                 "can_restart": True,
+                "can_run": False,
+                "run_blocked_reason": "step_not_runnable",
                 "latest_run": {
                     "job_id": "j",
                     "agent_snapshot": {"name": "Dev"},
@@ -1169,14 +1188,25 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
                     "outcome_reason": "blocked",
                 },
             },
-            {"step_index": 1, "agent_id": "a2", "can_restart": False, "latest_run": None},
+            {
+                "step_index": 1,
+                "agent_id": "a2",
+                "can_restart": False,
+                "can_run": True,
+                "run_blocked_reason": None,
+                "latest_run": None,
+            },
         ],
     }
     mock_api.respond(f"GET /cards/{C}/chain", chain)
     _, text = await call(mcp, "get_card_chain", {"card_id": C})
-    steps = json.loads(text)["steps"]
+    result = json.loads(text)
+    steps = result["steps"]
+    assert result["isolated_step_index"] == 1
     assert (steps[0]["latest_run"]["agent"], steps[0]["latest_run"]["response"]) == ("Dev", "ok")
     assert (steps[0]["latest_run"]["outcome"], steps[0]["latest_run"]["outcome_reason"]) == ("error", "blocked")
+    assert (steps[0]["can_run"], steps[0]["run_blocked_reason"]) == (False, "step_not_runnable")
+    assert (steps[1]["can_run"], steps[1]["run_blocked_reason"]) == (True, None)
     assert steps[1]["latest_run"] is None
 
 

@@ -608,7 +608,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 66 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 67 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -691,8 +691,8 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (66).** Distribuição por módulo: `read.py` (17), `boards.py` (1), `discover.py` (9),
-`epics.py` (10), `kanban.py` (13), `config.py` (8), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (67).** Distribuição por módulo: `read.py` (17), `boards.py` (1), `discover.py` (9),
+`epics.py` (10), `kanban.py` (14), `config.py` (8), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
@@ -710,8 +710,8 @@ migração `0039` têm `outcome = null`. Discover: `list_ideas`,
 chave e a flag desligada; sem ele, muda de coluna), `run_card` (executa a cadeia da coluna agora, com a flag
 ligada ou desligada, desde que o card não tenha execução ativa), `set_card_agentic_execution` (liga ou desliga
 a Execução Agêntica), `retry_card`, `cancel_card`,
-`archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do
-card), `update_card_handoff`. As
+`archive_card`, `run_card_agent`, `restart_card_agent`, `stop_card_agent` (executar, reexecutar ou parar um
+agente específico da cadeia do card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Notas: `list_notes` (ativas por padrão; aceita
 `archived` ou `all`, com filtros por projeto e paginação), `get_note`, `create_note`, `update_note`,
