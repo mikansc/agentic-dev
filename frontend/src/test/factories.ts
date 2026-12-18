@@ -188,6 +188,7 @@ export function makeRun(overrides: Partial<AgentRun> = {}): AgentRun {
     skills_called: [],
     warnings: [],
     status: 'pending',
+    isolated: false,
     error: null,
     started_at: null,
     finished_at: null,

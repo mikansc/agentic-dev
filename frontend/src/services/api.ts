@@ -429,6 +429,9 @@ export const api = {
   // Saves the current decision of a group (D9); `none` clears it, and the API answers null.
   saveAgentCallTriage: (projectId: string, body: AgentCallTriageWrite) =>
     data<AgentCallTriage | null>(http.put(`/projects/${projectId}/agent-call-groups/triage`, body)),
+  /** Runs only this step of the chain (Play, epic 76be5000, D2). */
+  runCardStep: (cardId: string, stepIndex: number, agentId: string) =>
+    data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/run`, { agent_id: agentId })),
   restartCardStep: (cardId: string, stepIndex: number, agentId: string) =>
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/restart`, { agent_id: agentId })),
   stopCardStep: (cardId: string, stepIndex: number, agentId: string) =>
