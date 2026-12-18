@@ -104,4 +104,22 @@ export default [
       'design-system/no-raw-css-tokens': 'off',
     },
   },
+  {
+    files: ['src/test/utils.tsx'],
+    rules: {
+      // Gate estrutural: test/utils só expõe os providers/helpers de renderização, nunca reexporta
+      // factories, errors ou location (importe direto de src/test/factories, src/test/errors e src/test/location).
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ExportAllDeclaration',
+          message: 'Não reexporte módulos em test/utils; importe diretamente de test/factories, test/errors ou test/location.',
+        },
+        {
+          selector: 'ExportNamedDeclaration[source]',
+          message: 'Não reexporte módulos em test/utils; importe diretamente de test/factories, test/errors ou test/location.',
+        },
+      ],
+    },
+  },
 ];
