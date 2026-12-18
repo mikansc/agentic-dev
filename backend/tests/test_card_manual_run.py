@@ -16,7 +16,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import AgentRun, Epic, EpicStatus, TaskCard
+from app.models import AgentRun, CardStatus, Epic, EpicStatus, TaskCard
+from app.models.mixins import utcnow
 from app.services.errors import ConflictError
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
@@ -52,6 +53,15 @@ def _dispatches(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _runs(card_id: str) -> list[AgentRun]:
     async def work(session: AsyncSession) -> list[AgentRun]:
         return list((await session.scalars(select(AgentRun).where(AgentRun.card_id == uuid.UUID(card_id)))).all())
+
+    return run_db(work)
+
+
+def _card_state(card_id: str) -> TaskCard:
+    async def work(session: AsyncSession) -> TaskCard:
+        found = await session.get(TaskCard, uuid.UUID(card_id))
+        assert found is not None
+        return found
 
     return run_db(work)
 
@@ -143,6 +153,42 @@ def test_manual_run_records_who_triggered_it(client: TestClient) -> None:
 
     assert response.status_code == 200, response.text
     assert response.json()["requested_by"]["id"] == str(get_user().id)
+
+
+def test_manual_run_frees_the_card_from_the_automatic_resume_limit(client: TestClient) -> None:
+    """R1: a card that ran out of auto-resume attempts gets a fresh budget from a manual run."""
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = _create(client, project["id"], agentic_execution=True)
+    set_card(
+        card["id"],
+        column="doing",
+        status="runner_disconnected",
+        runner_disconnected_at=utcnow(),
+        auto_resume_attempts=3,
+        auto_resume_window_started_at=utcnow(),
+    )
+
+    response = client.post(f"{API}/cards/{card['id']}/run")
+    assert response.status_code == 200, response.text
+
+    state = _card_state(card["id"])
+    assert state.status == CardStatus.QUEUED
+    assert (state.auto_resume_attempts, state.auto_resume_window_started_at) == (0, None)
+
+
+def test_manual_run_clears_the_previous_error_when_it_waits_for_a_runner(client: TestClient) -> None:
+    """R2: a failed card re-queued by Executar agentes must not keep showing the old error."""
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = _create(client, project["id"], agentic_execution=True)
+    set_card(card["id"], column="doing", status="failed", last_error="exit 1")
+
+    response = client.post(f"{API}/cards/{card['id']}/run")
+
+    assert response.status_code == 200, response.text
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["status"], stored["last_error"]) == ("queued", None)
 
 
 # ---------- refusals: the card stays as it was ----------

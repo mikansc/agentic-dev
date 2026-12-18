@@ -1366,13 +1366,22 @@ class Orchestrator:
         claimed = await session.execute(
             update(TaskCard)
             .where(TaskCard.id == card.id, TaskCard.status.not_in(ACTIVE_RUN_CARD_STATUSES))
-            .values(status=CardStatus.QUEUED)
+            .values(
+                status=CardStatus.QUEUED,
+                last_error=None,
+                auto_resume_attempts=0,
+                auto_resume_window_started_at=None,
+            )
             .execution_options(synchronize_session=False)
         )
         if claimed.rowcount == 0:  # type: ignore[attr-defined]
             await session.rollback()
             raise ConflictError("The card is already running or queued")
         card.status = CardStatus.QUEUED
+        card.last_error = None
+        # A manual run is a new user decision: it frees the card from the automatic-resume limit (v15).
+        card.auto_resume_attempts = 0
+        card.auto_resume_window_started_at = None
         # The whole chain from the first agent, not a re-execution: no resume, no retry links (D14, D18).
         card.resume_step_index = None
         if requested_by is not None:
