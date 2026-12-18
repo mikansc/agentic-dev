@@ -5,6 +5,7 @@ machine), the reconnection requeues the owner's recent cards instead of waiting 
 per-card limit inside the recency window stops a crash loop from replaying forever.
 """
 
+import asyncio
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -247,3 +248,24 @@ def test_a_manual_retry_frees_the_card_from_the_automatic_limit(client: TestClie
 
     state = _card_state(client, card)
     assert (state.auto_resume_attempts, state.auto_resume_window_started_at) == (0, None)
+
+
+def test_concurrent_reconnections_resume_the_card_once(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card = _disconnected_card(client, project, owner)
+    first = _connection(owner, project)
+    second = _connection(owner, project)
+
+    async def resume_both() -> list[int]:
+        return list(
+            await asyncio.gather(
+                orchestrator.auto_resume_cards(first),
+                orchestrator.auto_resume_cards(second),
+            )
+        )
+
+    assert client.portal is not None
+    assert sorted(client.portal.call(resume_both)) == [0, 1]
+    state = _card_state(client, card)
+    assert (state.status, state.auto_resume_attempts) == (CardStatus.QUEUED, 1)

@@ -264,10 +264,20 @@ async def runners_endpoint(websocket: WebSocket) -> None:
     replaced = await manager.add_runner(conn)
     # From here on the session is indexed: any exit (even a cancel mid-registration) marks it offline.
     try:
+        # RUNNER_REGISTERED goes first: the runner reads exactly one frame to accept the registration, so a
+        # JOB_CANCEL sent by `adopt_jobs` before it would look like an authentication failure (R10). The
+        # adoption and expiration still finish before `on_runner_online` drains the queue.
+        await websocket.send_json(
+            RunnerRegistered(
+                runner_id=conn.runner_id,
+                heartbeat_interval_seconds=max(1.0, settings.heartbeat_timeout_seconds / 3),
+                max_parallel=max_parallel,
+            ).model_dump(mode="json")
+        )
         if replaced is not None:
             # The same machine reconnected before its old socket was seen dead: its claimed jobs (v15) move
             # to the new session; the rest of that session's jobs are lost.
-            # The queue waits for RUNNER_REGISTERED and `on_runner_online` below before it is drained (D24).
+            # The queue waits for `on_runner_online` below before it is drained (D24).
             await orchestrator.adopt_jobs(conn, replaced)
             await orchestrator.on_runner_lost(replaced, release_queue=False)
             await _close_quietly(replaced, status.WS_1001_GOING_AWAY)
@@ -276,13 +286,6 @@ async def runners_endpoint(websocket: WebSocket) -> None:
             await orchestrator.adopt_jobs(conn)
         # This machine is online and did not claim these jobs: no need to wait for the rest of the grace.
         await orchestrator.expire_lost_jobs(conn.runner_id, owner_id=conn.owner_id)
-        await websocket.send_json(
-            RunnerRegistered(
-                runner_id=conn.runner_id,
-                heartbeat_interval_seconds=max(1.0, settings.heartbeat_timeout_seconds / 3),
-                max_parallel=max_parallel,
-            ).model_dump(mode="json")
-        )
         logger.info("Runner %s online serving %d project(s)", conn.name, len(conn.projects))
         # Worktrees of cards and epics gone while the runner was offline (research R2), then the queues.
         await orchestrator.send_worktree_sync(conn)

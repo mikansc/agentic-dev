@@ -277,6 +277,78 @@ def test_a_v14_runner_never_adopts_a_lost_job_even_if_it_lists_it(client: TestCl
     assert _status(card) == CardStatus.RUNNER_DISCONNECTED
 
 
+def test_a_late_runner_lost_does_not_fail_a_job_adopted_by_the_live_reconnect(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    runner_id = uuid.uuid4()
+    card, job_id = _running_card(client, project, owner, runner_id=runner_id, protocol_version=15)
+    agent = make_agent(client, project["id"], name="Dev", skills=[])
+    add_card_run(card, 0, agent["id"], "running", job_id=job_id)
+    # The old session lost the connection; its handler is still pending when the machine registers again.
+    old = _connection(owner, project, runner_id=runner_id)
+    old.active_jobs[job_id] = ActiveJob(
+        JobKind.CARD, uuid.UUID(card["id"]), project_id=uuid.UUID(card["project_id"])
+    )
+    new = _connection(owner, project, runner_id=runner_id, claimed_jobs=[job_id])
+    assert run_in_app(client, lambda _session: orchestrator.connections.add_runner(new)) is None
+    assert run_in_app(client, lambda _session: orchestrator.adopt_jobs(new)) == 1
+
+    run_in_app(client, lambda _session: orchestrator.on_runner_lost(old))
+
+    assert job_id in new.active_jobs
+    assert job_id not in orchestrator._lost_jobs
+    assert _status(card) == CardStatus.RUNNING
+    assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id)) == 0
+    assert _status(card) == CardStatus.RUNNING
+
+
+def test_expiring_a_lost_job_already_adopted_by_the_live_session_keeps_the_card(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    runner_id = uuid.uuid4()
+    card, job_id = _running_card(client, project, owner, runner_id=runner_id, protocol_version=15)
+    get_settings().runner_reconnect_grace_seconds = 0.05
+    old = _connection(owner, project, runner_id=runner_id)
+    _lose(client, old, job_id, card)
+    time.sleep(0.1)
+    # The live session already owns the job (a reconnect racing the expiry), even if not yet active.
+    new = _connection(owner, project, runner_id=runner_id, claimed_jobs=[job_id])
+    new.active_jobs[job_id] = ActiveJob(
+        JobKind.CARD, uuid.UUID(card["id"]), project_id=uuid.UUID(card["project_id"])
+    )
+    assert run_in_app(client, lambda _session: orchestrator.connections.add_runner(new)) is None
+
+    run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id))
+
+    assert job_id in new.active_jobs
+    assert _status(card) == CardStatus.RUNNING
+
+
+def test_fallback_adoption_rejects_a_job_of_another_runner_owner_or_unserved_project(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    runner_id = uuid.uuid4()
+    card, job_id = _running_card(client, project, owner, runner_id=runner_id, protocol_version=15)
+    agent = make_agent(client, project["id"], name="Dev", skills=[])
+    add_card_run(card, 0, agent["id"], "running", job_id=job_id)
+    other_project = make_project(client, name="Other", repo_url="https://github.com/acme/other")
+
+    cases = [
+        _connection(owner, project, runner_id=uuid.uuid4(), claimed_jobs=[job_id]),
+        _connection(uuid.uuid4(), project, runner_id=runner_id, claimed_jobs=[job_id]),
+        _connection(owner, project, runner_id=runner_id, claimed_jobs=[job_id]),
+    ]
+    cases[2].projects = frozenset({uuid.UUID(other_project["id"])})
+    for conn in cases:
+        socket = _NullSocket()
+        conn.socket = socket  # type: ignore[assignment]
+        assert run_in_app(client, lambda _session: orchestrator.adopt_jobs(conn)) == 0
+        assert job_id not in conn.active_jobs
+        cancels = [msg for msg in socket.sent if msg["type"] == "JOB_CANCEL"]
+        assert [(msg["task_id"], msg["job_id"]) for msg in cancels] == [(card["id"], str(job_id))]
+    assert _status(card) == CardStatus.RUNNING
+
+
 # ---------- real /ws/runners integration ----------
 
 
@@ -423,3 +495,39 @@ def test_a_v14_registration_over_the_websocket_ignores_active_jobs(
         assert conn.claimed_jobs == []
         assert job_id not in conn.active_jobs
         assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+
+
+def test_a_job_cancelled_during_the_grace_is_cancelled_after_registration(client: TestClient) -> None:
+    project, card = _setup_board(client)
+    token = project["runner_token"]
+    job_id = _connect_and_dispatch(client, project, card)
+    response = client.post(f"/api/v1/cards/{card['id']}/cancel")
+    assert response.status_code == 200, response.text
+    assert _status(card) == CardStatus.CANCELLED
+
+    with client.websocket_connect("/ws/runners") as runner:
+        # The runner still lists the cancelled job as active when it reconnects inside/after the grace.
+        runner.send_json(
+            {
+                "type": "RUNNER_REGISTER",
+                "token": token,
+                "runner_name": "dev-laptop",
+                "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
+                "repos": RUNNER_REPOS.get(token, []),
+                "protocol_version": RUNNER_PROTOCOL_VERSION,
+                "session_id": "session-2",
+                "active_jobs": [str(job_id)],
+            }
+        )
+        reply = runner.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED", reply
+        received: list[dict[str, Any]] = []
+        for _ in range(3):
+            message = runner.receive_json()
+            received.append(message)
+            if message["type"] == "WORKTREE_SYNC":
+                break
+        cancels = [message for message in received if message["type"] == "JOB_CANCEL"]
+        assert [(message["task_id"], message["job_id"]) for message in cancels] == [
+            (card["id"], str(job_id))
+        ]

@@ -1563,7 +1563,7 @@ class Orchestrator:
             return 0
         now = utcnow()
         resumed: list[TaskCard] = []
-        async with db.session() as session:
+        async with self._slot_lock(conn.owner_id), db.session() as session:
             cards = (
                 await session.scalars(
                     select(TaskCard)
@@ -1590,12 +1590,34 @@ class Orchestrator:
                 started_at = (
                     started if started is None or started.tzinfo is not None else started.replace(tzinfo=UTC)
                 )
-                if started_at is None or now - started_at > window:
-                    card.auto_resume_attempts = 0
-                    card.auto_resume_window_started_at = now
-                if card.auto_resume_attempts >= max_attempts:
+                reset_window = started_at is None or now - started_at > window
+                if not reset_window and card.auto_resume_attempts >= max_attempts:
                     continue
-                card.auto_resume_attempts += 1
+                attempts = 1 if reset_window else card.auto_resume_attempts + 1
+                # Compare-and-set on `runner_disconnected`: of two concurrent reconnections selecting the
+                # same card only one claims it, so the other cannot overwrite a later RUNNING back to QUEUED
+                # or dispatch it a second time (R12).
+                claimed = await session.execute(
+                    update(TaskCard)
+                    .where(TaskCard.id == card.id, TaskCard.status == CardStatus.RUNNER_DISCONNECTED)
+                    .values(
+                        auto_resume_attempts=attempts,
+                        auto_resume_window_started_at=now if reset_window else started,
+                        resume_step_index=None,
+                        status=CardStatus.QUEUED,
+                        current_job_id=None,
+                        current_runner_id=None,
+                        current_runner_protocol_version=None,
+                        queued_at=now,
+                        auto_resume_pending=True,
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                if claimed.rowcount == 0:  # type: ignore[attr-defined]
+                    continue
+                card.auto_resume_attempts = attempts
+                if reset_window:
+                    card.auto_resume_window_started_at = now
                 # The whole chain, as a retry: the interrupted step's partial work is not resumed locally.
                 card.resume_step_index = None
                 card.status = CardStatus.QUEUED
@@ -1627,13 +1649,30 @@ class Orchestrator:
 
     @staticmethod
     def _claimable(record: _LostCardJob, conn: RunnerConnection) -> bool:
-        """Only the owner's machine, and the same machine when the record still knows it, may claim a job."""
+        """Only the owner's machine, the same machine when the record knows it, serving the card's project."""
         if record.owner_id is not None and record.owner_id != conn.owner_id:
             return False
-        return record.runner_id is None or record.runner_id == conn.runner_id
+        if record.runner_id is not None and record.runner_id != conn.runner_id:
+            return False
+        return conn.serves(record.project_id)
+
+    def _card_claimable(self, card: TaskCard, job_id: uuid.UUID, conn: RunnerConnection) -> bool:
+        """A job discovered from its AgentRun still belongs to this owner, machine and served project."""
+        record = _LostCardJob(
+            job_id=job_id,
+            card_id=card.id,
+            project_id=card.project_id,
+            owner_id=card.requested_by_id,
+            runner_id=card.current_runner_id,
+            runner_name=conn.name,
+            job=ActiveJob(JobKind.CARD, card.id, project_id=card.project_id),
+            last_error="",
+            deadline=0.0,
+        )
+        return self._claimable(record, conn)
 
     def _live_claimer(self, record: _LostCardJob) -> RunnerConnection | None:
-        """A live session of the record's machine that listed the job in its RUNNER_REGISTER (v15)."""
+        """A live session of the record's machine that claimed the job, adopted or still only listed (v15)."""
         if record.runner_id is not None:
             conn = self.connections.get_runner(record.runner_id)
             candidates = [conn] if conn is not None else []
@@ -1646,8 +1685,7 @@ class Orchestrator:
                 conn
                 for conn in candidates
                 if conn.supports_job_claim
-                and record.job_id in conn.claimed_jobs
-                and record.job_id not in conn.active_jobs
+                and (record.job_id in conn.claimed_jobs or record.job_id in conn.active_jobs)
                 and self._claimable(record, conn)
             ),
             None,
@@ -1690,6 +1728,9 @@ class Orchestrator:
                         if card_id is not None:
                             stale.append((card_id, job_id))
                         continue
+                    if not self._card_claimable(card, job_id, conn):
+                        stale.append((card.id, job_id))
+                        continue
                     conn.active_jobs[job_id] = job
                     adopted += 1
                     continue
@@ -1707,7 +1748,11 @@ class Orchestrator:
                     stale.append((found, job_id))
                     continue
                 # A live card still owns the job even without a grace entry: reconstruct it so its finish is
-                # accepted instead of leaving the card RUNNING with nobody to report.
+                # accepted instead of leaving the card RUNNING with nobody to report, but only for the
+                # machine and project that actually own the card (R13).
+                if not self._card_claimable(card, job_id, conn):
+                    stale.append((card.id, job_id))
+                    continue
                 conn.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id, project_id=card.project_id)
                 adopted += 1
         for card_id, job_id in stale:
@@ -1762,6 +1807,13 @@ class Orchestrator:
         async with self._lost_lock:
             conn = self._live_claimer(record)
             if conn is not None:
+                if record.job_id in conn.active_jobs:
+                    # The live session already adopted the job (a reconnect racing the old handler): the
+                    # card stays RUNNING and its finish is still expected from this session (R11).
+                    logger.warning(
+                        "Runner %s already owns card job %s at the end of the grace", conn.name, record.job_id
+                    )
+                    return
                 conn.active_jobs[record.job_id] = record.job
                 logger.warning(
                     "Runner %s reclaimed card job %s at the end of the grace", conn.name, record.job_id
@@ -1801,11 +1853,27 @@ class Orchestrator:
             elif job.kind == JobKind.DISCOVER:
                 self._discover_logs.pop(job_id, None)
         deferred: dict[uuid.UUID, _LostCardJob] = {}
+        kept: set[uuid.UUID] = set()
         grace = self._grace_seconds()
         if grace > 0 and conn.supports_job_claim:
             deadline = time.monotonic() + grace
-            for job_id, job in conn.active_jobs.items():
-                if job.kind == JobKind.CARD and job.task_id is not None and job.project_id is not None:
+            async with self._lost_lock:
+                # A reconnect racing this handler may already have adopted the job into a live session of
+                # the same machine: it is no longer the lost session's job (R11).
+                live = self.connections.get_runner(conn.runner_id)
+                live_owned = (
+                    set(live.active_jobs)
+                    if live is not None and live is not conn
+                    else set()
+                )
+                for job_id, job in conn.active_jobs.items():
+                    if job.kind != JobKind.CARD or job.task_id is None or job.project_id is None:
+                        continue
+                    if job_id in live_owned or job_id in self._lost_jobs:
+                        # Already adopted elsewhere or reserved by another grace record: do not overwrite
+                        # it and do not fail the card for this session's loss.
+                        kept.add(job_id)
+                        continue
                     deferred[job_id] = _LostCardJob(
                         job_id=job_id,
                         card_id=job.task_id,
@@ -1817,19 +1885,19 @@ class Orchestrator:
                         last_error=f"Runner '{conn.name}' disconnected during the job",
                         deadline=deadline,
                     )
-            if deferred:
-                async with self._lost_lock:
+                    kept.add(job_id)
+                if deferred:
                     self._lost_jobs.update(deferred)
         async with db.session() as session:
             for job_id in conn.active_jobs:
-                if job_id in deferred:
+                if job_id in kept:
                     continue
                 self._log_meta.pop(job_id, None)
                 await self._close_runs(session, job_id, "runner_disconnected")
             await session.commit()
             # The job kind decides what to fail (research R9).
             for job_id, job in list(conn.active_jobs.items()):
-                if job_id in deferred:
+                if job_id in kept:
                     continue
                 if job.kind == JobKind.CARD:
                     card = await session.get(TaskCard, job.task_id) if job.task_id is not None else None
