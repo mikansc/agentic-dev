@@ -2411,14 +2411,18 @@ def _print_result(result: SeedResult, *, show_secrets: bool) -> None:
     total = sum(result.counts.values())
     print(f"Seed {result.status}: {len(result.counts)} tabelas, {total} registros.")
     if result.status == "already_seeded":
-        print("O marcador do seed já existe; nada foi alterado. Use --reset para recriar.")
+        print(
+            "O marcador do seed já existe; nada foi alterado. Para recriar e exibir as "
+            "credenciais, use --reset --print-secrets (--reset apaga os dados)."
+        )
         return
     print(f"Admin: {result.admin_email}")
     if not show_secrets:
         print(
             "Credenciais omitidas: o cookie de sessão e os tokens só são impressos "
             "automaticamente para um banco local sem --force. Use --print-secrets para "
-            "exibi-los (em banco não local, junto com --force)."
+            "exibi-los (em banco não local, junto com --force); se o seed já foi aplicado, "
+            "use --reset --print-secrets para recriá-lo e exibi-las (--reset apaga os dados)."
         )
         return
     if result.session_cookie is not None:

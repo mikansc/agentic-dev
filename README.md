@@ -102,8 +102,9 @@ aplicação. Ao final ele imprime o **cookie de sessão** do administrador raiz 
 `http://localhost:5173`) e os tokens: um token pessoal de escrita, um de leitura e dois de escopo **runner**
 (um por máquina de exemplo). Por segurança, essas credenciais só aparecem automaticamente quando o
 banco é local e `--force` não foi usado; nos demais casos, use `--print-secrets` explicitamente
-(em banco não local, junto com `--force`; evite em CI). Os
-tokens só aparecem nessa execução; `--reset` gera novos. Todos os PATs criados pelo seed expiram em 30 dias.
+(em banco não local, junto com `--force`; evite em CI). Se o seed já foi aplicado, `--print-secrets`
+sozinho não exibe nada: é preciso `--reset --print-secrets` (`--reset` apaga os dados e gera novos
+tokens). Todos os PATs criados pelo seed expiram em 30 dias.
 
 Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos em estágios diferentes
 (um em execução, um preparando, um concluído e um arquivado), cinco ideias no Discover, nove cards com
