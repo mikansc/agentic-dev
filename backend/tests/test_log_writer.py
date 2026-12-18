@@ -362,6 +362,41 @@ async def test_flush_timeout_follows_the_heartbeat_configuration(monkeypatch: py
 # ---------- through the runner WebSocket ----------
 
 
+def test_cancelled_card_persists_its_final_buffered_logs(client: TestClient) -> None:
+    """The runner flushes its buffer after JOB_CANCEL, before JOB_FINISHED(cancelled); the backend stores it."""
+    with running_card(client) as (_, card, runner):
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json(
+            {"type": "LOG_STREAM", "task_id": card["id"], "job_id": job_id, "stream": "stdout", "chunk": "before\n"}
+        )
+        runner.send_json({"type": "HEARTBEAT"})
+        assert runner.receive_json() == {"type": "HEARTBEAT_ACK"}
+
+        response = client.post(f"/api/v1/cards/{card['id']}/cancel")
+        assert response.status_code == 200, response.text
+        assert runner.receive_json() == {"type": "JOB_CANCEL", "task_id": card["id"], "job_id": job_id}
+
+        # A job that left active_jobs on cancel still has its final coalesced buffer accepted.
+        runner.send_json(
+            {
+                "type": "LOG_STREAM",
+                "task_id": card["id"],
+                "job_id": job_id,
+                "stream": "stdout",
+                "chunk": "final buffer\n",
+            }
+        )
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "cancelled"}
+        )
+        runner.send_json({"type": "HEARTBEAT"})
+        assert runner.receive_json() == {"type": "HEARTBEAT_ACK"}
+
+    logs = client.get(f"/api/v1/cards/{card['id']}/logs").json()
+    assert [entry["chunk"] for entry in logs] == ["before\n", "final buffer\n"]
+    assert [entry["seq"] for entry in logs] == [1, 2]
+
+
 def test_burst_of_logs_is_persisted_in_order_before_job_finished(client: TestClient) -> None:
     """300 frames, then JOB_FINISHED: every chunk is committed, in order, before the finish is handled."""
     with running_card(client) as (_, card, runner):

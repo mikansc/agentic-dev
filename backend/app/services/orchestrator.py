@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable
@@ -193,6 +194,11 @@ class _DiscoverLogMeta:
 
 # Mirrors the runner's default when a declared error carries no reason (verdict.py).
 DECLARED_ERROR_WITHOUT_REASON = "Agent declared error without a reason"
+# How long a cancelled job's final buffered LOG_STREAM frames are accepted after JOB_CANCEL: the runner
+# flushes its coalesced buffer before reporting the cancellation, which tears the job out of active_jobs (R2).
+CANCELLED_LOG_GRACE_SECONDS = 30.0
+# Deterministic id for legacy card frames that carry no job_id (one key per card instead of the nil UUID).
+LEGACY_CARD_LOG_KEY = "legacy-card-log"
 
 
 def _derive_run_outcome(
@@ -219,6 +225,10 @@ class Orchestrator:
         self._log_seq: dict[uuid.UUID, int] = defaultdict(int)
         # Card metadata of each job's log rows, cached until the job ends (D15).
         self._log_meta: dict[uuid.UUID, _LogMeta] = {}
+        # Legacy frames without job_id: card -> resolved job id, so the next frame hits the cache too (R8).
+        self._legacy_card_jobs: dict[uuid.UUID, uuid.UUID] = {}
+        # Cancelled jobs whose final LOG_STREAM frames are still accepted: job_id -> (runner_id, expiry) (R2).
+        self._cancelled_log_jobs: dict[uuid.UUID, tuple[uuid.UUID, float]] = {}
         # Epic → project of the epic's live logs: resolved once per epic job instead of once per frame (D15).
         self._epic_projects: dict[uuid.UUID, uuid.UUID] = {}
         self._epic_jobs: dict[uuid.UUID, uuid.UUID] = {}
@@ -1240,12 +1250,18 @@ class Orchestrator:
     async def _cancel_job(self, card: TaskCard) -> None:
         if card.current_job_id is None:
             return
-        runner = self.connections.find_job(card.current_job_id)
+        job_id = card.current_job_id
+        runner = self.connections.find_job(job_id)
         if runner is not None:
-            runner.active_jobs.pop(card.current_job_id, None)
-            self._log_meta.pop(card.current_job_id, None)
-            await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=card.current_job_id))
-        await self._close_runs_of_job(card.current_job_id, "Job cancelled", AgentRunStatus.CANCELLED)
+            # The job leaves active_jobs now (freeing its slot), but its final buffered LOG_STREAM arrives
+            # after JOB_CANCEL and before JOB_FINISHED(cancelled): accept those frames during the grace window.
+            runner.active_jobs.pop(job_id, None)
+            self._cancelled_log_jobs[job_id] = (runner.runner_id, time.monotonic() + CANCELLED_LOG_GRACE_SECONDS)
+            await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=job_id))
+        else:
+            # No runner can send the final flush: drop the caches now (R7, R8).
+            self._forget_card_logs(card_id=card.id, job_id=job_id)
+        await self._close_runs_of_job(job_id, "Job cancelled", AgentRunStatus.CANCELLED)
 
     async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         if card.status == CardStatus.WAITING_CLONE:
@@ -1441,9 +1457,15 @@ class Orchestrator:
                 self._forget_epic_logs(job_id=job_id)
             elif job.kind == JobKind.DISCOVER:
                 self._discover_logs.pop(job_id, None)
+            elif job.kind == JobKind.CARD:
+                self._forget_card_logs(card_id=job.task_id, job_id=job_id)
+        # Cancelled jobs of this session no longer have a runner to send their final frames: drop their caches too.
+        for job_id in [jid for jid, (runner_id, _) in self._cancelled_log_jobs.items() if runner_id == conn.runner_id]:
+            self._forget_card_logs(job_id=job_id)
+        # Legacy epic frames carry no job_id, so the reverse map cannot find their cached epic (R6).
+        self._epic_projects.clear()
         async with db.session() as session:
             for job_id in conn.active_jobs:
-                self._log_meta.pop(job_id, None)
                 await self._close_runs(session, job_id, "runner_disconnected")
             await session.commit()
             # The job kind decides what to fail (research R9).
@@ -1675,10 +1697,10 @@ class Orchestrator:
 
         Chunks are persisted in the order they arrive, after the live broadcast. Only the card's metadata is
         read (once per job and cached); a chunk of a job this session does not have in flight is a leftover
-        from before a reconnection and is dropped (D16).
+        from before a reconnection and is dropped (D16), except the final flush of a just-cancelled job (R2).
         """
         if msg.task_id is not None:
-            if msg.job_id is not None and msg.job_id not in conn.active_jobs:
+            if msg.job_id is not None and not self._accepts_logs(conn, msg.job_id):
                 logger.debug("Dropping LOG_STREAM of job %s not active on runner %s", msg.job_id, conn.name)
                 return
             resolved = await self._log_metadata(conn, msg)
@@ -1701,7 +1723,7 @@ class Orchestrator:
                 meta.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.epic_id is not None:
-            if msg.job_id is not None and msg.job_id not in conn.active_jobs:
+            if msg.job_id is not None and not self._accepts_logs(conn, msg.job_id):
                 logger.debug("Dropping epic LOG_STREAM of job %s not active on runner %s", msg.job_id, conn.name)
                 return
             project_id = self._epic_projects.get(msg.epic_id)
@@ -1712,37 +1734,80 @@ class Orchestrator:
                     return
                 # Cached until the job finishes or the runner is lost: no SELECT per frame (D15).
                 self._epic_projects[msg.epic_id] = project_id
-                if msg.job_id is not None:
-                    self._epic_jobs[msg.job_id] = msg.epic_id
+            if msg.job_id is not None:
+                # Registering even on a cache hit lets the finish/loss paths invalidate this epic (R6).
+                self._epic_jobs[msg.job_id] = msg.epic_id
             if not conn.serves(project_id):
                 return
             await self.connections.broadcast(
                 project_id, EpicLogEvent(epic_id=msg.epic_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.idea_id is not None:
-            if msg.job_id is not None and msg.job_id not in conn.active_jobs:
+            if msg.job_id is not None and not self._accepts_logs(conn, msg.job_id):
                 logger.debug("Dropping LOG_STREAM of discover job %s not active on %s", msg.job_id, conn.name)
                 return
             await self._relay_discover_log(conn, msg)
+
+    def _accepts_logs(self, conn: RunnerConnection, job_id: uuid.UUID) -> bool:
+        """Whether a job's LOG_STREAM belongs to this session: active now or cancelled within the grace TTL."""
+        if job_id in conn.active_jobs:
+            return True
+        entry = self._cancelled_log_jobs.get(job_id)
+        if entry is None:
+            return False
+        runner_id, expires_at = entry
+        if runner_id != conn.runner_id or expires_at <= time.monotonic():
+            self._cancelled_log_jobs.pop(job_id, None)
+            return False
+        return True
+
+    @staticmethod
+    def _legacy_job_id(card_id: uuid.UUID) -> uuid.UUID:
+        return uuid.uuid5(card_id, LEGACY_CARD_LOG_KEY)
 
     async def _log_metadata(
         self, conn: RunnerConnection, msg: LogStreamMsg
     ) -> tuple[uuid.UUID, _LogMeta] | None:
         """Card, board and column of the chunk's row, cached by job (D15)."""
         assert msg.task_id is not None
-        if msg.job_id is not None and (cached := self._log_meta.get(msg.job_id)) is not None:
-            if cached.card_id == msg.task_id and conn.serves(cached.project_id):
+        if msg.job_id is not None:
+            cached = self._log_meta.get(msg.job_id)
+            if cached is not None and cached.card_id == msg.task_id and conn.serves(cached.project_id):
                 return msg.job_id, cached
+        elif (legacy_id := self._legacy_card_jobs.get(msg.task_id)) is not None:
+            cached = self._log_meta.get(legacy_id)
+            if cached is not None and cached.card_id == msg.task_id and conn.serves(cached.project_id):
+                return legacy_id, cached
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
             if card is None or not conn.serves(card.project_id):
                 return None
-            job_id = msg.job_id or card.current_job_id or uuid.uuid5(card.id, "legacy-card-log")
+            job_id = msg.job_id or card.current_job_id or self._legacy_job_id(card.id)
             # A deterministic id per card: the nil UUID used before was a single cache/sequence key shared
             # by every card whose frames carried no job id (review of PR #359).
             meta = _LogMeta(card_id=card.id, board_id=card.board_id, column=card.column, project_id=card.project_id)
         self._log_meta[job_id] = meta
+        if msg.job_id is None:
+            # Legacy frames have no job id to look up: remember the resolved id by card for the next frame (R8).
+            self._legacy_card_jobs[card.id] = job_id
         return job_id, meta
+
+    def _forget_card_logs(self, *, card_id: uuid.UUID | None = None, job_id: uuid.UUID | None = None) -> None:
+        """Drops the card log caches/sequence/cancelled-allowlist of a finished, cancelled or lost job (R7, R8)."""
+        targets: set[uuid.UUID] = set()
+        if job_id is not None:
+            targets.add(job_id)
+            for legacy_card_id, legacy_job_id in list(self._legacy_card_jobs.items()):
+                if legacy_job_id == job_id:
+                    self._legacy_card_jobs.pop(legacy_card_id, None)
+        if card_id is not None:
+            if (legacy_id := self._legacy_card_jobs.pop(card_id, None)) is not None:
+                targets.add(legacy_id)
+            targets.add(self._legacy_job_id(card_id))
+        for target in targets:
+            self._log_seq.pop(target, None)
+            self._log_meta.pop(target, None)
+            self._cancelled_log_jobs.pop(target, None)
 
     def _forget_epic_logs(self, *, epic_id: uuid.UUID | None = None, job_id: uuid.UUID | None = None) -> None:
         """Drops the epic log cache of a job that finished or was lost (D15)."""
@@ -1766,13 +1831,25 @@ class Orchestrator:
     async def _finish_card_job(self, conn: RunnerConnection, msg: JobFinished) -> None:
         if msg.job_id is not None:
             conn.active_jobs.pop(msg.job_id, None)
-            self._log_seq.pop(msg.job_id, None)
-            self._log_meta.pop(msg.job_id, None)
+            self._forget_card_logs(card_id=msg.task_id, job_id=msg.job_id)
             await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
+        else:
+            # Legacy JOB_FINISHED without job_id: resolve the card's job(s) to clean the cache and sequence (R8).
+            for job_id, job in list(conn.active_jobs.items()):
+                if job.kind == JobKind.CARD and job.task_id == msg.task_id:
+                    conn.active_jobs.pop(job_id, None)
+                    self._forget_card_logs(card_id=msg.task_id, job_id=job_id)
+                    await self._close_runs_of_job(job_id, msg.error or msg.status)
+            self._forget_card_logs(card_id=msg.task_id)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
             if card is None:
                 return
+            if msg.job_id is None and card.current_job_id is not None:
+                if card.current_job_id in conn.active_jobs:
+                    conn.active_jobs.pop(card.current_job_id, None)
+                    await self._close_runs_of_job(card.current_job_id, msg.error or msg.status)
+                self._forget_card_logs(card_id=card.id, job_id=card.current_job_id)
             if msg.status == "failed" and msg.error_code == "clone_missing":
                 # D6: the clone vanished between dispatch and the job's first step. The card is not failed:
                 # it goes back to waiting for a clone, as a dispatch would, once the machine stops serving it.
@@ -2102,6 +2179,7 @@ class Orchestrator:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
         # No barrier here: epic logs are live-only and never enter the writer (D12).
         self._forget_epic_logs(epic_id=msg.epic_id, job_id=msg.job_id)
+        self._cancelled_log_jobs.pop(msg.job_id, None)
         conn.active_jobs.pop(msg.job_id, None)
         await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
@@ -2318,9 +2396,14 @@ class Orchestrator:
         self._discover_logs.pop(job_id, None)
         runner = self.connections.find_job(job_id)
         if runner is not None:
+            # The job leaves active_jobs now, but its final DISCOVER_LOG flush still arrives after JOB_CANCEL (R2).
             runner.active_jobs.pop(job_id, None)
-            self._log_meta.pop(job_id, None)
+            self._cancelled_log_jobs[job_id] = (runner.runner_id, time.monotonic() + CANCELLED_LOG_GRACE_SECONDS)
             await self.connections.send_to_runner(runner, JobCancel(task_id=None, job_id=job_id))
+        else:
+            self._log_seq.pop(job_id, None)
+            self._log_meta.pop(job_id, None)
+            self._cancelled_log_jobs.pop(job_id, None)
 
     async def _fail_discover_job(
         self, session: AsyncSession, job_id: uuid.UUID, error: str, *, broadcast: bool = True
@@ -2342,6 +2425,7 @@ class Orchestrator:
     async def handle_discover_finished(self, conn: RunnerConnection, msg: DiscoverFinished) -> None:
         # No barrier here: discover activity is live-only and never enters the writer (D12).
         self._discover_logs.pop(msg.job_id, None)
+        self._cancelled_log_jobs.pop(msg.job_id, None)
         conn.active_jobs.pop(msg.job_id, None)
         async with db.session() as session:
             turn = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.job_id == msg.job_id))
