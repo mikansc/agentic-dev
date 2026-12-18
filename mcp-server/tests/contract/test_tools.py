@@ -1546,11 +1546,13 @@ async def test_set_card_agentic_execution_requires_the_flag_and_reports_conflict
     assert json.loads(text.partition("\n")[2])["code"] == "card_not_editable"
 
 
-async def test_run_card_explains_the_idle_precondition_and_keeps_the_flag(mcp: Client, mock_api: MockApi) -> None:
+async def test_run_card_explains_the_active_run_precondition_and_keeps_the_flag(
+    mcp: Client, mock_api: MockApi
+) -> None:
     catalog = await tools(mcp)
     assert catalog["run_card"].input_schema["required"] == ["card_id"]
     description = catalog["run_card"].description or ""
-    for term in ("idle", "Execução Agêntica", "conflito"):
+    for term in ("Execução Agêntica", "sem execução ativa", "failed", "running", "conflito"):
         assert term in description, term
     mock_api.respond(
         f"POST /cards/{C}/run",
