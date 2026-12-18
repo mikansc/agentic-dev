@@ -214,6 +214,10 @@ class StateWriter:
             "active_jobs": 0,
             "max_parallel": 1,
             "jobs": [],
+            # Last unexpected loss of the connection and how many happened since the start: the close code
+            # tells a backend restart from a sleeping machine or a network blip (`status` shows it).
+            "last_disconnect": None,
+            "disconnects": 0,
             # None while serving; "draining" or "cancelling" once `stop` signalled the daemon (D9).
             "stopping": None,
         }
@@ -229,6 +233,12 @@ class StateWriter:
             self.state["connection"] = "reconnecting"
         else:
             logger.info("%s", text)
+        self.write()
+
+    def on_disconnect(self, info: dict[str, Any]) -> None:
+        """Persists the client's report of an unexpected close, so `status` shows the cause after the fact."""
+        self.state["last_disconnect"] = info
+        self.state["disconnects"] = int(self.state.get("disconnects", 0)) + 1
         self.write()
 
     def set_connection(self, connection: str) -> None:
@@ -299,7 +309,7 @@ def serve(
         loop = asyncio.get_running_loop()
         client = RunnerClient(
             config.server_url, config.token, config.name, make_executor, root_dir=config.root_dir,
-            markers_dir=clones_dir(home), on_status=writer.on_status,
+            markers_dir=clones_dir(home), on_status=writer.on_status, on_disconnect=writer.on_disconnect,
         )
         holder.append(client)
         client.executor.on_jobs_change = writer.write

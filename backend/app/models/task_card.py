@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import inspect
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -75,12 +75,25 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     last_error: Mapped[str | None] = mapped_column(Text, default=None)
     # Identifies the in-flight job so stale JOB_FINISHED messages (from a cancelled run) are ignored.
     current_job_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    # The machine and protocol that own `current_job_id` (v15): after a backend restart the grace only
+    # covers v15 jobs, and the kept job expires when this machine reconnects without claiming it.
+    current_runner_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    current_runner_protocol_version: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     # Chain step a queued restart resumes from (feature 016); None = the whole chain.
     resume_step_index: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Set while the card is `queued` or `waiting_slot` (feature 028): orders the project's slot queue.
     queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # When the card last lost the machine running it (v15, runner disconnections): the auto-resume only
+    # takes cards whose disconnect is recent, so an old failure is not replayed on a reconnection.
+    runner_disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Automatic retries after `runner_disconnected` (v15): capped per card inside the window, so a machine
+    # that keeps dropping the same job stops being retried without the user's intervention.
+    auto_resume_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    auto_resume_window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Set while an automatic resume waits in the queue: its drain dispatch links the new runs as a retry.
+    auto_resume_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     # Always loaded with the card: its readable key needs the board prefix.
     board: Mapped["KanbanBoard"] = relationship(lazy="joined", innerjoin=True)

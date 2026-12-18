@@ -83,9 +83,11 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         await asyncio.wait_for(client.registered.wait(), 5)
         # The clone's size is measured after each job, by the client's meter (D13).
         assert client.executor.on_clone_used == client.sizes.request
-        # Protocol 14: the agent verdict signal (feature 039), on top of the v8 clones-under-root registration.
+        # Protocol 15: the reconnect claim (session_id + active_jobs) on top of the v14 agent verdict signal.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 14
+        assert register["protocol_version"] == PROTOCOL_VERSION == 15
+        assert register["session_id"] == client.session_id
+        assert register["active_jobs"] == []
         assert isinstance(register["harnesses"], list)
         assert (register["version"], register["repos"]) == (__version__, ["acme/repo"])
         assert register["system_info"]["root_dir"] == str(repo.parent) and "repo_path" not in register["system_info"]
@@ -111,6 +113,32 @@ async def test_reconnects_after_connection_drop(repo: Path) -> None:
         await wait_until(lambda: fake.registrations == 1)
         await fake.connections[0].close()
         await wait_until(lambda: fake.registrations == 2)
+        stop.set()
+        await fake.connections[1].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_reports_the_close_code_and_running_jobs_on_a_drop(repo: Path) -> None:
+    """The report tells a restart (1001) from a lost network and lists the jobs the drop interrupted."""
+    fake = FakeServer()
+    reports: list[dict[str, Any]] = []
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo, on_disconnect=reports.append)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo go; sleep 30"}])))
+        await wait_until(lambda: any(m.get("chunk") == "go\n" for m in fake.of("LOG_STREAM")))
+        await fake.connections[0].close(code=1001, reason="restart")
+        await wait_until(lambda: fake.registrations == 2)
+        [report] = reports
+        assert (report["reason"], report["close_code"], report["close_reason"]) == (
+            "closed",
+            1001,
+            "restart",
+        )
+        assert report["active_jobs"] == ["job-1"]
         stop.set()
         await fake.connections[1].close()
         await asyncio.wait_for(task, 5)
@@ -181,8 +209,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_14() -> None:
-    assert PROTOCOL_VERSION == 14
+def test_protocol_version_is_15() -> None:
+    assert PROTOCOL_VERSION == 15
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -728,7 +756,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 14
+        assert register["protocol_version"] == 15
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()

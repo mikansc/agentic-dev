@@ -7,7 +7,9 @@ import json
 import logging
 import platform
 import random
+import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlunparse
@@ -37,8 +39,10 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v12: optional `effort` in each StepSpec, additive and ignored by older runners, epic f075e931, D7;
 # v13: optional `github_issue_number` in JOB_DISPATCH for `Closes #XXX` in card PR bodies, epic ebeccf26, D3;
 # v14: optional `outcome`/`outcome_reason` in AGENT_RUN_FINISHED for the agent verdict block, feature 039;
-#      the backend raises its minimum to 14 and refuses older runners (close 4426).
-PROTOCOL_VERSION = 14
+#      the backend raises its minimum to 14 and refuses older runners (close 4426);
+# v15: RUNNER_REGISTER carries `session_id` and `active_jobs`, the jobs this process still has in flight;
+#      the cloud keeps them for a reconnect grace instead of failing the card on a short disconnect.
+PROTOCOL_VERSION = 15
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
@@ -88,10 +92,13 @@ class RunnerClient:
         max_backoff: float = 30.0,
         buffer_size: int = 5000,
         on_status: Callable[[str], None] | None = None,
+        on_disconnect: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.url = runner_endpoint(server_url)
         self.token = token
         self.runner_name = runner_name
+        # v15: identifies this process across reconnections; the jobs still running are claimed on register.
+        self.session_id = uuid.uuid4().hex
         # Folder holding the projects' clones (D10); the executor factory reads it from here.
         self.root_dir = root_dir
         # `owner/repo` of the clones last reported to the cloud (RUNNER_REGISTER / RUNNER_REPOS, D17).
@@ -100,6 +107,9 @@ class RunnerClient:
         self.harnesses: list[str] = []
         self.max_backoff = max_backoff
         self.on_status = on_status or (lambda _: None)
+        # Last unexpected loss of the WebSocket (close code/reason and the jobs that were running), for
+        # state.json and runner.log: the backend restart and machine sleep look alike from the job side.
+        self.on_disconnect = on_disconnect or (lambda _: None)
         self.executor = executor_factory(self)
         # CLONE_REQUEST (v9): clones under the root, outside the executor's job slots (RNF-05). The markers
         # under the runner home let a restart remove a temporary folder a crashed clone left (D7).
@@ -147,6 +157,35 @@ class RunnerClient:
                 await ws.send(json.dumps(self._pending[0]))
                 self._pending.popleft()
 
+    def _record_disconnect(self, exc: BaseException) -> None:
+        """Logs and reports an exceptional loss of the session, with its close frame and interrupted jobs."""
+        received = getattr(exc, "rcvd", None)
+        sent = getattr(exc, "sent", None)
+        self._report_disconnect(
+            type(exc).__name__,
+            getattr(received, "code", None) or getattr(sent, "code", None),
+            getattr(received, "reason", None) or getattr(sent, "reason", None) or None,
+        )
+
+    def _report_disconnect(self, reason: str, close_code: int | None, close_reason: str | None) -> None:
+        """The close code is what tells a backend restart (1001/1006 right after a deploy) from a machine that
+        slept (the socket is usually gone after a long silence) and from a network blip."""
+        info: dict[str, Any] = {
+            "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "reason": reason,
+            "close_code": close_code,
+            "close_reason": close_reason,
+            "active_jobs": list(self.executor.active_jobs),
+        }
+        logger.warning(
+            "Connection lost: %s (code=%s reason=%r running jobs=%s)",
+            reason,
+            close_code,
+            close_reason,
+            ", ".join(info["active_jobs"]) or "none",
+        )
+        self.on_disconnect(info)
+
     async def run_forever(self, stop: asyncio.Event | None = None) -> None:
         stop = stop or asyncio.Event()
         # A clone interrupted by a crash or a stop left a temporary folder: remove it before cloning again (D7).
@@ -160,7 +199,10 @@ class RunnerClient:
                 except AuthenticationError:
                     raise
                 except (OSError, ConnectionClosed, TimeoutError) as exc:
-                    logger.warning("Connection lost: %s", exc)
+                    if stop.is_set():
+                        logger.info("Connection closed during shutdown: %s", exc)
+                    else:
+                        self._record_disconnect(exc)
                 if stop.is_set():
                     break
                 attempt += 1
@@ -193,6 +235,9 @@ class RunnerClient:
                         "repos": self.repos,
                         "harnesses": self.harnesses,
                         "protocol_version": PROTOCOL_VERSION,
+                        # v15: the cloud reserves these card jobs for a grace window instead of failing them.
+                        "session_id": self.session_id,
+                        "active_jobs": list(self.executor.active_jobs),
                     }
                 )
             )
@@ -223,6 +268,10 @@ class RunnerClient:
             try:
                 async for raw in ws:
                     await self._handle(json.loads(raw))
+                # A clean close (1000/1001, e.g. the backend restarted for a deploy) ends the loop without an
+                # exception; the cloud closing a session it still needs is an unexpected loss all the same.
+                if not stop.is_set():
+                    self._report_disconnect("closed", ws.close_code, ws.close_reason or None)
             finally:
                 self._ws = None
                 self.registered.clear()

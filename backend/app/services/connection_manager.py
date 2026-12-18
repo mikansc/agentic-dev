@@ -37,6 +37,8 @@ class ActiveJob:
 CLONE_DELETE_PROTOCOL_VERSION = 11
 # First protocol version that carries the step's reasoning effort (epic f075e931, D7/D11).
 EFFORT_PROTOCOL_VERSION = 12
+# First protocol version that claims its in-flight jobs on RUNNER_REGISTER (v15, runner disconnections).
+JOB_CLAIM_PROTOCOL_VERSION = 15
 # How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
 CLONE_DELETE_TIMEOUT_SECONDS = 60.0
 
@@ -81,6 +83,9 @@ class RunnerConnection:
     active_jobs: dict[uuid.UUID, ActiveJob] = field(default_factory=dict)
     # RUNNER_DRAINING (D9): `stop` waits for the jobs above, so no new job goes here. Gone with the session.
     draining: bool = False
+    # v15: the runner process's own id across reconnections, and the jobs it claims still to be running.
+    session_id: str | None = None
+    claimed_jobs: list[uuid.UUID] = field(default_factory=list)
 
     @property
     def slot_jobs(self) -> int:
@@ -100,6 +105,11 @@ class RunnerConnection:
     def supports_effort(self) -> bool:
         """Whether the machine understands a step's `effort` (v12, D7): older ones run the CLI default."""
         return self.protocol_version >= EFFORT_PROTOCOL_VERSION
+
+    @property
+    def supports_job_claim(self) -> bool:
+        """Whether the machine re-claims its in-flight jobs on reconnection (v15): it gets the grace window."""
+        return self.protocol_version >= JOB_CLAIM_PROTOCOL_VERSION
 
     def serves(self, project_id: uuid.UUID) -> bool:
         """Whether the machine has the project's clone under its root folder (D17)."""
@@ -171,6 +181,10 @@ class ConnectionManager:
 
     def get_runner(self, runner_id: uuid.UUID) -> RunnerConnection | None:
         return self._runners.get(runner_id)
+
+    def all_runners(self) -> list[RunnerConnection]:
+        """Every machine online, whatever the owner: used only to match a job claim (v15)."""
+        return list(self._runners.values())
 
     def runners_of(self, owner_id: uuid.UUID) -> list[RunnerConnection]:
         """The owner's machines online."""

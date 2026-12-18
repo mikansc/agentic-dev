@@ -1,26 +1,31 @@
 """Keeps the system from sleeping while jobs run (epic 32e2969e, D1–D3).
 
 The Executor acquires an inhibitor when the first job starts and releases it when the last one ends.
-macOS uses `caffeinate -i -w <pid>` and Linux `systemd-inhibit --what=sleep:idle ... tail --pid=<pid>
+macOS uses `caffeinate -i -s -m -w <pid>` and Linux `systemd-inhibit --what=sleep:idle ... tail --pid=<pid>
 -f /dev/null`, both bound to this process's PID: if the runner dies without releasing, the child exits
-on its own and the kernel drops the inhibition.
+on its own and the kernel drops the inhibition. On macOS the inhibitor also warns when the machine is on
+battery, where `-s` cannot prevent a suspension during a long job.
 
 The mechanism is best effort: an unsupported platform, a missing command or a process that dies right
 away disables inhibition for the rest of the session with a single WARNING in runner.log (D3).
 """
 
+import asyncio
 import contextlib
 import logging
 import os
 import signal
 import subprocess
 import sys
+import time
 from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
 # How long release() waits for SIGTERM before escalating to SIGKILL (D2).
 WAIT_SECONDS = 2.0
+# Minimum interval between `pmset` checks on macOS: the power source rarely changes during a burst of jobs.
+BATTERY_CHECK_INTERVAL_SECONDS = 300.0
 
 
 class SleepInhibitor(Protocol):
@@ -110,12 +115,66 @@ class _SubprocessSleepInhibitor:
 
 
 class MacOSSleepInhibitor(_SubprocessSleepInhibitor):
-    """`caffeinate -i -w <pid>`: prevents idle sleep until this process exits."""
+    """`caffeinate -i -s -m -w <pid>`: blocks idle, system and disk sleep until this process exits."""
 
     label = "caffeinate"
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._battery_warned = False
+        self._battery_checking = False
+        self._battery_checked_at: float | None = None
+
     def _command(self) -> list[str]:
-        return ["caffeinate", "-i", "-w", str(os.getpid())]
+        # -i: idle sleep, -s: system sleep (AC power only), -m: disk sleep, -w: wait for the runner's PID.
+        return ["caffeinate", "-i", "-s", "-m", "-w", str(os.getpid())]
+
+    def acquire(self) -> None:
+        super().acquire()
+        if self._process is None or self._battery_warned or self._battery_checking:
+            return
+        now = time.monotonic()
+        if (
+            self._battery_checked_at is not None
+            and now - self._battery_checked_at < BATTERY_CHECK_INTERVAL_SECONDS
+        ):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._check_battery()
+            return
+        # `pmset` can take up to 2s: run it off the event loop so heartbeats and job frames are not delayed.
+        self._battery_checking = True
+        loop.run_in_executor(None, self._check_battery)
+
+    def _check_battery(self) -> None:
+        try:
+            if self._on_battery() and not self._battery_warned:
+                self._battery_warned = True
+                # `-s` only holds on AC: on battery the Mac can still suspend during a long job.
+                logger.warning(
+                    "MacBook is on battery: caffeinate -s cannot prevent sleep. Keep the machine plugged in "
+                    "for long jobs; on battery the runner may reconnect after a suspension"
+                )
+        finally:
+            self._battery_checked_at = time.monotonic()
+            self._battery_checking = False
+
+    @staticmethod
+    def _on_battery() -> bool:
+        """Whether `pmset` reports battery power; an unavailable/unknown pmset is treated as AC."""
+        try:
+            result = subprocess.run(
+                ["pmset", "-g", "batt"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return "Battery Power" in result.stdout
 
 
 class LinuxSleepInhibitor(_SubprocessSleepInhibitor):

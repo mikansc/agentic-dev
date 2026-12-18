@@ -110,7 +110,7 @@ ou envia um token de acesso. Ver "Documentação da API (Swagger)" no README pri
 | --- | --- |
 | Runner conectado | O heartbeat (a cada 10 s) mantém o serviço acordado. |
 | 15 min sem requisições nem mensagens WebSocket | O serviço dorme. O próximo acesso o acorda em ~1 min; o runner reconecta sozinho. |
-| Serviço reinicia (deploy, sono) com um job em andamento | O card fica `runner_disconnected` (fase: `failed`) e pode ser reexecutado. |
+| Serviço reinicia (deploy, sono) com um job em andamento | Runners v15 podem reivindicar o job ao reconectar dentro da janela de tolerância (`AGENTIC_RUNNER_RECONNECT_GRACE_SECONDS`, padrão 180 s) e o card continua `RUNNING`; sem reivindicação, o card fica `runner_disconnected` e é retomado automaticamente ao reconectar (ou pode ser reexecutado). |
 | Banco ocioso por 5 min | O Neon suspende o compute; a primeira consulta depois disso é um pouco mais lenta. |
 | Cotas | Render: 750 h/mês (cobre um serviço 24/7). Neon: 100 CU-hora/mês por projeto. |
 

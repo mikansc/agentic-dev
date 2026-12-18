@@ -116,7 +116,8 @@ permissões) e `AGENTIC_RUNNER_DATA_DIR` (pasta das worktrees, padrão: a pasta 
 uv run agentic-runner status
 ```
 
-Rodando: mostra PID, conexão (`conectando`, `online`, `reconectando`), último heartbeat, pasta raiz,
+Rodando: mostra PID, conexão (`conectando`, `online`, `reconectando`), último heartbeat, quantidade de
+desconexões e a última (horário, código/motivo de fechamento e jobs ativos interrompidos), pasta raiz,
 jobs ativos e o limite da máquina, servidor, prefixo do token e o caminho do log; sai com código 0.
 
 Parado (nunca iniciado, ou o processo morreu): mostra `parado`, o caminho do log e as últimas linhas de
@@ -163,7 +164,7 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 14; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
+O runner fala o protocolo 15; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
 recusados no registro (close `4426`). Atualize com `uv sync` e rode `agentic-runner setup`.
 
 ## Pasta do runner
@@ -175,7 +176,7 @@ Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` 
 | --- | --- |
 | `config.toml` | URL, token, pasta raiz e nome (permissão 600) |
 | `runner.pid` | PID do runner; o `flock` nele marca a instância viva |
-| `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos (com a lista que o `stop` mostra), limite e modo de parada |
+| `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos (com a lista que o `stop` mostra), limite, modo de parada, contagem de desconexões (`disconnects`) e a última queda (`last_disconnect`: horário, motivo, código/motivo de fechamento e jobs ativos) |
 | `runner.log` | log com data e hora, rotacionado a cada 5 MB (3 arquivos antigos); o token aparece só pelo prefixo |
 | `worktrees/` | worktrees dos jobs e do Discover |
 | `clones/` | marcadores JSON dos clones em andamento; ao iniciar, o runner remove só as pastas temporárias que esses marcadores apontam |
@@ -246,7 +247,7 @@ serviços de clone, remoção e medição de tamanho não mantêm o inibidor.
 
 | Plataforma | Mecanismo | Observação |
 | --- | --- | --- |
-| macOS | `caffeinate -i -w <pid>` | impede o sleep por inatividade enquanto o runner estiver vivo |
+| macOS | `caffeinate -i -s -m -w <pid>` | impede sleep ocioso, de sistema e de disco enquanto o runner estiver vivo |
 | Linux | `systemd-inhibit --what=sleep:idle … tail --pid=<pid> -f /dev/null` | mantém a inibição enquanto o runner estiver vivo |
 | outras | sem inibição (`NoopSleepInhibitor`) | a máquina pode dormir; aviso único no log |
 
@@ -261,8 +262,10 @@ tentativa. Não há flag de CLI nem campo em `config.toml` para controlar esse c
 
 Limitações conhecidas:
 
-- **macOS:** o `caffeinate -i` evita o sleep por inatividade, mas com a tampa do MacBook fechada e sem
-  monitor externo o sistema dorme mesmo assim. Mantenha a tampa aberta ou use um monitor externo.
+- **macOS:** o `caffeinate -i -s -m` evita o sleep ocioso, de sistema e de disco, mas `-s` só vale na
+  energia da tomada: na bateria o Mac ainda pode suspender, e o runner registra um `WARNING` quando detecta
+  a bateria (`pmset -g batt`). Com a tampa do MacBook fechada e sem monitor externo o sistema dorme mesmo
+  assim; mantenha a tampa aberta ou use um monitor externo para jobs longos.
 - **Linux:** depende de `systemd` e do comando `systemd-inhibit` no `PATH`. Em distribuições ou contêineres
   sem systemd, cai no fallback sem inibição. O `systemd-inhibit` pode exigir autorização via polkit; sem
   permissão, o processo auxiliar sai, a inibição é desabilitada com aviso e a máquina pode dormir.

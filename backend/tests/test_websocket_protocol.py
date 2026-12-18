@@ -404,7 +404,11 @@ def test_moving_running_card_requires_confirmation(client: TestClient) -> None:
     assert client.get(f"/api/v1/cards/{card['id']}").json()["column"] == "review"
 
 
-def test_runner_disconnect_marks_running_card(client: TestClient) -> None:
+def test_runner_disconnect_marks_running_card(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The immediate failure is the pre-v15 behavior: the reconnect grace and the automatic resume on
+    # reconnection are both off, so the retry below is the only thing that can start the card again.
+    get_settings().runner_reconnect_grace_seconds = 0
+    monkeypatch.setattr(get_settings(), "runner_auto_resume_max_attempts", 0)
     project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
@@ -419,6 +423,8 @@ def test_runner_disconnect_marks_running_card(client: TestClient) -> None:
 
 
 def test_heartbeat_timeout_marks_runner_disconnected(client: TestClient) -> None:
+    # The immediate failure is the pre-v15 behavior (the reconnect grace is off in this test).
+    get_settings().runner_reconnect_grace_seconds = 0
     get_settings().heartbeat_timeout_seconds = 0.5
     project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
     with client.websocket_connect("/ws/runners") as runner:
@@ -456,6 +462,8 @@ def test_production_with_deploy_agent_archives_on_success(client: TestClient) ->
 
 
 def test_restart_releases_jobs_left_running(client: TestClient) -> None:
+    # The immediate failure is the pre-v15 behavior (the reconnect grace is off in this test).
+    get_settings().runner_reconnect_grace_seconds = 0
     project, card = setup_board(client, {"doing": {"agents": [AGENT]}})
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
@@ -595,6 +603,8 @@ def test_denied_write_step_keeps_answer_and_warning(client: TestClient) -> None:
 
 
 def test_runner_disconnect_fails_the_running_step(client: TestClient) -> None:
+    # The immediate failure is the pre-v15 behavior (the reconnect grace is off in this test).
+    get_settings().runner_reconnect_grace_seconds = 0
     project, card = setup_board(client, {"doing": {"agents": [AGENT, {"name": "Reviewer"}]}})
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
