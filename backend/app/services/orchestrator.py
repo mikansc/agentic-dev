@@ -209,6 +209,9 @@ class Orchestrator:
         self._log_seq: dict[uuid.UUID, int] = defaultdict(int)
         # Card metadata of each job's log rows, cached until the job ends (D15).
         self._log_meta: dict[uuid.UUID, _LogMeta] = {}
+        # Epic → project of the epic's live logs: resolved once per epic job instead of once per frame (D15).
+        self._epic_projects: dict[uuid.UUID, uuid.UUID] = {}
+        self._epic_jobs: dict[uuid.UUID, uuid.UUID] = {}
         # Batched persistence of card logs, decoupled from the WebSocket receive loop (D14).
         self._log_writer = LogWriter()
         # One lock per owner around every "is there a free slot -> dispatch" decision: a machine's slots
@@ -1419,6 +1422,9 @@ class Orchestrator:
         until its new socket finished registering (D24)."""
         # Logs accepted before the loss still belong to the job: persist them before it is failed.
         await self._flush_logs("runner loss")
+        for job_id, job in conn.active_jobs.items():
+            if job.kind == JobKind.EPIC:
+                self._forget_epic_logs(job_id=job_id)
         async with db.session() as session:
             for job_id in conn.active_jobs:
                 self._log_meta.pop(job_id, None)
@@ -1679,12 +1685,23 @@ class Orchestrator:
                 meta.project_id, CardLogEvent(task_id=msg.task_id, job_id=job_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.epic_id is not None:
-            async with db.session() as session:
-                epic_project = await session.scalar(select(Epic.project_id).where(Epic.id == msg.epic_id))
-            if epic_project is None or not conn.serves(epic_project):
+            if msg.job_id is not None and msg.job_id not in conn.active_jobs:
+                logger.debug("Dropping epic LOG_STREAM of job %s not active on runner %s", msg.job_id, conn.name)
+                return
+            project_id = self._epic_projects.get(msg.epic_id)
+            if project_id is None:
+                async with db.session() as session:
+                    project_id = await session.scalar(select(Epic.project_id).where(Epic.id == msg.epic_id))
+                if project_id is None:
+                    return
+                # Cached until the job finishes or the runner is lost: no SELECT per frame (D15).
+                self._epic_projects[msg.epic_id] = project_id
+                if msg.job_id is not None:
+                    self._epic_jobs[msg.job_id] = msg.epic_id
+            if not conn.serves(project_id):
                 return
             await self.connections.broadcast(
-                epic_project, EpicLogEvent(epic_id=msg.epic_id, stream=msg.stream, chunk=msg.chunk)
+                project_id, EpicLogEvent(epic_id=msg.epic_id, stream=msg.stream, chunk=msg.chunk)
             )
         elif msg.idea_id is not None:
             if msg.job_id is not None and msg.job_id not in conn.active_jobs:
@@ -1708,6 +1725,13 @@ class Orchestrator:
             meta = _LogMeta(card_id=card.id, board_id=card.board_id, column=card.column, project_id=card.project_id)
         self._log_meta[job_id] = meta
         return job_id, meta
+
+    def _forget_epic_logs(self, *, epic_id: uuid.UUID | None = None, job_id: uuid.UUID | None = None) -> None:
+        """Drops the epic log cache of a job that finished or was lost (D15)."""
+        if epic_id is not None:
+            self._epic_projects.pop(epic_id, None)
+        if job_id is not None and (cached := self._epic_jobs.pop(job_id, None)) is not None:
+            self._epic_projects.pop(cached, None)
 
     async def handle_job_finished(self, conn: RunnerConnection, msg: JobFinished) -> None:
         # The runner's final flush precedes this event: everything the job logged is stored before the card
@@ -2059,6 +2083,7 @@ class Orchestrator:
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
         # No barrier here: epic logs are live-only and never enter the writer (D12).
+        self._forget_epic_logs(epic_id=msg.epic_id, job_id=msg.job_id)
         conn.active_jobs.pop(msg.job_id, None)
         await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
